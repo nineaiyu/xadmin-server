@@ -25,10 +25,12 @@
       macOS 与本机隔离 compose 演练不能替代目标机验证
 - [ ] **依赖窗口**（12/03/06/09）：client `pnpm audit --registry=https://registry.npmjs.org`、
       server `pip-audit` 零高危；Renovate 挂起项见 §3
-- [ ] **Django 线安全公告核对**（6.0.8 停留期，2026-09-29 起）：Django 6.0 线已退出安全支持而升级被
-      `django-celery-beat 2.9.0`（`Django<6.1`）阻断 → 每窗口核对官方安全发布公告是否落在 6.0 线；
-      命中走「紧急升级（6.1 override）」或「补丁后移」二选一，结论追加到 §4 执行记录
-      （完整口径见 [../asvs-mapping.md](../asvs-mapping.md) 六期登记 S-1）
+- [ ] **Django 线安全公告核对**（停留 6.0 线，2026-09-29 起）：6.1 及以上被 `django-celery-beat 2.9.0`（`Django<6.1`）阻断，
+      但 **6.0 线仍在发安全补丁**（6.0.9 / 6.0.10 / 6.0.11 均为安全发布，与 6.1.x 同日；此前「6.0 线已退出安全支持」的
+      前提有误，2026-12-05 更正）→ 每窗口核对官方发布说明，有 6.0.x 安全版本即跟进（同一次版本内补丁升级）；
+      **`pip-audit` 对此不可见**（Django 公告在 OSV 只登记 commit 区间、无 PyPI 版本区间），不得以 audit 零漏洞代替人工核对；
+      若公告仅修复于 6.1 及以上且影响本部署形态，走「紧急升级（6.1 override）」或「补丁后移」二选一，结论追加到 §4 执行记录
+      （完整口径见 [../asvs-mapping.md](../asvs-mapping.md) 接受项台账与 [ADR-004](../adr/ADR-004-django-60-upgrade.md) 文末复审）
 - [ ] **备份**：发布前执行备份（异地副本 + 媒体目录，RPO 6h 口径见演练记录）；确认失败告警可达
 - [ ] **发布窗口公告**：compose 单副本形态的滚动重建会断开在途连接（重启 3–10 秒内 502/断连属预期）、
       离线安装器升级为停机迁移 → 提前公告窗口与影响面；要求零停机时改用
@@ -143,6 +145,7 @@
 | **依赖线复核（Django 6.0 EOL + Python 3.14）** | 2026-09-29 | — | — | ① **Django 6.0.8 停留决策落地**：实查阻断面收敛为唯一一个包 `django-celery-beat 2.9.0`（`Django<6.1`，最新版 2026-02-28 无新版；`django-timezone-field 7.2.2` 的 `<6.2` 卡的是未来 6.2 LTS）→ 维持 6.0.8 + 登记 EOL 安全监控（§0 新增核对项 + asvs-mapping.md §三 + ADR-004 复审记录），命中公告走「6.1 override 升级」或「补丁后移」二选一；② **Python 口径对齐 3.14**：`requires-python`/mypy + CI 9 处 workflow + `uv.lock` 重生成 + server 6 处文档与文档站 4 文件（`check_doc_facts.py` 受保护事实）同步（容器与 venv 早已 3.14.7，属口径追平） |
 | **部署扩展收尾（P1-35/36/37/38/40）** | 2026-09-29 | — | — | ① **独立盘迁移开关**：`PITR_ARCHIVE_DIR` / `BACKUP_REMOTE_DIR`（只改宿主路径，容器内路径不变）+ 生产强制异地副本 `BACKUP_REMOTE_REQUIRED`（prod overlay 默认 1：启动自检告警 + 单次模式非零退出，本地备份不受影响）；② **监控参考栈**：`ops/monitoring/`（Prometheus + Grafana + blackbox + SLO 告警规则 + 面板）+ 告警桥接 `scripts/prometheus_alert_bridge.py`（firing → ops-alert，4h 重复抑制、恢复立即重发）+ 三个宿主 agent 的 systemd 单元；**队列积压进指标端点**（`xadmin_celery_queue_length`，broker 直读，SLO 第四项数据源闭环）；③ **压测中位数工具链**：`loadtest/median_results.py`（异常轮次整轮作废 + 中位数输出可直接 `--update`），数值复测待固定环境；④ **installer 季度镜像核对**：`scripts/check_images.sh` + 映射完整性守护；⑤ `server.depends_on` 改真实依赖（postgresql/redis healthy，去掉无 healthcheck 的 nginx） |
 | **季度依赖窗口（2026-Q4）** | 2026-10-23 | — | — | `pnpm audit` 初始 4 high / 6 moderate / 1 low（`follow-redirects` 1.16.0、`vite` 8.3.0、`vitest` 5.0.1）→ 升级 `follow-redirects` 1.16.1 / `vite` 8.3.5 / `vitest` + `@vitest/coverage-v8` 5.0.5 后 **0 活跃漏洞**（仅剩已登记忽略的 `braces` 无修复 high，`pnpm-workspace.yaml` 的 `ignoreGhsas` 维持）；后端 `pip-audit --local` **0 漏洞**（本机 `-r requirements.txt` 受 macOS 缺 mysqlclient 构建依赖限制，CI `security.yml` 以 requirements.txt 为准）；O9-6 六包复核无新发布，`pyexcel` 仍活跃；Django 6.0 线仍受 `django-celery-beat<6.1` 阻断 |
+| **月度依赖窗口（2026-12，D2 / D3 到点复核）** | 2026-12-05 | — | — | ① **Django 6.0.8 → 6.0.11**：核对官方发布说明发现 6.0.9 / 6.0.10 / 6.0.11 三个安全发布均漏升（6.0.11 含 2 个 high），而 `pip-audit` / OSV 对 6.0.8 报 0 条（公告无 PyPI 版本区间）——**§0 核对项前提更正**，逐条适用面见 ADR-004 文末复审（适用：`MultiPartParser` 上传内存耗尽、`LocaleMiddleware` DoS；查询注入在本项目不可达；GIS / admin / formset 相关不适用）；② `tornado` 6.6 → 6.6.2（开放重定向，低危；安全补丁此前只合进了 main，dev 漏了三周）；③ client：`dompurify` 3.4.17 → 3.5.1（2 条公告，`SAFE_FOR_TEMPLATES` 模式本项目未启用）、`vue-i18n` 11.4.14 → 11.4.25（2 条公告，`sanitizeTranslatedHtml` / `escapeParameter` 未被调用）→ `pnpm audit --prod` **high 0 / moderate 1**；剩余 `i18next@20.6.1`（`@wangeditor/core` 传递依赖，DoS，修复版 ≥26.3.4 需跨大版本，不符合「仅范围内最小跳版」的 override 原则）登记为接受项，见 `asvs-mapping.md`；④ **Node 26 LTS 转正**（v26.14.0，2026-11-30）：`.nvmrc` / `Dockerfile-base` / `engines` / CI 6 处同步为 26；**官方 Node 26 镜像不再自带 corepack（容器实测）**，装 pnpm 改 `npm i -g pnpm@11.25.0`（`build.sh`、文档站安装指南同步）；⑤ **未到点**：TypeScript 7.1 处于 RC（最新稳定 7.0.2，`7.1.1-rc` 已出）、Vue 3.6 为 `3.6.0-rc.18`、Django 6.1+ 仍被 `django-celery-beat` 阻断（2.9.0 无新版）；O9-6 五包（unicodecsv / django-ranged-response / user-agents / ldap3 / pilkit）均无新发布 |
 
 ### 复核结论（2026-09-15，W9–W10）
 

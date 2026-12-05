@@ -159,7 +159,7 @@
 | 条目 | 要求摘要 | 状态 | 证据（实现与守护） | 备注 |
 |---|---|---|---|---|
 | V14.1 | 构建与部署 | 满足 | 镜像构建流水线（`build-base-image.yml`/`build-image.yml`） + trivy + SBOM；镜像 issue | SBOM 生成未前移 CI → §三.① |
-| V14.2 | 依赖 | 部分满足 | pip-audit / pnpm audit 双 0；停维依赖台账按季度复核 | Django 6.0.8 EOL 期停留（S-6）→ §三.②接受项 |
+| V14.2 | 依赖 | 部分满足 | pip-audit / pnpm audit 双 0；停维依赖台账按季度复核 | Django 停留 6.0 线（6.1+ 被阻断），补丁版须人工跟进（S-6）→ §三.②接受项 |
 | V14.3 | 非预期安全披露 | 满足 | `DEBUG` 生产受控；django-silk 仅 DEBUG/DEBUG_DEV 且要求登录 + 员工权限（`server/settings/base.py`）；Sentry `send_default_pii=False`（`server/monitoring.py`） | |
 | V14.4 | HTTP 安全响应头 | 部分满足 | CSP（页面层 nginx 强制 + Django 侧 report-only，三处同源漂移守护 `tests/unit/common/test_csp.py`）；HSTS / Secure Cookie（`server/settings/security_https.py`）；X-Frame-Options / X-Content-Type-Options Django 默认 | Django 侧 CSP 默认 report-only → §三.③触发条件 |
 | V14.5 | HTTP 请求头校验 | 满足 | Referer 校验中间件（`REFERER_CHECK_ENABLED`）；`TRUSTED_PROXY_IPS` 防 XFF 伪造（`server/settings/base.py`）；CSRF 中间件启用（ADR-001 修订） | |
@@ -187,11 +187,12 @@
 | HTTPS 非强制、HTTP 直连 Cookie 无 Secure | V1.9 / V3.4 / V9.1 | 保留内网 HTTP 直连可用性（既有 S-6 项） | 全站强制 HTTPS 后启用 HSTS + Secure |
 | JWT 存 JS 可读 Cookie | V3.5 / V8.2 | 无感刷新链路依赖 Cookie 读 token（既有 S-6 项） | 出现绕过 CSP 的 XSS 面或改 BFF |
 | 注册链路保留账号占用提示 | V2.6 | 注册必须告知占用（既有 S-6 项） | 注册改邀请制 |
-| Django 6.0.8 EOL 期停留 | V14.2 | beat 声明阻断升级（既有 S-6 / 六期 S-1） | `django-celery-beat` 声明放宽支持 6.1 |
+| Django 停留 6.0 线（6.1+ 被阻断） | V14.2 | `django-celery-beat` 声明 `Django<6.1` 阻断 6.1 及以上（既有 S-6 / 六期 S-1）。6.0 线**仍在发安全补丁**（6.0.9 / 6.0.10 / 6.0.11，其中 6.0.11 含 2 个 high），停留风险是补丁版漏升；且 **pip-audit 对此不可见**（Django 公告在 OSV 只登记 commit 区间、无 PyPI 版本区间），须每个发布窗口人工核对官方发布说明 | `django-celery-beat` 声明放宽支持 6.1 |
 | 数据库无透明静态加密（仅字段级） | V6.1 | 依赖部署层磁盘/卷加密，字段级已覆盖密钥类 | 合规要求 DB 透明加密或多租户 |
 | 审计日志无 WORM / 在线防篡改 | V7.3 | 冷归档 sha256 校验已覆盖离线完整性 | 合规要求日志不可否认或在线防篡改 |
 | AI 提示注入仅告警不阻断 | V11.1 | 阻断会伤害问答可用性；引用块包裹 + 输出脱敏已落地 | 出现注入导致的真实越权或数据外泄 |
 | 出站私网/环回按场景放行 | V9.2 | 内网自建推理与本地联调需要（S-2 已处置） | 部署形态改变导致私网目标不再可信 |
+| `i18next@20.6.1` 停留（经 `@wangeditor/core` 传递引入） | V14.2 | 2026-12-05 依赖窗口登记：公告为 `deepExtend` 递归污染内置对象（DoS，moderate，修复版 ≥26.3.4）。利用路径不可达——wangEditor 只合并自带的静态语言包，应用代码不向其注入外部 i18n 资源；修复需跨大版本，不符合 `pnpm-workspace.yaml`「仅范围内最小跳版」的 override 原则；上游 wangEditor 停维、不会发修复版 | 季度窗口复核公告变化；出现 wangEditor 本体安全公告或需要向编辑器注入自定义语言包时，按替换触发条件重评（`docs/plans/触发制任务清单-长期.md` O9-7） |
 
 ### ③ 触发条件（条件未命中前不立项、不做预备工作）
 

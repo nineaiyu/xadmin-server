@@ -10,7 +10,7 @@
 
 | 维度    | 后端 xadmin-server                                       | 前端 xadmin-client                    |
 |-------|--------------------------------------------------------|-------------------------------------|
-| 语言/框架 | Python 3.14+ / Django 6.0.8 + DRF 3.18.2               | TypeScript / Vue 3 + Vite(rolldown) |
+| 语言/框架 | Python 3.14+ / Django 6.0.11 + DRF 3.18.2              | TypeScript / Vue 3 + Vite(rolldown) |
 | 认证    | SimpleJWT 双 Token + 黑名单                                | Cookie 承载 Token，Axios 无感刷新          |
 | 实时通信  | Django Channels + Redis（Daphne）                        | 原生 WebSocket 封装                     |
 | 任务    | Celery + django-celery-beat/results（default/heavy 双队列） | —                                   |
@@ -139,7 +139,7 @@ Views（RePlusPage 声明式页面） → Components（RePlusPage/RePlusSearch/R
 | [ADR-001](../adr/ADR-001-csrf-jwt-only.md)      | CSRF 中间件不启用（JWT-only 架构），以限流/Referer 开关纵深防御 |
 | [ADR-002](../adr/ADR-002-demo-app.md)           | demo app 为官方示例（上架审批 / 二次确认 / 回收站与变更历史 / 定时任务接入，与框架同步演进；默认仅开发兜底启用） |
 | [ADR-003](../adr/ADR-003-websocket-protocol.md) | WebSocket 保持自定义协议，补 Schema 与类型约束            |
-| [ADR-004](../adr/ADR-004-django-60-upgrade.md)  | 当前运行 Django 6.0.8；6.1 被 django-celery-beat 声明阻断，6.2 LTS 发布后按复审口径复核 |
+| [ADR-004](../adr/ADR-004-django-60-upgrade.md)  | 当前运行 Django 6.0.11；6.1 被 django-celery-beat 声明阻断，6.2 LTS 发布后按复审口径复核 |
 
 技术债台账（TD-01~28）已全部销项：闭环记录见 [metrics.md](../metrics.md) 履历（原《半年回顾》规划文档已于 2026-09-14 清理，去向登记见 [plans/README.md](../plans/README.md)）。
 

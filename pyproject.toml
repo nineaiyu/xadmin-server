@@ -36,7 +36,7 @@ requires-python = ">=3.14"
 dependencies = [
     # 框架内核（工作区成员，editable 安装；源码在 packages/xadmin-common/）
     "xadmin-common",
-    "django==6.0.8",
+    "django==6.0.11",
     "djangorestframework==3.18.2",
     "django-cors-headers==4.9.0",
     "django-filter==26.1",
