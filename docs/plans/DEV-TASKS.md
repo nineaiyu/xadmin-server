@@ -23,6 +23,20 @@
 > 登录链路重构 / 种子分层 / 5.0 发布窗口等）已于 2026-10-27 清理，
 > 移入工作区 `_delete/2026-10-27-plans-cleanup/`（可恢复，去向见 `plans/README.md`）。
 
+- **2026-12-05 依赖窗口 + 发版准备批次**：① **Django 6.0.8 → 6.0.11**——6.0.9 / 6.0.10 / 6.0.11 三个安全发布均漏升
+  （6.0.11 含 2 个 high）；发布清单「6.0 线已退出安全支持」的前提更正，ADR-004 追加复审；**`pip-audit` / OSV 对 Django 公告
+  不可见**（只登记 commit 区间、无 PyPI 版本区间），审计零漏洞不能替代人工核对官方发布说明。同批 `tornado` 6.6 → 6.6.2
+  （低危开放重定向，补丁此前只合进 main）；client `dompurify` 3.4.17 → 3.5.1、`vue-i18n` 11.4.14 → 11.4.25
+  （`pnpm audit --prod` high 0 / moderate 1，剩 `i18next` 传递依赖登记接受项）。② **Node 26 LTS 转正落地**（v26.14.0）：
+  `.nvmrc` / `Dockerfile-base` / `engines` / CI 6 处同步；**官方 Node 26 镜像不再自带 corepack**（容器实测），改
+  `npm i -g pnpm@11.25.0`；安装器 `base-images.yml` 登记 `node:26.14.0-slim`（待 `sync-base-image-mirror`）。
+  ③ **存量库升级口径**：补 ADR-103；`upgrade_check` 新增列定义漂移守护；真实 v5.0.2 库实测判定 `legacy-chain`
+  （清库重建），删孤儿记录后由缺列兜底为 `schema-drift`（两路都拦）；**5.0.x 原地升级可行性已验证**——通用对齐器可补
+  16 列 / 4 表并重写账本，剩 3 处列宽加宽、3 个 CHECK、约 6 个索引、1 个外键、2 个过时唯一对象需扩展，列为后续批次；
+  4.2.5 样本库在重建基线上原地对齐通过（14 改名 / 182 列 / 57 索引 / 22 约束，数据保全；样本 fixture 缺 admin 账本
+  导致收尾 migrate 报已存在，属生成器缺口）。④ **发版准备 5.1.0**：版本号 8 处同步、CHANGELOG `[Unreleased]` 重写。
+  ⑤ 验证：后端全量 pytest 通过（1 例 xdist 时序抖动，隔离复跑通过）；文档事实 33 条全绿；`makemigrations --check` 无漂移；
+  跨仓一致性 fast 档全绿；client 与 E2E 结果见本批收口记录。
 - **2026-10-30 全栈审查（A 篇）整改批次（P0 1 + P1 15 + P2 25 + 候选池 12 全部收口）**：
   审批流/角色/凭证/幂等、分片配额、异步出站 DNS、Passkey/LDAP/回收站/报表/Playground 等；
   后端全量、前端 3181 例、门禁与双浏览器定向 E2E 全绿。
@@ -208,14 +222,16 @@
 | 5 | ~~5.0 端到端升级演练（4.2.5 实例 → 5.0）~~ | **已完成（2026-10-17）**：虚拟机以 4.2.5 库跑九项验收全通过（导出 → 清库重建 → 回灌 → 计数/关联/附件/旧密码/幂等 → `upgrade_check`=up-to-date + health 四项 true）。**结论 = 切分前旧库原地升级不可行**，当时路径为清库重建 + 回灌（手册 `docs/ops/upgrade-4x-to-5x.md`）；方向已由 #8 改写。**同轮修复升级通道三处缺陷**（installer：镜像 tag 带 `v` → `manifest unknown`、备份开关缺 `${VAR:-}` 缺省、基线门禁误判）+ PG 大版本数据目录迁移。 |
 | 6 | ~~文档站死链与口径守护补强~~ | **已完成（2026-10-17）**：新增 `scripts/check_docs_site_links.py`（锚点级 + 跨仓路径引用校验，进 docs CI），抓出并修复 8 处锚点死链；升级门槛串纳入事实门禁（+3 条）。 |
 | 7 | ~~回灌链路端到端集成测试~~ | **已取消（2026-10-17，用户决策）**：回灌路径对二开损失面过大（旧迁移引用须人工改写、表文件不搬、审批/表单/数据集/日志/任务/PAT 不在搬运面内），转 #8；回灌保留为逃生舱。 |
-| 8 | **真·原地升级立项与分批实施** | **已立项（2026-10-17）**：决策 [ADR-094](../adr/ADR-094-inplace-upgrade-for-legacy-libraries.md) + 方案 [原地升级立项与方案-2026.10.md](原地升级立项与方案-2026.10.md)。**第一~三批已交付**：旧结构样本生成器 + 结构与引用与账本一键对齐（`legacy_align`）+ 差异报告 + 体检新判定 `legacy-inplace-capable` + 安装器接线（`--probe` 三态）+ 二开 app 迁移引用改写工具；`v4.1.3`/`v4.2.3`/`v4.2.5` 三代样本原地对齐全绿（实测数据见方案 §八）。**第四批（实机演练完成）**：真实 4.2.5 库升 5.0.1 跑通、数据零丢失（行数+哈希比对）；修复「容器无 git → common_monitor 未映射」与「有菜单无列（字段白名单 fail-closed）」两个真问题（后者改 post_upgrade 自动补齐+清缓存）。 |
+| 8 | **真·原地升级立项与分批实施** | **已立项（2026-10-17）**：决策 [ADR-094](../adr/ADR-094-inplace-upgrade-for-legacy-libraries.md) + 方案 [原地升级立项与方案-2026.10.md](原地升级立项与方案-2026.10.md)。**第一~四批已交付**。**2026-12-05 复核**：口径归并至 [ADR-103](../adr/ADR-103-migration-baseline-rebuild-and-upgrade-paths.md)——**4.2.5 原地升级保留**（以 `upgrade_check=legacy-inplace-capable` 为前提；重建基线后的样本库实测通过），`upgrade_ledger` 认领路径退役；**5.0.0 ~ 5.0.2 存量库当前不支持原地升级**（清库重建 + 回灌，且回灌不含审批 / 表单 / 数据集 / 任务 / 开放平台 / AI / 聊天等业务数据）；**5.0.x 原地升级的可行性已验证**（通用对齐器已能补列 / 建表 / 重写账本，剩列宽加宽、CHECK / 索引 / 外键与两个过时唯一对象），列入后续批次 |
 | 9 | ~~应用级种子拆分（五批次）~~ | **已交付（2026-10-17）**：种子按 app 落 `<app>/seeds/`（平台层保留 `loadjson/`），12 个 manifest 自声明依赖与归属；`load_init_json --list/--check/--apps` + `seed_split` + `dump_init_json --split-apps`；角色授权改声明式 grants 并集（破除 loaddata m2m 覆盖清零）；决策 [ADR-095](../adr/ADR-095-per-app-seed-layering.md)，执行记录见 [执行计划](应用级种子拆分执行计划-2026.10.md) |
 | 10 | ~~前端框架一致性收敛（表单字段元数据化 + 弹窗全屏按钮体验缺口）~~ | **已完成（2026-10-18）**：调查、迁移与验证证据见 方案（历史文档已清理） §九。① ReDialog 全屏按钮默认渲染；② `check-handwritten-forms.mjs` 门禁 + 豁免登记进 CI；③ post / tag / login-policy / subscription / mcp / api-app / screen / approval-rule 八页迁至元数据表单（混合形态用字段渲染器或扩展字段）；④ 选型判定写入 component-handbook §六；⑤ 顺带修 `headerRenderer` DOM 泄漏、`time` 协议、`tag.color` 类型、MCP `pk` 只读、`formProps.rules` 整块覆盖；⑥ 最大化态强制显示还原按钮（`lay-tag/index.vue`，避免进入最大化后无可见出口）。数据集/报表因联动列维持豁免。验证：vitest 2312、后端 103 passed、E2E 双浏览器 60+（含 `tag-bar` 最大化还原 6 例） |
-| 11 | **下一补丁版本发布（含审查整改批次）** | 版本号三方同步（`server/const.py` ↔ `client/package.json` ↔ tag）→ 变更日志/Release notes → 按 server·client → web → docs → installer 顺序构建镜像 → `sync-image-mirror` → 目标机复测；发布前跑一次干净机安装 + 幂等升级 |
-| 12 | **4.2.5 旧镜像回填 + 目标机旧库升级复跑** | **已登记（2026-10-23）**：`postgres:16.8` / `redis:7.4.3` 已入 `xadmin-installer/utils/base-images.yml`；待 push 触发 `sync-base-image-mirror` + `gh workflow run sync-image-mirror.yml -f version=4.2.5` 补 `xadmin-web`，再目标机 `./xadmin.sh upgrade v<version>` 复跑，验收 `upgrade_check=up-to-date`、健康全 true、数据保留 |
+| 11 | **下一版本 5.1.0 发布（含破坏性升级口径）** | 版本号已同步（5.1.0，8 处）、CHANGELOG `[Unreleased]` 已重写；待：dev → main 合并（两仓 main 与 dev 最后同步在 11-02）、目标机干净安装与升级实测（**4.2.5 原地 / 5.0.x 清库重建两条路径都要跑**）、按 server·client → web → docs → installer 顺序出镜像与阿里云同步。**发布说明必须置顶：5.0.x 存量库不可原地升级，清库重建 + 回灌不含审批 / 表单 / 数据集等业务数据** |
+| 12 | **4.2.5 旧镜像回填 + 目标机旧库升级复跑** | **已登记（2026-10-23）**：`postgres:16.8` / `redis:7.4.3` 已入 `xadmin-installer/utils/base-images.yml`；待 push 触发 `sync-base-image-mirror` + `gh workflow run sync-image-mirror.yml -f version=4.2.5` 补 `xadmin-web`，再目标机 `./xadmin.sh upgrade v<version>` 复跑，验收 `upgrade_check=up-to-date`、健康全 true、数据保留。**2026-12-05 复核**：4.2.5 原地路径已在重建基线上用样本库复验通过（见 #8），目标机复跑仍待执行 |
 | 13 | ~~R5 首屏 LCP 靶心优化~~ | **✅ 已完成（2026-10-23）**：welcome 生产口径 LCP **792 → 244 ms（-69%）**、CLS 0.0095 → 0.0088–0.0095、FCP/TBT 持平；改动 = 移除欢迎卡片入场动画 + 活跃用户卡预占位；证据见 `xadmin-client/docs/perf-firstscreen.md` §六 |
 | 14 | **双篇审查整改批次（2026-10-28，代码修复完成，全量验收已跑）** | P0 5 → B 篇立即/次周 → A 篇 P1 47 编号（含版本化 2 项补测试）→ B 篇 P1 34；月度/结构性 16 项顺延，P2 backlog 按域归组。批次状态已归档；验收口径 = 每项带测试 + 门禁全绿 + 后端改动 E2E fresh |
 | 15 | **双篇审查第二轮整改（2026-10-29，已全量收口）** | A 篇 P0×1 / P1×1 / P2×6 + B 篇 P2×15 + FE-SET-01 及候选池已修复；重点为 DS-P0-01 数据掩码、KRN-P1-01 任务字段权限；单测/门禁/E2E `smoke:fresh` 全绿。结构性决策见 [ADR-099](../adr/ADR-099-http-only-refresh-token.md) / [ADR-100](../adr/ADR-100-review-retained-decisions.md) |
+| 16 | **main 与 dev 同步（夜间 E2E 恢复）** | 两仓 `main` 与 `dev` 的最后同步均在 11-02；client 夜间 E2E 在 main 上自 11-28 起连续 7 次失败（视觉基线 7 条漂移：main 的基线停在 10-14，dev 已在 11-06 更新；全量作业另有一条失败，明细需登录 gh 查看）。处置：合并 `dev → main` 后复跑夜间；E2E 稳定性观察期从合并后重新起算（最近一次有记录的一次通过率 92.5%，目标 99%） |
+| 17 | **安全依赖跟进（2026-12-05，工作区已完成）** | Django 6.0.11 / tornado 6.6.2 / dompurify 3.5.1 / vue-i18n 11.4.25；剩余 `i18next` 传递依赖登记接受项（`asvs-mapping.md`）；随 5.1.0 一并出镜像 |
 
 > 2026-11 窗口两项主项（存量库升级通道、HNSW 向量定型实测）已于 2026-10-09 提前完成，无需再排。
 
@@ -226,7 +242,8 @@
 | 窗口 | 主项 | 说明 / 验收口径 |
 |---|---|---|
 | 2026-10 | 审查整改收口 + 下一补丁发布 | **审查批次已提交（2026-10-23）**；主项为下一补丁版本发布与 4.2.5 旧镜像回填；R5 首屏 LCP 作为工具类副项提前启动 |
-| 2026-12 | 依赖窗口 | D2 TS 7.1 重评 / D3 Node 26 转正 / O9-6 停维依赖季度复核；独立分支 + 全量门禁 |
+| 2026-11 | 三域总审查整改 + 存量库升级通道 | **✅ 已交付**：前端 / 后端 / 安全三域总审查与 11-06 双仓核实（19 条产品口径决议）整改完成，见 `docs/audit/`；存量库升级通道 10-09 提前交付，10-29 迁移基线重建后口径变更见 ADR-103 |
+| 2026-12 | 依赖窗口 | **✅ 2026-12-05 执行**：D3 Node 26 转正落地（`.nvmrc` / `Dockerfile-base` / `engines` + CI 6 处；官方镜像无 corepack → npm 装 pnpm）；D2 TS 7.1 仍为 RC 未到点；D4 Vue 3.6 仍为 RC；O9-6 五包无新发布；同窗口补 Django 6.0.11、tornado 6.6.2、dompurify 3.5.1、vue-i18n 11.4.25 |
 | 2027-01 | mypy 严格度提升试点 | **✅ 内核 2026-10-09 完成**（9 flag 子集；**不可写 `strict = true`**——mypy 2.x per-module strict 会全局生效；守护测试 `tests/unit/test_mypy_strict_pilot.py`）；**✅ 业务 app 全量收口（2026-10-09）**：第一批 7 个（captcha/demo/devtools/integrations/mfa/server/settings，722 处）+ 第二批 11 个（audit/file/demo_seed/notifications/task/message/dataset/approval/ai/system/identity，4092 处）存量告警清零入列；全仓 mypy **860 文件 0 错**（无未推广面，`PROMOTED_APPS` 与配置块双向校验） |
 | 2027-01 | 基线清偿批次一 | **✅ 2026-10-09 提前完成**：新增 `scripts/check_function_length.py`（AST ≥100 行即失败，基线只减不增；CI + PR 模板 + 6 例自测）；函数净减 7 → 2（余 113/111 登记基线）。**2026-10-23 复核：超阈值函数 0 个、巨型文件 0 个，基线正式清零** |
 | 2027-02 | 二开实战验证 | **✅ 2026-10-09 提前完成**：示例分发包 `examples/plugins/xadmin-demo-plugin`（entry point + `ready()` 双路径、路由 / WS / 周期任务 / 自有迁移 / 模块声明）+ 教程 `docs/guide/plugin-development.md`；真机 `pip install` 与 `XADMIN_APPS` 注册双进程实证 + 停用三层拦截实证，11 例守卫测试 |
@@ -272,10 +289,10 @@
 
 | 编号 | 组件 | 当前 → 目标 | 触发 / 阻断物 |
 |---|---|---|---|
-| D1 | Django | 6.0.8 → 6.2 LTS | 唯一阻断：`django-celery-beat 2.9.0` 声明 `Django<6.1`；声明放宽或 6.2 全家桶覆盖即动 |
-| D2 | TypeScript | 6.0.3 → 7.1 后重评 | 预计 2026-12（受 vue-tsc 阻断）；准备项已交付（`typecheck:tsc` / `typecheck:vue` 拆分） |
-| D3 | Node | 24 → 26 LTS | 2026-Q4 转正后（晋升一般在 10 月下旬）；`.nvmrc` / `Dockerfile-base` / `engines` 三处同步。**2026-10-19 复核：未到点**——本机 nvm 最新 v24.20.0、无 v26；等 LTS 公告后动 |
-| D4 | Vue | 3.5 → 3.6 stable | stable 发布后；Vapor opt-in，约 0.5 人日 |
+| D1 | Django | 6.0.11 → 6.2 LTS | 唯一阻断：`django-celery-beat 2.9.0` 声明 `Django<6.1`；声明放宽或 6.2 全家桶覆盖即动。**2026-12-05 前提更正**：6.0 线仍在发安全补丁（6.0.9/6.0.10/6.0.11），已跟进 6.0.11；停留期改为「补丁版跟进 + 每窗口人工核对官方发布说明」（`pip-audit` 不可见），见 ADR-004 文末复审 |
+| D2 | TypeScript | 6.0.3 → 7.1 后重评 | 预计 2026-12（受 vue-tsc 阻断）；准备项已交付（`typecheck:tsc` / `typecheck:vue` 拆分）。**2026-12-05 复核：未到点**——最新稳定 7.0.2，7.1 为 RC |
+| D3 | Node | 24 → 26 LTS | **✅ 2026-12-05 已落地**（v26.14.0）：`.nvmrc` / `Dockerfile-base` / `engines` / CI 6 处同步；官方 Node 26 镜像不再自带 corepack（实测），`Dockerfile-base` / `build.sh` 改 `npm i -g pnpm@11.25.0`；安装器 `base-images.yml` 登记 `node:26.14.0-slim`（待 `sync-base-image-mirror`） |
+| D4 | Vue | 3.5 → 3.6 stable | stable 发布后；Vapor opt-in，约 0.5 人日。**2026-12-05 复核：未到点**——最新稳定 3.5.47，3.6 为 `3.6.0-rc.18` |
 | D5 | 跟踪项 | Celery 6 / Python 3.15 | 2027-12 / 3.15.1+；触发即评估 |
 
 ---
@@ -320,6 +337,7 @@
 | 前端超长 hook | **基线清零（2026-10-11）**：≥240 行 0 个、≥120 行 0 个（四个超长 hook 已按域拆分） | 行数门禁 |
 | 后端超长函数 | **基线清零（2026-10-11）**：`scripts/check_function_length.py`（AST 计行，≥100 行即失败、基线只减不增）；两存量项（113 / 111）已按产物族 / 风险族拆分达标，超阈值函数 0 个 | `scripts/check_function_length.py` |
 | 后端巨型文件（>500 行） | 存量基线 0 项 | `scripts/check_file_length.py` |
+| 前端超长函数（>100 行） | **基线 54 项 → 47 项（2026-12-05）**：本批清掉 RePlusPage 全部 7 项（含 236 行的 `useBaseColumns`、229 行的 `OperationButton.setup`），并新增 137 个特征测试；余项最长 449 行（`RePureTableBar/bar.tsx::setup`）、≥200 行 4 项——只减不增，随组件改动清理 | `scripts/check-function-length.mjs`（`pnpm check:function-length`） |
 
 ---
 
