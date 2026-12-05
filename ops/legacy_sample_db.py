@@ -32,10 +32,19 @@ import sys
 import tempfile
 import uuid
 from pathlib import Path
+from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
+if str(REPO_ROOT) not in sys.path:  # 独立脚本自举：`python ops/xxx.py` 时 ops 包不在 sys.path
+    sys.path.insert(0, str(REPO_ROOT))
+
+from ops.legacy_sample_project import (  # noqa: E402 - 需先完成 sys.path 自举
+    auth_user_model,
+    export_migrations,
+    tag_apps,
+)
+
 KERNEL_PATH = REPO_ROOT / "packages" / "xadmin-common"
-LEGACY_APPS = ("system", "notifications", "settings", "captcha", "common")
 _SEED_FILE = Path(__file__).resolve().parent / "legacy_sample_data.json"
 
 # 固定主键：便于断言「结构对齐后主键 / UUID 未变」。类型按 4.2.5 结构（UUID 域与自增域混用）
@@ -63,15 +72,10 @@ SECRET_KEY = "legacy-sample-only"
 DEBUG = False
 USE_TZ = True
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
-AUTH_USER_MODEL = "system.UserInfo"
+AUTH_USER_MODEL = {auth_user!r}
 ALLOWED_HOSTS = ["*"]
 
 INSTALLED_APPS = [
-    "django.contrib.contenttypes",
-    "django.contrib.auth",
-    # 三方组件的迁移也进样本：真实旧库里 celery 表同样存在，缺了会让样本比真库更「空」
-    "django_celery_beat",
-    "django_celery_results",
     {apps},
 ]
 
@@ -87,37 +91,71 @@ DATABASES = {{
 }}
 '''
 
-_STUB_HEADER = '''"""旧结构样本工程的最小模型存根。
+#: 切分前后种子数据的表名映射（模型换域后表名变化；列集差异由 ``_insert`` 按库内列过滤）
+POST_SPLIT_TABLE_MAP = {
+    "system_userinfo": "identity_userinfo",
+    "system_deptinfo": "identity_deptinfo",
+    "system_userrole": "identity_userrole",
+    "system_userinfo_roles": "identity_userinfo_roles",
+    "system_userinfo_rules": "identity_userinfo_rules",
+    "system_deptinfo_roles": "identity_deptinfo_roles",
+    "system_userrole_menu": "identity_userrole_menu",
+    "system_uploadfile": "file_uploadfile",
+}
 
-真实旧库的 content type / 权限行是按当时的模型建出来的；样本工程只有迁移，若不给存根，
-``post_migrate`` 就没有模型可登记，样本会比真库「缺一半」——结构对齐后的内容类型重指与权限
-一致性也就无从验证。这里按历史迁移里的模型名生成最小存根：**不参与建表**（结构只由迁移产生），
-只让 app registry 与 content type / 权限的行数与真库同构。
-"""
-
-from django.contrib.auth.models import AbstractUser
-from django.db import models
-'''
-
-_USER_STUB = '''
-
-class UserInfo(AbstractUser):
-    """`AUTH_USER_MODEL` 目标：``django.contrib.auth`` 启动即需要它。"""
-
-    class Meta:
-        app_label = "system"
-        db_table = "system_userinfo"
-'''
+#: 切分后新增的 NOT NULL 列（无库级默认值）：样本数据按模型默认值补齐；
+#: 旧版本库里没有这些列，``_insert`` 会按库内列集过滤掉。
+POST_SPLIT_COLUMN_DEFAULTS: dict[str, dict[str, Any]] = {
+    "system_menumeta": {"watermark": False, "badge_type": ""},
+    "system_userrole": {"builtin": False, "mfa_required": False, "allowed_mfa_types": []},
+    "system_userinfo": {
+        "mfa_level": 0,
+        "otp_secret_key": "",
+        "allowed_mfa_types": [],
+        "must_change_password": False,
+        "invite_status": "",
+    },
+    "notifications_messagecontent": {"message_format": "html"},
+}
 
 
-def _model_stub(name: str, app: str, table: str) -> str:
-    return f'''
-
-class {name}(models.Model):
-    class Meta:
-        app_label = "{app}"
-        db_table = "{table}"
-'''
+def write_settings(workdir: Path, params: dict, apps: tuple[str, ...]) -> None:
+    app_labels = [repr(f"legacy.{app}") for app in apps]
+    if "identity" in apps:
+        # 切分后的真实库里这些三方 app 的迁移都已应用（admin 日志 / 会话 / JWT 黑名单表）；
+        # 样本缺了它们会把「三方表缺失」误报成升级缺口，因此按真实部署形态补齐。
+        app_labels[:0] = [
+            "'django.contrib.admin'",
+            "'django.contrib.auth'",
+            "'django.contrib.contenttypes'",
+            "'django.contrib.sessions'",
+            "'django.contrib.messages'",
+            "'rest_framework_simplejwt.token_blacklist'",
+            "'django_celery_beat'",
+            "'django_celery_results'",
+        ]
+    else:
+        app_labels[:0] = [
+            "'django.contrib.contenttypes'",
+            "'django.contrib.auth'",
+            "'django_celery_beat'",
+            "'django_celery_results'",
+        ]
+    user_app, user_model, _table = auth_user_model(tag=params["tag"])
+    (workdir / "settings.py").write_text(
+        _SETTINGS_TEMPLATE.format(
+            kernel=str(KERNEL_PATH),
+            workdir=str(workdir),
+            apps=", ".join(app_labels),
+            auth_user=f"{user_app}.{user_model}",
+            name=params["dbname"],
+            user=params["user"],
+            password=params["password"],
+            host=params["host"],
+            port=params["port"],
+        ),
+        encoding="utf-8",
+    )
 
 
 _MIGRATE_RUNNER = """
@@ -133,83 +171,6 @@ print("migrate ok")
 # ---------------------------------------------------------------------------
 # 工程与结构
 # ---------------------------------------------------------------------------
-
-
-def _git(*args: str) -> str:
-    result = subprocess.run(["git", *args], cwd=REPO_ROOT, capture_output=True, text=True, check=False)
-    if result.returncode != 0:
-        raise SystemExit(f"git {' '.join(args)} 失败：{result.stderr.strip()}")
-    return result.stdout
-
-
-def export_migrations(tag: str, workdir: Path) -> int:
-    """把 tag 里旧 app 的迁移文件导出到临时工程（保持 `<app>/migrations/` 布局）。"""
-    listing = _git("ls-tree", "-r", "--name-only", tag).split()
-    prefixes = tuple(f"{app}/migrations/" for app in LEGACY_APPS)
-    count = 0
-    for path in listing:
-        if not path.endswith(".py") or not path.startswith(prefixes):
-            continue
-        target = workdir / "legacy" / path
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(_git("show", f"{tag}:{path}"), encoding="utf-8")
-        count += 1
-    if not count:
-        raise SystemExit(f"tag {tag} 下没有匹配 {LEGACY_APPS} 的迁移文件")
-    for app in LEGACY_APPS:
-        package = workdir / "legacy" / app
-        if not package.is_dir():
-            continue
-        (package / "__init__.py").touch()
-        migrations = package / "migrations"
-        if migrations.is_dir():
-            init = migrations / "__init__.py"
-            if not init.exists():
-                init.touch()
-    (workdir / "legacy").joinpath("__init__.py").touch()
-    write_stub_models(workdir, tag)
-    return count
-
-
-def write_stub_models(workdir: Path, tag: str) -> int:
-    """按历史迁移里的模型名生成最小存根（只为让 content type / 权限与真库同构）。"""
-    if str(REPO_ROOT) not in sys.path:  # 独立脚本自举：保证能导入仓库内的解析器
-        sys.path.insert(0, str(REPO_ROOT))
-    from ops.legacy import schema as legacy_schema
-
-    models = legacy_schema.load_tag_models(tag)
-    grouped: dict[str, list[tuple[str, str]]] = {}
-    for table, meta in models.items():
-        grouped.setdefault(meta["app"], []).append((meta["model"], table))
-    for app, entries in grouped.items():
-        source = [_STUB_HEADER]
-        if app == "system":
-            source.append(_USER_STUB)
-        for name, table in sorted(entries):
-            if app == "system" and name == "UserInfo":
-                continue
-            source.append(_model_stub(name, app, table))
-        package = workdir / "legacy" / app
-        package.mkdir(parents=True, exist_ok=True)
-        (package / "models.py").write_text("\n".join(source), encoding="utf-8")
-    return len(models)
-
-
-def write_settings(workdir: Path, params: dict) -> None:
-    apps = ", ".join(repr(f"legacy.{app}") for app in LEGACY_APPS)
-    (workdir / "settings.py").write_text(
-        _SETTINGS_TEMPLATE.format(
-            kernel=str(KERNEL_PATH),
-            workdir=str(workdir),
-            apps=apps,
-            name=params["dbname"],
-            user=params["user"],
-            password=params["password"],
-            host=params["host"],
-            port=params["port"],
-        ),
-        encoding="utf-8",
-    )
 
 
 def run_migrate(workdir: Path, params: dict) -> None:
@@ -310,13 +271,19 @@ def _password_hash(password: str) -> str:
     return f"pbkdf2_sha256${iterations}${salt}${base64.b64encode(digest).decode()}"
 
 
-def seed_data(dsn: str) -> dict:
+def seed_data(dsn: str, tag: str = "v4.2.5") -> dict:
     """灌入最小业务数据（关系完整：多层部门 / 角色菜单 / 数据权限 / 公告定向与已读）。"""
     import psycopg
 
     content = f"sample attachment for {FILE_NAME}\n".encode()
     md5 = hashlib.md5(content, usedforsecurity=False).hexdigest()  # noqa: S324 - 旧结构字段仅存摘要
     rows_by_table = load_seed_rows(md5, len(content))
+    rows_by_table = {
+        table: [{**POST_SPLIT_COLUMN_DEFAULTS.get(table, {}), **row} for row in rows]
+        for table, rows in rows_by_table.items()
+    }
+    if "identity" in tag_apps(tag):
+        rows_by_table = {POST_SPLIT_TABLE_MAP.get(table, table): rows for table, rows in rows_by_table.items()}
     counts = {}
     with psycopg.connect(dsn) as connection, connection.cursor() as cursor:
         for table, rows in rows_by_table.items():
@@ -380,6 +347,7 @@ def main(argv=None) -> int:
     args = parser.parse_args(argv)
 
     params = parse_dsn(args.dsn)
+    params["tag"] = args.tag
     if not params["dbname"]:
         raise SystemExit("dsn 里缺少库名")
     if args.drop:
@@ -391,11 +359,12 @@ def main(argv=None) -> int:
     workdir = Path(args.workdir) if args.workdir else Path(tempfile.mkdtemp(prefix="xadmin-legacy-sample-"))
     workdir.mkdir(parents=True, exist_ok=True)
     try:
+        apps = tag_apps(args.tag)
         exported = export_migrations(args.tag, workdir)
-        write_settings(workdir, params)
+        write_settings(workdir, params, apps)
         run_migrate(workdir, params)
         print(f"样本库已建：{params['dbname']}（tag {args.tag}，迁移文件 {exported} 个）")
-        counts = seed_data(args.dsn) if args.with_data else {}
+        counts = seed_data(args.dsn, tag=args.tag) if args.with_data else {}
         summary = summarize(args.dsn)
         print(f"  · 表 {summary['tables']} 张；旧账本 {summary['ledger']}")
         if counts:
