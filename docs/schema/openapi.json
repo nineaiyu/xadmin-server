@@ -18914,7 +18914,7 @@
   "info": {
     "description": "Django Xadmin Server",
     "title": "Xadmin Server API",
-    "version": "5.0.2"
+    "version": "5.1.0"
   },
   "openapi": "3.0.3",
   "paths": {

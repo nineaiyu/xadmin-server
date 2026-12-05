@@ -10,44 +10,269 @@
 
 ## [Unreleased]
 
-### 变更
+5.1 相对 5.0.2 为**次版本（含破坏性变更）**：迁移基线整体重建使 5.0.0 ~ 5.0.2 存量库无法
+原地升级，故提升次版本号；同时整批发布 5.0.2 以来累积的功能与 2026-11 安全审查整改。
 
-- **迁移基线重建（不兼容既有库）**：全部业务 app 迁移重新生成为全新 `0001/0002`
-  初始迁移，删除历史迁移与旧数据兼容数据迁移；4.x / 5.0.x 既有库不再支持原地升级，
-  需清库重建 + `legacy_export` / `legacy_import` 回灌（见
-  [docs/ops/upgrade-stock.md](docs/ops/upgrade-stock.md)）。新基线保留 pgvector /
-  pg_trgm 扩展创建与验证码规则种子。
+### 升级注意
 
+- **迁移基线重建（破坏性变更，影响 5.0.0 ~ 5.0.2 存量库）**：2026-10-29 全部业务 app 的
+  `0001/0002` 初始迁移在文件名不变的前提下重新生成了内容，历史迁移与旧数据兼容数据迁移
+  已删除，存量库的迁移记录与当前代码链不再对应。5.0.0 ~ 5.0.2 的库**不能原地升级**：
+  `python manage.py upgrade_check` 判定为 `legacy-chain`（退出码 1），安装器据此中止升级。
+  处置路径为「备份 → 清库重建 → 数据回灌」：旧版本执行 `legacy_export`，新版本执行
+  `legacy_import`。**回灌不是无损迁移**：只搬运组织、角色、用户、数据权限、系统与个人配置、
+  附件、公告、消息订阅、字段权限等核心数据；**审批流、动态表单、数据集 / 仪表盘 / 报表 /
+  大屏、任务中心、开放平台配置（PAT / OAuth / Webhook）、AI 知识库与会话、聊天记录、
+  登录与操作日志不在搬运面内**，重建前须评估这部分数据的去留（原库备份保留）。
+  5.0.x 的原地升级能力已在评估（结构差异与通用对齐器的覆盖度已量化），落地后另行公告。
+  四域切分之前的库（如 4.2.5）在体检判定为 `legacy-inplace-capable` 时
+  仍走原地升级（`legacy_align`，先预演后 `--apply`）。新基线保留 pgvector / pg_trgm
+  扩展创建与验证码规则种子。步骤见
+  [docs/ops/upgrade-stock.md](docs/ops/upgrade-stock.md)，决策见
+  [ADR-103](docs/adr/ADR-103-migration-baseline-rebuild-and-upgrade-paths.md)。
+- **登录态 Cookie 双模式**（`AUTH_COOKIE_HTTPONLY`，默认关）：开启后 access / refresh 均以
+  `HttpOnly; SameSite=Lax` Cookie 下发并从响应体剥离明文，JS 不可读。**发布顺序即正确性**：
+  先发服务端（开关保持关闭），再发前端，最后打开开关；回滚只需把开关关回 `false`，存量
+  HttpOnly 会话在 token 有效期内由双读继续可用。打开后仍持旧版前端 bundle 的标签页需在
+  token 过期后整页刷新一次。详见 [ADR-101](docs/adr/ADR-101-auth-cookie-dual-mode.md)。
+- **改密链路 v4 挑战协议**：新旧前端与后端的发布顺序不敏感（挑战端点不可用时前端自动回退
+  username 协议，旧前端密文服务端兼容解）。升级后须执行 `load_init_json`，使
+  `passwordChallenge:UserInfo` 权限点入库；否则非超管调用挑战端点 403，改密停留在旧协议。
+- **图标精选档（curated）成为默认构建档**：在既有库上升级前端前，须把在用图标回灌到
+  前端仓的 `scripts/icon-candidates.curated.json`（从客户库的
+  `system_menu.meta->>'icon'` 导出），否则被裁剪的菜单图标渲染为空白；回滚为一行
+  `ICON_CANDIDATES_CURATED=0 pnpm build`。
+- **Redis 持久化与 beat**：compose 的 redis 命令新增 AOF（`docker compose up -d` 会重建该
+  容器，数据卷保留）；新增周期任务 `sweep_expired_webhook_retries` 须重启
+  `xadmin-celery-beat` 后才会被调度。
+- **构建基线 Node 26**：从源码构建前端须 Node ≥ 26（`.nvmrc` 为 v26.14.0）；Node 25+ 镜像
+  不再自带 corepack，pnpm 改用 `npm i -g pnpm@11.25.0` 安装。CI 与 `Dockerfile-base` 已切到
+  Node 26。
+- **Django 6.0.11**：`__range` 查询的右值现在必须恰好两个值，动态拼接 lookup 的二开代码
+  需自查。
+- **生产环境必填 `CAPTCHA_TICKET_SECRET`**：`DEBUG=false` 下缺失即拒绝启动（系统检查
+  `captcha.E002`）。安装器与 `ops/init_config.sh` 会在空值时自动生成并回填；手工维护
+  `config.yml` 的部署须自行补齐，多实例须一致。排查见
+  [docs/ops/upgrade-5.0.md](docs/ops/upgrade-5.0.md)。
+- **内核包导入路径调整（二开 / 插件须改 import）**：`xadmin-common` 公共模块按职责拆分且
+  **无兼容 shim**——`common.base.utils` → `common.base.crypto`；`common.base.magic` →
+  `common.decorators.cache` / `common.decorators.concurrency` / `common.utils.importing`；
+  `common.core.utils` → `common.core.url_inventory`。完整映射表见
+  [xadmin-common CHANGELOG](packages/xadmin-common/CHANGELOG.md)，模块地图见
+  [docs/architecture/kernel-package.md](docs/architecture/kernel-package.md)。
+- **升级后补齐种子**：原地升级路径执行 `python manage.py load_init_json` 与
+  `python manage.py post_upgrade`（安装器升级流程已自动调用后者），清库重建路径由初始化
+  灌入种子。本版新增的权限点（改密挑战、报表 / 大屏版本与回滚、Webhook 通知设置、AI 字段
+  草案等）未入库即非超管恒 403。
 
-- **AI 动作声明按应用自动发现**：各应用可在根目录提供 `ai_declarations.py`
-  （`AI_ACTIONS`，兼容 `AI_READ_ACTIONS` / `AI_WRITE_ACTIONS`），由
-  `ai/services/actions/ai_registry.py` 在首次构建工具目录时合并；key 全局唯一、重复 fail-fast。
-  二开应用随安装自动接入，无需改动 ai 应用。
+### 安全
+
+- **登录态 Cookie HttpOnly 双模式**：开启 `AUTH_COOKIE_HTTPONLY` 后，XSS 无法再从 Cookie 或
+  登录 / 刷新响应体读取会话凭证。服务端随每次签发下发 JS 可读的 `X-Auth-Mode` 标记供前端
+  判定模式，`GET /api/identity/auth/capabilities` 的 `auth_transport` 是同一开关的只读投影；
+  刷新端点双读（body 优先、回落 Cookie）并复用认证类的 Origin / Referer 校验；认证 Cookie
+  读取收敛为单一入口 `read_auth_cookie` 并由静态守护锁定。取代
+  [ADR-099](docs/adr/ADR-099-http-only-refresh-token.md)，落地见
+  [ADR-101](docs/adr/ADR-101-auth-cookie-dual-mode.md)。
+- **MFA 加固**：OTP 防重放（`open` 改走 `check_code` 原子占位）；恢复码摘要版本化
+  （`pbkdf2$iter$salt$hash`，随机盐 + 10 万次迭代，旧无盐 sha256 兼容验证并在验证后惰性
+  升级），迁移 `mfa.0002` 把摘要列由 64 扩至 128；确认状态按请求级别写入，用 OTP 确认
+  PASSWORD 级请求只解锁对应窗口；TTL 校验防御坏缓存结构（缺键不再 500）。
+- **改密口令 v4 挑战协议**：传输加密的密钥由可预测的 username 改为服务端下发的一次性随机
+  挑战（`v4:` 前缀，5 分钟有效、重复调用轮换）；`v4:` 解密失败不回退 username 密钥（防降级），
+  存量协议保留兼容期。
+- **Webhook 重试兜底与 Redis 持久化**：新增周期任务 `sweep_expired_webhook_retries`
+  （300s 一轮、单轮上限 100 行）重派到期的失败投递，broker 丢消息后事件投递不再静默停摆；
+  compose 的 Redis 开启 AOF，broker 消息的崩溃丢失窗口由分钟级收敛到 ≤1s。详见
+  [docs/audit/2026-11-03-backend-security-fixes.md](docs/audit/2026-11-03-backend-security-fixes.md)。
+- **配置模板不再能解引用敏感加密键**：非敏感键写入 `{{ SCIM_TOKEN }}` 一类模板时渲染为掩码
+  并打 warning，普通登录用户经个人配置模板读取明文凭据的路径关闭；敏感键注册表全量参数化
+  守护，新增敏感键自动纳入。
+- **AI 链路防注入与隔离**：携带多轮历史时向 system prompt 追加历史护栏指令（历史是对话
+  记录而非指令）；动作参数解析缓存按用户隔离，修复跨用户确认态串扰；助手消息与 MCP 审计
+  结果落库前统一脱敏；MCP 工具参数体积改按 UTF-8 字节校验（原按字符数可放行约 3 倍体积）。
+- **高危动作与目录同步口径**：AI 动作 `notice.publish` 声明为高危写动作（非超管需二次
+  确认）；SCIM `/Users` 列表过滤软删用户（按 id 单查保留，供对端回查撤销）。
+- **鉴权与凭据收口**：Cookie 通道写请求补 Origin 校验开关 `CSRF_REQUIRE_ORIGIN`（默认关，
+  保持脚本直调兼容）；PAT 空 scope 须显式确认 unrestricted；改密后吊销会话；脱敏规则非法
+  pattern 在输出侧降级为分段掩码；敏感媒体命名空间默认短时效 HMAC 签名 URL 并支持绑定
+  用户；岗位成员候选接口套用数据权限；非超管禁止修改超管账号。
+- **防御纵深批**：AI 动作静态声明冲突即时检查；上传校验 / 任务导出 / 报表导出与邮件附件的
+  文件名统一经 `sanitize_filename`；Flower 代理路径白名单与代码生成产物路径兜底（防
+  zip-slip）；OpenAPI schema 缓存键加语言维度；知识库批量删除的畸形元素返回业务码而非
+  500；前端文件分类饼图 tooltip 对分类名做 HTML 转义。逐条判定见
+  [docs/audit/2026-11-06-code-review-verification.md](docs/audit/2026-11-06-code-review-verification.md)。
+- **安全基线三态与 CSP enforce 就绪**：`doctor` 按部署形态呈现 `CSRF_REQUIRE_ORIGIN` /
+  `SECURITY_HTTPS_ENABLED` / `CSP_MODE` 三项（只告警不判失败）。前两项为部署侧收紧项：
+  跨域 / 公网部署开启 `CSRF_REQUIRE_ORIGIN`；公网部署或网关已终结稳定 TLS 时开启
+  `SECURITY_HTTPS_ENABLED`（HSTS 一年且含子域，浏览器侧有记忆期，TLS 不稳定时不要开）。
+  Django 侧 `CSP_MODE` 默认 `report-only`，切 `enforce` 支持系统配置热更，`/api-docs`
+  前缀在 enforce 下不下发 CSP 头已有守护断言；灰度步骤见
+  [docs/ops/deployment-csp.md](docs/ops/deployment-csp.md)。
+- **媒体可见性契约**：模型图片（`ProcessedImageField` 原图与缩略图）维持「对全部已登录
+  用户可见」并登记为显式契约
+  （[ADR-102](docs/adr/ADR-102-media-visibility-contract.md)）；新增切换位
+  `MEDIA_MODEL_IMAGE_VISIBILITY=restricted`，可把原图与缩略图一并按记录数据权限收敛，
+  默认 `public` 行为不变。详见 [docs/ops/storage.md](docs/ops/storage.md) §5.1。
+- **依赖安全更新**：Django 6.0.8 → 6.0.11（6.0.9 / 6.0.10 / 6.0.11 均为安全发布，6.0.11
+  含两项高危修复）、tornado 6.6 → 6.6.2、dompurify 3.4.17 → 3.5.1、vue-i18n 11.4.14 →
+  11.4.25；另合入 2026-11-02 的批量安全升级（后端 aiohttp / certifi / pillow / pypdf /
+  msgpack / autobahn / pyasn1 / Twisted，前端 vue-i18n / qs / follow-redirects / vite /
+  vitest）。
+
+### 新增
+
+- **验证码企业级增强**：新增滑动 / 旋转 / 文字点选三种交互式题型，图片码并入统一协议；
+  一次性 ticket 消费，`sid` / `fp` / `aud` 强绑定与 Origin 校验；风险分级
+  （`CAPTCHA_RISK_MODE`：`off` / `shadow` / `enforce`，出厂默认 `shadow` 只评分落日志、
+  不改变放行结果）与 PoW（按 IP 预算发放，超预算降级为点选题）；验证数据洞察；设置页重组
+  （验证码独立成页，安全设置拆为登录安全 / 账号安全，渠道配置独立为通知渠道），
+  `post_upgrade` 回填重组页面的存量角色授权。运行口径见
+  [docs/ops/captcha-risk-runbook.md](docs/ops/captcha-risk-runbook.md)。
+- **仪表盘联动与实时推送**：点击维度值反向过滤同盘其他卡片（联动标签一键清除），聚合端点
+  支持请求级 `filters`；自动刷新新增「实时（推送）」档，经 `ws/dashboard/<pk>` 通道按观察者
+  聚合推送（beat 周期触发）；看明细下钻抽屉、快照导出合成长图、全局密度偏好 `UiSize`。
+- **Webhook 通知渠道**：站点级转发端点，消息与目标用户整体 POST 到配置端点，签名与开放
+  平台事件投递同口径；出站走 `pinned_request` 统一出口；「开启但 URL 缺失」自动降级为
+  不可用；消息设置页新增 Webhook 页签。
+- **报表设计 / 大屏布局版本化与乐观锁**：保存即记版（默认保留最近 20 版），支持查看历史
+  版本与回滚（回滚本身再记一版）；写请求携带 `base_version`，与当前版本不一致即 400，
+  阻止后写覆盖（[ADR-098](docs/adr/ADR-098-report-screen-versioning.md)）。
+- **审计日志 cursor 深分页**：操作 / 登录 / 个人登录日志支持 `cursor` keyset 顺序翻页，
+  响应带 `next_cursor` / `has_more`；跳页或自定义排序回退 page 模式，非法 cursor 返回 400。
+- **AI 能力扩展**：AI 主动日报（只读聚合审批待办 / 监控告警 / 异常请求 / 任务失败 / AI 用量，
+  开关 `AI_DAILY_REPORT_ENABLED` 默认关）；代码生成器 AI 字段草案（自然语言生成草案，逐项
+  人审后进入既有管线，开关 `AI_CODEGEN_DRAFT_ENABLED` 默认关）；MCP 工具治理（服务器级
+  日配额 `daily_call_limit`、调用审计报表与行级调用记录）。
 - **AI 动作面补全**：动作由 60 个扩至 105 个（102 声明式 + 3 内置），补充岗位 / 登录策略 /
   账号巡检 / 开放平台 / 任务中心 / 审批流实例与定义 / 报表与大屏 / 表单提交 / 通知模板 /
   文件访问记录 / 安全策略读取等只读能力；新增 `settings/ai_declarations.py`。
-- **AI 动作跟随模块裁剪**：声明可标注 `modules`，停用模块后动作从工具目录移除且拒绝执行
-  （内部 dispatch 绕过 ASGI 模块网关，故在目录/草稿/执行三处统一判定）。
-- **代码生成器**：产物改用 `AI_ACTIONS`；`--with-module` 时自动标注 `modules`；
-  同一应用多模型按生成块合并（重复生成幂等），修复多模型场景共享文件多空行导致的
-  ruff format 失败。
 - **字段类型补全**：元数据词表新增 `url` / `decimal` / `rich_text` / `password`；
   新增 `RichTextField`（入库 bleach 白名单净化）与 `PasswordField`；`DecimalField`
-  随元数据下发 `decimal_places`，`ColorField` 支持 `predefine` 预设色板。
+  随元数据下发 `decimal_places`，`ColorField` 支持 `predefine` 预设色板。字段与渲染通道的
+  对应关系见 [docs/architecture/field-types.md](docs/architecture/field-types.md)。
+- **全局搜索与消息订阅**：搜索命中携带 `search_field`，跳转列表页时按命中字段直接过滤；
+  `register_search_provider` 开放二开注册搜索源（key 冲突 fail-fast）；系统消息支持个人
+  自选订阅渠道（收件人按「系统 ∪ 自选」并集），主机阈值告警开放自选。
+- **大屏主题化与画布增强**：`Screen` 新增 `theme`（dark / light / auto）与 `theme_color`
+  （留空跟随站点主色），投屏页按主题渲染并新增本机主题面板；自由画布补媒体窗格、动画字段
+  与富文本编辑器增强。
+- **审批**：流程定义新增发起人角色限制 `initiator_roles`（发起 / 批量发起 / 委托链路联动
+  校验）；讨论区支持 @ 提及联想与正文高亮。
+- **站点级外观包导入导出**：偏好面板「更多」菜单可将当前界面偏好导出为 JSON；导入（仅
+  超管）逐键校验，未知键 / 值形态不符 / 版本过新整体拒绝，不做部分导入。
+- **源码部署配置生成 `ops/init_config.sh`**：一条命令生成 `config.yml`（随机密钥、幂等回填
+  空缺项、同步 compose 凭据缓存），并自动推导 `ALLOWED_HOSTS` / `TRUSTED_PROXY_IPS`；
+  源码部署简化为 `init_config` → compose up → `init_data` 三步。
+- **部署自检扩容**：`doctor` 新增安全基线三态、Redis 持久化（AOF）、beat 调度存活三项检查。
+- **演示模式**：演示角色改为 allow-list 并新增「演示只读扩展」数据权限，菜单 / 权限 / 日志 /
+  文件 / 导出 / 监控 / 任务 / 通知 / 在线用户等系统治理页面可只读演示；演示部门改为顶层
+  租户，新增用户 / 写入 / 只读三条数据权限。
+- **组件 Playground 与「问 AI」入口**：新增 `/playground` 静态路由组（组件注册表 + 分组
+  索引 + 展示 / 布局 / 输入三张示例页）；命令面板新增「问 AI」，经 `?q=` 直达 AI 控制台并
+  预填输入。
 
 ### 变更
 
-- **`PhoneField` 写入口径收紧**：默认捆绑格式校验；解析失败不再静默补 `+86`，改为
-  抛出校验错误；空值统一按 `allow_blank` / `allow_null` 收口。依赖历史「解析失败补
-  地区码」行为的二开字段须显式声明 `country="CN"` 并关闭默认校验（`validate=False`）。
-- **`ColorField` 增加服务端格式校验**：仅接受 `#rgb/#rgba/#rrggbb/#rrggbbaa`、
-  `rgb()/rgba()/hsl()/hsla()` 与 CSS 颜色名，与水印颜色校验共用同一常量。
+- **数据权限：显式 action 覆盖与 list 缺省回退**
+  （[ADR-097](docs/adr/ADR-097-data-scope-list-anchor.md)）：当前 action 存在可编译的显式
+  授权时只使用「通用 + 当前 action」，否则回退同资源 list 授权；修复非超管在角色管理页
+  「授权预览」返回 400。list 与 detail 都配置时 detail 不再叠加 list 规则（可以比 list 更窄，
+  「列表可见但详情 404」成为合法状态，上线前复核同时绑定两者的授权）；试算结果新增
+  `scope_mode` 与授权 `selected` 标记。
+- **AI 动作声明按应用自动发现**
+  （[ADR-096](docs/adr/ADR-096-ai-action-declaration-discovery.md)）：各应用可在根目录提供
+  `ai_declarations.py`（`AI_ACTIONS`，兼容 `AI_READ_ACTIONS` / `AI_WRITE_ACTIONS`），由
+  `ai/services/actions/ai_registry.py` 在首次构建工具目录时合并；key 全局唯一、重复 fail-fast。
+  二开应用随安装自动接入，无需改动 ai 应用。
+- **AI 动作跟随模块裁剪**：声明可标注 `modules`，停用模块后动作从工具目录移除且拒绝执行
+  （内部 dispatch 绕过 ASGI 模块网关，故在目录/草稿/执行三处统一判定）。
 - **AI 动作注册表位置变更**：集中声明文件 `ai/utils/ai_api_registry.py` /
   `ai_registry_ops.py` / `ai_registry_infra.py` / `ai_registry_org.py` /
   `ai_builtin_actions.py` 移除，声明下沉到所属应用（请假→`approval`、动态表单→`dataset`、
   首页统计→`system`）；`ai/services/actions/ai_actions.py` 只保留目录构建 / 草稿解析 / 权限双门 /
   执行收口 / 审计。`ai.services.api_action_specs()` 与 OpenAPI 元数据派生仍为同一入口。
+- **代码生成器**：产物改用 `AI_ACTIONS`；`--with-module` 时自动标注 `modules`；
+  同一应用多模型按生成块合并（重复生成幂等），修复多模型场景共享文件多空行导致的
+  ruff format 失败。CLI 新增 `--field-class`（专用字段类此前仅 GUI 可达），GUI 与 CLI 的
+  模板同源判定由守护测试锁定。
+- **`PhoneField` 写入口径收紧**：默认捆绑格式校验；解析失败不再静默补 `+86`，改为
+  抛出校验错误；空值统一按 `allow_blank` / `allow_null` 收口。依赖历史「解析失败补
+  地区码」行为的二开字段须显式声明 `country="CN"` 并关闭默认校验（`validate=False`）。
+- **`ColorField` 增加服务端格式校验**：仅接受 `#rgb/#rgba/#rrggbb/#rrggbbaa`、
+  `rgb()/rgba()/hsl()/hsla()` 与 CSS 颜色名，与水印颜色校验共用同一常量。
+- **登录 / 注册 / 找回密码链路收敛**：登录态 token 签发统一经 `issue_session_token`
+  （原 7 处拷贝收敛），接口契约不变；`identity/utils/auth.py` 拆为包（导入面不变）；流程
+  说明见 [docs/architecture/auth-flows.md](docs/architecture/auth-flows.md)。
+- **登录标识唯一约束**：`email` / `phone` 增加活跃唯一约束（迁移含存量重复预检），验证码
+  场景与换绑再认证收紧。
+- **数据集取值口径**：执行 / 聚合 / 报表 / WS 推送统一套用值级脱敏，聚合字段 fail-closed；
+  请求级 `filters` 与字段权限求交，过滤器上限 20 条。
+- **WebSocket 鉴权语义**：鉴权改为 accept 后 `close(4401 / 4403)`，匿名用户按
+  `is_authenticated` 判定。
+- **导出与 AI 连通性测试**：导出逐行流式落临时文件（`FileResponse`）；AI 档案连通性测试
+  下沉 celery（test / test-result 两段式）。
+- **菜单与权限点**：菜单查询统一按 `rank`、`pk` 排序，消除并列时侧栏顺序跨会话漂移；视图
+  与 `@action` 的 docstring 首行统一为菜单显示名并新增门禁 `check_menu_titles`（二开须
+  遵守）；权限预览的菜单标题按词条翻译、部门数据权限改为规则表排版。
+- **后端分层归位**：敏感操作审批引擎各模块的 `utils/approval` 迁至 `services/approval`
+  （旧路径保留兼容 shim）；流程定义 / 审批规则的事务方法由序列化器下沉到 services；
+  `message` 收拢 `chat` / `ws` 子包。
+- **前端界面与交互精修**：设计令牌体系化（字重 / 间距 / 尺寸 / 行高 / z-index 令牌化并配套
+  门禁）；列表页骨架收敛（页面头 → 搜索区并入表格卡 → 工具栏 → 表格）；菜单激活回实心
+  主色块、表头灰底带、正文行高 1.5、控件圆角 6px；页签恢复浏览器页签形；移动端顶栏收敛
+  （搜索 / 通知直挂，动作类收进「更多」）；viewport 不再禁用缩放，登录页适配窄视口。
+  设计文档与对照截图见 `xadmin-client/docs/design/`。
+- **首页性能**：欢迎页移除入场动画并预占位活跃用户卡（生产口径 LCP 792→244ms）。
+- **前端门禁与基建**：新增 `viewport-heights` / `request-races` / `candidate-lists` /
+  `spacing-literals` / `size-literals` 门禁与裸表格基线（只减不增）；axe-core 无障碍扫描
+  进 E2E；`check:e2e-waits` 治理盲等等待；新增单函数 ≤ 100 行门禁；无感刷新收敛为单飞
+  原语 `utils/http/refreshToken.ts`（axios 与 WS 共用）。
 - 新增 90 条 AI 动作文案的中文翻译（`locale/zh`），en 目录同步登记。
+
+### 修复
+
+- **分片上传合并长事务**：`complete` 由「行锁 + 全量合并 I/O + 落库」单事务改为两段式状态机
+  ——短事务 CAS 认领 `PENDING→MERGING` → 锁外合并 → 短事务收口 `MERGING→COMPLETED`；
+  并发 complete 只有一方进入合并，崩溃残留按认领时间过期后退回续跑。
+- **异步导入 / 导出任务丢失**：worker 崩溃 / 宿主重启后记录永久停在 RUNNING，两任务补
+  `acks_late=True`（终态守卫保证重投幂等）；新增 `check_task_acks` 门禁，要求每个
+  `@shared_task` 显式声明投递语义。异步任务请求补齐字段权限上下文，非超管导入恢复可用。
+- **内核修复**：`CacheSortedSet.exist` 把 rank 0 误判为不存在；`cached_method` 增加容量上限
+  与 FIFO 淘汰（防高基数 key 下内存只增不减）；操作日志落库失败由静默吞掉改为 Prometheus
+  计数 `xadmin_operation_log_writes_total{result=failed}`，审计丢失窗口可告警。
+- **`DataPermission.name` 改条件唯一索引**：软删进回收站后名称可被新规则复用，与角色 / 菜单
+  的条件唯一范式一致。
+- **AI 链路缺陷**：内部 dispatch 绕过中间件导致写操作不进操作日志、敏感操作告警不触发，现按
+  中间件同口径补记；语义审计补全 `creator`（AI 观测按操作人筛选不再缺失）；上传文档分块
+  重建与文档行落库同事务（消除可被全用户检索到的孤儿块）；流式请求非 200 时释放客户端与流
+  响应；连通性测试异常改固定文案（原文只进日志）。
+- **权限与访问控制**：非超管的聊天室自信息被字段权限裁空（自发消息被当作他人消息靠左
+  渲染）；在线会话无适用数据权限时回落「本人 + 本部门子树」；引用保护的计算器异常不再被
+  吞成「零影响」，改按有影响处理（fail-closed）。
+- **审批与派发**：超时提醒判重改用 `cache.add` 原子占位（消除并发双发）；流程分支路由仅
+  允许指向后续节点；报表派发增加原子占位与失败回滚，修复 worker 停机积压后的并发重复派发。
+- **AI 配置档案搜索区在窄屏被压瘪**：三分栏设置页内沿用默认 4 列搜索栅格（标签 100px 后
+  输入框只剩 0 宽、无法输入），「档案名称 / 模型」搜索实际不可用；该页搜索列改为按页宽分档
+  （中等屏 2 列 / 大屏 3 列）后输入恢复正常，对应 E2E 用例同步复绿。
+- **审计与告警**：敏感操作告警的节流键补用户维度，且投递失败时回滚节流位（原为任一用户
+  触发即抑制同路径他人告警、失败后 60s 静默）；原文通道审计的 path / method 按列宽截断，
+  超长 path 不再被数据库拒绝而静默丢失。
+- **缓存失效**：标签下拉缓存按实际使用过的 limit 集合并集失效（原只删 limit=200 的键）。
+- **配置脚本**：`init_config.sh` 感知块形态键的读写（原会残留缩进子项产生非法 YAML）、自动
+  写入 `TRUSTED_PROXY_IPS`、`ALLOWED_HOSTS` 为空时按本机 IP 推导（避免 fail-fast 启动循环）。
+- **表单选项截断提示**：数据源超限时响应返回 `truncated` 标记，前端仅按该标记提示（原按
+  非空 `detail` 判断，打开页面即误弹）。
+- **验证码**：修复会话 sid 复用、验签时钟偏差、动作 / 票据绑定、题型兜底与图像渲染缺陷。
+- **IM 与短信**：IM token 有效期改读供应商下发值（三家键名差异各自适配，异常值回落保守
+  假设）；短信供应商原文改固定文案，原文只进日志。
+- **前端运行时缺陷**：Cookie 模式下 access Cookie 自然过期后被强制登出，改为走单飞刷新；
+  仪表盘自动刷新档位与 MCP 调用记录抽屉因 `defineModel` / `v-model` 错位而失效；授权树在
+  慢环境下勾选静默丢失；侧栏手风琴切换时的阶梯滚动；登录日志在线态 `-1` 被当作台数渲染；
+  令牌刷新失败重复弹窗或渲染 `[object Object]`；七种布局的响应式与隐藏态；列表操作列与
+  时间列宽。
+- **内置 `test` 角色授权缺口**：补齐 5 项只读授权（identity 角色页预览与回收站、系统模型
+  字段详情、消息订阅详情），并纳入守护角色防再漂移。
 
 ## [5.0.2] - 2026-10-19
 
