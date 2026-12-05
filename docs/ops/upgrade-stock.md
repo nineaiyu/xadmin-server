@@ -1,15 +1,17 @@
 # 存量库升级通道（版本间迁移口径）
 
-> **一句话结论（2026-10-29 当前基线）**：**仅全新空库支持直接建库**；既有 4.x / 5.0.x 库
-> 一律按本文 §五清库重建 + §七回灌，不承诺原地升级。升级前先跑
-> `python manage.py upgrade_check`，按判定处置，不要按版本号自行判断。
+> **一句话结论（2026-10-29 当前基线）**：**仅全新空库支持直接建库**。既有库按本文处置：
+> **四域切分前的 4.x 库（如 4.2.5）在体检判 `legacy-inplace-capable` 时原地升级**（§2.2）；
+> **其余情况（含全部 5.0.0 ~ 5.0.2 库）一律清库重建 + 回灌**（§五、§七，有数据损失面）。
+> 升级前先跑 `python manage.py upgrade_check`，按结论与退出码处置，不要按版本号自行判断。
 >
-> **历史口径**：5.0 曾支持四域切分之后的 4.2.5 库经 `upgrade_ledger --apply` 原地升级；
-> 当前基线已整体重建迁移，该通道不再适用，历史说明保留在下方。
+> **历史口径**：5.0 曾在「四域切分之后、5.0 合并之前」的 4.x 链上支持 `upgrade_ledger --apply`
+> 账本认领；2026-10-29 当前基线整体重建迁移后该通道不再适用（命令保留作兼容，对任何存量库为
+> no-op，**不是升级步骤**），历史说明保留在下方。
 
 ## 一、为什么会有「不能直接升级」的库
 
-2026-10 期间，迁移链经历过四轮**清库重建式**整理（业务 app 历史迁移全部删除、按当前模型
+2026-10 期间，迁移链经历过五轮**清库重建式**整理（业务 app 历史迁移全部删除、按当前模型
 重新生成全新初始迁移）：
 
 | 轮次 | 范围 | 依据 |
@@ -18,55 +20,55 @@
 | 第二轮 | system `0004~0011` 合并；dataset / approval / ai / message 全链合并为单一初始迁移；表归域改名 | [ADR-084](../adr/ADR-084-migration-squash-2026h2.md) |
 | 第三轮 | system 拆分为 identity / file / audit / task 四域，全业务 app 迁移再次重建 | [system四域切分映射-2026.10.md](../plans/system四域切分映射-2026.10.md) |
 | 第四轮（5.0） | 全部业务 app 收敛为初始迁移（每 app `0001_initial`，必要时 `0002_initial`），表结构与 4.2.5 逐行等价 | [升级 5.0](upgrade-5.0.md) |
-| 第五轮（2026-10-29） | 全部业务 app 再次重建为全新 `0001/0002` 基线，不保留历史迁移与数据兼容 | 本次变更 |
+| 第五轮（2026-10-29） | 全部业务 app 再次重建为全新 `0001/0002` 基线，不保留历史迁移与数据兼容 | [ADR-103](../adr/ADR-103-migration-baseline-rebuild-and-upgrade-paths.md) |
 
 重建后，旧版库的 `django_migrations` 记录与当前代码链**不再对应**（记录名不存在于
 代码中，或同名迁移的内容已变化导致表结构漂移）——直接执行 `migrate` 会造成迁移状态
-错乱。`upgrade_check` 命令就是为识别这两种情况而存在的。
+错乱。`upgrade_check` 命令就是为识别这些情况而存在的。
 
-**分界线**：支持原地升级的基数是**四域切分之后**的 4.x 链——用户 / 文件 / 日志 / 任务已各自成域，
-表名为 `identity_userinfo` / `identity_deptinfo` / `file_uploadfile` / `audit_operationlog` 等。
-5.0 的第四轮合并对这条链是**账本认领**而非结构重建（表结构等价，见 §三），因此它可持续原地升级。
+**「同名陷阱」是本轮的关键**：第五轮与以往不同——它把各业务 app 的 `0001_initial` /
+`0002_initial` **按原文件名原地重写**（22 个基线迁移内容变化、23 个增量迁移删除）。Django 以
+迁移名判定「已应用」，所以 5.0.x 建出的库里 `identity.0001_initial` 早已记为已应用，重写后的
+内容永远不会执行：`migrate` 不报错，库却永久停在旧定义上（例如
+`identity_userinfo.otp_secret_key` 仍是 `varchar(64)`，而模型已要求 `varchar(256)`）。
 
-**四域切分之前**的库（表名仍是 `system_userinfo` / `system_deptinfo` / `system_uploadfile` /
-`system_operationlog`，字段集也更少）**不在等价范围内**：账本认领只写迁移记录，既不会重命名表、
-也不会补齐列。这类库由 `upgrade_check` 单独判定为 `legacy-chain-pre-split`，按 §五 清库重建 +
-§七 回灌处置——**不要**按版本号自行判断「版本够了就能原地升级」。
+**分界线**：原地升级只适用于**四域切分之前**的 4.x 库（表名仍是 `system_userinfo` /
+`system_deptinfo` / `system_uploadfile` / `system_operationlog`，字段集也更少）——它们与当前
+结构差异是「表改名 + 补列 + 补表」，可由结构对齐器自动收敛（§2.2）。切分**之后**的 4.x 链与
+5.0 合并链只差迁移文件的组织方式，但第五轮重建已把它替换为同名不同内容的基线：那条链上的库
+（`identity_userinfo` 等新表名 + 旧列定义）**没有无损原地升级路径**，只能清库重建。
 
 ## 二、支持矩阵（先判断你的库属于哪一档）
 
-> **2026-10-29 新基线**：下表是 5.0 历史口径，**仅「本次基线创建的全新库」适用**；
-> 4.x / 5.0.x 既有库一律清库重建 + 回灌（§五、§七），不再承诺原地升级。
+### 2.1 5.0.0 ~ 5.0.2 存量库 → 下一版本（**当前不支持原地升级**）
 
-| 库的来源 | `upgrade_check` 结论 | 处置 |
-|----------|----------------------|------|
-| 四域切分之后的 4.x 链创建（含全新安装） | `legacy-chain-reconcilable` | **账本认领**（§四 第 4 步）→ `migrate`（5.0 起） |
-| 四域切分之前的库（`system_userinfo` 等旧表名） | `legacy-chain-pre-split` | 清库重建 + 回灌（§五、§七）；**不要 migrate** |
-| 5.0 迁移链创建（全新安装）或已认领的库 | `up-to-date` / `needs-migrate` | 标准升级流程（§四） |
-| 2026-10 四轮重建之前的旧版库 | `legacy-chain` | 清库重建（§五） |
-| 迁移记录完整但表结构缺表/缺列 | `schema-drift` | 人工排查（§三 处置表；通常是混用旧版代码/库或被人工改过结构） |
+> 该结论按当前状态记录：5.0.x 与当前基线的结构差异真实存在（AI 文档 ingest 列、审批规则
+> `initiator_roles` / 审批实例 `source_instance_id`、聊天唯一约束、MFA 哈希扩列等）。若后续评估出
+> 5.0.x 的原地升级能力，本节与各文档对应小节会一并更新，不改变其余口径。
 
-> **切分前的库将获得原地升级能力（已立项）**：同库结构对齐（表改名 + 补列 + 权限与存量串重指 +
-> 账本重写）替代清库重建，二开迁移图用历史链兼容包解决——决策见
-> [ADR-094](../adr/ADR-094-inplace-upgrade-for-legacy-libraries.md)、方案与分期见
-> [原地升级立项与方案-2026.10.md](../plans/原地升级立项与方案-2026.10.md)。**分批交付前，本文 §五、§七
-> 的清库重建 + 回灌仍是切分前旧库的唯一路径**。
->
-> 认领的适用边界：**只对 4.2.5 链（白名单见 `system/utils/platform/migration_ledger.py`
-> 的 `LEGACY_4X_CHAIN`）生效**，且要求表结构体检无缺表/缺列——即「库结构与合并链等价」。
-> 白名单之外的游离记录一律拒绝（`legacy-chain`），不做自动认领：更早的重建轮次涉及表改名
-> 与字段演进，自动认领的等价性无法可靠保证。
+由 `v5.0.0` / `v5.0.1` / `v5.0.2` 建出的库，`upgrade_check` 判 **`legacy-chain`（退出码 1）**，
+输出形如：
 
-## 三、升级前体检与账本认领
+- 未知游离记录 1 条：`audit.0003_operationlog_trgm_indexes`（当前链已换成
+  `audit.0003_operationlog_idx_oplog_mod_obj_created`）；
+- 表结构：缺失 4 张表、缺列 13 处（启用 demo 应用的库为 14 处）——重建时并入同名基线的新表 / 新列；
+- 列定义漂移：`identity_userinfo.otp_secret_key` 应为 `varchar(256)`、实际 `varchar(64)`。
 
-```bash
-python manage.py upgrade_check           # 人类可读报告（只读）
-python manage.py upgrade_check --json    # JSON 输出（供脚本 / 安装器消费）
-python manage.py upgrade_ledger          # 迁移账本对账（只读，默认）
-python manage.py upgrade_ledger --apply  # 认领账本（写迁移记录，不执行 DDL）
-```
+**处置（唯一路径）**：备份 → 清库重建 → 旧版本 `legacy_export` / 新版本 `legacy_import` 回灌，
+步骤见 §五 / §七。**不要**删除游离记录、跳过预检（`SKIP_UPGRADE_CHECK=1`）或手工 `migrate`——
+同名迁移不会重跑，得到的只会是「记录看着对、结构不对」的库。
 
-**切分前旧库的原地升级通道（立项推进中，分批交付）**
+> ⚠️ **数据损失面（必须在升级告知里写明）**：清库重建 + 回灌**不是无损迁移**。回灌只搬运组织、
+> 角色、用户、数据权限、系统与个人配置、附件、公告、消息订阅、字段权限等核心数据；**审批流、
+> 动态表单、数据集 / 仪表盘 / 报表 / 大屏、任务中心、开放平台配置（PAT / OAuth / Webhook）、
+> AI 知识库与会话、聊天记录、登录与操作日志不在搬运面内**，重建前须评估这部分数据的去留
+> （原库备份保留，必要时人工迁移）。
+
+### 2.2 四域切分前的 4.x 库（如 4.2.5）→ 原地升级（条件成立时）
+
+这类库**只有**在体检判 `legacy-inplace-capable`（退出码 0）时原地升级；判
+`legacy-chain-pre-split`（退出码 1，输出里列出阻断项）时按 §五 + §七 清库重建 + 回灌。
+早于 4.2.5 的版本不在原地升级范围内（安装器直接拒绝，只支持清库重建）。
 
 ```bash
 # 结构差异报告（只读）：给出「表改名 / 补列 / 由 migrate 新建 / 阻断项」四类结论
@@ -78,62 +80,68 @@ python manage.py legacy_align --probe [--tag v4.2.5]   # 四态退出码：0 需
 # 不只看退出码：目标镜像没有该命令时 manage.py 以 1 退出，与「已一致」同码。
 # 二开 app 的旧引用改写（FK 目标 / 依赖节点），默认只出 diff
 python manage.py legacy_rewrite_app_refs --app-path ../my_app --tag v4.2.5 [--apply]
-# 一键（安装器 + 含原地升级能力的目标镜像）：判定 → 预演 → 确认 → 执行 → 复检 → 账本 → migrate → post_upgrade
+# 一键（安装器 + 含原地升级能力的目标镜像）：判定 → 预演 → 确认 → 执行 → 复检 → migrate → post_upgrade
 cd /opt/xa-installer-5x && INPLACE_ALIGN=1 ./xadmin.sh upgrade <目标版本>
-# 注意：5.0.1 及更早镜像不含 legacy_align，探询会判为「无法判定」并降级为标准路径；
-# 切分前旧库请升级到 5.0.2+（或按 §五 / §七 清库重建 + 回灌）。
 # 旧结构样本库（验证靶）：用历史 tag 的迁移真实建库，可灌样本数据
 python ops/legacy_sample_db.py --tag v4.2.5 --dsn "postgresql://.../xadmin_legacy_sample" --with-data
 ```
 
-当前覆盖范围与边界见 [原地升级立项与方案-2026.10.md](../plans/原地升级立项与方案-2026.10.md) §八：
-**结构对齐（表改名 / 补列 / 补表 / 补索引与约束 / 前置扩展）+ 内容类型与存量字符串重指 + 迁移账本重写已可一键执行**
-（实测 4.2.5 结构：改名 14 张 / 建表 78 张 / 补列 178 / 补索引 56 / 补约束 16，数据与主键原样保留，
-复检残留改名 0、缺失表 0）；剩余的人工复核项（可调用默认值的 NOT NULL 列、目标端已删除的旧列、
-列类型变更）与三方 app 的版本增量在报告里逐条列出。
+覆盖范围与边界见 [原地升级立项与方案-2026.10.md](../plans/原地升级立项与方案-2026.10.md) §八：
+**结构对齐（表改名 / 补列 / 补表 / 补索引与约束 / 前置扩展）+ 内容类型与存量字符串重指 + 迁移账本
+重写已可一键执行**（实测 4.2.5 结构：改名 14 张 / 建表 78 张 / 补列 178 / 补索引 56 / 补约束 16，
+数据与主键原样保留，复检残留改名 0、缺失表 0）；剩余的人工复核项（可调用默认值的 NOT NULL 列、
+目标端已删除的旧列、列类型变更）与三方 app 的版本增量在报告里逐条列出。
 
 **安装器已接线**（探询 → 预演 → 确认 → 执行；`INPLACE_ALIGN=1` 无人值守、`SKIP_INPLACE_ALIGN=1` 跳过），
 **真实 4.2.5 库已完成一站式实机验证**（2026-10-17：827 用户 / 15.6 万日志 / 二开表；结构复检残留 0、
 数据逐表零差异、`upgrade_check`=up-to-date、收尾自动补字段白名单）；`v4.1.3` / `v4.2.3` / `v4.2.5`
 三代结构样本同样全绿。升级前请务必先备份，并先跑 `upgrade_check --dsn ... --tag ...` 看判定与阻断项。
 
-`upgrade_check` 输出三个层面：迁移记录对账（已应用 / 待应用 / 4.x 游离 / 未知游离）、
-表结构体检（缺失表 / 缺列）、结论与处置建议。退出码：`0` = 可继续升级；`1` = 需人工介入。
+### 2.3 七种体检结论与处置
 
-| 结论 | 含义 | 处置 |
-|------|------|------|
-| `up-to-date` | 库与当前代码一致 | 无需迁移 |
-| `needs-migrate` | 存在未应用迁移（含全新空库） | 执行 `python manage.py migrate`（§四） |
-| `legacy-chain-reconcilable` | 库来自四域切分后的 4.x 链、表结构一致，账本待认领 | `python manage.py upgrade_ledger --apply` → `migrate`（§四） |
-| `schema-drift` | 记录完整但缺表/缺列 | 核对库的来源与版本；确认结构被人工改过则先修复，否则按 §五 清库重建 |
-| `legacy-chain-pre-split` | 库结构停留在四域切分之前（旧表名 `system_userinfo` 等） | **不要 migrate**，按 §五 清库重建 + §七 回灌 |
-| `legacy-chain` | 存在不在当前代码链中的迁移记录（其他旧版链路） | **不要 migrate**，按 §五 清库重建 |
+| 结论 | 退出码 | 含义 | 下一步 |
+|------|--------|------|--------|
+| `up-to-date` | 0 | 库与当前代码一致 | 无需迁移 |
+| `needs-migrate` | 0 | 存在未应用迁移（含全新空库） | `python manage.py migrate` → `post_upgrade`（§四） |
+| `legacy-inplace-capable` | 0 | 切分前旧库，结构差异可自动对齐 | §2.2 原地升级（先预演再 `--apply`） |
+| `legacy-chain-reconcilable` | 0 | 游离记录全部命中历史 4.x 白名单（不对应任何已发布版本），仅作兼容保留 | 按标准流程升级（§四），不需要手工认领 |
+| `schema-drift` | 1 | 记录完整但缺表 / 缺列，或定长 varchar 长度与模型声明不符 | 核对版本来源与结构变更；旧版同名迁移的漂移库按 §五 清库重建 |
+| `legacy-chain-pre-split` | 1 | 切分前旧库，且存在无法自动对齐的阻断项 | 处理阻断项，或 §五 + §七 |
+| `legacy-chain` | 1 | 存在不在当前链中的迁移记录（**含全部 5.0.0 ~ 5.0.2 库**） | §2.1 / §五 + §七（有数据损失面） |
 
-`upgrade_ledger` 的对账/认领口径（幂等）：
+## 三、升级前体检（只读）
 
-- `consistent`：迁移记录与当前链一致（全新库 / 已认领）——no-op；
-- `reconcilable`：删除 4.x 游离记录 + 把合并链未记录的迁移补记为已应用（**不执行 DDL**）；
-- `unsupported`：存在未知游离记录或表结构漂移——拒绝写入，退出码 1。
+```bash
+python manage.py upgrade_check           # 人类可读报告（按结论与退出码处置）
+python manage.py upgrade_check --json    # JSON 输出（供脚本 / 安装器消费）
+```
+
+输出四个层面：迁移记录对账（已应用 / 待应用 / 4.x 游离 / 未知游离）、表结构体检（缺失表 /
+缺列 / 列定义漂移）、结论与处置建议、退出码（`0` = 可继续升级；`1` = 需人工介入）。
+
+**账本认领的定位**：`upgrade_ledger` 命令保留作兼容（三方代码可能调用），但自 2026-10-29 基线
+重建起，它对任何存量库都是 no-op，**不是升级步骤**，任何流程都不需要手工执行 `--apply`；
+`post_upgrade` 首步会调用一次（行为不变，仅作兼容）。
 
 > 说明：向量列（`ai_aiknowledgechunk.embedding_vector`）随 pgvector 扩展可选，
 > 扩展缺失的库该列不存在属设计内降级（检索回退词频通道），不参与漂移判定。
->
-> 两个命令同时被安装器升级流程调用（见 §六）；也可以在任意版本上单独执行。
+> 列定义漂移检查只看模型声明为定长 `varchar(n)` 的列，且待应用迁移（`AlterField`）会改写的列
+> 不计入（那是 `migrate` 的正常增量）。
 
-## 四、标准升级流程（库可原地升级）
+两个命令同时被安装器升级流程调用（见 §六）；也可以在任意版本上单独执行。
 
-前置：`upgrade_check` 结论为 `up-to-date` / `needs-migrate` / `legacy-chain-reconcilable`。
+## 四、标准升级流程（库可原地升级 / 已是当前链）
+
+前置：`upgrade_check` 结论为 `up-to-date` / `needs-migrate`（`legacy-chain-reconcilable` 同此流程）。
 
 1. **备份先行**：确认最近一次 `db-backup` 产出完好（或手动 `pg_dump` 一次）；
 2. 读 Release Notes 的「升级注意」段落；
 3. 拉取新版本并**先体检**：`python manage.py upgrade_check`；
-4. **账本认领**（结论为 `legacy-chain-reconcilable` 时）：`python manage.py upgrade_ledger --apply`
-   ——删除 4.x 游离记录并把合并链迁移补记为已应用，不执行 DDL；随后 `python manage.py migrate`
-   （预期 `No migrations to apply`；若仍有待应用迁移即是真迁移，按常规执行）；
-5. 按 [deployment-upgrade.md §6.1](deployment-upgrade.md) 执行迁移与滚动重启（单实例迁移 → 重启 → healthz 四项全 `true`）；
-6. 涉及新增菜单/权限点、文案或 API 前缀调整的版本，执行 `python manage.py post_upgrade`
-   （内含账本认领 → API 前缀平移 `migrate_api_prefixes --apply` → 种子导入 → 语言包编译 → 缓存失效；安装器已自动调用）；
-7. 验证：`python manage.py upgrade_check` 复跑应为 `up-to-date`；再做登录冒烟。
+4. 按 [deployment-upgrade.md §6.1](deployment-upgrade.md) 执行迁移与滚动重启
+   （`python manage.py migrate` → 单实例迁移 → 重启 → healthz 四项全 `true`）；
+5. 涉及新增菜单/权限点、文案或 API 前缀调整的版本，执行 `python manage.py post_upgrade`
+   （API 前缀平移 `migrate_api_prefixes --apply` → 种子导入 → 语言包编译 → 缓存失效；安装器已自动调用）；
+6. 验证：`python manage.py upgrade_check` 复跑应为 `up-to-date`；再做登录冒烟。
 
 回滚以**备份恢复**为准（Django 迁移原则上不做反向回滚），见 [deployment-upgrade.md §6.2](deployment-upgrade.md)
 与 [runbook.md](runbook.md) 的「migrate 卡住 / 恢复」条目。
@@ -157,18 +165,22 @@ docker exec xadmin-server python manage.py upgrade_check  # 结构是否 up-to-d
 ## 五、清库重建流程（旧链库，或明确不要旧数据）
 
 > **语义边界**：迁移链重建按「大版本升级、不兼容老数据」口径执行——**数据不会自动迁移**。
-> 演示/测试环境直接重灌种子即可；真实业务数据需在重建前自行导出（见第 2 步），重建后按
-> 新结构核对导入。**重建不可逆，备份是唯一退路**。
+> **重建 + 回灌不是无损迁移**：回灌（§七）只搬运组织、角色、用户、数据权限、系统与个人配置、
+> 附件、公告、消息订阅、字段权限等核心数据；**审批流、动态表单、数据集 / 仪表盘 / 报表 / 大屏、
+> 任务中心、开放平台配置（PAT / OAuth / Webhook）、AI 知识库与会话、聊天记录、登录与操作日志
+> 不在搬运面内**。重建前须评估这部分数据的去留（原库备份保留，必要时人工迁移）。
+> **重建不可逆，备份是唯一退路**。
 
 1. **备份**：`pg_dump` 全库留档（保留到升级验收通过之后）；
 2. **导出需要保留的业务数据**（可跳过——若确认数据可丢弃）：
    - 常用办法：`python manage.py dumpdata <app> --indent 2 > <app>.json` 按 app 导出；
-   - 跨过三轮重建的表名/字段有差异，回灌时需按新结构核对（`loaddata` 只认当前模型结构）；
+   - 跨过五轮重建的表名/字段有差异，回灌时需按新结构核对（`loaddata` 只认当前模型结构）；
    - 只保关键业务（表单提交、审批实例、消息等）时，建议按 app 逐个评估，宁少勿滥；
+   - 回灌工具的搬运面与自然键口径见 §七，超出面的数据只能人工迁移或保留备份；
 3. **停服**：停止 web / worker 容器（避免写入）；
 4. **重建库**：`DROP DATABASE` + `CREATE DATABASE`（或安装器的重装流程）；
 5. **初始化**：`python manage.py migrate` → `python ops/init_data.py`（幂等；演示数据可加 `--with-demo`）；
-6. **回灌**（可选）：把第 2 步导出的数据按新结构导入（`loaddata` 或业务导入模板）；
+6. **回灌**（可选）：按 §七 把核心数据导入（`legacy_import` 或业务导入模板）；
 7. **收尾**：`python manage.py post_upgrade` → 重启容器 → `upgrade_check` 复跑应为 `up-to-date`；
 8. **验收**：登录冒烟 + 关键业务抽查（表单提交、审批、通知）。
 
@@ -176,32 +188,35 @@ docker exec xadmin-server python manage.py upgrade_check  # 结构是否 up-to-d
 
 ## 六、安装器集成
 
-安装器的升级流程（`7_upgrade.sh`）在停服迁移前依次调用 `upgrade_check` → `upgrade_ledger --apply` → `migrate`：
+安装器的升级流程（`7_upgrade.sh` → `perform_db_migrations`）在停服迁移前依次调用
+`upgrade_check` →（切分前旧库按需 `legacy_align`）→ `migrate`，随后 `post_upgrade`：
 
-- 结论 `up-to-date` / `needs-migrate` / `legacy-chain-reconcilable`（退出码 0）：继续升级；
-  可认领的库随后由 `upgrade_ledger --apply` 自动完成认领（幂等；全新库与已认领库 no-op）；
-- 结论 `legacy-chain-pre-split` / `legacy-chain` / `schema-drift`（退出码 1）：**中止**并打印本文指引——需人工确认走
-  清库重建（或显式跳过预检，见安装器脚本内的环境变量开关）；
+- 结论 `up-to-date` / `needs-migrate` / `legacy-inplace-capable` / `legacy-chain-reconcilable`
+  （退出码 0）：继续升级；
+- 结论 `legacy-chain-pre-split` / `legacy-chain` / `schema-drift`（退出码 1）：**中止**并按结论打印
+  指引（`legacy-chain` → 清库重建 + 回灌步骤与数据损失面；`legacy-chain-pre-split` → 阻断项清单）；
+  需人工确认走 §五 / §七（或显式跳过预检，见安装器脚本内的环境变量开关）；
+- 流程中还保留一次 `upgrade_ledger --apply` 调用，仅作兼容 no-op，不是升级步骤；
 - 升级基线：`verify_upgrade_version` 要求当前版本 ≥ `v4.2.5`（更早版本需先清库重建）。
 
-## 七、数据回灌（四域切分前的旧库）
+## 七、数据回灌（核心数据；不是无损迁移）
 
 > **完整操作手册（逐步命令 / 验收清单 / 回滚 / 实测记录）见 [upgrade-4x-to-5x.md](upgrade-4x-to-5x.md)**；
-> 本节只列要点。
+> 本节只列要点。**回灌只覆盖下表的实体，其余数据不搬运**（见文末「不搬运」）。
 
-四域切分前的旧库（表名 `system_userinfo` 等）只能「清库重建 + 回灌」：新库由 5.0 代码建出干净
-结构，再用下面两条命令把业务数据搬过去。**关联一律按自然键**（`code` / `username` / `name`），
+四域切分前的旧库（表名 `system_userinfo` 等）与任何需要重建的库：新库由当前代码建出干净
+结构，再用下面两条命令把核心业务数据搬过去。**关联一律按自然键**（`code` / `username` / `name`），
 旧库的 UUID 不保留；菜单与权限点由种子（`load_init_json`）提供，不参与搬运。
 
 ```bash
-# 1) 旧库（4.x，四域切分前）导出：JSON + 附件目录
+# 1) 旧库导出：JSON + 附件目录
 #    用独立脚本（只依赖数据库驱动，不依赖旧版本代码有没有这条命令）：
 #    把新版本的 ops/legacy_export.py 拷到旧库容器/任意能连库的机器上执行
 python ops/legacy_export.py --dsn "postgresql://server:pwd@postgresql:5432/xadmin" \
     --output /tmp/xadmin-legacy --media-root /data/xadmin-server/data/upload
 #    --include users,depts 可只搬部分实体
 
-# 2) 新库（5.0，已 migrate + init_data / load_init_json）回灌
+# 2) 新库（已 migrate + init_data / load_init_json）回灌
 python manage.py legacy_import --input /tmp/xadmin-legacy --dry-run   # 先空跑核对
 python manage.py legacy_import --input /tmp/xadmin-legacy
 ```
@@ -220,9 +235,12 @@ python manage.py legacy_import --input /tmp/xadmin-legacy
 | `system_configs` | 系统配置键值 | `key` |
 | `files` | 附件记录 + 物理文件 | `filename` + `filesize` |
 | `notices` | 公告 + 目标（用户/部门/角色）+ 已读状态 | `title` |
+| 个人配置 / 消息订阅 / 字段权限 | 用户个人偏好、通知渠道订阅、角色 × 菜单 × 字段白名单 | 自然键 + 菜单 `name` |
 
-**不搬运**：登录 / 操作日志、导出记录、任务执行历史、临时文件——体量大且无业务价值，
-需要留档请保留数据库备份。**密码哈希原样搬运**（PBKDF2 / argon2 都能继续验证）。
+**不搬运**（重建后不保留，除非另行人工迁移）：登录与操作日志、导出记录、任务执行历史、临时文件，
+以及**审批流定义与实例、动态表单定义与提交数据、数据集 / 仪表盘 / 报表 / 大屏、任务中心数据、
+开放平台配置（PAT / OAuth / Webhook）、AI 知识库与会话、聊天室消息**。需要留档请保留数据库备份。
+**密码哈希原样搬运**（PBKDF2 / argon2 都能继续验证）。
 
 幂等：按自然键 upsert，重复执行只更新不重复建；同名记录若在回收站（软删）会被恢复。
 引用缺失（例如角色绑定了当前种子中不存在的菜单）会计数并汇总告警而不中断导入，按清单核对即可。
@@ -234,11 +252,12 @@ python manage.py legacy_import --input /tmp/xadmin-legacy
 
 | 现象 | 原因与处置 |
 |------|-----------|
+| 5.0.x（`v5.0.0` ~ `v5.0.2`）的库升级被拦下，结论 `legacy-chain` | 预期：同名基线迁移被原地重写，详见 §2.1——备份 → 清库重建 → 回灌（有数据损失面） |
 | `migrate` 报 `Table ... already exists` | 库不是当前链（或上次迁移中途失败）。`upgrade_check` 判定为 `legacy-chain`/`schema-drift` 时按 §五 重建；`needs-migrate` 时检查是否有并发迁移实例 |
-| 升级 5.0 后 `migrate` 无任何动作，是漏升级吗 | 不是。4.2.5 → 5.0 的表结构等价，`upgrade_ledger --apply` 认领后 `migrate` 正常输出 `No migrations to apply`（见 [升级 5.0](upgrade-5.0.md)） |
-| `upgrade_ledger --apply` 报 `unsupported` | 库里有白名单之外的游离迁移记录（更早版本链路）或表结构缺表/缺列：按 §五 清库重建，不要强行认领 |
+| `upgrade_check` 报 `legacy-inplace-capable` / `legacy-chain-pre-split` | 前者按 §2.2 原地升级（先预演再 `--apply`）；后者先看阻断项，处理不了就按 §五 + §七 重建 + 回灌 |
+| `upgrade_check` 报 `schema-drift` | 核对版本来源与结构变更：缺表 / 缺列 / 定长 varchar 长度与模型不符。旧版同名迁移的漂移库按 §五 清库重建 |
+| `upgrade_ledger` 还有用吗 | 命令保留作兼容（三方代码可能调用），对任何存量库都是 no-op；**不是升级步骤**，升级不需要手工执行 `--apply` |
 | 升级后部分页面 403 / 菜单缺失 | 权限点未灌库：`python manage.py post_upgrade` 后重启（与迁移链无关） |
 | 升级后用户 / 文件 / 日志 / 任务接口 404 或 403 | 存量库未执行 API 前缀平移（四域已迁至 `/api/identity|file|audit|task/`）：`python manage.py migrate_api_prefixes --apply`（`post_upgrade` 已包含），并确认后端已重启加载新路由 |
 | 中文界面回退英文 | 语言包未编译：`python manage.py compilemessages`（`post_upgrade` 已包含） |
-| `upgrade_check` 报缺表但库里数据完好 | 核对代码版本与库的来源；`schema-drift` 常因「新代码 + 旧库」混用，先对齐版本再判定 |
 | 能不能只升一部分（比如只升前端） | 前后端版本必须一致（发布 tag 门禁强校验）；数据库升级以 §二 判定为准，不支持跨链部分升级 |

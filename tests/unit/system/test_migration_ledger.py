@@ -121,6 +121,25 @@ class TestAgainstRealDatabase:
         # 未知链路的记录必须原样保留（拒绝写入）
         assert recorder.migration_qs.filter(app="legacy_app", name="0001_initial").exists()
 
+    def test_released_50x_ledger_is_refused_and_untouched(self):
+        """5.0.x 库的账本：认领不是它的升级路径——拒绝写入、旧记录原样保留、命令退出码 1。
+
+        已发布的 5.0.x 库带着当前链里已不存在的记录（基线迁移被按原文件名重写）；
+        这类库只能备份后清库重建 + 回灌，`upgrade_ledger --apply` 不得替它「认领」。
+        """
+        record = "0003_operationlog_trgm_indexes"
+        recorder = MigrationRecorder(connection)
+        recorder.record_applied("audit", record)
+        with pytest.raises(LedgerError):
+            reconcile(connection)
+        assert recorder.migration_qs.filter(app="audit", name=record).exists()
+        out = StringIO()
+        with pytest.raises(SystemExit) as excinfo:
+            call_command("upgrade_ledger", "--apply", "--json", stdout=out)
+        assert excinfo.value.code == 1
+        assert json.loads(out.getvalue())["verdict"] == "unsupported"
+        assert recorder.migration_qs.filter(app="audit", name=record).exists()
+
     def test_current_database_has_no_pre_split_signal(self):
         """等价链的库（四域切分后）：不得出现切分前特征，否则升级被误拦。"""
         assert collect_schema_ledger(connection)["pre_split_tables"] == []

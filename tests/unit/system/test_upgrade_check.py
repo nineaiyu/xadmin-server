@@ -2,17 +2,39 @@
 """升级前体检命令（upgrade_check）守护：判定分支 + 真实库对账 + JSON 输出与退出码。"""
 
 import json
+import re
+import subprocess
 from io import StringIO
+from pathlib import Path
+from unittest import mock
 
 import pytest
 from django.core.management import call_command
 from django.db import connection
+from django.db.migrations.loader import MigrationLoader
 from django.db.migrations.recorder import MigrationRecorder
 
+from identity.models import UserInfo
 from system.management.commands.upgrade_check import collect_report, evaluate
+from system.utils.platform.schema_drift import bounded_varchar_fields, collect_column_drift
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
+#: 已发布的 5.0.x：其后的基线迁移被按原文件名重写，这些版本的库必须始终能被认出来
+RELEASED_50X_TAGS = ("v5.0.0", "v5.0.1", "v5.0.2")
+_MIGRATION_FILE_RE = re.compile(r"^([a-z_]+)/migrations/(\d{4}_[a-z0-9_]+)\.py$")
+_DRIFT = {"table": "identity_userinfo", "column": "otp_secret_key", "expected_length": 256, "actual_length": 64}
 
 
-def _report(orphan=(), legacy_orphan=(), pending=(), missing_tables=(), missing_columns=(), applied=1, pre_split=()):
+def _report(
+    orphan=(),
+    legacy_orphan=(),
+    pending=(),
+    missing_tables=(),
+    missing_columns=(),
+    applied=1,
+    pre_split=(),
+    column_drift=(),
+):
     return {
         "migrations": {
             "applied": applied,
@@ -26,6 +48,7 @@ def _report(orphan=(), legacy_orphan=(), pending=(), missing_tables=(), missing_
             "missing_tables": list(missing_tables),
             "missing_columns": list(missing_columns),
             "pre_split_tables": list(pre_split),
+            "column_drift": list(column_drift),
         },
     }
 
@@ -100,6 +123,43 @@ class TestEvaluate:
         )
         assert evaluate(report) == ("legacy-chain-pre-split", 1)
 
+    def test_pre_split_wins_over_column_drift(self):
+        """切分前的旧库本身就有列定义差异：仍先按预演结论判定，不落到 schema-drift。"""
+        report = _report(
+            pre_split=[{"legacy": "system_userinfo", "current": "identity_userinfo"}], column_drift=[_DRIFT]
+        )
+        assert evaluate(report) == ("legacy-chain-pre-split", 1)
+
+    def test_column_drift_marks_schema_drift(self):
+        """同名迁移被改写：表与列都不缺、只有列定义停旧——同样判 schema-drift。"""
+        assert evaluate(_report(column_drift=[_DRIFT])) == ("schema-drift", 1)
+
+    def test_column_drift_beats_reconcilable(self):
+        report = _report(legacy_orphan=["system.0002_monitor_monitoralert"], column_drift=[_DRIFT])
+        assert evaluate(report) == ("schema-drift", 1)
+
+    def test_unknown_orphan_beats_column_drift(self):
+        """旧链库同时带着旧迁移记录与列漂移：仍先按迁移记录判 legacy-chain（优先级不变）。"""
+        report = _report(orphan=["audit.0003_operationlog_trgm_indexes"], column_drift=[_DRIFT])
+        assert evaluate(report) == ("legacy-chain", 1)
+
+    def test_column_drift_on_empty_database_is_needs_migrate(self):
+        """全新空库不参与结构判据（与缺表缺列同口径）。"""
+        report = _report(applied=0, pending=["identity.0001_initial"], column_drift=[_DRIFT])
+        assert evaluate(report) == ("needs-migrate", 0)
+
+    def test_report_without_column_drift_key_still_evaluates(self):
+        """报告里没有 column_drift 键（旧调用方手工拼的报告）时判定不受影响。"""
+        report = _report()
+        del report["schema"]["column_drift"]
+        assert evaluate(report) == ("up-to-date", 0)
+
+
+def _shorten(column: str = "otp_secret_key") -> None:
+    """把 identity_userinfo 的一个定长 varchar 列改回 5.0.x 的长度（DDL 随用例事务回滚）。"""
+    with connection.cursor() as cursor:
+        cursor.execute(f"alter table identity_userinfo alter column {column} type varchar(64)")
+
 
 @pytest.mark.django_db
 class TestAgainstRealDatabase:
@@ -110,6 +170,56 @@ class TestAgainstRealDatabase:
         assert report["schema"]["missing_tables"] == []
         assert report["schema"]["missing_columns"] == []
         assert evaluate(report) == ("up-to-date", 0)
+
+    def test_current_database_has_no_column_drift(self):
+        """测试库由当前链迁出：定长 varchar 列的长度与模型声明逐一相符（且比对面非空）。"""
+        assert bounded_varchar_fields(UserInfo, connection)["otp_secret_key"] == 256
+        assert collect_column_drift(connection) == []
+        assert collect_report(connection)["schema"]["column_drift"] == []
+
+    def test_shortened_varchar_column_is_schema_drift(self):
+        """5.0.x 形态的漂移：同名迁移把 otp_secret_key 从 varchar(64) 改成了 varchar(256)。
+
+        旧库里这条迁移已记为「已应用」，表在、列也在——缺表缺列检查看不见，只有比对列长度才能发现。
+        """
+        _shorten()
+        report = collect_report(connection)
+        assert report["schema"]["missing_columns"] == []
+        assert report["schema"]["column_drift"] == [_DRIFT]
+        assert evaluate(report) == ("schema-drift", 1)
+
+    def test_pending_alter_field_explains_column_drift(self):
+        """待应用迁移（AlterField 扩列）会改写的列不算漂移：那是 migrate 的正常增量。
+
+        典型场景：上一版本建出的库（`mfa.0002` 尚未应用，code_hash 仍是 varchar(64)）升级到
+        含该迁移的版本——判定必须是 needs-migrate（可继续），不能被列长度差拦下。
+        """
+        MigrationRecorder(connection).migration_qs.filter(
+            app="mfa", name="0002_alter_mfarecoverycode_code_hash"
+        ).delete()
+        with connection.cursor() as cursor:
+            cursor.execute("alter table mfa_mfarecoverycode alter column code_hash type varchar(64)")
+        report = collect_report(connection)
+        assert "mfa.0002_alter_mfarecoverycode_code_hash" in report["migrations"]["pending"]
+        assert report["schema"]["column_drift"] == []
+        assert evaluate(report) == ("needs-migrate", 0)
+
+    def test_varchar_column_of_unbounded_type_is_drift(self):
+        """声明为定长 varchar 的列在库里成了非定长字符列：同样算漂移（实际长度记为 null）。"""
+        with connection.cursor() as cursor:
+            cursor.execute("alter table identity_userinfo alter column otp_secret_key type text")
+        assert collect_column_drift(connection) == [{**_DRIFT, "actual_length": None}]
+
+    def test_missing_table_is_left_to_the_missing_table_check(self):
+        """表不存在时不在漂移清单里重复报告（缺表由缺表检查负责）。"""
+        original = connection.introspection.table_names
+
+        def fake_table_names(cursor):
+            return [name for name in original(cursor) if name != "identity_userinfo"]
+
+        _shorten()
+        with mock.patch.object(connection.introspection, "table_names", side_effect=fake_table_names):
+            assert collect_column_drift(connection) == []
 
     def test_orphan_record_detected(self):
         recorder = MigrationRecorder(connection)
@@ -146,9 +256,64 @@ class TestCommandOutput:
         assert excinfo.value.code == 1
         assert json.loads(out.getvalue())["verdict"] == "legacy-chain"
 
+    def test_column_drift_exits_nonzero(self):
+        _shorten()
+        out = StringIO()
+        with pytest.raises(SystemExit) as excinfo:
+            call_command("upgrade_check", "--json", stdout=out)
+        assert excinfo.value.code == 1
+        payload = json.loads(out.getvalue())
+        assert payload["verdict"] == "schema-drift"
+        assert payload["schema"]["column_drift"] == [_DRIFT]
+
+    def test_human_readable_output_lists_column_drift(self):
+        _shorten()
+        out = StringIO()
+        with pytest.raises(SystemExit):
+            call_command("upgrade_check", stdout=out)
+        rendered = out.getvalue()
+        assert (
+            "列定义漂移（定长 varchar 长度与模型不符）：identity_userinfo.otp_secret_key "
+            "应为 varchar(256)，实际 varchar(64)"
+        ) in rendered
+        assert "结论：schema-drift" in rendered
+
     def test_human_readable_output(self):
         out = StringIO()
         call_command("upgrade_check", stdout=out)
         rendered = out.getvalue()
         assert "upgrade-check" in rendered
         assert "结论：up-to-date" in rendered
+
+
+def _git_lines(*args: str) -> list[str] | None:
+    """只读 git 调用；git 不可用 / 对象缺失（浅克隆、单仓检出）时返回 None，由调用方跳过。"""
+    result = subprocess.run(["git", *args], cwd=REPO_ROOT, capture_output=True, text=True, check=False)
+    return None if result.returncode != 0 else result.stdout.splitlines()
+
+
+class TestReleasedChainGuard:
+    """已发布的 5.0.x 库必须始终被判为 legacy-chain，而不是碰巧。"""
+
+    @pytest.mark.parametrize("tag", RELEASED_50X_TAGS)
+    def test_released_records_stay_off_the_current_chain(self, tag):
+        """发布 tag 上的旧记录里，至少有一条不在当前链中。
+
+        5.0.x 的库把这些记录记为「已应用」；只要其中一条不在当前链，对账就会报未知游离记录，
+        判定落到 ``legacy-chain``（退出码 1）。若将来当前链重新采用了全部旧记录名，本用例失败：
+        那时 5.0.x 库的识别只剩列定义漂移一项，必须有意识地确认后再改这里。
+        只比对当前仍存在的 app（已整体下线的 app，其记录天然是未知游离，不构成有效守护）。
+        """
+        lines = _git_lines("ls-tree", "-r", "--name-only", tag)
+        if lines is None:
+            pytest.skip(f"读不到 {tag} 的内容（浅克隆 / 没有 git 历史）")
+        released = set()
+        for line in lines:
+            matched = _MIGRATION_FILE_RE.match(line)
+            if matched:
+                released.add((matched.group(1), matched.group(2)))
+        current = set(MigrationLoader(None, ignore_no_migrations=False).disk_migrations)
+        current_apps = {app for app, _name in current}
+        released = {record for record in released if record[0] in current_apps}
+        assert released, f"{tag} 上没有可解析的迁移文件"
+        assert released - current, f"{tag} 的迁移记录名全部被当前链重新采用：5.0.x 的库将不再被判为 legacy-chain"

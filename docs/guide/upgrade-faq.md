@@ -5,7 +5,7 @@
 > 与相邻文档的分工（**先读它们，再回本文查「常问」**）：
 >
 > - 「我的库能不能原地升级 / 升级前体检 / 什么时候必须清库重建」——判定口径与两条流程的权威出处是
->   [ops/upgrade-stock.md](../ops/upgrade-stock.md)（含 `upgrade_check` 四种结论与处置表）；
+>   [ops/upgrade-stock.md](../ops/upgrade-stock.md)（含 `upgrade_check` 七种结论与处置表）；
 > - 升级步骤、滚动重启、回滚操作见 [ops/deployment-upgrade.md §6](../ops/deployment-upgrade.md)；
 > - 升级过程中遇到的**报错**（启动退出 / DB / Redis / 502 / 权限不生效等）见 [troubleshooting.md](troubleshooting.md)；
 > - 升级后文案不翻译、按钮消失、媒体 404 等「升级特有」条目收录在本文。
@@ -17,23 +17,54 @@
 
 ### 1. 我的库能直接 `migrate` 吗？
 
-- **口径**：以 `upgrade_check` 的结论为准——`up-to-date`（无需迁移）/ `needs-migrate`（标准升级）
-  可继续；`legacy-chain-reconcilable`（四域切分后的 4.x 链）先跑 `upgrade_ledger --apply` 认领迁移
-  账本再 `migrate`（5.0 起）；`legacy-chain-pre-split`（四域切分前的库，表名 `system_userinfo` 等）
-  走清库重建 + `legacy_export` / `legacy_import` 回灌（步骤见 [ops/upgrade-4x-to-5x.md](../ops/upgrade-4x-to-5x.md)）；`legacy-chain`（其他旧链路）/ `schema-drift`
-  （表结构漂移）需人工介入
-  （通常清库重建）。
-- **不要凭「库里有数据 / 之前升过」自行判断**：2026-10 经历过四轮清库重建式迁移整理，旧链库的迁移记录与当前代码链
-  不再对应，直接 `migrate` 会造成状态错乱。
-- **相关**：[ops/upgrade-stock.md](../ops/upgrade-stock.md) §二 / §三、[ops/upgrade-5.0.md](../ops/upgrade-5.0.md)、
-  `system/management/commands/upgrade_check.py`、`system/management/commands/upgrade_ledger.py`。
+- **口径**：以 `upgrade_check` 的结论为准（七种，见 [ops/upgrade-stock.md](../ops/upgrade-stock.md) §2.3 与
+  [ADR-103](../adr/ADR-103-migration-baseline-rebuild-and-upgrade-paths.md)）——
+  `up-to-date` / `needs-migrate` 可继续（标准升级：`migrate` → `post_upgrade`）；
+  `legacy-inplace-capable`（四域切分前的旧库）原地升级（§3）；`legacy-chain-reconcilable` 仅作兼容保留
+  （链名不对应任何已发布版本），按标准流程升级；`schema-drift`（缺表 / 缺列 / 列定义漂移）/
+  `legacy-chain`（旧版链路，**含全部 5.0.0 ~ 5.0.2 库**）/ `legacy-chain-pre-split`（切分前旧库有阻断项）
+  退出码 1，需人工介入（通常清库重建）。
+- **不要凭「库里有数据 / 之前升过」自行判断**：2026-10 经历过五轮清库重建式迁移整理（最近一轮把同名
+  基线迁移**原地重写**），旧链库的迁移记录与当前代码链不再对应，直接 `migrate` 会造成状态错乱。
+- **账本认领不是升级步骤**：`upgrade_ledger` 自 2026-10-29 基线重建起对任何存量库都是 no-op，
+  升级不需要手工执行 `--apply`。
+- **相关**：[ops/upgrade-stock.md](../ops/upgrade-stock.md) §二 / §三、
+  [ADR-103](../adr/ADR-103-migration-baseline-rebuild-and-upgrade-paths.md)、
+  `system/management/commands/upgrade_check.py`。
 
-### 2. 能不能只升级前端，或只升级后端？
+### 2. 我的库是 5.0.0 ~ 5.0.2 建的，怎么升到下一版本？
+
+- **当前不支持原地升级**：最近一轮迁移整理把各业务 app 的 `0001_initial` / `0002_initial` **按原文件名
+  原地重写**（列定义与新增表 / 列都变了）。Django 按迁移名判定「已应用」，旧库里重写后的迁移永远不会
+  执行——`migrate` 不报错，库却停在旧结构上。
+- **现象**：`upgrade_check` 退出码 1，结论 `legacy-chain`，输出里有 1 条未知游离记录
+  （`audit.0003_operationlog_trgm_indexes`）、缺表缺列，以及列定义漂移
+  （`identity_userinfo.otp_secret_key` 应为 `varchar(256)`、实际 `varchar(64)`）。
+- **处置**：备份 → 清库重建 → 旧版本 `legacy_export` / 新版本 `legacy_import` 回灌
+  （[ops/upgrade-stock.md](../ops/upgrade-stock.md) §2.1 / §五 / §七）。
+- **⚠️ 数据损失面**：回灌**不是无损迁移**——只搬运组织、角色、用户、数据权限、系统与个人配置、
+  附件、公告、消息订阅、字段权限；审批流、动态表单、数据集 / 仪表盘 / 报表 / 大屏、任务中心、
+  开放平台配置（PAT / OAuth / Webhook）、AI 知识库与会话、聊天记录、登录与操作日志**不在搬运面内**，
+  重建前须评估这部分数据的去留（原库备份保留，必要时人工迁移）。
+- **相关**：[ADR-103](../adr/ADR-103-migration-baseline-rebuild-and-upgrade-paths.md)。
+
+### 3. `upgrade_check` 说 `legacy-inplace-capable`，怎么做？
+
+- **含义**：库是**四域切分之前**的旧结构（表名仍是 `system_userinfo` 等），但差异（表改名 / 补列 /
+  补表）可以自动对齐——数据、主键、附件与二开表都可以保留，原地升级。
+- **处置**：先备份 → 预演 `python manage.py legacy_align --tag <旧版本 tag>`（默认 dry-run）→ 确认后
+  加 `--apply` 执行 → `python manage.py upgrade_check` 复检应为 `up-to-date` → `migrate` → `post_upgrade`。
+  安装器形态会先探询再预演确认（`INPLACE_ALIGN=1` 无人值守）。
+- **注意**：复检仍有阻断项或结构差异时按输出逐条处理；处理不了就走清库重建 + 回灌（FAQ §2 的
+  数据损失面同样适用）。
+- **相关**：[ops/upgrade-stock.md](../ops/upgrade-stock.md) §2.2。
+
+### 4. 能不能只升级前端，或只升级后端？
 
 - **不能**：前后端版本必须一致（发布 tag 门禁强校验）；数据库能否升级由 §1 独立判定。
 - **处置**：按发布说明整批升级；自定义前端改动请先合入你自己的分支再一起构建部署。
 
-### 3. 升级要停机吗？
+### 5. 升级要停机吗？
 
 - **默认会有短暂影响**：compose 单副本滚动重建会断开在途连接（重启 3–10 秒内 502 / 断连属预期）；
   离线安装器升级是**停机迁移**。提前公告窗口与影响面。
@@ -42,7 +73,7 @@
 
 ## 二、升级执行
 
-### 4. 生产形态下改 `config.yml` 怎么不生效？
+### 6. 生产形态下改 `config.yml` 怎么不生效？
 
 - **原因**：生产镜像**不烘焙 `config.yml`**，容器配置只认环境变量，且 compose 只透传少数键
   （`DB_PASSWORD` / `REDIS_PASSWORD` / `DEBUG`）；`SECRET_KEY`（生产必填）、`ALLOWED_HOSTS` 等需在 overlay 的
@@ -51,21 +82,21 @@
   `docker compose run` 单次动作可临时 `-e KEY=...`。
 - **相关**：[ops/deployment-upgrade.md §6.1](../ops/deployment-upgrade.md)。
 
-### 5. 多副本 / 横向扩展下的迁移注意什么？
+### 7. 多副本 / 横向扩展下的迁移注意什么？
 
 - **迁移只跑一次**（避免 DDL 互相锁）：web 侧配 `AUTO_MIGRATE=false`，由一次性 `migrate` 服务承担；
   单副本默认 `AUTO_MIGRATE=true`，行为与既有版本一致。
 - **beat 必须单例**；扩容与回退步骤见 [ops/scale-out.md](../ops/scale-out.md)。
 - **相关**：[ops/deployment-upgrade.md §6.1](../ops/deployment-upgrade.md)。
 
-### 6. 一次标准升级的完整动作序列
+### 8. 一次标准升级的完整动作序列
 
 ```bash
 # 1) 备份先行（异地副本 + 媒体目录）
 bash ops/db_backup.sh
 
 # 2) 先体检（拉新版本后）
-python manage.py upgrade_check          # 预期 needs-migrate
+python manage.py upgrade_check          # 当前基线的库预期 needs-migrate（5.0.x 的库会被判 legacy-chain，见 §2）
 
 # 3) 单实例迁移（生产 overlay 形态：一次性 migrate 服务）
 docker compose -f docker-compose.yml -f docker-compose.prod.yml build server
@@ -83,7 +114,7 @@ python manage.py upgrade_check          # 预期 up-to-date
 
 ## 三、升级后「东西不见了 / 报错」
 
-### 7. 我 fork 的前端产物 / 自定义页面去哪了？
+### 9. 我 fork 的前端产物 / 自定义页面去哪了？
 
 - **事实**：平台后端升级**不会**改动你的前端仓库内容；前端是独立仓（`xadmin-client`），页面与产物由你自己的构建流程产出。
   升级后**前端需重新构建并部署**（部分版本会改菜单 / 权限点 / 接口，前后端不同批发布会缺入口）。
@@ -91,20 +122,20 @@ python manage.py upgrade_check          # 预期 up-to-date
   业务功能放**独立 app** 并登记进 `config.yml` 的 `XADMIN_APPS`（见 [first-module-30min.md](first-module-30min.md)）。
 - **相关**：[guide/plugin-development.md](plugin-development.md)、[ops/deployment-upgrade.md §6](../ops/deployment-upgrade.md)。
 
-### 8. 升级后新菜单 / 新权限点 / 新按钮不显示
+### 10. 升级后新菜单 / 新权限点 / 新按钮不显示
 
 - **原因**：新权限点未入库（非超管 `hasAuth` 为假 → 入口直接不渲染）；或改完种子没重启进程。
 - **处置**：`python manage.py post_upgrade`（= `load_init_json` + 语言包 + 缓存失效 + 权限扫描）→ 重启容器；
   仅需补权限点时可改用 `python manage.py sync_menu_permissions`（接口 403 的即时修复）。
 - **相关**：[troubleshooting.md](troubleshooting.md) §12、`system/management/commands/load_init_json.py`。
 
-### 9. 升级后中文界面变英文
+### 11. 升级后中文界面变英文
 
 - **原因**：`.mo` 语言包未编译（编译产物不入库）。
 - **处置**：`python manage.py compilemessages`（`post_upgrade` 已包含）；容器启动时 `entrypoint.sh` 会按需自动编译，
   但 bind mount 目录无写权限时只告警 → 仍回退英文，需修目录属主。
 
-### 10. 升级后个别按钮消失（权限点改名 / 页签拆权限点）
+### 12. 升级后个别按钮消失（权限点改名 / 页签拆权限点）
 
 - **形态一（改名）**：权限点改名但 pk 未变时，`post_upgrade` 灌种子后**存量角色授权自动延续**；
   过渡窗口内（前后端未同批发布）按钮会短暂隐藏，属预期。
@@ -113,7 +144,7 @@ python manage.py upgrade_check          # 预期 up-to-date
   需在「系统管理 → 权限管理 → 角色管理」显式勾选（管理员角色自动获得）。
 - **相关**：[guide/menu-maintenance.md](menu-maintenance.md) §6、[ops/deployment-upgrade.md §6.1](../ops/deployment-upgrade.md)。
 
-### 11. 升级后媒体文件直链失效 / 图片 404
+### 13. 升级后媒体文件直链失效 / 图片 404
 
 - **原因**：媒体文件改为**经应用鉴权**（`/media/` 不再匿名直链），并要求前端重新构建部署；
   生产若启用零拷贝直出，还需 nginx 声明同名 `internal` location。
@@ -121,21 +152,21 @@ python manage.py upgrade_check          # 预期 up-to-date
   与 nginx 的 `internal` location；`/media/` 兜底仍可用。
 - **相关**：[ops/deployment-docker.md §3.2](../ops/deployment-docker.md)、[ops/storage.md](../ops/storage.md)。
 
-### 12. 升级后 OAuth / OIDC / Webhook 报「无法连接身份提供方 / 出站被拒」
+### 14. 升级后 OAuth / OIDC / Webhook 报「无法连接身份提供方 / 出站被拒」
 
 - **原因**：出站请求（OAuth / OIDC / Webhook / AI base_url / MCP）走统一守卫——私网 / 环回 / link-local 地址默认拒绝。
 - **处置**：内网自建 IdP 或内网 Webhook 接收端，在「系统管理 → 系统配置」登记 `OUTBOUND_ALLOWED_HOSTS`；
   公网地址无需配置。已保存的**私网 IP 字面量**会被写入侧拒绝，请改为域名或登记后重存。
 - **相关**：[ops/deployment-upgrade.md §6.1](../ops/deployment-upgrade.md)。
 
-### 13. 升级后旧设置行还在，会不会有影响？
+### 15. 升级后旧设置行还在，会不会有影响？
 
 - **事实**：`load_init_json` **只新增 / 更新，不删除**既有数据。被废弃的设置行（如早前的
   `SECURITY_REGISTER_BY_BASIC_ENABLED`）不再被读取，**保留无影响，可留可删**；菜单同理
   （历史失效菜单保留不影响功能，需干净可手工删除该行）。
 - **相关**：`system/management/commands/load_init_json.py`。
 
-### 14. 框架内核改成独立分发包（`common/` 目录迁移）后怎么升级？
+### 16. 框架内核改成独立分发包（`common/` 目录迁移）后怎么升级？
 
 - **源码挂载形态**：`entrypoint.sh` 已注入 `PYTHONPATH=.../packages/xadmin-common`，**重启容器即生效，无需重建镜像**
   （导入名仍是 `common`，接口 / 迁移 / 命令 / 权限点均无变化）。
@@ -143,26 +174,26 @@ python manage.py upgrade_check          # 预期 up-to-date
 - **本地 uv 开发**：`uv sync --all-groups` 后由 editable 安装提供 `common`。
 - **相关**：[architecture/kernel-package.md](../architecture/kernel-package.md)、[ops/kernel-release.md](../ops/kernel-release.md)。
 
-### 15. 升级前要不要先读 Release Notes 的「升级注意」段落？
+### 17. 升级前要不要先读 Release Notes 的「升级注意」段落？
 
 - **要**：破坏性变更（媒体鉴权 / 接口签名 / 权限点改名 / 出站守卫）与**新增必配项**都写在里面，
   不看会在升级后才发现功能异常。[ops/deployment-upgrade.md §6.1](../ops/deployment-upgrade.md) 按版本逐条沉淀了这些「升级注意」，
   可作历史参照。
 
-### 16. 升级后前端菜单指向的页面 404
+### 18. 升级后前端菜单指向的页面 404
 
 - **原因**：菜单 `component`（组件目录）或 URL 与前端实际的页面结构不一致——URL 与组件目录可能**独立演化**
   （历史口径），版本演进中新页面若不按规范登记就会漂移。
 - **处置**：按 [guide/menu-maintenance.md](menu-maintenance.md) 的基本口径核对；确需偏离时在前端仓登记为例外
   （双向对账门禁会拦未登记项）。
 
-### 17. 升级后新增的定时任务没生效 / 周期任务列表里没有它
+### 19. 升级后新增的定时任务没生效 / 周期任务列表里没有它
 
 - **原因**：周期任务随 app 代码注册（`register_as_period_task`，随 app autodiscover 自动注册）；
   **beat 进程不热加载**，且所属 app 若被模块裁剪掉也不会注册。
 - **处置**：重启 `celery-beat`（以及 worker）；确认任务所在 app 已登记进 `XADMIN_APPS` 且未被 `MODULE_*` 裁掉。
 
-### 18. 升级后报数据库连接数打满（too many connections）
+### 20. 升级后报数据库连接数打满（too many connections）
 
 - **原因**：PostgreSQL 下默认启用 psycopg3 服务端连接池，容量需满足
   `GUNICORN_MAX_WORKER × DB_POOL_MAX_SIZE + celery 子进程数 × DB_POOL_MAX_SIZE < PG max_connections`。
@@ -170,7 +201,7 @@ python manage.py upgrade_check          # 预期 up-to-date
   回退旧行为可设 `DB_POOL: false`（仅 `DB_ENGINE=postgresql` 生效）。
 - **相关**：[ops/config-reference.md §9.2](../ops/config-reference.md)、[ops/deployment-docker.md §3.3](../ops/deployment-docker.md)。
 
-### 19. 敏感操作审批通过后，重发请求仍失败（令牌已消耗）
+### 21. 敏感操作审批通过后，重发请求仍失败（令牌已消耗）
 
 - **现象**：敏感操作（如密码修改、危险写操作）审批通过后携带审批单重发，业务执行失败后**再次重发**
   提示「审批令牌已使用」。
@@ -183,7 +214,7 @@ python manage.py upgrade_check          # 预期 up-to-date
 
 ## 四、回滚
 
-### 20. 升级失败怎么回滚？
+### 22. 升级失败怎么回滚？
 
 - **镜像回滚**：把镜像 tag 固定到上一版本 `up -d`；
 - **数据库回滚**：Django 迁移**原则上不做反向回滚**——先把服务回到旧版本运行，数据问题走备份恢复
@@ -191,17 +222,18 @@ python manage.py upgrade_check          # 预期 up-to-date
 - **止损顺序**：服务回滚 → 确认 healthz 四项全 `true` → 数据恢复（最后手段）。
 - **相关**：[ops/deployment-upgrade.md §6.2](../ops/deployment-upgrade.md)、[ops/runbook.md §12](../ops/runbook.md)。
 
-### 21. `migrate` 报 `Table ... already exists` 或卡住
+### 23. `migrate` 报 `Table ... already exists` 或卡住
 
-- **报「已存在」**：库不是当前链（或上次迁移中途失败）。按 [ops/upgrade-stock.md](../ops/upgrade-stock.md) §七
-  的处置（`upgrade_check` 判定 `legacy-chain-pre-split` / `legacy-chain` / `schema-drift` → 清库重建，
-  切分前的库另加 `legacy_export` / `legacy_import` 回灌；`needs-migrate` → 查并发迁移实例）。
+- **报「已存在」**：库不是当前链（或上次迁移中途失败）。按
+  [ops/upgrade-stock.md](../ops/upgrade-stock.md) §五 / §七 的处置（`upgrade_check` 判定
+  `legacy-chain-pre-split` / `legacy-chain` / `schema-drift` → 清库重建，切分前的库另加
+  `legacy_export` / `legacy_import` 回灌，见 FAQ §2 的数据损失面；`needs-migrate` → 查并发迁移实例）。
 - **卡住**：多为 PG 锁等待（`select * from pg_stat_activity where wait_event is not null`）；杀掉挂起的 DDL 会话后重试。
 - **相关**：[ops/runbook.md §13](../ops/runbook.md)。
 
 ## 五、升级与二开边界
 
-### 22. 平台升级会覆盖我改过的框架代码吗？
+### 24. 平台升级会覆盖我改过的框架代码吗？
 
 - **事实**：升级以「拉取 / 替换发布版本」为准——直接改框架内核目录（`packages/xadmin-common/common/`、`system/` 等）
   的改动会在下次升级冲突或丢失。

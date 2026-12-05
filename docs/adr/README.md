@@ -16,7 +16,7 @@
 | [ADR-001](ADR-001-csrf-jwt-only.md)      | 已接受 | CSRF 中间件不启用（JWT-only 架构）           |
 | [ADR-002](ADR-002-demo-app.md)           | 已接受 | demo app 去留：保留但默认关闭                |
 | [ADR-003](ADR-003-websocket-protocol.md) | 已接受 | WebSocket 协议保持自定义格式并补类型约束          |
-| [ADR-004](ADR-004-django-60-upgrade.md)  | 已接受 | Django 升级线：当前运行 6.0.8；6.1 被 beat 声明阻断（6.2 LTS 发布后按复审口径复核） |
+| [ADR-004](ADR-004-django-60-upgrade.md)  | 已接受 | Django 升级线：当前运行 6.0.11；6.1 被 beat 声明阻断（6.2 LTS 发布后按复审口径复核） |
 | [ADR-005](ADR-005-redis-split.md)        | 已接受 | Redis 拆分（缓存/队列/会话分实例）              |
 | [ADR-006](ADR-006-asgi-db-connection-pool.md) | 已接受 | ASGI 形态启用 Django server 端 DB 连接池      |
 | [ADR-007](ADR-007-multipart-form-data-v1-protocol.md) | 已接受 | FormData 上传协议 v1（点分键序列化契约）       |
@@ -112,3 +112,4 @@
 | [ADR-100](ADR-100-review-retained-decisions.md) | 已接受 | 第二轮审查保留项处置：iframe sandbox / 限流 fail-open / IM SDK 出站 / 颜色与贴线基线 / 报表脱敏投递 |
 | [ADR-101](ADR-101-auth-cookie-dual-mode.md) | 已交付 | 登录态 token 承载双模式（取代 ADR-099）：AUTH_COOKIE_HTTPONLY 开关化 HttpOnly Cookie + 响应体剥离，X-Auth-Mode 标记判定，分阶段上线/回滚 |
 | [ADR-102](ADR-102-media-visibility-contract.md) | 已接受 | 媒体可见性契约：模型图片站内公开（原图与缩略图不做记录级数据权限），敏感图片禁用 ProcessedImageField |
+| [ADR-103](ADR-103-migration-baseline-rebuild-and-upgrade-paths.md) | 已接受 | 迁移基线同名重写后的存量库升级口径（归并既有决策）：5.0.0 ~ 5.0.2 库**当前**清库重建 + 回灌（有数据损失面）、切分前 4.x 库按 `legacy-inplace-capable` 原地升级、账本认领退居兼容 no-op；`upgrade_check` 新增定长 varchar 列定义漂移检查 |

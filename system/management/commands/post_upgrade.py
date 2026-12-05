@@ -7,8 +7,9 @@
 陈旧（开关不生效）。
 
 动作（按序，均可重复执行）：
-1. ``upgrade_ledger --apply`` —— 认领 4.x 迁移账本（5.0 合并链；全新库与已认领库
-   均为 no-op，不执行 DDL）；
+1. ``upgrade_ledger --apply`` —— 迁移账本认领，**仅作兼容保留**：迁移链重建后它不再是任何存量库的
+   升级路径（对真实库为 no-op，不执行 DDL），保留调用只为兼容可能调用它的三方代码；存量库的
+   升级路径以 ``upgrade_check`` 的判定为准；
 2. ``migrate_api_prefixes --apply`` —— 存量库里的旧 API 前缀路径平移（四域路由
    独立前缀化；全新库为 0 命中 no-op）；
 3. ``load_init_json``     —— 内置种子与新增权限点入库（含设置页重组后的角色页面授权回填，
@@ -88,7 +89,7 @@ class Command(BaseCommand):
         )
 
     def handle(self, *args: Any, **options: Any) -> None:
-        self.stdout.write("[1/6] 迁移账本认领（5.0 合并链；全新库与已认领库为 no-op）…")
+        self.stdout.write("[1/6] 迁移账本认领（兼容保留：对存量库为 no-op，不执行 DDL）…")
         try:
             management.call_command("upgrade_ledger", apply=True)
         except (Exception, SystemExit) as exc:  # noqa: BLE001 未知链路只告警，migrate 会给出硬失败

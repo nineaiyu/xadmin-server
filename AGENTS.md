@@ -53,7 +53,7 @@ python manage.py post_upgrade                   # 升级后补全（幂等）
 python manage.py doctor                         # 上线前自检
 python manage.py generate_crud                  # 二开代码生成主线（配套 docs/guide/first-module-30min.md）
 python manage.py modules / module               # 模块裁剪 CLI（ModuleSpec 的命令入口）
-python manage.py upgrade_check / upgrade_ledger # 存量库升级判定 / 迁移账本认领
+python manage.py upgrade_check                 # 存量库升级判定（含列定义漂移）
 ```
 
 ## 三、代码约定
@@ -90,8 +90,11 @@ python manage.py upgrade_check / upgrade_ledger # 存量库升级判定 / 迁移
 - **不要修改已发布的初始迁移**；有结构变更就 `makemigrations` 生成新迁移（常规线性演进）。
 - 迁移里无法自动生成的 DDL（如 `CREATE EXTENSION pg_trgm` / `vector`）以 `RunPython` 放在链首，
   失败只告警不阻断（检索能力降级）。
-- 存量库升级走账本认领：`upgrade_ledger --apply`（只写 `django_migrations`，不执行 DDL）→ `migrate`；
-  白名单在 `system/utils/platform/migration_ledger.py`。
+- 存量库升级按 `upgrade_check` 结论分流：4.2.5 的切分前旧库判 `legacy-inplace-capable` 时走
+  `legacy_align` 原地对齐（先预演后 `--apply`）；**5.0.0 ~ 5.0.2 的库当前不支持原地升级**——清库重建 +
+  `legacy_export` / `legacy_import` 回灌（回灌不含审批 / 表单 / 数据集等业务数据，有数据损失面）。
+  账本认领（`upgrade_ledger --apply`）自 2026-10-29 基线重建后**不再是升级路径**，仅兼容保留；
+  口径见 `docs/adr/ADR-103-migration-baseline-rebuild-and-upgrade-paths.md`。
 - 改了种子（平台层 `loadjson/` 或应用层 `<app>/seeds/`）后：先 `load_init_json --check`
   （0 error），再 `load_init_json` 复灌 + 重启容器（种子文件改动不会自动生效）。新增应用
   必须先进 `config.yml` 的 `XADMIN_APPS` 清单（`server/settings/base.py` 装配），否则其

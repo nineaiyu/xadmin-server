@@ -52,9 +52,9 @@
 | 文档 | 内容 |
 |------|------|
 | [ops/deployment.md](ops/deployment.md) | **部署与运维手册（概览）**：本地开发 + 常见问题排查；子页 [deployment-docker.md](ops/deployment-docker.md)（容器 / Celery 队列 / 备份恢复与容量 / 可观测 / 国产化）、[deployment-upgrade.md](ops/deployment-upgrade.md)（升级回滚）、[deployment-csp.md](ops/deployment-csp.md)（安全响应头 CSP）、[config-reference.md](ops/config-reference.md)（配置速查表） |
-| [ops/upgrade-stock.md](ops/upgrade-stock.md) | 存量库升级通道：升级前体检（`upgrade_check`）/ 支持矩阵（可原地升级 vs 清库重建）/ 两条流程 |
-| [ops/upgrade-4x-to-5x.md](ops/upgrade-4x-to-5x.md) | **4.x → 5.x 存量升级操作手册**：清库重建 + `legacy_export` / `legacy_import` 回灌（判定 / 逐步命令 / 验收清单 / 回滚 / 实测记录） |
-| [ops/upgrade-5.0.md](ops/upgrade-5.0.md) | **4.x → 5.0 升级指南**：迁移链合并说明 / 账本认领（`upgrade_ledger --apply`）/ 三步升级（安装器 · compose · 源码）/ 验证与回滚 / FAQ |
+| [ops/upgrade-stock.md](ops/upgrade-stock.md) | 存量库升级通道：升级前体检（`upgrade_check` 七种结论与退出码）/ 5.0.x 清库重建 / 切分前旧库原地升级 / 两条流程与数据损失面 |
+| [ops/upgrade-4x-to-5x.md](ops/upgrade-4x-to-5x.md) | **4.x → 5.x 存量升级操作手册**：切分前旧库原地升级（`legacy-inplace-capable`）+ 清库重建与 `legacy_export` / `legacy_import` 回灌兜底（判定 / 逐步命令 / 验收清单 / 回滚 / 实测记录 / 搬运范围） |
+| [ops/upgrade-5.0.md](ops/upgrade-5.0.md) | **4.x → 5.0 升级指南（历史页）**：迁移链合并说明 / 账本认领（已退居兼容 no-op）/ 三步升级（安装器 · compose · 源码）/ 验证与回滚 / FAQ；当前口径以 [upgrade-stock.md](ops/upgrade-stock.md) 为准 |
 | [ops/runbook.md](ops/runbook.md) | 故障处置（常见故障 → 处置步骤） |
 | [ops/captcha-risk-runbook.md](ops/captcha-risk-runbook.md) | **验证码风险分级运行手册**：`off/shadow/enforce` 切换顺序与硬前置、观测指标与告警、误拦/票据失效/音频/PoW/Redis/Celery 故障处置、回退与升级注意 |
 | [ops/scale-out.md](ops/scale-out.md) | 横向扩展 runbook（单机多副本：迁移一次性 / beat 单例 / nginx 多后端轮询 + 验证与回退） |
@@ -74,7 +74,7 @@
 
 | 文档 | 内容 |
 |------|------|
-| [adr/README.md](adr/README.md) | **架构决策记录索引（96 篇；ADR-050~055 为废弃草案号，不回收）**——"当时为什么这样选"；新增决策按编号顺延并登记（篇数由 `check_doc_facts.py` 按 `docs/adr/ADR-*.md` 计数守护） |
+| [adr/README.md](adr/README.md) | **架构决策记录索引（97 篇；ADR-050~055 为废弃草案号，不回收）**——"当时为什么这样选"；新增决策按编号顺延并登记（篇数由 `check_doc_facts.py` 按 `docs/adr/ADR-*.md` 计数守护） |
 | [plans/README.md](plans/README.md) | 规划与治理：活跃台账（**工作区级**开发任务总清单 / 长期任务方案 / 触发制任务清单 / 保留任务决策 / 5.0.1 发布清单 + 四域与种子映射 / 验证码实施细则 / 候选提案）；**已完成的一次性方案与审查快照已于 2026-10-27 / 2026-10-30 分批清理**（去向见 [plans/README.md](plans/README.md) 末尾） |
 | [ci-gates.md](ci-gates.md) | **CI 门禁统一清单**：全部流水线门禁与守护测试的登记处（守护语义 / 所在 workflow / 本地复跑；新增门禁必须登记） |
 | [metrics.md](metrics.md) | 基线指标看板（测试 / 体积 / 性能 KPI 基线概览）；历史履历已清理 |

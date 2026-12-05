@@ -1,18 +1,21 @@
-# 4.x → 5.x 存量升级操作手册（原地升级为主，清库重建 + 回灌兜底）
+# 4.x → 5.x 存量升级操作手册（切分前旧库原地升级优先，清库重建 + 回灌兜底）
 
 > **一句话**：5.0 起按域切分了表名（用户 / 文件 / 日志 / 任务分别落到 `identity_*` /
-> `file_*` / `audit_*` / `task_*`），**四域切分之前**的库（表名仍是 `system_userinfo` 等）
-> 无法原地升级。官方路径是：**备份 → 清库重建 → `legacy_export` / `legacy_import` 回灌 → 验收**。
+> `file_*` / `audit_*` / `task_*`）。**四域切分之前**的库（表名仍是 `system_userinfo` 等）
+> 在体检判 `legacy-inplace-capable` 时**原地升级**（本文 §零）；判 `legacy-chain-pre-split`
+> 或结构已被人为破坏时走**备份 → 清库重建 → `legacy_export` / `legacy_import` 回灌 → 验收**（§一以下）。
 >
-> 判定方式：`python manage.py upgrade_check` 结论为 `legacy-chain-pre-split`（详见
-> [upgrade-stock.md](upgrade-stock.md) §二）。等价链（四域切分之后）的库请走
-> [upgrade-stock.md](upgrade-stock.md) §四 的账本认领流程，不需要本文。
+> **5.0.0 ~ 5.0.2 的库当前不支持原地升级**（同名基线迁移被原地重写）：按 §一以下的清库重建 + 回灌处置，
+> 该路径**有数据损失面**（见 §八）。判据统一以 `python manage.py upgrade_check` 的结论与退出码为准
+> （详见 [upgrade-stock.md](upgrade-stock.md) §2.3、[ADR-103](../adr/ADR-103-migration-baseline-rebuild-and-upgrade-paths.md)）。
+> 账本认领（`upgrade_ledger --apply`）自基线重建起不再是任何存量库的升级路径，本文不含该步骤。
 
-> **2026-10 起：切分前的旧库支持「原地升级」（推荐）。**
+> **切分前的旧库支持「原地升级」（推荐，前提是判定成立）。**
 > 数据、主键、附件、二开表都保留，不需要清库重建；PG 16 → 17 由安装器自动完成。
-> 本文的「清库重建 + 回灌」降级为**兜底路径**（原地升级被判阻断、或结构已被人为破坏时使用）。
+> 本文的「清库重建 + 回灌」是**兜底路径**（原地升级被判阻断、或结构已被人为破坏时使用）。
 
-## 零、原地升级（推荐路径，已在真实 4.2.5 库验证）
+## 零、原地升级（四域切分前的旧库；以 `legacy-inplace-capable` 为前提，已在真实 4.2.5 库验证）
+
 
 ### 0.1 一键升级（标准安装器部署）
 
@@ -37,7 +40,7 @@ docker exec xadmin-postgresql pg_dump -U postgres -Fc -f /tmp/pre.dump xadmin
 docker cp xadmin-postgresql:/tmp/pre.dump /root/xa-pre-$(date +%F).dump
 cp /opt/xadmin/config/config.txt /root/xa-config-$(date +%F).conf
 
-# 4) 一键升级（无人值守：判定 → 预演 → 执行 → 复检 → 账本 → migrate → post_upgrade）
+# 4) 一键升级（无人值守：判定 → 预演 → 执行（含账本重写）→ 复检 → migrate → post_upgrade）
 INPLACE_ALIGN=1 ./xadmin.sh upgrade 5.0.1
 
 # 5) 启动与验收
@@ -58,7 +61,6 @@ docker exec -i xadmin-server python manage.py legacy_align --tag v4.2.5
 # 执行（表改名 / 补列 / 补表 / 内容类型与存量引用重指 / 账本重写；单事务）
 docker exec -i xadmin-server python manage.py legacy_align --tag v4.2.5 --apply
 
-python manage.py upgrade_ledger --apply   # 账本对账（对齐后通常为 no-op）
 python manage.py migrate                  # 期望：No migrations to apply（结构已对齐）
 python manage.py post_upgrade             # 种子 / 语言包 / 缓存 / 字段白名单自动补齐
 ```
@@ -83,13 +85,15 @@ python manage.py post_upgrade             # 种子 / 语言包 / 缓存 / 字段
 
 | 场景 | 是否适用本文 |
 |------|--------------|
-| 4.2.5 及更早（`system_userinfo` 等旧表名）升级到 5.x | ✅ 按本文执行 |
-| 四域切分之后、5.0 之前的 4.x 库 | ❌ 走 [upgrade-5.0.md](upgrade-5.0.md)（账本认领） |
-| 5.x 之间的升级 | ❌ 走 [deployment-upgrade.md](deployment-upgrade.md) §6 |
+| 4.2.5 及更早（`system_userinfo` 等旧表名）升级到 5.x | ✅ 先看 §零（原地升级）；判 `legacy-chain-pre-split` 时按本文重建 + 回灌 |
+| 5.0.0 ~ 5.0.2 的库 | ✅ 只适用重建 + 回灌（**当前不支持原地升级**，数据损失面见 §八） |
+| 当前基线建出的库 | ❌ 走 [deployment-upgrade.md](deployment-upgrade.md) §6（标准升级） |
 
-**代价先说清**：库是**重建**的——自增主键、UUID、`created_time` 等由新库重新生成；
-业务语义数据（组织、账号、权限、配置、附件、公告）按自然键搬过去。日志、任务历史、
-导出记录不搬（见 §八）。
+**代价先说清**：库是**重建**的——自增主键、UUID、`created_time` 等由新库重新生成；回灌只搬运
+§八 列出的**核心数据**（组织、账号、权限、配置、附件、公告、字段权限、消息订阅）。**回灌不是
+无损迁移**：审批流、动态表单、数据集 / 仪表盘 / 报表 / 大屏、任务中心、开放平台配置
+（PAT / OAuth / Webhook）、AI 知识库与会话、聊天记录、登录与操作日志都不在搬运面内，
+重建前须评估这部分数据的去留（原库备份保留，必要时人工迁移）。
 
 ## 二、升级前准备
 
@@ -200,6 +204,12 @@ python manage.py legacy_import --input /tmp/xadmin-legacy
 | 附件记录与物理文件 | 二开 app 的表默认不搬（用 `--extra-tables auto` 整表搬运，见文末附录） |
 | 公告（正文 / 目标用户·部门·角色 / 附件 / 已读状态） | |
 
+> **不搬运（重建后不保留）**：登录与操作日志、导出记录、任务执行历史、临时文件与上传分片、
+> 会话 / 令牌 / 缓存、菜单与权限点（由种子提供）、性能监控与验证码等临时数据，以及
+> **审批流定义与实例、动态表单定义与提交数据、数据集 / 仪表盘 / 报表 / 大屏、任务中心数据、
+> 开放平台配置（PAT / OAuth / Webhook）、AI 知识库与会话、聊天室消息**。这部分数据如需保留，
+> 只能保留原库备份或人工迁移——**回灌不是无损迁移**。
+
 ## 九、实测记录
 
 ### 9.1 原地升级（2026-10-17，测试服 CentOS 7 / Docker 27，真实 4.2.5 库）
@@ -257,11 +267,12 @@ python ops/legacy_export.py --dsn "postgresql://..." --output /tmp/xadmin-legacy
 
 | 现象 | 原因与处置 |
 |------|-----------|
-| `upgrade_check` 报 `legacy-chain-pre-split` | 预期：库停留在四域切分之前，按本文升级 |
+| `upgrade_check` 报 `legacy-chain-pre-split` | 预期：库停留在四域切分之前且存在阻断项，先看 §零 的阻断项；处理不了按本文重建 + 回灌 |
+| `upgrade_check` 报 `legacy-chain`（5.0.0 ~ 5.0.2 的库） | 预期：同名基线迁移被原地重写，**当前不支持原地升级**——备份 → 清库重建 → 回灌（本文 §一以下；数据损失面见 §八） |
 | 导入后提示 `files.missing=...` | 旧库里该附件的物理文件已丢失（记录存在、文件不在），已跳过该记录；不影响其他数据 |
 | 导入后提示 `roles.menu=xxx: N` | 旧库角色绑定的权限点在新库种子中已调整/移除，属跨版本正常差异；如需保留请在角色管理重新勾选 |
 | 用旧密码登录失败 | 确认导出包含 `users` 实体且回灌时未手工改过密码；哈希原样搬运，PBKDF2 / argon2 都支持 |
 | 回灌提示「加密设置 N 项未搬运取值」 | 密文由旧库 `SECRET_KEY` 签发，换库后解密失败属预期：记录已建（含分类/开关），取值请在设置页重新填写 |
 | 回灌后数据都在，但 ID / 时间戳变了 | 预期：库是重建的，主键与时间戳由新库生成；请按业务自然键（用户名 / 部门编码 / 角色编码）核对 |
-| 想要「真·原地升级」（保留原 UUID 与时间戳） | 已**立项**：同库结构对齐（表重命名 + 补列 + 权限/存量串重指 + 账本重写）替代清库重建，决策见 [ADR-094](../adr/ADR-094-inplace-upgrade-for-legacy-libraries.md)、方案见 [原地升级立项与方案-2026.10.md](../plans/原地升级立项与方案-2026.10.md)；分批交付前，本文的清库重建 + 回灌仍是旧库的唯一可用路径 |
+| 想要「真·原地升级」（保留原 UUID 与时间戳） | 已交付，但**只适用于四域切分前的旧库**（且体检须判 `legacy-inplace-capable`）：同库结构对齐（表重命名 + 补列 + 权限/存量串重指 + 账本重写）替代清库重建，决策见 [ADR-094](../adr/ADR-094-inplace-upgrade-for-legacy-libraries.md)、口径见 [ADR-103](../adr/ADR-103-migration-baseline-rebuild-and-upgrade-paths.md)、§零 为操作步骤。**5.0.0 ~ 5.0.2 的库当前不支持原地升级**，只能重建 + 回灌（§八 的数据损失面） |
 | 附件在旧库是远程存储（S3 等） | `--media-root` 会失效：先按 [storage.md](storage.md) 把文件取回本地目录，或导出后手工补齐 `files/` 目录 |

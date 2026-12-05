@@ -2,24 +2,30 @@
 # -*- coding:utf-8 -*-
 """升级前体检（upgrade_check）：迁移记录对账 + 表结构体检 + 升级路径判定（只读）。
 
-迁移链经过合并后，旧版部署的 ``django_migrations`` 记录可能与当前代码链不兼容
+迁移链经过合并与重建后，旧版部署的 ``django_migrations`` 记录可能与当前代码链不兼容
 （记录名不存在于代码中），或同名迁移的内容已变化导致库结构漂移——直接执行
-``migrate`` 会造成状态错乱。本命令在升级前给出判定与处置建议：
+``migrate`` 会造成状态错乱。本命令在升级前给出判定与处置建议（共七种结论）：
 
 - ``up-to-date``：迁移记录与表结构均与当前代码一致；
 - ``needs-migrate``：存在未应用迁移（含全新空库），执行 ``manage.py migrate`` 即可；
-- ``legacy-chain-reconcilable``：库来自**四域切分之后**的 4.x 链且表结构一致（5.0 合并链
-  的账本未认领）——先执行 ``manage.py upgrade_ledger --apply`` 认领账本（不执行 DDL），
-  再 ``migrate``；
-- ``schema-drift``：迁移记录完整但表/列缺失（同名迁移内容已变化的漂移库）——人工排查；
-- ``legacy-chain-pre-split``：库结构停留在**四域切分之前**（``system_userinfo`` 等旧表名，
-  字段集也更少）——表名与列都与合并链不一致，认领无法收敛，走「备份 + 清库重建 +
-  ``legacy_export`` / ``legacy_import`` 回灌」；
-- ``legacy-chain``：存在不在当前代码链中的迁移记录（其他旧版链路）——不支持原地升级，
-  按 ``docs/ops/upgrade-stock.md`` 走「备份 + 清库重建 + 数据回灌」。
+- ``legacy-inplace-capable``：库结构停留在**四域切分之前**（``system_userinfo`` 等旧表名），但
+  结构差异可以自动对齐——原地升级（``legacy_align``，先预演再 ``--apply``）可保留数据、
+  主键与二开表；
+- ``legacy-chain-pre-split``：库结构停留在四域切分之前，且结构差异**无法自动对齐**（存在
+  阻断项）——走「备份 + 清库重建 + ``legacy_export`` / ``legacy_import`` 回灌」；
+- ``schema-drift``：迁移记录完整但表/列缺失，或定长 varchar 列的长度与模型声明不符（同名
+  迁移内容已变化的漂移库）——人工排查；
+- ``legacy-chain``：存在不在当前代码链中的迁移记录（旧版链路；5.0.0 ~ 5.0.2 的库即属此类）
+  ——不支持原地升级，按 ``docs/ops/upgrade-stock.md`` 走「备份 + 清库重建 + 数据回灌」；
+- ``legacy-chain-reconcilable``：游离记录全部命中历史 4.x 白名单且表结构一致——该链名不对应
+  任何已发布版本，判定仅作兼容保留；按标准流程升级（``migrate`` → ``post_upgrade``）。
 
-退出码：0 = 可继续升级（up-to-date / needs-migrate / legacy-chain-reconcilable）；
-1 = 需人工介入。
+表结构体检分两步：先找**缺失**的表 / 列，再比对定长 varchar 列的**长度**（同名迁移被改写时
+表与列都不缺、只有列定义停旧，缺表缺列检查看不见，见 ``system/utils/platform/schema_drift.py``）。
+
+退出码：0 = 可继续升级（``up-to-date`` / ``needs-migrate`` / ``legacy-inplace-capable`` /
+``legacy-chain-reconcilable``）；1 = 需人工介入（``schema-drift`` / ``legacy-chain`` /
+``legacy-chain-pre-split``）。
 """
 
 import json
@@ -28,6 +34,7 @@ from typing import Any
 from django.core.management.base import BaseCommand
 
 from system.utils.platform.migration_ledger import collect_migration_ledger, collect_schema_ledger
+from system.utils.platform.schema_drift import collect_column_drift
 
 DETAIL_LIMIT = 10
 
@@ -35,8 +42,9 @@ VERDICTS = {
     "up-to-date": ("库已与当前代码一致，无需迁移。", None),
     "needs-migrate": ("存在未应用迁移，执行迁移即可完成升级。", "python manage.py migrate"),
     "legacy-chain-reconcilable": (
-        "库来自四域切分后的 4.x 迁移链且表结构一致，迁移账本待认领。",
-        "python manage.py upgrade_ledger --apply && python manage.py migrate",
+        "游离记录全部命中历史 4.x 白名单且表结构一致；该链名不对应任何已发布版本，本判定仅作兼容保留。",
+        "按标准流程升级（python manage.py migrate → post_upgrade）；账本认领仅作兼容保留、"
+        "由收尾步骤自动调用，不需要手工执行。",
     ),
     "legacy-inplace-capable": (
         "库结构停留在四域切分之前，但结构差异可以自动对齐：原地升级（表改名 / 补列 / 补表 / 引用与账本重写）"
@@ -52,11 +60,12 @@ VERDICTS = {
         "（旧库 python manage.py legacy_export，新库 python manage.py legacy_import）；不要直接 migrate。",
     ),
     "schema-drift": (
-        "迁移记录完整但库结构缺表/缺列（疑似旧版同名迁移的漂移库），不要直接 migrate。",
+        "迁移记录完整但库结构缺表/缺列，或定长 varchar 列的长度与模型声明不符（同名迁移内容已变化"
+        "的漂移库），不要直接 migrate。",
         "按 docs/ops/upgrade-stock.md 排查：核对版本来源，必要时备份后清库重建。",
     ),
     "legacy-chain": (
-        "存在不在当前代码链中的迁移记录（该库来自旧版链路），不支持原地升级。",
+        "存在不在当前代码链中的迁移记录（该库来自旧版链路），不支持原地升级；5.0.0 ~ 5.0.2 的库出现本结论属预期。",
         "按 docs/ops/upgrade-stock.md 走「备份 + 清库重建 + 数据回灌」；不要直接 migrate。",
     ),
 }
@@ -70,6 +79,9 @@ def collect_report(connection: Any, dsn: str | None = None, tag: str | None = No
     「能对齐的给路径、不能对齐的给阻断项」。
     """
     report = {"migrations": collect_migration_ledger(connection), "schema": collect_schema_ledger(connection)}
+    # 列定义漂移紧跟缺表缺列：同名迁移被改写时表与列都不缺，只有定长 varchar 的长度停旧；
+    # 待应用迁移（AlterField）会改写的列属正常增量，不算漂移
+    report["schema"]["column_drift"] = collect_column_drift(connection, pending=report["migrations"]["pending"])
     if report["schema"].get("pre_split_tables"):
         report["inplace"] = collect_inplace_report(connection, dsn=dsn, tag=tag)
     return report
@@ -134,11 +146,22 @@ def evaluate(report: dict[str, Any]) -> tuple[str, int]:
     # 误判为 schema-drift 并阻断（安装器 preflight 默认中止）
     if migrations["applied"] and (schema["missing_tables"] or schema["missing_columns"]):
         return "schema-drift", 1
+    # 定长 varchar 列的长度与模型声明不符：表与列都不缺，缺表缺列检查看不见它。同名迁移被改写
+    # （内容变了、迁移名没变）的库可能只留下这一种痕迹，必须单独判，否则旧库会被放行去 migrate。
+    if migrations["applied"] and schema.get("column_drift"):
+        return "schema-drift", 1
     if legacy_orphan:
         return "legacy-chain-reconcilable", 0
     if migrations["pending"]:
         return "needs-migrate", 0
     return "up-to-date", 0
+
+
+def _drift_line(item: dict[str, Any]) -> str:
+    """一条列定义漂移：表.列 应为 varchar(n)，实际 varchar(m)（非定长字符列时如实标注）。"""
+    actual = item["actual_length"]
+    shown = f"varchar({actual})" if actual is not None else "非定长字符列"
+    return f"{item['table']}.{item['column']} 应为 varchar({item['expected_length']})，实际 {shown}"
 
 
 class Command(BaseCommand):
@@ -209,14 +232,17 @@ class Command(BaseCommand):
             for note in inplace.get("notes", []):
                 self.stdout.write(f"        · 注意：{note}")
             self._detail("阻断项（需登记映射后重跑）", inplace.get("blockers", []))
+        column_drift = schema.get("column_drift") or []
         self.stdout.write(
             f"表结构：检查 {schema['tables_checked']} 张表，缺失 {len(schema['missing_tables'])}，"
-            f"缺列 {len(schema['missing_columns'])}"
+            f"缺列 {len(schema['missing_columns'])}，列定义漂移 {len(column_drift)}"
         )
         self._detail("缺失表", schema["missing_tables"])
         if schema["missing_columns"]:
             lines = [f"{item['table']}: {', '.join(item['columns'])}" for item in schema["missing_columns"]]
             self._detail("缺列表", lines)
+        if column_drift:
+            self._detail("列定义漂移（定长 varchar 长度与模型不符）", [_drift_line(item) for item in column_drift])
         summary, fix = VERDICTS[report["verdict"]]
         style = self.style.SUCCESS if report["exit_code"] == 0 else self.style.ERROR
         self.stdout.write(style(f"结论：{report['verdict']} —— {summary}"))
