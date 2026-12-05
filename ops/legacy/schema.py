@@ -43,6 +43,7 @@ INFRA_TABLE_PREFIXES = (
     "celery_",
     "django_celery_",
     "authtoken_",
+    "token_blacklist_",
     "socialaccount_",
     "social_django_",
 )
@@ -199,16 +200,15 @@ def _literal_default(field: Any, column_type: str) -> str | None:
 #: 历史模型目录：``{旧表: {app, model, tag}}``
 TagModels = dict[str, dict[str, str]]
 
+#: 内核 app 在 tag 树里的迁移目录前缀（四域切分后内核位于 packages/xadmin-common）
+KERNEL_MIGRATIONS_PREFIX = "packages/xadmin-common/common/migrations/"
 
-def load_tag_models(tag: str, repo_root: Path | None = None) -> TagModels:
-    """从历史 tag 的迁移文件解析模型目录：``{旧表: {app, model, tag}}``（离线，AST）。
 
-    只取 ``CreateModel`` 的名字与 ``db_table`` 选项：足以把旧表对应到模型身份，
-    用于跨域改名推断（``system_userinfo`` → 模型 ``UserInfo`` → ``identity_userinfo``）。
-    """
+def _git_tree(tag: str, repo_root: Path | None = None) -> list[str]:
+    """tag 的全量文件清单（git 不可用 / tag 不存在时返回空列表）。"""
     root = repo_root or Path(__file__).resolve().parents[2]
     try:
-        listing = subprocess.run(
+        return subprocess.run(
             ["git", "ls-tree", "-r", "--name-only", tag],
             cwd=root,
             capture_output=True,
@@ -216,15 +216,58 @@ def load_tag_models(tag: str, repo_root: Path | None = None) -> TagModels:
             check=True,
         ).stdout.split()
     except (OSError, subprocess.CalledProcessError):
-        return {}
-    patterns = tuple(f"{app}/migrations/" for app in LEGACY_APPS)
+        return []
+
+
+def discover_tag_apps(tag: str, repo_root: Path | None = None) -> dict[str, str]:
+    """tag 下各 app 的迁移目录前缀：``{app: 前缀}``（按树自动发现，兼容切分前后的目录布局）。
+
+    - 四域切分前：``system/migrations/`` 等顶层目录；
+    - 切分后：``identity/migrations/`` 等 + 内核 ``packages/xadmin-common/common/migrations/``；
+    - 二开示例插件（``examples/``）不参与：它不是随发行版交付的 app。
+    """
+    prefixes: dict[str, str] = {}
+    for path in _git_tree(tag, repo_root):
+        if not path.endswith(".py") or "/migrations/" not in path:
+            continue
+        if path.startswith("examples/"):
+            continue
+        if path.startswith(KERNEL_MIGRATIONS_PREFIX):
+            prefixes["common"] = KERNEL_MIGRATIONS_PREFIX
+            continue
+        head = path.split("/migrations/")[0]
+        if "/" in head:  # 嵌套目录（packages/ 下的非内核 app）不按顶层 app 处理
+            continue
+        prefixes[head] = f"{head}/migrations/"
+    return dict(sorted(prefixes.items()))
+
+
+def load_tag_models(
+    tag: str,
+    repo_root: Path | None = None,
+    apps: tuple[str, ...] | None = None,
+) -> TagModels:
+    """从历史 tag 的迁移文件解析模型目录：``{旧表: {app, model, tag}}``（离线，AST）。
+
+    只取 ``CreateModel`` 的名字与 ``db_table`` 选项：足以把旧表对应到模型身份，
+    用于跨域改名推断（``system_userinfo`` → 模型 ``UserInfo`` → ``identity_userinfo``）。
+    ``apps`` 缺省为切分前 app 目录（保持既有改名推断口径）；样本库生成器按 tag 传入
+    自动发现的 app 列表（切分后含 identity / ai 等）。
+    """
+    root = repo_root or Path(__file__).resolve().parents[2]
+    listing = _git_tree(tag, root)
+    if apps is None:
+        prefixes = {app: f"{app}/migrations/" for app in LEGACY_APPS}
+    else:
+        discovered = discover_tag_apps(tag, root)
+        prefixes = {app: discovered[app] for app in apps if app in discovered}
     catalog: TagModels = {}
     for path in sorted(listing):
         if not path.endswith(".py") or "/migrations/" not in path or "__init__" in path:
             continue
-        if not path.startswith(patterns):
+        app = next((name for name, prefix in prefixes.items() if path.startswith(prefix)), None)
+        if app is None:
             continue
-        app = path.split("/migrations/")[0].split("/")[-1]
         source = subprocess.run(
             ["git", "show", f"{tag}:{path}"],
             cwd=root,
@@ -377,6 +420,11 @@ def diff_schemas(
                     "columns_added": added,
                     "columns_removed": removed,
                     "columns_type_changed": changed,
+                    # 类型变更的明细（旧 → 新）：对齐器据此判断「安全加宽」并自动执行
+                    "type_changes": [
+                        {"column": column, "old": old_columns[column]["type"], "new": new_columns[column]["type"]}
+                        for column in changed
+                    ],
                 }
             )
     kept = {target for _, target in pairs}
@@ -419,7 +467,7 @@ def collect_report(dsn: str, tag: str | None = None) -> dict[str, Any]:
     """汇总报告：旧库结构（``dsn``）↔ 目标结构，附差异、计划与阻断项。"""
     old = introspect_schema(dsn)
     new = target_schema()
-    tag_models = load_tag_models(tag) if tag else {}
+    tag_models = load_tag_models(tag, apps=tuple(discover_tag_apps(tag))) if tag else {}
     diff = diff_schemas(old, new, tag_models)
     notes = []
     if tag and not tag_models:

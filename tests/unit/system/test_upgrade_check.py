@@ -15,7 +15,7 @@ from django.db.migrations.loader import MigrationLoader
 from django.db.migrations.recorder import MigrationRecorder
 
 from identity.models import UserInfo
-from system.management.commands.upgrade_check import collect_report, evaluate
+from system.management.commands.upgrade_check import collect_report, evaluate, is_post_split_legacy
 from system.utils.platform.schema_drift import bounded_varchar_fields, collect_column_drift
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -34,14 +34,19 @@ def _report(
     applied=1,
     pre_split=(),
     column_drift=(),
+    orphan_apps=(),
+    chain_apps=(),
+    inplace=None,
 ):
-    return {
+    report = {
         "migrations": {
             "applied": applied,
             "pending": list(pending),
             "orphan": list(orphan),
             "legacy_orphan": list(legacy_orphan),
             "unknown_orphan": list(orphan),
+            "orphan_apps": list(orphan_apps),
+            "chain_apps": list(chain_apps),
         },
         "schema": {
             "tables_checked": 1,
@@ -51,6 +56,9 @@ def _report(
             "column_drift": list(column_drift),
         },
     }
+    if inplace is not None:
+        report["inplace"] = inplace
+    return report
 
 
 class TestEvaluate:
@@ -142,6 +150,49 @@ class TestEvaluate:
         """旧链库同时带着旧迁移记录与列漂移：仍先按迁移记录判 legacy-chain（优先级不变）。"""
         report = _report(orphan=["audit.0003_operationlog_trgm_indexes"], column_drift=[_DRIFT])
         assert evaluate(report) == ("legacy-chain", 1)
+
+    def test_post_split_legacy_with_capable_inplace_is_inplace_capable(self):
+        """5.0.x 形态（游离记录来自当前链内 app、表名已新）：结构可对齐时给原地升级路径。"""
+        report = _report(
+            orphan=["audit.0003_operationlog_trgm_indexes"],
+            orphan_apps=["audit"],
+            chain_apps=["audit", "identity", "system"],
+            inplace={"capable": True, "shape": "post-split", "blockers": []},
+        )
+        assert evaluate(report) == ("legacy-inplace-capable", 0)
+
+    def test_post_split_legacy_without_inplace_report_stays_legacy_chain(self):
+        """没有预演信息（纯函数调用方）时保持保守：仍判 legacy-chain。"""
+        report = _report(
+            orphan=["audit.0003_operationlog_trgm_indexes"],
+            orphan_apps=["audit"],
+            chain_apps=["audit"],
+        )
+        assert evaluate(report) == ("legacy-chain", 1)
+
+    def test_orphan_from_unknown_app_is_not_inplace_capable(self):
+        """游离记录来自当前链外的 app（如已下线第三方 app）：即便预演可对齐也不放行。"""
+        report = _report(
+            orphan=["silk.0001_initial"],
+            orphan_apps=["silk"],
+            chain_apps=["audit", "identity"],
+            inplace={"capable": True, "shape": "post-split", "blockers": []},
+        )
+        assert evaluate(report) == ("legacy-chain", 1)
+
+    def test_blocked_post_split_legacy_stays_legacy_chain(self):
+        report = _report(
+            orphan=["audit.0003_operationlog_trgm_indexes"],
+            orphan_apps=["audit"],
+            chain_apps=["audit"],
+            inplace={"capable": False, "shape": "post-split", "blockers": ["x"]},
+        )
+        assert evaluate(report) == ("legacy-chain", 1)
+
+    def test_is_post_split_legacy_requires_orphans_within_chain_apps(self):
+        assert is_post_split_legacy({"orphan_apps": ["audit"], "chain_apps": ["audit", "identity"]}) is True
+        assert is_post_split_legacy({"orphan_apps": ["silk"], "chain_apps": ["audit"]}) is False
+        assert is_post_split_legacy({"orphan_apps": [], "chain_apps": ["audit"]}) is False
 
     def test_column_drift_on_empty_database_is_needs_migrate(self):
         """全新空库不参与结构判据（与缺表缺列同口径）。"""

@@ -36,6 +36,7 @@ from ops.legacy.structure import (
 )
 
 _IDENTIFIER_RE = re.compile(r"^[a-z_][a-z0-9_]*$")
+_VARCHAR_RE = re.compile(r"^varchar\((\d+)\)$")
 
 
 def _quote(identifier: str) -> str:
@@ -43,6 +44,21 @@ def _quote(identifier: str) -> str:
     if not _IDENTIFIER_RE.match(identifier):
         raise ValueError(f"非法标识符：{identifier!r}")
     return f'"{identifier}"'
+
+
+def is_safe_widening(old_type: str, new_type: str) -> bool:
+    """类型变更是否属于「不会截断数据」的加宽（可自动执行）。
+
+    只放行两类：``varchar(n) → varchar(m)``（m ≥ n）与 ``varchar(n) → text``。
+    这两类在 PostgreSQL 上是二进制兼容转换，不需要 ``USING``、不重写数据行。
+    其余（缩窄 / 数值 / 时间 / 自定义类型）一律交人工复核。
+    """
+    if old_type == new_type:
+        return True
+    old_match, new_match = _VARCHAR_RE.match(old_type), _VARCHAR_RE.match(new_type)
+    if old_match and new_match:
+        return int(new_match.group(1)) >= int(old_match.group(1))
+    return bool(old_match) and new_type == "text"
 
 
 def build_steps(dsn: str, tag: str | None = None) -> dict[str, Any]:
@@ -79,8 +95,24 @@ def build_steps(dsn: str, tag: str | None = None) -> dict[str, Any]:
                 continue
             skipped.append(f"{table}.{column}: 目标列为 NOT NULL 且默认值不可写为字面量（需人工回填策略）")
     for change in report["changes"]:
-        for column in change["columns_type_changed"]:
-            skipped.append(f"{change['new']}.{column}: 类型变更需人工复核（本阶段不自动执行）")
+        table = change["new"]
+        for item in change.get("type_changes", []):
+            column, old_type, new_type = item["column"], item["old"], item["new"]
+            if is_safe_widening(old_type, new_type):
+                spec = target.get(table, {}).get(column, {})
+                steps.append(
+                    {
+                        "step": "widen_column",
+                        "table": table,
+                        "column": column,
+                        "from_type": old_type,
+                        "to_type": spec.get("sql_type") or new_type,
+                    }
+                )
+                continue
+            skipped.append(
+                f"{table}.{column}: 类型变更 {old_type} → {new_type} 非安全加宽，需人工复核（本阶段不自动执行）"
+            )
     return {"report": report, "steps": steps, "skipped": skipped}
 
 
@@ -117,6 +149,11 @@ def execute_steps(dsn: str, steps: list[dict[str, Any]]) -> dict[str, Any]:
                 else:
                     cursor.execute(f"alter table {table} add column {column} {step['type']}")
                 executed.append(step)
+            elif step["step"] == "widen_column":
+                # 只执行安全加宽（varchar 变长 / varchar→text）：PG 上无需 USING、不重写数据
+                table, column = _quote(step["table"]), _quote(step["column"])
+                cursor.execute(f"alter table {table} alter column {column} type {step['to_type']}")
+                executed.append(step)
     return {"executed": executed, "skipped": skipped}
 
 
@@ -149,6 +186,154 @@ def apply_alignment(dsn: str, tag: str | None = None, dry_run: bool = True) -> d
 # ---------------------------------------------------------------------------
 # 缺失表补齐（用 Django 自己的 CreateModel 操作，保证目标结构就是 migrate 会建出的结构）
 # ---------------------------------------------------------------------------
+
+# ---------------------------------------------------------------------------
+# 缺失迁移里的「减法 / 变更」DDL
+# ---------------------------------------------------------------------------
+
+#: 旧账本缺记录时由对齐器执行的迁移操作类型（其余类型由结构补齐负责）：
+#: 基线重建把这些变更并进了**同名** 0001 / 0002（旧库已记为已应用），常规 ``migrate``
+#: 永远不会执行它们——删列 / 删约束 / 删索引 / 改列因此必须由对齐器补做。
+PENDING_OPERATION_TYPES = ("RemoveField", "RemoveConstraint", "RemoveIndex", "AlterField", "RenameField")
+
+
+def _named_object_exists(connection: Any, name: str) -> bool:
+    from ops.legacy.structure import _db_constraint_names
+
+    return name in _db_constraint_names(connection)
+
+
+def _operation_applies(connection: Any, operation: Any, from_state: Any, app_label: str, catalog: Any) -> bool:
+    """幂等 / 前置判据：目标对象不存在、或库内列定义与迁移前态不一致时跳过。
+
+    对齐器可重复执行；``AlterField`` 额外要求「库内类型 == 迁移前态声明的类型」——
+    切分前旧库的列可能停在更早的版本上，此时盲目执行改列会把人工复核项悄悄改掉。
+    """
+    from ops.legacy.schema import normalize_type
+
+    name = operation.__class__.__name__
+    if name in ("RemoveField", "RenameField", "AlterField"):
+        model = from_state.apps.get_model(app_label, operation.model_name)
+        field_name = operation.old_name if name == "RenameField" else operation.name
+        field = model._meta.get_field(field_name)
+        table, column = model._meta.db_table, field.column
+        actual = (catalog.get(table) or {}).get(column)
+        if actual is None:
+            return False
+        if name != "AlterField":
+            return True
+        try:
+            expected = normalize_type(field.db_type(connection))
+        except Exception:  # noqa: BLE001 - 取不到迁移前态类型时不冒险
+            return False
+        return actual["type"] == expected
+    if name in ("RemoveConstraint", "RemoveIndex"):
+        return _named_object_exists(connection, operation.name)
+    return True
+
+
+def list_pending_operations(dsn: str) -> list[str]:
+    """只读列举：旧账本缺记录的项目迁移里，将由对齐器补做的减法 / 变更操作。"""
+    from django.db.migrations.loader import MigrationLoader
+
+    from ops.legacy.structure import _ordered_nodes, _register_connection, _release_connection
+
+    connection = _register_connection(dsn)
+    try:
+        loader = MigrationLoader(connection, ignore_no_migrations=False)
+        applied = set((loader.applied_migrations or {}).keys())
+        return [
+            f"{node[0]}.{node[1]}:{operation.__class__.__name__}"
+            for node in _ordered_nodes(loader)
+            if is_project_migration(loader.disk_migrations[node]) and node not in applied
+            for operation in loader.disk_migrations[node].operations
+            if operation.__class__.__name__ in PENDING_OPERATION_TYPES
+        ]
+    finally:
+        _release_connection(connection)
+
+
+def _table_missing(catalog: Any, table: str) -> bool:
+    return table not in catalog
+
+
+def _operation_table(operation: Any, from_state: Any, app_label: str) -> str | None:
+    """操作目标表名（按迁移前态的模型定位；取不到时返回 ``None``）。"""
+    model_name = getattr(operation, "model_name", None)
+    if not model_name:
+        return None
+    try:
+        return from_state.apps.get_model(app_label, model_name)._meta.db_table
+    except LookupError:
+        return None
+
+
+def apply_pending_operations(
+    dsn: str,
+    only_tables: set[str] | None = None,
+    operation_types: tuple[str, ...] = PENDING_OPERATION_TYPES,
+) -> dict[str, Any]:
+    """执行当前链里**旧账本没有记录**的项目迁移中的减法 / 变更 DDL。
+
+    典型场景是 5.0.x 存量库：基线重建把「删列 / 改列宽 / 换唯一约束」并进了同名
+    0001 / 0002，旧库把这些名字记为已应用，``migrate`` 不会重跑——不做这一步，
+    库会永久停在旧定义上（``schema_drift`` 守护能识别、但没有修复路径）。
+
+    两阶段调用：先对**已存在的表**执行；``complete_structure`` 按迁移的 0001 态
+    建出缺失表后，再用 ``only_tables`` 对这些新表补跑 ``AlterField``（新表的后续
+    改列不会由 ``migrate`` 补做，因为账本随后会被整体补记）。
+    """
+    from django.db.migrations.loader import MigrationLoader
+
+    from ops.legacy.structure import _atomic, _ordered_nodes, _register_connection, _release_connection
+
+    connection = _register_connection(dsn)
+    executed: list[str] = []
+    skipped: list[str] = []
+    deferred_tables: list[str] = []
+    try:
+        loader = MigrationLoader(connection, ignore_no_migrations=False)
+        applied = set((loader.applied_migrations or {}).keys())
+        catalog = legacy_schema.introspect_schema(dsn)
+        pending = [
+            node
+            for node in _ordered_nodes(loader)
+            if is_project_migration(loader.disk_migrations[node]) and node not in applied
+        ]
+        with _atomic(connection):
+            with connection.schema_editor(atomic=False) as editor:
+                for node in pending:
+                    migration = loader.disk_migrations[node]
+                    parents = [parent.key for parent in loader.graph.node_map[node].parents]
+                    from_state = loader.project_state(parents)
+                    to_state = loader.project_state([node])
+                    for operation in migration.operations:
+                        name = operation.__class__.__name__
+                        if name not in operation_types:
+                            continue
+                        table = _operation_table(operation, from_state, node[0])
+                        if only_tables is not None and table not in only_tables:
+                            continue
+                        label = f"{node[0]}.{node[1]}:{name}"
+                        if (
+                            only_tables is None
+                            and name == "AlterField"
+                            and table is not None
+                            and _table_missing(catalog, table)
+                        ):
+                            # 表由 complete_structure 稍后按 0001 态建出，届时再补改列
+                            if table not in deferred_tables:
+                                deferred_tables.append(table)
+                            continue
+                        if not _operation_applies(connection, operation, from_state, node[0], catalog):
+                            skipped.append(f"{label} 目标对象不存在或库内定义与迁移前态不符，跳过")
+                            continue
+                        operation.database_forwards(node[0], editor, from_state, to_state)
+                        executed.append(label)
+    finally:
+        _release_connection(connection)
+    return {"executed": executed, "skipped": skipped, "deferred_tables": deferred_tables}
+
 
 # ---------------------------------------------------------------------------
 # 迁移账本重写
@@ -222,6 +407,7 @@ def align_full(
         result["missing_columns"] = missing_columns(dsn)
         result["missing_indexes"] = missing_indexes(dsn)
         result["missing_constraints"] = missing_constraints(dsn)
+        result["pending_operations"] = list_pending_operations(dsn)
         result["content_types"] = legacy_refs.rebind_content_types(dsn, moves, dry_run=True)
         result["references"] = (
             legacy_refs.rewrite_stored_refs(dsn, moves, dry_run=True) if with_references else {"skipped": "未启用"}
@@ -229,9 +415,22 @@ def align_full(
         result["ledger"] = {"deleted": None, "recorded": None, "note": "dry-run：不写账本"}
         return result
 
-    outcome = execute_steps(dsn, prepared["steps"])
+    # 补列不再走裸 SQL：交给 ``complete_structure`` 的 ``add_field``（与 migrate 同语义，
+    # 字段级索引 / 外键约束 / 默认值回填一并建出）。裸 ADD COLUMN 只加列不建索引与约束，
+    # 5.0.x 库里 db_index 列（ingest_status / content_hash 等）会因此永久缺索引。
+    structure_steps = [step for step in prepared["steps"] if step["step"] != "add_column"]
+    outcome = execute_steps(dsn, structure_steps)
     result["dropped_tables"] = drop_removed_tables(dsn)
+    # 先跑缺失迁移的减法 / 变更（删列 / 删旧唯一约束 / 改列宽），再按当前模型补齐结构：
+    # 反过来会让 ``AlterField`` 在「旧的全局唯一 + 新的条件唯一」同时存在时误判要删的对象。
+    pending = apply_pending_operations(dsn)
     structure = complete_structure(dsn)
+    if pending["deferred_tables"]:
+        # 新表由迁移的 0001 态建出；其后续改列（如 mfa.0002 扩 hash 列）在这里补做
+        pending["deferred"] = apply_pending_operations(
+            dsn, only_tables=set(pending["deferred_tables"]), operation_types=("AlterField",)
+        )
+    result["pending_operations"] = pending
     result["structure"]["executed"] = len(outcome["executed"])
     result["structure"]["skipped"] += outcome["skipped"]
     result["missing_tables"] = structure["tables"] + structure["through_tables"]

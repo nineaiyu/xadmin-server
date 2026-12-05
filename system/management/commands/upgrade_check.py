@@ -8,15 +8,16 @@
 
 - ``up-to-date``：迁移记录与表结构均与当前代码一致；
 - ``needs-migrate``：存在未应用迁移（含全新空库），执行 ``manage.py migrate`` 即可；
-- ``legacy-inplace-capable``：库结构停留在**四域切分之前**（``system_userinfo`` 等旧表名），但
-  结构差异可以自动对齐——原地升级（``legacy_align``，先预演再 ``--apply``）可保留数据、
-  主键与二开表；
+- ``legacy-inplace-capable``：库结构停留在旧链——**四域切分之前**（``system_userinfo`` 等旧表名），
+  或 **5.0.x 同名基线重写之前**（表名已新、但基线内容变过且残留旧链记录）——且结构差异可以
+  自动对齐：原地升级（``legacy_align``，先预演再 ``--apply``）可保留数据、主键与二开表；
 - ``legacy-chain-pre-split``：库结构停留在四域切分之前，且结构差异**无法自动对齐**（存在
   阻断项）——走「备份 + 清库重建 + ``legacy_export`` / ``legacy_import`` 回灌」；
 - ``schema-drift``：迁移记录完整但表/列缺失，或定长 varchar 列的长度与模型声明不符（同名
   迁移内容已变化的漂移库）——人工排查；
-- ``legacy-chain``：存在不在当前代码链中的迁移记录（旧版链路；5.0.0 ~ 5.0.2 的库即属此类）
-  ——不支持原地升级，按 ``docs/ops/upgrade-stock.md`` 走「备份 + 清库重建 + 数据回灌」；
+- ``legacy-chain``：存在不在当前代码链中的迁移记录（旧版链路），且结构差异**无法自动对齐**
+  （游离记录来自未知 app / 存在阻断项）——不支持原地升级，按 ``docs/ops/upgrade-stock.md``
+  走「备份 + 清库重建 + 数据回灌」；
 - ``legacy-chain-reconcilable``：游离记录全部命中历史 4.x 白名单且表结构一致——该链名不对应
   任何已发布版本，判定仅作兼容保留；按标准流程升级（``migrate`` → ``post_upgrade``）。
 
@@ -47,11 +48,12 @@ VERDICTS = {
         "由收尾步骤自动调用，不需要手工执行。",
     ),
     "legacy-inplace-capable": (
-        "库结构停留在四域切分之前，但结构差异可以自动对齐：原地升级（表改名 / 补列 / 补表 / 引用与账本重写）"
-        "可保留数据、主键与二开表，不需要清库重建。",
+        "库结构停留在旧链（四域切分之前，或 5.0.x 同名基线重写之前），但结构差异可以自动对齐："
+        "原地升级（表改名 / 补列 / 补表 / 删改旧对象 / 引用与账本重写）可保留数据、主键与二开表，"
+        "不需要清库重建。",
         '先备份，再执行 python manage.py legacy_align --dsn "<该库连接串>" --tag <旧版本 tag> '
-        "（先不加 --apply 看预演）→ 加 --apply 执行 → 复检 python manage.py upgrade_check；"
-        "局限与人工复核项见 docs/plans/原地升级立项与方案-2026.10.md。",
+        "（先不加 --apply 看预演）→ 加 --apply 执行 → 复检 python manage.py upgrade_check → "
+        "python manage.py migrate → post_upgrade；局限与人工复核项见 docs/ops/upgrade-stock.md。",
     ),
     "legacy-chain-pre-split": (
         "库结构停留在四域切分之前（用户/文件/日志仍在 system_* 表名下），且结构差异**无法自动对齐**"
@@ -65,7 +67,8 @@ VERDICTS = {
         "按 docs/ops/upgrade-stock.md 排查：核对版本来源，必要时备份后清库重建。",
     ),
     "legacy-chain": (
-        "存在不在当前代码链中的迁移记录（该库来自旧版链路），不支持原地升级；5.0.0 ~ 5.0.2 的库出现本结论属预期。",
+        "存在不在当前代码链中的迁移记录（该库来自旧版链路），且结构差异无法自动对齐"
+        "（游离记录来自未知 app，或存在阻断项），不支持原地升级。",
         "按 docs/ops/upgrade-stock.md 走「备份 + 清库重建 + 数据回灌」；不要直接 migrate。",
     ),
 }
@@ -82,9 +85,22 @@ def collect_report(connection: Any, dsn: str | None = None, tag: str | None = No
     # 列定义漂移紧跟缺表缺列：同名迁移被改写时表与列都不缺，只有定长 varchar 的长度停旧；
     # 待应用迁移（AlterField）会改写的列属正常增量，不算漂移
     report["schema"]["column_drift"] = collect_column_drift(connection, pending=report["migrations"]["pending"])
-    if report["schema"].get("pre_split_tables"):
+    # 四域切分前的旧库、以及 5.0.x（同名基线重写前、残留旧链记录）的库都要跑原地升级预演：
+    # 前者靠表改名，后者靠补列 / 删改旧对象；能对齐就给原地路径，不能对齐才退回清库重建。
+    if report["schema"].get("pre_split_tables") or is_post_split_legacy(report["migrations"]):
         report["inplace"] = collect_inplace_report(connection, dsn=dsn, tag=tag)
     return report
+
+
+def is_post_split_legacy(migrations: dict[str, Any]) -> bool:
+    """游离记录是否全部来自当前链内的 app（切分后的旧链，典型为 5.0.0 ~ 5.0.2）。
+
+    这类库的表名已经是当前表名，只是同名基线迁移被重写过、旧链留下了游离记录；
+    结构差异由对齐器补齐。若游离记录来自未知 app（如已下线的第三方 app），不能按
+    原地升级处理。
+    """
+    orphan_apps = set(migrations.get("orphan_apps") or [])
+    return bool(orphan_apps) and orphan_apps <= set(migrations.get("chain_apps") or [])
 
 
 def collect_inplace_report(connection: Any, dsn: str | None = None, tag: str | None = None) -> dict[str, Any]:
@@ -99,9 +115,12 @@ def collect_inplace_report(connection: Any, dsn: str | None = None, tag: str | N
     diff = prepared["report"]
     return {
         "capable": not diff["blockers"],
+        # pre-split：表名还是 system_* 等旧名；post-split：表名已新（5.0.x 同名重写）
+        "shape": "pre-split" if diff["renamed"] else "post-split",
         "tag": tag or "",
         "renames": len(diff["renamed"]),
         "planned_columns": len([item for item in prepared["steps"] if item["step"] == "add_column"]),
+        "planned_widenings": len([item for item in prepared["steps"] if item["step"] == "widen_column"]),
         "tables_new": len(diff["created_by_migrate"]),
         "third_party_tables": diff["kept_unknown"],
         "review": {
@@ -140,6 +159,11 @@ def evaluate(report: dict[str, Any]) -> tuple[str, int]:
             return "legacy-inplace-capable", 0
         return "legacy-chain-pre-split", 1
     if unknown_orphan:
+        inplace = report.get("inplace") or {}
+        # 切分后的旧链（5.0.x）：表名已新，游离记录来自当前链内的 app，结构差异可由
+        # 对齐器补齐（补列 / 删改旧对象 / 重写账本）——给原地路径而不是一律清库
+        if is_post_split_legacy(migrations) and inplace.get("capable") and inplace.get("shape") == "post-split":
+            return "legacy-inplace-capable", 0
         return "legacy-chain", 1
     # 表结构体检只在「已有迁移记录」时有意义：全新空库（首次安装）缺表是 migrate 的正常
     # 前态（本模块 docstring 也把全新空库归入 needs-migrate），不做此判据会把首次安装
@@ -218,9 +242,11 @@ class Command(BaseCommand):
             )
         inplace = report.get("inplace")
         if inplace:
+            shape = "切分后旧链（5.0.x 同名重写）" if inplace.get("shape") == "post-split" else "四域切分前"
             self.stdout.write(
-                f"原地升级预演：可对齐 {'是' if inplace.get('capable') else '否'}，"
+                f"原地升级预演（{shape}）：可对齐 {'是' if inplace.get('capable') else '否'}，"
                 f"改名 {inplace.get('renames', 0)} 张，补列 {inplace.get('planned_columns', 0)} 列，"
+                f"加宽 {inplace.get('planned_widenings', 0)} 列，"
                 f"新建 {inplace.get('tables_new', 0)} 张，二开表 {len(inplace.get('third_party_tables', []))} 张"
                 f"（原样保留）"
             )

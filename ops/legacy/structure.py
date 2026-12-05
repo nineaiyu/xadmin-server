@@ -234,14 +234,19 @@ def _run_callables(
 
 
 def _create_missing_tables(connection: Any, loader: Any, editor: Any, nodes: list[tuple[str, str]]) -> list[str]:
-    """按迁移顺序执行 ``CreateModel`` 补齐缺失表（DDL 完全出自 Django，含模型级索引/约束）。"""
+    """按迁移顺序执行 ``CreateModel`` 补齐缺失表（DDL 完全出自 Django，含模型级索引/约束）。
+
+    只补**本仓库 app** 的表：三方 app（admin / sessions / token_blacklist 等）的迁移是真增量链，
+    由对齐后的常规 ``migrate`` 创建并记账——这里替它建表却不记它的账本，会让 ``migrate`` 重跑
+    时报 ``relation ... already exists``（4.2.5 样本库实测踩中）。
+    """
     from django.db.migrations.operations.models import CreateModel
 
     created: list[str] = []
     existing = set(connection.introspection.table_names())
     for node in nodes:
         migration = loader.disk_migrations.get(node)
-        if migration is None:
+        if migration is None or not is_project_migration(migration):
             continue
         state = loader.project_state([node])
         for operation in migration.operations:
@@ -271,6 +276,9 @@ def _create_missing_through_tables(connection: Any, editor: Any) -> list[str]:
     created: list[str] = []
     for model in apps.get_models(include_auto_created=True, include_swapped=True):
         if model._meta.auto_created:
+            continue
+        # 主表不存在（三方 app 尚未 migrate / 表由常规 migrate 负责）时不单建中间表
+        if model._meta.db_table not in tables:
             continue
         for field in model._meta.local_many_to_many:
             through = getattr(field.remote_field, "through", None)

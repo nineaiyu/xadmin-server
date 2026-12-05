@@ -203,6 +203,96 @@ class TestConnectionSwitching:
         legacy_structure.close_legacy(third)
 
 
+def _column_type(dsn: str, table: str, column: str) -> str:
+    with psycopg.connect(dsn) as connection, connection.cursor() as cursor:
+        cursor.execute(
+            "select data_type, character_maximum_length from information_schema.columns"
+            " where table_name = %s and column_name = %s",
+            (table, column),
+        )
+        row = cursor.fetchone()
+    assert row is not None, f"{table}.{column} 不存在"
+    data_type, length = row
+    return f"{data_type}({length})" if length else data_type
+
+
+class TestPostSplitAlignment:
+    """四域切分之后、同名基线重写之前的库（5.0.0 ~ 5.0.2）同样能原地对齐。"""
+
+    TAG = "v5.0.2"
+
+    def test_upgrade_check_routes_5_0x_to_inplace(self, sample_factory):
+        from ops.legacy import structure as legacy_structure
+        from system.management.commands.upgrade_check import collect_report, evaluate
+
+        dsn, _meta = sample_factory(self.TAG)
+        connection = legacy_structure.connect_legacy(dsn)
+        try:
+            report = collect_report(connection, dsn=dsn, tag=self.TAG)
+        finally:
+            legacy_structure.close_legacy(connection)
+        assert report["inplace"]["shape"] == "post-split"
+        assert report["inplace"]["capable"] is True
+        assert evaluate(report) == ("legacy-inplace-capable", 0)
+
+    def test_5_0x_database_aligns_in_place(self, sample_factory):
+        dsn, meta = sample_factory(self.TAG)
+        before_users = _rows(dsn, "select id, username, dept_id from identity_userinfo order by id")
+        before_depts = _rows(dsn, "select code from identity_deptinfo order by rank")
+
+        result = legacy_align.align_full(dsn, tag=self.TAG, dry_run=False)
+
+        assert result["aligned"] is True
+        assert result["after"]["renamed_left"] == 0
+        assert result["after"]["blockers"] == []
+        assert result["after"]["missing_tables"] == []
+        # 基线重写并入同名 0001 的差异全部收敛（不再留下人工复核项）
+        assert result["after"]["tables_with_changes"] == 0
+        # 缺失迁移里的减法 / 变更被补做：删旧列、删旧唯一约束、扩宽
+        executed = result["pending_operations"]["executed"]
+        assert any("RemoveField" in item for item in executed)
+        assert any("RemoveConstraint" in item for item in executed)
+        # 数据原样：主键 / 用户名 / 部门外键 / 部门编码
+        assert _rows(dsn, "select id, username, dept_id from identity_userinfo order by id") == before_users
+        assert _rows(dsn, "select code from identity_deptinfo order by rank") == before_depts
+        assert before_users[0][0] == meta["ids"]["user_a"]
+        # 列定义与当前模型一致：两处扩宽、一处 varchar→text、一处删列
+        assert _column_type(dsn, "identity_userinfo", "otp_secret_key") == "character varying(256)"
+        assert _column_type(dsn, "task_webhookdelivery", "response_body") == "text"
+        assert _column_type(dsn, "ai_aiknowledgedocument", "ingest_status") == "character varying(16)"
+        with psycopg.connect(dsn) as connection, connection.cursor() as cursor:
+            cursor.execute(
+                "select count(*) from information_schema.columns"
+                " where table_name = 'ai_aiknowledgechunk' and column_name = 'embedding'"
+            )
+            assert cursor.fetchone()[0] == 0
+            cursor.execute("select count(*) from pg_indexes where indexname = 'uniq_chat_msg_sender_client_id'")
+            assert cursor.fetchone()[0] == 0
+        # 补列同时补出字段级索引与外键（裸 ADD COLUMN 不会建）
+        with psycopg.connect(dsn) as connection, connection.cursor() as cursor:
+            cursor.execute(
+                "select count(*) from pg_indexes where tablename = 'ai_aiknowledgedocument'"
+                " and indexdef like '%(ingest_status)%'"
+            )
+            assert cursor.fetchone()[0] >= 1
+            cursor.execute(
+                "select count(*) from pg_constraint where conrelid = 'approval_approvalinstance'::regclass"
+                " and contype = 'f' and pg_get_constraintdef(oid) like '%source_instance_id%'"
+            )
+            assert cursor.fetchone()[0] == 1
+        # 账本对齐到当前链（游离记录清掉、缺记录补记）
+        assert _project_ledger(dsn) == _expected_project_ledger()
+
+    def test_5_0x_second_run_is_noop(self, sample_factory):
+        dsn, meta = sample_factory(self.TAG)
+        legacy_align.align_full(dsn, tag=meta["tag"], dry_run=False)
+        again = legacy_align.align_full(dsn, tag=meta["tag"], dry_run=False)
+        assert again["structure"]["planned"] == 0
+        assert again["after"]["tables_with_changes"] == 0
+        assert again["ledger"]["deleted"] == 0
+        assert again["ledger"]["recorded"] == 0
+
+
 class TestUpgradeCheckIntegration:
     """体检命令与原地升级引擎的联动：切分前的样本库必须被判为「可原地升级」。"""
 

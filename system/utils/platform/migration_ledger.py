@@ -123,6 +123,10 @@ def collect_migration_ledger(connection: Any) -> dict[str, Any]:
         "orphan": sorted(set(legacy_orphan) | set(unknown_orphan)),
         "legacy_orphan": legacy_orphan,
         "unknown_orphan": unknown_orphan,
+        # 游离记录所属 app 与当前链 app：用于区分「切分后旧链（5.0.x，可原地对齐）」
+        # 与「完全未知的第三方游离」（不可原地对齐）
+        "orphan_apps": sorted({app for app, _name in orphan}),
+        "chain_apps": sorted({app for app, _name in expected}),
     }
 
 
