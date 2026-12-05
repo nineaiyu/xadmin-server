@@ -10,8 +10,8 @@
 | 模式 | 行为 | 使用场景 |
 |------|------|----------|
 | `off` | 与历史行为一致：按场景出题 / 判题 / 发票，风险层不运行 | 事故回退 |
-| `shadow` | 完整评分与决策并落日志，不改变放行结果 | 积累基线、校准阈值 |
-| `enforce`（默认） | 按 `allow / light / challenge / hard / deny` 执行 | 影子期达标后启用 |
+| `shadow`（出厂默认） | 完整评分与决策并落日志，不改变放行结果 | 积累基线、校准阈值 |
+| `enforce` | 按 `allow / light / challenge / hard / deny` 执行 | 影子期达标后启用 |
 
 切换入口：管理端「系统设置 → 验证码 → 风险策略」，或
 `PATCH /api/settings/captcha/risk`（字段 `CAPTCHA_RISK_MODE`）。也可在

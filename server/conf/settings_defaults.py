@@ -379,7 +379,7 @@ SETTINGS_CONFIG = {
     "CAPTCHA_TICKET_TTL_ALLOW": 60,
     "CAPTCHA_TICKET_TTL_LIGHT": 90,
     "CAPTCHA_TICKET_TTL_HARD": 90,
-    # 风险分级三档：上线默认 enforce；shadow 仅用于基线观察
+    # 风险分级三档：出厂默认 shadow（只观测不改放行）；enforce 须先走影子期并配好信任网段（见运行手册）
     "CAPTCHA_RISK_MODE": "shadow",
     # 决策阈值（allow < 20 ≤ light < 40 ≤ challenge < 70 ≤ hard < 90 ≤ deny）
     "CAPTCHA_RISK_T_ALLOW": 20,
