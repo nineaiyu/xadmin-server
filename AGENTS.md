@@ -90,9 +90,10 @@ python manage.py upgrade_check                 # 存量库升级判定（含列�
 - **不要修改已发布的初始迁移**；有结构变更就 `makemigrations` 生成新迁移（常规线性演进）。
 - 迁移里无法自动生成的 DDL（如 `CREATE EXTENSION pg_trgm` / `vector`）以 `RunPython` 放在链首，
   失败只告警不阻断（检索能力降级）。
-- 存量库升级按 `upgrade_check` 结论分流：4.2.5 的切分前旧库判 `legacy-inplace-capable` 时走
-  `legacy_align` 原地对齐（先预演后 `--apply`）；**5.0.0 ~ 5.0.2 的库当前不支持原地升级**——清库重建 +
-  `legacy_export` / `legacy_import` 回灌（回灌不含审批 / 表单 / 数据集等业务数据，有数据损失面）。
+- 存量库升级按 `upgrade_check` 结论分流：4.2.5 的切分前旧库与 5.0.0 ~ 5.0.2 的库判
+  `legacy-inplace-capable` 时走 `legacy_align` 原地对齐（先预演后 `--apply`，数据与主键保留）；
+  只有无法自动对齐的库（游离记录来自未知 app / 阻断项）才清库重建 + `legacy_export` /
+  `legacy_import` 回灌（回灌不含审批 / 表单 / 数据集等业务数据，有数据损失面）。
   账本认领（`upgrade_ledger --apply`）自 2026-10-29 基线重建后**不再是升级路径**，仅兼容保留；
   口径见 `docs/adr/ADR-103-migration-baseline-rebuild-and-upgrade-paths.md`。
 - 改了种子（平台层 `loadjson/` 或应用层 `<app>/seeds/`）后：先 `load_init_json --check`

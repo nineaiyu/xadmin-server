@@ -23,6 +23,16 @@
 > 登录链路重构 / 种子分层 / 5.0 发布窗口等）已于 2026-10-27 清理，
 > 移入工作区 `_delete/2026-10-27-plans-cleanup/`（可恢复，去向见 `plans/README.md`）。
 
+- **2026-12-05 5.0.x 原地升级批次（遗留开发项收口）**：①**对齐器扩展**——补列改走 Django `add_field`
+  （字段级索引 / 外键 / 默认值回填与 `migrate` 同语义），新增「缺失迁移的减法/变更」执行（删旧列 /
+  删旧唯一约束 / 安全扩宽，两阶段处理新表）、安全加宽判定（`varchar(n)→varchar(m)`/`→text`）。
+  ②**判定**：`upgrade_check` 对「切分后旧链（5.0.x）」判 `legacy-inplace-capable`（联合
+  `orphan_apps ⊆ chain_apps` + 只读预演），安装器复用既有「探询 → 预演 → 确认 → 执行」链路。
+  ③**样本库生成器**：支持切分后 tag（自动发现 app / 模型存根 / 迁移内业务模块导出 / 三方 app 表），
+  `legacy_sample_db.py --tag v5.0.2` 可产出真实结构样本库。④**实测**：v5.0.2 样本库对齐后与全新安装
+  列 / 索引 / 约束 0 差异、数据与主键保留、`migrate` 无待应用、`post_upgrade` 通过；对齐与二次执行
+  幂等。⑤**守护**：`TestPostSplitAlignment` 3 例 + `test_upgrade_check` post-split 判定 5 例；文档
+  （ADR-103 / upgrade-stock / upgrade-5.0 / FAQ / 4x-to-5x / CHANGELOG / 文档站 / 安装器提示）口径同步。
 - **2026-12-05 依赖窗口 + 发版准备批次**：① **Django 6.0.8 → 6.0.11**——6.0.9 / 6.0.10 / 6.0.11 三个安全发布均漏升
   （6.0.11 含 2 个 high）；发布清单「6.0 线已退出安全支持」的前提更正，ADR-004 追加复审；**`pip-audit` / OSV 对 Django 公告
   不可见**（只登记 commit 区间、无 PyPI 版本区间），审计零漏洞不能替代人工核对官方发布说明。同批 `tornado` 6.6 → 6.6.2
@@ -222,10 +232,10 @@
 | 5 | ~~5.0 端到端升级演练（4.2.5 实例 → 5.0）~~ | **已完成（2026-10-17）**：虚拟机以 4.2.5 库跑九项验收全通过（导出 → 清库重建 → 回灌 → 计数/关联/附件/旧密码/幂等 → `upgrade_check`=up-to-date + health 四项 true）。**结论 = 切分前旧库原地升级不可行**，当时路径为清库重建 + 回灌（手册 `docs/ops/upgrade-4x-to-5x.md`）；方向已由 #8 改写。**同轮修复升级通道三处缺陷**（installer：镜像 tag 带 `v` → `manifest unknown`、备份开关缺 `${VAR:-}` 缺省、基线门禁误判）+ PG 大版本数据目录迁移。 |
 | 6 | ~~文档站死链与口径守护补强~~ | **已完成（2026-10-17）**：新增 `scripts/check_docs_site_links.py`（锚点级 + 跨仓路径引用校验，进 docs CI），抓出并修复 8 处锚点死链；升级门槛串纳入事实门禁（+3 条）。 |
 | 7 | ~~回灌链路端到端集成测试~~ | **已取消（2026-10-17，用户决策）**：回灌路径对二开损失面过大（旧迁移引用须人工改写、表文件不搬、审批/表单/数据集/日志/任务/PAT 不在搬运面内），转 #8；回灌保留为逃生舱。 |
-| 8 | **真·原地升级立项与分批实施** | **已立项（2026-10-17）**：决策 [ADR-094](../adr/ADR-094-inplace-upgrade-for-legacy-libraries.md) + 方案 [原地升级立项与方案-2026.10.md](原地升级立项与方案-2026.10.md)。**第一~四批已交付**。**2026-12-05 复核**：口径归并至 [ADR-103](../adr/ADR-103-migration-baseline-rebuild-and-upgrade-paths.md)——**4.2.5 原地升级保留**（以 `upgrade_check=legacy-inplace-capable` 为前提；重建基线后的样本库实测通过），`upgrade_ledger` 认领路径退役；**5.0.0 ~ 5.0.2 存量库当前不支持原地升级**（清库重建 + 回灌，且回灌不含审批 / 表单 / 数据集 / 任务 / 开放平台 / AI / 聊天等业务数据）；**5.0.x 原地升级的可行性已验证**（通用对齐器已能补列 / 建表 / 重写账本，剩列宽加宽、CHECK / 索引 / 外键与两个过时唯一对象），列入后续批次 |
+| 8 | **真·原地升级立项与分批实施** | **已立项（2026-10-17）**：决策 [ADR-094](../adr/ADR-094-inplace-upgrade-for-legacy-libraries.md) + 方案 [原地升级立项与方案-2026.10.md](原地升级立项与方案-2026.10.md)。**第一~四批已交付**。**2026-12-05 复核**：口径归并至 [ADR-103](../adr/ADR-103-migration-baseline-rebuild-and-upgrade-paths.md)——**4.2.5 原地升级保留**（以 `upgrade_check=legacy-inplace-capable` 为前提；重建基线后的样本库实测通过），`upgrade_ledger` 认领路径退役；**5.0.0 ~ 5.0.2 存量库已支持原地升级**（同批交付：对齐器补做补列 / 补表 / 删旧列 / 删旧唯一约束 / 安全扩宽 / 补字段级索引与外键 / 账本重写，`upgrade_check` 判 `legacy-inplace-capable`，安装器复用既有对齐链路；真实 v5.0.2 结构样本库实测：对齐后列 / 索引 / 约束与全新安装 0 差异、数据与主键保留、`migrate` 无待应用、`post_upgrade` 完成；回归 `TestPostSplitAlignment`）；清库重建 + 回灌降为逃生舱 |
 | 9 | ~~应用级种子拆分（五批次）~~ | **已交付（2026-10-17）**：种子按 app 落 `<app>/seeds/`（平台层保留 `loadjson/`），12 个 manifest 自声明依赖与归属；`load_init_json --list/--check/--apps` + `seed_split` + `dump_init_json --split-apps`；角色授权改声明式 grants 并集（破除 loaddata m2m 覆盖清零）；决策 [ADR-095](../adr/ADR-095-per-app-seed-layering.md)，执行记录见 [执行计划](应用级种子拆分执行计划-2026.10.md) |
 | 10 | ~~前端框架一致性收敛（表单字段元数据化 + 弹窗全屏按钮体验缺口）~~ | **已完成（2026-10-18）**：调查、迁移与验证证据见 方案（历史文档已清理） §九。① ReDialog 全屏按钮默认渲染；② `check-handwritten-forms.mjs` 门禁 + 豁免登记进 CI；③ post / tag / login-policy / subscription / mcp / api-app / screen / approval-rule 八页迁至元数据表单（混合形态用字段渲染器或扩展字段）；④ 选型判定写入 component-handbook §六；⑤ 顺带修 `headerRenderer` DOM 泄漏、`time` 协议、`tag.color` 类型、MCP `pk` 只读、`formProps.rules` 整块覆盖；⑥ 最大化态强制显示还原按钮（`lay-tag/index.vue`，避免进入最大化后无可见出口）。数据集/报表因联动列维持豁免。验证：vitest 2312、后端 103 passed、E2E 双浏览器 60+（含 `tag-bar` 最大化还原 6 例） |
-| 11 | **下一版本 5.1.0 发布（含破坏性升级口径）** | 版本号已同步（5.1.0，8 处）、CHANGELOG `[Unreleased]` 已重写；待：dev → main 合并（两仓 main 与 dev 最后同步在 11-02）、目标机干净安装与升级实测（**4.2.5 原地 / 5.0.x 清库重建两条路径都要跑**）、按 server·client → web → docs → installer 顺序出镜像与阿里云同步。**发布说明必须置顶：5.0.x 存量库不可原地升级，清库重建 + 回灌不含审批 / 表单 / 数据集等业务数据** |
+| 11 | **下一版本 5.1.0 发布（升级口径已收敛）** | 版本号已同步（5.1.0，8 处）、CHANGELOG `[Unreleased]` 已重写；待（用户明确指示前不做推送 / 发版）：dev → main 合并（两仓 main 与 dev 最后同步在 11-02）、目标机干净安装与升级实测（**4.2.5 与 5.0.x 两条原地升级路径都要跑**）、按 server·client → web → docs → installer 顺序出镜像与阿里云同步。**发布说明置顶：4.2.5 与 5.0.0 ~ 5.0.2 均可原地升级（数据保留）；仅无法自动对齐的库才清库重建 + 回灌（非无损）** |
 | 12 | **4.2.5 旧镜像回填 + 目标机旧库升级复跑** | **已登记（2026-10-23）**：`postgres:16.8` / `redis:7.4.3` 已入 `xadmin-installer/utils/base-images.yml`；待 push 触发 `sync-base-image-mirror` + `gh workflow run sync-image-mirror.yml -f version=4.2.5` 补 `xadmin-web`，再目标机 `./xadmin.sh upgrade v<version>` 复跑，验收 `upgrade_check=up-to-date`、健康全 true、数据保留。**2026-12-05 复核**：4.2.5 原地路径已在重建基线上用样本库复验通过（见 #8），目标机复跑仍待执行 |
 | 13 | ~~R5 首屏 LCP 靶心优化~~ | **✅ 已完成（2026-10-23）**：welcome 生产口径 LCP **792 → 244 ms（-69%）**、CLS 0.0095 → 0.0088–0.0095、FCP/TBT 持平；改动 = 移除欢迎卡片入场动画 + 活跃用户卡预占位；证据见 `xadmin-client/docs/perf-firstscreen.md` §六 |
 | 14 | **双篇审查整改批次（2026-10-28，代码修复完成，全量验收已跑）** | P0 5 → B 篇立即/次周 → A 篇 P1 47 编号（含版本化 2 项补测试）→ B 篇 P1 34；月度/结构性 16 项顺延，P2 backlog 按域归组。批次状态已归档；验收口径 = 每项带测试 + 门禁全绿 + 后端改动 E2E fresh |

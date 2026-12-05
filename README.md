@@ -5,8 +5,8 @@ xadmin-基于Django+vue3的rbac权限管理系统
 前端 [xadmin-client](https://github.com/nineaiyu/xadmin-client)
 
 > **版本 5.1.0**：变更总览见 [CHANGELOG.md](CHANGELOG.md)；存量库升级步骤见
-> [docs/ops/upgrade-stock.md](docs/ops/upgrade-stock.md)（**5.0.0 ~ 5.0.2 的库须清库重建 + 回灌，
-> 回灌不含审批 / 表单 / 数据集等业务数据；4.2.5 的切分前旧库可原地升级**）。
+> [docs/ops/upgrade-stock.md](docs/ops/upgrade-stock.md)（**4.2.5 的切分前旧库与 5.0.0 ~ 5.0.2 的库
+> 均可原地升级（`legacy_align`，数据保留）；仅无法自动对齐的库才清库重建 + 回灌**）。
 > 前后端**必须同版本发布**（CI 三方校验 `server/const.py` ↔ `xadmin-client/package.json` ↔ 发布 tag）。
 
 ### 在线预览（线上演示）

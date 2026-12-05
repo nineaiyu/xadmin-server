@@ -1,16 +1,17 @@
 # 升级到 5.0（4.x → 5.0 升级指南）
 
 > **历史指南说明**：本文描述 5.0 发布时的迁移链与升级步骤（含当时的**账本认领**）。当前代码基线
-> （2026-10-29）把各业务 app 的基线迁移**按原文件名原地重写**：**5.0.0 ~ 5.0.2 的库当前不支持原地
-> 升级**，须清库重建 + 回灌（**有数据损失面**）；`upgrade_ledger --apply` 自重建起对任何存量库都是
-> no-op，**不再是升级步骤**。当前口径以 [upgrade-stock.md](upgrade-stock.md) §2.3 与
+> （2026-10-29）把各业务 app 的基线迁移**按原文件名原地重写**：5.0.0 ~ 5.0.2 的库与当前基线存在
+> 可枚举差异，自 2026-12-05 起由对齐器**原地升级**（体检判 `legacy-inplace-capable`）；
+> `upgrade_ledger --apply` 自重建起对任何存量库都是 no-op，**不再是升级步骤**。当前口径以
+> [upgrade-stock.md](upgrade-stock.md) §2.1 / §2.3 与
 > [ADR-103](../adr/ADR-103-migration-baseline-rebuild-and-upgrade-paths.md) 为准。
 
 > **一句话结论**：**四域切分之后**的 4.x 库（表名为 `identity_userinfo` / `file_uploadfile` /
-> `audit_operationlog` 等，含 5.0.0 ~ 5.0.2 建出的库）与当前基线不再逐行等价，**当前不能原地升级**：
-> 备份 → 清库重建 → `legacy_export` / `legacy_import` 回灌（[upgrade-stock.md](upgrade-stock.md)
-> §2.1 / §五 / §七）。**四域切分之前**的库（表名仍是 `system_userinfo` 等）在体检判
-> `legacy-inplace-capable` 时原地升级，否则同样重建 + 回灌——逐步命令与验收清单见
+> `audit_operationlog` 等，含 5.0.0 ~ 5.0.2 建出的库）与当前基线不再逐行等价，但差异可自动对齐：
+> 体检判 `legacy-inplace-capable` 时用 `legacy_align` 原地升级（补列 / 删改旧对象 / 账本重写，
+> [upgrade-stock.md](upgrade-stock.md) §2.1）。**四域切分之前**的库（表名仍是 `system_userinfo`
+> 等）判 `legacy-inplace-capable` 时原地升级，否则清库重建 + 回灌——逐步命令与验收清单见
 > [upgrade-4x-to-5x.md](upgrade-4x-to-5x.md)。
 >
 > 判据一次说清：**升级前先跑** `python manage.py upgrade_check`，按它的结论与退出码行事即可。
@@ -56,7 +57,8 @@ docker exec -i xadmin-server python manage.py shell -c "from server.const import
 | `legacy-inplace-capable` | 0 | 四域切分之前的旧库，结构差异可自动对齐 | 原地升级（[upgrade-4x-to-5x.md](upgrade-4x-to-5x.md) §零） |
 | `legacy-chain-reconcilable` | 0 | 仅作兼容保留（链名不对应任何已发布版本） | 按标准流程升级；无需手工认领 |
 | `schema-drift` | 1 | 缺表 / 缺列 / 定长 varchar 长度与模型不符 | 人工排查后清库重建（[upgrade-stock.md §五](upgrade-stock.md)、§七） |
-| `legacy-chain` | 1 | 存在不在当前链中的迁移记录（**含全部 5.0.0 ~ 5.0.2 库**） | 清库重建 + 回灌（有数据损失面） |
+| `legacy-inplace-capable` | 0 | 旧链库（切分前 4.x 或 5.0.x 同名重写前），结构差异可自动对齐 | `legacy_align` 预演 → `--apply` → 复检 → `migrate`（§2.1 / §2.2） |
+| `legacy-chain` | 1 | 存在不在当前链中的迁移记录，且无法自动对齐（未知 app / 阻断项） | 清库重建 + 回灌（有数据损失面） |
 | `legacy-chain-pre-split` | 1 | 四域切分之前的库，且存在阻断项 | 处理阻断项，或清库重建 + 回灌 |
 
 ## 三、升级步骤（当前口径）
@@ -127,7 +129,7 @@ python manage.py post_upgrade             # 2. 补全种子/文案/缓存
 |------|-----------|
 | `migrate` 输出 `No migrations to apply` | 正常：库已是当前链（`upgrade_check` = `up-to-date`），无需 DDL |
 | 升级后容器反复重启，日志报 `captcha.E002` | 新版本要求 `CAPTCHA_TICKET_SECRET`（`DEBUG=false` 缺失即拒启）：源码部署重跑 `ops/init_config.sh`；安装器升级会自动补齐（旧 `config.txt` 也可再执行 `./xadmin.sh reconfig`） |
-| `upgrade_check` 报 `legacy-chain`（5.0.0 ~ 5.0.2 的库） | 预期：同名基线迁移被原地重写，**当前不支持原地升级**——备份 → 清库重建 → 回灌（[upgrade-stock.md](upgrade-stock.md) §2.1；有数据损失面） |
+| `upgrade_check` 报 `legacy-inplace-capable`（5.0.0 ~ 5.0.2 的库） | 正常：同名基线迁移被原地重写，差异可自动对齐——`legacy_align` 预演 → `--apply` → 复检 → `migrate`（[upgrade-stock.md](upgrade-stock.md) §2.1；数据保留） |
 | `upgrade_ledger` 还有用吗 | 命令保留作兼容（三方代码可能调用），对任何存量库都是 no-op；**不是升级步骤** |
 | 升级后新入口 403 / 菜单缺失 | `python manage.py post_upgrade`（灌种子 + 清缓存）后重启后端 |
 | 中文界面回退英文 | `python manage.py compilemessages`（`post_upgrade` 已包含） |

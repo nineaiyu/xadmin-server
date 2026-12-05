@@ -3,8 +3,8 @@
 - 日期：2026-10-16
 - 状态：**已接受**（立项：主路线与分期已定，按批实施；方案与调研见 [plans/原地升级立项与方案-2026.10.md](../plans/原地升级立项与方案-2026.10.md)）
 - 后续：**2026-12-05 存量库升级口径以 [ADR-103](ADR-103-migration-baseline-rebuild-and-upgrade-paths.md) 为准**——
-  原地升级只适用于四域切分前的旧库，且以 `upgrade_check` 判 `legacy-inplace-capable` 为前提；
-  5.0.0 ~ 5.0.2 的库当前不支持原地升级。
+  原地升级适用于四域切分前的旧库与 5.0.0 ~ 5.0.2 的库，且以 `upgrade_check` 判
+  `legacy-inplace-capable` 为前提（advisor 修订见 ADR-103 D1）。
 
 - 背景：5.0 的升级路径分两档——四域切分**之后**的 4.x 库走账本认领（原地，已交付）；
   切分**之前**的库（`system_userinfo` 等旧表名）只能「备份 → 清库重建 → 回灌」

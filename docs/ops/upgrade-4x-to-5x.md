@@ -5,8 +5,9 @@
 > 在体检判 `legacy-inplace-capable` 时**原地升级**（本文 §零）；判 `legacy-chain-pre-split`
 > 或结构已被人为破坏时走**备份 → 清库重建 → `legacy_export` / `legacy_import` 回灌 → 验收**（§一以下）。
 >
-> **5.0.0 ~ 5.0.2 的库当前不支持原地升级**（同名基线迁移被原地重写）：按 §一以下的清库重建 + 回灌处置，
-> 该路径**有数据损失面**（见 §八）。判据统一以 `python manage.py upgrade_check` 的结论与退出码为准
+> **5.0.0 ~ 5.0.2 的库同样支持原地升级**（同名基线迁移被原地重写，结构差异可枚举并对齐）：体检判
+> `legacy-inplace-capable` 后用 §零 的同一链路处理；清库重建 + 回灌仅作逃生舱（**有数据损失面**，§八）。
+> 判据统一以 `python manage.py upgrade_check` 的结论与退出码为准
 > （详见 [upgrade-stock.md](upgrade-stock.md) §2.3、[ADR-103](../adr/ADR-103-migration-baseline-rebuild-and-upgrade-paths.md)）。
 > 账本认领（`upgrade_ledger --apply`）自基线重建起不再是任何存量库的升级路径，本文不含该步骤。
 
@@ -86,7 +87,7 @@ python manage.py post_upgrade             # 种子 / 语言包 / 缓存 / 字段
 | 场景 | 是否适用本文 |
 |------|--------------|
 | 4.2.5 及更早（`system_userinfo` 等旧表名）升级到 5.x | ✅ 先看 §零（原地升级）；判 `legacy-chain-pre-split` 时按本文重建 + 回灌 |
-| 5.0.0 ~ 5.0.2 的库 | ✅ 只适用重建 + 回灌（**当前不支持原地升级**，数据损失面见 §八） |
+| 5.0.0 ~ 5.0.2 的库 | ✅ 先看 §零（原地升级，`legacy-inplace-capable`）；判 `legacy-chain` 时按本文重建 + 回灌 |
 | 当前基线建出的库 | ❌ 走 [deployment-upgrade.md](deployment-upgrade.md) §6（标准升级） |
 
 **代价先说清**：库是**重建**的——自增主键、UUID、`created_time` 等由新库重新生成；回灌只搬运
@@ -268,11 +269,12 @@ python ops/legacy_export.py --dsn "postgresql://..." --output /tmp/xadmin-legacy
 | 现象 | 原因与处置 |
 |------|-----------|
 | `upgrade_check` 报 `legacy-chain-pre-split` | 预期：库停留在四域切分之前且存在阻断项，先看 §零 的阻断项；处理不了按本文重建 + 回灌 |
-| `upgrade_check` 报 `legacy-chain`（5.0.0 ~ 5.0.2 的库） | 预期：同名基线迁移被原地重写，**当前不支持原地升级**——备份 → 清库重建 → 回灌（本文 §一以下；数据损失面见 §八） |
+| `upgrade_check` 报 `legacy-inplace-capable`（5.0.0 ~ 5.0.2 的库） | 正常：同名基线迁移被原地重写，差异可自动对齐——按 §零 预演 → `--apply` → 复检 → `migrate`（数据保留） |
+| `upgrade_check` 报 `legacy-chain` | 库无法自动对齐（游离记录来自未知 app / 阻断项）：备份 → 清库重建 → 回灌（本文 §一以下；数据损失面见 §八） |
 | 导入后提示 `files.missing=...` | 旧库里该附件的物理文件已丢失（记录存在、文件不在），已跳过该记录；不影响其他数据 |
 | 导入后提示 `roles.menu=xxx: N` | 旧库角色绑定的权限点在新库种子中已调整/移除，属跨版本正常差异；如需保留请在角色管理重新勾选 |
 | 用旧密码登录失败 | 确认导出包含 `users` 实体且回灌时未手工改过密码；哈希原样搬运，PBKDF2 / argon2 都支持 |
 | 回灌提示「加密设置 N 项未搬运取值」 | 密文由旧库 `SECRET_KEY` 签发，换库后解密失败属预期：记录已建（含分类/开关），取值请在设置页重新填写 |
 | 回灌后数据都在，但 ID / 时间戳变了 | 预期：库是重建的，主键与时间戳由新库生成；请按业务自然键（用户名 / 部门编码 / 角色编码）核对 |
-| 想要「真·原地升级」（保留原 UUID 与时间戳） | 已交付，但**只适用于四域切分前的旧库**（且体检须判 `legacy-inplace-capable`）：同库结构对齐（表重命名 + 补列 + 权限/存量串重指 + 账本重写）替代清库重建，决策见 [ADR-094](../adr/ADR-094-inplace-upgrade-for-legacy-libraries.md)、口径见 [ADR-103](../adr/ADR-103-migration-baseline-rebuild-and-upgrade-paths.md)、§零 为操作步骤。**5.0.0 ~ 5.0.2 的库当前不支持原地升级**，只能重建 + 回灌（§八 的数据损失面） |
+| 想要「真·原地升级」（保留原 UUID 与时间戳） | 已交付：**四域切分前的旧库**与 **5.0.0 ~ 5.0.2 的库**都适用（体检须判 `legacy-inplace-capable`）：同库结构对齐（表重命名 / 补列 / 删旧对象 / 安全扩宽 / 权限与存量串重指 / 账本重写）替代清库重建，决策见 [ADR-094](../adr/ADR-094-inplace-upgrade-for-legacy-libraries.md)、口径见 [ADR-103](../adr/ADR-103-migration-baseline-rebuild-and-upgrade-paths.md)、§零 为操作步骤。只有无法自动对齐的库才重建 + 回灌（§八 的数据损失面） |
 | 附件在旧库是远程存储（S3 等） | `--media-root` 会失效：先按 [storage.md](storage.md) 把文件取回本地目录，或导出后手工补齐 `files/` 目录 |

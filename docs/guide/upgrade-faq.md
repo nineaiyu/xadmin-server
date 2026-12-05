@@ -20,10 +20,10 @@
 - **口径**：以 `upgrade_check` 的结论为准（七种，见 [ops/upgrade-stock.md](../ops/upgrade-stock.md) §2.3 与
   [ADR-103](../adr/ADR-103-migration-baseline-rebuild-and-upgrade-paths.md)）——
   `up-to-date` / `needs-migrate` 可继续（标准升级：`migrate` → `post_upgrade`）；
-  `legacy-inplace-capable`（四域切分前的旧库）原地升级（§3）；`legacy-chain-reconcilable` 仅作兼容保留
-  （链名不对应任何已发布版本），按标准流程升级；`schema-drift`（缺表 / 缺列 / 列定义漂移）/
-  `legacy-chain`（旧版链路，**含全部 5.0.0 ~ 5.0.2 库**）/ `legacy-chain-pre-split`（切分前旧库有阻断项）
-  退出码 1，需人工介入（通常清库重建）。
+  `legacy-inplace-capable`（切分前 4.x 旧库，或 5.0.x 同名基线重写前的库）原地升级（§2 / §3）；
+  `legacy-chain-reconcilable` 仅作兼容保留（链名不对应任何已发布版本），按标准流程升级；
+  `schema-drift`（缺表 / 缺列 / 列定义漂移）/ `legacy-chain`（旧版链路且无法自动对齐：未知 app /
+  阻断项）/ `legacy-chain-pre-split`（切分前旧库有阻断项）退出码 1，需人工介入（通常清库重建）。
 - **不要凭「库里有数据 / 之前升过」自行判断**：2026-10 经历过五轮清库重建式迁移整理（最近一轮把同名
   基线迁移**原地重写**），旧链库的迁移记录与当前代码链不再对应，直接 `migrate` 会造成状态错乱。
 - **账本认领不是升级步骤**：`upgrade_ledger` 自 2026-10-29 基线重建起对任何存量库都是 no-op，
@@ -34,24 +34,25 @@
 
 ### 2. 我的库是 5.0.0 ~ 5.0.2 建的，怎么升到下一版本？
 
-- **当前不支持原地升级**：最近一轮迁移整理把各业务 app 的 `0001_initial` / `0002_initial` **按原文件名
-  原地重写**（列定义与新增表 / 列都变了）。Django 按迁移名判定「已应用」，旧库里重写后的迁移永远不会
-  执行——`migrate` 不报错，库却停在旧结构上。
-- **现象**：`upgrade_check` 退出码 1，结论 `legacy-chain`，输出里有 1 条未知游离记录
-  （`audit.0003_operationlog_trgm_indexes`）、缺表缺列，以及列定义漂移
-  （`identity_userinfo.otp_secret_key` 应为 `varchar(256)`、实际 `varchar(64)`）。
-- **处置**：备份 → 清库重建 → 旧版本 `legacy_export` / 新版本 `legacy_import` 回灌
-  （[ops/upgrade-stock.md](../ops/upgrade-stock.md) §2.1 / §五 / §七）。
-- **⚠️ 数据损失面**：回灌**不是无损迁移**——只搬运组织、角色、用户、数据权限、系统与个人配置、
-  附件、公告、消息订阅、字段权限；审批流、动态表单、数据集 / 仪表盘 / 报表 / 大屏、任务中心、
-  开放平台配置（PAT / OAuth / Webhook）、AI 知识库与会话、聊天记录、登录与操作日志**不在搬运面内**，
-  重建前须评估这部分数据的去留（原库备份保留，必要时人工迁移）。
+- **可原地升级（自 2026-12-05 起）**：最近一轮迁移整理把各业务 app 的 `0001_initial` / `0002_initial`
+  **按原文件名原地重写**（列定义与新增表 / 列都变了）。Django 按迁移名判定「已应用」，旧库里重写后的
+  迁移永远不会执行——`migrate` 不报错，库却停在旧结构上。对齐器把可枚举的差异补齐：补列 / 补表、
+  删旧列（`ai_aiknowledgechunk.embedding`）、删旧唯一约束、安全扩宽（`otp_secret_key` 64→256、
+  `code_hash` 64→128、`response_body` varchar→text）、补索引与外键、重写迁移账本。
+- **现象**：`upgrade_check` 退出码 0，结论 `legacy-inplace-capable`，预演输出「切分后旧链（5.0.x
+  同名重写）：改名 0 张，补列 19 列，加宽 3 列，新建 4 张」；报告里另有 1 条未知游离记录
+  （`audit.0003_operationlog_trgm_indexes`）、缺表缺列与列定义漂移（均会被对齐器收敛）。
+- **处置**：备份 → `legacy_align --tag <旧版本 tag>` 预演 → `--apply` → `upgrade_check` 复检应为
+  `up-to-date` → `migrate` → `post_upgrade`（[ops/upgrade-stock.md](../ops/upgrade-stock.md) §2.1）。
+  安装器形态同 §3 的「探询 → 预演 → 确认 → 执行」。
+- **逃生舱**：库无法自动对齐时（游离记录来自未知 app / 阻断项）才清库重建 + 回灌，且回灌**不是无损
+  迁移**（搬运面见 [ops/upgrade-stock.md](../ops/upgrade-stock.md) §2.1 的数据损失面）。
 - **相关**：[ADR-103](../adr/ADR-103-migration-baseline-rebuild-and-upgrade-paths.md)。
 
 ### 3. `upgrade_check` 说 `legacy-inplace-capable`，怎么做？
 
-- **含义**：库是**四域切分之前**的旧结构（表名仍是 `system_userinfo` 等），但差异（表改名 / 补列 /
-  补表）可以自动对齐——数据、主键、附件与二开表都可以保留，原地升级。
+- **含义**：库是旧链结构——**四域切分之前**（表名仍是 `system_userinfo` 等）或 **5.0.x 同名基线
+  重写之前**（表名已新、列定义停旧）——差异可以自动对齐，数据、主键、附件与二开表都保留。
 - **处置**：先备份 → 预演 `python manage.py legacy_align --tag <旧版本 tag>`（默认 dry-run）→ 确认后
   加 `--apply` 执行 → `python manage.py upgrade_check` 复检应为 `up-to-date` → `migrate` → `post_upgrade`。
   安装器形态会先探询再预演确认（`INPLACE_ALIGN=1` 无人值守）。
@@ -96,7 +97,7 @@
 bash ops/db_backup.sh
 
 # 2) 先体检（拉新版本后）
-python manage.py upgrade_check          # 当前基线的库预期 needs-migrate（5.0.x 的库会被判 legacy-chain，见 §2）
+python manage.py upgrade_check          # 当前基线的库预期 needs-migrate（5.0.x 的库会被判 legacy-inplace-capable，见 §2）
 
 # 3) 单实例迁移（生产 overlay 形态：一次性 migrate 服务）
 docker compose -f docker-compose.yml -f docker-compose.prod.yml build server
@@ -226,8 +227,8 @@ python manage.py upgrade_check          # 预期 up-to-date
 
 - **报「已存在」**：库不是当前链（或上次迁移中途失败）。按
   [ops/upgrade-stock.md](../ops/upgrade-stock.md) §五 / §七 的处置（`upgrade_check` 判定
-  `legacy-chain-pre-split` / `legacy-chain` / `schema-drift` → 清库重建，切分前的库另加
-  `legacy_export` / `legacy_import` 回灌，见 FAQ §2 的数据损失面；`needs-migrate` → 查并发迁移实例）。
+  `legacy-chain-pre-split` / `legacy-chain` / `schema-drift` → 清库重建；`legacy-inplace-capable`
+  → 按 §2 / §3 原地对齐；`needs-migrate` → 查并发迁移实例）。
 - **卡住**：多为 PG 锁等待（`select * from pg_stat_activity where wait_event is not null`）；杀掉挂起的 DDL 会话后重试。
 - **相关**：[ops/runbook.md §13](../ops/runbook.md)。
 
