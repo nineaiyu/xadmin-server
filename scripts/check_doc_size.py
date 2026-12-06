@@ -43,17 +43,8 @@ DOC_SIZE_EXEMPT_PREFIXES = {
 }
 
 # 单篇豁免：rel -> {"reason": 理由, "baseline_kb": 基线 KB}（只减不增）
+# docs/plans/DEV-TASKS.md 已于 2026-12-06 随快照滚动归档降到预算内，不再豁免
 DOC_SIZE_EXEMPT = {
-    "docs/plans/DEV-TASKS.md": {
-        "reason": (
-            "工作区唯一待办入口（滚动台账）：状态快照按批次累积、逐批回写执行记录与验证证据，"
-            "历史批次滚动归档至 docs/plans/archive/；登记基线为快照区扩容当日的实际体积，"
-            "2026-10-30 追加第二轮审查整改批次状态行后按实际体积上调 1 KB，"
-            "2026-12-05 追加依赖窗口 / 发版准备 / 升级口径批次状态行后按实际体积上调至 48 KB，"
-            "同日追加 5.0.x 原地升级批次状态行后按实际体积上调至 49 KB"
-        ),
-        "baseline_kb": 49,
-    },
     "docs/audit/2026-11-06-code-review-verification.md": {
         "reason": (
             "双仓审查核实的一次性交付台账：含 156 项 OPT 逐条判定清单与 19 条产品口径"

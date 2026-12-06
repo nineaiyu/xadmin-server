@@ -17,12 +17,36 @@
 
 ---
 
-## 〇、状态快照（2026-10-25 提案候选五批；2026-10-23 及更早批次已滚动归档）
+## 〇、状态快照（2026-10-26 起；2026-10-25 及更早批次已滚动归档）
 
 > 2026-10-23 及更早的批次执行记录（审查整改 / 依赖补丁 / 字段类型渲染 / 角色授权审计 /
 > 登录链路重构 / 种子分层 / 5.0 发布窗口等）已于 2026-10-27 清理，
-> 移入工作区 `_delete/2026-10-27-plans-cleanup/`（可恢复，去向见 `plans/README.md`）。
+> 移入工作区 `_delete/2026-10-27-plans-cleanup/`（可恢复，去向见 `plans/README.md`）；
+> 2026-10-25 提案候选五批的执行记录已于 2026-12-06 滚动归档（移入工作区
+> `_delete/2026-12-06-dev-tasks-archive/`，可恢复）——台账回到 40 KB 预算内，
+> `check_doc_size.py` 的单篇豁免随之移除。
 
+- **2026-12-06 组件库余项拆分（测试先行）**：`RePlusSearch` 拆出选中逻辑纯函数与列表勾选同步 hook，
+  `ReTaskLogDialog` 的任务日志数据源按建连 / 轮询 / 共享状态拆分，`ReTableAction` 拆出主操作与
+  「更多」下拉两段渲染（契约不变）；补特征测试 73 例与 E2E `table-action`（流程版本历史抽屉，
+  此前该操作列无真实浏览器守护）；超长函数基线 39→36——**`src/components/` 下超长函数清零**。
+  **验证**：vitest 594 文件 / 3912 例、typecheck、lint、`check:*` 全量与行数门禁、生产构建与首屏
+  体积预算通过；E2E 双浏览器——`table-action` / 任务日志 / 定时任务 / 审批流 / 审批规则 /
+  数据权限 / 全局搜索 44 例全过。
+- **2026-12-06 数字滚动 / 分段控制器 / 下载中心拆分（测试先行）**：`ReCountTo` 拆出逐帧取值、格式化与
+  动画控制器，`ReSegmented` 拆出选中 / 悬停逻辑与选项渲染，下载中心 `useRecordCenter`（209 行）按
+  进度轮询 / 操作按钮 / 列渲染拆分（契约不变）；补挂载级特征测试 76 例；超长函数基线 42→39，
+  `src/components/` 下余 3 项。修复数字滚动在「减弱动效」偏好下落定帧显示 `NaN`（时长为 0 时
+  进度与时长之比参与插值）；动态词条登记随列渲染迁移（`i18n-dynamic-allowlist.json`）。
+  **验证**：vitest 588 文件 / 3839 例、typecheck、lint、`check:*` 全量与行数门禁、生产构建与
+  首屏体积预算通过；E2E 双浏览器——下载中心三件套 + `cropper` / `qrcode` / `split-pane` 18 例、
+  `smoke` / `a11y` / 偏好面板 / 菜单管理 / 部门管理员 188 例全过。
+- **2026-12-06 分栏与二维码拆分（测试先行）**：`ReSplitPane` 拆出指针拖拽 hook、键盘换算与几何纯函数，
+  `ReQrcode` 把渲染器与 logo 合成下沉为模块级函数（契约不变）；补挂载级特征测试 46 例与 E2E `qrcode`
+  （此前二维码无真实浏览器守护）；超长函数基线 44→42。
+- **2026-12-06 裁剪器拆分与导入弹窗去重（测试先行）**：`ReCropper` 按引擎 / 产出 / 图片来源 / 右键菜单 /
+  工具栏拆分（契约不变）；补挂载级特征测试 50 例与 E2E `cropper`（双浏览器）；超长函数基线 46→44；
+  修复导入弹窗多选文件时保留的那份被解析两次（表头解析与模板列表各多发一次请求）。
 - **2026-12-06 前端热点拆分（测试先行）**：`RePureTableBar`、列表页工具栏、`ImportData` 按职责拆分（契约不变）；
   补挂载级特征测试 134 例与 E2E `table-bar`；超长函数基线 47→46；修复列序重排把选择列甩到队尾的缺陷。
 - **2026-12-05 5.0.x 原地升级批次（遗留开发项收口）**：①**对齐器扩展**——补列改走 Django `add_field`
@@ -64,164 +88,14 @@
   设计器实时预览（未保存 schema 联动、不可提交）、a11y 扩面（扫描 10→12，双浏览器 24 例）；
   vitest 439/2837、check 全量 + 行数门禁绿，弹层相关既有 E2E 32 例过。
 
-- **2026-10-25 提案候选第五批（B-3 外观包 + P1 联动二期 + D-2 工作台 WS 推送，改动已提交
-  client `de446dbd` / server `6d4c0f07` + client `cc42d6a1` / server `e7041372` + client `e24371de`，
-  两份提案可立项候选至此全部消化）**：
-  ①**B-3 站点级外观包导入导出（纯前端零后端，client `de446dbd`）**：偏好面板「更多」新增
-  「导出 / 导入外观包」——导出落 JSON 文件（类型信封 + 剔除 `Version` / 存储命名空间构建期键）；
-  导入（仅超管，入口菜单门控）校验从严（未知键 / 值形态不符 / 版本过新整体拒绝，不做部分导入），
-  合并写回系统配置行 `WEB_SITE_CONFIG`（站点级键唯一权威源，含 Title/Logo 等站点身份键）→
-  失效缓存 → 重同步站点配置 → 重挂载面板组件；个人已自定义偏好仍以个人值为准（默认值迁移
-  而非强制下发）。vitest 11 例（round-trip / 构建期键剔除 / 校验拒绝 / 合并语义）。
-  ②**P1 联动二期（卡片间联动过滤，server `6d4c0f07` / client `cc42d6a1`）**：后端 aggregate
-  端点接受请求级 `filters`（`validate_filters` 口径同 execute，线程穿透 `aggregate_dataset →
-  build_queryset`，大屏 / 报表既有调用不受影响）；前端 `useDashboardLinkage` 状态机——带 raw
-  的分组点击设置 / 切换联动（来源卡排除、数据集缺维度字段静默跳过、趋势 / 无分组点击不改变
-  联动），`ChartCard` 新增 `linkageFilter` prop 随取数下发，联动 chip 展示来源卡与维度值可
-  一键清除（kiosk 展板亦可见），编辑态 / 切盘复位；点击行为 = 下钻抽屉 + 联动伴生。集成测试
-  3 例 + vitest 11 例 + E2E 联动用例。
-  ③**D-2 看板 WS 数据推送·工作台半边（server `e7041372` / client `e24371de`；大屏半边已在位）**：
-  新通道 `ws/dashboard/<pk>`（`DashboardDataNotify`：连接即自推首帧、准入与 HTTP 可见性同口径
-  超管 / 创建者 / shared、合并窗口合并背靠背触发）+ `dataset/dashboard_data.py` 按观察者聚合
-  整盘（复用大屏取数内核 execute_card / load_datasets 改公开名，卡片级 allowed_roles 过滤、
-  同帧同参数去重、单卡失败进 errors 不中断——数据权限 fail-closed 与逐卡 HTTP 重拉等价）+
-  beat 任务 `push_dashboard_data`（15s，离盘不占位不落键、`cache.add` 原子占位）+ 协议新增
-  `dashboard_data` 帧与 `DashboardDataPayload`（ws-frame.schema 再生成，双端同步）；前端自动
-  刷新新增「实时（推送）」档（-1）——`useDashboardChannel` 开合连接（切盘重连、编辑态不吃
-  推送）、帧按卡片 id 路由 `ChartCard.applyData`（与令牌重拉共用渲染路径）。集成测试 25 例 +
-  vitest 8 例 + E2E 实时档用例（断言 ws 连接建立与首帧到达）。
-  **同批门禁清偿**：`check:hook-length` 越线 4 处——`usePanelActions` 拆出
-  `useAppearancePackActions`、`useScreenExport` 下沉 `screenExportFiles`、两处注释归并回落。
-  **验证**：后端全量 `PYTEST_EXIT=0`（真 PG / Redis，pipefail 取真实退出码）；ruff、行数 / 函数 /
-  缓存键 / 菜单标题 / 台账编号门禁、`makemigrations --check`、`dump_openapi --check`、
-  `gen_ws_frame_schema --check` 全绿；前端 vitest 425 文件 / 2781 例、typecheck / lint /
-  `check:*` 全量 15 项全绿；dashboard E2E fresh 双浏览器全过（含联动 + 实时推送新例）；
-  容器重启 + 容器内冒烟：ws/dashboard 路由注册、beat 注册（interval=15 / module=analysis）、
-  带鉴权 WS 连接收 `dashboard_data` 首帧（4 卡 0 错误）、匿名连接被拒、aggregate filters 生效；
-  真机浏览器（vite dev + 开发库）实测：实时档选择 → 父子模型同步 → ws/dashboard 建连（探针
-  记录 URL）、选择器正确回显「实时（推送）」。
-  **未做（维持提案归位）**：A-2/B-2/C-1/C-2/D-3/E-1 等触发制项、移动端 / print.ts / RePlusPage
-  包化（触发制）、P8 PDF 快照二期（再议）、红线项不触碰。
-
-- **2026-10-25 提案候选第四批（P2 AI 日报 + P4-2 AI 字段草案 + P5 MCP 治理 + B-1 组件 Playground，均默认关/纯前端增量）**：
-  ①**P2 AI 主动日报**：`ai/services/daily_report.py` 只读聚合（审批待办 / 监控 firing /
-  24h 异常请求 / 任务失败 / AI 用量——单指标失败按 0 兜底不拖垮整份）→ `structured_chat_client +
-  tracked_chat`（feature=新增 `daily`，不落会话表）→ 缓存 48h；周期任务 `ai_daily_report_job`
-  （07:31，module=ai，开关关时空转）；端点 `GET /api/ai/assistant/daily-report`（指标实时聚合 +
-  摘要走缓存，请求路径零同步 LLM；权限点并入 status 正则）+ welcome 新卡（指标芯片异常着色、
-  点击直达对应页面，fetcher 静默降级、无权限不发请求）；开关 `AI_DAILY_REPORT_ENABLED` 默认关。
-  ②**P4 第二阶段 AI 字段草案**：`devtools/services/codegen/ai_draft.py`——自然语言 →
-  `CodegenFieldOverride[]` 草案，与 GUI 字段表格同套约束逐项过滤（未知字段/非法 input_type/
-  字典绑定与字段类互斥等非法项剥成 warnings 而非整体拒绝，pk 不可排除）；模型字段目录经
-  `annotate_reference` 注入防护；端点 `POST /api/system/codegen/ai-draft`（权限点
-  `aiDraft:SystemCodeGen`）+ 前端两段式人审弹窗（逐项勾选采纳 → 合并进字段表走既有
-  preview/download 管线，AI 不直写代码）；`AiUsageRecord.Feature` 增 `daily`/`codegen`（合并迁移
-  0004）；开关 `AI_CODEGEN_DRAFT_ENABLED` 默认关。
-  ③**P5 MCP 工具治理**：服务器级日配额 `McpServer.daily_call_limit`（0=不限，迁移 0005）——
-  计数源=审计流水（`OperationLog` module=AI:mcp:client 当日行数，拒绝行同样计入），
-  `daily_quota_error` 收敛两处拦截（管理面 call + AI 动作链路 McpActionSpec.execute，TOCTOU
-  后白名单后置）；审计报表 `McpCallLogViewSet`（预过滤 module，只读+详情+导出、无删除端点，
-  server/tool/channel/result 从 changes JSON 提取，权限面独立 `list/retrieve/exportAsync/
-  exportData:McpCallLog` 挂 AiMcpServers 页）+ 行级「调用记录」抽屉（结果过滤/分页/渠道翻译）。
-  ④**B-1 组件 Playground**：静态路由组 `/playground`（showLink=false，二开者从手册进入，
-  无需权限点、不撞 entry-closure/bundle-size）+ 43 组件注册表 `registry.ts`（分组/用途一句话/
-  样例归属）+ 索引页（分组浏览+搜索）+ 三张 demo 页（展示/布局/输入，16 组件活样例 + props
-  速查取自各组件真实类型定义）；`src/components/README.md` 漂移修复（7 组件补登记、删已不存在的
-  ReAuth）；vitest 守护：注册表 ↔ README 分组表名字集合一致、demo 页引用组件全部已注册。
-  **同批框架修复**：`get_view_permissions` 对纯 `viewsets.ViewSet + @action`（无 queryset 的
-  非 GenericViewSet，如代码生成器）动态路由 mapping 由 get_urls 期才装配——新增「URL 名→动作
-  函数名」分支，动作标题取自 action docstring（此前回退成视图名字符串，会被菜单 i18n 守护拦下），
-  回归测试落 `test_menu_utils`；连带发现上一批遗留 `settings→notifications.backends` 模块级
-  import 违例，改函数级惰性导入（`check_cross_app_imports` 复绿）。
-  **验证**：后端全量 PYTEST_EXIT=0（7014 passed / 2 skipped，真实退出码）；ruff format/check、
-  mypy 1001 文件 0 错、脚本门禁 11 件、`makemigrations --check` 无漂移、`load_init_json --check`
-  0 error；E2E fresh（dashboard 4 + ai 5 + mcp 2）11 例全过；前端 vitest 422 文件 / 2751 例、
-  typecheck/lint/i18n/contract 等 check:* 11 项全绿；容器重启 + 容器内实测三端点（超管 200 /
-  未授权角色 403 / 开关关只回 enabled=false）；种子基线 菜单 724→729、字段 2134→2141、
-  权限点 648→653（新增 5 权限点：aiDraft + McpCallLog×4，无法归属 0）。
-- **2026-10-25 第三批：T4 仪表盘编辑态拆分 + T11 生成器同源收口（client `2d10b12d` / server 本批）**：
-  ①**T4（client `2d10b12d`）**：`DashboardToolbar`（工具栏整体：选择器 + 编辑/浏览按钮组 +
-  自动刷新 v-model）与 `CardHeaderActions`（卡片头按钮组按 editing 分支）组件化，下钻状态机
-  下沉 `useCardDrill`；index.vue 430 → 273 行纯编排层；拖拽手柄留页面卡片头（sortable handle
-  选择器定位不变）、data-testid 全保持——行为零变更。验证：typecheck/lint/vitest dashboard
-  34 例 + E2E dashboard 4 例（主链路含编辑态/快照/下钻/聚合配置）全过。
-  ②**T11（P4 第一阶段）**：调查结论 = **模板完全同源（单一事实源）**——GUI 无自有模板，
-  是 CLI 引擎（`_build_context → _collect_artifacts`）之上的只读适配层，中间表示（ctx）与
-  渲染管线 100% 共享，git 历史呈同步演进、无「改一边忘一边」；无需「统一模板源」改造。
-  收口两件：**CLI 补 `--field-class` 旗标**（专用字段类此前仅 GUI 可达）——推导单源化到引擎
-  `analysis.apply_field_classes`（模块级函数，CLI 旗标与 GUI 表单共用，GUI fields.py 改调引擎
-  并消掉内嵌推导块）；**同源守护测试**两条（`TestSameSourceAsCli`）——零覆盖基线产物逐字符
-  相等（守护模板与 options 组装不漂移）+ 专用字段类声明行与 CLI 旗标等价（守护推导同源；
-  GUI 表单序重排为其特性，不断言全文件逐字符）。
-  验证：生成器 120 例（含 CLI 旗标 5 例新用例）全绿、ruff/mypy（devtools）绿。
-  **P4 第二阶段（AI 字段草案）未启动**——涉及 LLM 调用成本与 AI 域新接线，建议独立批次。
-  **同批修复（第二批遗留）**：①五个种子守护红灯（FORWARD_KEYS 未登记 WEBHOOK 三键 /
-  declarations 奇偶清单 / 管理员缺 `retrieve:WebhookNotifySetting` 授权 / 种子基线
-  菜单 721→724·字段 2095→2134·权限点 645→648 / `WEBHOOK_SECRET` 未登记
-  ENCRYPTED_SETTING_KEYS）——全部为第二批 webhook 权限点与配置键的配套面漏跑守护；
-  `settings/seeds/grants.json` admin 补 1 项声明、`test_seed_grants` 基线 admin 283→284。
-  ②**mypy 6 错既有债修复**（stash 对照证明系 10-23 审查批次 `9db884f2` 引入、与本轮无关，
-  但挡全仓门禁）：`contract.py` 混入改继承 Serializer（运行期 MRO 线性，类型面可校验）+
-  `services.py` 4 处懒代理返回按既有 `str(_())` 口径收敛；mypy 997 文件 0 错。
-  **最终验证（真实退出码口径）**：后端全量 PYTEST_EXIT=0；ruff format/check、
-  mypy 全仓、种子守护五件套全绿。
-- **2026-10-25 提案候选第二批（P7 收尾两件：@提及联想 + webhook 渠道，已提交 server `83d9cda0` / client `413b3392`）**：
-  ①**P7② 审批讨论 @提及（纯前端，后端解析/通知既有）**：`InstanceDetail` 收集参与人
-  （申请人/各节点处理人/代理人/实际处理者/抄送人，label 即 username）传入讨论区；`useMentionSuggest`
-  （末尾 `@片段` 触发、包含过滤、插入补空格终结——正则与后端 `MENTION_PATTERN` 同口径）；
-  评论正文按 `@用户名` 分段高亮（文本节点直出不走 v-html）；候选排除自己（与后端 @自己不提醒对齐）。
-  ②**P7③ Webhook 通知渠道（站点级转发端点）**：`BACKEND` 枚举 + `ChannelSpec` + `backends/webhook.py`
-  （消息与目标用户整体 POST，签名与开放平台事件投递同口径 `sha256=HMAC("{ts}."+body)` +
-  `X-Webhook-Signature/Timestamp` 头；出站走 `pinned_request` 统一出口，私网默认拒绝、白名单放行；
-  收件人截断 200；失败吞掉不阻断其他渠道）；配置面 `notify/webhook` ViewSet（category=notify_webhook，
-  secret 值级加密）+ 消息设置页新页签（复用 settings-shell）；「开而 URL 缺」自动降级不可用；
-  权限点 3 个经 `parent_menu_map`（settings/declarations.py）归属 SettingMessage，`sync_menu_permissions
-  --dry-run` 缺口 0。
-  **验证**：前端 vitest 418 文件 / 2730 例、typecheck/lint/i18n/contract 门禁全绿；
-  ruff、脚本门禁、`load_init_json --check`（0 error）绿；E2E approval-depth 4 例 + 设置/订阅面 5 例过；
-  容器重启 + 冒烟：渠道注册表加载、默认降级、retrieve/patch 热更生效、订阅渠道列表含 webhook（配置后）；
-  冒烟假配置已清理并重启容器。zh 译文按准则手工补 po + compilemessages（不跑 makemessages）。
-  **纠正（2026-10-25 晚）**：本批「后端全量 exit 0」结论有误——管道 tail 掩盖了 pytest 退出码，
-  实际 4 个种子守护红（FORWARD_KEYS 未登记 3 键 / declarations 奇偶 / 管理员缺
-  retrieve:WebhookNotifySetting 授权 / 种子基线 721→724·2095→2134·645→648），同日在第三批修复
-  （follow-up commit）并复跑全量取证。教训：**全量判定必须落退出码（`echo PYTEST_EXIT=$?`），
-  不能以管道尾部输出代判**；新增权限点后须跑的守护是 `test_seed_plan` / `test_app_declarations` /
-  `test_builtin_role_readonly_coverage` / `test_settings_forwarding` / `test_seed_grants` 五件套。
-- **2026-10-25 提案候选首批交付（改动已提交 server `57e4d8b0` / client `27772388`，来源=两份 2026.10 提案近期窗口小件 + 前端 Top3）**：
-  ①**P1 仪表盘卡片下钻（单向下钻，联动二期）**：聚合序列带 `raw` 原始分组值、`execute_dataset`
-  增 `extra_filters`（下钻「按维度值看明细」，视图层先 `validate_filters`）；前端 `CardDrillDrawer`
-  复用数据集预览表格，可清过滤回全量；顺带聚合卡片度量字段（sum）可配置。T4（dashboard 拆分）
-  未随本批做（`index.vue` 为增量而非拆分，拆分另批）。
-  ②**P3 增量（ADR-028 §7）**：分组带 `search_field`，命中跳转 `?<field>=<关键词>` 经 RePlusPage
-  route.query 装配直滤到命中（对齐面由 `test_search_field_aligned_with_list_page_filter` 钉住）；
-  `register_search_provider` 二开注册扩展点（key 冲突 fail-fast，两道权限门与内置一致）。
-  ③**P6 全局密度偏好**：`UiSize`（default/large/small）入 systemconfig 种子 + 偏好面板 + 表格
-  size 全局注入（`useTablePrefs`/`tablePrefsApply`），与内容区紧凑模式分层（非 padding 口径）。
-  ④**P7①系统消息订阅化基建**：`SystemMessage.user_subscribable` 标志 + 收件人按渠道集合并集分组
-  （系统订阅者 ∪ 自选订阅者，站内信恒兜底）；registry 增 `user_subscribable` 键，视图层合并展示；
-  阈值类消息开放自选（monitor 侧），②@提及 / ③webhook 渠道未做。
-  ⑤**P8 仪表盘/大屏快照导出（纯前端）**：`snapshotComposite.ts`（逐卡 `getDataURL` 合成 + 标题/
-  时间戳/水印叠加）+ `useDashboardSnapshot`；大屏 `useScreenExport` 改走同一合成链，非图表窗格
-  首版降级说明；落下载中心，零新端点零新依赖。
-  ⑥**A-1 命令面板「问 AI」**：⌘K 面板新增「问 AI」入口，经 `?q=` 直达 AI 控制台问答并预填
-  输入框（`initial-draft` seq 保重复触发；消费后 URL 移除防刷新重复预填）。
-  ⑦**E-2 axe-core 无障碍门禁**：`test:e2e:a11y` 定向档（wcag2a/2aa，只阻断 critical/serious，
-  豁免表 `ALLOWED_VIOLATIONS` 只减不增、扩白须先登记 `e2e/README.md` / `ALLOWED_VIOLATIONS`）；基线 3 页 +
-  扩面 4 页（流程配置抽屉 / 菜单树行 / welcome / AI 控制台），spec 随全量档执行。
-  **验证**：后端全量 pytest exit 0（真 PG/Redis，`-n auto`）；前端 vitest 417 文件 / 2717 例、
-  typecheck、lint、`check:i18n/contract/ledger-ids/version` 全绿；ruff format+check、行数/函数/
-  缓存键/菜单标题门禁、`makemigrations --check`、`load_init_json --check`（0 error）全绿；
-  E2E passed（dashboard 下钻 + 快照导出 2 新例、a11y 7 例、命令面板问 AI、全局搜索命中跳转）；
-  容器重启 + 开发库复灌后冒烟 4 项通过（global-search API `search_field=username` 生效、
-  `UiSize=default` 落库、注册表含 `user_subscribable`、`register_search_provider` 可调用）。
-  **未做（维持提案归位）**：P2 AI 日报（观察窗口）、P4 生成器合流（中期，先 T11）、P5 MCP 治理
-  （观察窗口）、P7②③、T4 拆分。
-
+- **2026-10-25 提案候选五批（首批～第五批：T4 / T11 收口、@提及联想与 webhook 渠道、AI 日报 / AI 字段草案 / MCP 治理 / 组件 Playground、外观包 / 联动二期 / 工作台 WS 推送）**：执行记录已于 2026-12-06 滚动归档（移入工作区 `_delete/2026-12-06-dev-tasks-archive/`，可恢复，去向见 `plans/README.md`）。
 - **2026-10-23 审查整改批次（442 条全验收，server `24d01e98` / client `c9490c53` / installer `3f45a34`）、2026-10-23 依赖安全补丁、2026-10-20 字段类型全量自动渲染、2026-10-19 内置角色授权审计 / 登录链路重构 / AI 动作声明下沉、2026-10-18 种子分层收口、2026-10-17 清库重建升级演练、2026-10-16 5.0 发布收口、2026-10-14 5.0 发布与授权修复各批**：执行记录已于 2026-10-27 清理（移入工作区 `_delete/2026-10-27-plans-cleanup/`，可恢复）。
 ## 〇-历史
 
 > 2026-10-23 及更早的历史执行记录（2026-09 审查整改收口、2026-10 各批交付与推送明细）
-> 已于 2026-10-27 清理（移入工作区 `_delete/2026-10-27-plans-cleanup/`，可恢复）。
+> 已于 2026-10-27 清理（移入工作区 `_delete/2026-10-27-plans-cleanup/`，可恢复）；
+> 2026-10-25 提案候选五批的执行记录已于 2026-12-06 滚动归档（移入工作区
+> `_delete/2026-12-06-dev-tasks-archive/`，可恢复）。
 
 ## 一、近期待办（2026-10 ~ 2026-11）
 
@@ -349,7 +223,7 @@
 | 前端超长 hook | **基线清零（2026-10-11）**：≥240 行 0 个、≥120 行 0 个（四个超长 hook 已按域拆分） | 行数门禁 |
 | 后端超长函数 | **基线清零（2026-10-11）**：`scripts/check_function_length.py`（AST 计行，≥100 行即失败、基线只减不增）；两存量项（113 / 111）已按产物族 / 风险族拆分达标，超阈值函数 0 个 | `scripts/check_function_length.py` |
 | 后端巨型文件（>500 行） | 存量基线 0 项 | `scripts/check_file_length.py` |
-| 前端超长函数（>100 行） | **基线 54 项 → 46 项（2026-12-06）**：已清掉 RePlusPage 全部 7 项（含 236 行的 `useBaseColumns`、229 行的 `OperationButton.setup`）与 `RePureTableBar/bar.tsx::setup`，并新增 137 个特征测试；余项最长 410 行（`ReCropper/src/index.tsx::setup`）、≥200 行 3 项——只减不增，随组件改动清理 | `scripts/check-function-length.mjs`（`pnpm check:function-length`） |
+| 前端超长函数（>100 行） | **基线 54 项 → 36 项（2026-12-06），`src/components/` 下清零**：已清掉 RePlusPage 全部 7 项（含 236 行的 `useBaseColumns`、229 行的 `OperationButton.setup`）、`RePureTableBar/bar.tsx::setup`、`ReCropper/src/index.tsx::setup`（410 行）、`ReSplitPane` / `ReQrcode` / `ReCountTo` / `ReSegmented` 的 `setup`（185 / 208 / 179 / 172 行）、`RePlusSearch::usePlusSearch` / `createTaskLogFeed` / `ReTableAction::setup`（153 / 128 / 108 行）与下载中心 `recordCenter.ts::useRecordCenter`（209 行），累计新增 383 个特征测试；余项全在 views / layout / utils / store 与一个门禁脚本，最长 166 行（`welcome/dashboardFetchers.ts::createDashboardFetchers`）——只减不增，随组件改动清理 | `scripts/check-function-length.mjs`（`pnpm check:function-length`） |
 
 ---
 
@@ -363,7 +237,7 @@
 | print.ts 前端打印 | 零依赖，待有打印需求时引入 |
 | 二开脚手架复评 | 2026-10-09 现状更新：示例分发包 + 教程章节已交付（2027-02 窗口），复评条件收窄为「出现多人协作诉求」 |
 | 移动端填报 / 审批 | 触发条件：移动端访问占比超阈值（15%~20% 区间届时取值）或出现外勤 / 巡检 / 车间审批真实诉求；命中后最小切片 = 审批待办 + 一张 dform 表单提交的 H5 渲染 PoC |
-| ~~两份 2026.10 新功能提案（P1~P8 / A~E）~~ | **已全部消化（2026-10-25 五批交付，见状态快照）**：可立项候选 P1~P8 / A-1 / B-1 / B-3 / D-2 / E-2 及 T4 / T11 前置全部交付，P1 联动二期随第五批补齐；剩余项均属触发制 / 不立项清单（见两提案 §四 / §五），按各自触发条件待命 |
+| ~~两份 2026.10 新功能提案（P1~P8 / A~E）~~ | **已全部消化（2026-10-25 五批交付，执行记录已归档）**：可立项候选 P1~P8 / A-1 / B-1 / B-3 / D-2 / E-2 及 T4 / T11 前置全部交付，P1 联动二期随第五批补齐；剩余项均属触发制 / 不立项清单（见两提案 §四 / §五），按各自触发条件待命 |
 
 > 2026-10-09 核销两项：**ASGI 异步中间件链迁移**（ADR-078 `33b941e1`，2026-10-02 交付：
 > 4 项双模化 + 3 显式同步边界 + 收口复核与链能力守护 2 例）；**缓存与索引季度复核**
