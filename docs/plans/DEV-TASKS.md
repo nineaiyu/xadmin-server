@@ -23,6 +23,8 @@
 > 登录链路重构 / 种子分层 / 5.0 发布窗口等）已于 2026-10-27 清理，
 > 移入工作区 `_delete/2026-10-27-plans-cleanup/`（可恢复，去向见 `plans/README.md`）。
 
+- **2026-12-06 前端热点拆分（测试先行）**：`RePureTableBar`、列表页工具栏、`ImportData` 按职责拆分（契约不变）；
+  补挂载级特征测试 134 例与 E2E `table-bar`；超长函数基线 47→46；修复列序重排把选择列甩到队尾的缺陷。
 - **2026-12-05 5.0.x 原地升级批次（遗留开发项收口）**：①**对齐器扩展**——补列改走 Django `add_field`
   （字段级索引 / 外键 / 默认值回填与 `migrate` 同语义），新增「缺失迁移的减法/变更」执行（删旧列 /
   删旧唯一约束 / 安全扩宽，两阶段处理新表）、安全加宽判定（`varchar(n)→varchar(m)`/`→text`）。
@@ -347,7 +349,7 @@
 | 前端超长 hook | **基线清零（2026-10-11）**：≥240 行 0 个、≥120 行 0 个（四个超长 hook 已按域拆分） | 行数门禁 |
 | 后端超长函数 | **基线清零（2026-10-11）**：`scripts/check_function_length.py`（AST 计行，≥100 行即失败、基线只减不增）；两存量项（113 / 111）已按产物族 / 风险族拆分达标，超阈值函数 0 个 | `scripts/check_function_length.py` |
 | 后端巨型文件（>500 行） | 存量基线 0 项 | `scripts/check_file_length.py` |
-| 前端超长函数（>100 行） | **基线 54 项 → 47 项（2026-12-05）**：本批清掉 RePlusPage 全部 7 项（含 236 行的 `useBaseColumns`、229 行的 `OperationButton.setup`），并新增 137 个特征测试；余项最长 449 行（`RePureTableBar/bar.tsx::setup`）、≥200 行 4 项——只减不增，随组件改动清理 | `scripts/check-function-length.mjs`（`pnpm check:function-length`） |
+| 前端超长函数（>100 行） | **基线 54 项 → 46 项（2026-12-06）**：已清掉 RePlusPage 全部 7 项（含 236 行的 `useBaseColumns`、229 行的 `OperationButton.setup`）与 `RePureTableBar/bar.tsx::setup`，并新增 137 个特征测试；余项最长 410 行（`ReCropper/src/index.tsx::setup`）、≥200 行 3 项——只减不增，随组件改动清理 | `scripts/check-function-length.mjs`（`pnpm check:function-length`） |
 
 ---
 
@@ -403,8 +405,7 @@ R57-5（linkage 剔除早有提示）。
 | 同 app 双审批引擎并存 | 维持（`approval/README.md` 决策树为唯一裁决入口） |
 | `system/utils/platform` 工具 vs 服务边界 | 命名分区已登记 + 代表模块已迁 services；全量重构登记滚动 |
 
-**另行立项 1 条**：前端模块环完整破除（`api/base → utils/http → utils/auth → store → api/auth`）——
-130 环已全豁免并接入 `check-module-cycles.mjs` 门禁；完整破除触碰全站导入图，待单独立项。
+**另行立项已销项（2026-12-06）**：前端模块环已清零（`check-module-cycles.mjs` 报 0 环），无需另立项。
 
 ---
 
