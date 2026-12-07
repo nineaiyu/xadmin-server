@@ -29,33 +29,22 @@
 > 2026-12-07 起各批共用验证口径（vitest / typecheck / lint / `check:*` / 行数门禁 / 构建与首屏体积预算，
 > E2E 双浏览器 + `smoke`）；各批验证行只记差异。
 
-- **2026-12-07 布局域余项拆分（测试先行）**：偏好落点 `applyPreferenceAttributes`（122 行）按落点拆成 11 个
-  写入函数，标签滚动 `useTagScroll`（106 行）与顶栏自动隐藏 `useHeaderAutoHide`（103 行）把激活匹配、
-  平滑滚动、滚动源下沉到非 hook 模块，偏好缺省值表 `buildConfigureDefaults`（101 行）分段构建
-  并在合并处校验（契约与键顺序不变）；补特征测试 57 例；超长函数基线 29→25——
-  **layout 域清零**。
-  **验证**：vitest 607 文件 / 4092 例；E2E 双浏览器——布局偏好 / 标签栏 / 标签中心 / 主题对比 / 系统页面 184 例。
-- **2026-12-07 标签下拉与命令面板拆分（测试先行）**：标签下拉命令 `createTagDropActions`（144 行）拆出目标标签构造、
-  新窗口地址与「关闭全部」/ 全屏菜单项同步，命令面板导航 `createNavController`（143 行）把导航目标
-  序列、步进下标、滚动定位与执行下沉为纯函数（契约不变）；补特征测试 31 例；超长函数基线 31→29。
-  **验证**：vitest 603 文件 / 4035 例；E2E 双浏览器——标签栏 / 标签中心 / 全局搜索 / 布局偏好 / 系统页面 188 例。
-- **2026-12-07 通知链路拆分（测试先行）**：消息推送 store 的 `messageHandler` / `onMessage`（147 / 131 行）
-  把帧分派拆到 `noticePush.ts`（标题、等级映射、正文净化、桌面通知、聊天通知各归模块级函数，
-  store 只留连接生命周期），公告表单 `buildNoticeFormColumns`（149 行）拆出正文格式 / 正文编辑器
-  与共享列类型（契约不变）；补特征测试 57 例；超长函数基线 34→31。
-  **验证**：vitest 601 文件 / 4004 例；E2E 双浏览器——通知公告增删改查 / 推送 / 角标 / 我的通知 / 系统页面 / 布局偏好 / 已读行
-  190 例。
-- **2026-12-07 页面取数器拆分（测试先行）**：首页 `createDashboardFetchers`（166 行，余项最长）拆出卡片回填纯函数与
-  结果落位约定，监控面板 `createMonitorFetchers`（127 行）拆出八区块按位写回与静默取数流程
-  （契约不变）；补特征测试 35 例；超长函数基线 36→34。
-  **验证**：vitest 597 文件 / 3947 例；E2E 双浏览器 `monitor` / `smoke` / `a11y` 44 例全过。
-- **2026-12-07 utils 域三项拆分（测试先行）**：响应式存储注入 `injectResponsiveStorage`（132 行）按登记顺序分六组
-  构建界面偏好缺省、合并处逐键必填校验；分片上传 `uploadFileChunked`（121 行）拆出会话协商、缺失分片传输
-  （单片重试）、进度汇总与合并落库；历史分页 `useHistoryPagination`（102 行）把首屏 / 上翻拉取下沉到非 hook
-  模块、hook 只留加载态接线（契约不变）；补特征测试 63 例；超长函数基线 25→22，utils 域（含其共享 hook）清零。
-  **验证**：vitest 611 文件 / 4155 例（覆盖率三域过线）、变异 48 条全被抓住、假键由类型校验拦截；
-  E2E 双浏览器——文件中心（分片协议）/ 聊天室 / AI 控制台 / 布局偏好 / 配置持久化 / 语言 / 标签栏
-  173 过 1 挂（webkit 聊天室附件用例，既有竞态、拆分前同现）。
+- **2026-12-07 前端超长函数拆分八批（测试先行）**：八批共清掉 36 项（36 → 0）——页面取数器
+  `createDashboardFetchers` / `createMonitorFetchers`（166 / 127 行）、通知链路 `messageHandler` / `onMessage` /
+  `buildNoticeFormColumns`（147 / 131 / 149 行）、标签下拉与命令面板 `createTagDropActions` / `createNavController`
+  （144 / 143 行）、layout 余项 `applyPreferenceAttributes` / `useTagScroll` / `useHeaderAutoHide` /
+  `buildConfigureDefaults`（101～122 行）、utils 三项 `injectResponsiveStorage` / `uploadFileChunked` /
+  `useHistoryPagination`（101～132 行）、views 两项 `useDatasetPreview` / `openApprovalProgressDialog`
+  （158 / 144 行）、views 余 18 项（101～134 行：chat / account / form-my / 日志 / 在线 / 文件 / 菜单 / 用户 /
+  权限 / 审批规则与实例 / 仪表盘 / 图表卡 / 代码生成，拆出纯函数与渲染/动作工厂，公开导出面不变）、
+  App 外壳 `setup`（158 行）与门禁脚本 `main`（133 行：拆出 App 外壳组合式四模块与门禁输出编排，
+  脚本三模式输出逐字节不变）——`src/components/`、`src/layout/`、`src/utils/`（含共享 hook）清零，
+  **前端超长函数基线清零**；累计新增 848 个特征测试。
+  **验证**（按批）：vitest 597 → 629 文件 / 3947 → 4377 例，typecheck / lint / `check:*` 全量与行数门禁、
+  构建与首屏体积预算（entry-closure 登记 App 外壳四模块、移除 8 条旧导入）、覆盖率门禁三域过线；E2E 双浏览器
+  44 / 190 / 188 / 184 / 173 过 1 挂（webkit 聊天室附件用例，既有竞态、拆分前同现）/ 100 过 1 挂（两轮各 101 例：
+  既有聊天室竞态 + 首轮 data-permission 间歇失败，后者隔离/单批/复跑均绿）/ 186，`smoke` 各批全过；
+  变异 48 + 31 + 36 + 10 条全被抓住。
 - **2026-12-06 组件库余项拆分（测试先行）**：`RePlusSearch` 拆出选中逻辑纯函数与列表勾选同步 hook，
   `ReTaskLogDialog` 的任务日志数据源按建连 / 轮询 / 共享状态拆分，`ReTableAction` 拆出主操作与
   「更多」下拉两段渲染（契约不变）；补特征测试 73 例与 E2E `table-action`（流程版本历史抽屉，
@@ -253,7 +242,7 @@
 | 前端超长 hook | **基线清零（2026-10-11）**：≥240 行 0 个、≥120 行 0 个（四个超长 hook 已按域拆分） | 行数门禁 |
 | 后端超长函数 | **基线清零（2026-10-11）**：`scripts/check_function_length.py`（AST 计行，≥100 行即失败、基线只减不增）；两存量项（113 / 111）已按产物族 / 风险族拆分达标，超阈值函数 0 个 | `scripts/check_function_length.py` |
 | 后端巨型文件（>500 行） | 存量基线 0 项 | `scripts/check_file_length.py` |
-| 前端超长函数（>100 行） | **基线 54 项 → 22 项（2026-12-07），`src/components/`、`src/layout/`、`src/utils/`（含共享 hook）下清零**：已清掉 RePlusPage 全部 7 项（含 236 行的 `useBaseColumns`、229 行的 `OperationButton.setup`）、`RePureTableBar/bar.tsx::setup`、`ReCropper/src/index.tsx::setup`（410 行）、`ReSplitPane` / `ReQrcode` / `ReCountTo` / `ReSegmented` 的 `setup`（185 / 208 / 179 / 172 行）、`RePlusSearch::usePlusSearch` / `createTaskLogFeed` / `ReTableAction::setup`（153 / 128 / 108 行）、下载中心 `recordCenter.ts::useRecordCenter`（209 行）以及首页 `createDashboardFetchers` / 监控 `createMonitorFetchers`（166 / 127 行）、消息推送 `messageHandler` / `onMessage`（147 / 131 行）与公告表单 `buildNoticeFormColumns`（149 行）、标签下拉 `createTagDropActions` / 命令面板导航 `createNavController`（144 / 143 行）、layout 余项四项（101～122 行）及 utils 三项（101～132 行），累计新增 626 个特征测试；余项全在 views 与一个门禁脚本，最长 158 行（`App.vue::setup`、`datasetPreview.ts::useDatasetPreview`）——只减不增，随组件改动清理 | `scripts/check-function-length.mjs`（`pnpm check:function-length`） |
+| 前端超长函数（>100 行） | **基线 54 项 → 0 项（2026-12-07，基线清零）**：已清掉 RePlusPage 全部 7 项（含 236 行的 `useBaseColumns`、229 行的 `OperationButton.setup`）、`RePureTableBar/bar.tsx::setup`、`ReCropper/src/index.tsx::setup`（410 行）、`ReSplitPane` / `ReQrcode` / `ReCountTo` / `ReSegmented` 的 `setup`（185 / 208 / 179 / 172 行）、`RePlusSearch::usePlusSearch` / `createTaskLogFeed` / `ReTableAction::setup`（153 / 128 / 108 行）、下载中心 `recordCenter.ts::useRecordCenter`（209 行）以及首页 `createDashboardFetchers` / 监控 `createMonitorFetchers`（166 / 127 行）、消息推送 `messageHandler` / `onMessage`（147 / 131 行）与公告表单 `buildNoticeFormColumns`（149 行）、标签下拉 `createTagDropActions` / 命令面板导航 `createNavController`（144 / 143 行）、layout 余项四项（101～122 行）、utils 三项（101～132 行）、views 两项（144～158 行）、views 余 18 项（101～134 行）及 App 外壳 `setup`（158 行）与门禁脚本 `main`（133 行），累计新增 848 个特征测试；余项无——只减不增，新超限即失败 | `scripts/check-function-length.mjs`（`pnpm check:function-length`） |
 
 ---
 
