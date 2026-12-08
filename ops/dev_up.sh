@@ -50,9 +50,13 @@ fi
 . "$(dirname "$0")/compose_env.sh"
 
 if [ "$HOT" = "1" ]; then
-  # 取值链 config.yml > 环境变量：config.yml 显式设置 DEBUG 时 env 注入不生效，须提示
-  if grep -qE '^DEBUG:' config.yml 2>/dev/null; then
-    echo "[dev-up] 警告：config.yml 显式设置了 DEBUG，环境变量不生效——请注释掉该行后重跑 --hot"
+  # 取值链 config.yml > 环境变量：config.yml 显式 DEBUG=true 时热加载本就生效
+  # （gunicorn 按 settings.DEBUG 追加 --reload），只需一条准确提示；
+  # 显式 false 时 env 注入无法覆盖，热加载不可用，须提示先改配置
+  if grep -qE '^DEBUG:[[:space:]]*true[[:space:]]*$' config.yml 2>/dev/null; then
+    echo "[dev-up] config.yml 已启用 DEBUG=true，热加载已生效（无需环境变量注入）"
+  elif grep -qE '^DEBUG:' config.yml 2>/dev/null; then
+    echo "[dev-up] 警告：config.yml 显式设置了 DEBUG=false，环境变量不生效——热加载不可用；请改为 true 或注释该行后重跑 --hot"
   fi
   export DEBUG=true
   echo "[dev-up] 热加载模式（DEBUG=true）：web 容器改后端代码自动重载；"
