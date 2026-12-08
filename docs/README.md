@@ -46,6 +46,7 @@
 | 前端开发（xadmin-client） | 页面 / E2E / 契约入口见 [xadmin-client/docs/README.md](https://github.com/nineaiyu/xadmin-client/blob/dev/docs/README.md)；页面写法见 [recipes.md](guide/recipes.md) R9–R14 / R22、[handbook-frontend.md](architecture/handbook-frontend.md) |
 | **故障排查 FAQ** | [guide/troubleshooting.md](guide/troubleshooting.md)：登录 / 容器 / 权限 / 模块裁剪 / CSP / 时区等高频现象 → 原因与处置（运维故障清册见 [ops/runbook.md](ops/runbook.md)，静默失效坑见 [dev-pitfalls.md](dev-pitfalls.md)） |
 | **升级常见问题** | [guide/upgrade-faq.md](guide/upgrade-faq.md)：升级前后最常问 / 易错（判定与流程权威口径见 [ops/upgrade-stock.md](ops/upgrade-stock.md)、[ops/deployment-upgrade.md](ops/deployment-upgrade.md)） |
+| **AI 施工手册** | [ai-dev-playbook.md](ai-dev-playbook.md)：AI 编码代理（及人）的通用开工协议——8 类任务（列表页 / 接口权限 / 表单弹层 / 模型迁移 / 新 app / 缺陷修复 / 重构性能 / 依赖升级）各自的必读文档、样例路径、施工步骤、门禁命令与完成判据；任何 AI 工具通用，Qoder 用户可经 `/xadmin-dev-playbook` 技能自动加载 |
 
 ## 三、部署与运维（ops/）
 
@@ -98,6 +99,7 @@ docs/
 ├── schema/               前后端契约 JSON Schema
 ├── imgs/                 文档配图
 ├── dev-pitfalls.md       新手陷阱清单
+├── ai-dev-playbook.md    AI 施工手册（任务类型 → 步骤 / 样例 / 门禁 / 完成判据）
 ├── 框架开发遵循准则.md     开发统一约定与检查清单
 ├── exception-handling.md 错误码规范
 ├── ci-gates.md           CI 门禁统一清单（新增门禁必须登记）
