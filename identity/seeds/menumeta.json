@@ -1557,7 +1557,7 @@
   "pk": "ba104e0e-dd89-53d1-822e-94eb858a507e",
   "fields": {
    "title": "menus.apiApp",
-   "icon": "ep:connection",
+   "icon": "ep:platform",
    "r_svg_name": "",
    "is_show_menu": true,
    "is_show_parent": false,
