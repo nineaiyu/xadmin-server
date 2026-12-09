@@ -457,11 +457,12 @@ class TestModuleDeclaration:
     """--with-module：顺带生成 {app}/modules.py（模板与 generate_module 同源）。"""
 
     def test_with_module_writes_declaration(self, workspace):
-        backend, _ = _generate(workspace, "--with-module")
+        # 真实 app 声明（demo 示例模块）已占用 id "demo"：样板改用不冲突的 id
+        backend, _ = _generate(workspace, "--with-module", "--module-id", "demo_ext")
         target = backend / "demo" / "modules.py"
         assert target.exists()
         content = target.read_text(encoding="utf-8")
-        assert 'id="demo"' in content
+        assert 'id="demo_ext"' in content
         assert 'level="optional"' in content
         assert 'menus=("DemoBook",),' in content
         # demo 有 config.py::URLPATTERNS：路由前缀交由运行期推导（单一事实源），
@@ -475,7 +476,7 @@ class TestModuleDeclaration:
         """无可推导来源的 app（内置 app 形态）保留显式路由前缀兜底。"""
 
         monkeypatch.setattr("common.core.modules.derive_route_prefixes", lambda app_label: ())
-        backend, _ = _generate(workspace, "--with-module")
+        backend, _ = _generate(workspace, "--with-module", "--module-id", "demo_ext")
         content = (backend / "demo" / "modules.py").read_text(encoding="utf-8")
         assert 'routes=("^/api/demo/",),' in content
         _assert_ruff_clean(backend)
@@ -487,7 +488,7 @@ class TestModuleDeclaration:
         assert "模块 id 已存在" in capsys.readouterr().out
 
     def test_module_level_option(self, workspace):
-        backend, _ = _generate(workspace, "--with-module", "--module-level", "standard")
+        backend, _ = _generate(workspace, "--with-module", "--module-id", "demo_ext", "--module-level", "standard")
         content = (backend / "demo" / "modules.py").read_text(encoding="utf-8")
         assert 'level="standard"' in content
 
