@@ -992,6 +992,23 @@
             "title": "节点名称",
             "type": "string"
           },
+          "node_type": {
+            "default": {
+              "label": "审批节点",
+              "value": "approval"
+            },
+            "description": null,
+            "properties": {
+              "label": {
+                "type": "string"
+              },
+              "value": {
+                "type": "string"
+              }
+            },
+            "title": "节点类型",
+            "type": "object"
+          },
           "order": {
             "default": 1,
             "maximum": 2147483647,
@@ -1089,6 +1106,12 @@
             "description": "当前用户在当前节点的待办任务（仅 PENDING 实例有意义；非待办返回 null）。",
             "readOnly": true,
             "title": "我的任务"
+          },
+          "node_assignees": {
+            "additionalProperties": {},
+            "title": "发起人自选审批人",
+            "type": "object",
+            "writeOnly": true
           },
           "pk": {
             "format": "uuid",
@@ -6571,6 +6594,11 @@
             "title": "表单 Schema 版本",
             "type": "integer"
           },
+          "select_nodes": {
+            "items": {},
+            "readOnly": true,
+            "type": "array"
+          },
           "status": {
             "description": null,
             "properties": {
@@ -6602,6 +6630,7 @@
           "instance",
           "pk",
           "schema_version",
+          "select_nodes",
           "status",
           "updated_time"
         ],
@@ -38384,31 +38413,60 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/DynamicFormSubmission"
+                "description": "重新提交：绑定流程含自选审批人节点时的选择（缺省沿用原单快照）",
+                "properties": {
+                  "node_assignees": {
+                    "type": "object"
+                  }
+                },
+                "type": "object"
               }
             },
             "application/x-www-form-urlencoded": {
               "schema": {
-                "$ref": "#/components/schemas/DynamicFormSubmission"
+                "description": "重新提交：绑定流程含自选审批人节点时的选择（缺省沿用原单快照）",
+                "properties": {
+                  "node_assignees": {
+                    "type": "object"
+                  }
+                },
+                "type": "object"
               }
             },
             "multipart/form-data": {
               "schema": {
-                "$ref": "#/components/schemas/DynamicFormSubmission"
+                "description": "重新提交：绑定流程含自选审批人节点时的选择（缺省沿用原单快照）",
+                "properties": {
+                  "node_assignees": {
+                    "type": "object"
+                  }
+                },
+                "type": "object"
               }
             },
             "text/csv": {
               "schema": {
-                "$ref": "#/components/schemas/DynamicFormSubmission"
+                "description": "重新提交：绑定流程含自选审批人节点时的选择（缺省沿用原单快照）",
+                "properties": {
+                  "node_assignees": {
+                    "type": "object"
+                  }
+                },
+                "type": "object"
               }
             },
             "text/xlsx": {
               "schema": {
-                "$ref": "#/components/schemas/DynamicFormSubmission"
+                "description": "重新提交：绑定流程含自选审批人节点时的选择（缺省沿用原单快照）",
+                "properties": {
+                  "node_assignees": {
+                    "type": "object"
+                  }
+                },
+                "type": "object"
               }
             }
-          },
-          "required": true
+          }
         },
         "responses": {
           "200": {
@@ -38467,9 +38525,12 @@
           "content": {
             "application/json": {
               "schema": {
-                "description": "草稿提交：按 schema 严格校验的数据（缺省沿用草稿已存数据）",
+                "description": "草稿提交：按 schema 严格校验的数据（缺省沿用草稿已存数据）；node_assignees 为绑定流程自选审批人节点的选择",
                 "properties": {
                   "data": {
+                    "type": "object"
+                  },
+                  "node_assignees": {
                     "type": "object"
                   }
                 },
@@ -38478,9 +38539,12 @@
             },
             "application/x-www-form-urlencoded": {
               "schema": {
-                "description": "草稿提交：按 schema 严格校验的数据（缺省沿用草稿已存数据）",
+                "description": "草稿提交：按 schema 严格校验的数据（缺省沿用草稿已存数据）；node_assignees 为绑定流程自选审批人节点的选择",
                 "properties": {
                   "data": {
+                    "type": "object"
+                  },
+                  "node_assignees": {
                     "type": "object"
                   }
                 },
@@ -38489,9 +38553,12 @@
             },
             "multipart/form-data": {
               "schema": {
-                "description": "草稿提交：按 schema 严格校验的数据（缺省沿用草稿已存数据）",
+                "description": "草稿提交：按 schema 严格校验的数据（缺省沿用草稿已存数据）；node_assignees 为绑定流程自选审批人节点的选择",
                 "properties": {
                   "data": {
+                    "type": "object"
+                  },
+                  "node_assignees": {
                     "type": "object"
                   }
                 },
@@ -38500,9 +38567,12 @@
             },
             "text/csv": {
               "schema": {
-                "description": "草稿提交：按 schema 严格校验的数据（缺省沿用草稿已存数据）",
+                "description": "草稿提交：按 schema 严格校验的数据（缺省沿用草稿已存数据）；node_assignees 为绑定流程自选审批人节点的选择",
                 "properties": {
                   "data": {
+                    "type": "object"
+                  },
+                  "node_assignees": {
                     "type": "object"
                   }
                 },
@@ -38511,9 +38581,12 @@
             },
             "text/xlsx": {
               "schema": {
-                "description": "草稿提交：按 schema 严格校验的数据（缺省沿用草稿已存数据）",
+                "description": "草稿提交：按 schema 严格校验的数据（缺省沿用草稿已存数据）；node_assignees 为绑定流程自选审批人节点的选择",
                 "properties": {
                   "data": {
+                    "type": "object"
+                  },
+                  "node_assignees": {
                     "type": "object"
                   }
                 },
