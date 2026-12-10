@@ -28,7 +28,7 @@
 | 主题 | 文档 |
 |------|------|
 | 元数据协议 | [architecture/metadata-protocol.md](architecture/metadata-protocol.md)：字段语义 / `input_type` 推断链 / 四通道注册表 / 失败可见性 |
-| **审批流引擎** | [architecture/审批流引擎边界.md](architecture/审批流引擎边界.md)：支持矩阵 / fail-closed 拒绝路径 / 并行网关区间模型 / 兼容与测试覆盖边界；本轮实施交接见 [plans/审批流引擎增强交接-2026.12.md](plans/审批流引擎增强交接-2026.12.md) |
+| **审批流引擎** | [architecture/审批流引擎边界.md](architecture/审批流引擎边界.md)：支持矩阵 / fail-closed 拒绝路径 / 并行网关区间模型 / 兼容与测试覆盖边界 |
 | 字段类型矩阵 | [architecture/field-types.md](architecture/field-types.md)：Django 模型字段 → DRF → `input_type` 全量映射、逐类型四通道归宿、校验归属与候选池 |
 | 数据集白名单 | [architecture/dataset-field-whitelist.md](architecture/dataset-field-whitelist.md)：模型/字段白名单来源、保存与执行双侧 fail-closed、新模型登记步骤与守护测试 |
 | 框架内核发包 | [architecture/kernel-package.md](architecture/kernel-package.md)：`xadmin-common` 工作区布局 / 构建与宿主接线 / **内核 settings 契约表**（宿主必给与缺省键）/ 升级注记 |
