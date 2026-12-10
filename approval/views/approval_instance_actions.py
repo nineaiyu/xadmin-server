@@ -17,7 +17,7 @@ from drf_spectacular.utils import OpenApiRequest, extend_schema
 from rest_framework.decorators import action
 from rest_framework.exceptions import PermissionDenied, ValidationError
 
-from approval.models.approval import ApprovalFlow, ApprovalNodeTask
+from approval.models.approval import ApprovalFlow, ApprovalFlowNode, ApprovalNodeTask
 from approval.services.approval_flow import (
     FLOW_STATS_WINDOW_DAYS,
     add_sign,
@@ -61,9 +61,11 @@ class ApprovalInstanceActionMixin(ApprovalInstanceBatchMixin, ApprovalInstanceCo
                 raise ValidationError({"detail": _("Invalid approval task id")}) from None
             queryset = queryset.filter(pk=task_pk)
         else:
-            queryset = queryset.filter(
-                assignee=request.user, status=ApprovalNodeTask.Status.PENDING, node=instance.current_node
-            )
+            queryset = queryset.filter(assignee=request.user, status=ApprovalNodeTask.Status.PENDING)
+            # 非并行区域优先精确匹配当前节点；并行分支（current_node 固定在汇聚节点）
+            # 下待办即归属判定标准，直接取我的任一待办
+            if instance.current_node_id and getattr(instance.current_node, "node_type", "approval") == "approval":
+                queryset = queryset.filter(node=instance.current_node)
         task = queryset.first()
         if task is None:
             raise ValidationError({"detail": _("No pending task available for the current user")})
@@ -81,7 +83,8 @@ class ApprovalInstanceActionMixin(ApprovalInstanceBatchMixin, ApprovalInstanceCo
         小集合接口：超过量级上限时截断并随响应给出提示（见 limit_datasource）。
         """
         flows, truncated = limit_datasource(
-            ApprovalFlow.visible_to(request.user).order_by("-created_time"), name="available-flows"
+            ApprovalFlow.visible_to(request.user).prefetch_related("nodes").order_by("-created_time"),
+            name="available-flows",
         )
         data = [
             {
@@ -89,6 +92,12 @@ class ApprovalInstanceActionMixin(ApprovalInstanceBatchMixin, ApprovalInstanceCo
                 "name": flow.name,
                 "code": flow.code,
                 "form_schema": flow.form_schema or [],
+                # 发起人自选审批人的节点清单（发起弹窗据此渲染选人控件）
+                "select_nodes": [
+                    {"order": node.order, "name": node.name, "pool": node.assignee_value or ""}
+                    for node in flow.nodes.all()
+                    if node.assignee_type == ApprovalFlowNode.AssigneeType.SELECT
+                ],
             }
             for flow in flows
         ]

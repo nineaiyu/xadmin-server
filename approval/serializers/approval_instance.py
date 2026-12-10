@@ -100,6 +100,7 @@ class ApprovalInstanceSerializer(TaggedObjectSerializerMixin, BaseModelSerialize
         "form_schema",
         "related_object",
         "node_progress",
+        "branch_progress",
         "comments",
         "cc_users",
         "reason",
@@ -137,6 +138,10 @@ class ApprovalInstanceSerializer(TaggedObjectSerializerMixin, BaseModelSerialize
     )
     # 讨论区评论（仅详情返回；列表不返回避免 N+1）
     comments = serializers.SerializerMethodField(label=_("Comments"))
+    # 并行分支进度（当前节点为汇聚节点时返回 {total, done}；其余情况为 null）
+    branch_progress = serializers.SerializerMethodField(label=_("Branch progress"))
+    # 发起人自选审批人（仅写入）：{"<node order>": ["username", ...]}
+    node_assignees = serializers.DictField(write_only=True, required=False, label=_("Selected approvers"))
 
     class Meta:
         model = ApprovalInstance
@@ -151,6 +156,7 @@ class ApprovalInstanceSerializer(TaggedObjectSerializerMixin, BaseModelSerialize
             "current_assignees",
             "my_task",
             "node_progress",
+            "branch_progress",
             "tasks",
             "form_schema",
             "biz_type",
@@ -159,6 +165,7 @@ class ApprovalInstanceSerializer(TaggedObjectSerializerMixin, BaseModelSerialize
             "related_object",
             "cc_users",
             "comments",
+            "node_assignees",
             "reason",
             "tags",
             "creator",
@@ -209,6 +216,30 @@ class ApprovalInstanceSerializer(TaggedObjectSerializerMixin, BaseModelSerialize
         from approval.services.approval_flow import node_progress_for
 
         return node_progress_for(obj, tasks=obj.tasks.all())
+
+    def get_branch_progress(self, obj: Any) -> Any:
+        """并行分支进度：当前节点为汇聚节点时返回已完成/总分支数，其余返回 null。
+
+        分支完成记录存于实例 ``branch_state``（fork order 为键）；本字段让详情页
+        在「并行审批中」能看到 1/2 这类进度，而不是只看到汇聚节点名称。
+        """
+        if getattr(self.context.get("view"), "action", None) == "list":
+            return None
+        node = obj.current_node
+        if node is None or getattr(node, "node_type", "approval") != "join":
+            return None
+        from approval.services.approval_flow.conditions import ordered_nodes
+        from approval.services.approval_flow.parallel import plan_forks
+
+        nodes = ordered_nodes(obj.flow, obj.flow_version or None)
+        for fork_order, plan in plan_forks(nodes).items():
+            if plan["join"].pk != node.pk:
+                continue
+            state = (obj.branch_state or {}).get(str(fork_order)) or {}
+            total = int(state.get("total") or len(plan["branches"]))
+            done = len(state.get("done") or [])
+            return {"total": total, "done": done}
+        return None
 
     def get_current_assignees(self, obj: Any) -> str:
         """当前节点的待办处理人（昵称，逗号分隔）：巡看「申请卡在谁那里」用。

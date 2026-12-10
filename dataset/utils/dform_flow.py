@@ -25,18 +25,24 @@ logger = get_logger(__name__)
 # 业务标识：ApprovalInstance.biz_type / approval_instance_finished 分发键
 DFORM_BIZ_TYPE = "dform_submission"
 
-# dform 控件类型 → 流程表单字段类型（流程侧 FORM_FIELD_TYPES 收敛集：
-# text/textarea/number/date/select；投影仅供发起校验与独立发起页渲染）
+# dform 控件类型 → 流程表单字段类型（与流程侧控件面同口径；投影仅供发起校验
+# 与独立发起页渲染，投影后流程侧表单编辑锁仍由绑定关系维持只读）
 _FLOW_FIELD_TYPES = {
     "input": "text",
     "textarea": "textarea",
     "number": "number",
     "amount": "number",
     "date": "date",
-    "daterange": "date",
+    "daterange": "daterange",
     "select": "select",
-    "radio": "select",
-    "checkbox": "select",
+    "radio": "radio",
+    "checkbox": "checkbox",
+    "switch": "switch",
+    "upload": "upload",
+    "table": "table",
+    "user": "user",
+    "cascader": "text",
+    "formula": "text",
 }
 
 
@@ -113,19 +119,31 @@ def project_flow_form_schema(flow: Any) -> list[Any]:
             seen.add(key)
             ftype = _FLOW_FIELD_TYPES.get(str(item.get("type") or ""), "text")
             options: list[Any] = []
-            if ftype == "select":
+            if ftype in ("select", "radio", "checkbox"):
                 from dataset.utils.dform import field_option_values
 
                 options = [str(value) for value in field_option_values(item)]
-            fields.append(
-                {
-                    "key": key,
-                    "label": str(item.get("label") or key),
-                    "type": ftype,
-                    "required": bool(item.get("required")),
-                    "options": options,
-                }
-            )
+            projected: dict[str, Any] = {
+                "key": key,
+                "label": str(item.get("label") or key),
+                "type": ftype,
+                "required": bool(item.get("required")),
+            }
+            if ftype in ("select", "radio", "checkbox"):
+                projected["options"] = options
+            if ftype == "user" and item.get("multiple"):
+                projected["multiple"] = True
+            if ftype == "table":
+                projected["columns"] = [
+                    {
+                        "key": str(column.get("key") or ""),
+                        "label": str(column.get("label") or column.get("key") or ""),
+                        "type": str(column.get("type") or "text"),
+                    }
+                    for column in item.get("columns") or []
+                    if isinstance(column, dict) and column.get("key")
+                ]
+            fields.append(projected)
     flow.form_schema = fields
     flow.save(update_fields=["form_schema", "updated_time"])
     _refresh_latest_snapshot_form_schema(flow)
@@ -180,12 +198,15 @@ def build_instance_title(form: Any, applicant: Any) -> str:
     return f"{form.name}（{username}）" if username else str(form.name)
 
 
-def create_flow_instance(submission: Any, applicant: Any) -> Any:
+def create_flow_instance(submission: Any, applicant: Any, node_assignees: Any = None) -> Any:
     """为绑定流程的表单提交创建流程实例并置 PENDING。返回 (ok, detail)。
 
     并发安全（双击 / 重放）：以「读取时的源状态」做条件更新（CAS）把提交行推进到
     PENDING——只有一次尝试能占到（Postgres 下调用方另有行锁），失败路径整体回滚
     本次尝试的写入（含刚创建的实例），不留下状态与实例不一致的提交行。
+
+    ``node_assignees``：流程含「发起人自选」节点时的选择快照
+    （``{"<node order>": ["username", ...]}``），由提交入口原样透传。
     """
     from approval.contracts import create_instance
 
@@ -216,6 +237,7 @@ def create_flow_instance(submission: Any, applicant: Any) -> Any:
                 form_data=submission.data or {},
                 biz_type=DFORM_BIZ_TYPE,
                 biz_id=str(submission.pk),
+                node_assignees=node_assignees,
             )
             if error:
                 raise _FlowRollback(error)
@@ -229,7 +251,7 @@ def create_flow_instance(submission: Any, applicant: Any) -> Any:
     return True, None
 
 
-def resubmit_submission(submission: Any, user: Any) -> Any:
+def resubmit_submission(submission: Any, user: Any, node_assignees: Any = None) -> Any:
     """被驳回后重新提交：仅申请人、仅 REJECTED；按当前数据发起新流程实例。返回 (ok, detail)。
 
     行锁内复核状态：并发重放也只有一次能推进（配合 create_flow_instance 的源状态 CAS）。
@@ -266,7 +288,10 @@ def resubmit_submission(submission: Any, user: Any) -> Any:
             return False, str(messages[0])
         locked.filter_data = build_filter_data(locked.form.schema, locked.data)
         locked.save(update_fields=["data", "filter_data", "updated_time"])
-        return create_flow_instance(locked, user)
+        if node_assignees is None and locked.instance_id:
+            # 驳回重提未显式携带选择时沿用原单的自选审批人快照（常见路径零重复填写）
+            node_assignees = (locked.instance.node_assignees or None) if locked.instance else None
+        return create_flow_instance(locked, user, node_assignees=node_assignees)
 
 
 def submit_from_approval(approval: Any, user: Any) -> Any:

@@ -32,7 +32,7 @@ from approval.serializers.approval_instance import (
 from approval.serializers.approval_instance import (
     ApprovalNodeTaskSerializer as ApprovalNodeTaskSerializer,  # noqa: F401 显式再导出（PEP 484 语义）
 )
-from approval.services.approval_flow import CONDITION_OPS, MAX_FLOW_NODES
+from approval.services.approval_flow import CONDITION_OPS, MAX_FLOW_NODES, normalize_form_schema
 from approval.services.approval_flow.definition import (
     create_flow,
     update_flow,
@@ -40,7 +40,6 @@ from approval.services.approval_flow.definition import (
 from common.core.fields import DisplayRelatedField
 from common.core.serializers import BaseModelSerializer
 
-FORM_FIELD_TYPES = ("text", "textarea", "number", "date", "select")
 # 数值比较运算符：条件值必须可转数值。引擎对转换失败一律按不命中处理（节点静默跳过、
 # 流程走向改变且无告警），保存期不拦会把配错静默带进流程
 NUMERIC_CONDITION_OPS = ("gt", "gte", "lt", "lte")
@@ -57,6 +56,7 @@ class ApprovalFlowNodeSerializer(BaseModelSerializer):
             "pk",
             "name",
             "order",
+            "node_type",
             "approve_type",
             "approve_ratio",
             "assignee_type",
@@ -165,27 +165,16 @@ class ApprovalFlowSerializer(BaseModelSerializer):
         return codes
 
     def validate_form_schema(self, value: Any) -> Any:
-        """表单字段定义校验：key/label/type 必填，type 白名单，select 需 options。"""
-        if value in (None, ""):
-            return []
-        if not isinstance(value, list):
-            raise serializers.ValidationError(_("Form schema must be a list"))
-        seen = set()
-        for index, item in enumerate(value):
-            if not isinstance(item, dict):
-                raise serializers.ValidationError(_("Form schema item must be an object"))
-            key = (item.get("key") or "").strip()
-            if not key:
-                raise serializers.ValidationError(_("Form field key is required (item {})").format(index + 1))
-            if key in seen:
-                raise serializers.ValidationError(_("Form field key {} is duplicated").format(key))
-            seen.add(key)
-            field_type = item.get("type") or "text"
-            if field_type not in FORM_FIELD_TYPES:
-                raise serializers.ValidationError(_("Unsupported form field type: {}").format(field_type))
-            if field_type == "select" and not isinstance(item.get("options"), list):
-                raise serializers.ValidationError(_("Select field {} requires options").format(key))
-        return value
+        """表单字段定义校验：控件类型白名单、选项/字典互斥、明细子表列定义等。
+
+        与动态表单同口径的控件面（text/textarea/number/date/daterange/select/
+        radio/checkbox/switch/upload/table/user），校验实现见
+        ``services.approval_flow.form_validation.normalize_form_schema``。
+        """
+        try:
+            return normalize_form_schema(value)
+        except ValueError as exc:
+            raise serializers.ValidationError(str(exc)) from None
 
     def validate_nodes(self, value: Any) -> Any:
         """节点校验：数量上限；至少 1 个；order 缺省按顺序补齐且不可重复；审批人配置与条件表达式合法。"""
@@ -197,6 +186,8 @@ class ApprovalFlowSerializer(BaseModelSerializer):
             raise serializers.ValidationError(_("A flow supports at most {} nodes").format(MAX_FLOW_NODES))
         orders = []
         assignee_types = set(ApprovalFlowNode.AssigneeType.values)
+        node_types = set(ApprovalFlowNode.NodeType.values)
+        approve_types = set(ApprovalFlowNode.ApproveType.values)
         timeout_actions = set(ApprovalFlowNode.TimeoutAction.values)
         for index, node in enumerate(value):
             order = node.get("order")
@@ -207,29 +198,43 @@ class ApprovalFlowSerializer(BaseModelSerializer):
         if len(set(orders)) != len(orders):
             raise serializers.ValidationError(_("Node order is duplicated"))
         for node in value:
+            node_type = node.get("node_type") or ApprovalFlowNode.NodeType.APPROVAL
+            node["node_type"] = node_type
+            if node_type not in node_types:
+                raise serializers.ValidationError(_("Unsupported node type: {}").format(node_type))
             if not (node.get("name") or "").strip():
                 raise serializers.ValidationError(_("Node name is required"))
-            assignee_type = node.get("assignee_type")
-            if assignee_type not in assignee_types:
-                raise serializers.ValidationError(_("Unsupported assignee type: {}").format(assignee_type))
             timeout_action = node.get("timeout_action") or ApprovalFlowNode.TimeoutAction.NONE
             if timeout_action not in timeout_actions:
                 raise serializers.ValidationError(_("Unsupported timeout action: {}").format(timeout_action))
-            if assignee_type != ApprovalFlowNode.AssigneeType.LEADER and not (node.get("assignee_value") or "").strip():
-                raise serializers.ValidationError(_("Assignee value is required for node {}").format(node["name"]))
             hours = int(node.get("timeout_hours") or 0)
             if hours < 0:
                 raise serializers.ValidationError(_("Timeout hours cannot be negative"))
-            condition = node.get("condition") or {}
-            if condition:
-                self._validate_condition(condition)
-            approve_type = node.get("approve_type") or ApprovalFlowNode.ApproveType.OR
-            if approve_type == ApprovalFlowNode.ApproveType.RATIO:
-                ratio = int(node.get("approve_ratio") or 0)
-                if not 1 <= ratio <= 100:
-                    raise serializers.ValidationError(
-                        _("Approve ratio must be between 1 and 100 for node {}").format(node["name"])
+            if node_type == ApprovalFlowNode.NodeType.APPROVAL:
+                assignee_type = node.get("assignee_type")
+                if assignee_type not in assignee_types:
+                    raise serializers.ValidationError(_("Unsupported assignee type: {}").format(assignee_type))
+                if (
+                    assignee_type
+                    not in (
+                        ApprovalFlowNode.AssigneeType.LEADER,
+                        ApprovalFlowNode.AssigneeType.SELECT,
                     )
+                    and not (node.get("assignee_value") or "").strip()
+                ):
+                    raise serializers.ValidationError(_("Assignee value is required for node {}").format(node["name"]))
+                condition = node.get("condition") or {}
+                if condition:
+                    self._validate_condition(condition)
+                approve_type = node.get("approve_type") or ApprovalFlowNode.ApproveType.OR
+                if approve_type not in approve_types:
+                    raise serializers.ValidationError(_("Unsupported approve type: {}").format(approve_type))
+                if approve_type == ApprovalFlowNode.ApproveType.RATIO:
+                    ratio = int(node.get("approve_ratio") or 0)
+                    if not 1 <= ratio <= 100:
+                        raise serializers.ValidationError(
+                            _("Approve ratio must be between 1 and 100 for node {}").format(node["name"])
+                        )
             routes = node.get("routes") or []
             if not isinstance(routes, list):
                 raise serializers.ValidationError(_("Branch routes must be a list"))
@@ -270,7 +275,62 @@ class ApprovalFlowSerializer(BaseModelSerializer):
         nodes = attrs.get("nodes") or []
         if nodes:
             self._validate_routes_graph(nodes)
+            self._validate_parallel_structure(nodes)
         return attrs
+
+    def _validate_parallel_structure(self, nodes: Any) -> None:
+        """并行网关结构校验（约束见 services.approval_flow.parallel 模块文档）。
+
+        - fork 至少 2 条分支，target 唯一且升序；分支区间 [target_i, target_i+1)
+          内只能有审批节点（禁嵌套并行 / 分支内条件与排他路由）；
+        - fork 之后必须存在汇聚节点（其后第一个 join），每条 fork 独占一个 join；
+        - join 不能悬空（必须被某个 fork 覆盖）。
+        """
+        NodeType = ApprovalFlowNode.NodeType
+        by_order = {int(node["order"]): node for node in nodes}
+        fork_orders = sorted(order for order, node in by_order.items() if node.get("node_type") == NodeType.FORK)
+        join_orders = {order for order, node in by_order.items() if node.get("node_type") == NodeType.JOIN}
+        claimed: set[int] = set()
+        for fork_order in fork_orders:
+            node = by_order[fork_order]
+            if node.get("condition"):
+                raise serializers.ValidationError(
+                    _("A parallel fork does not support node conditions; use route conditions instead")
+                )
+            targets = []
+            for route in node.get("routes") or []:
+                target = int(route.get("target"))
+                if target <= fork_order:
+                    raise serializers.ValidationError(_("Parallel branch target must be greater than the fork node"))
+                targets.append(target)
+            if len(targets) < 2:
+                raise serializers.ValidationError(_("A parallel fork requires at least two branch routes"))
+            if len(set(targets)) != len(targets) or targets != sorted(targets):
+                raise serializers.ValidationError(_("Parallel branch targets must be unique and in ascending order"))
+            join_order = next(
+                (order for order in sorted(by_order) if order > targets[-1] and order in join_orders), None
+            )
+            if join_order is None:
+                raise serializers.ValidationError(_("A parallel fork requires a join node after its branches"))
+            if join_order in claimed:
+                raise serializers.ValidationError(_("A join node cannot be shared by multiple parallel forks"))
+            claimed.add(join_order)
+            for order in by_order:
+                if not fork_order < order < join_order:
+                    continue
+                branch_node = by_order[order]
+                if branch_node.get("node_type", NodeType.APPROVAL) != NodeType.APPROVAL:
+                    raise serializers.ValidationError(_("Nested parallel gateways are not supported"))
+                if branch_node.get("routes"):
+                    raise serializers.ValidationError(_("Exclusive routes are not supported inside parallel branches"))
+                if branch_node.get("condition"):
+                    raise serializers.ValidationError(_("Node conditions are not supported inside parallel branches"))
+        dangling = [order for order in join_orders if order not in claimed]
+        if dangling:
+            raise serializers.ValidationError(_("A join node must follow a parallel fork"))
+        for order in join_orders:
+            if by_order[order].get("condition"):
+                raise serializers.ValidationError(_("A join node does not support node conditions"))
 
     def _validate_routes_graph(self, nodes: Any) -> None:
         """跨节点路由校验：target 必须是同流程有效 order 且非自环；显式回跳环 DFS 拦截

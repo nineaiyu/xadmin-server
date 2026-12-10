@@ -73,6 +73,12 @@ class ApprovalInstance(DbAuditModel):
         blank=True,
         verbose_name=_("Source instance"),
     )
+    # 发起人自选审批人快照：{"<node order>": ["username", ...]}（仅 assignee_type=select
+    # 的节点需要；退回重开 / 并行分支进入时按此快照重新解析候选人，缺省 = 空）
+    node_assignees = models.JSONField(_("Selected approvers"), default=dict, blank=True)
+    # 并行分支进度：{"<fork order>": {"total": N, "done": ["<fork>:<route_index>", ...]}}
+    # 汇聚判定只看 done 是否覆盖 total；分支完成记录不可逆（并行区域内不支持退回）。
+    branch_state = models.JSONField(_("Branch state"), default=dict, blank=True)
 
     class Meta:
         ordering = ["-created_time"]
@@ -150,6 +156,10 @@ class ApprovalNodeTask(DbAuditModel):
     comment = models.CharField(_("Comment"), max_length=255, blank=True, null=True)
     acted_at = models.DateTimeField(_("Acted at"), null=True, blank=True)
     is_added = models.BooleanField(_("Added by counter-sign"), default=False)
+    # 依次会签的候选序号：0 = 首人；转交保留原序号，加签不支持（见 extra_actions）
+    sequence = models.PositiveSmallIntegerField(_("Sequence"), default=0)
+    # 并行分支标识 "<fork order>:<route index>"；非并行节点为空串
+    branch_key = models.CharField(_("Branch key"), max_length=32, blank=True, default="")
     # 历史轮次标记（退回重审清零开关开启时由退回动作写入）：退回重开把实例既有
     # 任务行全部置 True，RATIO 结算与节点进度只统计 False（本轮）行。开关默认
     # 关时不写标记，行为与既有版本完全一致。verbose_name 不走 gettext（新增

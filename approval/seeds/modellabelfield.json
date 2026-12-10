@@ -5426,7 +5426,7 @@
    "field_type": 0,
    "parent": "cee6e3f6-88e6-4e46-b330-a24053cfa852",
    "name": "source_instance",
-   "label": "Source instance"
+   "label": "来源实例"
   }
  },
  {
@@ -5441,7 +5441,157 @@
    "field_type": 1,
    "parent": "e1e25775-94ae-4cbb-85a5-7c7fa2b54b36",
    "name": "source_instance",
-   "label": "Source instance"
+   "label": "来源实例"
+  }
+ },
+ {
+  "model": "system.modellabelfield",
+  "pk": "45c4cb76-8bb8-48c6-b783-607fe4ccfd69",
+  "fields": {
+   "created_time": "2026-12-10T08:54:54.432Z",
+   "description": null,
+   "creator": null,
+   "modifier": null,
+   "dept_belong": null,
+   "field_type": 0,
+   "parent": "f3761fee-bd03-4513-8c9c-2e1f31b352f1",
+   "name": "node_type",
+   "label": "Node type"
+  }
+ },
+ {
+  "model": "system.modellabelfield",
+  "pk": "0f26488c-e891-4f06-a083-fecf12a57cf2",
+  "fields": {
+   "created_time": "2026-12-10T08:54:54.363Z",
+   "description": null,
+   "creator": null,
+   "modifier": null,
+   "dept_belong": null,
+   "field_type": 0,
+   "parent": "cee6e3f6-88e6-4e46-b330-a24053cfa852",
+   "name": "node_assignees",
+   "label": "Selected approvers"
+  }
+ },
+ {
+  "model": "system.modellabelfield",
+  "pk": "5a967884-10ef-43d5-88d1-0600f2562e73",
+  "fields": {
+   "created_time": "2026-12-10T08:54:50.131Z",
+   "description": null,
+   "creator": null,
+   "modifier": null,
+   "dept_belong": null,
+   "field_type": 1,
+   "parent": "08f80e66-ed8d-466b-bb75-14dc59c4282d",
+   "name": "branch_key",
+   "label": "Branch key"
+  }
+ },
+ {
+  "model": "system.modellabelfield",
+  "pk": "c94ec262-5513-42a2-8022-292f4afbf45a",
+  "fields": {
+   "created_time": "2026-12-10T08:54:50.130Z",
+   "description": null,
+   "creator": null,
+   "modifier": null,
+   "dept_belong": null,
+   "field_type": 1,
+   "parent": "08f80e66-ed8d-466b-bb75-14dc59c4282d",
+   "name": "sequence",
+   "label": "Sequence"
+  }
+ },
+ {
+  "model": "system.modellabelfield",
+  "pk": "5bd2dbda-ec2d-45f3-99e2-6de1c03714d2",
+  "fields": {
+   "created_time": "2026-12-10T08:54:50.051Z",
+   "description": null,
+   "creator": null,
+   "modifier": null,
+   "dept_belong": null,
+   "field_type": 1,
+   "parent": "e1e25775-94ae-4cbb-85a5-7c7fa2b54b36",
+   "name": "branch_state",
+   "label": "Branch state"
+  }
+ },
+ {
+  "model": "system.modellabelfield",
+  "pk": "ceac7f0e-ba8d-4a53-8278-33e96261d89a",
+  "fields": {
+   "created_time": "2026-12-10T08:54:50.049Z",
+   "description": null,
+   "creator": null,
+   "modifier": null,
+   "dept_belong": null,
+   "field_type": 1,
+   "parent": "e1e25775-94ae-4cbb-85a5-7c7fa2b54b36",
+   "name": "node_assignees",
+   "label": "Selected approvers"
+  }
+ },
+ {
+  "model": "system.modellabelfield",
+  "pk": "70526da9-c515-482e-8f91-aa560faad5fb",
+  "fields": {
+   "created_time": "2026-12-10T08:54:49.921Z",
+   "description": null,
+   "creator": null,
+   "modifier": null,
+   "dept_belong": null,
+   "field_type": 1,
+   "parent": "1c8f55e9-b96d-4b40-8d91-3f40c40b1576",
+   "name": "node_type",
+   "label": "Node type"
+  }
+ },
+ {
+  "model": "system.modellabelfield",
+  "pk": "a5755df1-08de-4b1b-980e-4838ada2ab3f",
+  "fields": {
+   "created_time": "2026-12-09T13:04:53.345Z",
+   "description": null,
+   "creator": null,
+   "modifier": null,
+   "dept_belong": null,
+   "field_type": 0,
+   "parent": "eee6d5f1-8057-4e01-83f7-0a98d76cb987",
+   "name": "initiator_roles",
+   "label": "发起角色"
+  }
+ },
+ {
+  "model": "system.modellabelfield",
+  "pk": "02fd4f59-f912-4c22-b179-589d0a38d27b",
+  "fields": {
+   "created_time": "2026-12-09T13:04:49.223Z",
+   "description": null,
+   "creator": null,
+   "modifier": null,
+   "dept_belong": null,
+   "field_type": 1,
+   "parent": "08f80e66-ed8d-466b-bb75-14dc59c4282d",
+   "name": "is_history",
+   "label": "History round (returned)"
+  }
+ },
+ {
+  "model": "system.modellabelfield",
+  "pk": "a504acef-ad20-45bc-b38f-b8b3d7104a11",
+  "fields": {
+   "created_time": "2026-12-09T13:04:48.989Z",
+   "description": null,
+   "creator": null,
+   "modifier": null,
+   "dept_belong": null,
+   "field_type": 1,
+   "parent": "d4ccadbc-da63-4fad-b203-d6ee5f06c947",
+   "name": "initiator_roles",
+   "label": "发起角色"
   }
  }
 ]

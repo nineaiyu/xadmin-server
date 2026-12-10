@@ -28,6 +28,7 @@
 | 主题 | 文档 |
 |------|------|
 | 元数据协议 | [architecture/metadata-protocol.md](architecture/metadata-protocol.md)：字段语义 / `input_type` 推断链 / 四通道注册表 / 失败可见性 |
+| **审批流引擎** | [architecture/审批流引擎边界.md](architecture/审批流引擎边界.md)：支持矩阵 / fail-closed 拒绝路径 / 并行网关区间模型 / 兼容与测试覆盖边界；本轮实施交接见 [plans/审批流引擎增强交接-2026.12.md](plans/审批流引擎增强交接-2026.12.md) |
 | 字段类型矩阵 | [architecture/field-types.md](architecture/field-types.md)：Django 模型字段 → DRF → `input_type` 全量映射、逐类型四通道归宿、校验归属与候选池 |
 | 数据集白名单 | [architecture/dataset-field-whitelist.md](architecture/dataset-field-whitelist.md)：模型/字段白名单来源、保存与执行双侧 fail-closed、新模型登记步骤与守护测试 |
 | 框架内核发包 | [architecture/kernel-package.md](architecture/kernel-package.md)：`xadmin-common` 工作区布局 / 构建与宿主接线 / **内核 settings 契约表**（宿主必给与缺省键）/ 升级注记 |
@@ -94,7 +95,7 @@ docs/
 ├── architecture/         架构与组件（现状文档：组件手册 component-handbook + handbook-backend / handbook-frontend / 协议 / 权限 / 模块化…）
 ├── adr/                  架构决策记录（历史决策，含索引 README）
 ├── ops/                  部署与运维（deployment 概览 + deployment-docker / deployment-upgrade / deployment-csp / config-reference / observability / runbook / 演练记录（历史记录已清理））
-├── plans/                规划与治理（活跃 17 篇：工作区级台账 + 长期任务 / 触发制清单 / 四域与种子映射 / 验证码实施细则 / 发布清单；历史一次性方案已清理，去向见 plans/README.md）
+├── plans/                规划与治理（活跃 18 篇：工作区级台账 + 长期任务 / 触发制清单 / 四域与种子映射 / 验证码实施细则 / 交接单 / 发布清单；历史一次性方案已清理，去向见 plans/README.md）
 ├── open-platform/        开放平台接入（指南 + 事件契约）
 ├── schema/               前后端契约 JSON Schema
 ├── imgs/                 文档配图

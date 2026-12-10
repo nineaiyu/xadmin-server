@@ -14426,3 +14426,279 @@ msgstr "仅失败或已耗尽的投递可以重试"
 #: task/views/webhook.py:144
 msgid "Delivery re-dispatched"
 msgstr "投递已重新派发"
+
+#: approval (flow enhancement)
+msgid "Form field {} has an invalid dict code"
+msgstr "表单字段 {} 的字典 code 不合法"
+
+#: approval (flow enhancement)
+msgid "Form field {} cannot use both options and dict"
+msgstr "表单字段 {} 不能同时使用内联选项与数据字典"
+
+#: approval (flow enhancement)
+msgid "Option field {} requires options or a dict"
+msgstr "选项类字段 {} 需要填写选项或绑定数据字典"
+
+#: approval (flow enhancement)
+msgid "Form field {} has too many options"
+msgstr "表单字段 {} 的选项数量超出上限"
+
+#: approval (flow enhancement)
+msgid "Form field {} option text is too long"
+msgstr "表单字段 {} 的选项文案过长"
+
+#: approval (flow enhancement)
+msgid "Form field {} of type {} does not accept options"
+msgstr "表单字段 {}（类型 {}）不接受内联选项"
+
+#: approval (flow enhancement)
+msgid "Form field {} of type {} does not accept a dict"
+msgstr "表单字段 {}（类型 {}）不接受数据字典"
+
+#: approval (flow enhancement)
+msgid "Form field {} multiple must be boolean"
+msgstr "表单字段 {} 的多选标记必须是布尔值"
+
+#: approval (flow enhancement)
+msgid "Form field {} max_length must be 1-{}"
+msgstr "表单字段 {} 的最大长度必须在 1-{} 之间"
+
+#: approval (flow enhancement)
+msgid "Form field {} {} must be numeric"
+msgstr "表单字段 {} 的 {} 必须是数字"
+
+#: approval (flow enhancement)
+msgid "Form field {} placeholder is too long"
+msgstr "表单字段 {} 的占位提示过长"
+
+#: approval (flow enhancement)
+msgid "Table field {} requires columns"
+msgstr "明细子表字段 {} 需要至少一列"
+
+#: approval (flow enhancement)
+msgid "Table field {} has too many columns"
+msgstr "明细子表字段 {} 的列数超出上限"
+
+#: approval (flow enhancement)
+msgid "Table field {} column must be an object"
+msgstr "明细子表字段 {} 的列定义必须是对象"
+
+#: approval (flow enhancement)
+msgid "Table field {} column key is required"
+msgstr "明细子表字段 {} 的列 key 不能为空"
+
+#: approval (flow enhancement)
+msgid "Table field {} column key {} is duplicated"
+msgstr "明细子表字段 {} 的列 key {} 重复"
+
+#: approval (flow enhancement)
+msgid "Table field {} column type {} is not supported"
+msgstr "明细子表字段 {} 的列类型 {} 不受支持"
+
+#: approval (flow enhancement)
+msgid "Field {} has an invalid option value"
+msgstr "字段 {} 的取值不在可选项中"
+
+#: approval (flow enhancement)
+msgid "Field {} must be a number"
+msgstr "字段 {} 必须是数字"
+
+#: approval (flow enhancement)
+msgid "Field {} must be at least {}"
+msgstr "字段 {} 不能小于 {}"
+
+#: approval (flow enhancement)
+msgid "Field {} must be at most {}"
+msgstr "字段 {} 不能大于 {}"
+
+#: approval (flow enhancement)
+msgid "Field {} exceeds the maximum length of {}"
+msgstr "字段 {} 超出最大长度 {}"
+
+#: approval (flow enhancement)
+msgid "Field {} must be a date range (YYYY-MM-DD)"
+msgstr "字段 {} 必须是日期范围（YYYY-MM-DD）"
+
+#: approval (flow enhancement)
+msgid "Field {} start date cannot be after the end date"
+msgstr "字段 {} 的开始日期不能晚于结束日期"
+
+#: approval (flow enhancement)
+msgid "Field {} must be a single value"
+msgstr "字段 {} 只能选择一个值"
+
+#: approval (flow enhancement)
+msgid "Field {} must be a list of options"
+msgstr "字段 {} 必须是选项列表"
+
+#: approval (flow enhancement)
+msgid "Field {} must be a boolean"
+msgstr "字段 {} 必须是布尔值"
+
+#: approval (flow enhancement)
+msgid "Field {} must be a list of files"
+msgstr "字段 {} 必须是文件列表"
+
+#: approval (flow enhancement)
+msgid "Field {} supports at most {} files"
+msgstr "字段 {} 最多支持 {} 个文件"
+
+#: approval (flow enhancement)
+msgid "Field {} contains an invalid file id"
+msgstr "字段 {} 包含无效的文件标识"
+
+#: approval (flow enhancement)
+msgid "Field {} supports at most {} rows"
+msgstr "字段 {} 最多支持 {} 行明细"
+
+#: approval (flow enhancement)
+msgid "Field {} row must be an object"
+msgstr "字段 {} 的明细行必须是对象"
+
+#: approval (flow enhancement)
+msgid "Field {} column {} must be a number"
+msgstr "字段 {} 的列 {} 必须是数字"
+
+#: approval (flow enhancement)
+msgid "Field {} column {} must be a date"
+msgstr "字段 {} 的列 {} 必须是日期"
+
+#: approval (flow enhancement)
+msgid "Field {} column {} must be text"
+msgstr "字段 {} 的列 {} 必须是文本"
+
+#: approval (flow enhancement)
+msgid "Field {} must be a single user"
+msgstr "字段 {} 只能选择一名用户"
+
+#: approval (flow enhancement)
+msgid "Field {} user does not exist or is disabled"
+msgstr "字段 {} 选择的用户不存在或已停用"
+
+#: approval (flow enhancement)
+msgid "Please select an approver for node {}"
+msgstr "请为节点 {} 选择审批人"
+
+#: approval (flow enhancement)
+msgid "The selected approver does not exist or is disabled"
+msgstr "选择的审批人不存在或已停用"
+
+#: approval (flow enhancement)
+msgid "The selected approver is not in the candidate pool of node {}"
+msgstr "选择的审批人不在节点 {} 的候选池内"
+
+#: approval (flow enhancement)
+msgid "Counter-sign is not supported while the application is in parallel branches"
+msgstr "并行审批中不支持加签/减签"
+
+#: approval (flow enhancement)
+msgid "The current node uses sequential approval; counter-signing is not supported. Please use transfer"
+msgstr "当前节点为依次会签，不支持加签，请使用转交"
+
+#: approval (flow enhancement)
+msgid "Return is not supported while the application is in parallel branches"
+msgstr "并行审批中不支持退回"
+
+#: approval (flow enhancement)
+msgid "Unsupported node type: {}"
+msgstr "不支持的节点类型：{}"
+
+#: approval (flow enhancement)
+msgid "Unsupported approve type: {}"
+msgstr "不支持的审批方式：{}"
+
+#: approval (flow enhancement)
+msgid "Parallel branch target must be greater than the fork node"
+msgstr "并行分支的目标节点必须在网关节点之后"
+
+#: approval (flow enhancement)
+msgid "A parallel fork requires at least two branch routes"
+msgstr "并行分支节点至少需要两条分支路由"
+
+#: approval (flow enhancement)
+msgid "Parallel branch targets must be unique and in ascending order"
+msgstr "并行分支的目标节点必须唯一且按升序排列"
+
+#: approval (flow enhancement)
+msgid "A parallel fork requires a join node after its branches"
+msgstr "并行分支之后需要配置汇聚节点"
+
+#: approval (flow enhancement)
+msgid "A join node cannot be shared by multiple parallel forks"
+msgstr "汇聚节点不能被多个并行网关共用"
+
+#: approval (flow enhancement)
+msgid "Nested parallel gateways are not supported"
+msgstr "不支持嵌套的并行网关"
+
+#: approval (flow enhancement)
+msgid "Exclusive routes are not supported inside parallel branches"
+msgstr "并行分支内不支持出口路由"
+
+#: approval (flow enhancement)
+msgid "Node conditions are not supported inside parallel branches"
+msgstr "并行分支内不支持节点条件"
+
+#: approval (flow enhancement)
+msgid "A parallel fork does not support node conditions; use route conditions instead"
+msgstr "并行网关不支持节点条件，请改用分支路由条件"
+
+#: approval (flow enhancement)
+msgid "A join node must follow a parallel fork"
+msgstr "汇聚节点必须位于某个并行网关之后"
+
+#: approval (flow enhancement)
+msgid "A join node does not support node conditions"
+msgstr "汇聚节点不支持节点条件"
+
+#: approval (flow enhancement)
+msgid "Selected approvers"
+msgstr "发起人自选审批人"
+
+#: approval (flow enhancement)
+msgid "Node type"
+msgstr "节点类型"
+
+#: approval (flow enhancement)
+msgid "Sequence"
+msgstr "候选序号"
+
+#: approval (flow enhancement)
+msgid "Branch key"
+msgstr "并行分支标识"
+
+#: approval (flow enhancement)
+msgid "Branch state"
+msgstr "并行分支进度"
+
+#: approval (flow enhancement)
+msgid "Approval node"
+msgstr "审批节点"
+
+#: approval (flow enhancement)
+msgid "Parallel fork"
+msgstr "并行分支"
+
+#: approval (flow enhancement)
+msgid "Parallel join"
+msgstr "并行汇聚"
+
+#: approval (flow enhancement)
+msgid "Sequential approvers"
+msgstr "依次会签"
+
+#: approval (flow enhancement)
+msgid "Selected by initiator"
+msgstr "发起人自选"
+
+#: approval (flow enhancement)
+msgid "Branch progress"
+msgstr "并行分支进度"
+
+#: approval (flow enhancement)
+msgid "Nodes inside a parallel branch cannot be returned to; return to a node before the parallel fork instead"
+msgstr "并行分支内的节点不支持退回，请退回到并行网关之前的节点"
+
+#: approval (flow enhancement)
+msgid "The flow routes are invalid or contain a loop, please contact the administrator"
+msgstr "流程路由无效或存在环，请联系管理员"

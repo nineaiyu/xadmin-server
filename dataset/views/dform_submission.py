@@ -60,7 +60,9 @@ class DynamicFormSubmissionViewSet(BaseModelSet, OnlyExportDataAction):
     按涉及表单 schema 展开的动态数据列；导出范围自动跟随列表筛选（含 creator 隔离）。
     """
 
-    queryset = DynamicFormSubmission.objects.select_related("form", "creator")
+    queryset = DynamicFormSubmission.objects.select_related("form", "creator", "form__approval_flow").prefetch_related(
+        "form__approval_flow__nodes"
+    )
     serializer_class = DynamicFormSubmissionSerializer
     # 列表走轻量序列化器：列表页不渲染 form_schema / approval_trail，
     # 逐行展开 schema 与流程任务是「我的填报」列表的主开销；详情仍走读写序列化器
@@ -89,7 +91,10 @@ class DynamicFormSubmissionViewSet(BaseModelSet, OnlyExportDataAction):
         耦合），配置门槛高且语义不合理。小集合接口：超过量级上限时截断并给出提示。
         """
         forms, truncated = limit_datasource(
-            DynamicForm.objects.filter(is_active=True, is_template=False), name="available-forms"
+            DynamicForm.objects.filter(is_active=True, is_template=False)
+            .select_related("approval_flow")
+            .prefetch_related("approval_flow__nodes"),
+            name="available-forms",
         )
         data = [
             {
@@ -100,6 +105,16 @@ class DynamicFormSubmissionViewSet(BaseModelSet, OnlyExportDataAction):
                 "approval_required": form.approval_required,
                 "approval_flow": form.approval_flow.name if form.approval_flow_id else None,
                 "approval_flow_pk": str(form.approval_flow_id or "") or None,
+                # 绑定流程的「发起人自选」节点：填报弹窗据此渲染选人控件
+                "select_nodes": (
+                    [
+                        {"order": node.order, "name": node.name, "pool": node.assignee_value or ""}
+                        for node in form.approval_flow.nodes.all()
+                        if node.assignee_type == "select"
+                    ]
+                    if form.approval_flow_id
+                    else []
+                ),
             }
             for form in forms
         ]
@@ -127,7 +142,15 @@ class DynamicFormSubmissionViewSet(BaseModelSet, OnlyExportDataAction):
         )
         return ApiResponse(data=data)
 
-    @extend_schema(responses=get_default_response_schema())
+    @extend_schema(
+        request=OpenApiRequest(
+            build_object_type(
+                properties={"node_assignees": build_object_type()},
+                description="重新提交：绑定流程含自选审批人节点时的选择（缺省沿用原单快照）",
+            )
+        ),
+        responses=get_default_response_schema(),
+    )
     @action(methods=["post"], detail=True)  # type: ignore[untyped-decorator]  # 第三方装饰器（celery / django / DRF）无类型存根：函数自身标注完整，此处不因装饰器降级
     def resubmit(self, request: Any, *args: Any, **kwargs: Any) -> Any:
         """重新提交被驳回的填报
@@ -135,7 +158,7 @@ class DynamicFormSubmissionViewSet(BaseModelSet, OnlyExportDataAction):
         仅申请人、仅驳回态；按当前数据重新发起流程实例
         """
         instance = self.get_object()
-        ok, detail = resubmit_submission(instance, request.user)
+        ok, detail = resubmit_submission(instance, request.user, node_assignees=request.data.get("node_assignees"))
         if not ok:
             return ApiResponse(code=1001, detail=detail)
         return ApiResponse(detail=_("The submission has been resubmitted"))
@@ -170,7 +193,11 @@ class DynamicFormSubmissionViewSet(BaseModelSet, OnlyExportDataAction):
 
         with transaction.atomic():
             submission = serializer.save(creator=self.request.user, modifier=self.request.user)
-            ok, detail = create_flow_instance(submission, self.request.user)
+            ok, detail = create_flow_instance(
+                submission,
+                self.request.user,
+                node_assignees=self.request.data.get("node_assignees"),
+            )
             if not ok:
                 raise ValidationError({"detail": detail})
         return ApiResponse(data=self.get_serializer(submission).data, detail=_("Application submitted"))
@@ -220,8 +247,14 @@ class DynamicFormSubmissionViewSet(BaseModelSet, OnlyExportDataAction):
     @extend_schema(
         request=OpenApiRequest(
             build_object_type(
-                properties={"data": build_object_type()},
-                description="草稿提交：按 schema 严格校验的数据（缺省沿用草稿已存数据）",
+                properties={
+                    "data": build_object_type(),
+                    "node_assignees": build_object_type(),
+                },
+                description=(
+                    "草稿提交：按 schema 严格校验的数据（缺省沿用草稿已存数据）；"
+                    "node_assignees 为绑定流程自选审批人节点的选择"
+                ),
             )
         ),
         responses=get_default_response_schema(),
@@ -294,7 +327,9 @@ class DynamicFormSubmissionViewSet(BaseModelSet, OnlyExportDataAction):
             instance.save(update_fields=["data", "filter_data", "updated_time"])
 
             if form.approval_flow_id:
-                ok, detail = create_flow_instance(instance, request.user)
+                ok, detail = create_flow_instance(
+                    instance, request.user, node_assignees=request.data.get("node_assignees")
+                )
                 if not ok:
                     # 流程发起失败必须回滚：此时 data/filter_data 已写入（草稿回填时
                     # 还经过 trim_stale_schema_keys 裁剪），直接 return 会正常提交事务，

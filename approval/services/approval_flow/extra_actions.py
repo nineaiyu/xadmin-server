@@ -82,6 +82,8 @@ def add_sign(instance: Any, user: Any, usernames: Any, comment: str = "") -> Any
             return False, str(_("The application has no active node"))
 
         node = instance.current_node
+        if node.node_type != node.NodeType.APPROVAL:
+            return False, str(_("Counter-sign is not supported while the application is in parallel branches"))
         if node.approve_type == node.ApproveType.OR:
             # 或签节点下任一审批人通过即流转，加签对「谁能推动节点」没有约束力
             # （新候选也会随首个通过被作废），语义弱化到没有意义 → 明确拒绝并给出替代路径
@@ -90,6 +92,10 @@ def add_sign(instance: Any, user: Any, usernames: Any, comment: str = "") -> Any
                     "The current node is an OR-sign node: any approver can move it forward, "
                     "so counter-signing has no effect. Please use transfer instead"
                 )
+            )
+        if node.approve_type == node.ApproveType.SEQ:
+            return False, str(
+                _("The current node uses sequential approval; counter-signing is not supported. Please use transfer")
             )
         is_participant = (
             ApprovalNodeTask.objects.filter(instance=instance, node=node)
@@ -155,6 +161,8 @@ def remove_sign(instance: Any, user: Any, task_pk: Any, comment: str = "") -> An
             return False, str(_("The application has no active node"))
 
         node = instance.current_node
+        if node.node_type != node.NodeType.APPROVAL:
+            return False, str(_("Counter-sign is not supported while the application is in parallel branches"))
         if node.approve_type == node.ApproveType.OR:
             return False, str(
                 _(
@@ -200,7 +208,7 @@ def remove_sign(instance: Any, user: Any, task_pk: Any, comment: str = "") -> An
         # 事务内，直接复用人工通过的结算口径（推进或保持等待；终态跃迁仍有
         # _finish_instance CAS 兜底，不会把已终态实例再推进）。
         invalidated = {task.assignee_id} if task.assignee_id else set()
-        invalidated.update(engine._settle_node_after_approve(instance, node))
+        invalidated.update(engine._settle_node_after_approve(instance, node, task.branch_key))
         engine._invalidate_pending_count(invalidated)
         return True, None
 
@@ -234,7 +242,7 @@ def transfer_task(task_pk: Any, user: Any, to_username: str, comment: str = "") 
             return False, str(_("The application has been finished"))
         if task.assignee_id != user.pk and not getattr(user, "is_superuser", False):
             return False, str(_("This task is not assigned to you"))
-        if task.node_id and instance.current_node_id != task.node_id:
+        if not engine._task_on_active_node(instance, task):
             return False, str(_("The task is not in the current node"))
 
         target = UserInfo.objects.filter(is_active=True, username=username).first()
@@ -268,6 +276,9 @@ def transfer_task(task_pk: Any, user: Any, to_username: str, comment: str = "") 
             # 复用「原处理人」字段：时间线据此标注来源；该任务非加签所得（is_added=False）
             delegate_from=task.assignee,
             comment=note[:255],
+            # 转交保留原序号与分支归属：依次会签的下一人推算/汇聚判定不受影响
+            sequence=task.sequence,
+            branch_key=task.branch_key,
         )
         engine._notify([target], "transferred", instance, extra=note)
         previous = [task.assignee] if task.assignee_id else []

@@ -3626,7 +3626,7 @@
    "field_type": 0,
    "parent": "1c41b71d-dbcd-4e23-99ea-26ef84e0ca36",
    "name": "render_mode",
-   "label": "Render mode"
+   "label": "渲染模式"
   }
  },
  {
@@ -3657,6 +3657,681 @@
    "parent": "646c35cd-d782-4dfb-9371-b9611c860b7a",
    "name": "theme",
    "label": "主题"
+  }
+ },
+ {
+  "model": "system.modellabelfield",
+  "pk": "b40f8cb0-b94c-4926-9557-e180584c1907",
+  "fields": {
+   "created_time": "2026-12-09T13:04:53.961Z",
+   "description": null,
+   "creator": null,
+   "modifier": null,
+   "dept_belong": null,
+   "field_type": 0,
+   "parent": "7fd8e9a5-8ccb-4257-80c1-7629fa029535",
+   "name": "field_permission_mode",
+   "label": "字段权限模式"
+  }
+ },
+ {
+  "model": "system.modellabelfield",
+  "pk": "66e11f83-43f7-4fa2-afc5-acc36dccaf2c",
+  "fields": {
+   "created_time": "2026-12-09T13:04:53.914Z",
+   "description": null,
+   "creator": null,
+   "modifier": null,
+   "dept_belong": null,
+   "field_type": 0,
+   "parent": "23f3ac1e-0a92-4a91-8920-63604094fce5",
+   "name": "created_time",
+   "label": "创建时间"
+  }
+ },
+ {
+  "model": "system.modellabelfield",
+  "pk": "1e2418e0-deda-419c-97cc-8df3a51686d9",
+  "fields": {
+   "created_time": "2026-12-09T13:04:53.913Z",
+   "description": null,
+   "creator": null,
+   "modifier": null,
+   "dept_belong": null,
+   "field_type": 0,
+   "parent": "23f3ac1e-0a92-4a91-8920-63604094fce5",
+   "name": "free_layout",
+   "label": "自由布局"
+  }
+ },
+ {
+  "model": "system.modellabelfield",
+  "pk": "24125878-1f74-4a3f-a296-b1d25fa84336",
+  "fields": {
+   "created_time": "2026-12-09T13:04:53.911Z",
+   "description": null,
+   "creator": null,
+   "modifier": null,
+   "dept_belong": null,
+   "field_type": 0,
+   "parent": "23f3ac1e-0a92-4a91-8920-63604094fce5",
+   "name": "layout_mode",
+   "label": "画布模式"
+  }
+ },
+ {
+  "model": "system.modellabelfield",
+  "pk": "fac2522b-b4c5-4a67-acc1-965682b73ba8",
+  "fields": {
+   "created_time": "2026-12-09T13:04:53.909Z",
+   "description": null,
+   "creator": null,
+   "modifier": null,
+   "dept_belong": null,
+   "field_type": 0,
+   "parent": "23f3ac1e-0a92-4a91-8920-63604094fce5",
+   "name": "layout",
+   "label": "布局"
+  }
+ },
+ {
+  "model": "system.modellabelfield",
+  "pk": "c7287da7-81c5-45f3-a394-64b7118b9c92",
+  "fields": {
+   "created_time": "2026-12-09T13:04:53.908Z",
+   "description": null,
+   "creator": null,
+   "modifier": null,
+   "dept_belong": null,
+   "field_type": 0,
+   "parent": "23f3ac1e-0a92-4a91-8920-63604094fce5",
+   "name": "version",
+   "label": "版本"
+  }
+ },
+ {
+  "model": "system.modellabelfield",
+  "pk": "1bd30e32-a2da-4a09-b15e-f6e5cfe46342",
+  "fields": {
+   "created_time": "2026-12-09T13:04:53.906Z",
+   "description": null,
+   "creator": null,
+   "modifier": null,
+   "dept_belong": null,
+   "field_type": 0,
+   "parent": "23f3ac1e-0a92-4a91-8920-63604094fce5",
+   "name": "pk",
+   "label": "主键ID"
+  }
+ },
+ {
+  "model": "system.modellabelfield",
+  "pk": "23f3ac1e-0a92-4a91-8920-63604094fce5",
+  "fields": {
+   "created_time": "2026-12-09T13:04:53.904Z",
+   "description": null,
+   "creator": null,
+   "modifier": null,
+   "dept_belong": null,
+   "field_type": 0,
+   "parent": null,
+   "name": "dataset.screenversion",
+   "label": "大屏版本"
+  }
+ },
+ {
+  "model": "system.modellabelfield",
+  "pk": "323ac49a-e7a9-42a5-8be2-d3fe577e9e47",
+  "fields": {
+   "created_time": "2026-12-09T13:04:53.861Z",
+   "description": null,
+   "creator": null,
+   "modifier": null,
+   "dept_belong": null,
+   "field_type": 0,
+   "parent": "172b31c1-21d5-4712-ba3c-b06f84d74394",
+   "name": "base_version",
+   "label": "Base version"
+  }
+ },
+ {
+  "model": "system.modellabelfield",
+  "pk": "7579c4b2-6f65-4cd0-a95f-a50935027642",
+  "fields": {
+   "created_time": "2026-12-09T13:04:53.833Z",
+   "description": null,
+   "creator": null,
+   "modifier": null,
+   "dept_belong": null,
+   "field_type": 0,
+   "parent": "1c41b71d-dbcd-4e23-99ea-26ef84e0ca36",
+   "name": "base_version",
+   "label": "Base version"
+  }
+ },
+ {
+  "model": "system.modellabelfield",
+  "pk": "f8111393-7958-482d-bc77-f4acdcc7f721",
+  "fields": {
+   "created_time": "2026-12-09T13:04:53.832Z",
+   "description": null,
+   "creator": null,
+   "modifier": null,
+   "dept_belong": null,
+   "field_type": 0,
+   "parent": "1c41b71d-dbcd-4e23-99ea-26ef84e0ca36",
+   "name": "layout_version",
+   "label": "布局版本"
+  }
+ },
+ {
+  "model": "system.modellabelfield",
+  "pk": "9e8ea0f9-a361-4eed-a967-2f55a1e75f3b",
+  "fields": {
+   "created_time": "2026-12-09T13:04:53.808Z",
+   "description": null,
+   "creator": null,
+   "modifier": null,
+   "dept_belong": null,
+   "field_type": 0,
+   "parent": "e8aae0ce-7148-4d74-b86f-a21339bd131b",
+   "name": "created_time",
+   "label": "创建时间"
+  }
+ },
+ {
+  "model": "system.modellabelfield",
+  "pk": "ce76e1e5-77d1-4b15-9908-075b81532ab3",
+  "fields": {
+   "created_time": "2026-12-09T13:04:53.806Z",
+   "description": null,
+   "creator": null,
+   "modifier": null,
+   "dept_belong": null,
+   "field_type": 0,
+   "parent": "e8aae0ce-7148-4d74-b86f-a21339bd131b",
+   "name": "design",
+   "label": "报表设计"
+  }
+ },
+ {
+  "model": "system.modellabelfield",
+  "pk": "46ec647a-cbe3-469a-a3d8-a8fedb444fa1",
+  "fields": {
+   "created_time": "2026-12-09T13:04:53.804Z",
+   "description": null,
+   "creator": null,
+   "modifier": null,
+   "dept_belong": null,
+   "field_type": 0,
+   "parent": "e8aae0ce-7148-4d74-b86f-a21339bd131b",
+   "name": "version",
+   "label": "版本"
+  }
+ },
+ {
+  "model": "system.modellabelfield",
+  "pk": "0c3406c7-0d8f-4ec9-93da-690c59ffebd3",
+  "fields": {
+   "created_time": "2026-12-09T13:04:53.803Z",
+   "description": null,
+   "creator": null,
+   "modifier": null,
+   "dept_belong": null,
+   "field_type": 0,
+   "parent": "e8aae0ce-7148-4d74-b86f-a21339bd131b",
+   "name": "pk",
+   "label": "主键ID"
+  }
+ },
+ {
+  "model": "system.modellabelfield",
+  "pk": "e8aae0ce-7148-4d74-b86f-a21339bd131b",
+  "fields": {
+   "created_time": "2026-12-09T13:04:53.801Z",
+   "description": null,
+   "creator": null,
+   "modifier": null,
+   "dept_belong": null,
+   "field_type": 0,
+   "parent": null,
+   "name": "dataset.reportversion",
+   "label": "报表版本"
+  }
+ },
+ {
+  "model": "system.modellabelfield",
+  "pk": "201015fb-012b-4288-a855-2e45cb160133",
+  "fields": {
+   "created_time": "2026-12-09T13:04:53.757Z",
+   "description": null,
+   "creator": null,
+   "modifier": null,
+   "dept_belong": null,
+   "field_type": 0,
+   "parent": "8e81f53a-efc0-44d4-8362-1bbd9589331b",
+   "name": "base_version",
+   "label": "Base version"
+  }
+ },
+ {
+  "model": "system.modellabelfield",
+  "pk": "f9709516-27b6-40ef-89ef-1a7b98c19024",
+  "fields": {
+   "created_time": "2026-12-09T13:04:53.756Z",
+   "description": null,
+   "creator": null,
+   "modifier": null,
+   "dept_belong": null,
+   "field_type": 0,
+   "parent": "8e81f53a-efc0-44d4-8362-1bbd9589331b",
+   "name": "design_version",
+   "label": "设计版本"
+  }
+ },
+ {
+  "model": "system.modellabelfield",
+  "pk": "9e4dfbf6-63b4-4ae8-aa90-279f8fb737e0",
+  "fields": {
+   "created_time": "2026-12-09T13:04:50.150Z",
+   "description": null,
+   "creator": null,
+   "modifier": null,
+   "dept_belong": null,
+   "field_type": 1,
+   "parent": "696d53f3-faf2-46db-9887-f2478b3f8139",
+   "name": "free_layout",
+   "label": "自由布局"
+  }
+ },
+ {
+  "model": "system.modellabelfield",
+  "pk": "e3e3fa19-f9a2-4243-81ac-0998235913f1",
+  "fields": {
+   "created_time": "2026-12-09T13:04:50.148Z",
+   "description": null,
+   "creator": null,
+   "modifier": null,
+   "dept_belong": null,
+   "field_type": 1,
+   "parent": "696d53f3-faf2-46db-9887-f2478b3f8139",
+   "name": "layout_mode",
+   "label": "画布模式"
+  }
+ },
+ {
+  "model": "system.modellabelfield",
+  "pk": "0618f543-fc57-45c9-a01a-9dd6c216ada4",
+  "fields": {
+   "created_time": "2026-12-09T13:04:50.147Z",
+   "description": null,
+   "creator": null,
+   "modifier": null,
+   "dept_belong": null,
+   "field_type": 1,
+   "parent": "696d53f3-faf2-46db-9887-f2478b3f8139",
+   "name": "layout",
+   "label": "布局"
+  }
+ },
+ {
+  "model": "system.modellabelfield",
+  "pk": "5d860c7d-de37-404b-ad11-aefe7adf71f7",
+  "fields": {
+   "created_time": "2026-12-09T13:04:50.146Z",
+   "description": null,
+   "creator": null,
+   "modifier": null,
+   "dept_belong": null,
+   "field_type": 1,
+   "parent": "696d53f3-faf2-46db-9887-f2478b3f8139",
+   "name": "version",
+   "label": "版本"
+  }
+ },
+ {
+  "model": "system.modellabelfield",
+  "pk": "65305a2e-b9c9-4975-aabc-0b649e8cbfbc",
+  "fields": {
+   "created_time": "2026-12-09T13:04:50.144Z",
+   "description": null,
+   "creator": null,
+   "modifier": null,
+   "dept_belong": null,
+   "field_type": 1,
+   "parent": "696d53f3-faf2-46db-9887-f2478b3f8139",
+   "name": "screen",
+   "label": "大屏"
+  }
+ },
+ {
+  "model": "system.modellabelfield",
+  "pk": "38f3ef45-10e5-47bb-a549-5792aabcf638",
+  "fields": {
+   "created_time": "2026-12-09T13:04:50.143Z",
+   "description": null,
+   "creator": null,
+   "modifier": null,
+   "dept_belong": null,
+   "field_type": 1,
+   "parent": "696d53f3-faf2-46db-9887-f2478b3f8139",
+   "name": "dept_belong",
+   "label": "数据归属部门"
+  }
+ },
+ {
+  "model": "system.modellabelfield",
+  "pk": "d8ec593b-fbd4-4cce-9c8e-5e0bc08c5981",
+  "fields": {
+   "created_time": "2026-12-09T13:04:50.141Z",
+   "description": null,
+   "creator": null,
+   "modifier": null,
+   "dept_belong": null,
+   "field_type": 1,
+   "parent": "696d53f3-faf2-46db-9887-f2478b3f8139",
+   "name": "modifier",
+   "label": "修改人"
+  }
+ },
+ {
+  "model": "system.modellabelfield",
+  "pk": "f7cf2939-ef87-4aa1-99a2-dda79fba1a81",
+  "fields": {
+   "created_time": "2026-12-09T13:04:50.140Z",
+   "description": null,
+   "creator": null,
+   "modifier": null,
+   "dept_belong": null,
+   "field_type": 1,
+   "parent": "696d53f3-faf2-46db-9887-f2478b3f8139",
+   "name": "creator",
+   "label": "创建人"
+  }
+ },
+ {
+  "model": "system.modellabelfield",
+  "pk": "640ff225-81a3-4e30-8f08-6dde935d44a2",
+  "fields": {
+   "created_time": "2026-12-09T13:04:50.138Z",
+   "description": null,
+   "creator": null,
+   "modifier": null,
+   "dept_belong": null,
+   "field_type": 1,
+   "parent": "696d53f3-faf2-46db-9887-f2478b3f8139",
+   "name": "description",
+   "label": "描述"
+  }
+ },
+ {
+  "model": "system.modellabelfield",
+  "pk": "1858966b-6222-425a-9581-4be9683e0849",
+  "fields": {
+   "created_time": "2026-12-09T13:04:50.137Z",
+   "description": null,
+   "creator": null,
+   "modifier": null,
+   "dept_belong": null,
+   "field_type": 1,
+   "parent": "696d53f3-faf2-46db-9887-f2478b3f8139",
+   "name": "updated_time",
+   "label": "更新时间"
+  }
+ },
+ {
+  "model": "system.modellabelfield",
+  "pk": "21db2d73-6f3a-4cc0-9ea7-571212d5242d",
+  "fields": {
+   "created_time": "2026-12-09T13:04:50.135Z",
+   "description": null,
+   "creator": null,
+   "modifier": null,
+   "dept_belong": null,
+   "field_type": 1,
+   "parent": "696d53f3-faf2-46db-9887-f2478b3f8139",
+   "name": "created_time",
+   "label": "创建时间"
+  }
+ },
+ {
+  "model": "system.modellabelfield",
+  "pk": "f1154859-1edd-4e20-845f-c3a2d84ad8ef",
+  "fields": {
+   "created_time": "2026-12-09T13:04:50.134Z",
+   "description": null,
+   "creator": null,
+   "modifier": null,
+   "dept_belong": null,
+   "field_type": 1,
+   "parent": "696d53f3-faf2-46db-9887-f2478b3f8139",
+   "name": "id",
+   "label": "主键ID"
+  }
+ },
+ {
+  "model": "system.modellabelfield",
+  "pk": "696d53f3-faf2-46db-9887-f2478b3f8139",
+  "fields": {
+   "created_time": "2026-12-09T13:04:50.132Z",
+   "description": null,
+   "creator": null,
+   "modifier": null,
+   "dept_belong": null,
+   "field_type": 1,
+   "parent": null,
+   "name": "dataset.screenversion",
+   "label": "大屏版本"
+  }
+ },
+ {
+  "model": "system.modellabelfield",
+  "pk": "c618a578-fe94-4597-bec2-fd7e354535a6",
+  "fields": {
+   "created_time": "2026-12-09T13:04:50.131Z",
+   "description": null,
+   "creator": null,
+   "modifier": null,
+   "dept_belong": null,
+   "field_type": 1,
+   "parent": "646c35cd-d782-4dfb-9371-b9611c860b7a",
+   "name": "layout_version",
+   "label": "布局版本"
+  }
+ },
+ {
+  "model": "system.modellabelfield",
+  "pk": "76e7a625-30a1-4095-82be-02b9d180055b",
+  "fields": {
+   "created_time": "2026-12-09T13:04:50.076Z",
+   "description": null,
+   "creator": null,
+   "modifier": null,
+   "dept_belong": null,
+   "field_type": 1,
+   "parent": "1f693556-14de-4e42-8c9d-b0b7b1ab36c8",
+   "name": "design",
+   "label": "报表设计"
+  }
+ },
+ {
+  "model": "system.modellabelfield",
+  "pk": "41224575-a247-4227-ae5a-d422b0a499e4",
+  "fields": {
+   "created_time": "2026-12-09T13:04:50.074Z",
+   "description": null,
+   "creator": null,
+   "modifier": null,
+   "dept_belong": null,
+   "field_type": 1,
+   "parent": "1f693556-14de-4e42-8c9d-b0b7b1ab36c8",
+   "name": "version",
+   "label": "版本"
+  }
+ },
+ {
+  "model": "system.modellabelfield",
+  "pk": "b8e52bc3-5249-4753-b2f0-8fe27c4bb699",
+  "fields": {
+   "created_time": "2026-12-09T13:04:50.073Z",
+   "description": null,
+   "creator": null,
+   "modifier": null,
+   "dept_belong": null,
+   "field_type": 1,
+   "parent": "1f693556-14de-4e42-8c9d-b0b7b1ab36c8",
+   "name": "report",
+   "label": "报表"
+  }
+ },
+ {
+  "model": "system.modellabelfield",
+  "pk": "177dfabd-f7ad-43db-8e2c-2cc2b89c59d5",
+  "fields": {
+   "created_time": "2026-12-09T13:04:50.071Z",
+   "description": null,
+   "creator": null,
+   "modifier": null,
+   "dept_belong": null,
+   "field_type": 1,
+   "parent": "1f693556-14de-4e42-8c9d-b0b7b1ab36c8",
+   "name": "dept_belong",
+   "label": "数据归属部门"
+  }
+ },
+ {
+  "model": "system.modellabelfield",
+  "pk": "4df7ccb4-dfe7-4dd0-8560-f3bb996d13e4",
+  "fields": {
+   "created_time": "2026-12-09T13:04:50.070Z",
+   "description": null,
+   "creator": null,
+   "modifier": null,
+   "dept_belong": null,
+   "field_type": 1,
+   "parent": "1f693556-14de-4e42-8c9d-b0b7b1ab36c8",
+   "name": "modifier",
+   "label": "修改人"
+  }
+ },
+ {
+  "model": "system.modellabelfield",
+  "pk": "6f4dca20-5c31-4794-918c-e75f4729f612",
+  "fields": {
+   "created_time": "2026-12-09T13:04:50.068Z",
+   "description": null,
+   "creator": null,
+   "modifier": null,
+   "dept_belong": null,
+   "field_type": 1,
+   "parent": "1f693556-14de-4e42-8c9d-b0b7b1ab36c8",
+   "name": "creator",
+   "label": "创建人"
+  }
+ },
+ {
+  "model": "system.modellabelfield",
+  "pk": "1726b875-6f93-4172-9471-c4539b82850a",
+  "fields": {
+   "created_time": "2026-12-09T13:04:50.067Z",
+   "description": null,
+   "creator": null,
+   "modifier": null,
+   "dept_belong": null,
+   "field_type": 1,
+   "parent": "1f693556-14de-4e42-8c9d-b0b7b1ab36c8",
+   "name": "description",
+   "label": "描述"
+  }
+ },
+ {
+  "model": "system.modellabelfield",
+  "pk": "40ebc7b2-792e-4876-ad09-0d20d6026ff0",
+  "fields": {
+   "created_time": "2026-12-09T13:04:50.065Z",
+   "description": null,
+   "creator": null,
+   "modifier": null,
+   "dept_belong": null,
+   "field_type": 1,
+   "parent": "1f693556-14de-4e42-8c9d-b0b7b1ab36c8",
+   "name": "updated_time",
+   "label": "更新时间"
+  }
+ },
+ {
+  "model": "system.modellabelfield",
+  "pk": "e420675a-54e6-40c2-b7dd-60bccd14721e",
+  "fields": {
+   "created_time": "2026-12-09T13:04:50.064Z",
+   "description": null,
+   "creator": null,
+   "modifier": null,
+   "dept_belong": null,
+   "field_type": 1,
+   "parent": "1f693556-14de-4e42-8c9d-b0b7b1ab36c8",
+   "name": "created_time",
+   "label": "创建时间"
+  }
+ },
+ {
+  "model": "system.modellabelfield",
+  "pk": "7310b392-aebd-4513-b27d-0126ebe03720",
+  "fields": {
+   "created_time": "2026-12-09T13:04:50.062Z",
+   "description": null,
+   "creator": null,
+   "modifier": null,
+   "dept_belong": null,
+   "field_type": 1,
+   "parent": "1f693556-14de-4e42-8c9d-b0b7b1ab36c8",
+   "name": "id",
+   "label": "主键ID"
+  }
+ },
+ {
+  "model": "system.modellabelfield",
+  "pk": "1f693556-14de-4e42-8c9d-b0b7b1ab36c8",
+  "fields": {
+   "created_time": "2026-12-09T13:04:50.060Z",
+   "description": null,
+   "creator": null,
+   "modifier": null,
+   "dept_belong": null,
+   "field_type": 1,
+   "parent": null,
+   "name": "dataset.reportversion",
+   "label": "报表版本"
+  }
+ },
+ {
+  "model": "system.modellabelfield",
+  "pk": "145eafe0-b853-404f-bf45-8ae0736cbb04",
+  "fields": {
+   "created_time": "2026-12-09T13:04:50.059Z",
+   "description": null,
+   "creator": null,
+   "modifier": null,
+   "dept_belong": null,
+   "field_type": 1,
+   "parent": "4e3c77d3-95c5-451c-a619-f2b32955946c",
+   "name": "design_version",
+   "label": "设计版本"
+  }
+ },
+ {
+  "model": "system.modellabelfield",
+  "pk": "160764a8-3ca2-4e37-aaa8-b98ee7b9b130",
+  "fields": {
+   "created_time": "2026-12-09T13:04:49.978Z",
+   "description": null,
+   "creator": null,
+   "modifier": null,
+   "dept_belong": null,
+   "field_type": 1,
+   "parent": "b085220b-6bd0-4ac2-8472-e966416a9a59",
+   "name": "field_permission_mode",
+   "label": "字段权限模式"
   }
  }
 ]

@@ -164,8 +164,9 @@ def _auto_approve_task(task: Any, instance: Any, now: Any) -> bool:
     )
     if not updated:
         return False
-    # 与人工通过同口径结算（或签推进 / 会签齐票 / 比例达标），失效集含原处理人
-    invalidated = _settle_node_after_approve(instance, task.node)
+    # 与人工通过同口径结算（或签推进 / 会签齐票 / 比例达标 / 依次会签派发下一位），
+    # 失效集含原处理人；分支任务携带 branch_key 供汇聚判定
+    invalidated = _settle_node_after_approve(instance, task.node, task.branch_key)
     invalidated.add(task.assignee_id)
     _invalidate_pending_count(invalidated)
     if task.assignee_id:
@@ -233,6 +234,9 @@ def _auto_transfer_up(task: Any, instance: Any, now: Any) -> bool:
         assignee_display=str(user_label(leader)),
         delegate_from=task.assignee,
         comment=str(_("Auto escalated on timeout")),
+        # 升级转交保留原序号与分支归属（依次会签/并行汇聚语义不变）
+        sequence=task.sequence,
+        branch_key=task.branch_key,
     )
     _notify([leader], "transferred", instance, extra=str(_("Auto escalated on timeout")))
     _invalidate_pending_count({leader.pk, task.assignee_id})

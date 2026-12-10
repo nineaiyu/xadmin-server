@@ -560,9 +560,9 @@ class TestFlowFormSchemaProjection:
 
         flow.refresh_from_db()
         assert flow.form_schema == [
-            {"key": "name", "label": "姓名", "type": "text", "required": True, "options": []},
-            {"key": "days", "label": "天数", "type": "number", "required": False, "options": []},
-            {"key": "kind", "label": "类型", "type": "select", "required": False, "options": ["a", "b"]},
+            {"key": "name", "label": "姓名", "type": "text", "required": True},
+            {"key": "days", "label": "天数", "type": "number", "required": False},
+            {"key": "kind", "label": "类型", "type": "radio", "required": False, "options": ["a", "b"]},
         ]
         assert form.approval_flow_id == flow.pk
 
@@ -761,3 +761,46 @@ class TestFormDataListPayloadShrink:
         serializer = FormDataListSerializer([submission], many=True)
         row = serializer.data[0]
         assert row["data"] == {"name": "张三", "secret": "保留"}
+
+
+class TestSelectApproverIntegration:
+    """绑定流程含「发起人自选」节点：提交透传选择、驳回重提沿用上一单选择。"""
+
+    def _make(self, applicant, code):
+        approver = UserInfo.objects.create_user(username=f"{code}_approver", password="Test@123456")
+        flow = ApprovalFlow.objects.create(name="自选流程", code=code, form_schema=[])
+        ApprovalFlowNode.objects.create(
+            flow=flow,
+            name="自选节点",
+            order=1,
+            assignee_type=ApprovalFlowNode.AssigneeType.SELECT,
+        )
+        form = DynamicForm.objects.create(
+            name="自选表单",
+            approval_flow=flow,
+            schema={"fields": [{"key": "name", "label": "姓名", "type": "input"}]},
+        )
+        return approver, form
+
+    def test_create_flow_instance_with_node_assignees(self, applicant):
+        approver, form = self._make(applicant, "dform_select_create")
+        submission = make_submission(form, applicant)
+        ok, detail = create_flow_instance(submission, applicant, node_assignees={"1": [approver.username]})
+        assert ok, detail
+        submission.refresh_from_db()
+        task = submission.instance.tasks.get(status="PENDING")
+        assert task.assignee_id == approver.pk
+        assert submission.instance.node_assignees == {"1": [approver.username]}
+
+    def test_resubmit_reuses_previous_selection(self, applicant):
+        approver, form = self._make(applicant, "dform_select_resubmit")
+        submission = make_submission(form, applicant)
+        ok, detail = create_flow_instance(submission, applicant, node_assignees={"1": [approver.username]})
+        assert ok, detail
+        sync_dform_instance(submission.instance, ApprovalInstance.Status.REJECTED, "材料不齐")
+        submission.refresh_from_db()
+        ok, detail = resubmit_submission(submission, applicant)
+        assert ok, detail
+        submission.refresh_from_db()
+        task = submission.instance.tasks.get(status="PENDING")
+        assert task.assignee_id == approver.pk

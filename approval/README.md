@@ -3,6 +3,9 @@
 > **定位：双审批引擎同域并存**。两套引擎功能各自完整、互不依赖、可随模块裁剪独立关闭，
 > 但服务的是两个不同的问题——**接错引擎是二开最常见的返工原因**。本文是"该接哪套"的
 > 唯一裁决入口：先看决策树，再看对照表，最后抄对应示例。
+>
+> 能力边界与拒绝路径见 [审批流引擎边界](../docs/architecture/审批流引擎边界.md)；
+> 本轮增强的实施记录与续跑指引见 [审批流引擎增强交接](../docs/plans/审批流引擎增强交接-2026.12.md)。
 
 ## 一、决策树：该接哪套
 
@@ -33,11 +36,12 @@
 | 回答的问题 | 这次操作能不能执行 | 这份申请怎么流转 |
 | 触发方式 | 请求命中路径正则**自动拦截**（`APPROVAL_REQUIRED_PATHS` + `@ApprovalRequired()`） | 业务代码提交时**显式发起** `create_instance` |
 | 协议形态 | HTTP 412 + 业务码 1002 + 一次性令牌重放 | 业务单状态机 + 实例绑定 |
-| 审批人来源 | 全局审批人（`APPROVAL_APPROVER_ROLES` ∪ `APPROVAL_APPROVER_PERMS`，皆空回退超管）；命中规则时按多级审批链（`approval-rules`：路径正则 + 方法限定〔空 = 全部方法，HEAD 按 GET 匹配〕 → 有序级次快照） | 节点编排：role / user / leader（申请人主管）/ field（表单字段指定）/ post（岗位） |
-| 会签/或签 | 级次内 OR / AND | 节点内 OR / AND / 比例会签（RATIO） |
+| 审批人来源 | 全局审批人（`APPROVAL_APPROVER_ROLES` ∪ `APPROVAL_APPROVER_PERMS`，皆空回退超管）；命中规则时按多级审批链（`approval-rules`：路径正则 + 方法限定〔空 = 全部方法，HEAD 按 GET 匹配〕 → 有序级次快照） | 节点编排：role / user / leader（申请人主管）/ field（表单字段指定）/ post（岗位）/ select（发起人自选，可配候选池） |
+| 会签/或签 | 级次内 OR / AND | 节点内 OR / AND / 比例会签（RATIO）/ 依次会签（SEQ，按候选人顺序逐个产生待办） |
 | 业务绑定 | 无（请求指纹 + 参数快照） | `biz_type` + `biz_id`（通用业务绑定） |
 | 终态回写 | `register_on_approved`（通过后自动执行落库动作） | `approval_instance_finished` 信号 → `biz_sync.py` 注册表（业务 app 在自身 `config.py` 声明 `APPROVAL_BIZ_SYNCERS`） |
-| 高级能力 | — | 条件网关 / 版本快照 / 委托代理 / 加签减签 / 转交 / 退回重审 / 催办 / 抄送 / 超时自动动作（通过、驳回、升级） |
+| 高级能力 | — | 条件网关 / 并行网关（fork/join，分支全完成后汇聚）/ 版本快照 / 委托代理 / 加签减签 / 转交 / 退回重审 / 催办 / 抄送 / 超时自动动作（通过、驳回、升级） |
+| 发起表单 | 无（请求指纹快照） | 流程原生表单（文本/多行/数字/日期/日期范围/下拉/单选/多选/开关/附件/明细子表/选人，选项支持内联或数据字典）；复杂表单可绑定动态表单（dform 单向投影） |
 | 通知消息类 | `ApprovalRequestMessage`（提交/通过/驳回/超时提醒） | `ApprovalFlowMessage`（全量引擎事件面） |
 | API 前缀 | `/api/approval/approvals`、`/api/approval/approval-rules` | `/api/approval/approval-flows`、`approval-instances`、`approval-delegations`、`/api/approval/leaves` |
 | 菜单 | 审批中心（SystemApprovalRequest）、审批规则（SystemApprovalRule） | 流程定义/实例/委托/请假（SystemApprovalFlow 等） |

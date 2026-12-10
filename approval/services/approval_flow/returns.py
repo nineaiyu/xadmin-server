@@ -20,7 +20,7 @@ from django.utils.translation import gettext_lazy as _
 
 from approval.services.approval.display import user_display
 
-from .conditions import nodes_effective_at, resolve_assignee_pairs
+from .conditions import nodes_effective_at, ordered_nodes, resolve_assignee_pairs
 from .constants import _models, return_count_reset_enabled
 from .engine import (
     _cancel_pending_tasks,
@@ -29,6 +29,7 @@ from .engine import (
     _invalidate_pending_count,
     _notify,
 )
+from .parallel import order_in_parallel_span
 
 
 def returnable_nodes(instance: Any) -> list[Any]:
@@ -39,6 +40,9 @@ def returnable_nodes(instance: Any) -> list[Any]:
     """
     ApprovalNodeTask = _models().Task
     if instance.status != _models().Instance.Status.PENDING or instance.current_node_id is None:
+        return []
+    if getattr(instance.current_node, "node_type", "approval") != "approval":
+        # 并行区域（当前节点固定在汇聚节点 / 阻塞在网关）不支持退回
         return []
 
     visited = (
@@ -51,7 +55,12 @@ def returnable_nodes(instance: Any) -> list[Any]:
     by_order: dict[str, Any] = {}
     for order, name in visited:
         by_order[order] = name
-    return [{"order": order, "name": by_order[order]} for order in sorted(by_order, reverse=True)]
+    nodes = ordered_nodes(instance.flow, _instance_version(instance))
+    return [
+        {"order": order, "name": by_order[order]}
+        for order in sorted(by_order, reverse=True)
+        if not order_in_parallel_span(nodes, order)
+    ]
 
 
 @transaction.atomic  # type: ignore[untyped-decorator]  # 第三方装饰器（celery / django / DRF）无类型存根：函数自身标注完整，此处不因装饰器降级
@@ -82,6 +91,8 @@ def return_instance(instance: Any, user: Any, reason: str, target_order: Any = N
         return False, str(_("Only pending applications can be returned"))
     if instance.current_node_id is None or instance.current_node is None:
         return False, str(_("The application has no active node"))
+    if getattr(instance.current_node, "node_type", "approval") != "approval":
+        return False, str(_("Return is not supported while the application is in parallel branches"))
 
     if task_pk:
         # task_pk 用于精确校验被退回的待办：必须属于本实例且位于当前节点
@@ -122,9 +133,14 @@ def return_instance(instance: Any, user: Any, reason: str, target_order: Any = N
     target_node = nodes_effective_at(instance.flow, _instance_version(instance)).filter(order=target_order).first()
     if target_node is None:
         return False, str(_("The node has been removed, please contact the administrator"))
+    if order_in_parallel_span(ordered_nodes(instance.flow, _instance_version(instance)), target_order):
+        # 并行区域内的节点不可单独重开：分支完成记录无法收敛（明确拒绝并给替代路径）
+        return False, str(
+            _("Nodes inside a parallel branch cannot be returned to; return to a node before the parallel fork instead")
+        )
 
     # 目标节点候选预解析：无可用审批人时在写入前拒绝（退回不能造成卡死单）
-    pairs = resolve_assignee_pairs(target_node, instance.creator, instance.form_data)
+    pairs = resolve_assignee_pairs(target_node, instance.creator, instance.form_data, instance.node_assignees)
     if not pairs:
         return False, str(
             _("Node {} has no available approver. Please check the approver configuration of this node")
@@ -156,8 +172,10 @@ def return_instance(instance: Any, user: Any, reason: str, target_order: Any = N
         # 全实例打标（而非仅目标节点）：退回后的重推进会经其他节点，其历史行
         # 同样不得混入新轮结算；已 True 的行重复置位幂等。
         ApprovalNodeTask.objects.filter(instance=instance).update(is_history=True)
-    candidates = [user_ for user_, _source in pairs]
-    for candidate, source in pairs:
+    # 依次会签节点只重开第一位候选人，其余候选人由通过动作逐个派发
+    create_pairs = pairs[:1] if target_node.approve_type == target_node.ApproveType.SEQ else pairs
+    candidates = [user_ for user_, _source in create_pairs]
+    for candidate, source in create_pairs:
         ApprovalNodeTask.objects.create(
             instance=instance,
             node=target_node,
@@ -167,6 +185,7 @@ def return_instance(instance: Any, user: Any, reason: str, target_order: Any = N
             assignee_display=user_display(candidate),
             # 保留委托来源：时间线才能标注「由 X 代理」
             delegate_from=source,
+            sequence=0,
         )
     ApprovalInstance.objects.filter(pk=instance.pk).update(current_node=target_node, updated_time=now)
     instance.current_node = target_node

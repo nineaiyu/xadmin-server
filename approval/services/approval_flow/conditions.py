@@ -6,11 +6,11 @@ from typing import Any
 
 from django.db.models import Q
 from django.utils import timezone
-from django.utils.translation import gettext_lazy as _
 
 from common.utils import get_logger
 
 from .constants import _delegations, _models, _users
+from .parallel import matched_branch_indexes, next_in_branch, plan_forks
 
 logger = get_logger(__name__)
 
@@ -76,19 +76,23 @@ def _split_values(raw: Any) -> list[Any]:
     return result
 
 
-def resolve_assignees(node: Any, applicant: Any, form_data: Any) -> list[Any]:
+def resolve_assignees(node: Any, applicant: Any, form_data: Any, node_assignees: Any = None) -> list[Any]:
     """节点候选审批人（按 assignee_type 解析；始终剔除申请人本人与停用用户）。
 
     结果为空说明该节点无人可审，调用方必须拒绝发起（fail-closed）。
     """
-    return [user for user, _source in resolve_assignee_pairs(node, applicant, form_data)]
+    return [user for user, _source in resolve_assignee_pairs(node, applicant, form_data, node_assignees)]
 
 
-def resolve_assignee_pairs(node: Any, applicant: Any, form_data: Any) -> list[Any]:
+def resolve_assignee_pairs(node: Any, applicant: Any, form_data: Any, node_assignees: Any = None) -> list[Any]:
     """节点候选审批人（含委托来源）：``[(user, delegate_from | None)]``。
 
     delegate_from 非空表示该候选由原审批人委托代理（任务落库时记录，轨迹标注
     「由 X 代理」）；无委托时为 None。其余解析语义与 resolve_assignees 一致。
+
+    ``node_assignees`` 为发起人自选快照（``{"<order>": ["username", ...]}``），
+    仅 assignee_type=select 的节点消费：选择顺序即依次会签的执行顺序；池
+    （assignee_value，用户名清单，空 = 任意启用用户）的成员校验在发起时完成。
     """
     UserInfo = _users()
     queryset = UserInfo.objects.filter(is_active=True)
@@ -106,6 +110,31 @@ def resolve_assignee_pairs(node: Any, applicant: Any, form_data: Any) -> list[An
         if not names:
             return []
         queryset = queryset.filter(username__in=names)
+    elif assignee_type == node.AssigneeType.SELECT:
+        selected = (node_assignees or {}).get(str(node.order)) or []
+        values = [str(item).strip() for item in selected if str(item).strip()]
+        if not values:
+            return []
+        pks = [int(value) for value in values if value.isdigit() and len(value) <= 18]
+        query = Q(username__in=values)
+        if pks:
+            query |= Q(pk__in=pks)
+        queryset = queryset.filter(query)
+        # 选择顺序即审批顺序（依次会签/候选展示依赖），先按传入顺序物化
+        by_name: dict[str, Any] = {}
+        by_pk: dict[Any, Any] = {}
+        for candidate in queryset.order_by("pk"):
+            by_name.setdefault(candidate.username, candidate)
+            by_pk[candidate.pk] = candidate
+        ordered = []
+        for value in values:
+            candidate = by_name.get(value)
+            if candidate is None and value.isdigit():
+                candidate = by_pk.get(int(value))
+            if candidate is not None and candidate not in ordered:
+                ordered.append(candidate)
+        resolved = [user for user in ordered if user.pk != applicant.pk]
+        return _expand_delegations(resolved, node, applicant)
     elif assignee_type == node.AssigneeType.LEADER:
         dept = getattr(applicant, "dept", None)
         leader = getattr(dept, "leader", None) if dept else None
@@ -135,6 +164,11 @@ def resolve_assignee_pairs(node: Any, applicant: Any, form_data: Any) -> list[An
         return []
 
     resolved = list(queryset.exclude(pk=applicant.pk).order_by("pk"))
+    if assignee_type == node.AssigneeType.USER:
+        # 指定用户：按配置书写顺序物化（依次会签按该顺序逐一产生待办）
+        names = _split_values(node.assignee_value)
+        position = {name: index for index, name in enumerate(names)}
+        resolved.sort(key=lambda user: position.get(user.username, len(position)))
     return _expand_delegations(resolved, node, applicant)
 
 
@@ -255,42 +289,48 @@ def next_node(
 def simulate_path(flow: Any, form_data: Any, node: Any = None, version: Any = None) -> list[Any] | None:
     """按 form_data 模拟推进，返回途经节点序列（发起预校验 + 步数兜底）。
 
-    排他网关在给定 form_data 下出口唯一，路径确定；步数上限 = 节点数 + 1，
-    超限视为路由成环（fail-closed：发起报错，环配置在保存时已被校验拦截，
-    此处兜底历史数据）。``version`` 语义同 next_node。
-
-    节点集一次取数后全程内存推进（``ordered_nodes``），与 ``next_node`` 共用。
+    排他网关在给定 form_data 下出口唯一，并行网关在给定 form_data 下分支集合
+    确定：fork 的每条命中路由展开为一个分支，分支按区间线性推进后汇入 join，
+    再从 join 继续。步数上限 = 节点数 + 2，超限视为路由成环（fail-closed：发起
+    报错，环配置在保存时已被校验拦截，此处兜底历史数据）。``version`` 语义同
+    next_node。节点集一次取数后全程内存推进（``ordered_nodes``）。
     """
     nodes = ordered_nodes(flow, version)
+    by_order = {int(item.order): item for item in nodes}
     matched = matching_nodes(flow, form_data, version, nodes=nodes)
     if not matched:
         return []
-    limit = len(nodes) + 1
-    path = [matched[0]]
-    current = matched[0]
-    while len(path) <= limit:
-        following = next_node(flow, current.order, form_data, node=current, version=version, nodes=nodes)
-        if following is None:
-            break
-        path.append(following)
-        current = following
-    else:
-        return None
+    plans = plan_forks(nodes)
+    limit = len(nodes) + 2
+    steps = 0
+    path: list[Any] = []
+    current = node or matched[0]
+    while current is not None:
+        steps += 1
+        if steps > limit:
+            return None
+        path.append(current)
+        if getattr(current, "node_type", "approval") == "fork":
+            plan = plans.get(int(current.order))
+            if plan is None:
+                return None
+            indexes = matched_branch_indexes(current, form_data, plan)
+            if not indexes:
+                return None
+            for index in indexes:
+                branch = plan["branches"][index]
+                cursor = by_order.get(int(branch["start"]))
+                while cursor is not None:
+                    steps += 1
+                    if steps > limit:
+                        return None
+                    path.append(cursor)
+                    cursor = next_in_branch(nodes, cursor.order, branch["end"], form_data)
+            current = plan["join"]
+            continue
+        current = next_node(flow, current.order, form_data, node=current, version=version, nodes=nodes)
     return path
 
 
-def validate_form(flow: Any, form_data: Any) -> str | None:
-    """按 form_schema 校验表单：必填缺失 / key 非法返回错误文案，通过返回 None。"""
-    if form_data is None:
-        form_data = {}
-    if not isinstance(form_data, dict):
-        return str(_("Form data must be an object"))
-    for item in flow.form_schema or []:
-        key = (item or {}).get("key")
-        if not key:
-            continue
-        if item.get("required"):
-            value = form_data.get(key)
-            if value in (None, "", [], {}):
-                return str(_("Field {} is required").format(item.get("label") or key))
-    return None
+#: 提交校验（含控件类型 / 选项 / 字典 / 明细子表）见 form_validation.validate_form；
+#: engine 与包级入口直接引用该模块，本文件不再承载表单校验实现。
