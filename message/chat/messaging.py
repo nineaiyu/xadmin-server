@@ -199,9 +199,7 @@ def _scrub_recalled_copies(message: Any, original_content: str) -> None:
     - 离线私聊会把原文落站内信（通知中心可回看），撤回后同样必须清除。
     审计原文已由 ``write_recall_snapshot`` 落到操作日志，可追溯性不受影响。
     """
-    from django.utils.translation import gettext as _t
-
-    placeholder = str(_t("[Message has been recalled]"))
+    placeholder = str(_("[Message has been recalled]"))
     if message.room_id:
         ChatRoom.objects.filter(pk=message.room_id, last_message=original_content).update(last_message=placeholder)
     try:

@@ -223,6 +223,8 @@ class KnowledgeUploadSerializer(serializers.Serializer):
     """
 
     name = serializers.CharField(max_length=MAX_UPLOAD_NAME_LENGTH)
+    # 不设 default：缺省（未传）与空串语义不同——缺省保留原分类，空串显式清空
+    category = serializers.CharField(max_length=64, required=False, allow_blank=True)
     content = serializers.CharField(
         max_length=MAX_UPLOAD_CONTENT_LENGTH, required=False, allow_blank=True, allow_null=True
     )
@@ -288,6 +290,7 @@ class AiKnowledgeDocumentSerializer(BaseModelSerializer):
             "title",
             "source_type",
             "path",
+            "category",
             "content",
             "chunk_count",
             "ingest_status",
@@ -299,10 +302,11 @@ class AiKnowledgeDocumentSerializer(BaseModelSerializer):
             "updated_time",
             "chunks",
         ]
-        # 仅 is_active 可写（启用/停用重建分块，见 update）；其余字段由上传/同步维护
-        read_only_fields = [field for field in fields if field != "is_active"]
+        # is_active（启停重建分块）与 category（管理端分组）可写；其余字段由上传/同步维护
+        read_only_fields = [field for field in fields if field not in ("is_active", "category")]
         table_fields = [
             "title",
+            "category",
             "source_type",
             "ingest_status",
             "chunk_count",

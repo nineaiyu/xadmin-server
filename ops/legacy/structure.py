@@ -143,6 +143,8 @@ DEFERRED_CALLABLES: tuple[str, ...] = (
     "seed_more_rules",
     # 设置键迁移走 ORM/默认连接，旧库别名对齐时不执行；账本对齐后由 migrate/升级流程处理
     "migrate_captcha_settings",
+    # AI 会话存量消息归集（同 ORM/默认连接口径）：正常 migrate 流程执行，对齐路径跳过
+    "migrate_legacy_messages",
 )
 
 

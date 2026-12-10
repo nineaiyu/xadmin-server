@@ -416,6 +416,9 @@ def usage_summary(days: int = 7, feature: str = "") -> dict[str, Any]:
         .annotate(calls=Count("pk"), tokens=Sum("tokens_total"))
         .order_by("-tokens")[:10]
     )
+    # 回答反馈（点赞/点踩）：问答质量观测——消息时间的窗口内全站计数
+    from ai.services.assistant.ai_feedback import feedback_stats
+
     # 维度明细（档案 / 模型）与延迟统计：分组与分位数均在 DB 侧完成
     total_calls = int(totals["calls"] or 0)
     failed_calls = int(totals["failed"] or 0)
@@ -427,6 +430,7 @@ def usage_summary(days: int = 7, feature: str = "") -> dict[str, Any]:
         "success": total_calls - failed_calls,
         "success_rate": round((1 - failed_calls / total_calls) * 100, 1) if total_calls else 0.0,
         **_latency_fields(totals["avg_latency"], totals["p95_latency"], total_calls),
+        "feedback": feedback_stats(since),
         "by_day": [
             {
                 "day": row["day"].isoformat() if hasattr(row["day"], "isoformat") else str(row["day"]),

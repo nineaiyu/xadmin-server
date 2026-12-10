@@ -234,9 +234,29 @@ class TestAsk:
             gettext("The model returned an empty answer; please retry or switch models")
         )
 
-    def test_no_match_readable(self, ai_enabled, knowledge, auth_client):
+    def test_no_match_falls_back_to_general_answer(self, ai_enabled, knowledge, auth_client, stub_llm):
+        """知识库无命中：不再拒绝提问，降级为通用对话（回答可用、sources 为空）。"""
         response = auth_client.post(f"{ASSISTANT_URL}/ask", {"question": "量子力学"}, format="json")
-        assert response.json()["code"] == 1001
+        assert response.status_code == 200, response.data
+        body = response.json()["data"]
+        assert body["answer"]
+        assert body["sources"] == []
+        # system prompt 声明知识库无匹配、不得编造引用（中文译文生效时按中文断言）
+        messages = stub_llm.requests[0]["json"]["messages"]
+        system_prompt = messages[0]["content"]
+        assert (
+            "knowledge base has no matching documents" in system_prompt
+            or "知识库中没有与该问题匹配的文档" in system_prompt
+        )
+
+    def test_follow_up_retrieval_uses_prior_question(self, ai_enabled, knowledge, auth_client, stub_llm):
+        """指代不明的追问：按当前问题无命中，拼上一轮提问重试检索后命中并带出处。"""
+        first = auth_client.post(f"{ASSISTANT_URL}/ask", {"question": "数据集如何做数据权限过滤？"}, format="json")
+        assert first.json()["data"]["sources"]
+        second = auth_client.post(f"{ASSISTANT_URL}/ask", {"question": "那它是什么？"}, format="json")
+        body = second.json()["data"]
+        assert body["sources"], "追问应通过上一轮提问拼接命中知识库"
+        assert body["sources"][0]["path"] == "docs/test-knowledge.md"
 
     def test_normal_user_allowed_with_menu(self, normal_user, knowledge, ai_enabled, stub_llm):
         """权限门控：授予菜单权限点的普通用户可提问。"""
@@ -260,6 +280,157 @@ class TestAsk:
         client = APIClient(HTTP_USER_AGENT="pytest-agent")
         client.force_authenticate(user=normal_user)
         assert client.post(f"{ASSISTANT_URL}/ask", {"question": "x"}, format="json").status_code == 403
+
+
+class TestClearHistory:
+    """「新对话」：清空当前用户当前入口的消息流（上下文随历史清空而隔离）。"""
+
+    def test_clear_only_current_feature(self, ai_enabled, knowledge, auth_client, stub_llm):
+        from ai.models.ai import AiChatMessage
+
+        user = auth_client.handler._force_user
+        auth_client.post(f"{ASSISTANT_URL}/ask", {"question": "数据集如何过滤"}, format="json")
+        assert AiChatMessage.objects.filter(feature="docs", creator=user).exists()
+        # 其它入口的消息不应被波及
+        AiChatMessage.objects.create(feature="nl", role="user", content="其它入口消息", creator=user, modifier=user)
+        response = auth_client.delete(f"{ASSISTANT_URL}/history?feature=docs")
+        assert response.json()["data"]["deleted"] >= 1
+        assert not AiChatMessage.objects.filter(feature="docs", creator=user).exists()
+        assert AiChatMessage.objects.filter(feature="nl", creator=user).exists()
+        # 历史接口随之为空（清空即新对话）
+        hist = auth_client.get(f"{ASSISTANT_URL}/history?feature=docs")
+        assert hist.json()["data"]["results"] == []
+
+    def test_clear_isolated_between_users(self, ai_enabled, knowledge, auth_client, normal_user, api_client):
+        from ai.models.ai import AiChatMessage
+
+        AiChatMessage.objects.create(
+            feature="docs", role="user", content="管理员消息", creator=auth_client.handler._force_user
+        )
+        AiChatMessage.objects.create(feature="docs", role="user", content="普通用户消息", creator=normal_user)
+        auth_client.delete(f"{ASSISTANT_URL}/history?feature=docs")
+        assert not AiChatMessage.objects.filter(creator=auth_client.handler._force_user).exists()
+        assert AiChatMessage.objects.filter(creator=normal_user, feature="docs").exists()
+
+
+class TestConversations:
+    """多会话管理：创建/列表/重命名/删除/隔离 + 发送归属。"""
+
+    def test_create_list_rename_delete(self, ai_enabled, auth_client):
+        created = auth_client.post(
+            f"{ASSISTANT_URL}/conversations", {"feature": "docs", "title": "第一话题"}, format="json"
+        )
+        assert created.json()["code"] == 1000, created.json()
+        conv_id = created.json()["data"]["id"]
+        listed = auth_client.get(f"{ASSISTANT_URL}/conversations?feature=docs").json()["data"]["results"]
+        assert any(item["id"] == conv_id and item["title"] == "第一话题" for item in listed)
+        renamed = auth_client.post(
+            f"{ASSISTANT_URL}/conversations", {"feature": "docs", "id": conv_id, "title": "改名"}, format="json"
+        )
+        assert renamed.json()["data"]["title"] == "改名"
+        deleted = auth_client.delete(f"{ASSISTANT_URL}/conversations?id={conv_id}")
+        assert deleted.json()["code"] == 1000
+        remaining = auth_client.get(f"{ASSISTANT_URL}/conversations?feature=docs").json()["data"]["results"]
+        assert all(item["id"] != conv_id for item in remaining)
+
+    def test_send_scoped_to_conversation(self, ai_enabled, knowledge, auth_client, stub_llm):
+        """消息与历史按会话隔离：A 会话的提问不出现在 B 会话历史。"""
+        conv_a = auth_client.post(f"{ASSISTANT_URL}/conversations", {"feature": "docs"}, format="json").json()["data"][
+            "id"
+        ]
+        conv_b = auth_client.post(f"{ASSISTANT_URL}/conversations", {"feature": "docs"}, format="json").json()["data"][
+            "id"
+        ]
+        auth_client.post(
+            f"{ASSISTANT_URL}/ask",
+            {"question": "数据集如何过滤", "conversation_id": conv_a},
+            format="json",
+        )
+        history_a = auth_client.get(f"{ASSISTANT_URL}/history?feature=docs&conversation_id={conv_a}").json()["data"]
+        history_b = auth_client.get(f"{ASSISTANT_URL}/history?feature=docs&conversation_id={conv_b}").json()["data"]
+        assert history_a["results"] and all(item["conversation_id"] == conv_a for item in history_a["results"])
+        assert history_b["results"] == []
+
+    def test_gate_rejection_creates_no_conversation(self, auth_client, settings):
+        """门禁拒绝且无需落库：不创建空会话（下次成功提问才建）。"""
+        from ai.models.ai import AiConversation
+
+        settings.AI_NL_QUERY_ENABLED = False
+        response = auth_client.post(f"{ASSISTANT_URL}/nl-query/interpret", {"question": "有多少用户"}, format="json")
+        assert response.json()["code"] == 1001
+        assert not AiConversation.objects.filter(feature="nl").exists()
+
+    def test_foreign_conversation_rejected(self, ai_enabled, auth_client, normal_user, api_client):
+        created = auth_client.post(f"{ASSISTANT_URL}/conversations", {"feature": "docs"}, format="json")
+        conv_id = created.json()["data"]["id"]
+        client = APIClient(HTTP_USER_AGENT="pytest-agent")
+        client.force_authenticate(user=normal_user)
+        # 非本人会话不可用于发送（越权 fail-closed：无菜单权限 403 或会话校验 1001）
+        response = client.post(f"{ASSISTANT_URL}/ask", {"question": "x", "conversation_id": conv_id}, format="json")
+        assert response.status_code == 403 or response.json()["code"] == 1001
+
+
+class TestMessageOps:
+    """消息级操作：单条删除 / 会话截断（编辑重发、替换式重生成）/ 反馈。"""
+
+    def test_delete_single_message(self, ai_enabled, knowledge, auth_client, stub_llm):
+        from ai.models.ai import AiChatMessage
+
+        auth_client.post(f"{ASSISTANT_URL}/ask", {"question": "数据集如何过滤"}, format="json")
+        row = AiChatMessage.objects.filter(role="user").first()
+        response = auth_client.delete(f"{ASSISTANT_URL}/messages?id={row.pk}")
+        assert response.json()["data"]["deleted"] == 1
+        assert not AiChatMessage.objects.filter(pk=row.pk).exists()
+
+    def test_truncate_from_message(self, ai_enabled, knowledge, auth_client, stub_llm):
+        from ai.models.ai import AiChatMessage
+
+        auth_client.post(f"{ASSISTANT_URL}/ask", {"question": "第一问"}, format="json")
+        conv_id = AiChatMessage.objects.filter(feature="docs").first().conversation_id
+        second = auth_client.post(
+            f"{ASSISTANT_URL}/ask", {"question": "第二问", "conversation_id": str(conv_id)}, format="json"
+        ).json()["data"]["message"]
+        user_rows = list(
+            AiChatMessage.objects.filter(feature="docs", role="user").order_by("id").values_list("pk", "content")
+        )
+        second_user = next(pk for pk, content in user_rows if content == "第二问")
+        deleted = auth_client.delete(f"{ASSISTANT_URL}/messages?conversation_id={conv_id}&from_id={second_user}")
+        assert deleted.json()["data"]["deleted"] >= 2
+        assert not AiChatMessage.objects.filter(pk__gte=second_user).exists()
+        _ = second  # 仅用于确认第二轮回答已落库
+
+    def test_feedback_toggle(self, ai_enabled, knowledge, auth_client, stub_llm):
+        from ai.models.ai import AiChatMessage
+
+        auth_client.post(f"{ASSISTANT_URL}/ask", {"question": "数据集如何过滤"}, format="json")
+        assistant = AiChatMessage.objects.filter(role="assistant").first()
+        up = auth_client.post(f"{ASSISTANT_URL}/feedback", {"message_id": assistant.pk, "value": "up"}, format="json")
+        assert up.json()["data"]["feedback"] == "up"
+        cancel = auth_client.post(f"{ASSISTANT_URL}/feedback", {"message_id": assistant.pk, "value": ""}, format="json")
+        assert cancel.json()["data"]["feedback"] == ""
+        invalid = auth_client.post(
+            f"{ASSISTANT_URL}/feedback", {"message_id": assistant.pk, "value": "x"}, format="json"
+        )
+        assert invalid.json()["code"] == 1001
+
+
+class TestSource:
+    """出处点击溯源：按 path + chunk_index 回查知识块全文。"""
+
+    def test_returns_chunk_content(self, ai_enabled, knowledge, auth_client):
+        response = auth_client.get(f"{ASSISTANT_URL}/source", {"path": "docs/test-knowledge.md", "chunk_index": 0})
+        body = response.json()
+        assert body["code"] == 1000, body
+        assert "数据权限过滤" in body["data"]["content"]
+        assert body["data"]["chunk_index"] == 0
+
+    def test_invalid_params_rejected(self, ai_enabled, knowledge, auth_client):
+        assert auth_client.get(f"{ASSISTANT_URL}/source", {"path": "docs/x.md"}).json()["code"] == 1001
+        assert auth_client.get(f"{ASSISTANT_URL}/source", {"chunk_index": 0}).json()["code"] == 1001
+
+    def test_missing_chunk_readable(self, ai_enabled, knowledge, auth_client):
+        response = auth_client.get(f"{ASSISTANT_URL}/source", {"path": "docs/gone.md", "chunk_index": 9})
+        assert response.json()["code"] == 1001
 
 
 class TestConfigApi:
@@ -302,8 +473,8 @@ class TestConfigApi:
             format="json",
         )
         assert response.status_code == 200, response.data
-        # detail = 翻译前缀 + LLM 回复（stub 固定答案）
-        assert "数据权限过滤" in response.json()["detail"]
+        # 成功结论为固定可读文案（不回显模型原文，防拒答/闲聊污染）
+        assert str(response.json()["detail"]) in {"AI provider OK", "模型服务连接正常"}
 
     def test_connection_test_missing_url(self, auth_client):
         response = auth_client.post(CONFIG_URL, {"AI_API_KEY": "sk"}, format="json")
@@ -439,6 +610,19 @@ class TestAskStream:
         from audit.models import OperationLog
 
         assert OperationLog.objects.filter(module="AI:ask").exists()
+
+    def test_no_match_stream_general_answer(self, ai_enabled, knowledge, auth_client, monkeypatch):
+        """知识库无命中：流式同样降级为通用回答（done.sources 为空）。"""
+
+        async def fake_stream(self, messages, **kwargs):
+            yield {"type": "content", "text": "通用回答"}
+
+        monkeypatch.setattr("integrations.sdk.ai.async_chat.AsyncChatCompletionsClient.chat_stream", fake_stream)
+        frames = self._parse_sse(auth_client.post(self.STREAM_URL, {"question": "量子力学"}, format="json"))
+        assert [event for event, __ in frames] == ["meta", "delta", "done"]
+        done = frames[-1][1]
+        assert done["answer"] == "通用回答"
+        assert done["sources"] == []
 
     def test_only_reasoning_error_event(self, ai_enabled, knowledge, auth_client, monkeypatch):
         """只有思考没有回答：error 事件带可读文案（思考已单独上屏，前端保留面板）。"""

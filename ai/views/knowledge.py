@@ -40,10 +40,11 @@ from common.utils import parse_bool
 class AiKnowledgeDocumentFilter(BaseFilterSet):
     title = filters.CharFilter(field_name="title", lookup_expr="icontains")
     path = filters.CharFilter(field_name="path", lookup_expr="icontains")
+    category = filters.CharFilter(field_name="category", lookup_expr="icontains")
 
     class Meta:
         model = AiKnowledgeDocument
-        fields = ["title", "path", "source_type", "is_active", "creator", "created_time"]
+        fields = ["title", "path", "category", "source_type", "is_active", "creator", "created_time"]
 
 
 class AiKnowledgeDocumentViewSet(
@@ -95,6 +96,7 @@ class AiKnowledgeDocumentViewSet(
             serializer.validated_data["content"],
             creator=request.user,
             defer_chunks=True,
+            category=serializer.validated_data.get("category"),
         )
         return ApiResponse(
             data=self.get_serializer(doc).data,
@@ -242,6 +244,37 @@ class AiKnowledgeDocumentViewSet(
         from ai.services.knowledge.ai_embeddings import vector_stats
 
         return ApiResponse(data=vector_stats())
+
+    @extend_schema(responses=get_default_response_schema())
+    @action(methods=["post"], detail=False, url_path="test-retrieve")  # type: ignore[untyped-decorator]  # 第三方装饰器（celery / django / DRF）无类型存根：函数自身标注完整，此处不因装饰器降级
+    def test_retrieve(self, request: Any, *args: Any, **kwargs: Any) -> Any:
+        """检索测试
+
+        按问题跑一次真实检索（词频 + 可用时的向量混合），返回命中块与分数
+
+        管理端验证知识库问答效果用：与问答链路同源检索（含查询侧停用词过滤），
+        结果按分数降序，preview 为块内容摘要。
+        """
+        from ai.services.knowledge.ai_retrieval import retrieve
+
+        question = str(request.data.get("question") or "").strip()
+        if not question:
+            return ApiResponse(code=1001, detail=_("Question cannot be empty"))
+        hits = retrieve(question[:500])
+        return ApiResponse(
+            data={
+                "results": [
+                    {
+                        "title": item["chunk"].title,
+                        "path": item["chunk"].source_path,
+                        "chunk_index": item["chunk"].chunk_index,
+                        "score": item["score"],
+                        "preview": item["chunk"].content[:300],
+                    }
+                    for item in hits
+                ]
+            }
+        )
 
     @extend_schema(
         request=OpenApiRequest(

@@ -9,6 +9,7 @@ JSON 拒绝、SSE 包装与响应壳。URL 路径 / 权限点 / 行为与下沉�
 
 from typing import Any
 
+from django.core.exceptions import ValidationError as DjangoValidationError
 from drf_spectacular.utils import extend_schema
 from rest_framework.decorators import action
 
@@ -24,6 +25,17 @@ from common.drf.renders import sse_response_async
 from common.swagger.utils import get_default_response_schema
 
 
+def _resolve_nl_conversation(request: Any) -> tuple[Any, Any]:
+    """解析 NL 链路目标会话：返回 (conversation, error_response)。"""
+    from ai.services.assistant.ai_chat import resolve_conversation
+
+    try:
+        # 门禁先行：解析不建会话，真正落库前由 ensure_conversation 按需创建
+        return resolve_conversation(request.user, "nl", request.data.get("conversation_id"), create=False), None
+    except DjangoValidationError as exc:
+        return None, ApiResponse(code=1001, detail="; ".join(exc.messages), content_type="application/json")
+
+
 class AiNlQueryMixin:
     """NL 查数：解释（含流式）/ 执行（以调用者数据权限编译过滤）。"""
 
@@ -35,10 +47,13 @@ class AiNlQueryMixin:
         白名单校验 + 试算预览计数（数据权限随调用者）
         """
         question = str(request.data.get("question") or "").strip()
-        detail, datasets = interpret_gate(request.user, question)
+        conversation, error = _resolve_nl_conversation(request)
+        if error:
+            return error
+        detail, datasets = interpret_gate(request.user, question, conversation)
         if detail:
             return ApiResponse(code=1001, detail=detail)
-        ok, payload = interpret_question(request.user, question, datasets)
+        ok, payload = interpret_question(request.user, question, datasets, conversation=conversation)
         if not ok:
             return ApiResponse(code=1001, detail=payload)
         return ApiResponse(data=payload)
@@ -55,10 +70,13 @@ class AiNlQueryMixin:
         nl_interpret 相同结构的 `{dsl, dataset_name, preview_count, mode}`。
         """
         question = str(request.data.get("question") or "").strip()
-        detail, datasets = interpret_gate(request.user, question)
+        conversation, error = _resolve_nl_conversation(request)
+        if error:
+            return error
+        detail, datasets = interpret_gate(request.user, question, conversation)
         if detail:
             return ApiResponse(code=1001, detail=detail, content_type="application/json")
-        return sse_response_async(stream_interpret_events_async(request.user, question, datasets))
+        return sse_response_async(stream_interpret_events_async(request.user, question, datasets, conversation))
 
     @extend_schema(responses=get_default_response_schema())
     @action(methods=["post"], detail=False, url_path="nl-query/run")  # type: ignore[untyped-decorator]  # 第三方装饰器（celery / django / DRF）无类型存根：函数自身标注完整，此处不因装饰器降级
@@ -70,7 +88,10 @@ class AiNlQueryMixin:
         detail = run_gate()
         if detail:
             return ApiResponse(code=1001, detail=detail)
-        ok, payload = execute_dsl(request.user, request.data.get("dsl"))
+        conversation, error = _resolve_nl_conversation(request)
+        if error:
+            return error
+        ok, payload = execute_dsl(request.user, request.data.get("dsl"), conversation=conversation)
         if not ok:
             return ApiResponse(code=1001, detail=payload)
         return ApiResponse(data=payload)

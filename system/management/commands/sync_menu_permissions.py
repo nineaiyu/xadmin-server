@@ -118,6 +118,23 @@ class Command(BaseCommand):
             "登记（注明自管原因）或改回标准权限链后重试"
         )
 
+    def _invalidate_sync_caches(self, created: Any, method_fixed: Any, fixed_count: Any) -> None:
+        """权限点/方法/绑定有任何变化：失效用户路由响应缓存与后端权限解析缓存。
+
+        否则前端 24h 内看不到新按钮（路由接口带缓存、按用户键整体读旧快照）。
+        """
+        if not (created or method_fixed or fixed_count):
+            return
+        from django.core.cache import cache
+
+        invalidated = 0
+        for pattern in ("magic_cache_response_UserRoutesAPIView*", "magic_cache_data_get_user_permission*"):
+            try:
+                invalidated += cache.delete_pattern(pattern) or 0
+            except Exception as exc:  # noqa: BLE001 缓存异常不影响命令结果
+                self.stdout.write(self.style.WARNING(f"[缓存] 失效 {pattern} 失败：{exc}"))
+        self.stdout.write(f"[缓存] 已失效用户路由/权限缓存 {invalidated} 条")
+
     def _sync_permissions(self, options: Any, user: Any, dry_run: Any) -> None:
         default_parent = None
         if options["default_parent"]:
@@ -194,6 +211,7 @@ class Command(BaseCommand):
         self.stdout.write(
             f"[权限] 已新增 {len(created)} 个权限点，修正方法 {len(method_fixed)} 个，校正绑定 {fixed_count} 个"
         )
+        self._invalidate_sync_caches(created, method_fixed, fixed_count)
         for menu in method_fixed[:DETAIL_LIMIT]:
             self.stdout.write(f"  ^ 修正权限方法：{menu.name} → {menu.method}（{menu.path}）")
         for plan in conflicts[:DETAIL_LIMIT]:

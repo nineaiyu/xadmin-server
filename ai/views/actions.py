@@ -26,22 +26,57 @@ from common.utils import get_logger, parse_bool
 logger = get_logger(__name__)
 
 
+def _resolve_action_conversation(request: Any, *, create: bool = True) -> tuple[Any, Any]:
+    """助手页来源解析目标会话：返回 (conversation, error_response)。"""
+    from ai.services.assistant.ai_chat import resolve_conversation
+
+    try:
+        conversation_id = request.data.get("conversation_id")
+        return resolve_conversation(request.user, "action", conversation_id, create=create), None
+    except DjangoValidationError as exc:
+        return None, ApiResponse(code=1001, detail="; ".join(exc.messages), content_type="application/json")
+
+
+def _failure_persister(user: Any, conversation_ref: list[Any], assistant_console: bool) -> Any:
+    """失败落库回调工厂：助手页来源落对话流（聊天室来源由 ChatMessage 承载）。
+
+    ``conversation_ref`` 是单元素持有者：首次真正落库时才确保会话存在，
+    被门禁拒绝且无需持久化的请求不会留下空会话。
+    """
+    from ai.services.assistant.ai_chat import ensure_conversation, system_error_message
+
+    def persist_failure(detail: str) -> None:
+        if assistant_console:
+            conversation_ref[0] = ensure_conversation(user, "action", conversation_ref[0])
+            system_error_message(user, "action", detail, conversation=conversation_ref[0])
+
+    return persist_failure
+
+
 class AiActionExecuteMixin:
     """受限动作：草稿生成（流式）+ 执行（白名单 + 参数重校验 + 权限双门 + 审批协议 + 审计）。"""
 
     @staticmethod
-    def _persist_assistant(user: Any, content: str, extra: dict[str, Any], reasoning: str = "") -> dict[str, Any]:
+    def _persist_assistant(
+        user: Any, content: str, extra: dict[str, Any], reasoning: str = "", conversation: Any = None
+    ) -> dict[str, Any]:
         """落助手页 assistant 消息（返回载荷；持久化失败返回空 dict）。"""
-        from ai.services.assistant.ai_chat import message_payload, persist_message
+        from ai.services.assistant.ai_chat import ensure_conversation, message_payload, persist_message
 
-        row = persist_message(user, "action", "assistant", content=content, reasoning=reasoning, extra=extra)
+        if conversation is None:
+            conversation = ensure_conversation(user, "action", None)
+        row = persist_message(
+            user, "action", "assistant", content=content, reasoning=reasoning, extra=extra, conversation=conversation
+        )
         return message_payload(row)
 
     @staticmethod
-    def _persist_system(user: Any, detail: str) -> dict[str, Any]:
-        from ai.services.assistant.ai_chat import system_error_message
+    def _persist_system(user: Any, detail: str, conversation: Any = None) -> dict[str, Any]:
+        from ai.services.assistant.ai_chat import ensure_conversation, system_error_message
 
-        return system_error_message(user, "action", detail)
+        if conversation is None:
+            conversation = ensure_conversation(user, "action", None)
+        return system_error_message(user, "action", detail, conversation=conversation)
 
     @staticmethod
     def _force_flag(data: Any) -> bool:
@@ -80,7 +115,12 @@ class AiActionExecuteMixin:
 
     @staticmethod
     def _stream_error_frame(
-        user: Any, detail: str, guard: Any, chunks: list[Any], reasoning_chunks: list[Any]
+        user: Any,
+        detail: str,
+        guard: Any,
+        chunks: list[Any],
+        reasoning_chunks: list[Any],
+        conversation: Any = None,
     ) -> dict[str, Any]:
         """流内失败统一收口：审计 + 部分产出落助手页，返回 error 帧。"""
         from ai.services.actions.ai_actions import audit_ai_action
@@ -88,19 +128,25 @@ class AiActionExecuteMixin:
         audit_ai_action(user, "", {}, False, detail, {"guard": guard})
         reasoning = "".join(reasoning_chunks)
         if chunks or reasoning:
-            payload = AiActionExecuteMixin._persist_assistant(user, detail, {"partial": detail}, reasoning)
+            payload = AiActionExecuteMixin._persist_assistant(
+                user, detail, {"partial": detail}, reasoning, conversation=conversation
+            )
         else:
-            payload = AiActionExecuteMixin._persist_system(user, detail)
+            payload = AiActionExecuteMixin._persist_system(user, detail, conversation=conversation)
         return {"event": "error", "data": {"detail": detail, "message": payload}}
 
     @staticmethod
-    def _stream_done_frame(user: Any, result: dict[str, Any], reasoning: str) -> dict[str, Any]:
+    def _stream_done_frame(
+        user: Any, result: dict[str, Any], reasoning: str, conversation: Any = None
+    ) -> dict[str, Any]:
         """成功收口：message 澄清按普通 AI 气泡，draft 渲染确认卡片（多动作兼容旧字段）。"""
         from ai.services.assistant.ai_chat import message_payload, persist_message
 
         if result["kind"] == "message":
             # 模型澄清/不可执行：按普通 AI 气泡渲染（不落草稿）
-            row = persist_message(user, "action", "assistant", content=result["message"], reasoning=reasoning)
+            row = persist_message(
+                user, "action", "assistant", content=result["message"], reasoning=reasoning, conversation=conversation
+            )
             return {"event": "done", "data": {"kind": "message", "message": message_payload(row)}}
         drafts = result.get("drafts") or [result["draft"]]
         # 多动作串联：action_drafts/drafts 供前端逐项渲染确认卡片；
@@ -112,6 +158,7 @@ class AiActionExecuteMixin:
             content=drafts[0]["summary"] if len(drafts) == 1 else " → ".join(d["summary"] for d in drafts),
             reasoning=reasoning,
             extra={"action_drafts": drafts, "action_draft": drafts[0]},
+            conversation=conversation,
         )
         return {
             "event": "done",
@@ -138,7 +185,7 @@ class AiActionExecuteMixin:
         from ai.services.actions.ai_actions import ai_action_enabled
         from ai.services.assistant.ai import is_enabled as ai_enabled_check
         from ai.services.assistant.ai import native_tools_enabled
-        from ai.services.assistant.ai_chat import message_payload, persist_message
+        from ai.services.assistant.ai_chat import message_payload, persist_message, resolve_conversation
         from ai.services.assistant.ai_guard import guard_summary
         from ai.services.assistant.ai_usage import quota_error
         from common.drf.renders import sse_response_async
@@ -156,8 +203,12 @@ class AiActionExecuteMixin:
             )
         if not text:
             return ApiResponse(code=1001, detail=_("The request cannot be empty"), content_type="application/json")
+        try:
+            conversation = resolve_conversation(request.user, "action", request.data.get("conversation_id"))
+        except DjangoValidationError as exc:
+            return ApiResponse(code=1001, detail="; ".join(exc.messages), content_type="application/json")
 
-        user_row = persist_message(request.user, "action", "user", content=text)
+        user_row = persist_message(request.user, "action", "user", content=text, conversation=conversation)
         quota_hit = quota_error(request.user, "action")
         use_native = native_tools_enabled()
         # meta 载荷在同步段预构建（message_payload 可能触发 FK 懒加载，异步段禁止裸 DB 访问）
@@ -193,25 +244,32 @@ class AiActionExecuteMixin:
             except DjangoValidationError as exc:
                 detail = "; ".join(getattr(exc, "messages", None) or [str(exc)])
                 yield await sync_to_async(self._stream_error_frame)(
-                    request.user, detail, guard, chunks, reasoning_chunks
+                    request.user, detail, guard, chunks, reasoning_chunks, conversation
                 )
                 return
             except AiSdkError as exc:
                 from ai.services.assistant.ai import readable_ai_error
 
                 yield await sync_to_async(self._stream_error_frame)(
-                    request.user, readable_ai_error(exc), guard, chunks, reasoning_chunks
+                    request.user, readable_ai_error(exc), guard, chunks, reasoning_chunks, conversation
                 )
                 return
             except Exception:  # noqa: BLE001 流内未知异常兜底：转 error 帧，避免 ASGI 直接断流
                 # 典型场景：模型返回了未预期的结构（客户端只看到连接被截断）。异常细节只进日志。
                 logger.exception("ai action draft stream failed")
                 yield await sync_to_async(self._stream_error_frame)(
-                    request.user, str(_("AI service is temporarily unavailable")), guard, chunks, reasoning_chunks
+                    request.user,
+                    str(_("AI service is temporarily unavailable")),
+                    guard,
+                    chunks,
+                    reasoning_chunks,
+                    conversation,
                 )
                 return
 
-            yield await sync_to_async(self._stream_done_frame)(request.user, result, "".join(reasoning_chunks))
+            yield await sync_to_async(self._stream_done_frame)(
+                request.user, result, "".join(reasoning_chunks), conversation
+            )
 
         return sse_response_async(events())
 
@@ -304,12 +362,6 @@ class AiActionExecuteMixin:
         from ai.services.assistant.ai_usage import quota_error
 
         assistant_console = not request.data.get("room_id")
-
-        def persist_failure(detail: str) -> None:
-            """助手页来源的失败记录落对话流（聊天室来源由 ChatMessage 承载）。"""
-            if assistant_console:
-                self._persist_system(request.user, detail)
-
         action_key = str(request.data.get("action") or "").strip()
         params = request.data.get("params")
         params = params if isinstance(params, dict) else {}
@@ -317,6 +369,10 @@ class AiActionExecuteMixin:
             return ApiResponse(code=1001, detail=_("AI actions are not enabled"))
         if not is_enabled():
             return ApiResponse(code=1001, detail=_("AI assistant is not enabled or configured"))
+        conversation, error = _resolve_action_conversation(request, create=False) if assistant_console else (None, None)
+        if error:
+            return error
+        persist_failure = _failure_persister(request.user, [conversation], assistant_console)
         # 写类动作配额 fail-closed：审批前置直接拒绝，不产生半执行
         quota = quota_error(request.user, "action")
         if quota:
@@ -376,6 +432,7 @@ class AiActionExecuteMixin:
                 request.user,
                 str(result.get("detail") or _("Operation successful")),
                 {"action_result": result.get("data") or {}},
+                conversation=conversation,
             )
         return ApiResponse(
             data={

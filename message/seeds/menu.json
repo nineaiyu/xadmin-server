@@ -320,5 +320,28 @@
    "method": "GET",
    "model": []
   }
+ },
+ {
+  "model": "system.menu",
+  "pk": "99eae3b7-5383-581c-a376-dd32cf95bf24",
+  "fields": {
+   "created_time": "2026-09-14T00:00:00.000Z",
+   "updated_time": "2026-09-14T00:00:00.000Z",
+   "description": null,
+   "creator": 1,
+   "modifier": 1,
+   "dept_belong": null,
+   "deleted_at": null,
+   "parent": "3949728a-8f7c-45a8-b84f-122b82e9c45e",
+   "menu_type": 2,
+   "name": "clear:ChatRoom",
+   "rank": 7,
+   "path": "api/chat/ai/clear$",
+   "component": null,
+   "is_active": true,
+   "meta": "a25a4fe1-9040-5bb9-a62a-7a0940ad3bd8",
+   "method": "POST",
+   "model": []
+  }
  }
 ]

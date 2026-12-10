@@ -105,13 +105,13 @@ def decrypt_submitted_password(
 class UserInfoSerializer(BaseModelSerializer):
     def validate_username(self, value: Any) -> Any:
         """username 在 DB 层全局唯一（含软删行）：与 UserSerializer 同口径显式查重。"""
-        from django.utils.translation import gettext_lazy as _t
+        from django.utils.translation import gettext_lazy as _
 
         from identity.models import UserInfo
 
         exists = UserInfo.all_objects.filter(username=value).exclude(pk=getattr(self.instance, "pk", None)).exists()
         if exists:
-            raise serializers.ValidationError(_t("This username is already taken"))
+            raise serializers.ValidationError(_("This username is already taken"))
         return value
 
     class Meta:

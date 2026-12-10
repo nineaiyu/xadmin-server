@@ -50,6 +50,22 @@ class ChatAiViewSet(AiThrottleMixin, SseRendererMixin, GenericViewSet):
         view._non_atomic_requests = {"default"}
         return view
 
+    @extend_schema(responses=get_default_response_schema())
+    @action(methods=["post"], detail=False, url_path="clear")  # type: ignore[untyped-decorator]  # 第三方装饰器（celery / django / DRF）无类型存根：函数自身标注完整，此处不因装饰器降级
+    def clear(self, request: Any, *args: Any, **kwargs: Any) -> Any:
+        """新对话
+
+        清空当前用户 AI 助手房间的全部消息
+
+        多轮上下文取自房间历史（``history_messages``），清空即隔离；返回删除条数。
+        房间冗余列（last_message / last_message_time）同步重置——否则侧栏预览
+        仍显示已清空的旧消息（与撤回清理同口径）。
+        """
+        room = chat_service.get_or_create_ai_room(request.user)
+        deleted, __ = ChatMessage.objects.filter(room=room).delete()
+        ChatRoom.objects.filter(pk=room.pk).update(last_message="", last_message_time=None)
+        return ApiResponse(data={"deleted": deleted})
+
     @extend_schema(request=ChatAiMessageSerializer, responses=get_default_response_schema())
     @action(methods=["post"], detail=False, url_path="message")  # type: ignore[untyped-decorator]  # 第三方装饰器（celery / django / DRF）无类型存根：函数自身标注完整，此处不因装饰器降级
     def message(self, request: Any, *args: Any, **kwargs: Any) -> Any:

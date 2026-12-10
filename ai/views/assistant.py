@@ -23,6 +23,7 @@ from rest_framework.viewsets import GenericViewSet
 from ai.models.ai import AiKnowledgeChunk
 from ai.services.assistant.ai import ask, is_configured, is_enabled
 from ai.views.actions import AiActionExecuteMixin
+from ai.views.assistant_chat import AiAssistantChatMixin
 from ai.views.nl_query import AiNlQueryMixin
 from ai.views.observability import AiObservabilityMixin
 from common.core.response import ApiResponse
@@ -109,7 +110,7 @@ class AiAssistantSettingViewSet(AiThrottleMixin, BaseSettingViewSet):
             return ApiResponse(code=1001, detail="; ".join(str(item) for item in exc.messages))
         try:
             client = ChatCompletionsClient(creds)
-            reply = client.chat([{"role": "user", "content": "ping"}])
+            client.chat([{"role": "user", "content": "ping"}])
         except AiSdkError as exc:
             logger.warning("AI connection test rejected: %s", exc)
             return ApiResponse(code=1002, detail=_("AI connection test failed, please check the configuration"))
@@ -118,16 +119,24 @@ class AiAssistantSettingViewSet(AiThrottleMixin, BaseSettingViewSet):
             # （与 ai_api_actions 内部 dispatch 的兜底口径一致）
             logger.warning("AI connection test unexpected error", exc_info=True)
             return ApiResponse(code=1002, detail=_("AI connection test failed, please try again later"))
-        return ApiResponse(detail=_("AI provider OK: {}").format(reply[:80]))
+        # 回显模型原文可能被拒答/闲聊污染：结论固定可读文案（原始回复仅用于证明连通）
+        return ApiResponse(detail=_("AI provider OK"))
 
 
 class AiAssistantViewSet(
-    AiThrottleMixin, AiNlQueryMixin, AiActionExecuteMixin, AiObservabilityMixin, SseRendererMixin, GenericViewSet
+    AiAssistantChatMixin,
+    AiThrottleMixin,
+    AiNlQueryMixin,
+    AiActionExecuteMixin,
+    AiObservabilityMixin,
+    SseRendererMixin,
+    GenericViewSet,
 ):
     """AI 助手。
 
-    actions：status/metrics/ask/ask_stream（本文件）+ nl-query/*（nl_query.py mixin）
-    + action/execute（actions.py mixin），组合后 URL 与拆分前一致。
+    actions：status/metrics/history/ask/ask_stream（本文件）+ conversations/messages/
+    feedback/source（assistant_chat.py mixin）+ nl-query/*（nl_query.py mixin）
+    + action/execute（actions.py mixin），组合后 URL 与权限点不变。
     SSE 协商与响应装配走公共件（SseRendererMixin / sse_response）。
     """
 
@@ -172,22 +181,31 @@ class AiAssistantViewSet(
         )
 
     @extend_schema(responses=get_default_response_schema())
-    @action(methods=["get"], detail=False, url_path="history")  # type: ignore[untyped-decorator]  # 第三方装饰器（celery / django / DRF）无类型存根：函数自身标注完整，此处不因装饰器降级
+    @action(methods=["get", "delete"], detail=False, url_path="history")  # type: ignore[untyped-decorator]  # 第三方装饰器（celery / django / DRF）无类型存根：函数自身标注完整，此处不因装饰器降级
     def history(self, request: Any, *args: Any, **kwargs: Any) -> Any:
         """助手页对话历史
 
-        按入口（feature）分页，只返回当前用户自己的消息流
+        按会话（feature + conversation_id）分页，只返回当前用户自己的消息流
 
         契约：时间正序返回最近一页，``has_more`` 为真时用 ``before_id=最早一条 id``
-        继续向上翻页（与聊天室历史同口径）。
-        """
-        from ai.services.assistant.ai_chat import load_history
+        继续向上翻页（与聊天室历史同口径）；不传 conversation_id 时按入口
+        全量（兼容存量调用与「历史对话」迁移数据）。
 
+        DELETE 为清空：删除指定会话（或该入口全部）的消息，只作用于当前用户，
+        返回删除条数。
+        """
+        from ai.services.assistant.ai_chat import clear_history, load_history
+
+        conversation_id = request.query_params.get("conversation_id") or None
+        if request.method == "DELETE":
+            deleted = clear_history(request.user, request.query_params.get("feature"), conversation_id=conversation_id)
+            return ApiResponse(data={"deleted": deleted})
         data = load_history(
             request.user,
             request.query_params.get("feature"),
             before_id=request.query_params.get("before_id"),
             limit=request.query_params.get("limit"),
+            conversation_id=conversation_id,
         )
         return ApiResponse(data=data)
 
@@ -224,39 +242,51 @@ class AiAssistantViewSet(
         对话持久化与流式端点同口径（user 消息 + assistant/system 消息）。
         """
         from ai.services.actions.ai_actions import audit_ai_ask
-        from ai.services.assistant.ai_chat import message_payload, persist_message, system_error_message
+        from ai.services.assistant.ai_chat import (
+            message_payload,
+            persist_message,
+            resolve_conversation,
+            system_error_message,
+        )
         from ai.services.assistant.ai_usage import quota_error
 
         question = str(request.data.get("question") or "")
+        try:
+            conversation = resolve_conversation(request.user, "docs", request.data.get("conversation_id"))
+        except DjangoValidationError as exc:
+            return ApiResponse(code=1001, detail="; ".join(exc.messages))
         quota = quota_error(request.user, "docs")
         if quota:
             audit_ai_ask(request.user, question, ok=False, detail=quota)
-            persist_message(request.user, "docs", "user", content=question)
-            system_error_message(request.user, "docs", quota)
+            persist_message(request.user, "docs", "user", content=question, conversation=conversation)
+            system_error_message(request.user, "docs", quota, conversation=conversation)
             return ApiResponse(code=1001, detail=quota)
         try:
-            result = ask(question, user=request.user)
+            result = ask(question, user=request.user, conversation_id=conversation.pk)
         except DjangoValidationError as exc:
             detail = "; ".join(exc.messages)
             audit_ai_ask(request.user, question, ok=False, detail=detail)
-            persist_message(request.user, "docs", "user", content=question)
-            system_error_message(request.user, "docs", detail)
+            persist_message(request.user, "docs", "user", content=question, conversation=conversation)
+            system_error_message(request.user, "docs", detail, conversation=conversation)
             return ApiResponse(code=1001, detail=detail)
         usage = result.pop("_usage", None)
         guard = result.pop("_guard", None)
         audit_ai_ask(request.user, question, ok=True, usage=usage, guard=guard)
-        persist_message(request.user, "docs", "user", content=question)
+        persist_message(request.user, "docs", "user", content=question, conversation=conversation)
         row = persist_message(
             request.user,
             "docs",
             "assistant",
             content=result.get("answer") or "",
             extra={"sources": result.get("sources") or []},
+            conversation=conversation,
         )
         return ApiResponse(data={**result, "message": message_payload(row)})
 
     @staticmethod
-    def _ask_stream_finishers(user: Any, question: str, content_chunks: list[Any], reasoning_chunks: list[Any]) -> Any:
+    def _ask_stream_finishers(
+        user: Any, question: str, content_chunks: list[Any], reasoning_chunks: list[Any], conversation: Any = None
+    ) -> Any:
         """流式收尾三件套（done / error / interrupted）：DB 写经 sync_to_async 保线程本地连接语义。"""
         from asgiref.sync import sync_to_async
 
@@ -273,6 +303,7 @@ class AiAssistantViewSet(
                 content=item["answer"],
                 reasoning="".join(reasoning_chunks),
                 extra={"sources": item["sources"]},
+                conversation=conversation,
             )
             return message_payload(row)
 
@@ -288,9 +319,10 @@ class AiAssistantViewSet(
                     content="".join(content_chunks) or detail,
                     reasoning="".join(reasoning_chunks),
                     extra={"partial": detail},
+                    conversation=conversation,
                 )
                 return {"detail": detail, "message": message_payload(row)}
-            return {"detail": detail, "message": system_error_message(user, "docs", detail)}
+            return {"detail": detail, "message": system_error_message(user, "docs", detail, conversation=conversation)}
 
         @sync_to_async
         def _finish_interrupted() -> Any:
@@ -308,6 +340,7 @@ class AiAssistantViewSet(
                 content="".join(content_chunks),
                 reasoning="".join(reasoning_chunks),
                 extra={"partial": str(_("Answer stream interrupted; partial content retained"))},
+                conversation=conversation,
             )
             return message_payload(row)
 
@@ -325,43 +358,53 @@ class AiAssistantViewSet(
         无法再改状态码）。事件载荷：reasoning/delta 为 `{"delta": "..."}`，
         done 为 `{"answer", "sources"}`。
 
-        **异步事件源**：LLM 增量经 ``AsyncChatCompletionsClient`` 在
-        事件循环内 await（帧组装零线程占用，数百并发流不再受线程池上限约束）；
-        流内 DB 写（审计/落库）经 ``sync_to_async`` 保持线程本地连接语义。
+        **异步事件源**：LLM 增量经 ``AsyncChatCompletionsClient`` 在事件循环内 await（帧组装零线程占用，
+        数百并发流不再受线程池上限约束）；流内 DB 写（审计/落库）经 ``sync_to_async`` 保持线程本地连接语义。
         """
         from ai.services.actions.ai_actions import audit_ai_ask
         from ai.services.assistant.ai import prepare_ask
         from ai.services.assistant.ai_async import ask_stream_async as ai_ask_stream_async
-        from ai.services.assistant.ai_chat import message_payload, persist_message, system_error_message
+        from ai.services.assistant.ai_chat import (
+            message_payload,
+            persist_message,
+            resolve_conversation,
+            system_error_message,
+        )
         from ai.services.assistant.ai_usage import quota_error
         from common.drf.renders import sse_response_async
 
         question = str(request.data.get("question") or "")
+        try:
+            conversation = resolve_conversation(request.user, "docs", request.data.get("conversation_id"))
+        except DjangoValidationError as exc:
+            return ApiResponse(code=1001, detail="; ".join(exc.messages), content_type="application/json")
         quota = quota_error(request.user, "docs")
         if quota:
             audit_ai_ask(request.user, question, ok=False, detail=quota)
             # 与非流式 ask 同口径：配额拒绝也落本轮提问 + 系统错误消息（刷新后历史可续看）
-            persist_message(request.user, "docs", "user", content=question)
-            system_error_message(request.user, "docs", quota)
+            persist_message(request.user, "docs", "user", content=question, conversation=conversation)
+            system_error_message(request.user, "docs", quota, conversation=conversation)
             return ApiResponse(code=1001, detail=quota, content_type="application/json")
         try:
-            messages, sources, injection_hits = prepare_ask(question, user=request.user)
+            messages, sources, injection_hits = prepare_ask(
+                question, user=request.user, conversation_id=conversation.pk
+            )
         except DjangoValidationError as exc:
             detail = "; ".join(exc.messages)
             audit_ai_ask(request.user, question, ok=False, detail=detail)
             # 与非流式 ask 同口径：校验失败也落本轮提问 + 系统错误消息（刷新后历史可续看）
-            persist_message(request.user, "docs", "user", content=question)
-            system_error_message(request.user, "docs", detail)
+            persist_message(request.user, "docs", "user", content=question, conversation=conversation)
+            system_error_message(request.user, "docs", detail, conversation=conversation)
             return ApiResponse(code=1001, detail=detail, content_type="application/json")
 
         # 校验通过即落用户消息：即使流中断，刷新后也能看到本轮提问
-        user_row = persist_message(request.user, "docs", "user", content=question)
+        user_row = persist_message(request.user, "docs", "user", content=question, conversation=conversation)
 
         content_chunks: list[Any] = []
         reasoning_chunks: list[Any] = []
 
         _finish_done, _finish_error, _finish_interrupted = self._ask_stream_finishers(
-            request.user, question, content_chunks, reasoning_chunks
+            request.user, question, content_chunks, reasoning_chunks, conversation
         )
 
         # meta 载荷在同步段预构建（message_payload 可能触发 FK 懒加载，异步段禁止 DB 访问）

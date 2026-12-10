@@ -197,7 +197,9 @@ def schedule_upload_ingest(doc: Any) -> None:
         transaction.on_commit(lambda: ingest_upload_document_task.apply_async(args=args))
 
 
-def upsert_upload_document(name: str, content: str, creator: Any = None, defer_chunks: bool = False) -> Any:
+def upsert_upload_document(
+    name: str, content: str, creator: Any = None, defer_chunks: bool = False, category: Any = None
+) -> Any:
     """创建/覆盖上传文档并重建分块，返回 (doc, created)。
 
     同名按 creator 隔离：同名仅覆盖本人文档，他人同名文档并存
@@ -229,6 +231,9 @@ def upsert_upload_document(name: str, content: str, creator: Any = None, defer_c
     elif doc.source_type != AiKnowledgeDocument.SourceType.UPLOAD:
         raise DjangoValidationError(_("Path {} conflicts with a repository document").format(doc.path))
     doc.title = name[:255]
+    # 分类：None = 未传（保留原分类，避免同名覆盖丢分组）；空串 = 显式清空
+    if category is not None:
+        doc.category = str(category)[:64]
     doc.content = content
     doc.content_hash = AiKnowledgeDocument.hash_content(content)
     doc.is_active = True

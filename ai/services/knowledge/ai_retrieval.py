@@ -30,6 +30,44 @@ TOP_K = 5
 SCORE_THRESHOLD = 2
 MAX_QUESTION_LENGTH = 500
 
+#: 提问性停用词（bigram 粒度，仅用于**查询侧**）：疑问词/请求动词/泛化说明词
+#: 与无关知识块凑够命中阈值会让「解释一下什么是 X」这类问题误命中（真模型
+#: 冒烟中「解释量子纠缠」命中入职指南即此因）。文档侧索引不过滤——实义词
+#: 可能出现在正文，只让查询里的提问词不贡献命中。
+QUERY_STOP_TOKENS = frozenset(
+    {
+        "什么",
+        "么是",
+        "是什",
+        "如何",
+        "何是",
+        "怎么",
+        "怎样",
+        "么样",
+        "为什",
+        "哪些",
+        "哪个",
+        "是否",
+        "可否",
+        "能否",
+        "请问",
+        "问一",
+        "一下",
+        "解释",
+        "介绍",
+        "帮我",
+        "告诉",
+        "我想",
+        "想知",
+        "知道",
+        "一句",
+        "句话",
+        "用一",
+        "简单",
+        "说明",
+    }
+)
+
 
 def _score_entry(query_tokens: set[Any], total_tokens: int, tokens: Any, title_tokens: Any) -> float:
     """命中数（去重词元）+ 标题加成 → 长度归一分数；未达阈值返回 0。"""
@@ -68,7 +106,10 @@ def retrieve(question: str, top_k: int = TOP_K) -> list[Any]:
     question = (question or "").strip()[:MAX_QUESTION_LENGTH]
     if not question:
         return []
-    query_tokens = set(_tokenize(question))
+    # 查询侧剔除提问停用词：提问词不应贡献命中（向量通道用原句，不受影响）
+    query_tokens = {token for token in _tokenize(question) if token not in QUERY_STOP_TOKENS}
+    if not query_tokens:
+        return []
     index = chunk_token_index()
     if index is None:
         # 超容量等场景停用缓存：退回逐块分词（与历史实现逐行等价）

@@ -286,12 +286,27 @@ class Command(BaseCommand):
             return
         base = timezone.now() - timedelta(hours=3)
         for index, (feature, role, content, extra) in enumerate(AI_MESSAGE_PLAN):
-            message = persist_message(admin, feature, role, content=content, extra=extra)
+            message = persist_message(admin, feature, role, content=content, extra=self._demo_message_extra(extra))
             if message is not None:
                 stamp = base + timedelta(minutes=index)
                 message.created_time = stamp
                 message.save(update_fields=["created_time"])
         self.stdout.write("demo AI history ready")
+
+    @staticmethod
+    def _demo_message_extra(extra: dict[str, Any]) -> dict[str, Any]:
+        """出处归一：计划里的标题字符串按知识库文档解析为契约对象（path/chunk_index）。"""
+        sources = extra.get("sources")
+        if not isinstance(sources, list) or not all(isinstance(item, str) for item in sources):
+            return extra
+        from ai.models.ai import AiKnowledgeDocument
+
+        resolved: list[dict[str, Any]] = []
+        for title in sources:
+            doc = AiKnowledgeDocument.objects.filter(title=title, is_active=True).first()
+            if doc is not None:
+                resolved.append({"title": doc.title, "path": doc.path, "chunk_index": 0})
+        return {**extra, "sources": resolved}
 
     @staticmethod
     def _has_demo_ai_history(admin: UserInfo) -> bool:

@@ -88,6 +88,14 @@ class TestRoomList:
         assert body["ai_enabled"] is True
         assert any(item["room_type"] == ChatRoom.RoomType.AI for item in body["rooms"])
 
+    def test_ai_clear_removes_room_messages(self, auth_client, ai_enabled):
+        """聊天室 AI「新对话」：清空房间消息（多轮上下文随历史清空而隔离）。"""
+        room = chat_service.get_or_create_ai_room(auth_client.handler._force_user)
+        chat_service.create_message(room, auth_client.handler._force_user, "问一句")
+        response = auth_client.post("/api/chat/ai/clear")
+        assert response.json()["code"] == 1000, response.json()
+        assert not ChatMessage.objects.filter(room=room).exists()
+
     def test_private_room_with_unread_listed(self, auth_client, superuser, bob):
         room = chat_service.get_or_create_private_room(superuser, bob)
         chat_service.create_message(room, bob, "在吗")
