@@ -296,6 +296,8 @@ class ApprovalInstanceViewSet(
             cc_users=request.data.get("cc_users") or [],
             # 驳回重提：原实例关联（引擎侧校验同申请人 + 同流程后才建立）
             source_instance=request.data.get("source_instance"),
+            # 发起人自选审批人（select 节点必填，引擎侧做候选池与有效性校验）
+            node_assignees=serializer.validated_data.get("node_assignees"),
         )
         if error:
             raise ValidationError({"detail": error})

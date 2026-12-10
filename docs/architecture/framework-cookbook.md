@@ -201,7 +201,7 @@ config.yml              XADMIN_APPS 注册 app
 [模块化与功能裁剪.md](模块化与功能裁剪.md)）：
 
 ```yaml
-MODULE_PRESET: standard   # full（默认）/ standard（去掉 9 个可选模块）/ core（仅内核）
+MODULE_PRESET: standard   # full（默认）/ standard（去掉 11 个可选模块）/ core（仅内核）
 MODULE_DISABLE: [analysis, chat]
 ```
 

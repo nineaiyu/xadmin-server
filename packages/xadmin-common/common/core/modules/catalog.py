@@ -162,5 +162,13 @@ MODULES: tuple[ModuleSpec, ...] = (
         permissions=("api/system/global-search",),
         routes=(r"^/api/system/global-search", r"^/api/system/search/"),
     ),
+    ModuleSpec(
+        "devtools",
+        "代码生成（开发者工具）",
+        OPTIONAL,
+        menus=("SystemCodeGen",),
+        routes=(r"^/api/system/codegen",),
+        note="只裁剪页面与 HTTP 端点（含代码生成方案）；generate_crud 等 CLI 生成器不受影响",
+    ),
     ModuleSpec("scim", "SCIM 2.0 目录同步", OPTIONAL, routes=(r"^/api/scim/v2/",)),
 )

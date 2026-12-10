@@ -18,6 +18,7 @@ from common.injection import get_server_config
 from common.utils import get_logger
 
 from .base import ConfigCacheBase
+from .conf_ai import AiConfMixin
 from .conf_ops import OpsConfMixin
 from .conf_security import SecurityConfMixin
 from .conf_upload import UploadConfMixin
@@ -25,7 +26,7 @@ from .conf_upload import UploadConfMixin
 logger = get_logger(__name__)
 
 
-class BaseConfCache(UploadConfMixin, SecurityConfMixin, OpsConfMixin):
+class BaseConfCache(AiConfMixin, UploadConfMixin, SecurityConfMixin, OpsConfMixin):
     """系统级配置读取（键 → 值）。
 
     默认值单一来源：全部回读 server 装配的静态配置实例 ``CONFIG``

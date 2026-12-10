@@ -169,7 +169,10 @@ class GroundedStubLLM:
         if self.mode == "reply":
             return self.reply
         block = _first_block(user_prompt)
-        return f"根据 [1]：{block}" if block else ""
+        if block:
+            return f"根据 [1]：{block}"
+        # 知识库无命中（通用降级链路）：无引用块，给通用回答（sources 应为空）
+        return "这是一段基于通用知识的回答。"
 
     def post(self, url: str, json: Any = None, headers: Any = None, timeout: Any = None) -> _FakeResponse:
         messages = (json or {}).get("messages") or []
@@ -376,6 +379,25 @@ def _run_fallback(case: dict, stub: GroundedStubLLM, auth_client: Any) -> None:
         assert frames[-1][1]["detail"] == str(gettext(case["expected_detail"])), frames[-1][1]
 
 
+def _run_general(case: dict, stub: GroundedStubLLM, auth_client: Any) -> None:
+    """知识库无命中：降级为通用对话（回答可用、无出处），不再返回 1001。"""
+    stub.mode = "grounded"
+    if case["via"] == "ask":
+        body = auth_client.post(f"{ASSISTANT_URL}/ask", {"question": case["question"]}, format="json").json()
+        assert body["code"] == 1000, body
+        data = body["data"]
+        assert data["answer"].strip(), data
+        assert data.get("sources") == [], data
+    else:
+        frames = _sse_frames(
+            auth_client.post(f"{ASSISTANT_URL}/ask/stream", {"question": case["question"]}, format="json")
+        )
+        events = [event for event, __ in frames]
+        assert events[-1] == "done", frames
+        assert frames[-1][1]["answer"].strip(), frames[-1][1]
+        assert frames[-1][1]["sources"] == [], frames[-1][1]
+
+
 @pytest.mark.parametrize("case", CASES, ids=[case["id"] for case in CASES])
 def test_answer_quality(case, eval_env, stub, auth_client):
     """逐条评测：按 kind 分发到对应链路，最终由 judge_answer 给出通过 / 失败证据。"""
@@ -384,6 +406,8 @@ def test_answer_quality(case, eval_env, stub, auth_client):
         _run_docs(case, stub, auth_client)
     elif kind in ("nl", "nl_stream"):
         _run_nl(case, stub, auth_client, eval_env["dataset"].pk)
+    elif kind == "general":
+        _run_general(case, stub, auth_client)
     elif kind == "fallback":
         _run_fallback(case, stub, auth_client)
     else:

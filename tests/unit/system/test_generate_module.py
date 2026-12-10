@@ -226,7 +226,13 @@ class TestAppModuleDiscovery:
         assert "core_rbac" in module_index()
         assert "my_biz" not in module_index()
 
-    def test_missing_declaration_is_ignored(self, module_config):
+    def test_missing_declaration_is_ignored(self, module_config, monkeypatch):
+        # 无 modules.py 的 app 不产生模块声明（真实 demo app 已声明示例模块，
+        # 故把发现范围限定为一个无声明内置 app，断言其被忽略）
+        class _AppConfig:
+            name = "system"
+
+        monkeypatch.setattr(django_apps, "get_app_configs", lambda: [_AppConfig()])
         module_config()
         assert modules.discovered_modules() == ()
 

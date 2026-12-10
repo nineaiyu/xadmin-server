@@ -40,7 +40,7 @@ def preview_text(count: int, capped: bool) -> str:
     return f"≥{count}" if capped else str(count)
 
 
-def interpret_gate(user: Any, question: str) -> tuple[str | None, list[Any]]:
+def interpret_gate(user: Any, question: str, conversation: Any = None) -> tuple[str | None, list[Any]]:
     """解释链路前置门禁：返回 (拒绝 detail 或 None, 可见数据集列表)。
 
     依次：问题非空 → NL 灰度 → AI 可用 → 配额（超限落一条系统错误消息供回看）→
@@ -57,9 +57,9 @@ def interpret_gate(user: Any, question: str) -> tuple[str | None, list[Any]]:
         return str(_("AI assistant is not enabled or configured")), []
     quota = quota_error(user, "nl")
     if quota:
-        from ai.services.assistant.ai_chat import system_error_message
+        from ai.services.assistant.ai_chat import ensure_conversation, system_error_message
 
-        system_error_message(user, "nl", quota)
+        system_error_message(user, "nl", quota, conversation=ensure_conversation(user, "nl", conversation))
         return quota, []
     datasets = visible_datasets(user)
     if not datasets:
@@ -90,7 +90,9 @@ def _validate_and_preview(user: Any, raw: str) -> tuple[Any, ...]:
     return dsl, normalized, dataset, preview_count, preview_capped
 
 
-def _persist_nl_partial(user: Any, reasoning_chunks: list[Any], detail: str) -> dict[str, Any]:
+def _persist_nl_partial(
+    user: Any, reasoning_chunks: list[Any], detail: str, conversation: Any = None
+) -> dict[str, Any]:
     """NL 解释流中断（已有增量）：保留思考与可读原因（extra.partial），返回消息载荷。"""
     from ai.services.assistant.ai_chat import message_payload, persist_message
 
@@ -101,6 +103,7 @@ def _persist_nl_partial(user: Any, reasoning_chunks: list[Any], detail: str) -> 
         content=detail,
         reasoning="".join(reasoning_chunks),
         extra={"partial": detail},
+        conversation=conversation,
     )
     return message_payload(row)
 
@@ -113,6 +116,7 @@ def _interpret_payload(
     preview_capped: bool,
     *,
     reasoning: str = "",
+    conversation: Any = None,
 ) -> dict[str, Any]:
     """解释结果载荷 + 对话流落库（可读摘要 + 结构化 extra）。"""
     from ai.services.assistant.ai_chat import message_payload, persist_message
@@ -128,18 +132,21 @@ def _interpret_payload(
     summary = str(_("Query ready: {} (preview {} rows)")).format(
         dataset.name, preview_text(preview_count, preview_capped)
     )
-    row = persist_message(user, "nl", "assistant", content=summary, reasoning=reasoning, extra={"nl": result})
+    row = persist_message(
+        user, "nl", "assistant", content=summary, reasoning=reasoning, extra={"nl": result}, conversation=conversation
+    )
     return {**result, "message": message_payload(row)}
 
 
-def interpret_question(user: Any, question: str, datasets: list[Any]) -> tuple[bool, Any]:
+def interpret_question(user: Any, question: str, datasets: list[Any], conversation: Any = None) -> tuple[bool, Any]:
     """非流式解释：LLM → 校验 → 试算预览 → 审计 → 落库。返回 (True, 载荷) / (False, detail)。"""
     from ai.services.assistant.ai import structured_chat_client
-    from ai.services.assistant.ai_chat import persist_message, system_error_message
+    from ai.services.assistant.ai_chat import ensure_conversation, persist_message, system_error_message
     from ai.services.assistant.ai_guard import guard_summary
 
     guard = guard_summary(prompt=question)
-    persist_message(user, "nl", "user", content=question)
+    conversation = ensure_conversation(user, "nl", conversation)
+    persist_message(user, "nl", "user", content=question, conversation=conversation)
     parsed: dict[str, Any] = {}
     usage = None
     try:
@@ -155,18 +162,20 @@ def interpret_question(user: Any, question: str, datasets: list[Any]) -> tuple[b
     except DjangoValidationError as exc:
         detail = "; ".join(exc.messages)
         audit_nl_query(user, "interpret", question, parsed, error=detail, usage=usage, guard=guard)
-        system_error_message(user, "nl", detail)
+        system_error_message(user, "nl", detail, conversation=conversation)
         return False, detail
     except AiSdkError as exc:
         detail = readable_ai_error(exc)
         audit_nl_query(user, "interpret", question, parsed, error=detail, guard=guard)
-        system_error_message(user, "nl", detail)
+        system_error_message(user, "nl", detail, conversation=conversation)
         return False, detail
     audit_nl_query(user, "interpret", question, normalized, rows=preview_count, usage=usage, guard=guard)
-    return True, _interpret_payload(user, normalized, dataset, preview_count, preview_capped)
+    return True, _interpret_payload(user, normalized, dataset, preview_count, preview_capped, conversation=conversation)
 
 
-def stream_interpret_events(user: Any, question: str, datasets: list[Any]) -> Iterator[dict[str, Any]]:
+def stream_interpret_events(
+    user: Any, question: str, datasets: list[Any], conversation: Any = None
+) -> Iterator[dict[str, Any]]:
     """流式解释事件流：meta → reasoning* → delta* → done | error。
 
     done 携带与非流式同构的 ``{dsl, dataset_name, preview_count, preview_capped,
@@ -174,11 +183,17 @@ def stream_interpret_events(user: Any, question: str, datasets: list[Any]) -> It
     可读原因，否则落系统错误消息）。
     """
     from ai.services.assistant.ai import structured_chat_client
-    from ai.services.assistant.ai_chat import message_payload, persist_message, system_error_message
+    from ai.services.assistant.ai_chat import (
+        ensure_conversation,
+        message_payload,
+        persist_message,
+        system_error_message,
+    )
     from ai.services.assistant.ai_guard import guard_summary
 
     guard = guard_summary(prompt=question)
-    user_row = persist_message(user, "nl", "user", content=question)
+    conversation = ensure_conversation(user, "nl", conversation)
+    user_row = persist_message(user, "nl", "user", content=question, conversation=conversation)
     yield {"event": "meta", "data": {"question": question, "user_message": message_payload(user_row)}}
     chunks: list[Any] = []
     reasoning_chunks: list[Any] = []
@@ -207,20 +222,28 @@ def stream_interpret_events(user: Any, question: str, datasets: list[Any]) -> It
         detail = "; ".join(exc.messages) if isinstance(exc, DjangoValidationError) else readable_ai_error(exc)
         audit_nl_query(user, "interpret", question, parsed, error=detail, guard=guard)
         payload = (
-            _persist_nl_partial(user, reasoning_chunks, detail)
+            _persist_nl_partial(user, reasoning_chunks, detail, conversation)
             if chunks or reasoning_chunks
-            else system_error_message(user, "nl", detail)
+            else system_error_message(user, "nl", detail, conversation=conversation)
         )
         yield {"event": "error", "data": {"detail": detail, "message": payload}}
         return
     audit_nl_query(user, "interpret", question, normalized, rows=preview_count, guard=guard)
     payload = _interpret_payload(
-        user, normalized, dataset, preview_count, preview_capped, reasoning="".join(reasoning_chunks)
+        user,
+        normalized,
+        dataset,
+        preview_count,
+        preview_capped,
+        reasoning="".join(reasoning_chunks),
+        conversation=conversation,
     )
     yield {"event": "done", "data": payload}
 
 
-async def stream_interpret_events_async(user: Any, question: str, datasets: list[Any]) -> AsyncIterator[dict[str, Any]]:
+async def stream_interpret_events_async(
+    user: Any, question: str, datasets: list[Any], conversation: Any = None
+) -> AsyncIterator[dict[str, Any]]:
     """``stream_interpret_events`` 的异步对偶：LLM 增量在事件循环内 await。
 
     事件契约逐字段一致；流内 DB 读写（对话落库 / 校验试算 / 审计）经
@@ -229,12 +252,18 @@ async def stream_interpret_events_async(user: Any, question: str, datasets: list
     from asgiref.sync import sync_to_async
 
     from ai.services.assistant.ai_async import tracked_chat_stream_async
-    from ai.services.assistant.ai_chat import message_payload, persist_message, system_error_message
+    from ai.services.assistant.ai_chat import (
+        ensure_conversation,
+        message_payload,
+        persist_message,
+        system_error_message,
+    )
     from ai.services.assistant.ai_config import structured_async_chat_client
     from ai.services.assistant.ai_guard import guard_summary
 
     guard = guard_summary(prompt=question)
-    user_row = await sync_to_async(persist_message)(user, "nl", "user", content=question)
+    conversation = await sync_to_async(ensure_conversation)(user, "nl", conversation)
+    user_row = await sync_to_async(persist_message)(user, "nl", "user", content=question, conversation=conversation)
     yield {
         "event": "meta",
         "data": {"question": question, "user_message": await sync_to_async(message_payload)(user_row)},
@@ -265,22 +294,34 @@ async def stream_interpret_events_async(user: Any, question: str, datasets: list
         detail = "; ".join(exc.messages) if isinstance(exc, DjangoValidationError) else readable_ai_error(exc)
         await sync_to_async(audit_nl_query)(user, "interpret", question, parsed, error=detail, guard=guard)
         if chunks or reasoning_chunks:
-            payload = await sync_to_async(_persist_nl_partial)(user, reasoning_chunks, detail)
+            payload = await sync_to_async(_persist_nl_partial)(user, reasoning_chunks, detail, conversation)
         else:
-            payload = await sync_to_async(system_error_message)(user, "nl", detail)
+            payload = await sync_to_async(system_error_message)(user, "nl", detail, conversation=conversation)
         yield {"event": "error", "data": {"detail": detail, "message": payload}}
         return
     await sync_to_async(audit_nl_query)(user, "interpret", question, normalized, rows=preview_count, guard=guard)
     payload = await sync_to_async(_interpret_payload)(
-        user, normalized, dataset, preview_count, preview_capped, reasoning="".join(reasoning_chunks)
+        user,
+        normalized,
+        dataset,
+        preview_count,
+        preview_capped,
+        reasoning="".join(reasoning_chunks),
+        conversation=conversation,
     )
     yield {"event": "done", "data": payload}
 
 
-def execute_dsl(user: Any, dsl: Any) -> tuple[bool, Any]:
+def execute_dsl(user: Any, dsl: Any, conversation: Any = None) -> tuple[bool, Any]:
     """执行试算确认后的 DSL：服务端重校验（不信任客户端回传）+ 审计 + 结果落对话流。"""
-    from ai.services.assistant.ai_chat import message_payload, persist_message, system_error_message
+    from ai.services.assistant.ai_chat import (
+        ensure_conversation,
+        message_payload,
+        persist_message,
+        system_error_message,
+    )
 
+    conversation = ensure_conversation(user, "nl", conversation)
     parsed = dsl if isinstance(dsl, dict) else {}
     try:
         normalized = validate_dsl(parsed, user)
@@ -312,9 +353,9 @@ def execute_dsl(user: Any, dsl: Any) -> tuple[bool, Any]:
     except DjangoValidationError as exc:
         detail = "; ".join(exc.messages)
         audit_nl_query(user, "run", "", parsed, error=detail)
-        system_error_message(user, "nl", detail)
+        system_error_message(user, "nl", detail, conversation=conversation)
         return False, detail
     audit_nl_query(user, "run", "", normalized, rows=rows)
     # 运行结果作为独立消息落库（对话流可回看；操作审计另有 OperationLog）
-    row = persist_message(user, "nl", "assistant", content=summary, extra={"nl_run": result})
+    row = persist_message(user, "nl", "assistant", content=summary, extra={"nl_run": result}, conversation=conversation)
     return True, {**result, "message": message_payload(row)}

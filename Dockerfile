@@ -1,4 +1,4 @@
-FROM nineaiyu/xadmin-server-base:20261207_130646 AS stage-build
+FROM nineaiyu/xadmin-server-base:20261210_204945 AS stage-build
 ARG VERSION
 
 WORKDIR /data/xadmin-server
@@ -11,7 +11,7 @@ RUN echo > config.yml \
         sed -i "s@VERSION = .*@VERSION = '${VERSION}'@g" server/const.py; \
     fi
 
-FROM python:3.14.7-slim
+FROM python:3.14.11-slim
 
 ENV LANG=en_US.UTF-8 \
     PATH=/data/py3/bin:$PATH \

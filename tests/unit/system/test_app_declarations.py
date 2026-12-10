@@ -141,6 +141,8 @@ class TestMigrationParity:
             "api/identity/user/(?P<pk>[^/.]+)/im-binding$": ("GET", "POST"),
             "api/chat/room/(?P<pk>[^/.]+)/members$": ("GET", "POST"),
             "api/dataset/screens/(?P<pk>[^/.]+)/command$": ("GET", "POST"),
+            # AI 会话：新建/重命名（POST）与删除（DELETE）同一 handler 读写同权
+            "api/ai/assistant/conversations$": ("POST", "DELETE"),
         }
 
     def test_runtime_permission_prefixes(self):

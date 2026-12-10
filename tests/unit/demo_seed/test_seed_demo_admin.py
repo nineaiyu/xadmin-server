@@ -317,6 +317,23 @@ def builtin_tags(db):
     return tags
 
 
+def test_demo_sources_resolved_to_contract_objects(db):
+    """演示消息出处：标题字符串按知识库文档解析为契约对象；文档缺失时为空列表。"""
+    from ai.models.ai import AiKnowledgeDocument
+    from demo_seed.management.commands.seed_demo_extras import Command
+
+    command = Command()
+    assert command._demo_message_extra({"sources": ["缺失文档"]})["sources"] == []
+    doc = AiKnowledgeDocument.objects.create(
+        title="演示-新员工入职指南",
+        path="upload/1/演示-新员工入职指南.md",
+        content="# 指南",
+        content_hash="hash",
+    )
+    extra = command._demo_message_extra({"demo": True, "sources": ["演示-新员工入职指南"]})
+    assert extra["sources"] == [{"title": doc.title, "path": doc.path, "chunk_index": 0}]
+
+
 def test_extras_creates_and_cleans_all(demo_dept, extras_org, builtin_tags, superuser):
     call_command("seed_demo_admin")
     call_command("seed_demo_extras")

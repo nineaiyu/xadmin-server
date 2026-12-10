@@ -56,6 +56,8 @@ class AiKnowledgeDocument(DbAuditModel, DbUuidModel):
     )
     path = models.CharField(_("Storage path"), max_length=255, unique=True)
     title = models.CharField(_("Title"), max_length=255, blank=True, default="")
+    # 管理端自定义分组（自由文本，空 = 未分类）：列表筛选与识别用，不参与检索
+    category = models.CharField(_("Category"), max_length=64, blank=True, default="", db_index=True)
     content = models.TextField(_("Content"), blank=True, default="")
     content_hash = models.CharField(_("Content hash"), max_length=64, blank=True, default="")
     chunk_count = models.IntegerField(_("Chunk count"), default=0)
@@ -248,12 +250,40 @@ class AiUsageRecord(DbAuditModel, DbUuidModel):
         return f"{self.feature}#{self.pk}({self.tokens_total})"
 
 
+class AiConversation(DbAuditModel, DbUuidModel):
+    """AI 助手会话：同一用户同一入口下的独立话题（多会话管理的最小单元）。
+
+    - 入口（feature）归属：docs / nl / action，三入口各自独立的会话列表；
+    - ``title`` 首条提问自动截取，可重命名；空标题显示为「新对话」；
+    - 消息经 ``AiChatMessage.conversation`` 挂载；追问上下文按会话隔离
+      （``conversation_history`` 只带本会话最近消息）。
+    """
+
+    class Feature(models.TextChoices):
+        DOCS = "docs", _("Document Q&A")
+        NL = "nl", _("NL query")
+        ACTION = "action", _("Action execution")
+
+    feature = models.CharField(_("Feature"), max_length=16, choices=Feature.choices, db_index=True)
+    title = models.CharField(_("Title"), max_length=120, blank=True, default="")
+
+    class Meta:
+        verbose_name = _("AI conversation")
+        verbose_name_plural = _("AI conversations")
+        ordering = ("-updated_time",)
+        indexes = [models.Index(fields=["creator", "feature", "-updated_time"], name="ai_conv_user_feat_idx")]
+
+    def __str__(self) -> str:
+        return f"{self.feature}#{self.pk}({self.title or '-'})"
+
+
 class AiChatMessage(DbAuditModel):
     """AI 助手对话消息（助手页三入口的持久化消息流）。
 
-    按 ``(creator, feature)`` 组织：同一用户每个入口（文档问答 / 数据查询 /
-    指令执行）一条连续消息流；自增主键即游标（``before_id`` 倒序翻页）。
-    与聊天室 ChatMessage 的差异：无会话/未读语义，仅承载助手页的问答、
+    按 ``(creator, feature, conversation)`` 组织：同一会话内连续消息流；
+    自增主键即游标（``before_id`` 倒序翻页）。``conversation`` 为空的历史
+    消息（多会话上线前的存量）在数据迁移中归入自动创建的「历史对话」。
+    与聊天室 ChatMessage 的差异：无未读语义，仅承载助手页的问答、
     NL 查询与动作执行记录（操作本身另有 OperationLog 审计）。
     """
 
@@ -267,10 +297,25 @@ class AiChatMessage(DbAuditModel):
         ASSISTANT = "assistant", _("Assistant")
         SYSTEM = "system", _("System")
 
+    class Feedback(models.TextChoices):
+        UP = "up", _("Helpful")
+        DOWN = "down", _("Not helpful")
+
+    conversation = models.ForeignKey(
+        "ai.AiConversation",
+        verbose_name=_("Conversation"),
+        on_delete=models.CASCADE,
+        related_name="messages",
+        null=True,
+        blank=True,
+        db_index=True,
+    )
     feature = models.CharField(_("Feature"), max_length=16, choices=Feature.choices, db_index=True)
     role = models.CharField(_("Role"), max_length=16, choices=Role.choices)
     content = models.TextField(_("Content"), blank=True, default="")
     reasoning = models.TextField(_("Reasoning"), blank=True, default="")
+    # 答案反馈（仅 assistant 消息有意义）：空 = 未评价
+    feedback = models.CharField(_("Feedback"), max_length=8, choices=Feedback.choices, blank=True, default="")
     # 结构化附加信息：引用来源 / NL 查询与结果 / 动作草稿与执行结果 / 错误标记
     # encoder：NL 结果行可能含 UUID/Decimal/datetime（查询 values 原样），
     # DjangoJSONEncoder 覆盖这些类型，避免落库序列化失败

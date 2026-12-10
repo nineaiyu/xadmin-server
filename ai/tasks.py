@@ -5,6 +5,7 @@
 from typing import Any
 
 from celery import shared_task
+from django.utils.translation import gettext_lazy as _
 
 from common.celery.decorator import register_as_period_task
 from common.utils import get_logger
@@ -157,7 +158,7 @@ def test_ai_profile_task(profile_pk: Any) -> dict[str, Any]:
     以 ``{"ok": False, "detail": ...}`` 返回，避免把网络抖动记成任务失败（会触发告警）。
     """
     from ai.models import AiProfile
-    from ai.services.assistant.ai import profile_credentials
+    from ai.services.assistant.ai import profile_credentials, readable_ai_error
     from integrations.sdk.ai.chat import AiSdkError, ChatCompletionsClient
 
     profile = AiProfile.objects.filter(pk=profile_pk).first()
@@ -166,13 +167,16 @@ def test_ai_profile_task(profile_pk: Any) -> dict[str, Any]:
     if not profile.is_configured:
         return {"ok": False, "detail": "not configured"}
     try:
-        reply = ChatCompletionsClient(profile_credentials(profile)).chat([{"role": "user", "content": "ping"}])
+        ChatCompletionsClient(profile_credentials(profile)).chat([{"role": "user", "content": "ping"}])
     except AiSdkError as exc:
-        return {"ok": False, "detail": str(exc)[:255]}
-    except Exception as exc:  # noqa: BLE001 任务入口兜底：任何异常都归一为可读结论
+        logger.warning("AI profile test rejected: %s", exc)
+        # 原始英文/SDK 细节只进日志；回传走全局可读归一（与问答链路同口径）
+        return {"ok": False, "detail": readable_ai_error(exc)[:255]}
+    except Exception:  # noqa: BLE001 任务入口兜底：任何异常都归一为可读结论
         logger.warning("AI profile test failed. profile:%s", profile_pk, exc_info=True)
-        return {"ok": False, "detail": str(exc)[:255]}
-    return {"ok": True, "detail": reply[:120]}
+        return {"ok": False, "detail": readable_ai_error(None)[:255]}
+    # 回显模型原文可能被供应商的拒答/闲聊污染，成功结论固定可读文案
+    return {"ok": True, "detail": str(_("AI provider OK"))}
 
 
 @shared_task(verbose_name="Probe AI profile capabilities")  # type: ignore[untyped-decorator]  # 第三方装饰器（celery / django / DRF）无类型存根：函数自身标注完整，此处不因装饰器降级
@@ -194,9 +198,11 @@ def probe_ai_profile_task(profile_pk: Any, capabilities: Any = None, vision: boo
         return {"ok": False, "detail": "not configured"}
     try:
         result = probe_profile(profile, capabilities=capabilities, vision=vision)
-    except Exception as exc:  # noqa: BLE001 任务入口兜底：任何异常都归一为可读结论
+    except Exception:  # noqa: BLE001 任务入口兜底：任何异常都归一为可读结论
         logger.warning("AI profile probe failed. profile:%s", profile_pk, exc_info=True)
-        return {"ok": False, "detail": str(exc)[:255]}
+        from ai.services.assistant.ai import readable_ai_error
+
+        return {"ok": False, "detail": readable_ai_error(None)[:255]}
     profile.capabilities = result
     profile.probed_at = timezone.now()
     profile.save(update_fields=["capabilities", "probed_at", "updated_time"])

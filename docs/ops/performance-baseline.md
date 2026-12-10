@@ -71,7 +71,7 @@ docker run -d --name xadmin-loadtest-pg \
   -p 127.0.0.1:55432:5432 registry.cn-beijing.aliyuncs.com/nineaiyu/pgvector:pg17 \
   postgres -c max_connections=500
 docker run -d --name xadmin-loadtest-redis \
-  -p 127.0.0.1:56379:6379 registry.cn-beijing.aliyuncs.com/nineaiyu/redis:8.10.2 \
+  -p 127.0.0.1:56379:6379 registry.cn-beijing.aliyuncs.com/nineaiyu/redis:8.10.4 \
   redis-server --requirepass loadtest --port 6379
 
 # ② 以压测专用 settings 执行 migrate + 初始化 + 种子（密码仅本地压测环境）

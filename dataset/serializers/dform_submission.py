@@ -90,6 +90,18 @@ class MySubmissionListSerializer(BaseModelSerializer):
     ignore_field_permission = True
     form_name = serializers.CharField(source="form.name", read_only=True)
     status = LabeledChoiceField(choices=DynamicFormSubmission.Status.choices, required=False, read_only=True)
+    # 绑定流程的「发起人自选」节点：草稿提交 / 驳回重提弹窗据此渲染选人控件
+    select_nodes = serializers.SerializerMethodField()
+
+    def get_select_nodes(self, obj: Any) -> list[Any]:
+        flow = getattr(obj.form, "approval_flow", None)
+        if flow is None:
+            return []
+        return [
+            {"order": node.order, "name": node.name, "pool": node.assignee_value or ""}
+            for node in flow.nodes.all()
+            if node.assignee_type == "select"
+        ]
 
     class Meta:
         model = DynamicFormSubmission
@@ -101,6 +113,7 @@ class MySubmissionListSerializer(BaseModelSerializer):
             "data",
             "status",
             "instance",
+            "select_nodes",
             "creator",
             "created_time",
             "updated_time",

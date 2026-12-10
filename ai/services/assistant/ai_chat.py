@@ -15,6 +15,7 @@ import json
 from typing import Any
 
 from django.core.serializers.json import DjangoJSONEncoder
+from django.utils.translation import gettext_lazy as _
 
 from common.utils import get_logger
 
@@ -53,7 +54,13 @@ def clip_reasoning(text: str) -> str:
 
 
 def persist_message(
-    user: Any, feature: str, role: str, content: str = "", reasoning: str = "", extra: dict[str, Any] | None = None
+    user: Any,
+    feature: str,
+    role: str,
+    content: str = "",
+    reasoning: str = "",
+    extra: dict[str, Any] | None = None,
+    conversation: Any = None,
 ) -> Any:
     """落一条助手消息；返回消息行（失败返回 None，不阻断主链路）。
 
@@ -62,12 +69,15 @@ def persist_message(
     ``extra`` 落库前统一脱敏（与操作日志 ``desensitize_payload`` 同口径）：
     动作执行结果 / NL 查数结果等结构化载荷可能携带业务接口响应体
     （用户 / 角色字段值），历史接口会原样回吐，落库侧必须与审计侧同标高。
+    ``conversation`` 非空时挂载会话：首条用户消息自动生成标题，并刷新
+    会话活跃时间（会话列表按活跃排序）。
     """
     from ai.models.ai import AiChatMessage
     from common.core.oplog_recorder import desensitize_payload
 
     try:
-        return AiChatMessage.objects.create(
+        row = AiChatMessage.objects.create(
+            conversation=conversation,
             feature=normalize_feature(feature),
             role=role,
             content=clip_content(content),
@@ -77,9 +87,27 @@ def persist_message(
             modifier=user,
             dept_belong=getattr(user, "dept", None),
         )
+        _touch_conversation(conversation, role=role, content=content)
+        return row
     except Exception:  # noqa: BLE001 对话持久化失败不影响问答/执行本身
         logger.warning("persist AI chat message failed. feature:%s role:%s", feature, role, exc_info=True)
         return None
+
+
+def _touch_conversation(conversation: Any, role: str, content: str) -> None:
+    """会话活跃时间刷新 + 首条用户消息生成标题（失败仅告警，不阻断落库）。"""
+    if conversation is None:
+        return
+    try:
+        updates: list[str] = ["updated_time"]
+        if role == "user" and not (conversation.title or "").strip():
+            title = " ".join((content or "").split())[:30]
+            if title:
+                conversation.title = title
+                updates.append("title")
+        conversation.save(update_fields=updates)
+    except Exception:  # noqa: BLE001 会话元数据属附加能力
+        logger.warning("touch AI conversation failed. pk:%s", getattr(conversation, "pk", None), exc_info=True)
 
 
 def _json_safe(value: Any) -> Any:
@@ -90,23 +118,44 @@ def _json_safe(value: Any) -> Any:
         return {}
 
 
+def _normalize_sources(sources: Any) -> list[dict[str, Any]]:
+    """出处归一：历史演示数据把标题存成裸字符串，读取侧补成契约对象。
+
+    ``path`` 为空表示该出处不可溯源（前端只展示标题、不提供点击回查）。
+    """
+    if not isinstance(sources, list):
+        return []
+    return [item if isinstance(item, dict) else {"title": str(item), "path": "", "chunk_index": 0} for item in sources]
+
+
 def message_payload(row: Any) -> dict[str, Any]:
     """消息行 → 前端契约（历史与流式 done 共用）。"""
     if row is None:
         return {}
+    extra = row.extra or {}
+    if extra.get("sources"):
+        extra = {**extra, "sources": _normalize_sources(extra["sources"])}
     return {
         "id": row.pk,
         "feature": row.feature,
         "role": row.role,
         "content": row.content,
         "reasoning": row.reasoning,
-        "extra": row.extra or {},
+        "feedback": row.feedback or "",
+        "conversation_id": str(row.conversation_id) if row.conversation_id else "",
+        "extra": extra,
         "created_time": row.created_time.isoformat() if row.created_time else "",
     }
 
 
-def load_history(user: Any, feature: str, before_id: Any = None, limit: Any = None) -> dict[str, Any]:
-    """按 ``(creator, feature)`` 拉历史：时间正序返回，``has_more`` 表示还有更早的。"""
+def load_history(
+    user: Any,
+    feature: str,
+    before_id: Any = None,
+    limit: Any = None,
+    conversation_id: Any = None,
+) -> dict[str, Any]:
+    """按会话（或 ``(creator, feature)`` 全量）拉历史：时间正序，``has_more`` 表示还有更早的。"""
     from ai.models.ai import AiChatMessage
 
     try:
@@ -116,6 +165,8 @@ def load_history(user: Any, feature: str, before_id: Any = None, limit: Any = No
     size = max(1, min(size, MAX_PAGE_SIZE))
 
     queryset = AiChatMessage.objects.filter(creator=user, feature=normalize_feature(feature))
+    if conversation_id:
+        queryset = queryset.filter(conversation_id=conversation_id)
     if before_id:
         try:
             queryset = queryset.filter(id__lt=int(before_id))
@@ -128,20 +179,184 @@ def load_history(user: Any, feature: str, before_id: Any = None, limit: Any = No
     return {"results": [message_payload(row) for row in rows], "has_more": has_more}
 
 
-def system_error_message(user: Any, feature: str, detail: str) -> dict[str, Any]:
+def clear_history(user: Any, feature: Any, conversation_id: Any = None) -> int:
+    """清空当前用户指定入口（或指定会话）的全部消息，返回删除条数。"""
+    from ai.models.ai import AiChatMessage
+
+    queryset = AiChatMessage.objects.filter(creator=user, feature=normalize_feature(feature))
+    if conversation_id:
+        queryset = queryset.filter(conversation_id=conversation_id)
+    deleted, __ = queryset.delete()
+    return int(deleted or 0)
+
+
+# ------------------------------------------------------------------ 会话管理
+
+
+def conversation_payload(conversation: Any, message_count: int | None = None) -> dict[str, Any]:
+    """会话行 → 前端契约。"""
+    if conversation is None:
+        return {}
+    payload: dict[str, Any] = {
+        "id": str(conversation.pk),
+        "feature": conversation.feature,
+        "title": conversation.title or "",
+        "updated_time": conversation.updated_time.isoformat() if conversation.updated_time else "",
+    }
+    if message_count is not None:
+        payload["message_count"] = message_count
+    return payload
+
+
+def resolve_conversation(user: Any, feature: Any, conversation_id: Any = None, *, create: bool = True) -> Any:
+    """解析发送/读取目标会话：指定 id（校验本人入口归属）→ 最近会话 → 新建。
+
+    返回 AiConversation（``create=False`` 且无任何会话时返回 None，供门禁
+    先行的入口按需落库——被拒绝且无需持久化的请求不会产生空会话）；
+    非法/越权 id 抛可读 ValidationError。
+    """
+    from django.core.exceptions import ValidationError as DjangoValidationError
+
+    from ai.models.ai import AiConversation
+
+    feature = normalize_feature(feature)
+    if conversation_id:
+        conversation = AiConversation.objects.filter(pk=conversation_id, creator=user, feature=feature).first()
+        if conversation is None:
+            raise DjangoValidationError(_("Conversation not found"))
+        return conversation
+    conversation = AiConversation.objects.filter(creator=user, feature=feature).order_by("-updated_time").first()
+    if conversation is not None or not create:
+        return conversation
+    return AiConversation.objects.create(
+        creator=user,
+        modifier=user,
+        feature=feature,
+        dept_belong=getattr(user, "dept", None),
+    )
+
+
+def ensure_conversation(user: Any, feature: Any, conversation: Any = None) -> Any:
+    """取落库目标会话：已有则原样返回，未指定则复用最近会话或新建。
+
+    与 ``resolve_conversation(create=False)`` 配合：门禁阶段只解析不建会话，
+    真正落库前再调用本函数，避免被拒绝的请求留下空会话。
+    """
+    if conversation is not None:
+        return conversation
+    return resolve_conversation(user, feature, None)
+
+
+def list_conversations(user: Any, feature: Any) -> list[dict[str, Any]]:
+    """当前用户指定入口的会话列表（按活跃倒序，含消息数）。"""
+    from django.db.models import Count
+
+    from ai.models.ai import AiConversation
+
+    rows = (
+        AiConversation.objects.filter(creator=user, feature=normalize_feature(feature))
+        .annotate(message_total=Count("messages"))
+        .order_by("-updated_time")[:50]
+    )
+    return [conversation_payload(row, row.message_total) for row in rows]
+
+
+def create_or_rename_conversation(
+    user: Any, feature: Any, conversation_id: Any = None, title: Any = None
+) -> dict[str, Any]:
+    """新建会话（无 id）或重命名会话（有 id）；重命名为空串恢复默认展示。"""
+    from django.core.exceptions import ValidationError as DjangoValidationError
+
+    from ai.models.ai import AiConversation
+
+    if conversation_id:
+        conversation = AiConversation.objects.filter(
+            pk=conversation_id, creator=user, feature=normalize_feature(feature)
+        ).first()
+        if conversation is None:
+            raise DjangoValidationError(_("Conversation not found"))
+        conversation.title = str(title or "").strip()[:120]
+        conversation.save(update_fields=["title", "updated_time"])
+        return conversation_payload(conversation)
+    conversation = AiConversation.objects.create(
+        creator=user,
+        modifier=user,
+        feature=normalize_feature(feature),
+        title=str(title or "").strip()[:120],
+        dept_belong=getattr(user, "dept", None),
+    )
+    return conversation_payload(conversation, 0)
+
+
+def delete_conversation(user: Any, conversation_id: Any) -> bool:
+    """删除会话及其消息（级联）；只作用于本人会话。"""
+    from ai.models.ai import AiConversation
+
+    deleted, __ = AiConversation.objects.filter(pk=conversation_id, creator=user).delete()
+    return bool(deleted)
+
+
+# ------------------------------------------------------------------ 消息级操作
+
+
+def delete_message(user: Any, message_id: Any) -> bool:
+    """删除单条消息（仅本人），返回是否删除。"""
+    from ai.models.ai import AiChatMessage
+
+    deleted, __ = AiChatMessage.objects.filter(pk=message_id, creator=user).delete()
+    return bool(deleted)
+
+
+def truncate_messages(user: Any, conversation_id: Any, from_id: Any) -> int:
+    """截断会话：删除 ``id >= from_id`` 的全部消息（编辑重发/替换式重生成）。"""
+    from ai.models.ai import AiChatMessage
+
+    queryset = AiChatMessage.objects.filter(creator=user, conversation_id=conversation_id, id__gte=from_id)
+    deleted, __ = queryset.delete()
+    return int(deleted or 0)
+
+
+def set_feedback(user: Any, message_id: Any, value: Any) -> dict[str, Any]:
+    """设置消息反馈（up/down/空 = 取消），仅本人 assistant 消息。"""
+    from django.core.exceptions import ValidationError as DjangoValidationError
+
+    from ai.models.ai import AiChatMessage
+
+    feedback = str(value or "").strip().lower()
+    if feedback not in ("", "up", "down"):
+        raise DjangoValidationError(_("Invalid feedback value"))
+    row = AiChatMessage.objects.filter(pk=message_id, creator=user).first()
+    if row is None or row.role != "assistant":
+        raise DjangoValidationError(_("Feedback target not found"))
+    row.feedback = feedback
+    row.save(update_fields=["feedback"])
+    return message_payload(row)
+
+
+def system_error_message(user: Any, feature: str, detail: str, conversation: Any = None) -> dict[str, Any]:
     """流内失败的降级消息（落库 + 返回载荷）：前端按系统提示渲染。"""
-    row = persist_message(user, feature, "system", content=detail, extra={"error": True})
+    row = persist_message(user, feature, "system", content=detail, extra={"error": True}, conversation=conversation)
     return message_payload(row)
 
 
 __all__ = [
     "DEFAULT_PAGE_SIZE",
     "MAX_PAGE_SIZE",
+    "clear_history",
     "clip_content",
     "clip_reasoning",
+    "conversation_payload",
+    "create_or_rename_conversation",
+    "delete_conversation",
+    "delete_message",
+    "ensure_conversation",
+    "list_conversations",
     "load_history",
     "message_payload",
     "normalize_feature",
     "persist_message",
+    "resolve_conversation",
+    "set_feedback",
     "system_error_message",
+    "truncate_messages",
 ]

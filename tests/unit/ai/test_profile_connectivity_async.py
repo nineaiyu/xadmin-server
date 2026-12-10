@@ -80,7 +80,8 @@ class TestResultEndpoint:
         assert data["task_id"]
         assert data["state"] == "SUCCESS"
         assert data["ok"] is True
-        assert data["detail"] == "pong"
+        # 成功结论固定可读文案（不回显模型原文）
+        assert str(data["detail"]) in {"AI provider OK", "模型服务连接正常"}
 
     def test_unknown_task_rejected(self, client, profile):
         """未登记归属的 task_id 一律拒绝：不再把全局任务命名空间当存在性探针。"""
@@ -116,18 +117,44 @@ class TestResultEndpoint:
 
 class TestTaskNormalizesFailure:
     def test_provider_error_becomes_readable_result(self, profile, monkeypatch):
+        """连接类失败归一为可读文案（原始英文/SDK 细节只进日志，不回传客户端）。"""
         from ai.tasks import test_ai_profile_task
+        from integrations.sdk.ai.chat import AiSdkError
 
         class _Failing:
             def __init__(self, *args, **kwargs):
                 pass
 
             def chat(self, messages):
-                raise RuntimeError("dial tcp: connection refused")
+                raise AiSdkError("dial tcp: connection refused")
 
         monkeypatch.setattr("integrations.sdk.ai.chat.ChatCompletionsClient", _Failing)
 
         result = test_ai_profile_task.apply(args=[str(profile.pk)]).get()
 
         assert result["ok"] is False
-        assert "connection refused" in result["detail"]
+        assert str(result["detail"]) in {
+            "Cannot reach the AI provider; check the base URL and network",
+            "无法连接模型服务，请检查接口地址与网络",
+        }
+
+    def test_unexpected_error_falls_back_to_generic_readable(self, profile, monkeypatch):
+        """非 SDK 异常：兜底为通用可读文案，不泄露内部堆栈细节。"""
+        from ai.tasks import test_ai_profile_task
+
+        class _Broken:
+            def __init__(self, *args, **kwargs):
+                pass
+
+            def chat(self, messages):
+                raise RuntimeError("internal traceback leak")
+
+        monkeypatch.setattr("integrations.sdk.ai.chat.ChatCompletionsClient", _Broken)
+        result = test_ai_profile_task.apply(args=[str(profile.pk)]).get()
+
+        assert result["ok"] is False
+        assert "internal traceback leak" not in result["detail"]
+        assert str(result["detail"]) in {
+            "AI service is temporarily unavailable",
+            "AI 服务暂时不可用",
+        }

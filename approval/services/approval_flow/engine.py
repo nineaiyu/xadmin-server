@@ -5,6 +5,7 @@
 from typing import TYPE_CHECKING, Any
 
 from django.db import transaction
+from django.db.models import Max
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 
@@ -27,9 +28,8 @@ from .conditions import (
     resolve_assignee_pairs,
     resolve_assignees,
     simulate_path,
-    validate_form,
 )
-from .constants import _models, return_count_reset_enabled
+from .constants import _models, _users, return_count_reset_enabled
 from .engine_events import (  # noqa: F401 再导出：事件/通知调用面保持不变
     _alert_no_approver as _alert_no_approver,
 )
@@ -51,11 +51,19 @@ from .engine_events import (
 from .engine_events import (
     _notify_business_finished as _notify_business_finished,  # noqa: F401 显式再导出（PEP 484 语义）
 )
+from .form_validation import validate_form
+from .parallel import (
+    branch_key_for,
+    fork_plan_of,
+    matched_branch_indexes,
+    next_in_branch,
+    plan_forks,
+)
 
 logger = get_logger(__name__)
 
 
-def _enter_node(instance: Any, node: Any) -> bool:
+def _enter_node(instance: Any, node: Any, branch_key: str = "") -> bool:
     """进入节点：解析候选并建 PENDING 任务 + 通知；无候选返回 False（调用方阻塞节点）。
 
     运行期无候选（如角色成员被移除、部门 leader 被清空）不能自动通过：审批控制
@@ -63,14 +71,39 @@ def _enter_node(instance: Any, node: Any) -> bool:
     把实例 current_node 固定到该节点并保持 PENDING，等待管理员修复配置/加签或撤回。
     委托代审的候选会记录 delegate_from（原审批人），供审批轨迹标注「由 X 代理」。
 
-    任务行批量创建（候选数上限内单次 INSERT）；候选解析、通知与待办计数失效语义不变。
+    - 依次会签（SEQ）：只为第一位候选人落待办，后续候选人由前一人通过时逐个产生；
+    - 并行分支：tasks 携带 branch_key，分支完成由 _complete_branch 汇总到汇聚节点；
+    - fork/join 不产生待办：fork 展开全部分支，join 只是路径标记。
     """
     ApprovalNodeTask = _models().Task
-    pairs = resolve_assignee_pairs(node, instance.creator, instance.form_data)
+    node_type = getattr(node, "node_type", "approval")
+    if node_type == "fork":
+        return _start_fork(instance, node)
+    if node_type == "join":
+        # 汇聚节点由分支完成逻辑驱动，直接进入只发生在历史脏数据：视为通过
+        return True
+    pairs = resolve_assignee_pairs(node, instance.creator, instance.form_data, instance.node_assignees)
     if not pairs:
         logger.warning("approval flow node blocked (no candidate). instance:%s node:%s", instance.pk, node.pk)
         _alert_no_approver(instance, node)
         return False
+
+    if node.approve_type == node.ApproveType.SEQ:
+        user, source = pairs[0]
+        ApprovalNodeTask.objects.create(
+            instance=instance,
+            node=node,
+            node_name=node.name,
+            node_order=node.order,
+            assignee=user,
+            assignee_display=user_display(user),
+            delegate_from=source,
+            sequence=0,
+            branch_key=branch_key,
+        )
+        _notify([user], "submitted", instance)
+        _invalidate_pending_count([user])
+        return True
 
     candidates = [user for user, _source in pairs]
     ApprovalNodeTask.objects.bulk_create(
@@ -84,6 +117,7 @@ def _enter_node(instance: Any, node: Any) -> bool:
                 # 处理人显示名快照（用户删除/改名后轨迹仍可读）
                 assignee_display=user_display(user),
                 delegate_from=source,
+                branch_key=branch_key,
             )
             for user, source in pairs
         ]
@@ -91,6 +125,70 @@ def _enter_node(instance: Any, node: Any) -> bool:
     _notify(candidates, "submitted", instance)
     _invalidate_pending_count(candidates)
     return True
+
+
+def _set_current(instance: Any, node: Any) -> None:
+    """更新实例当前节点（行内 UPDATE + 内存同步，调用方持有实例行锁）。"""
+    _models().Instance.objects.filter(pk=instance.pk).update(current_node=node, updated_time=timezone.now())
+    instance.current_node = node
+
+
+def _start_fork(instance: Any, fork_node: Any) -> bool:
+    """进入并行网关：记录分支进度并展开全部命中分支。
+
+    并行期间实例 ``current_node`` 固定在汇聚节点（展示「正在并行审批」，任务归属性
+    由任务行的 branch_key 判定）；全部分支完成后从汇聚节点继续推进。任一分支
+    首节点无候选时该分支保持阻塞（告警），不阻断其余分支——汇聚会等待人工修复。
+    """
+    nodes = ordered_nodes(instance.flow, _instance_version(instance))
+    plan = plan_forks(nodes).get(int(fork_node.order))
+    if plan is None:
+        logger.warning("approval flow fork plan invalid. instance:%s fork:%s", instance.pk, fork_node.pk)
+        _alert_no_approver(instance, fork_node)
+        return False
+    indexes = matched_branch_indexes(fork_node, instance.form_data, plan)
+    if not indexes:
+        logger.warning("approval flow fork matched no branch. instance:%s fork:%s", instance.pk, fork_node.pk)
+        _alert_no_approver(instance, fork_node)
+        return False
+
+    state = dict(instance.branch_state or {})
+    state[str(int(fork_node.order))] = {"total": len(indexes), "done": []}
+    instance.branch_state = state
+    _models().Instance.objects.filter(pk=instance.pk).update(branch_state=state, updated_time=timezone.now())
+    _set_current(instance, plan["join"])
+
+    by_order = {int(node.order): node for node in nodes}
+    entered = False
+    for index in indexes:
+        branch = plan["branches"][index]
+        target = by_order.get(int(branch["start"]))
+        if target is None:
+            continue
+        if _enter_node(instance, target, branch_key=branch_key_for(fork_node.order, index)):
+            entered = True
+    return entered
+
+
+def _complete_branch(instance: Any, branch_key: str) -> None:
+    """分支完成：记录完成标记；全部分支完成后从汇聚节点继续推进。"""
+    nodes = ordered_nodes(instance.flow, _instance_version(instance))
+    fork, plan, route_index = fork_plan_of(nodes, branch_key)
+    if plan is None or fork is None:
+        logger.warning("approval flow branch invalid. instance:%s branch:%s", instance.pk, branch_key)
+        return
+    state = dict(instance.branch_state or {})
+    entry = dict(state.get(str(int(fork.order))) or {})
+    done = list(entry.get("done") or [])
+    if branch_key not in done:
+        done.append(branch_key)
+    entry["done"] = done
+    entry.setdefault("total", len(plan["branches"]))
+    state[str(int(fork.order))] = entry
+    instance.branch_state = state
+    _models().Instance.objects.filter(pk=instance.pk).update(branch_state=state, updated_time=timezone.now())
+    if len(done) >= int(entry["total"]):
+        _advance(instance, plan["join"])
 
 
 def _instance_version(instance: Any) -> Any:
@@ -118,6 +216,57 @@ def _validated_source_instance(source_instance: Any, applicant: Any, flow: Any) 
     return source
 
 
+def _normalized_node_assignees(
+    path: list[Any], applicant: Any, node_assignees: Any
+) -> tuple[dict[str, list[str]] | None, str | None]:
+    """发起人自选审批人校验：逐 select 节点要求非空、有效、在候选池内。
+
+    返回 (快照, error)：快照形如 ``{"<order>": ["username", ...]}``；仅保留路径上
+    select 节点的选择（非路径 / 非 select 的选择忽略）。选择顺序即依次会签顺序。
+    """
+    UserInfo = _users()
+    raw = node_assignees if isinstance(node_assignees, dict) else {}
+    normalized: dict[str, list[str]] = {}
+    for node in path:
+        if getattr(node, "node_type", "approval") != "approval":
+            continue
+        if node.assignee_type != node.AssigneeType.SELECT:
+            continue
+        values = raw.get(str(node.order)) or raw.get(node.order) or []
+        if isinstance(values, str):
+            values = values.replace("，", ",").split(",")
+        identifiers = []
+        for item in values:
+            text = str(item or "").strip()
+            if text and text not in identifiers:
+                identifiers.append(text)
+        if not identifiers:
+            return None, str(_("Please select an approver for node {}").format(node.name))
+        from django.db.models import Q
+
+        pks = [int(text) for text in identifiers if text.isdigit() and len(text) <= 18]
+        query = Q(username__in=identifiers)
+        if pks:
+            query |= Q(pk__in=pks)
+        users = list(UserInfo.objects.filter(query, is_active=True))
+        by_name = {user.username: user for user in users}
+        by_pk = {str(user.pk): user for user in users}
+        chosen = [by_name.get(text) or by_pk.get(text) for text in identifiers]
+        if any(user is None for user in chosen):
+            return None, str(_("The selected approver does not exist or is disabled"))
+        if any(user is not None and user.pk == applicant.pk for user in chosen):
+            return None, str(_("The applicant cannot approve their own application"))
+        pool = {
+            str(item).strip()
+            for item in str(node.assignee_value or "").replace("，", ",").split(",")
+            if str(item).strip()
+        }
+        if pool and any(user is not None and user.username not in pool for user in chosen):
+            return None, str(_("The selected approver is not in the candidate pool of node {}").format(node.name))
+        normalized[str(node.order)] = identifiers[:20]
+    return normalized, None
+
+
 def create_instance(
     *,
     flow: ApprovalFlow,
@@ -128,6 +277,7 @@ def create_instance(
     biz_id: str = "",
     cc_users: list[str] | None = None,
     source_instance: Any = None,
+    node_assignees: Any = None,
 ) -> tuple[ApprovalInstance | None, str | None]:
     """发起申请：校验表单与全部可达节点候选，建实例并进入首节点。
 
@@ -140,6 +290,9 @@ def create_instance(
 
     cc_users：发起时追加的抄送人（用户 pk 列表）；实例抄送人 = 可达节点
     ``cc_users`` 并集 + 本参数，落实例快照并即时知会（终态再次知会）。
+
+    node_assignees：发起人自选审批人（``{"<node order>": ["username", ...]}``）；
+    路径上 assignee_type=select 的节点必须提供且满足候选池约束，快照随实例保存。
 
     source_instance：驳回重提时的原实例（仅当原单属于同一申请人且同一流程时
     建立关联，避免被伪造 pk 关联他人单据）。
@@ -161,16 +314,21 @@ def create_instance(
             return None, str(_("The flow is disabled"))
         if not flow.user_can_initiate(applicant):
             return None, str(_("You are not allowed to initiate this flow"))
-        error = validate_form(flow, form_data)
+        error = validate_form(flow, form_data, applicant)
         if error:
             return None, error
         path = simulate_path(flow, form_data)
         if path is None:
-            return None, str(_("The flow routes contain a loop, please contact the administrator"))
+            return None, str(_("The flow routes are invalid or contain a loop, please contact the administrator"))
         if not path:
             return None, str(_("The flow has no available node"))
+        normalized_assignees, error = _normalized_node_assignees(path, applicant, node_assignees)
+        if error:
+            return None, error
         for node in path:
-            if not resolve_assignees(node, applicant, form_data):
+            if getattr(node, "node_type", "approval") != "approval":
+                continue
+            if not resolve_assignees(node, applicant, form_data, normalized_assignees):
                 return None, _no_approver_detail(node, applicant)
 
         source = _validated_source_instance(source_instance, applicant, flow)
@@ -185,6 +343,7 @@ def create_instance(
             biz_type=(biz_type or "")[:64],
             biz_id=str(biz_id or "")[:64],
             source_instance=source,
+            node_assignees=normalized_assignees or {},
         )
         cc_list = _resolve_instance_cc(path, applicant, cc_users)
         if cc_list:
@@ -195,18 +354,36 @@ def create_instance(
     return instance, None
 
 
-def _advance(instance: Any, node: Any) -> None:
-    """节点完成后推进：下一条件命中节点 / 实例通过。
+def _advance(instance: Any, node: Any, branch_key: str = "") -> None:
+    """节点完成后推进：下一条件命中节点 / 分支完成 / 实例通过。
 
     并发安全：调用方（approve_task 等）持有实例行锁（select_for_update）时同一实例
     的推进会串行化；终态跃迁另有 CAS 兜底（见 _finish_instance）。
 
     节点集一次取数后整段复用（推进每步在内存中求下一节点，不逐步查库）。
+    ``branch_key`` 非空表示当前在并行分支内推进：分支内线性走（不支持分支内
+    排他路由），走到分支边界即登记完成并等待汇聚；顶层推进遇到并行网关时展开
+    分支，遇到汇聚节点（历史脏数据）直接越过。
     """
     ApprovalInstance = _models().Instance
 
     version = _instance_version(instance)
     nodes = ordered_nodes(instance.flow, version)
+    if branch_key:
+        _fork, plan, route_index = fork_plan_of(nodes, branch_key)
+        if plan is None:
+            logger.warning("approval flow branch invalid on advance. instance:%s branch:%s", instance.pk, branch_key)
+            return
+        branch = plan["branches"][route_index]
+        following = next_in_branch(nodes, node.order, branch["end"], instance.form_data)
+        if following is None:
+            _complete_branch(instance, branch_key)
+            return
+        if _enter_node(instance, following, branch_key=branch_key):
+            return
+        # 无候选分支节点：fail-closed 阻塞（实例 current_node 保持汇聚节点），
+        # 等待管理员修复配置/加签或撤回
+        return
     while True:
         following = next_node(instance.flow, node.order, instance.form_data, node=node, version=version, nodes=nodes)
         if following is None:
@@ -216,15 +393,20 @@ def _advance(instance: Any, node: Any) -> None:
             if _finish_instance(instance, ApprovalInstance.Status.APPROVED):
                 _notify([instance.creator], "approved", instance)
             return
+        if getattr(following, "node_type", "approval") == "join":
+            # 历史脏数据：线性走到汇聚节点（正常定义由 fork 分支完成驱动）。汇总即通过
+            node = following
+            continue
+        if getattr(following, "node_type", "approval") == "fork":
+            if not _enter_node(instance, following):
+                _set_current(instance, following)
+            return
         entered = _enter_node(instance, following)
+        _set_current(instance, following)
         if entered:
-            ApprovalInstance.objects.filter(pk=instance.pk).update(current_node=following, updated_time=timezone.now())
-            instance.current_node = following
             return
         # 无候选节点：fail-closed 阻塞在当前节点（不自动通过、不继续跳过），
         # 实例保持 PENDING，等待管理员修复审批人配置/加签或撤回。
-        ApprovalInstance.objects.filter(pk=instance.pk).update(current_node=following, updated_time=timezone.now())
-        instance.current_node = following
         return
 
 
@@ -234,23 +416,49 @@ def _load_task(task_pk: Any) -> Any:
     return ApprovalNodeTask.objects.select_related("instance", "node", "assignee", "actor").filter(pk=task_pk).first()
 
 
-def _settle_node_after_approve(instance: Any, node: Any) -> set[Any]:
-    """节点通过后的结算（OR/RATIO/AND 共用）：返回需要失效待办计数的 assignee pk 集合。
+def _settle_node_after_approve(instance: Any, node: Any, branch_key: str = "") -> set[Any]:
+    """节点通过后的结算（OR/RATIO/AND/SEQ 共用）：返回需要失效待办计数的 assignee pk 集合。
 
     人工通过（approve_task）与超时自动通过（periodic.execute_timeout_actions）共用：
     - 或签：节点即通过，其余待办作废并推进；
     - 比例会签：达标即推进；剩余可决人数不足以达标时提前驳回整单；
-    - 会签：无剩余待办才推进。
+    - 会签：无剩余待办才推进；
+    - 依次会签：为下一位候选人生成待办（未轮到的候选人不提前收到通知），
+      候选人耗尽才推进——转交保留原序号，序号从既有任务行推算。
     调用方持有实例行锁；调用前本任务已完成（或签外不自动作废他人）。
     """
     ApprovalNodeTask = _models().Task
     ApprovalInstance = _models().Instance
 
     invalidated: set[Any] = set()
-    if node.approve_type == node.ApproveType.OR:
+    if node.approve_type == node.ApproveType.SEQ:
+        pairs = resolve_assignee_pairs(node, instance.creator, instance.form_data, instance.node_assignees)
+        node_tasks = ApprovalNodeTask.objects.filter(instance=instance, node=node)
+        if return_count_reset_enabled():
+            node_tasks = node_tasks.exclude(is_history=True)
+        max_sequence = node_tasks.aggregate(value=Max("sequence")).get("value")
+        next_sequence = 0 if max_sequence is None else int(max_sequence) + 1
+        if next_sequence < len(pairs):
+            user, source = pairs[next_sequence]
+            ApprovalNodeTask.objects.create(
+                instance=instance,
+                node=node,
+                node_name=node.name,
+                node_order=node.order,
+                assignee=user,
+                assignee_display=user_display(user),
+                delegate_from=source,
+                sequence=next_sequence,
+                branch_key=branch_key,
+            )
+            _notify([user], "submitted", instance)
+            _invalidate_pending_count([user])
+            return invalidated
+        _advance(instance, node, branch_key)
+    elif node.approve_type == node.ApproveType.OR:
         # 或签：任一通过即节点通过，其余待办作废
         invalidated.update(_cancel_pending_tasks(instance, node=node))
-        _advance(instance, node)
+        _advance(instance, node, branch_key)
     elif node.approve_type == node.ApproveType.RATIO:
         # 比例会签：通过数/候选总数 ≥ ratio% 即通过；已作废行（转交换人/减签移除）
         # 不计入候选总数——减签才能真正降低达标线（转交一出一进、总数不变）；
@@ -267,7 +475,7 @@ def _settle_node_after_approve(instance: Any, node: Any) -> set[Any]:
         required = -(-total * (node.approve_ratio or 100) // 100)  # ceil
         if approved >= required:
             invalidated.update(_cancel_pending_tasks(instance, node=node))
-            _advance(instance, node)
+            _advance(instance, node, branch_key)
         elif approved + pending < required:
             invalidated.update(_cancel_pending_tasks(instance))
             if _finish_instance(
@@ -282,8 +490,16 @@ def _settle_node_after_approve(instance: Any, node: Any) -> set[Any]:
             instance=instance, node=node, status=ApprovalNodeTask.Status.PENDING
         ).exists()
         if not remaining:
-            _advance(instance, node)
+            _advance(instance, node, branch_key)
     return invalidated
+
+
+def _task_on_active_node(instance: Any, task: Any) -> bool:
+    """任务是否位于活动节点：并行分支任务以 pending 态即视为活动（分支内节点
+    没有独立的「当前节点」仓储）；非并行任务仍要求与实例 current_node 一致。"""
+    if getattr(task, "branch_key", ""):
+        return True
+    return task.node_id is not None and instance.current_node_id == task.node_id
 
 
 def approve_task(task_pk: Any, user: Any, comment: str = "") -> Any:
@@ -311,7 +527,7 @@ def approve_task(task_pk: Any, user: Any, comment: str = "") -> Any:
             return False, str(_("This task is not assigned to you"))
         if instance.creator_id == user.pk:
             return False, str(_("The applicant cannot approve their own application"))
-        if task.node_id and instance.current_node_id != task.node_id:
+        if not _task_on_active_node(instance, task):
             return False, str(_("The task is not in the current node"))
         if task.node is None:
             # 节点行缺失（改版只收口不删除，理论不可达；沿用 fail-closed 兜底历史数据）
@@ -332,7 +548,7 @@ def approve_task(task_pk: Any, user: Any, comment: str = "") -> Any:
         node = task.node
         # 精确失效集：处理人自己 + 被作废任务的 assignee（新节点候选人在 _enter_node 内失效）
         invalidated = {user.pk}
-        invalidated.update(_settle_node_after_approve(instance, node))
+        invalidated.update(_settle_node_after_approve(instance, node, task.branch_key))
         _invalidate_pending_count(invalidated)
         return True, None
 
@@ -363,7 +579,7 @@ def _reject_task_locked(task_pk: Any, user: Any, reason: str) -> Any:
         return False, str(_("The application has been finished"))
     if task.assignee_id != user.pk:
         return False, str(_("This task is not assigned to you"))
-    if task.node_id and instance.current_node_id != task.node_id:
+    if not _task_on_active_node(instance, task):
         return False, str(_("The task is not in the current node"))
     if instance.creator_id == user.pk:
         return False, str(_("The applicant cannot approve their own application"))

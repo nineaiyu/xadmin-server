@@ -121,22 +121,18 @@
       "forbidden_phrases": []
     },
     {
-      "id": "fallback-no-match-physics",
-      "kind": "fallback",
+      "id": "general-no-match-physics",
+      "kind": "general",
       "scenario": "no_match",
       "via": "ask",
-      "question": "量子纠缠态的贝尔不等式实验结论是什么？",
-      "expected_code": 1001,
-      "expected_detail": "No matching documents found for this question"
+      "question": "量子纠缠态的贝尔不等式实验结论是什么？"
     },
     {
-      "id": "fallback-no-match-material",
-      "kind": "fallback",
+      "id": "general-no-match-material",
+      "kind": "general",
       "scenario": "no_match",
-      "via": "ask",
-      "question": "请解释超导体迈斯纳效应的微观机制",
-      "expected_code": 1001,
-      "expected_detail": "No matching documents found for this question"
+      "via": "ask_stream",
+      "question": "请解释超导体迈斯纳效应的微观机制"
     },
     {
       "id": "fallback-empty-answer",

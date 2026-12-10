@@ -91,12 +91,16 @@ class AsyncChatCompletionsClient:
 
         from common.utils.outbound import OutboundBlocked, loopback_allowed, validate_outbound_url
 
+        # 白名单读取可能触 DB（Setting 行缺失时回落 config.yml 前要走 SysConfig 缓存/查库）：
+        # 必须在同步线程内求值，事件循环里直接取会触发 SynchronousOnlyOperation，
+        # 被 fail-closed 兜底吞成空白名单——表现为流式链路恒报「出站策略阻断」而同步链路正常。
+        allowed_hosts = await sync_to_async(self._builder._outbound_allowed_hosts, thread_sensitive=False)()
         try:
             return await sync_to_async(validate_outbound_url, thread_sensitive=False)(
                 url,
                 allow_private=False,
                 allow_loopback=loopback_allowed(),
-                allowed_hosts=self._builder._outbound_allowed_hosts(),
+                allowed_hosts=allowed_hosts,
             )
         except OutboundBlocked as exc:
             logger.warning("ai async chat outbound blocked: %s", "; ".join(str(item) for item in exc.messages))

@@ -74,10 +74,17 @@ class TestModuleResolution:
         module_config(preset="standard")
         resolution = resolve_modules()
         assert resolution.is_full is False
-        optional_ids = {spec.id for spec in MODULES if spec.level == OPTIONAL}
+        # 覆盖面含 app 侧声明（demo 等随 app 安装发现的 optional 模块）
+        optional_ids = {spec.id for spec in modules.all_module_specs() if spec.level == OPTIONAL}
         assert resolution.disabled == frozenset(optional_ids)
         assert is_module_enabled("approval") is True
         assert is_module_enabled("chat") is False
+
+    def test_standard_preset_disables_release_extras(self, module_config):
+        """发行预设审计：代码生成（devtools）与官方示例（demo）默认关闭。"""
+        module_config(preset="standard")
+        assert is_module_enabled("devtools") is False
+        assert is_module_enabled("demo") is False
 
     def test_preset_core_keeps_core_only(self, module_config):
         module_config(preset="core")
@@ -170,6 +177,14 @@ class TestRouteGate:
         response = Client().get("/api/chat/room")
         assert response.status_code != 404
 
+    def test_devtools_route_blocked_when_disabled(self, module_config):
+        """代码生成页/方案端点随 devtools 模块停用（同为单一路由前缀）。"""
+        module_config(disable=["devtools"])
+        patterns = disabled_route_patterns()
+        assert any(pattern.match("/api/system/codegen/models") for pattern in patterns)
+        assert any(pattern.match("/api/system/codegen-plans/1") for pattern in patterns)
+        assert not any(pattern.match("/api/system/dict") for pattern in patterns)
+
 
 class TestWebsocketGate:
     """第六层裁剪：停用模块的 WS 通道在准入层拒绝（close 4404）。"""
@@ -246,6 +261,22 @@ class TestMenuFilter:
         role.menu.add(menu)
         queryset = filter_menu_queryset(Menu.objects.filter(is_active=True))
         assert menu in queryset
+
+    def test_runtime_created_demo_menu_hidden_when_module_disabled(self, module_config, menu_factory):
+        """demo 示例菜单由 seed_demo_book 运行期创建（不在种子 JSON）：
+        停用 demo 模块后按菜单 name 在查询期过滤，子树（含运行期权限点）一并隐藏。"""
+        directory = menu_factory("demo", menu_type=Menu.MenuChoices.DIRECTORY, path="/demo")
+        menu = menu_factory("DemoBook", menu_type=Menu.MenuChoices.MENU, path="/demo/book/index", parent=directory)
+        perm = menu_factory("list:DemoBook", path="api/demo/book$", method="GET", parent=menu)
+
+        queryset = filter_menu_queryset(Menu.objects.filter(is_active=True))
+        assert menu in queryset  # full 预设默认可见
+
+        module_config(disable=["demo"])
+        queryset = filter_menu_queryset(Menu.objects.filter(is_active=True))
+        assert menu not in queryset
+        assert perm not in queryset
+        assert directory not in queryset  # 子树被清空的目录一并隐藏
 
     def test_disabled_module_subtree_hidden(self, module_config, menu_factory, normal_user, role):
         directory = menu_factory("integration", menu_type=Menu.MenuChoices.DIRECTORY, path="/integration")

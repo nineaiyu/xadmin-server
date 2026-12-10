@@ -96,11 +96,29 @@ def check_not_concurrently_modified(flow: Any, base_updated_time: Any) -> None:
         raise serializers.ValidationError(_("The flow was modified by someone else, please refresh and retry"))
 
 
+def _comparable_form_schema(schema: Any) -> list[Any]:
+    """版本比较口径的表单定义：空 options/dict 键视为不存在（历史客户端恒提交
+    ``options: []``，与新版省略空选项的定义等价，避免无意义的多落版本）。"""
+    result: list[Any] = []
+    for item in schema or []:
+        if not isinstance(item, dict):
+            result.append(item)
+            continue
+        row = dict(item)
+        if not row.get("options"):
+            row.pop("options", None)
+        if not row.get("dict"):
+            row.pop("dict", None)
+        result.append(row)
+    return result
+
+
 def definition_changed(flow: Any, nodes: Any) -> bool:
     """与最新版本快照比较：nodes 或 form_schema 有变化返回 True。
 
-    历史快照缺 `timeout_action`（字段后补）时按默认值回填再比较，避免
-    语义未变的存量定义被误判为「有变化」而多落一个版本。
+    历史快照缺后补字段（`timeout_action` / `node_type`）时按默认值回填再比较，
+    避免语义未变的存量定义被误判为「有变化」而多落一个版本；表单定义按
+    ``_comparable_form_schema`` 归一后比较。
     """
     latest = flow.versions.order_by("-version").values_list("snapshot", flat=True).first()
     if latest is None:
@@ -109,6 +127,10 @@ def definition_changed(flow: Any, nodes: Any) -> bool:
     for node in latest.get("nodes") or []:
         if isinstance(node, dict):
             node.setdefault("timeout_action", ApprovalFlowNode.TimeoutAction.NONE)
+            node.setdefault("node_type", ApprovalFlowNode.NodeType.APPROVAL)
+    current = build_snapshot(flow, nodes)
+    latest["form_schema"] = _comparable_form_schema(latest.get("form_schema"))
+    current["form_schema"] = _comparable_form_schema(current.get("form_schema"))
     return json.dumps(latest, sort_keys=True, ensure_ascii=False) != json.dumps(
-        build_snapshot(flow, nodes), sort_keys=True, ensure_ascii=False
+        current, sort_keys=True, ensure_ascii=False
     )

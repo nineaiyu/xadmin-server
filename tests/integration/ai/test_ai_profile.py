@@ -269,7 +269,8 @@ class TestTestAction:
         # 外呼已下沉 celery：eager 环境把结论内联在 data（顶层 detail 固定为「已提交」）
         outcome = response.json()["data"]
         assert outcome["ok"] is True
-        assert "provider ok" in outcome["detail"]
+        # 成功结论为固定可读文案（不再回显模型原文）：按当前语言环境双语断言
+        assert str(outcome["detail"]) in {"AI provider OK", "模型服务连接正常"}
         request_body = stub_llm[0]["json"]
         assert request_body["temperature"] == 0.5
         assert request_body["stop"] == ["观察", "结束"]

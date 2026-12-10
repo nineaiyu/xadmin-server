@@ -38,7 +38,6 @@ from .conditions import (
     resolve_assignee_pairs,
     resolve_assignees,
     simulate_path,
-    validate_form,
 )
 from .constants import (
     CONDITION_OPS,
@@ -58,6 +57,7 @@ from .engine import (
     reject_task,
 )
 from .extra_actions import add_sign, remove_sign, transfer_task, urge_instance
+from .form_validation import normalize_form_schema, validate_form
 from .periodic import cancel_stuck_instances, clean_finished_instances, execute_timeout_actions, remind_pending_tasks
 from .queries import (
     done_tasks_for,
@@ -90,6 +90,7 @@ __all__ = [
     "next_node",
     "node_progress_for",
     "nodes_effective_at",
+    "normalize_form_schema",
     "ordered_nodes",
     "pending_count_for",
     "pending_tasks_for",

@@ -20,15 +20,15 @@ def run_modules(*args):
 class TestModulesCommand:
     @staticmethod
     def _total():
-        from common.core.modules import MODULES
+        from common.core.modules import all_module_specs
 
-        return len(MODULES)
+        return len(all_module_specs())
 
     @staticmethod
     def _non_optional():
-        from common.core.modules import CORE, MODULES, STANDARD
+        from common.core.modules import CORE, STANDARD, all_module_specs
 
-        return sum(1 for spec in MODULES if spec.level in (CORE, STANDARD))
+        return sum(1 for spec in all_module_specs() if spec.level in (CORE, STANDARD))
 
     def test_lists_current_combination(self):
         output = run_modules()
@@ -42,7 +42,10 @@ class TestModulesCommand:
         output = run_modules("--preset", "standard")
         assert "预演" in output
         assert f"已启用 {self._non_optional()} / {self._total()} 个模块" in output
-        assert "停用：ai, analysis, approval_flow, chat, dform, open_platform, scim, search, webhook" in output
+        assert (
+            "停用：ai, analysis, approval_flow, chat, demo, devtools, dform, open_platform, scim, search, webhook"
+            in output
+        )
 
     def test_config_snippet_with_overrides(self):
         output = run_modules("--preset", "core", "--enable", "chat", "--config")

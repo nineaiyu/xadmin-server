@@ -81,12 +81,23 @@ def node_progress_for(instance: Any, node: Any = None, tasks: Any = None) -> dic
         # 否则前端进度条与实际达标线不一致）
         tasks = [task for task in tasks if not task.is_history]
     total = len(tasks)
+    approve_type = node.approve_type
+    if approve_type == node.ApproveType.SEQ:
+        # 依次会签：未轮到的候选人不落任务行，总数按当前定义解析为准（解析失败回退任务数）
+        try:
+            from .conditions import resolve_assignee_pairs
+
+            candidate_total = len(
+                resolve_assignee_pairs(node, instance.creator, instance.form_data, instance.node_assignees)
+            )
+        except Exception:  # noqa: BLE001 进度展示失败回退任务行口径，不阻断详情
+            candidate_total = 0
+        total = max(total, candidate_total)
     if not total:
         return None
     approved = sum(1 for task in tasks if task.status == ApprovalNodeTask.Status.APPROVED)
     pending = sum(1 for task in tasks if task.status == ApprovalNodeTask.Status.PENDING)
     rejected = sum(1 for task in tasks if task.status == ApprovalNodeTask.Status.REJECTED)
-    approve_type = node.approve_type
     if approve_type == node.ApproveType.RATIO:
         required = -(-total * (node.approve_ratio or 100) // 100)  # ceil，与 engine 同口径
     elif approve_type == node.ApproveType.OR:

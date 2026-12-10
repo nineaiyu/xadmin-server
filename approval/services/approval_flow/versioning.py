@@ -45,6 +45,7 @@ def build_snapshot(flow: Any, nodes: Any) -> dict[str, Any]:
             {
                 "name": (node.get("name") or "").strip()[:64],
                 "order": int(node.get("order") or index + 1),
+                "node_type": node.get("node_type") or ApprovalFlowNode.NodeType.APPROVAL,
                 "approve_type": node.get("approve_type") or ApprovalFlowNode.ApproveType.OR,
                 "approve_ratio": int(node.get("approve_ratio") or 100),
                 "assignee_type": node.get("assignee_type") or ApprovalFlowNode.AssigneeType.ROLE,
@@ -77,6 +78,7 @@ def create_node_rows(flow: Any, nodes: Any, version: int) -> None:
                 flow=flow,
                 name=(node.get("name") or "").strip()[:64],
                 order=int(node.get("order") or index + 1),
+                node_type=node.get("node_type") or ApprovalFlowNode.NodeType.APPROVAL,
                 approve_type=node.get("approve_type") or ApprovalFlowNode.ApproveType.OR,
                 approve_ratio=int(node.get("approve_ratio") or 100),
                 assignee_type=node.get("assignee_type") or ApprovalFlowNode.AssigneeType.ROLE,

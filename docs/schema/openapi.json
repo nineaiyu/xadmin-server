@@ -299,6 +299,12 @@
       },
       "AiKnowledgeDocument": {
         "properties": {
+          "category": {
+            "default": "",
+            "maxLength": 64,
+            "title": "类别",
+            "type": "string"
+          },
           "chunk_count": {
             "readOnly": true,
             "title": "分块数",
@@ -986,6 +992,23 @@
             "title": "节点名称",
             "type": "string"
           },
+          "node_type": {
+            "default": {
+              "label": "审批节点",
+              "value": "approval"
+            },
+            "description": null,
+            "properties": {
+              "label": {
+                "type": "string"
+              },
+              "value": {
+                "type": "string"
+              }
+            },
+            "title": "节点类型",
+            "type": "object"
+          },
           "order": {
             "default": 1,
             "maximum": 2147483647,
@@ -1083,6 +1106,12 @@
             "description": "当前用户在当前节点的待办任务（仅 PENDING 实例有意义；非待办返回 null）。",
             "readOnly": true,
             "title": "我的任务"
+          },
+          "node_assignees": {
+            "additionalProperties": {},
+            "title": "发起人自选审批人",
+            "type": "object",
+            "writeOnly": true
           },
           "pk": {
             "format": "uuid",
@@ -6565,6 +6594,11 @@
             "title": "表单 Schema 版本",
             "type": "integer"
           },
+          "select_nodes": {
+            "items": {},
+            "readOnly": true,
+            "type": "array"
+          },
           "status": {
             "description": null,
             "properties": {
@@ -6596,6 +6630,7 @@
           "instance",
           "pk",
           "schema_version",
+          "select_nodes",
           "status",
           "updated_time"
         ],
@@ -9103,6 +9138,12 @@
       },
       "PatchedAiKnowledgeDocument": {
         "properties": {
+          "category": {
+            "default": "",
+            "maxLength": 64,
+            "title": "类别",
+            "type": "string"
+          },
           "chunk_count": {
             "readOnly": true,
             "title": "分块数",
@@ -19072,7 +19113,7 @@
     },
     "/api/ai/assistant/ask/stream": {
       "post": {
-        "description": "文档问答流式\n\nSSE：事件序 meta → reasoning* → delta* → done | error\n\n与 `ask` 同口径：门禁/校验错误在响应头发出前返回 JSON 1001（前端按普通\n接口错误提示）；流内失败（LLM 中断/只有思考）转 error 事件（头已发出，\n无法再改状态码）。事件载荷：reasoning/delta 为 `{\"delta\": \"...\"}`，\ndone 为 `{\"answer\", \"sources\"}`。\n\n**异步事件源**：LLM 增量经 ``AsyncChatCompletionsClient`` 在\n事件循环内 await（帧组装零线程占用，数百并发流不再受线程池上限约束）；\n流内 DB 写（审计/落库）经 ``sync_to_async`` 保持线程本地连接语义。",
+        "description": "文档问答流式\n\nSSE：事件序 meta → reasoning* → delta* → done | error\n\n与 `ask` 同口径：门禁/校验错误在响应头发出前返回 JSON 1001（前端按普通\n接口错误提示）；流内失败（LLM 中断/只有思考）转 error 事件（头已发出，\n无法再改状态码）。事件载荷：reasoning/delta 为 `{\"delta\": \"...\"}`，\ndone 为 `{\"answer\", \"sources\"}`。\n\n**异步事件源**：LLM 增量经 ``AsyncChatCompletionsClient`` 在事件循环内 await（帧组装零线程占用，\n数百并发流不再受线程池上限约束）；流内 DB 写（审计/落库）经 ``sync_to_async`` 保持线程本地连接语义。",
         "operationId": "api_ai_assistant_ask_stream_create",
         "parameters": [
           {
@@ -19444,6 +19485,122 @@
         ]
       }
     },
+    "/api/ai/assistant/conversations": {
+      "delete": {
+        "description": "助手会话列表\n\nGET 列表 / POST 新建或重命名 / DELETE 删除\n\n- GET：按入口返回当前用户的会话（活跃倒序，含消息数）；\n- POST：``{feature, id?, title?}``——带 id 为重命名，不带为新建；\n- DELETE：``?id=`` 删除会话及其消息（级联）。",
+        "operationId": "api_ai_assistant_conversations_destroy",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "number"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requestId": {
+                      "type": "string"
+                    },
+                    "timestamp": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "CookieJWTAuthentication": []
+          }
+        ],
+        "tags": [
+          "AiAssistantViewSet"
+        ]
+      },
+      "get": {
+        "description": "助手会话列表\n\nGET 列表 / POST 新建或重命名 / DELETE 删除\n\n- GET：按入口返回当前用户的会话（活跃倒序，含消息数）；\n- POST：``{feature, id?, title?}``——带 id 为重命名，不带为新建；\n- DELETE：``?id=`` 删除会话及其消息（级联）。",
+        "operationId": "api_ai_assistant_conversations_retrieve",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "number"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requestId": {
+                      "type": "string"
+                    },
+                    "timestamp": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "CookieJWTAuthentication": []
+          }
+        ],
+        "tags": [
+          "AiAssistantViewSet"
+        ]
+      },
+      "post": {
+        "description": "助手会话列表\n\nGET 列表 / POST 新建或重命名 / DELETE 删除\n\n- GET：按入口返回当前用户的会话（活跃倒序，含消息数）；\n- POST：``{feature, id?, title?}``——带 id 为重命名，不带为新建；\n- DELETE：``?id=`` 删除会话及其消息（级联）。",
+        "operationId": "api_ai_assistant_conversations_create",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "number"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requestId": {
+                      "type": "string"
+                    },
+                    "timestamp": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "CookieJWTAuthentication": []
+          }
+        ],
+        "tags": [
+          "AiAssistantViewSet"
+        ]
+      }
+    },
     "/api/ai/assistant/daily-report": {
       "get": {
         "description": "AI 日报\n\n首页日报卡数据：观测指标实时聚合 + 最近一期 LLM 摘要（缓存，无同步\nLLM 调用）；开关 AI_DAILY_REPORT_ENABLED 默认关，关闭时仅返回\n``enabled: false``。摘要由周期任务每日生成（ai/tasks.py），只读聚合、\n不触发任何写动作；权限点与 status 共用同一路径正则（见菜单种子）。",
@@ -19484,10 +19641,128 @@
         ]
       }
     },
+    "/api/ai/assistant/feedback": {
+      "post": {
+        "description": "回答反馈\n\n对 assistant 消息点赞/点踩/取消（up/down/空），落库供质量观测",
+        "operationId": "api_ai_assistant_feedback_create",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "number"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requestId": {
+                      "type": "string"
+                    },
+                    "timestamp": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "CookieJWTAuthentication": []
+          }
+        ],
+        "tags": [
+          "AiAssistantViewSet"
+        ]
+      }
+    },
     "/api/ai/assistant/history": {
+      "delete": {
+        "description": "助手页对话历史\n\n按会话（feature + conversation_id）分页，只返回当前用户自己的消息流\n\n契约：时间正序返回最近一页，``has_more`` 为真时用 ``before_id=最早一条 id``\n继续向上翻页（与聊天室历史同口径）；不传 conversation_id 时按入口\n全量（兼容存量调用与「历史对话」迁移数据）。\n\nDELETE 为清空：删除指定会话（或该入口全部）的消息，只作用于当前用户，\n返回删除条数。",
+        "operationId": "api_ai_assistant_history_destroy",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "number"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requestId": {
+                      "type": "string"
+                    },
+                    "timestamp": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "CookieJWTAuthentication": []
+          }
+        ],
+        "tags": [
+          "AiAssistantViewSet"
+        ]
+      },
       "get": {
-        "description": "助手页对话历史\n\n按入口（feature）分页，只返回当前用户自己的消息流\n\n契约：时间正序返回最近一页，``has_more`` 为真时用 ``before_id=最早一条 id``\n继续向上翻页（与聊天室历史同口径）。",
+        "description": "助手页对话历史\n\n按会话（feature + conversation_id）分页，只返回当前用户自己的消息流\n\n契约：时间正序返回最近一页，``has_more`` 为真时用 ``before_id=最早一条 id``\n继续向上翻页（与聊天室历史同口径）；不传 conversation_id 时按入口\n全量（兼容存量调用与「历史对话」迁移数据）。\n\nDELETE 为清空：删除指定会话（或该入口全部）的消息，只作用于当前用户，\n返回删除条数。",
         "operationId": "api_ai_assistant_history_retrieve",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "number"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requestId": {
+                      "type": "string"
+                    },
+                    "timestamp": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "CookieJWTAuthentication": []
+          }
+        ],
+        "tags": [
+          "AiAssistantViewSet"
+        ]
+      }
+    },
+    "/api/ai/assistant/messages": {
+      "delete": {
+        "description": "删除对话消息\n\n单条删除（``?id=``）或会话截断（``?conversation_id=&from_id=``，删除该条及之后）\n\n编辑重发与替换式重新生成共用截断语义；只作用于当前用户的消息。",
+        "operationId": "api_ai_assistant_messages_destroy",
         "responses": {
           "200": {
             "content": {
@@ -19724,6 +19999,46 @@
         ]
       }
     },
+    "/api/ai/assistant/source": {
+      "get": {
+        "description": "引用原文\n\n按知识块路径与序号返回引用块全文（消息出处点击溯源）\n\n出处载荷只携带 path/chunk_index（消息契约不变），点击时按需回查；\n块已随文档删除/重建更新时返回可读提示。",
+        "operationId": "api_ai_assistant_source_retrieve",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "number"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requestId": {
+                      "type": "string"
+                    },
+                    "timestamp": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "CookieJWTAuthentication": []
+          }
+        ],
+        "tags": [
+          "AiAssistantViewSet"
+        ]
+      }
+    },
     "/api/ai/assistant/status": {
       "get": {
         "description": "助手状态\n\n开关/配置/知识库规模/动作可用性（前端渲染未配置引导与 /do 提示）",
@@ -19849,6 +20164,13 @@
         "description": "获取{cls}的列表",
         "operationId": "api_ai_knowledge_documents_list",
         "parameters": [
+          {
+            "in": "query",
+            "name": "category",
+            "schema": {
+              "type": "string"
+            }
+          },
           {
             "in": "query",
             "name": "created_time_after",
@@ -20732,6 +21054,75 @@
       "get": {
         "description": "仓库文档同步运行状态\n\n轮询端点：state + 终态同步摘要",
         "operationId": "api_ai_knowledge_documents_sync_repo_status_retrieve",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "number"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requestId": {
+                      "type": "string"
+                    },
+                    "timestamp": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "CookieJWTAuthentication": []
+          }
+        ],
+        "tags": [
+          "AiKnowledgeDocumentViewSet"
+        ]
+      }
+    },
+    "/api/ai/knowledge-documents/test-retrieve": {
+      "post": {
+        "description": "检索测试\n\n按问题跑一次真实检索（词频 + 可用时的向量混合），返回命中块与分数\n\n管理端验证知识库问答效果用：与问答链路同源检索（含查询侧停用词过滤），\n结果按分数降序，preview 为块内容摘要。",
+        "operationId": "api_ai_knowledge_documents_test_retrieve_create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AiKnowledgeDocument"
+              }
+            },
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "$ref": "#/components/schemas/AiKnowledgeDocument"
+              }
+            },
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/AiKnowledgeDocument"
+              }
+            },
+            "text/csv": {
+              "schema": {
+                "$ref": "#/components/schemas/AiKnowledgeDocument"
+              }
+            },
+            "text/xlsx": {
+              "schema": {
+                "$ref": "#/components/schemas/AiKnowledgeDocument"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "content": {
@@ -33649,6 +34040,46 @@
         ]
       }
     },
+    "/api/chat/ai/clear": {
+      "post": {
+        "description": "新对话\n\n清空当前用户 AI 助手房间的全部消息\n\n多轮上下文取自房间历史（``history_messages``），清空即隔离；返回删除条数。\n房间冗余列（last_message / last_message_time）同步重置——否则侧栏预览\n仍显示已清空的旧消息（与撤回清理同口径）。",
+        "operationId": "api_chat_ai_clear_create",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "number"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requestId": {
+                      "type": "string"
+                    },
+                    "timestamp": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "CookieJWTAuthentication": []
+          }
+        ],
+        "tags": [
+          "ChatAiViewSet"
+        ]
+      }
+    },
     "/api/chat/ai/message": {
       "post": {
         "description": "提问\n\n用户消息与 AI 回复双条落库并广播（刷新可续聊，附引用来源）\n\n降级口径：LLM 失败/知识库无命中 → 落一条 system 消息（前端可见），\nREST 同时返回 code=1001 与可读 detail，不静默吞掉。",
@@ -37982,31 +38413,60 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/DynamicFormSubmission"
+                "description": "重新提交：绑定流程含自选审批人节点时的选择（缺省沿用原单快照）",
+                "properties": {
+                  "node_assignees": {
+                    "type": "object"
+                  }
+                },
+                "type": "object"
               }
             },
             "application/x-www-form-urlencoded": {
               "schema": {
-                "$ref": "#/components/schemas/DynamicFormSubmission"
+                "description": "重新提交：绑定流程含自选审批人节点时的选择（缺省沿用原单快照）",
+                "properties": {
+                  "node_assignees": {
+                    "type": "object"
+                  }
+                },
+                "type": "object"
               }
             },
             "multipart/form-data": {
               "schema": {
-                "$ref": "#/components/schemas/DynamicFormSubmission"
+                "description": "重新提交：绑定流程含自选审批人节点时的选择（缺省沿用原单快照）",
+                "properties": {
+                  "node_assignees": {
+                    "type": "object"
+                  }
+                },
+                "type": "object"
               }
             },
             "text/csv": {
               "schema": {
-                "$ref": "#/components/schemas/DynamicFormSubmission"
+                "description": "重新提交：绑定流程含自选审批人节点时的选择（缺省沿用原单快照）",
+                "properties": {
+                  "node_assignees": {
+                    "type": "object"
+                  }
+                },
+                "type": "object"
               }
             },
             "text/xlsx": {
               "schema": {
-                "$ref": "#/components/schemas/DynamicFormSubmission"
+                "description": "重新提交：绑定流程含自选审批人节点时的选择（缺省沿用原单快照）",
+                "properties": {
+                  "node_assignees": {
+                    "type": "object"
+                  }
+                },
+                "type": "object"
               }
             }
-          },
-          "required": true
+          }
         },
         "responses": {
           "200": {
@@ -38065,9 +38525,12 @@
           "content": {
             "application/json": {
               "schema": {
-                "description": "草稿提交：按 schema 严格校验的数据（缺省沿用草稿已存数据）",
+                "description": "草稿提交：按 schema 严格校验的数据（缺省沿用草稿已存数据）；node_assignees 为绑定流程自选审批人节点的选择",
                 "properties": {
                   "data": {
+                    "type": "object"
+                  },
+                  "node_assignees": {
                     "type": "object"
                   }
                 },
@@ -38076,9 +38539,12 @@
             },
             "application/x-www-form-urlencoded": {
               "schema": {
-                "description": "草稿提交：按 schema 严格校验的数据（缺省沿用草稿已存数据）",
+                "description": "草稿提交：按 schema 严格校验的数据（缺省沿用草稿已存数据）；node_assignees 为绑定流程自选审批人节点的选择",
                 "properties": {
                   "data": {
+                    "type": "object"
+                  },
+                  "node_assignees": {
                     "type": "object"
                   }
                 },
@@ -38087,9 +38553,12 @@
             },
             "multipart/form-data": {
               "schema": {
-                "description": "草稿提交：按 schema 严格校验的数据（缺省沿用草稿已存数据）",
+                "description": "草稿提交：按 schema 严格校验的数据（缺省沿用草稿已存数据）；node_assignees 为绑定流程自选审批人节点的选择",
                 "properties": {
                   "data": {
+                    "type": "object"
+                  },
+                  "node_assignees": {
                     "type": "object"
                   }
                 },
@@ -38098,9 +38567,12 @@
             },
             "text/csv": {
               "schema": {
-                "description": "草稿提交：按 schema 严格校验的数据（缺省沿用草稿已存数据）",
+                "description": "草稿提交：按 schema 严格校验的数据（缺省沿用草稿已存数据）；node_assignees 为绑定流程自选审批人节点的选择",
                 "properties": {
                   "data": {
+                    "type": "object"
+                  },
+                  "node_assignees": {
                     "type": "object"
                   }
                 },
@@ -38109,9 +38581,12 @@
             },
             "text/xlsx": {
               "schema": {
-                "description": "草稿提交：按 schema 严格校验的数据（缺省沿用草稿已存数据）",
+                "description": "草稿提交：按 schema 严格校验的数据（缺省沿用草稿已存数据）；node_assignees 为绑定流程自选审批人节点的选择",
                 "properties": {
                   "data": {
+                    "type": "object"
+                  },
+                  "node_assignees": {
                     "type": "object"
                   }
                 },

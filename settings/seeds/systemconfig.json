@@ -29,7 +29,7 @@
     "LogoMode": "icon",
     "FullLogoHeight": 32,
     "LogoSourceDark": "",
-    "TagsStyle": "chrome",
+    "TagsStyle": "smart",
     "ThemeMode": "light",
     "HideFooter": false,
     "FooterFixed": false,

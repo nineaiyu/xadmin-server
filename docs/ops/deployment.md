@@ -31,7 +31,7 @@ pip install --no-deps -e ./packages/xadmin-common
 依赖服务：PostgreSQL（或 SQLite）+ Redis。本地快速起 Redis：
 
 ```shell
-docker run -d --name xadmin-redis -p 6379:6379 redis:8.10.2
+docker run -d --name xadmin-redis -p 6379:6379 redis:8.10.4
 ```
 
 ### 1.2 配置与初始化

@@ -100,20 +100,34 @@ class ApprovalFlowNodeManager(models.Manager):
 class ApprovalFlowNode(DbAuditModel):
     """流程节点：顺序由 order 决定，condition 命中才经过该节点（空 = 无条件）。
 
-    - approve_type：OR（或签，任一通过即节点通过）/ AND（会签，全部通过才通过）；
+    - node_type：approval（审批节点，默认）/ fork（并行网关，routes 每条命中
+      路由开启一个并行分支）/ join（汇聚节点，等待最近并行网关的全部分支完成）；
+    - approve_type：OR（或签，任一通过即节点通过）/ AND（会签，全部通过才通过）/
+      RATIO（比例会签）/ SEQ（依次会签，按候选人顺序逐人产生待办）；
     - assignee_type：role（角色 code）/ user（用户名，逗号分隔）/ leader（申请人
       所在部门 leader）/ field（表单字段 key，值为用户名或用户名列表）/ post
-      （岗位 code，逗号分隔；按 UserInfo.posts 解析，不参与权限判定）；
+      （岗位 code，逗号分隔；按 UserInfo.posts 解析，不参与权限判定）/
+      select（发起人自选：assignee_value 为可选候选池，空 = 任意启用用户）；
     - timeout_hours：>0 时超时未处理由 beat 任务提醒当前节点审批人（每任务每日一次）；
     - timeout_action：超时自动动作（提醒之外的分支执行，见 periodic.execute_timeout_actions）；
     - version_from / version_to：定义有效区间（改版 = 旧行收口 + 新版本落新行，不删行）。
     """
+
+    class NodeType(models.TextChoices):
+        APPROVAL = "approval", _("Approval node")
+        # 并行网关（分支）：routes 逐条求值，命中的每条路由开启一个并行分支；
+        # 分支区间 = 按 target 升序覆盖到汇聚节点之前（不支持嵌套并行）
+        FORK = "fork", _("Parallel fork")
+        # 汇聚节点：等待同一并行网关的全部分支完成后继续推进
+        JOIN = "join", _("Parallel join")
 
     class ApproveType(models.TextChoices):
         OR = "OR", _("Any approver")
         AND = "AND", _("All approvers")
         # 比例会签：通过人数 / 候选总数 ≥ approve_ratio% 即节点通过（ratio=100 退化为 AND）
         RATIO = "RATIO", _("Ratio approvers")
+        # 依次会签：候选人按解析顺序逐一产生待办，前一人通过后下一人才收到待办
+        SEQ = "SEQ", _("Sequential approvers")
 
     class AssigneeType(models.TextChoices):
         ROLE = "role", _("Role")
@@ -121,6 +135,7 @@ class ApprovalFlowNode(DbAuditModel):
         LEADER = "leader", _("Leader")
         FIELD = "field", _("Form field")
         POST = "post", _("Post")
+        SELECT = "select", _("Selected by initiator")
 
     class TimeoutAction(models.TextChoices):
         """超时自动动作（timeout_hours 到点后由 beat 按分支执行；none = 仅提醒）。"""
@@ -139,6 +154,8 @@ class ApprovalFlowNode(DbAuditModel):
     )
     name = models.CharField(_("Node name"), max_length=64)
     order = models.IntegerField(_("Node order"), default=1)
+    # 节点类型：审批 / 并行分支 / 汇聚（fork/join 不产生待办，仅编排路径）
+    node_type = models.CharField(_("Node type"), max_length=16, choices=NodeType.choices, default=NodeType.APPROVAL)
     approve_type = models.CharField(
         _("Approve type"), max_length=5, choices=ApproveType.choices, default=ApproveType.OR
     )

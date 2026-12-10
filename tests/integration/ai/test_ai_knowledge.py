@@ -129,6 +129,33 @@ class TestUpload:
 
 
 class TestPreviewAndList:
+    def test_retrieve_test_endpoint(self, auth_client):
+        """检索测试台：返回与问答链路同源的命中块（title/path/score/preview）。"""
+        _upload(auth_client)
+        body = auth_client.post(
+            f"{KNOWLEDGE_URL}/test-retrieve", {"question": "报表导出在哪里看"}, format="json"
+        ).json()
+        assert body["code"] == 1000, body
+        results = body["data"]["results"]
+        assert results and results[0]["path"].startswith("upload/")
+        assert "score" in results[0] and results[0]["preview"]
+        # 提问停用词不计入命中：无关提问返回空列表而非报错
+        empty = auth_client.post(f"{KNOWLEDGE_URL}/test-retrieve", {"question": "请解释一下什么是它？"}, format="json")
+        assert empty.json()["data"]["results"] == []
+        # 空问题被拒绝
+        assert (
+            auth_client.post(f"{KNOWLEDGE_URL}/test-retrieve", {"question": ""}, format="json").json()["code"] == 1001
+        )
+
+    def test_query_stop_tokens_do_not_trigger_false_hits(self, auth_client):
+        """提问词（什么/解释/一下…）不计入命中：纯提问措辞不误命中知识块。"""
+        _upload(auth_client)
+        # 查询词元被停用词过滤后，剩余词元不在语料中 → 无命中（真实模型冒烟中
+        # 「解释量子纠缠」曾因提问词凑够阈值误命中入职指南）
+        assert retrieve("请解释一下什么是它？") == []
+        # 实义词保留：正常问题仍命中
+        assert retrieve("报表导出在哪里看")
+
     def test_retrieve_returns_content_and_chunks(self, auth_client):
         doc_pk = _upload(auth_client).json()["data"]["pk"]
         body = auth_client.get(f"{KNOWLEDGE_URL}/{doc_pk}").json()["data"]
@@ -154,6 +181,35 @@ class TestPreviewAndList:
         rows = auth_client.get(KNOWLEDGE_URL).json()["data"]["results"]
         assert rows and "content" not in rows[0] and "chunks" not in rows[0]
         assert rows[0]["chunk_count"] == 3
+
+
+class TestCategory:
+    def test_upload_with_category_and_filter(self, auth_client):
+        """上传带分类 + 列表按分类筛选（自由文本分组）。"""
+        response = auth_client.post(
+            KNOWLEDGE_URL, {"name": "制度文档", "content": DOC_CONTENT, "category": "制度"}, format="json"
+        )
+        assert response.status_code == 200, response.data
+        listed = auth_client.get(f"{KNOWLEDGE_URL}?category=制度").json()["data"]["results"]
+        assert listed and listed[0]["category"] == "制度"
+        # 同名覆盖未带分类时保留原分类（避免覆盖丢分组）
+        auth_client.post(KNOWLEDGE_URL, {"name": "制度文档", "content": DOC_CONTENT + "\n补充"}, format="json")
+        still = auth_client.get(f"{KNOWLEDGE_URL}?category=制度").json()["data"]["results"]
+        assert still and still[0]["category"] == "制度"
+
+    def test_category_explicit_clear_and_patch(self, auth_client):
+        """分类语义：显式空串清空；PATCH 可改；未传保留。"""
+        auth_client.post(KNOWLEDGE_URL, {"name": "分类文档", "content": DOC_CONTENT, "category": "制度"}, format="json")
+        doc = AiKnowledgeDocument.objects.get(title="分类文档")
+        # 同名覆盖显式传空串 = 清空
+        auth_client.post(KNOWLEDGE_URL, {"name": "分类文档", "content": DOC_CONTENT, "category": ""}, format="json")
+        doc.refresh_from_db()
+        assert doc.category == ""
+        # 管理端直接修改分类
+        patched = auth_client.patch(f"{KNOWLEDGE_URL}/{doc.pk}", {"category": "研发"}, format="json")
+        assert patched.status_code == 200, patched.data
+        doc.refresh_from_db()
+        assert doc.category == "研发"
 
 
 class TestDeleteAndToggle:

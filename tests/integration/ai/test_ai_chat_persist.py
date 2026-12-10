@@ -301,6 +301,25 @@ class TestPersistJsonSafe:
         assert isinstance(row.extra["nl_run"]["rows"][0]["dept"], str)
 
 
+class TestLegacySources:
+    def test_string_sources_normalized(self, superuser, auth_client):
+        """历史演示数据把出处存成裸字符串：读取侧归一为契约对象（path 空 = 不可溯源）。"""
+        from ai.services.assistant.ai_chat import message_payload
+
+        row = AiChatMessage.objects.create(
+            feature="docs",
+            role="assistant",
+            content="ok",
+            extra={"demo": True, "sources": ["演示-新员工入职指南"]},
+            creator=superuser,
+            modifier=superuser,
+        )
+        expected = [{"title": "演示-新员工入职指南", "path": "", "chunk_index": 0}]
+        assert message_payload(row)["extra"]["sources"] == expected
+        listed = auth_client.get(f"{ASSISTANT_URL}/history?feature=docs").json()["data"]["results"]
+        assert listed[-1]["extra"]["sources"] == expected
+
+
 class TestToolsCatalog:
     def test_tools_schema_for_superuser(self, superuser, auth_client, settings):
         settings.AI_ACTION_ENABLED = True

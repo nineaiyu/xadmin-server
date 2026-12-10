@@ -18,7 +18,7 @@ name: xadmin-web
 #   与主栈共享的 media 目录：${VOLUME_DIR}/xadmin-server/data/upload（只读挂载）
 services:
   xadmin-web:
-    image: registry.cn-beijing.aliyuncs.com/nineaiyu/nginx:1.31.5-alpine
+    image: registry.cn-beijing.aliyuncs.com/nineaiyu/nginx:1.31.10-alpine
     container_name: xadmin-web
     restart: always
     ports:

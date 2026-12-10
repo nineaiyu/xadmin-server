@@ -1210,7 +1210,7 @@
    "modifier": 1,
    "dept_belong": null,
    "title": "menus.webhookSubscription",
-   "icon": "ep:connection",
+   "icon": "ri:webhook-line",
    "r_svg_name": null,
    "is_show_menu": true,
    "is_show_parent": false,
