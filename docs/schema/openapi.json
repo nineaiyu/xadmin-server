@@ -300,7 +300,8 @@
       "AiKnowledgeDocument": {
         "properties": {
           "category": {
-            "readOnly": true,
+            "default": "",
+            "maxLength": 64,
             "title": "类别",
             "type": "string"
           },
@@ -403,7 +404,6 @@
           }
         },
         "required": [
-          "category",
           "chunk_count",
           "chunks",
           "content",
@@ -9110,7 +9110,8 @@
       "PatchedAiKnowledgeDocument": {
         "properties": {
           "category": {
-            "readOnly": true,
+            "default": "",
+            "maxLength": 64,
             "title": "类别",
             "type": "string"
           },
@@ -19083,7 +19084,7 @@
     },
     "/api/ai/assistant/ask/stream": {
       "post": {
-        "description": "文档问答流式\n\nSSE：事件序 meta → reasoning* → delta* → done | error\n\n与 `ask` 同口径：门禁/校验错误在响应头发出前返回 JSON 1001（前端按普通\n接口错误提示）；流内失败（LLM 中断/只有思考）转 error 事件（头已发出，\n无法再改状态码）。事件载荷：reasoning/delta 为 `{\"delta\": \"...\"}`，\ndone 为 `{\"answer\", \"sources\"}`。\n\n**异步事件源**：LLM 增量经 ``AsyncChatCompletionsClient`` 在\n事件循环内 await（帧组装零线程占用，数百并发流不再受线程池上限约束）；\n流内 DB 写（审计/落库）经 ``sync_to_async`` 保持线程本地连接语义。",
+        "description": "文档问答流式\n\nSSE：事件序 meta → reasoning* → delta* → done | error\n\n与 `ask` 同口径：门禁/校验错误在响应头发出前返回 JSON 1001（前端按普通\n接口错误提示）；流内失败（LLM 中断/只有思考）转 error 事件（头已发出，\n无法再改状态码）。事件载荷：reasoning/delta 为 `{\"delta\": \"...\"}`，\ndone 为 `{\"answer\", \"sources\"}`。\n\n**异步事件源**：LLM 增量经 ``AsyncChatCompletionsClient`` 在事件循环内 await（帧组装零线程占用，\n数百并发流不再受线程池上限约束）；流内 DB 写（审计/落库）经 ``sync_to_async`` 保持线程本地连接语义。",
         "operationId": "api_ai_assistant_ask_stream_create",
         "parameters": [
           {
@@ -34012,7 +34013,7 @@
     },
     "/api/chat/ai/clear": {
       "post": {
-        "description": "新对话\n\n清空当前用户 AI 助手房间的全部消息\n\n多轮上下文取自房间历史（``history_messages``），清空即隔离；返回删除条数。",
+        "description": "新对话\n\n清空当前用户 AI 助手房间的全部消息\n\n多轮上下文取自房间历史（``history_messages``），清空即隔离；返回删除条数。\n房间冗余列（last_message / last_message_time）同步重置——否则侧栏预览\n仍显示已清空的旧消息（与撤回清理同口径）。",
         "operationId": "api_chat_ai_clear_create",
         "responses": {
           "200": {
