@@ -290,9 +290,12 @@ class TestValidate:
         # 2026-12 助手页「新对话」清空历史端点：新增 clearHistory:AiAssistant 权限点（菜单 +1、权限点 +1）
         # 2026-12 知识库检索测试台：新增 testRetrieve:AiKnowledge 权限点（菜单 +1、权限点 +1）
         # 2026-12 多会话管理：conversations/feedback/messages 权限点 +3；聊天室 AI 新对话 clear:ChatRoom +1（菜单 +4、权限点 +4）
+        # 2026-12 审批增强：新增 node_type / node_assignees / sequence / branch_key / branch_state
+        # 等字段树，并随 sync_field_permissions --app approval,dataset --update-seed 带入两个应用
+        # 既有字段树的历史漂移（字段 +55、字段权限 grant +2；非本轮语义变更）
         assert summary.totals["menu"] == 754
-        assert summary.totals["field"] == 2162
-        assert summary.totals["grant"] == 250
+        assert summary.totals["field"] == 2217
+        assert summary.totals["grant"] == 252
         assert summary.permission_total == 675
 
 

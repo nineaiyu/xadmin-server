@@ -21,7 +21,8 @@ SCHEMA = {
     ]
 }
 
-#: instance 供「我的填报」撤回按钮判定（PENDING + 绑定流程才可撤回）
+#: instance 供「我的填报」撤回按钮判定（PENDING + 绑定流程才可撤回）；
+#: select_nodes 供草稿提交 / 驳回重提弹选人框（发起人自选节点）
 LIST_KEYS = {
     "pk",
     "form",
@@ -30,6 +31,7 @@ LIST_KEYS = {
     "data",
     "status",
     "instance",
+    "select_nodes",
     "creator",
     "created_time",
     "updated_time",
