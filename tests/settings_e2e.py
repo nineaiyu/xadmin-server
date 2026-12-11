@@ -82,8 +82,12 @@ SECURITY_RESET_PASSWORD_CAPTCHA_ENABLED = False
 # 必须同时配置专用 token，请求头不匹配一律 404。
 CAPTCHA_INSPECT_ENABLED = True
 CAPTCHA_INSPECT_TOKEN = "e2e-captcha-inspect-token"
-# Vite 前端源与测试 API 源不同，显式放行本地前端 Origin
-CAPTCHA_ALLOWED_ORIGINS = "http://localhost:8848,http://127.0.0.1:8848"
+# Vite 前端源与测试 API 源不同，显式放行本地前端 Origin。
+# E2E 并行/矩阵分片的前端端口为 8848 + 2*i（i=0..3），验证码挑战用例可能落在
+# 任一分片，白名单必须覆盖全部分片端口，否则挑战校验按来源拒绝（用例失败）
+CAPTCHA_ALLOWED_ORIGINS = ",".join(
+    f"http://{host}:{port}" for port in (8848, 8850, 8852, 8854) for host in ("localhost", "127.0.0.1")
+)
 # 风险层固定 off：E2E 的验证流量全部落日志，不能让影子决策/加签强制影响既有用例
 CAPTCHA_RISK_MODE = "off"
 # 前端经 vite 代理访问 daphne（REMOTE_ADDR=127.0.0.1）：信任回环代理后，
