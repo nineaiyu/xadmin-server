@@ -207,7 +207,7 @@ class TestSupplyChainWiring:
         text = PUBLISH_WORKFLOW.read_text(encoding="utf-8")
         assert _uses_action(text, "anchore/sbom-action", "v0"), "发布 workflow 缺少内核包 SBOM 生成步骤"
         assert "cyclonedx-json" in text, "内核包 SBOM 应为 CycloneDX JSON（覆盖 wheel 依赖树）"
-        assert _uses_action(text, "actions/attest-build-provenance", "v2"), "发布 workflow 缺少构建溯源 attestation"
+        assert _uses_action(text, "actions/attest-build-provenance", "v4"), "发布 workflow 缺少构建溯源 attestation"
         assert "subject-path:" in text, "内核产物溯源应指定 subject-path（wheel + sdist）"
         assert "dist/*.whl" in text and "dist/*.tar.gz" in text, "内核溯源主体应覆盖 wheel 与 sdist"
 
@@ -215,7 +215,7 @@ class TestSupplyChainWiring:
         text = PUBLISH_WORKFLOW.read_text(encoding="utf-8")
         for scope in ("contents: write", "id-token: write", "attestations: write"):
             assert scope in text, f"发布 workflow 缺少权限 {scope}（attestation / Release 所需）"
-        assert _uses_action(text, "softprops/action-gh-release", "v2"), "发布 workflow 缺少内核 Release 步骤"
+        assert _uses_action(text, "softprops/action-gh-release", "v3"), "发布 workflow 缺少内核 Release 步骤"
         assert "common-v" in text, "内核 Release tag 应为 common-v<版本>"
         assert "prerelease: true" in text, "内核 Release 必须标记 prerelease，避免污染平台发布 latest 端点"
         assert "inputs.dry_run == false" in text, "Release 步骤应由 dry-run 开关门控（dry-run 不建 Release）"
@@ -224,12 +224,12 @@ class TestSupplyChainWiring:
         text = BUILD_IMAGE_WORKFLOW.read_text(encoding="utf-8")
         assert "id: push" in text, "镜像构建步骤缺少 id（attestation 需要读取 digest 输出）"
         assert "steps.push.outputs.digest" in text, "镜像溯源应取推送步骤的 digest（多架构为索引摘要）"
-        assert _uses_action(text, "actions/attest-build-provenance", "v2"), "镜像 workflow 缺少构建溯源 attestation"
+        assert _uses_action(text, "actions/attest-build-provenance", "v4"), "镜像 workflow 缺少构建溯源 attestation"
         assert "nineaiyu/xadmin-server" in text, "镜像溯源主体应为服务端镜像名"
         for scope in ("id-token: write", "attestations: write"):
             assert scope in text, f"镜像 workflow 缺少权限 {scope}"
         # Release 附件上传仍走 contents：确认既有 softprops 步骤未被破坏
-        assert "contents: write" in text and _uses_action(text, "softprops/action-gh-release", "v2")
+        assert "contents: write" in text and _uses_action(text, "softprops/action-gh-release", "v3")
 
     def test_client_build_image_workflow_attests_image_provenance(self):
         if not CLIENT_BUILD_IMAGE_WORKFLOW.is_file():
@@ -237,7 +237,7 @@ class TestSupplyChainWiring:
         text = CLIENT_BUILD_IMAGE_WORKFLOW.read_text(encoding="utf-8")
         assert "id: push" in text, "客户端镜像构建步骤缺少 id"
         assert "steps.push.outputs.digest" in text, "客户端镜像溯源应取推送步骤的 digest"
-        assert _uses_action(text, "actions/attest-build-provenance", "v2"), (
+        assert _uses_action(text, "actions/attest-build-provenance", "v4"), (
             "客户端镜像 workflow 缺少构建溯源 attestation"
         )
         assert "nineaiyu/xadmin-client" in text, "客户端镜像溯源主体应为客户端镜像名"
