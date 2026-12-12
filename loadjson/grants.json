@@ -27,10 +27,8 @@
       "SwaggerApiDocs",
       "SystemFlower",
       "UserInfo",
-      "logs",
       "permissions",
-      "system",
-      "systemNoticeDir"
+      "system"
     ],
     "test": [
       "About",

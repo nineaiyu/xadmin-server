@@ -45,11 +45,11 @@ pytestmark = pytest.mark.django_db
 #  2026-10 种子授权补全（授权种子补全）：admin 补通讯录/我的管辖/标签/数据字典/模块管理
 #  5 页与对应权限点 + 部门管理员任命/我的管辖视角动作，302 → 338
 #  2026-11 改密口令加密挑战端点：admin/default 补 passwordChallenge:UserInfo（338 → 339 / 33 → 34）
-EXPECTED_ROLE_MENUS = {"admin": 339, "test": 87, "default": 34, "demo": 67}
+EXPECTED_ROLE_MENUS = {"admin": 339, "test": 87, "default": 34, "demo": 65}
 
 #: 装载后的库内授权规模：种子声明 + 菜单分组后自动补齐的祖先目录
 #: （admin +7、test +5、demo +5、default +2——分组目录按角色实际持有的页面补齐）
-EXPECTED_ROLE_MENUS_AFTER_SEED = {"admin": 346, "test": 92, "default": 36, "demo": 72}
+EXPECTED_ROLE_MENUS_AFTER_SEED = {"admin": 346, "test": 92, "default": 36, "demo": 70}
 
 
 class TestAncestorRepair:
@@ -82,6 +82,47 @@ class TestAncestorRepair:
         assert role.menu.filter(pk=root.pk).exists()
         # 幂等：再次执行不产生新增
         assert ensure_granted_menu_ancestors() == 0
+
+
+class TestOrphanDirPrune:
+    """无子页面的空目录授权：侧栏会出现点进去错页/空白的入口，装载收尾必须清掉。"""
+
+    def test_orphan_dir_is_removed_and_frame_dir_kept(self):
+        from identity.models import UserRole
+        from system.models import Menu, MenuMeta
+        from system.services.seeding.grants import prune_orphan_menu_dirs
+
+        orphan = Menu.objects.create(
+            name="orphan-dir-x", path="/orphan-x", menu_type=0, rank=1, meta=MenuMeta.objects.create(title="孤儿目录")
+        )
+        frame = Menu.objects.create(
+            name="frame-dir-x",
+            path="/frame-x",
+            menu_type=0,
+            rank=2,
+            meta=MenuMeta.objects.create(title="帧页", frame_url="https://example.com"),
+        )
+        parent = Menu.objects.create(
+            name="parent-dir-x", path="/parent-x", menu_type=0, rank=3, meta=MenuMeta.objects.create(title="父目录")
+        )
+        child = Menu.objects.create(
+            name="child-page-x",
+            path="/parent-x/child",
+            menu_type=1,
+            rank=1,
+            parent=parent,
+            meta=MenuMeta.objects.create(title="子页"),
+        )
+        role = UserRole.objects.create(name="orphan-role-x", code="orphan-role-x")
+        role.menu.add(orphan, frame, parent, child)
+
+        assert prune_orphan_menu_dirs() >= 1
+        remaining = set(role.menu.values_list("name", flat=True))
+        assert "orphan-dir-x" not in remaining
+        # frame 页是叶子、父目录有子页：都不能删
+        assert {"frame-dir-x", "parent-dir-x", "child-page-x"} <= remaining
+        # 幂等
+        assert prune_orphan_menu_dirs() == 0
 
 
 def _plan_grants():

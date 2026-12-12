@@ -200,6 +200,39 @@ def ensure_granted_menu_ancestors() -> int:
     return added
 
 
+def prune_orphan_menu_dirs() -> int:
+    """移除角色持有的「无任何可访问后代」的空目录（幂等），返回删除的「角色 × 菜单」数。
+
+    目录本身不承载权限，但侧栏会把它渲染成可点击项；没有子页面时前端只能按路径
+    猜组件（历史缺陷：演示角色的「通知公告」被解析成 Markdown 编辑器）。带
+    ``frame_url`` 的目录是第一方 frame 页，属于可访问叶子，不能删。
+    """
+
+    from identity.models import UserRole
+    from system.models import Menu
+
+    rows = list(
+        Menu.objects.filter(deleted_at__isnull=True).values_list("id", "parent_id", "menu_type", "meta__frame_url")
+    )
+    parent_by_id = {pk: parent_id for pk, parent_id, _menu_type, _frame in rows}
+    #: 可访问叶子：页面 / 权限点 / frame 页（目录形态但带 frame_url）
+    leaves = {pk for pk, _parent, menu_type, frame in rows if menu_type != 0 or (frame or "").strip()}
+    removed = 0
+    for role in UserRole.objects.filter(deleted_at__isnull=True).prefetch_related("menu"):
+        granted = {menu.pk for menu in role.menu.all()}
+        needed: set[Any] = set()
+        for pk in granted & leaves:
+            parent_id = parent_by_id.get(pk)
+            while parent_id and parent_id not in needed:
+                needed.add(parent_id)
+                parent_id = parent_by_id.get(parent_id)
+        orphans = granted - leaves - needed
+        if orphans:
+            role.menu.remove(*[menu for menu in Menu.objects.filter(pk__in=orphans)])
+            removed += len(orphans)
+    return removed
+
+
 def seed_role_menu_names(code: str) -> tuple[str, ...]:
     """不依赖数据库的便捷入口：按当前种子层读出某角色声明的菜单名。"""
 

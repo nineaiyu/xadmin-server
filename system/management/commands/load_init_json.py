@@ -116,11 +116,17 @@ class Command(LoadCommand):
         # 菜单重组（叶子挪进新分组目录）后，历史角色授权仍只指向叶子：补齐祖先目录，
         # 否则侧栏会把缺少父目录的子树整棵丢掉。必须放在内置角色同步之后——
         # 该同步会新增/修正角色授权，先补祖先会漏掉它新授予的菜单。
-        from system.services.seeding.grants import ensure_granted_menu_ancestors
+        from system.services.seeding.grants import ensure_granted_menu_ancestors, prune_orphan_menu_dirs
 
         ancestors = ensure_granted_menu_ancestors()
         if ancestors:
             self.stdout.write(f"[种子授权] 补齐角色菜单祖先目录：{ancestors} 处（幂等）")
+
+        # 反向清理：没有可访问后代的空目录会让侧栏出现「点进去是空白/错页」的入口，
+        # 历史授权里的通知公告、日志目录孤儿即此类（演示角色收敛后残留）。
+        orphans = prune_orphan_menu_dirs()
+        if orphans:
+            self.stdout.write(f"[种子授权] 移除无子页面的空目录授权：{orphans} 处（幂等）")
 
     @staticmethod
     def _parse_apps(raw: Any) -> tuple[str, ...] | None:
