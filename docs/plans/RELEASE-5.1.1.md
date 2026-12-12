@@ -1,7 +1,8 @@
 # xadmin 5.1.1 发布清单（发版台账）
 
 > 状态行：2026-12-12 五仓 `v5.1.1` tag 已推送，镜像 / 安装包 / Release 资产全部产出，
-> 阿里云镜像双平台同步成功；GitHub Actions（push 与 tag）全绿。
+> 阿里云镜像双平台同步成功；GitHub Actions 的 push 门禁与 tag 构建全部 success
+> （基座镜像 workflow 一次 QEMU 抖动已登记 §六）。
 > 本版为 5.1.0 之后的**补丁版本**，无表结构变更（未新增迁移），但**菜单 / 授权种子有变更**，
 > 升级后需 `post_upgrade` 复灌。**目标机干净安装 / 升级实测未执行**（本机为 macOS，
 > 安装器拒绝 Darwin；需在 Linux 目标机补测）。
@@ -105,5 +106,6 @@ installer `9510129`。
 2. **xadmin-client `lint-code.yml`**：`XADMIN_SERVER_REF` 由 `dev` 改为 `main`。根因同上——
    契约镜像（客户端 `openapi.json` 5.1.1）与服务端 `dev` 契约源（5.1.0）不一致，
    `Metadata contract mirror is in sync` 步骤红。
-3. 两处修复后 push 触发的全部门禁转绿；tag 构建（server / client / web / docs / installer）
-   与阿里云同步全部 success。`dev` 分支与 `main` 的长期同步仍按 DEV-TASKS #16 另行处理。
+3. 两处修复后 push 触发的门禁转绿（基座镜像 workflow 例外见 §六）；tag 构建
+   （server / client / web / docs / installer）与阿里云同步全部 success。`dev` 分支与 `main`
+   的长期同步仍按 DEV-TASKS #16 另行处理。
