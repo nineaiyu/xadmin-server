@@ -5,6 +5,8 @@
 - 置 false：跳过启动迁移，由一次性 migrate 服务先跑完（entrypoint 的 migrate 动作）。
 """
 
+import os
+import subprocess
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -81,3 +83,43 @@ class TestEntrypointMigrateAction:
         assert 'command: ["migrate"]' in text
         assert 'restart: "no"' in text
         assert "container_name" not in text.split("\n  migrate:")[1].split("\n  server:")[0]
+
+
+def _run_entrypoint(tmp_path, *args):
+    """用 PATH 上的桩 python 记录 entrypoint 实际转发给 manage.py 的参数。"""
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir()
+    fake_python = fake_bin / "python"
+    fake_python.write_text('#!/bin/sh\nprintf "%s\\n" "$@"\n', encoding="utf-8")
+    fake_python.chmod(0o755)
+    env = {**os.environ, "PATH": f"{fake_bin}:{os.environ.get('PATH', '')}"}
+    return subprocess.run(
+        ["bash", str(ROOT / "entrypoint.sh"), *args],
+        capture_output=True,
+        text=True,
+        env=env,
+        cwd=ROOT,
+        timeout=60,
+    )
+
+
+class TestEntrypointArgForwarding:
+    """entrypoint 的参数转发：`service` 缺省 all 只对 start 成立。
+
+    此前所有动作都拼 `${service}`，`docker compose run --rm server upgrade_check`
+    实际执行 `manage.py upgrade_check all`，argparse 报 unrecognized arguments，
+    手工运维命令只能靠 `--entrypoint bash -c` 绕行。
+    """
+
+    def test_start_keeps_service(self, tmp_path):
+        result = _run_entrypoint(tmp_path, "start", "web")
+        assert result.stdout.split() == ["manage.py", "start", "web"]
+
+    def test_management_command_not_padded_with_service(self, tmp_path):
+        result = _run_entrypoint(tmp_path, "upgrade_check")
+        assert result.returncode == 0
+        assert result.stdout.split() == ["manage.py", "upgrade_check"]
+
+    def test_management_command_options_pass_through(self, tmp_path):
+        result = _run_entrypoint(tmp_path, "legacy_align", "--apply")
+        assert result.stdout.split() == ["manage.py", "legacy_align", "--apply"]

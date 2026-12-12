@@ -85,10 +85,10 @@ docker compose pull
 docker compose stop server celery-worker celery-heavy celery-beat
 
 # 3. 执行迁移（按 upgrade_check 的结论：needs-migrate 为真迁移；已当前链则为 No migrations to apply）
-docker compose run --rm server python manage.py migrate
+docker compose run --rm server migrate
 
 # 4. 升级后补全（种子 / 语言包 / API 前缀平移 / 缓存）
-docker compose run --rm server python manage.py post_upgrade
+docker compose run --rm server post_upgrade
 
 # 5. 起服并验证
 docker compose up -d

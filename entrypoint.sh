@@ -80,7 +80,13 @@ elif [[ "$action" == "bash" || "$action" == "sh" ]];then
 elif [[ "$action" == "sleep" ]];then
     echo "Sleep 365 days"
     exec sleep 365d
-else
+elif [[ "$action" == "start" ]];then
+    # 服务启动：service 缺省 all（compose 侧 command 形如 `start web`）
     exec python manage.py "${action}" "${service}"
+else
+    # 其余管理命令：原样转发全部参数。不能补 service——`upgrade_check` 会被拼成
+    # `upgrade_check all`，argparse 报 unrecognized arguments，手工运维命令
+    # （upgrade_check / legacy_align / post_upgrade 等）只能靠 `--entrypoint bash -c` 绕行。
+    exec python manage.py "$@"
 fi
 
