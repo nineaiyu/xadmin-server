@@ -626,3 +626,74 @@ class TestTaskAcksGate:
         """豁免表结构守护：登记必须写理由（空理由=逃逸口）。"""
         assert tacks.EXEMPT, "豁免表不应为空（存在真实豁免任务）"
         assert all(reason.strip() for reason in tacks.EXEMPT.values())
+
+
+# ---------------------------------------------------------------------------
+# check_i18n_catalog.py
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def i18n(tmp_path, monkeypatch):
+    """加载词条同步门禁，把仓库根指向 tmp 树（用例内自建 locale 与源码）。"""
+    module = load_gate("i18n_catalog_gate_under_test", "check_i18n_catalog")
+    monkeypatch.setattr(module, "REPO_ROOT", tmp_path)
+    return module
+
+
+def write_catalog(root: Path, lang: str, body: str) -> None:
+    write(
+        root,
+        f"locale/{lang}/LC_MESSAGES/django.po",
+        'msgid ""\nmsgstr ""\n"Content-Type: text/plain; charset=UTF-8\\n"\n\n' + body,
+    )
+
+
+class TestI18nCatalog:
+    def test_in_sync_catalogs_pass(self, i18n, tmp_path):
+        write(tmp_path, "app/views.py", 'def f():\n    return _("Hello")\n')
+        write(tmp_path, "app/templates/mail.html", "{% trans 'Hi' %}")
+        write_catalog(tmp_path, "zh", 'msgid "Hello"\nmsgstr "你好"\n\nmsgid "Hi"\nmsgstr "嗨"\n')
+        write_catalog(tmp_path, "en", 'msgid "Hello"\nmsgstr ""\n\nmsgid "Hi"\nmsgstr ""\n')
+        assert i18n.collect_problems(tmp_path) == []
+
+    def test_missing_and_empty_translation_reported(self, i18n, tmp_path):
+        write(tmp_path, "app/views.py", 'def f():\n    _("Hello")\n    _("Bye")\n')
+        write_catalog(tmp_path, "zh", 'msgid "Hello"\nmsgstr ""\n')
+        codes = {problem.code for problem in i18n.collect_problems(tmp_path)}
+        assert "MISSING_MSGID" in codes  # Bye 不在词条里
+        assert "EMPTY_TRANSLATION" in codes  # Hello 译文为空
+
+    def test_stale_msgid_requires_regeneration(self, i18n, tmp_path):
+        """源码已不再引用的 msgid = 词条该重新生成了（这是「是否需要更新」的信号）。"""
+        write(tmp_path, "app/views.py", 'def f():\n    _("Hello")\n')
+        write_catalog(tmp_path, "zh", 'msgid "Hello"\nmsgstr "你好"\n\nmsgid "Old"\nmsgstr "旧"\n')
+        write_catalog(tmp_path, "en", 'msgid "Hello"\nmsgstr ""\n\nmsgid "Old"\nmsgstr ""\n')
+        codes = {problem.code for problem in i18n.collect_problems(tmp_path)}
+        assert "STALE_MSGID" in codes
+
+    def test_fuzzy_and_duplicate_reported(self, i18n, tmp_path):
+        write(tmp_path, "app/views.py", 'def f():\n    _("Hello")\n')
+        write_catalog(tmp_path, "zh", 'msgid "Hello"\nmsgstr "你好"\n')
+        write(
+            tmp_path,
+            "locale/en/LC_MESSAGES/django.po",
+            'msgid ""\nmsgstr ""\n\n#, fuzzy\nmsgid "Hello"\nmsgstr "Hi"\n\nmsgid "Hello"\nmsgstr "Hello"\n',
+        )
+        codes = {problem.code for problem in i18n.collect_problems(tmp_path)}
+        assert {"FUZZY", "DUPLICATE_MSGID"} <= codes
+
+    def test_dynamic_gettext_rejected(self, i18n, tmp_path):
+        """``_()`` 传变量无法被 xgettext 提取：必须在定义处用字面量登记。"""
+        write(tmp_path, "app/views.py", "def f(name):\n    return _(name)\n")
+        write_catalog(tmp_path, "zh", "")
+        write_catalog(tmp_path, "en", "")
+        codes = {problem.code for problem in i18n.collect_problems(tmp_path)}
+        assert "DYNAMIC_GETTEXT" in codes
+
+    def test_translation_object_method_not_treated_as_gettext(self, i18n, tmp_path):
+        """``obj.gettext()`` 是独立翻译目录的方法，不属于中文词条面。"""
+        write(tmp_path, "app/views.py", "def f(t, name):\n    return t.gettext(name)\n")
+        write_catalog(tmp_path, "zh", "")
+        write_catalog(tmp_path, "en", "")
+        assert i18n.collect_problems(tmp_path) == []

@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PACKAGE VERSION\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-09 13:48+0000\n"
+"POT-Creation-Date: 2026-12-12 13:20+0800\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -69,7 +69,7 @@ msgid "Uploaded document"
 msgstr "上传文档"
 
 #: ai/models/ai.py:49 approval/models/approval_instance.py:23
-#: approval/models/approval_instance.py:100
+#: approval/models/approval_instance.py:106
 #: approval/models/approval_request.py:32 approval/models/approval_rule.py:118
 #: approval/models/leave.py:36 dataset/models/dform.py:67
 #: file/models/upload.py:158 identity/models/security.py:42
@@ -97,170 +97,175 @@ msgstr "来源类型"
 msgid "Storage path"
 msgstr "存储路径"
 
-#: ai/models/ai.py:58 ai/models/ai.py:99
+#: ai/models/ai.py:58 ai/models/ai.py:101 ai/models/ai.py:268
 #: approval/models/approval_instance.py:36
 #: system/templates/notify/msg_approval_flow.html:29
 msgid "Title"
 msgstr "标题"
 
-#: ai/models/ai.py:59 ai/models/ai.py:101 ai/models/ai.py:272
-#: approval/models/approval_instance.py:187 message/models.py:152
+#: ai/models/ai.py:60 file/models/upload.py:46 file/serializers/upload.py:33
+#: settings/models.py:22
+msgid "Category"
+msgstr "类别"
+
+#: ai/models/ai.py:61 ai/models/ai.py:103 ai/models/ai.py:315
+#: approval/models/approval_instance.py:197 message/models.py:152
 #: message/serializers.py:62
 msgid "Content"
 msgstr "内容"
 
-#: ai/models/ai.py:60 ai/models/ai.py:102 file/models/upload.py:175
+#: ai/models/ai.py:62 ai/models/ai.py:104 file/models/upload.py:175
 msgid "Content hash"
 msgstr "内容哈希"
 
-#: ai/models/ai.py:61
+#: ai/models/ai.py:63
 msgid "Chunk count"
 msgstr "分块数"
 
-#: ai/models/ai.py:62 message/models.py:87
+#: ai/models/ai.py:64 message/models.py:87
 msgid "Active"
 msgstr "启用"
 
-#: ai/models/ai.py:63 ai/models/ai.py:110
+#: ai/models/ai.py:65 ai/models/ai.py:112
 msgid "Synced at"
 msgstr "同步时间"
 
-#: ai/models/ai.py:66
+#: ai/models/ai.py:68
 msgid "Ingest status"
 msgstr "摄取状态"
 
-#: ai/models/ai.py:68
+#: ai/models/ai.py:70
 msgid "Ingest error"
 msgstr "摄取错误"
 
-#: ai/models/ai.py:71
+#: ai/models/ai.py:73
 msgid "AI knowledge document"
 msgstr "AI 知识库文档"
 
-#: ai/models/ai.py:72
+#: ai/models/ai.py:74
 msgid "AI knowledge documents"
 msgstr "AI 知识库文档"
 
-#: ai/models/ai.py:98 task/models/export.py:45 task/models/import_.py:43
+#: ai/models/ai.py:100 task/models/export.py:45 task/models/import_.py:43
 msgid "Source path"
 msgstr "来源路径"
 
-#: ai/models/ai.py:100 file/models/upload.py:212
+#: ai/models/ai.py:102 file/models/upload.py:212
 msgid "Chunk index"
 msgstr "块序号"
 
-#: ai/models/ai.py:106
+#: ai/models/ai.py:108
 msgid "Embedding vector"
 msgstr "向量"
 
-#: ai/models/ai.py:107
+#: ai/models/ai.py:109
 msgid "Embedding model"
 msgstr "向量模型"
 
-#: ai/models/ai.py:108
+#: ai/models/ai.py:110
 msgid "Embedding source hash"
 msgstr "向量来源 hash"
 
-#: ai/models/ai.py:109
+#: ai/models/ai.py:111
 msgid "Embedding dimension"
 msgstr "向量维度"
 
-#: ai/models/ai.py:113
+#: ai/models/ai.py:115
 msgid "AI knowledge chunk"
 msgstr "AI 知识块"
 
-#: ai/models/ai.py:114
+#: ai/models/ai.py:116
 msgid "AI knowledge chunks"
 msgstr "AI 知识块"
 
-#: ai/models/ai.py:134
+#: ai/models/ai.py:136
 msgid "Chat / Q&A"
 msgstr "对话问答"
 
-#: ai/models/ai.py:135
+#: ai/models/ai.py:137
 msgid "Structured output"
 msgstr "结构化输出"
 
-#: ai/models/ai.py:136
+#: ai/models/ai.py:138
 msgid "Text embedding"
 msgstr "文本向量化"
 
-#: ai/models/ai.py:138
+#: ai/models/ai.py:140
 msgid "Profile name"
 msgstr "档案名称"
 
-#: ai/models/ai.py:139 settings/serializers/ai.py:28
+#: ai/models/ai.py:141 settings/serializers/ai.py:28
 msgid "Base URL"
 msgstr "接口地址"
 
-#: ai/models/ai.py:140 ai/serializers/ai.py:51 settings/serializers/ai.py:36
+#: ai/models/ai.py:142 ai/serializers/ai.py:51 settings/serializers/ai.py:36
 msgid "API Key"
 msgstr "API 密钥"
 
-#: ai/models/ai.py:141 ai/models/ai.py:230 audit/models/mask.py:28
+#: ai/models/ai.py:143 ai/models/ai.py:232 audit/models/mask.py:28
 #: identity/models/token.py:126 settings/serializers/ai.py:40
 #: system/models/menu.py:151
 msgid "Model"
 msgstr "模型"
 
-#: ai/models/ai.py:142 ai/serializers/ai.py:79 settings/serializers/ai.py:83
+#: ai/models/ai.py:144 ai/serializers/ai.py:79 settings/serializers/ai.py:83
 msgid "Temperature"
 msgstr "温度"
 
-#: ai/models/ai.py:143 ai/serializers/ai.py:83 settings/serializers/ai.py:90
+#: ai/models/ai.py:145 ai/serializers/ai.py:83 settings/serializers/ai.py:90
 msgid "Max tokens"
 msgstr "最大输出 tokens"
 
-#: ai/models/ai.py:144 ai/serializers/ai.py:86 settings/serializers/ai.py:103
+#: ai/models/ai.py:146 ai/serializers/ai.py:86 settings/serializers/ai.py:103
 msgid "Top P"
 msgstr "Top P"
 
-#: ai/models/ai.py:145 ai/serializers/ai.py:89 settings/serializers/ai.py:105
+#: ai/models/ai.py:147 ai/serializers/ai.py:89 settings/serializers/ai.py:105
 msgid "Frequency penalty"
 msgstr "频率惩罚"
 
-#: ai/models/ai.py:146 ai/serializers/ai.py:92 settings/serializers/ai.py:108
+#: ai/models/ai.py:148 ai/serializers/ai.py:92 settings/serializers/ai.py:108
 msgid "Presence penalty"
 msgstr "存在惩罚"
 
-#: ai/models/ai.py:147 ai/serializers/ai.py:95 settings/serializers/ai.py:110
+#: ai/models/ai.py:149 ai/serializers/ai.py:95 settings/serializers/ai.py:110
 msgid "Stop sequences"
 msgstr "停止序列"
 
-#: ai/models/ai.py:148 ai/serializers/ai.py:98 settings/serializers/ai.py:111
+#: ai/models/ai.py:150 ai/serializers/ai.py:98 settings/serializers/ai.py:111
 msgid "Seed"
 msgstr "随机种子"
 
-#: ai/models/ai.py:149 ai/models/mcp.py:33 ai/serializers/ai.py:101
+#: ai/models/ai.py:151 ai/models/mcp.py:33 ai/serializers/ai.py:101
 #: settings/serializers/ai.py:46
 msgid "Timeout (seconds)"
 msgstr "超时（秒）"
 
-#: ai/models/ai.py:150 ai/serializers/ai.py:104 settings/serializers/ai.py:112
+#: ai/models/ai.py:152 ai/serializers/ai.py:104 settings/serializers/ai.py:112
 msgid "Max retries"
 msgstr "最大重试次数"
 
-#: ai/models/ai.py:151 ai/serializers/ai.py:107 settings/serializers/ai.py:113
+#: ai/models/ai.py:153 ai/serializers/ai.py:107 settings/serializers/ai.py:113
 msgid "Context messages"
 msgstr "聊天上下文条数"
 
-#: ai/models/ai.py:152 ai/serializers/ai.py:112 settings/serializers/ai.py:114
+#: ai/models/ai.py:154 ai/serializers/ai.py:112 settings/serializers/ai.py:114
 msgid "Persona"
 msgstr "助手人设"
 
-#: ai/models/ai.py:154 ai/serializers/ai.py:66
+#: ai/models/ai.py:156 ai/serializers/ai.py:66
 msgid "Purpose"
 msgstr "用途"
 
-#: ai/models/ai.py:157 ai/serializers/ai.py:73
+#: ai/models/ai.py:159 ai/serializers/ai.py:73
 msgid "Capabilities"
 msgstr "能力画像"
 
-#: ai/models/ai.py:158
+#: ai/models/ai.py:160
 msgid "Probed at"
 msgstr "探测时间"
 
-#: ai/models/ai.py:159 ai/serializers/ai.py:60
+#: ai/models/ai.py:161 ai/serializers/ai.py:60
 #: approval/models/approval_delegation.py:34
 #: approval/models/approval_flow_def.py:31 approval/models/approval_rule.py:42
 #: audit/models/mask.py:38 dataset/models/dform.py:26
@@ -275,88 +280,89 @@ msgstr "探测时间"
 msgid "Is active"
 msgstr "激活状态"
 
-#: ai/models/ai.py:160 ai/models/mcp.py:48
+#: ai/models/ai.py:162 ai/models/mcp.py:48
 #: approval/models/approval_delegation.py:35
-#: approval/models/approval_flow_def.py:209 approval/models/approval_rule.py:43
+#: approval/models/approval_flow_def.py:226 approval/models/approval_rule.py:43
 #: identity/models/security.py:75 identity/models/security.py:132
 #: notifications/models/template.py:29 system/models/saved_view.py:35
 #: system/models/tag.py:44
 msgid "Remark"
 msgstr "备注"
 
-#: ai/models/ai.py:163
+#: ai/models/ai.py:165
 msgid "AI profile"
 msgstr "AI 配置档案"
 
-#: ai/models/ai.py:164
+#: ai/models/ai.py:166
 msgid "AI profiles"
 msgstr "AI 配置档案"
 
-#: ai/models/ai.py:212 ai/models/ai.py:261
+#: ai/models/ai.py:214 ai/models/ai.py:263 ai/models/ai.py:291
 msgid "Document Q&A"
 msgstr "文档问答"
 
-#: ai/models/ai.py:213
+#: ai/models/ai.py:215
 msgid "Chat"
 msgstr "聊天"
 
-#: ai/models/ai.py:214 ai/models/ai.py:262 settings/serializers/ai.py:51
+#: ai/models/ai.py:216 ai/models/ai.py:264 ai/models/ai.py:292
+#: settings/serializers/ai.py:51
 msgid "NL query"
 msgstr "自然语言查数"
 
-#: ai/models/ai.py:215 ai/models/ai.py:263
+#: ai/models/ai.py:217 ai/models/ai.py:265 ai/models/ai.py:293
 msgid "Action execution"
 msgstr "指令执行"
 
-#: ai/models/ai.py:216
+#: ai/models/ai.py:218
 msgid "Knowledge embedding"
 msgstr "知识库向量化"
 
-#: ai/models/ai.py:217 settings/serializers/ai.py:63
+#: ai/models/ai.py:219 settings/serializers/ai.py:63
 msgid "AI daily report"
 msgstr "AI 日报"
 
-#: ai/models/ai.py:218
+#: ai/models/ai.py:220
 msgid "Codegen field draft"
 msgstr "生成器字段草案"
 
-#: ai/models/ai.py:223
+#: ai/models/ai.py:225
 msgid "Prompt JSON"
 msgstr "prompt-JSON"
 
-#: ai/models/ai.py:224
+#: ai/models/ai.py:226
 msgid "Native tools"
 msgstr "原生工具调用"
 
-#: ai/models/ai.py:226 ai/models/ai.py:270
+#: ai/models/ai.py:228 ai/models/ai.py:267 ai/models/ai.py:313
 msgid "Feature"
 msgstr "功能"
 
-#: ai/models/ai.py:228
+#: ai/models/ai.py:230
 msgid "Track"
 msgstr "轨道"
 
-#: ai/models/ai.py:229 identity/models/oauth.py:29
+#: ai/models/ai.py:231 identity/models/oauth.py:29
 msgid "Profile"
 msgstr "个人资料"
 
-#: ai/models/ai.py:231
+#: ai/models/ai.py:233
 msgid "Tokens in"
 msgstr "输入 tokens"
 
-#: ai/models/ai.py:232
+#: ai/models/ai.py:234
 msgid "Tokens out"
 msgstr "输出 tokens"
 
-#: ai/models/ai.py:233
+#: ai/models/ai.py:235
 msgid "Tokens total"
 msgstr "总 tokens"
 
-#: ai/models/ai.py:234
+#: ai/models/ai.py:236
 msgid "Duration (ms)"
 msgstr "耗时（毫秒）"
 
-#: ai/models/ai.py:235 ai/serializers/mcp_audit.py:40 ai/views/mcp_audit.py:35
+#: ai/models/ai.py:237 ai/serializers/mcp_audit.py:40 ai/views/mcp_audit.py:35
 #: packages/xadmin-common/common/notifications.py:288
 #: packages/xadmin-common/common/notifications.py:305
 #: packages/xadmin-common/common/notifications.py:322 task/models/export.py:34
@@ -364,7 +370,7 @@ msgstr "耗时（毫秒）"
 msgid "Success"
 msgstr "成功"
 
-#: ai/models/ai.py:236 ai/serializers/mcp_audit.py:39
+#: ai/models/ai.py:238 ai/serializers/mcp_audit.py:39
 #: captcha/serializers.py:152 captcha/serializers.py:159
 #: captcha/serializers.py:338 file/models/file_access_log.py:47
 #: identity/models/security.py:65 settings/serializers/security_captcha.py:431
@@ -372,15 +378,23 @@ msgstr "成功"
 msgid "Detail"
 msgstr "详情"
 
-#: ai/models/ai.py:239
+#: ai/models/ai.py:241
 msgid "AI usage record"
 msgstr "AI 用量记录"
 
-#: ai/models/ai.py:240
+#: ai/models/ai.py:242
 msgid "AI usage records"
 msgstr "AI 用量记录"
 
-#: ai/models/ai.py:266 approval/models/approval_flow_def.py:120
+#: ai/models/ai.py:271
+msgid "AI conversation"
+msgstr "AI 会话"
+
+#: ai/models/ai.py:272
+msgid "AI conversations"
+msgstr "AI 会话"
+
+#: ai/models/ai.py:296 approval/models/approval_flow_def.py:134
 #: approval/models/approval_rule.py:69 dataset/models/screen.py:198
 #: file/models/file_access_log.py:41 identity/models/ldap.py:22
 #: identity/models/oauth.py:24 identity/models/password.py:22
@@ -394,34 +408,50 @@ msgstr "AI 用量记录"
 msgid "User"
 msgstr "用户"
 
-#: ai/models/ai.py:267
+#: ai/models/ai.py:297
 msgid "Assistant"
 msgstr "AI 助手"
 
-#: ai/models/ai.py:268 audit/models/log.py:33 audit/models/log.py:83
+#: ai/models/ai.py:298 audit/models/log.py:33 audit/models/log.py:83
 #: audit/views/user/login_log.py:37 identity/models/session.py:40
 #: system/templates/notify/msg_abnormal_login.html:15
 msgid "System"
 msgstr "操作系统"
 
-#: ai/models/ai.py:271 approval/models/approval_flow_def.py:119
+#: ai/models/ai.py:301
+msgid "Helpful"
+msgstr "有帮助"
+
+#: ai/models/ai.py:302
+msgid "Not helpful"
+msgstr "没帮助"
+
+#: ai/models/ai.py:306
+msgid "Conversation"
+msgstr "会话"
+
+#: ai/models/ai.py:314 approval/models/approval_flow_def.py:133
 #: approval/models/approval_rule.py:70 system/models/permission.py:47
 msgid "Role"
 msgstr "角色"
 
-#: ai/models/ai.py:273
+#: ai/models/ai.py:316
 msgid "Reasoning"
 msgstr "思考过程"
 
-#: ai/models/ai.py:277 message/models.py:158
+#: ai/models/ai.py:318
+msgid "Feedback"
+msgstr "反馈"
+
+#: ai/models/ai.py:322 message/models.py:158
 msgid "Extra"
 msgstr "附加信息"
 
-#: ai/models/ai.py:280
+#: ai/models/ai.py:325
 msgid "AI chat message"
 msgstr "AI 对话消息"
 
-#: ai/models/ai.py:281
+#: ai/models/ai.py:326
 msgid "AI chat messages"
 msgstr "AI 对话消息"
 
@@ -486,10 +516,10 @@ msgstr "外部 MCP 服务器"
 msgid "External MCP servers"
 msgstr "外部 MCP 服务器"
 
-#: ai/serializers/ai.py:44 ai/serializers/ai.py:280 ai/serializers/mcp.py:39
+#: ai/serializers/ai.py:44 ai/serializers/ai.py:282 ai/serializers/mcp.py:39
 #: approval/serializers/approval_flow.py:78
-#: dataset/serializers/dform_submission.py:242
-#: dataset/serializers/dform_submission.py:285
+#: dataset/serializers/dform_submission.py:255
+#: dataset/serializers/dform_submission.py:298
 #: packages/xadmin-common/common/core/models.py:187
 #: system/serializers/tag.py:25 task/serializers/export.py:24
 #: task/serializers/import_.py:27 task/serializers/task.py:325
@@ -583,7 +613,7 @@ msgstr "请填写档案名称"
 msgid "Base URL must start with http:// or https://"
 msgstr "接口地址必须以 http:// 或 https:// 开头"
 
-#: ai/serializers/ai.py:198 ai/views/assistant.py:105
+#: ai/serializers/ai.py:198 ai/views/assistant.py:106
 #: settings/serializers/ai.py:154
 msgid ""
 "Base URL must use https (http is allowed for loopback or "
@@ -592,35 +622,35 @@ msgstr ""
 "Base URL 必须使用 https（http 仅允许环回地址或已登记 OUTBOUND_ALLOWED_HOSTS "
 "的目标）"
 
-#: ai/serializers/ai.py:234
+#: ai/serializers/ai.py:236
 msgid "Document name is required"
 msgstr "请填写文档名称"
 
-#: ai/serializers/ai.py:236
+#: ai/serializers/ai.py:238
 msgid "Document name cannot contain path characters"
 msgstr "文档名称不能包含路径字符"
 
-#: ai/serializers/ai.py:241
+#: ai/serializers/ai.py:243
 msgid "Document content cannot be empty"
 msgstr "文档内容不能为空"
 
-#: ai/serializers/ai.py:250
+#: ai/serializers/ai.py:252
 msgid "Both file_type and file_b64 are required"
 msgstr "file_type 与 file_b64 必须同时提供"
 
-#: ai/serializers/ai.py:253
+#: ai/serializers/ai.py:255
 msgid "Provide either the document content or a pdf/docx file"
 msgstr "请提供文档正文，或上传 pdf/docx 文件"
 
-#: ai/serializers/ai.py:269
+#: ai/serializers/ai.py:271
 msgid "The uploaded file payload is invalid"
 msgstr "上传的文件载荷无效"
 
-#: ai/serializers/ai.py:273
+#: ai/serializers/ai.py:275
 msgid "The extracted text exceeds the max length {}"
 msgstr "提取的文本超过长度上限 {}"
 
-#: ai/serializers/ai.py:282
+#: ai/serializers/ai.py:284
 msgid "Chunks"
 msgstr "知识分块"
 
@@ -721,7 +751,7 @@ msgstr "#{}："
 #: ai/services/actions/ai_draft_tools.py:104
 #: ai/services/actions/ai_draft_tools.py:135
 #: ai/services/actions/ai_draft_tools.py:174
-#: ai/services/actions/ai_draft_tools.py:236 ai/views/actions.py:192
+#: ai/services/actions/ai_draft_tools.py:236 ai/views/actions.py:243
 msgid "The model did not return an actionable request"
 msgstr "模型没有返回可执行的请求"
 
@@ -729,13 +759,13 @@ msgstr "模型没有返回可执行的请求"
 msgid "The model requested an unknown action: {}"
 msgstr "模型请求了未登记的动作：{}"
 
-#: ai/services/actions/ai_actions.py:210 ai/views/actions.py:256
+#: ai/services/actions/ai_actions.py:210 ai/views/actions.py:314
 #: ai/views/mcp.py:169
 msgid "The action is not available: {}"
 msgstr "动作当前不可用：{}"
 
 #: ai/services/actions/ai_actions.py:213 ai/services/actions/ai_actions.py:285
-#: ai/views/actions.py:258 ai/views/mcp.py:173 identity/views/admin/user.py:209
+#: ai/views/actions.py:316 ai/views/mcp.py:173 identity/views/admin/user.py:209
 msgid "You do not have permission to perform the action: {}"
 msgstr "你没有执行该动作的权限：{}"
 
@@ -752,8 +782,8 @@ msgstr "我将执行：{}"
 msgid "I will perform {} actions: {}"
 msgstr "将执行 {} 个操作：{}"
 
-#: ai/services/actions/ai_actions.py:275 ai/views/actions.py:253
-#: ai/views/actions.py:254 ai/views/mcp.py:149 ai/views/mcp.py:153
+#: ai/services/actions/ai_actions.py:275 ai/views/actions.py:311
+#: ai/views/actions.py:312 ai/views/mcp.py:149 ai/views/mcp.py:153
 msgid "Unknown action"
 msgstr "未知动作"
 
@@ -770,7 +800,7 @@ msgstr "操作失败，请稍后重试"
 
 #: ai/services/actions/ai_api_actions.py:353
 #: ai/services/actions/ai_api_actions.py:359
-#: ai/services/mcp/ai_mcp_actions.py:209 ai/views/actions.py:377
+#: ai/services/mcp/ai_mcp_actions.py:209 ai/views/actions.py:433
 #: message/ws/base.py:105
 #: packages/xadmin-common/common/core/response/__init__.py:46
 #: packages/xadmin-common/common/tasks.py:289 system/views/admin/dict.py:227
@@ -779,7 +809,7 @@ msgid "Operation successful"
 msgstr "操作成功"
 
 #: ai/services/actions/ai_api_actions.py:362
-#: dataset/views/dform_submission.py:382 message/ws/base.py:105
+#: dataset/views/dform_submission.py:417 message/ws/base.py:105
 #: packages/xadmin-common/common/core/response/__init__.py:46
 #: packages/xadmin-common/common/tasks.py:289 task/services/_export.py:146
 #: task/services/_import.py:310
@@ -854,14 +884,14 @@ msgstr ""
 "对日期以当前日期 {today} 换算。若请求不可执行或缺少必填参数，输出 "
 "{{\"message\": \"...\"}}。"
 
-#: ai/services/actions/ai_draft_tools.py:218 ai/services/assistant/ai.py:279
-#: ai/services/assistant/ai.py:374 ai/services/assistant/ai_async.py:146
-#: ai/services/nl_query/orchestrator.py:204
-#: ai/services/nl_query/orchestrator.py:260 message/chat/ai.py:330
+#: ai/services/actions/ai_draft_tools.py:218 ai/services/assistant/ai.py:283
+#: ai/services/assistant/ai.py:384 ai/services/assistant/ai_async.py:146
+#: ai/services/nl_query/orchestrator.py:219
+#: ai/services/nl_query/orchestrator.py:289 message/chat/ai.py:330
 msgid "The model did not provide a final answer; please retry or switch models"
 msgstr "模型未返回最终回答，请重试或更换模型"
 
-#: ai/services/assistant/ai.py:167
+#: ai/services/assistant/ai.py:169
 msgid ""
 "You are the xadmin usage/development assistant. The knowledge base has no "
 "matching documents for this question, so answer from general knowledge; do "
@@ -870,61 +900,18 @@ msgstr ""
 "你是 xadmin 使用/二开助手。知识库中没有与该问题匹配的文档，请基于通用知识作"
 "答；不要编造引用出处，不确定时请明确说明。"
 
-#: ai/services/assistant/ai.py:207 ai/services/nl_query/orchestrator.py:53
-msgid "AI conversation"
-msgstr "AI 会话"
-
-msgid "AI conversations"
-msgstr "AI 会话"
-
-msgid "Conversation"
-msgstr "会话"
-
-msgid "Conversation id is required"
-msgstr "缺少会话标识"
-
-msgid "Conversation not found"
-msgstr "会话不存在"
-
-msgid "Feedback"
-msgstr "反馈"
-
-msgid "Feedback target not found"
-msgstr "反馈目标不存在"
-
-msgid "Helpful"
-msgstr "有帮助"
-
-msgid "Invalid feedback value"
-msgstr "反馈值无效"
-
-msgid "Invalid message reference"
-msgstr "消息参数无效"
-
-msgid "Not helpful"
-msgstr "没帮助"
-
-msgid "Cannot reach the AI provider; check the base URL and network"
-msgstr "无法连接模型服务，请检查接口地址与网络"
-
+#: ai/services/assistant/ai.py:209 ai/services/nl_query/orchestrator.py:53
+#: ai/views/knowledge.py:262
 msgid "Question cannot be empty"
 msgstr "问题不能为空"
 
-#: ai/views/assistant.py:216
-msgid "Invalid source reference"
-msgstr "引用参数无效"
-
-#: ai/views/assistant.py:221
-msgid "The referenced document has been removed or updated"
-msgstr "引用文档已被删除或更新"
-
-#: ai/services/assistant/ai.py:209 ai/services/nl_query/orchestrator.py:57
-#: ai/services/nl_query/orchestrator.py:77 ai/views/actions.py:154
-#: ai/views/actions.py:319 ai/views/mcp.py:97
+#: ai/services/assistant/ai.py:211 ai/services/nl_query/orchestrator.py:57
+#: ai/services/nl_query/orchestrator.py:77 ai/views/actions.py:201
+#: ai/views/actions.py:371 ai/views/mcp.py:97
 msgid "AI assistant is not enabled or configured"
 msgstr "AI 助手未启用或未完成配置"
 
-#: ai/services/assistant/ai.py:241
+#: ai/services/assistant/ai.py:243
 msgid ""
 "You are the xadmin usage/development assistant. Answer ONLY based on the "
 "provided reference documents, cite them as [n] markers, and say you don't "
@@ -933,29 +920,46 @@ msgstr ""
 "你是 xadmin 使用/二开助手。仅基于给出的参考文档作答，用 [n] 标注引用出处；文"
 "档未覆盖的内容请回答不知道。"
 
-#: ai/services/assistant/ai.py:253 ai/services/nl_query/nl_query.py:217
+#: ai/services/assistant/ai.py:255 ai/services/nl_query/nl_query.py:217
 msgid "Question: {}"
 msgstr "问题：{}"
 
-#: ai/services/assistant/ai.py:270
+#: ai/services/assistant/ai.py:272
 msgid "Too many AI requests are running; please retry in a moment"
 msgstr "AI 请求过多，请稍后重试"
 
-#: ai/services/assistant/ai.py:274
+#: ai/services/assistant/ai.py:276
 msgid ""
 "The AI provider address is blocked by the outbound policy; self-hosted "
 "targets must be registered in OUTBOUND_ALLOWED_HOSTS"
 msgstr "AI 服务地址被出站策略阻断；自建目标需登记到 OUTBOUND_ALLOWED_HOSTS"
 
 #: ai/services/assistant/ai.py:281
+msgid "Cannot reach the AI provider; check the base URL and network"
+msgstr "无法连接模型服务，请检查接口地址与网络"
+
+#: ai/services/assistant/ai.py:285
 msgid "The model returned an empty answer; please retry or switch models"
 msgstr "模型返回了空回答，请重试或更换模型"
 
-#: ai/services/assistant/ai.py:282 ai/views/actions.py:210
+#: ai/services/assistant/ai.py:286 ai/views/actions.py:262
 #: message/chat/ai.py:84 message/chat/ai.py:104 message/chat/ai.py:163
 #: message/chat/ai.py:215
 msgid "AI service is temporarily unavailable"
 msgstr "AI 服务暂时不可用"
+
+#: ai/services/assistant/ai_chat.py:226 ai/services/assistant/ai_chat.py:310
+#: ai/views/assistant_chat.py:52
+msgid "Conversation not found"
+msgstr "会话不存在"
+
+#: ai/services/assistant/ai_chat.py:360
+msgid "Invalid feedback value"
+msgstr "反馈值无效"
+
+#: ai/services/assistant/ai_chat.py:363
+msgid "Feedback target not found"
+msgstr "反馈目标不存在"
 
 #: ai/services/assistant/ai_guard.py:55
 msgid ""
@@ -987,11 +991,11 @@ msgstr "今日 AI 调用次数已达上限（{}/{}），明天恢复"
 msgid "Daily AI token quota reached ({}/{}); it resets tomorrow"
 msgstr "今日 AI token 用量已达上限（{}/{}），明天恢复"
 
-#: ai/services/knowledge/ai_knowledge.py:230
+#: ai/services/knowledge/ai_knowledge.py:232
 msgid "Path {} conflicts with a repository document"
 msgstr "路径 {} 与仓库文档冲突"
 
-#: ai/services/knowledge/ai_knowledge.py:367
+#: ai/services/knowledge/ai_knowledge.py:372
 msgid "Knowledge document directory is unavailable, sync aborted: {}"
 msgstr "知识库文档目录不可用，同步已中止：{}"
 
@@ -1173,92 +1177,110 @@ msgstr "自然语言查数未启用"
 msgid "No visible datasets for NL query"
 msgstr "没有可用于自然语言查数的数据集"
 
-#: ai/services/nl_query/orchestrator.py:128
+#: ai/services/nl_query/orchestrator.py:132
 msgid "Query ready: {} (preview {} rows)"
 msgstr "查询已就绪：{}（预览 {} 行）"
 
-#: ai/services/nl_query/orchestrator.py:300
+#: ai/services/nl_query/orchestrator.py:341
 msgid "Query finished: {} groups"
 msgstr "查询完成：{} 个分组"
 
-#: ai/services/nl_query/orchestrator.py:311
+#: ai/services/nl_query/orchestrator.py:352
 msgid "Query finished: {} rows"
 msgstr "查询完成：{} 行"
 
-#: ai/views/actions.py:52 ai/views/knowledge.py:178 ai/views/knowledge.py:277
+#: ai/tasks.py:179 ai/views/assistant.py:123
+msgid "AI provider OK"
+msgstr "模型服务连接正常"
+
+#: ai/views/actions.py:87 ai/views/knowledge.py:180 ai/views/knowledge.py:310
 #: ai/views/profiles.py:262 approval/views/approval_rule.py:149
-#: dataset/views/dataset.py:161 dataset/views/dform_submission.py:193
+#: dataset/views/dataset.py:161 dataset/views/dform_submission.py:220
 #: system/views/admin/dict.py:158 task/views/task_periodic.py:241
 msgid "Invalid boolean value"
 msgstr "布尔值不合法"
 
-#: ai/views/actions.py:150 ai/views/actions.py:317 ai/views/mcp.py:95
+#: ai/views/actions.py:197 ai/views/actions.py:369 ai/views/mcp.py:95
 #: message/chat/ai.py:72
 msgid "AI actions are not enabled"
 msgstr "AI 动作未开启"
 
-#: ai/views/actions.py:158 ai/views/mcp.py:143
+#: ai/views/actions.py:205 ai/views/mcp.py:143
 msgid "The request cannot be empty"
 msgstr "请求内容不能为空"
 
-#: ai/views/actions.py:237
+#: ai/views/actions.py:295
 msgid "Action executed: {}"
 msgstr "AI 动作已执行：{}"
 
-#: ai/views/actions.py:287
+#: ai/views/actions.py:345
 msgid "AI action"
 msgstr "AI 动作"
 
-#: ai/views/actions.py:335 ai/views/actions.py:336
+#: ai/views/actions.py:391 ai/views/actions.py:392
 msgid "Waiting for approval"
 msgstr "等待审批中"
 
-#: ai/views/actions.py:368 task/views/task_center.py:76
+#: ai/views/actions.py:424 task/views/task_center.py:76
 #: task/views/task_center.py:92
 msgid "Action failed"
 msgstr "动作执行失败"
 
-#: ai/views/assistant.py:95
+#: ai/views/assistant.py:96
 msgid "Base URL is required"
 msgstr "接口地址不能为空"
 
-#: ai/views/assistant.py:97
+#: ai/views/assistant.py:98
 msgid "API Key and model are required"
 msgstr "API 密钥与模型不能为空"
 
-#: ai/views/assistant.py:115
+#: ai/views/assistant.py:116
 msgid "AI connection test failed, please check the configuration"
 msgstr "AI 连接测试失败，请检查配置"
 
-#: ai/views/assistant.py:120
+#: ai/views/assistant.py:121
 msgid "AI connection test failed, please try again later"
 msgstr "AI 连接测试失败，请稍后重试"
 
-#: ai/views/assistant.py:121
-msgid "AI provider OK"
-msgstr "模型服务连接正常"
-
-msgid "AI provider OK: {}"
-msgstr "AI 服务连通正常: {}"
-
-#: ai/views/assistant.py:316
+#: ai/views/assistant.py:342
 msgid "Answer stream interrupted; partial content retained"
 msgstr "回答流已中断，已保留部分内容"
 
-#: ai/views/knowledge.py:101
+#: ai/views/assistant_chat.py:50
+msgid "Conversation id is required"
+msgstr "缺少会话标识"
+
+#: ai/views/assistant_chat.py:79 message/chat/messaging.py:175
+#: message/chat/messaging.py:276
+msgid "Message not found"
+msgstr "消息不存在"
+
+#: ai/views/assistant_chat.py:86
+msgid "Invalid message reference"
+msgstr "消息参数无效"
+
+#: ai/views/assistant_chat.py:119 ai/views/assistant_chat.py:121
+msgid "Invalid source reference"
+msgstr "引用参数无效"
+
+#: ai/views/assistant_chat.py:124
+msgid "The referenced document has been removed or updated"
+msgstr "引用文档已被删除或更新"
+
+#: ai/views/knowledge.py:103
 msgid "Document uploaded"
 msgstr "文档已上传"
 
-#: ai/views/knowledge.py:101
+#: ai/views/knowledge.py:103
 msgid "Document updated"
 msgstr "文档已更新"
 
-#: ai/views/knowledge.py:107 ai/views/knowledge.py:138
+#: ai/views/knowledge.py:109 ai/views/knowledge.py:140
 msgid "Repository documents are managed by sync"
 msgstr "仓库文档由同步命令维护，不支持直接删除"
 
-#: ai/views/knowledge.py:127 ai/views/knowledge.py:131
-#: approval/services/approval_flow/returns.py:115
+#: ai/views/knowledge.py:129 ai/views/knowledge.py:133
+#: approval/services/approval_flow/returns.py:126
 #: approval/views/approval_flow.py:178 approval/views/approval_rule.py:145
 #: identity/utils/auth/login_log.py:61 identity/views/admin/account_risk.py:76
 #: identity/views/admin/account_risk.py:135 identity/views/admin/passkey.py:71
@@ -1285,52 +1307,52 @@ msgstr "仓库文档由同步命令维护，不支持直接删除"
 msgid "Operation failed. Abnormal data"
 msgstr "操作失败，数据异常"
 
-#: ai/views/knowledge.py:143
+#: ai/views/knowledge.py:145
 #: packages/xadmin-common/common/core/modelset/batch.py:111
 #: packages/xadmin-common/common/core/modelset/batch.py:139
 #: settings/views/block_ip.py:128
 msgid "Operation successful. Batch deleted {} data"
 msgstr "操作成功，批量删除 {} 条数据"
 
-#: ai/views/knowledge.py:145
+#: ai/views/knowledge.py:147
 msgid "Skipped {} repository documents"
 msgstr "已跳过 {} 条仓库文档"
 
-#: ai/views/knowledge.py:172 approval/views/approval.py:161
+#: ai/views/knowledge.py:174 approval/views/approval.py:161
 #: approval/views/approval.py:211 approval/views/approval_instance_batch.py:106
 #: approval/views/approval_instance_batch.py:156
 msgid "Please select the data to operate"
 msgstr "请选择要操作的数据"
 
-#: ai/views/knowledge.py:174
+#: ai/views/knowledge.py:176
 msgid "is_active is required"
 msgstr "启用状态为必填项"
 
-#: ai/views/knowledge.py:187
+#: ai/views/knowledge.py:189
 msgid "Operation successful. Updated {} data"
 msgstr "操作成功，已更新 {} 条数据"
 
-#: ai/views/knowledge.py:206
+#: ai/views/knowledge.py:208
 msgid "A repository sync is already running"
 msgstr "已有仓库文档同步任务在运行中"
 
-#: ai/views/knowledge.py:219
+#: ai/views/knowledge.py:221
 msgid "Repository sync task submitted"
 msgstr "仓库文档同步任务已提交"
 
-#: ai/views/knowledge.py:273
+#: ai/views/knowledge.py:306
 msgid "No active embedding profile is configured"
 msgstr "未配置可用的向量化档案（用途 = 文本向量化）"
 
-#: ai/views/knowledge.py:281
+#: ai/views/knowledge.py:314
 msgid "An embedding build is already running"
 msgstr "已有向量构建任务在运行中"
 
-#: ai/views/knowledge.py:293
+#: ai/views/knowledge.py:326
 msgid "Document does not exist"
 msgstr "文档不存在"
 
-#: ai/views/knowledge.py:309
+#: ai/views/knowledge.py:342
 msgid "Embedding build task submitted"
 msgstr "向量构建任务已提交"
 
@@ -1598,9 +1620,9 @@ msgid "Flow code"
 msgstr "流程编码"
 
 #: approval/models/approval_flow_def.py:30
-#: approval/serializers/approval_instance.py:127
-#: dataset/serializers/dform_submission.py:121
-#: dataset/serializers/dform_submission.py:324
+#: approval/serializers/approval_instance.py:128
+#: dataset/serializers/dform_submission.py:134
+#: dataset/serializers/dform_submission.py:337
 msgid "Form schema"
 msgstr "表单结构"
 
@@ -1617,137 +1639,161 @@ msgstr "定义版本"
 msgid "Approval flow"
 msgstr "审批流程"
 
-#: approval/models/approval_flow_def.py:113
+#: approval/models/approval_flow_def.py:117
+msgid "Approval node"
+msgstr "审批节点"
+
+#: approval/models/approval_flow_def.py:120
+msgid "Parallel fork"
+msgstr "并行分支"
+
+#: approval/models/approval_flow_def.py:122
+msgid "Parallel join"
+msgstr "并行汇聚"
+
+#: approval/models/approval_flow_def.py:125
 msgid "Any approver"
 msgstr "或签"
 
-#: approval/models/approval_flow_def.py:114
+#: approval/models/approval_flow_def.py:126
 msgid "All approvers"
 msgstr "会签"
 
-#: approval/models/approval_flow_def.py:116
+#: approval/models/approval_flow_def.py:128
 msgid "Ratio approvers"
 msgstr "会签人"
 
-#: approval/models/approval_flow_def.py:121 identity/models/department.py:37
+#: approval/models/approval_flow_def.py:130
+msgid "Sequential approvers"
+msgstr "依次会签"
+
+#: approval/models/approval_flow_def.py:135 identity/models/department.py:37
 msgid "Leader"
 msgstr "部门主管"
 
-#: approval/models/approval_flow_def.py:122
+#: approval/models/approval_flow_def.py:136
 msgid "Form field"
 msgstr "表单字段"
 
-#: approval/models/approval_flow_def.py:123 approval/models/approval_rule.py:71
+#: approval/models/approval_flow_def.py:137 approval/models/approval_rule.py:71
 #: identity/models/post.py:38
 msgid "Post"
 msgstr "岗位"
 
-#: approval/models/approval_flow_def.py:128
+#: approval/models/approval_flow_def.py:138
+msgid "Selected by initiator"
+msgstr "发起人自选"
+
+#: approval/models/approval_flow_def.py:143
 msgid "No action"
 msgstr "不动作"
 
-#: approval/models/approval_flow_def.py:130
+#: approval/models/approval_flow_def.py:145
 msgid "Auto approve"
 msgstr "超时自动通过"
 
-#: approval/models/approval_flow_def.py:132
+#: approval/models/approval_flow_def.py:147
 msgid "Auto reject"
 msgstr "超时自动驳回"
 
-#: approval/models/approval_flow_def.py:134
+#: approval/models/approval_flow_def.py:149
 msgid "Escalate to leader"
 msgstr "超时升级给部门负责人"
 
-#: approval/models/approval_flow_def.py:138
-#: approval/models/approval_flow_def.py:204
+#: approval/models/approval_flow_def.py:153
+#: approval/models/approval_flow_def.py:221
 #: approval/models/approval_instance.py:32
-#: approval/serializers/approval_instance.py:111
+#: approval/serializers/approval_instance.py:112
 #: system/templates/notify/msg_approval_flow.html:30
 msgid "Flow"
 msgstr "流程"
 
-#: approval/models/approval_flow_def.py:140
-#: approval/models/approval_instance.py:118 task/services/webhook/events.py:185
+#: approval/models/approval_flow_def.py:155
+#: approval/models/approval_instance.py:124 task/services/webhook/events.py:185
 msgid "Node name"
 msgstr "节点名称"
 
-#: approval/models/approval_flow_def.py:141
-#: approval/models/approval_instance.py:119
+#: approval/models/approval_flow_def.py:156
+#: approval/models/approval_instance.py:125
 msgid "Node order"
 msgstr "节点顺序"
 
-#: approval/models/approval_flow_def.py:143 approval/models/approval_rule.py:87
+#: approval/models/approval_flow_def.py:158
+msgid "Node type"
+msgstr "节点类型"
+
+#: approval/models/approval_flow_def.py:160 approval/models/approval_rule.py:87
 #: approval/models/approval_rule.py:140
 msgid "Approve type"
 msgstr "审批方式"
 
-#: approval/models/approval_flow_def.py:146
+#: approval/models/approval_flow_def.py:163
 msgid "Approve ratio"
 msgstr "通过比例"
 
-#: approval/models/approval_flow_def.py:148 approval/models/approval_rule.py:90
+#: approval/models/approval_flow_def.py:165 approval/models/approval_rule.py:90
 #: approval/models/approval_rule.py:136
 msgid "Assignee type"
 msgstr "审批人类型"
 
-#: approval/models/approval_flow_def.py:150 approval/models/approval_rule.py:92
+#: approval/models/approval_flow_def.py:167 approval/models/approval_rule.py:92
 #: approval/models/approval_rule.py:137
 msgid "Assignee value"
 msgstr "审批人取值"
 
-#: approval/models/approval_flow_def.py:152
+#: approval/models/approval_flow_def.py:169
 msgid "Condition"
 msgstr "条件"
 
-#: approval/models/approval_flow_def.py:156
+#: approval/models/approval_flow_def.py:173
 msgid "Branch routes"
 msgstr "分支路由"
 
-#: approval/models/approval_flow_def.py:158
+#: approval/models/approval_flow_def.py:175
 msgid "Canvas layout"
 msgstr "画布布局"
 
-#: approval/models/approval_flow_def.py:159
+#: approval/models/approval_flow_def.py:176
 msgid "Timeout hours"
 msgstr "超时小时数"
 
-#: approval/models/approval_flow_def.py:162
+#: approval/models/approval_flow_def.py:179
 msgid "Timeout action"
 msgstr "超时自动动作"
 
-#: approval/models/approval_flow_def.py:165
+#: approval/models/approval_flow_def.py:182
 #: approval/models/approval_instance.py:63
-#: approval/serializers/approval_instance.py:136
+#: approval/serializers/approval_instance.py:137
 msgid "CC users"
 msgstr "抄送人"
 
-#: approval/models/approval_flow_def.py:167
+#: approval/models/approval_flow_def.py:184
 msgid "Effective from version"
 msgstr "生效起始版本"
 
-#: approval/models/approval_flow_def.py:168
+#: approval/models/approval_flow_def.py:185
 msgid "Effective until version"
 msgstr "生效截止版本"
 
-#: approval/models/approval_flow_def.py:176
+#: approval/models/approval_flow_def.py:193
 msgid "Approval flow node"
 msgstr "审批流程节点"
 
-#: approval/models/approval_flow_def.py:206 dataset/models/report.py:85
+#: approval/models/approval_flow_def.py:223 dataset/models/report.py:85
 #: dataset/models/screen.py:103 dataset/models/screen.py:172
 msgid "Version"
 msgstr "版本"
 
-#: approval/models/approval_flow_def.py:208
+#: approval/models/approval_flow_def.py:225
 msgid "Snapshot"
 msgstr "快照"
 
-#: approval/models/approval_flow_def.py:213
+#: approval/models/approval_flow_def.py:230
 msgid "Approval flow version"
 msgstr "审批流程版本"
 
 #: approval/models/approval_instance.py:24
-#: approval/models/approval_instance.py:101
+#: approval/models/approval_instance.py:107
 #: approval/models/approval_request.py:33 approval/models/approval_rule.py:119
 #: approval/models/approval_rule.py:191 approval/models/leave.py:37
 #: dataset/models/dform.py:68
@@ -1755,7 +1801,7 @@ msgid "Approved"
 msgstr "已通过"
 
 #: approval/models/approval_instance.py:25
-#: approval/models/approval_instance.py:102
+#: approval/models/approval_instance.py:108
 #: approval/models/approval_request.py:34 approval/models/approval_rule.py:120
 #: approval/models/approval_rule.py:192 approval/models/leave.py:38
 #: dataset/models/dform.py:69
@@ -1763,7 +1809,7 @@ msgid "Rejected"
 msgstr "已驳回"
 
 #: approval/models/approval_instance.py:26
-#: approval/models/approval_instance.py:103
+#: approval/models/approval_instance.py:109
 #: approval/models/approval_request.py:36 approval/models/approval_rule.py:121
 #: approval/models/leave.py:39 dataset/models/dform.py:70
 #: task/models/export.py:37 task/models/import_.py:31
@@ -1783,7 +1829,7 @@ msgid "Business id"
 msgstr "业务标识"
 
 #: approval/models/approval_instance.py:44
-#: approval/models/approval_instance.py:149
+#: approval/models/approval_instance.py:155
 #: approval/models/approval_request.py:50 approval/models/approval_rule.py:152
 #: approval/models/approval_rule.py:211 approval/models/leave.py:47
 #: approval/serializers/leave.py:39 dataset/models/dform.py:83
@@ -1799,8 +1845,8 @@ msgid "Flow version"
 msgstr "流程版本"
 
 #: approval/models/approval_instance.py:54
-#: approval/serializers/approval_instance.py:121
-#: approval/serializers/approval_instance.py:304
+#: approval/serializers/approval_instance.py:122
+#: approval/serializers/approval_instance.py:335
 #: approval/serializers/leave.py:44 task/services/webhook/events.py:118
 #: task/services/webhook/events.py:131 task/services/webhook/events.py:144
 #: task/services/webhook/events.py:157 task/services/webhook/events.py:171
@@ -1821,77 +1867,94 @@ msgid "Reason"
 msgstr "原因"
 
 #: approval/models/approval_instance.py:74
-#: approval/serializers/approval_instance.py:132
+#: approval/serializers/approval_instance.py:133
 msgid "Source instance"
 msgstr "来源实例"
 
-#: approval/models/approval_instance.py:79 approval/models/leave.py:55
+#: approval/models/approval_instance.py:78
+#: approval/serializers/approval_instance.py:144
+msgid "Selected approvers"
+msgstr "发起人自选审批人"
+
+#: approval/models/approval_instance.py:81
+msgid "Branch state"
+msgstr "并行分支进度"
+
+#: approval/models/approval_instance.py:85 approval/models/leave.py:55
 #: approval/serializers/leave.py:42 dataset/models/dform.py:96
-#: dataset/serializers/dform_submission.py:326 system/models/tag.py:31
+#: dataset/serializers/dform_submission.py:339 system/models/tag.py:31
 msgid "Approval instance"
 msgstr "审批实例"
 
-#: approval/models/approval_instance.py:107
-#: approval/models/approval_instance.py:185
+#: approval/models/approval_instance.py:113
+#: approval/models/approval_instance.py:195
 msgid "Instance"
 msgstr "实例"
 
-#: approval/models/approval_instance.py:115
+#: approval/models/approval_instance.py:121
 #: system/templates/notify/msg_approval_flow.html:31
 msgid "Node"
 msgstr "节点"
 
-#: approval/models/approval_instance.py:126
+#: approval/models/approval_instance.py:132
 #: approval/serializers/approval_instance.py:39
 msgid "Assignee"
 msgstr "审批人"
 
-#: approval/models/approval_instance.py:134
+#: approval/models/approval_instance.py:140
 #: approval/serializers/approval_instance.py:40
 msgid "Actor"
 msgstr "操作人"
 
-#: approval/models/approval_instance.py:137
+#: approval/models/approval_instance.py:143
 msgid "Assignee display"
 msgstr "处理人显示名"
 
-#: approval/models/approval_instance.py:138
+#: approval/models/approval_instance.py:144
 msgid "Actor display"
 msgstr "操作人显示名"
 
-#: approval/models/approval_instance.py:147
+#: approval/models/approval_instance.py:153
 #: approval/serializers/approval_instance.py:43
 msgid "Delegate from"
 msgstr "委托来源"
 
-#: approval/models/approval_instance.py:150
+#: approval/models/approval_instance.py:156
 #: approval/models/approval_rule.py:163 approval/models/approval_rule.py:212
 #: system/templates/notify/msg_approval_flow.html:37
 msgid "Comment"
 msgstr "审批意见"
 
-#: approval/models/approval_instance.py:151
+#: approval/models/approval_instance.py:157
 #: approval/models/approval_rule.py:164
 msgid "Acted at"
 msgstr "处理时间"
 
-#: approval/models/approval_instance.py:152
+#: approval/models/approval_instance.py:158
 msgid "Added by counter-sign"
 msgstr "加签添加"
 
-#: approval/models/approval_instance.py:161
+#: approval/models/approval_instance.py:160
+msgid "Sequence"
+msgstr "候选序号"
+
+#: approval/models/approval_instance.py:162
+msgid "Branch key"
+msgstr "并行分支标识"
+
+#: approval/models/approval_instance.py:171
 msgid "Approval node task"
 msgstr "审批节点任务"
 
-#: approval/models/approval_instance.py:189
+#: approval/models/approval_instance.py:199
 msgid "Author display"
 msgstr "作者显示名"
 
-#: approval/models/approval_instance.py:191
+#: approval/models/approval_instance.py:201
 msgid "Mentions"
 msgstr "提及"
 
-#: approval/models/approval_instance.py:195
+#: approval/models/approval_instance.py:205
 msgid "Approval instance comment"
 msgstr "审批实例评论"
 
@@ -1962,8 +2025,8 @@ msgid "Current level"
 msgstr "当前层级"
 
 #: approval/models/approval_request.py:83 approval/serializers/approval.py:45
-#: approval/serializers/approval_instance.py:122
-#: approval/serializers/approval_instance.py:305
+#: approval/serializers/approval_instance.py:123
+#: approval/serializers/approval_instance.py:336
 msgid "Current approvers"
 msgstr "当前处理人"
 
@@ -2179,8 +2242,8 @@ msgid "Approval request pending reminder"
 msgstr "审批单待处理提醒"
 
 #: approval/serializers/approval.py:29
-#: approval/serializers/approval_instance.py:112
-#: approval/serializers/approval_instance.py:297
+#: approval/serializers/approval_instance.py:113
+#: approval/serializers/approval_instance.py:328
 #: approval/serializers/leave.py:41
 msgid "Applicant"
 msgstr "申请人"
@@ -2239,113 +2302,143 @@ msgstr "发起角色过多"
 msgid "Unknown or disabled role codes: %(codes)s"
 msgstr "未知或已停用的角色编码：%(codes)s"
 
-#: approval/serializers/approval_flow.py:172
-msgid "Form schema must be a list"
-msgstr "表单结构必须是列表"
-
-#: approval/serializers/approval_flow.py:176
-msgid "Form schema item must be an object"
-msgstr "表单结构项必须是对象"
-
-#: approval/serializers/approval_flow.py:179
-msgid "Form field key is required (item {})"
-msgstr "表单字段 key 为必填项（第 {} 项）"
-
-#: approval/serializers/approval_flow.py:181
-msgid "Form field key {} is duplicated"
-msgstr "表单字段 key {} 重复"
-
-#: approval/serializers/approval_flow.py:185
-msgid "Unsupported form field type: {}"
-msgstr "不支持的表单字段类型：{}"
-
-#: approval/serializers/approval_flow.py:187
-msgid "Select field {} requires options"
-msgstr "选择型字段 {} 需要配置选项"
-
-#: approval/serializers/approval_flow.py:195
+#: approval/serializers/approval_flow.py:184
 msgid "The flow requires at least one node"
 msgstr "流程至少需要一个节点"
 
-#: approval/serializers/approval_flow.py:197
+#: approval/serializers/approval_flow.py:186
 msgid "A flow supports at most {} nodes"
 msgstr "单个流程最多支持 {} 个节点"
 
-#: approval/serializers/approval_flow.py:205
+#: approval/serializers/approval_flow.py:196
 msgid "Node order must be greater than 0"
 msgstr "节点顺序必须大于 0"
 
-#: approval/serializers/approval_flow.py:208
+#: approval/serializers/approval_flow.py:199
 msgid "Node order is duplicated"
 msgstr "节点顺序重复"
 
-#: approval/serializers/approval_flow.py:211
+#: approval/serializers/approval_flow.py:204
+msgid "Unsupported node type: {}"
+msgstr "不支持的节点类型：{}"
+
+#: approval/serializers/approval_flow.py:206
 msgid "Node name is required"
 msgstr "节点名称为必填项"
 
-#: approval/serializers/approval_flow.py:214
-msgid "Unsupported assignee type: {}"
-msgstr "不支持的审批人类型：{}"
-
-#: approval/serializers/approval_flow.py:217
+#: approval/serializers/approval_flow.py:209
 msgid "Unsupported timeout action: {}"
 msgstr "不支持的超时动作：{}"
 
-#: approval/serializers/approval_flow.py:219
-msgid "Assignee value is required for node {}"
-msgstr "节点 {} 需要配置审批人取值"
-
-#: approval/serializers/approval_flow.py:222
+#: approval/serializers/approval_flow.py:212
 msgid "Timeout hours cannot be negative"
 msgstr "超时小时数不能为负数"
 
+#: approval/serializers/approval_flow.py:216
+msgid "Unsupported assignee type: {}"
+msgstr "不支持的审批人类型：{}"
+
+#: approval/serializers/approval_flow.py:225
+msgid "Assignee value is required for node {}"
+msgstr "节点 {} 需要配置审批人取值"
+
 #: approval/serializers/approval_flow.py:231
+msgid "Unsupported approve type: {}"
+msgstr "不支持的审批方式：{}"
+
+#: approval/serializers/approval_flow.py:236
 msgid "Approve ratio must be between 1 and 100 for node {}"
 msgstr "节点 {} 的通过比例必须在 1 到 100 之间"
 
-#: approval/serializers/approval_flow.py:235
+#: approval/serializers/approval_flow.py:240
 msgid "Branch routes must be a list"
 msgstr "分支路由必须是列表"
 
-#: approval/serializers/approval_flow.py:238
+#: approval/serializers/approval_flow.py:243
 msgid "Branch route item must be an object"
 msgstr "分支路由项必须是对象"
 
-#: approval/serializers/approval_flow.py:247
+#: approval/serializers/approval_flow.py:252
 msgid "Condition requires a field"
 msgstr "条件分支需要指定字段"
 
-#: approval/serializers/approval_flow.py:250
+#: approval/serializers/approval_flow.py:255
 msgid "Unsupported condition operator: {}"
 msgstr "不支持的条件操作符：{}"
 
-#: approval/serializers/approval_flow.py:255
 #: approval/serializers/approval_flow.py:260
+#: approval/serializers/approval_flow.py:265
 msgid "Condition value for operator {} must be a number"
 msgstr "运算符 {} 的条件值必须是数字"
 
-#: approval/serializers/approval_flow.py:266
+#: approval/serializers/approval_flow.py:271
 msgid "Flow code is required"
 msgstr "流程编码为必填项"
 
-#: approval/serializers/approval_flow.py:287
+#: approval/serializers/approval_flow.py:298
+msgid ""
+"A parallel fork does not support node conditions; use route conditions "
+"instead"
+msgstr "并行网关不支持节点条件，请改用分支路由条件"
+
+#: approval/serializers/approval_flow.py:304
+msgid "Parallel branch target must be greater than the fork node"
+msgstr "并行分支的目标节点必须在网关节点之后"
+
+#: approval/serializers/approval_flow.py:307
+msgid "A parallel fork requires at least two branch routes"
+msgstr "并行分支节点至少需要两条分支路由"
+
+#: approval/serializers/approval_flow.py:309
+msgid "Parallel branch targets must be unique and in ascending order"
+msgstr "并行分支的目标节点必须唯一且按升序排列"
+
+#: approval/serializers/approval_flow.py:314
+msgid "A parallel fork requires a join node after its branches"
+msgstr "并行分支之后需要配置汇聚节点"
+
+#: approval/serializers/approval_flow.py:316
+msgid "A join node cannot be shared by multiple parallel forks"
+msgstr "汇聚节点不能被多个并行网关共用"
+
+#: approval/serializers/approval_flow.py:323
+msgid "Nested parallel gateways are not supported"
+msgstr "不支持嵌套的并行网关"
+
+#: approval/serializers/approval_flow.py:325
+msgid "Exclusive routes are not supported inside parallel branches"
+msgstr "并行分支内不支持出口路由"
+
+#: approval/serializers/approval_flow.py:327
+msgid "Node conditions are not supported inside parallel branches"
+msgstr "并行分支内不支持节点条件"
+
+#: approval/serializers/approval_flow.py:330
+msgid "A join node must follow a parallel fork"
+msgstr "汇聚节点必须位于某个并行网关之后"
+
+#: approval/serializers/approval_flow.py:333
+msgid "A join node does not support node conditions"
+msgstr "汇聚节点不支持节点条件"
+
+#: approval/serializers/approval_flow.py:347
 msgid "Branch route target is required for node {}"
 msgstr "节点 {} 需要配置分支路由目标"
 
-#: approval/serializers/approval_flow.py:292
+#: approval/serializers/approval_flow.py:352
 msgid "Branch route target must be a number"
 msgstr "分支路由目标必须是数字"
 
-#: approval/serializers/approval_flow.py:294
+#: approval/serializers/approval_flow.py:354
 msgid "Branch route target {} does not exist"
 msgstr "分支路由目标 {} 不存在"
 
-#: approval/serializers/approval_flow.py:297
+#: approval/serializers/approval_flow.py:357
 msgid "Branch route target must be greater than the current node (node {})"
 msgstr "分支路由目标必须大于当前节点（节点 {}）"
 
-#: approval/serializers/approval_flow.py:318
-#: approval/serializers/approval_flow.py:324
+#: approval/serializers/approval_flow.py:378
+#: approval/serializers/approval_flow.py:384
 msgid "Branch routes contain a loop"
 msgstr "分支路由存在环路"
 
@@ -2353,37 +2446,41 @@ msgstr "分支路由存在环路"
 msgid "Author"
 msgstr "作者"
 
-#: approval/serializers/approval_instance.py:114 file/serializers/upload.py:36
+#: approval/serializers/approval_instance.py:115 file/serializers/upload.py:36
 #: identity/serializers/user.py:97 system/models/tag.py:48 system/search.py:237
 msgid "Tags"
 msgstr "标签"
 
-#: approval/serializers/approval_instance.py:123
+#: approval/serializers/approval_instance.py:124
 msgid "My task"
 msgstr "我的任务"
 
-#: approval/serializers/approval_instance.py:124
+#: approval/serializers/approval_instance.py:125
 msgid "Node progress"
 msgstr "节点进度"
 
-#: approval/serializers/approval_instance.py:129
+#: approval/serializers/approval_instance.py:130
 msgid "Related object"
 msgstr "关联业务对象"
 
-#: approval/serializers/approval_instance.py:139
+#: approval/serializers/approval_instance.py:140
 msgid "Comments"
 msgstr "评论"
 
-#: approval/serializers/approval_instance.py:282
+#: approval/serializers/approval_instance.py:142
+msgid "Branch progress"
+msgstr "并行分支进度"
+
+#: approval/serializers/approval_instance.py:313
 msgid "Flow is required"
 msgstr "流程为必填项"
 
-#: approval/serializers/approval_instance.py:284
-#: approval/services/approval_flow/engine.py:161
+#: approval/serializers/approval_instance.py:315
+#: approval/services/approval_flow/engine.py:314
 msgid "The flow is disabled"
 msgstr "该流程已停用"
 
-#: approval/serializers/approval_instance.py:286
+#: approval/serializers/approval_instance.py:317
 msgid "Title is required"
 msgstr "标题为必填项"
 
@@ -2481,7 +2578,7 @@ msgstr "暂无可用审批人，请联系管理员配置审批人"
 msgid "Invalid approval token"
 msgstr "无效的审批令牌"
 
-#: approval/services/approval/lifecycle.py:103 dataset/utils/dform_flow.py:326
+#: approval/services/approval/lifecycle.py:103 dataset/utils/dform_flow.py:351
 msgid "The approval token does not belong to the current user"
 msgstr "审批令牌不属于当前用户"
 
@@ -2533,8 +2630,8 @@ msgstr "申请人不能审批自己的申请"
 #: approval/services/approval/lifecycle.py:250 approval/views/approval.py:127
 #: approval/views/approval.py:130 approval/views/approval.py:158
 #: approval/views/approval.py:205
-#: approval/views/approval_instance_actions.py:227
-#: approval/views/approval_instance_actions.py:262 identity/scim/views.py:84
+#: approval/views/approval_instance_actions.py:236
+#: approval/views/approval_instance_actions.py:271 identity/scim/views.py:84
 #: message/ws/consumers.py:183 message/ws/consumers.py:251
 #: message/ws/consumers.py:283
 #: packages/xadmin-common/common/core/permission.py:434
@@ -2618,7 +2715,7 @@ msgid ""
 msgstr "节点 {} 无可用审批人：配置的岗位下没有在岗用户，请先为岗位分配成员"
 
 #: approval/services/approval_flow/assignees.py:68
-#: approval/services/approval_flow/returns.py:130
+#: approval/services/approval_flow/returns.py:146
 msgid ""
 "Node {} has no available approver. Please check the approver configuration "
 "of this node"
@@ -2639,14 +2736,6 @@ msgstr "提交人"
 #: approval/services/approval_flow/biz.py:92
 msgid "Book"
 msgstr "书籍"
-
-#: approval/services/approval_flow/conditions.py:287
-msgid "Form data must be an object"
-msgstr "表单数据必须是对象"
-
-#: approval/services/approval_flow/conditions.py:295 dataset/utils/dform.py:391
-msgid "Field {} is required"
-msgstr "字段 {} 为必填项"
 
 #: approval/services/approval_flow/definition.py:32
 msgid "Initial version"
@@ -2672,99 +2761,114 @@ msgstr "从版本 {} 回滚"
 msgid "The flow was modified by someone else, please refresh and retry"
 msgstr "流程已被他人修改，请刷新后重试"
 
-#: approval/services/approval_flow/engine.py:159
-msgid "The flow does not exist"
-msgstr "流程不存在"
+#: approval/services/approval_flow/engine.py:244
+msgid "Please select an approver for node {}"
+msgstr "请为节点 {} 选择审批人"
 
-#: approval/services/approval_flow/engine.py:163
-msgid "You are not allowed to initiate this flow"
-msgstr "你无权发起该流程"
+#: approval/services/approval_flow/engine.py:256
+msgid "The selected approver does not exist or is disabled"
+msgstr "选择的审批人不存在或已停用"
 
-#: approval/services/approval_flow/engine.py:169
-msgid "The flow routes contain a loop, please contact the administrator"
-msgstr "流程路由存在环路，请联系管理员"
-
-#: approval/services/approval_flow/engine.py:171
-msgid "The flow has no available node"
-msgstr "该流程没有可用节点"
-
-#: approval/services/approval_flow/engine.py:276
-msgid "Approval ratio cannot be reached, the application is rejected"
-msgstr "通过比例无法达成，申请已驳回"
-
-#: approval/services/approval_flow/engine.py:301
-#: approval/services/approval_flow/engine.py:356
-#: approval/services/approval_flow/extra_actions.py:175
-#: approval/services/approval_flow/extra_actions.py:227
-#: approval/services/approval_flow/returns.py:93
-msgid "The task does not exist"
-msgstr "审批任务不存在"
-
-#: approval/services/approval_flow/engine.py:303
-#: approval/services/approval_flow/engine.py:330
-#: approval/services/approval_flow/engine.py:358
-#: approval/services/approval_flow/engine.py:383
-#: approval/services/approval_flow/extra_actions.py:179
-#: approval/services/approval_flow/extra_actions.py:192
-#: approval/services/approval_flow/extra_actions.py:232
-#: approval/services/approval_flow/extra_actions.py:258
-msgid "The task has been processed"
-msgstr "该审批任务已处理"
-
-#: approval/services/approval_flow/engine.py:307
-#: approval/services/approval_flow/engine.py:361
-#: approval/services/approval_flow/engine.py:411
-#: approval/services/approval_flow/extra_actions.py:78
-#: approval/services/approval_flow/extra_actions.py:151
-#: approval/services/approval_flow/extra_actions.py:230
-#: approval/services/approval_flow/returns.py:80
-msgid "The application does not exist"
-msgstr "申请不存在"
-
-#: approval/services/approval_flow/engine.py:309
-#: approval/services/approval_flow/engine.py:363
-#: approval/services/approval_flow/extra_actions.py:234
-msgid "The application has been finished"
-msgstr "该审批申请已结束"
-
-#: approval/services/approval_flow/engine.py:311
-#: approval/services/approval_flow/engine.py:365
-#: approval/services/approval_flow/extra_actions.py:236
-msgid "This task is not assigned to you"
-msgstr "该任务未分配给你"
-
-#: approval/services/approval_flow/engine.py:313
-#: approval/services/approval_flow/engine.py:369
-#: approval/services/approval_flow/extra_actions.py:244
+#: approval/services/approval_flow/engine.py:258
+#: approval/services/approval_flow/engine.py:529
+#: approval/services/approval_flow/engine.py:585
+#: approval/services/approval_flow/extra_actions.py:252
 msgid "The applicant cannot approve their own application"
 msgstr "申请人不能审批自己的申请"
 
-#: approval/services/approval_flow/engine.py:315
-#: approval/services/approval_flow/engine.py:367
-#: approval/services/approval_flow/extra_actions.py:177
+#: approval/services/approval_flow/engine.py:265
+msgid "The selected approver is not in the candidate pool of node {}"
+msgstr "选择的审批人不在节点 {} 的候选池内"
+
+#: approval/services/approval_flow/engine.py:312
+msgid "The flow does not exist"
+msgstr "流程不存在"
+
+#: approval/services/approval_flow/engine.py:316
+msgid "You are not allowed to initiate this flow"
+msgstr "你无权发起该流程"
+
+#: approval/services/approval_flow/engine.py:322
+msgid ""
+"The flow routes are invalid or contain a loop, please contact the "
+"administrator"
+msgstr "流程路由无效或存在环，请联系管理员"
+
+#: approval/services/approval_flow/engine.py:324
+msgid "The flow has no available node"
+msgstr "该流程没有可用节点"
+
+#: approval/services/approval_flow/engine.py:484
+msgid "Approval ratio cannot be reached, the application is rejected"
+msgstr "通过比例无法达成，申请已驳回"
+
+#: approval/services/approval_flow/engine.py:517
+#: approval/services/approval_flow/engine.py:572
+#: approval/services/approval_flow/extra_actions.py:183
+#: approval/services/approval_flow/extra_actions.py:235
+#: approval/services/approval_flow/returns.py:104
+msgid "The task does not exist"
+msgstr "审批任务不存在"
+
+#: approval/services/approval_flow/engine.py:519
+#: approval/services/approval_flow/engine.py:546
+#: approval/services/approval_flow/engine.py:574
+#: approval/services/approval_flow/engine.py:599
+#: approval/services/approval_flow/extra_actions.py:187
+#: approval/services/approval_flow/extra_actions.py:200
+#: approval/services/approval_flow/extra_actions.py:240
+#: approval/services/approval_flow/extra_actions.py:266
+msgid "The task has been processed"
+msgstr "该审批任务已处理"
+
+#: approval/services/approval_flow/engine.py:523
+#: approval/services/approval_flow/engine.py:577
+#: approval/services/approval_flow/engine.py:627
+#: approval/services/approval_flow/extra_actions.py:78
+#: approval/services/approval_flow/extra_actions.py:157
 #: approval/services/approval_flow/extra_actions.py:238
-#: approval/services/approval_flow/returns.py:95
+#: approval/services/approval_flow/returns.py:89
+msgid "The application does not exist"
+msgstr "申请不存在"
+
+#: approval/services/approval_flow/engine.py:525
+#: approval/services/approval_flow/engine.py:579
+#: approval/services/approval_flow/extra_actions.py:242
+msgid "The application has been finished"
+msgstr "该审批申请已结束"
+
+#: approval/services/approval_flow/engine.py:527
+#: approval/services/approval_flow/engine.py:581
+#: approval/services/approval_flow/extra_actions.py:244
+msgid "This task is not assigned to you"
+msgstr "该任务未分配给你"
+
+#: approval/services/approval_flow/engine.py:531
+#: approval/services/approval_flow/engine.py:583
+#: approval/services/approval_flow/extra_actions.py:185
+#: approval/services/approval_flow/extra_actions.py:246
+#: approval/services/approval_flow/returns.py:106
 msgid "The task is not in the current node"
 msgstr "该任务不在当前节点"
 
-#: approval/services/approval_flow/engine.py:318
-#: approval/services/approval_flow/engine.py:371
-#: approval/services/approval_flow/returns.py:124
+#: approval/services/approval_flow/engine.py:534
+#: approval/services/approval_flow/engine.py:587
+#: approval/services/approval_flow/returns.py:135
 msgid "The node has been removed, please contact the administrator"
 msgstr "该节点已被移除，请联系管理员"
 
-#: approval/services/approval_flow/engine.py:344 approval/views/approval.py:208
+#: approval/services/approval_flow/engine.py:560 approval/views/approval.py:208
 #: approval/views/approval.py:283
-#: approval/views/approval_instance_actions.py:163
+#: approval/views/approval_instance_actions.py:172
 #: approval/views/approval_instance_batch.py:153
 msgid "Rejection reason is required"
 msgstr "驳回原因必填"
 
-#: approval/services/approval_flow/engine.py:413
+#: approval/services/approval_flow/engine.py:629
 msgid "Only the applicant can cancel the application"
 msgstr "仅申请人可以撤回申请"
 
-#: approval/services/approval_flow/engine.py:415
+#: approval/services/approval_flow/engine.py:631
 msgid "Only pending applications can be cancelled"
 msgstr "仅待审批的申请可以撤回"
 
@@ -2789,60 +2893,272 @@ msgid "Please select the approver to add"
 msgstr "请选择要加签的审批人"
 
 #: approval/services/approval_flow/extra_actions.py:80
-#: approval/services/approval_flow/extra_actions.py:153
+#: approval/services/approval_flow/extra_actions.py:159
 msgid "Only pending applications can be counter-signed"
 msgstr "仅待审批的申请可以加签"
 
 #: approval/services/approval_flow/extra_actions.py:82
-#: approval/services/approval_flow/extra_actions.py:155
-#: approval/services/approval_flow/returns.py:84
+#: approval/services/approval_flow/extra_actions.py:161
+#: approval/services/approval_flow/returns.py:93
 msgid "The application has no active node"
 msgstr "该申请没有进行中的节点"
 
-#: approval/services/approval_flow/extra_actions.py:90
-#: approval/services/approval_flow/extra_actions.py:161
+#: approval/services/approval_flow/extra_actions.py:86
+#: approval/services/approval_flow/extra_actions.py:165
+msgid ""
+"Counter-sign is not supported while the application is in parallel branches"
+msgstr "并行审批中不支持加签/减签"
+
+#: approval/services/approval_flow/extra_actions.py:92
+#: approval/services/approval_flow/extra_actions.py:169
 msgid ""
 "The current node is an OR-sign node: any approver can move it forward, so "
 "counter-signing has no effect. Please use transfer instead"
 msgstr "当前节点为或签（任一审批人通过即流转），加签无实际效果，请改用「转交」"
 
-#: approval/services/approval_flow/extra_actions.py:100
-#: approval/services/approval_flow/extra_actions.py:171
+#: approval/services/approval_flow/extra_actions.py:98
+msgid ""
+"The current node uses sequential approval; counter-signing is not supported. "
+"Please use transfer"
+msgstr "当前节点为依次会签，不支持加签，请使用转交"
+
+#: approval/services/approval_flow/extra_actions.py:106
+#: approval/services/approval_flow/extra_actions.py:179
 msgid "Only the current node approvers can counter-sign"
 msgstr "仅当前节点的审批人可以加签"
 
-#: approval/services/approval_flow/extra_actions.py:104
+#: approval/services/approval_flow/extra_actions.py:110
 msgid "No available approver for counter-sign"
 msgstr "没有可加签的审批人"
 
-#: approval/services/approval_flow/extra_actions.py:126
+#: approval/services/approval_flow/extra_actions.py:132
 msgid "The selected approver is already in the node"
 msgstr "所选审批人已在当前节点中"
 
-#: approval/services/approval_flow/extra_actions.py:181
+#: approval/services/approval_flow/extra_actions.py:189
 msgid "Only tasks added by counter-sign can be removed"
 msgstr "仅加签追加的任务可以减签"
 
-#: approval/services/approval_flow/extra_actions.py:183
+#: approval/services/approval_flow/extra_actions.py:191
 msgid "Removed by counter-sign removal"
 msgstr "减签移除"
 
-#: approval/services/approval_flow/extra_actions.py:222
+#: approval/services/approval_flow/extra_actions.py:230
 #: approval/views/approval_instance_batch.py:217
 msgid "Please select the user to transfer to"
 msgstr "请选择转交对象"
 
-#: approval/services/approval_flow/extra_actions.py:242
+#: approval/services/approval_flow/extra_actions.py:250
 msgid "The target user does not exist or is disabled"
 msgstr "目标用户不存在或已停用"
 
-#: approval/services/approval_flow/extra_actions.py:246
+#: approval/services/approval_flow/extra_actions.py:254
 msgid "The task is already assigned to this user"
 msgstr "该任务已分配给此用户"
 
-#: approval/services/approval_flow/extra_actions.py:251
+#: approval/services/approval_flow/extra_actions.py:259
 msgid "Transferred to {}"
 msgstr "已转交给 {}"
+
+#: approval/services/approval_flow/form_validation.py:91
+msgid "Form schema must be a list"
+msgstr "表单结构必须是列表"
+
+#: approval/services/approval_flow/form_validation.py:96
+msgid "Form schema item must be an object"
+msgstr "表单结构项必须是对象"
+
+#: approval/services/approval_flow/form_validation.py:99
+msgid "Form field key is required (item {})"
+msgstr "表单字段 key 为必填项（第 {} 项）"
+
+#: approval/services/approval_flow/form_validation.py:101
+msgid "Form field key {} is duplicated"
+msgstr "表单字段 key {} 重复"
+
+#: approval/services/approval_flow/form_validation.py:105
+msgid "Unsupported form field type: {}"
+msgstr "不支持的表单字段类型：{}"
+
+#: approval/services/approval_flow/form_validation.py:114
+msgid "Form field {} has an invalid dict code"
+msgstr "表单字段 {} 的字典 code 不合法"
+
+#: approval/services/approval_flow/form_validation.py:116
+msgid "Form field {} cannot use both options and dict"
+msgstr "表单字段 {} 不能同时使用内联选项与数据字典"
+
+#: approval/services/approval_flow/form_validation.py:121
+msgid "Option field {} requires options or a dict"
+msgstr "选项类字段 {} 需要填写选项或绑定数据字典"
+
+#: approval/services/approval_flow/form_validation.py:123
+msgid "Form field {} has too many options"
+msgstr "表单字段 {} 的选项数量超出上限"
+
+#: approval/services/approval_flow/form_validation.py:125
+msgid "Form field {} option text is too long"
+msgstr "表单字段 {} 的选项文案过长"
+
+#: approval/services/approval_flow/form_validation.py:130
+msgid "Form field {} of type {} does not accept options"
+msgstr "表单字段 {}（类型 {}）不接受内联选项"
+
+#: approval/services/approval_flow/form_validation.py:132
+msgid "Form field {} of type {} does not accept a dict"
+msgstr "表单字段 {}（类型 {}）不接受数据字典"
+
+#: approval/services/approval_flow/form_validation.py:138
+msgid "Form field {} multiple must be boolean"
+msgstr "表单字段 {} 的多选标记必须是布尔值"
+
+#: approval/services/approval_flow/form_validation.py:145
+msgid "Form field {} max_length must be 1-{}"
+msgstr "表单字段 {} 的最大长度必须在 1-{} 之间"
+
+#: approval/services/approval_flow/form_validation.py:149
+msgid "Form field {} {} must be numeric"
+msgstr "表单字段 {} 的 {} 必须是数字"
+
+#: approval/services/approval_flow/form_validation.py:152
+msgid "Form field {} placeholder is too long"
+msgstr "表单字段 {} 的占位提示过长"
+
+#: approval/services/approval_flow/form_validation.py:160
+msgid "Table field {} requires columns"
+msgstr "明细子表字段 {} 需要至少一列"
+
+#: approval/services/approval_flow/form_validation.py:162
+msgid "Table field {} has too many columns"
+msgstr "明细子表字段 {} 的列数超出上限"
+
+#: approval/services/approval_flow/form_validation.py:167
+msgid "Table field {} column must be an object"
+msgstr "明细子表字段 {} 的列定义必须是对象"
+
+#: approval/services/approval_flow/form_validation.py:170
+msgid "Table field {} column key is required"
+msgstr "明细子表字段 {} 的列 key 不能为空"
+
+#: approval/services/approval_flow/form_validation.py:172
+msgid "Table field {} column key {} is duplicated"
+msgstr "明细子表字段 {} 的列 key {} 重复"
+
+#: approval/services/approval_flow/form_validation.py:176
+msgid "Table field {} column type {} is not supported"
+msgstr "明细子表字段 {} 的列类型 {} 不受支持"
+
+#: approval/services/approval_flow/form_validation.py:194
+#: approval/services/approval_flow/form_validation.py:293
+msgid "Field {} has an invalid option value"
+msgstr "字段 {} 的取值不在可选项中"
+
+#: approval/services/approval_flow/form_validation.py:232
+#: dataset/utils/dform_fields.py:141
+msgid "Field {} contains files that do not belong to you"
+msgstr "字段 {} 包含不属于你的文件"
+
+#: approval/services/approval_flow/form_validation.py:244
+msgid "Field {} must be a number"
+msgstr "字段 {} 必须是数字"
+
+#: approval/services/approval_flow/form_validation.py:247
+msgid "Field {} must be at least {}"
+msgstr "字段 {} 不能小于 {}"
+
+#: approval/services/approval_flow/form_validation.py:249
+msgid "Field {} must be at most {}"
+msgstr "字段 {} 不能大于 {}"
+
+#: approval/services/approval_flow/form_validation.py:258
+msgid "Field {} exceeds the maximum length of {}"
+msgstr "字段 {} 超出最大长度 {}"
+
+#: approval/services/approval_flow/form_validation.py:265
+#: dataset/utils/dform.py:299
+msgid "Field {} must be a date (YYYY-MM-DD)"
+msgstr "字段 {} 必须是日期（YYYY-MM-DD）"
+
+#: approval/services/approval_flow/form_validation.py:269
+#: dataset/utils/dform.py:319 dataset/utils/dform.py:322
+#: dataset/utils/dform.py:324
+msgid "Field {} must be a date range"
+msgstr "字段{}必须是日期范围"
+
+#: approval/services/approval_flow/form_validation.py:272
+msgid "Field {} must be a date range (YYYY-MM-DD)"
+msgstr "字段 {} 必须是日期范围（YYYY-MM-DD）"
+
+#: approval/services/approval_flow/form_validation.py:274
+msgid "Field {} start date cannot be after the end date"
+msgstr "字段 {} 的开始日期不能晚于结束日期"
+
+#: approval/services/approval_flow/form_validation.py:285
+msgid "Field {} must be a single value"
+msgstr "字段 {} 只能选择一个值"
+
+#: approval/services/approval_flow/form_validation.py:289
+msgid "Field {} must be a list of options"
+msgstr "字段 {} 必须是选项列表"
+
+#: approval/services/approval_flow/form_validation.py:297
+msgid "Field {} must be a boolean"
+msgstr "字段 {} 必须是布尔值"
+
+#: approval/services/approval_flow/form_validation.py:301
+msgid "Field {} must be a list of files"
+msgstr "字段 {} 必须是文件列表"
+
+#: approval/services/approval_flow/form_validation.py:303
+msgid "Field {} supports at most {} files"
+msgstr "字段 {} 最多支持 {} 个文件"
+
+#: approval/services/approval_flow/form_validation.py:309
+#: approval/services/approval_flow/form_validation.py:312
+msgid "Field {} contains an invalid file id"
+msgstr "字段 {} 包含无效的文件标识"
+
+#: approval/services/approval_flow/form_validation.py:325
+#: dataset/utils/dform.py:329
+msgid "Field {} must be a list of rows"
+msgstr "字段{}必须是明细行数组"
+
+#: approval/services/approval_flow/form_validation.py:327
+msgid "Field {} supports at most {} rows"
+msgstr "字段 {} 最多支持 {} 行明细"
+
+#: approval/services/approval_flow/form_validation.py:330
+msgid "Field {} row must be an object"
+msgstr "字段 {} 的明细行必须是对象"
+
+#: approval/services/approval_flow/form_validation.py:340
+msgid "Field {} column {} must be a number"
+msgstr "字段 {} 的列 {} 必须是数字"
+
+#: approval/services/approval_flow/form_validation.py:343
+msgid "Field {} column {} must be a date"
+msgstr "字段 {} 的列 {} 必须是日期"
+
+#: approval/services/approval_flow/form_validation.py:345
+msgid "Field {} column {} must be text"
+msgstr "字段 {} 的列 {} 必须是文本"
+
+#: approval/services/approval_flow/form_validation.py:355
+msgid "Field {} must be a single user"
+msgstr "字段 {} 只能选择一名用户"
+
+#: approval/services/approval_flow/form_validation.py:374
+msgid "Field {} user does not exist or is disabled"
+msgstr "字段 {} 选择的用户不存在或已停用"
+
+#: approval/services/approval_flow/form_validation.py:388
+msgid "Form data must be an object"
+msgstr "表单数据必须是对象"
+
+#: approval/services/approval_flow/form_validation.py:397
+#: dataset/utils/dform.py:391
+msgid "Field {} is required"
+msgstr "字段 {} 为必填项"
 
 #: approval/services/approval_flow/periodic.py:34
 msgid "System (timeout)"
@@ -2857,42 +3173,52 @@ msgstr "申请已被系统自动取消：发起未完成"
 msgid "Auto approved on timeout"
 msgstr "超时未处理，已自动通过"
 
-#: approval/services/approval_flow/periodic.py:180
+#: approval/services/approval_flow/periodic.py:181
 msgid "Auto rejected on timeout"
 msgstr "超时未处理，已自动驳回"
 
-#: approval/services/approval_flow/periodic.py:219
+#: approval/services/approval_flow/periodic.py:220
 msgid "Escalated to {} on timeout"
 msgstr "超时自动升级转交至 {}"
 
-#: approval/services/approval_flow/periodic.py:235
-#: approval/services/approval_flow/periodic.py:237
+#: approval/services/approval_flow/periodic.py:236
+#: approval/services/approval_flow/periodic.py:241
 msgid "Auto escalated on timeout"
 msgstr "超时未处理，已升级转交"
 
-#: approval/services/approval_flow/returns.py:75
-#: approval/views/approval_instance_actions.py:308
+#: approval/services/approval_flow/returns.py:84
+#: approval/views/approval_instance_actions.py:317
 msgid "Return reason is required"
 msgstr "退回原因必填"
 
-#: approval/services/approval_flow/returns.py:82
+#: approval/services/approval_flow/returns.py:91
 msgid "Only pending applications can be returned"
 msgstr "仅审批中的申请可以退回"
 
-#: approval/services/approval_flow/returns.py:103
+#: approval/services/approval_flow/returns.py:95
+msgid "Return is not supported while the application is in parallel branches"
+msgstr "并行审批中不支持退回"
+
+#: approval/services/approval_flow/returns.py:114
 msgid "Only the current node approvers can return the application"
 msgstr "仅当前节点审批人可以退回申请"
 
-#: approval/services/approval_flow/returns.py:110
+#: approval/services/approval_flow/returns.py:121
 msgid "There is no earlier node to return to"
 msgstr "没有可退回的更早节点"
 
-#: approval/services/approval_flow/returns.py:117
-#: approval/services/approval_flow/returns.py:119
+#: approval/services/approval_flow/returns.py:128
+#: approval/services/approval_flow/returns.py:130
 msgid "The return target must be an earlier node that has been visited"
 msgstr "退回目标必须是已途经的更早节点"
 
-#: approval/services/approval_flow/returns.py:134
+#: approval/services/approval_flow/returns.py:139
+msgid ""
+"Nodes inside a parallel branch cannot be returned to; return to a node "
+"before the parallel fork instead"
+msgstr "并行分支内的节点不支持退回，请退回到并行网关之前的节点"
+
+#: approval/services/approval_flow/returns.py:150
 msgid "Returned to node {}: {}"
 msgstr "已退回至节点 {}：{}"
 
@@ -2979,8 +3305,8 @@ msgstr "流程已有历史实例，不能删除"
 msgid "You do not have permission to view all in-progress applications"
 msgstr "你没有查看全部在途申请的权限"
 
-#: approval/views/approval_flow.py:304 dataset/views/dform_submission.py:176
-#: dataset/views/dform_submission.py:304
+#: approval/views/approval_flow.py:306 dataset/views/dform_submission.py:203
+#: dataset/views/dform_submission.py:339
 msgid "Application submitted"
 msgstr "申请已提交"
 
@@ -2988,40 +3314,40 @@ msgstr "申请已提交"
 msgid "Invalid approval task id"
 msgstr "审批任务 ID 无效"
 
-#: approval/views/approval_instance_actions.py:69
+#: approval/views/approval_instance_actions.py:71
 #: approval/views/approval_instance_batch.py:233
 msgid "No pending task available for the current user"
 msgstr "当前用户没有待处理任务"
 
-#: approval/views/approval_instance_actions.py:141
+#: approval/views/approval_instance_actions.py:150
 msgid "The approval task has been approved"
 msgstr "审批任务已通过"
 
-#: approval/views/approval_instance_actions.py:168
+#: approval/views/approval_instance_actions.py:177
 msgid "The approval task has been rejected"
 msgstr "审批任务已驳回"
 
-#: approval/views/approval_instance_actions.py:189
+#: approval/views/approval_instance_actions.py:198
 msgid "The approval reminder has been sent"
 msgstr "催办提醒已发送"
 
-#: approval/views/approval_instance_actions.py:200
+#: approval/views/approval_instance_actions.py:209
 msgid "The application has been cancelled"
 msgstr "审批申请已撤回"
 
-#: approval/views/approval_instance_actions.py:235
+#: approval/views/approval_instance_actions.py:244
 msgid "The approver has been added"
 msgstr "已添加审批人"
 
-#: approval/views/approval_instance_actions.py:271
+#: approval/views/approval_instance_actions.py:280
 msgid "The added approver has been removed"
 msgstr "已移除加签审批人"
 
-#: approval/views/approval_instance_actions.py:321
+#: approval/views/approval_instance_actions.py:330
 msgid "The application has been returned"
 msgstr "申请已退回，等待重新审批"
 
-#: approval/views/approval_instance_actions.py:352
+#: approval/views/approval_instance_actions.py:361
 #: approval/views/approval_instance_batch.py:242
 msgid "The approval task has been transferred"
 msgstr "审批任务已转交"
@@ -4136,7 +4462,7 @@ msgstr "目标表单不存在"
 msgid "The form is disabled and cannot accept submissions"
 msgstr "表单已停用，无法提交"
 
-#: dataset/ai_declarations.py:71 dataset/serializers/dform_submission.py:155
+#: dataset/ai_declarations.py:71 dataset/serializers/dform_submission.py:168
 msgid "A form template cannot accept submissions"
 msgstr "表单模板不接受提交"
 
@@ -4804,22 +5130,22 @@ msgstr "表单模板不支持绑定审批流程"
 msgid "Field count"
 msgstr "字段数量"
 
-#: dataset/serializers/dform_submission.py:123
-#: dataset/serializers/dform_submission.py:325
+#: dataset/serializers/dform_submission.py:136
+#: dataset/serializers/dform_submission.py:338
 msgid "Approval trail"
 msgstr "审批轨迹"
 
-#: dataset/serializers/dform_submission.py:153
+#: dataset/serializers/dform_submission.py:166
 msgid "Dynamic form is required"
 msgstr "动态表单不能为空"
 
-#: dataset/serializers/dform_submission.py:158 dataset/utils/dform_flow.py:253
-#: dataset/utils/dform_flow.py:332
+#: dataset/serializers/dform_submission.py:171 dataset/utils/dform_flow.py:275
+#: dataset/utils/dform_flow.py:357
 msgid "This form is no longer accepting submissions"
 msgstr "该表单已停用，不再接受提交"
 
-#: dataset/serializers/dform_submission.py:241
-#: dataset/serializers/dform_submission.py:278
+#: dataset/serializers/dform_submission.py:254
+#: dataset/serializers/dform_submission.py:291
 msgid "Form"
 msgstr "表单"
 
@@ -5282,10 +5608,6 @@ msgstr "字段 {} 的级联路径非法"
 msgid "Field {} has invalid options: {}"
 msgstr "字段 {} 含无效选项: {}"
 
-#: dataset/utils/dform.py:299
-msgid "Field {} must be a date (YYYY-MM-DD)"
-msgstr "字段 {} 必须是日期（YYYY-MM-DD）"
-
 #: dataset/utils/dform.py:302
 msgid "Field {} must be boolean"
 msgstr "字段 {} 必须为布尔值"
@@ -5302,18 +5624,9 @@ msgstr "字段{}附件数量过多"
 msgid "Field {} contains an invalid file"
 msgstr "字段{}包含非法附件"
 
-#: dataset/utils/dform.py:319 dataset/utils/dform.py:322
-#: dataset/utils/dform.py:324
-msgid "Field {} must be a date range"
-msgstr "字段{}必须是日期范围"
-
 #: dataset/utils/dform.py:326
 msgid "Field {} has an invalid date range"
 msgstr "字段{}日期范围不合法"
-
-#: dataset/utils/dform.py:329
-msgid "Field {} must be a list of rows"
-msgstr "字段{}必须是明细行数组"
 
 #: dataset/utils/dform.py:331
 msgid "Field {} has too many rows"
@@ -5367,10 +5680,6 @@ msgstr "字段{}存在未知明细列：{}"
 msgid "Field {} must be a date"
 msgstr "字段{}必须是日期"
 
-#: dataset/utils/dform_fields.py:141
-msgid "Field {} contains files that do not belong to you"
-msgstr "字段 {} 包含不属于你的文件"
-
 #: dataset/utils/dform_filter.py:86 dataset/utils/dform_filter.py:93
 #: dataset/utils/dform_filter.py:96
 msgid "Filter value of {} must be numeric"
@@ -5397,44 +5706,44 @@ msgstr "筛选条件不合法"
 msgid "The form does not exist"
 msgstr "表单不存在"
 
-#: dataset/utils/dform_flow.py:92
+#: dataset/utils/dform_flow.py:98
 msgid "Fields referenced by the approval flow cannot be removed: {}"
 msgstr "以下字段已被审批流程引用，不能删除：{}"
 
-#: dataset/utils/dform_flow.py:194
+#: dataset/utils/dform_flow.py:215
 msgid "The form is not bound to an approval flow"
 msgstr "该表单未绑定审批流程"
 
-#: dataset/utils/dform_flow.py:197
+#: dataset/utils/dform_flow.py:218
 msgid "The approval flow does not exist"
 msgstr "审批流程不存在"
 
-#: dataset/utils/dform_flow.py:199
+#: dataset/utils/dform_flow.py:220
 msgid "The approval flow is not active"
 msgstr "审批流程未启用"
 
-#: dataset/utils/dform_flow.py:211
+#: dataset/utils/dform_flow.py:232
 msgid "The submission has already been submitted"
 msgstr "该提交已被提交"
 
-#: dataset/utils/dform_flow.py:247 dataset/utils/dform_flow.py:324
-#: dataset/views/dform_submission.py:287
+#: dataset/utils/dform_flow.py:269 dataset/utils/dform_flow.py:349
+#: dataset/views/dform_submission.py:320
 msgid "The submission does not exist"
 msgstr "提交不存在"
 
-#: dataset/utils/dform_flow.py:249
+#: dataset/utils/dform_flow.py:271
 msgid "Only the applicant can resubmit the submission"
 msgstr "仅申请人可重新提交"
 
-#: dataset/utils/dform_flow.py:251
+#: dataset/utils/dform_flow.py:273
 msgid "Only rejected submissions can be resubmitted"
 msgstr "仅被驳回的提交可重新提交"
 
-#: dataset/utils/dform_flow.py:284
+#: dataset/utils/dform_flow.py:309
 msgid "The form does not exist or is no longer accepting submissions"
 msgstr "表单不存在或已停止收集"
 
-#: dataset/utils/dform_flow.py:287 dataset/utils/dform_flow.py:334
+#: dataset/utils/dform_flow.py:312 dataset/utils/dform_flow.py:359
 msgid "The form is bound to an approval flow; submit through the flow"
 msgstr "表单已绑定审批流，请通过流程提交"
 
@@ -5851,19 +6160,19 @@ msgid ""
 "The submission is finished (approved or cancelled) and cannot be modified"
 msgstr "提交已完成（已通过或已取消），不能修改"
 
-#: dataset/views/dform_submission.py:141
+#: dataset/views/dform_submission.py:164
 msgid "The submission has been resubmitted"
 msgstr "已重新提交"
 
-#: dataset/views/dform_submission.py:207
+#: dataset/views/dform_submission.py:234
 msgid "Draft saved"
 msgstr "草稿已保存"
 
-#: dataset/views/dform_submission.py:266 dataset/views/dform_submission.py:289
+#: dataset/views/dform_submission.py:299 dataset/views/dform_submission.py:322
 msgid "Only draft submissions can be submitted"
 msgstr "仅草稿状态的提交可提交"
 
-#: dataset/views/dform_submission.py:314
+#: dataset/views/dform_submission.py:349
 msgid "The submission has been saved"
 msgstr "提交已保存"
 
@@ -6170,10 +6479,6 @@ msgstr "临时文件会被定时任务自动清理"
 #: file/models/upload.py:43 file/models/upload.py:119 file/models/upload.py:181
 msgid "Upload file"
 msgstr "上传文件"
-
-#: file/models/upload.py:46 file/serializers/upload.py:33 settings/models.py:22
-msgid "Category"
-msgstr "类别"
 
 #: file/models/upload.py:50
 msgid "Category options come from the data dictionary upload_category"
@@ -7378,7 +7683,7 @@ msgstr "移除管理员"
 msgid "Provide members to add or remove"
 msgstr "请提供要添加或移除的成员"
 
-#: identity/serializers/role.py:104
+#: identity/serializers/role.py:121
 msgid "Builtin role code cannot be changed"
 msgstr "内置角色禁止修改编码"
 
@@ -8512,10 +8817,6 @@ msgstr "不支持的消息类型"
 msgid "AI and system messages can only be generated by the server"
 msgstr "AI 与系统消息只能由服务端生成"
 
-#: message/chat/messaging.py:175 message/chat/messaging.py:276
-msgid "Message not found"
-msgstr "消息不存在"
-
 #: message/chat/messaging.py:177
 msgid "Only the sender can recall the message"
 msgstr "只能撤回自己发送的消息"
@@ -8736,7 +9037,7 @@ msgstr "未选择上传文件"
 msgid "Message recalled"
 msgstr "消息已撤回"
 
-#: message/views_ai.py:76 message/views_ai.py:140
+#: message/views_ai.py:92 message/views_ai.py:156
 msgid "Not an AI assistant chat"
 msgstr "不是 AI 助手会话"
 
@@ -12751,6 +13052,7 @@ msgid "CPU percent"
 msgstr "CPU 使用率"
 
 #: system/models/monitor.py:43 system/services/monitor/history.py:42
+#: system/services/monitor/metrics.py:127
 msgid "CPU load"
 msgstr "CPU 负载"
 
@@ -13296,15 +13598,15 @@ msgstr "IP 属于给定网段/范围，填 * 表示不限"
 msgid "Monitor alerts"
 msgstr "监控告警记录"
 
-#: system/services/monitor/history.py:41
+#: system/services/monitor/history.py:41 system/services/monitor/metrics.py:126
 msgid "CPU usage"
 msgstr "CPU 使用率"
 
-#: system/services/monitor/history.py:43
+#: system/services/monitor/history.py:43 system/services/monitor/metrics.py:128
 msgid "Memory usage"
 msgstr "内存使用率"
 
-#: system/services/monitor/history.py:44
+#: system/services/monitor/history.py:44 system/services/monitor/metrics.py:129
 msgid "Disk usage"
 msgstr "磁盘使用率"
 
@@ -13343,6 +13645,18 @@ msgstr "变化率 (%)"
 #: system/services/monitor/history.py:347
 msgid "Trend data"
 msgstr "趋势数据"
+
+#: system/services/monitor/metrics.py:205
+msgid "Database"
+msgstr "数据库"
+
+#: system/services/monitor/metrics.py:206
+msgid "Redis cache"
+msgstr "Redis 缓存"
+
+#: system/services/monitor/metrics.py:207
+msgid "Celery"
+msgstr "Celery"
 
 #: system/services/tags.py:72
 msgid "You do not have permission to tag this object"
@@ -14426,279 +14740,3 @@ msgstr "仅失败或已耗尽的投递可以重试"
 #: task/views/webhook.py:144
 msgid "Delivery re-dispatched"
 msgstr "投递已重新派发"
-
-#: approval (flow enhancement)
-msgid "Form field {} has an invalid dict code"
-msgstr "表单字段 {} 的字典 code 不合法"
-
-#: approval (flow enhancement)
-msgid "Form field {} cannot use both options and dict"
-msgstr "表单字段 {} 不能同时使用内联选项与数据字典"
-
-#: approval (flow enhancement)
-msgid "Option field {} requires options or a dict"
-msgstr "选项类字段 {} 需要填写选项或绑定数据字典"
-
-#: approval (flow enhancement)
-msgid "Form field {} has too many options"
-msgstr "表单字段 {} 的选项数量超出上限"
-
-#: approval (flow enhancement)
-msgid "Form field {} option text is too long"
-msgstr "表单字段 {} 的选项文案过长"
-
-#: approval (flow enhancement)
-msgid "Form field {} of type {} does not accept options"
-msgstr "表单字段 {}（类型 {}）不接受内联选项"
-
-#: approval (flow enhancement)
-msgid "Form field {} of type {} does not accept a dict"
-msgstr "表单字段 {}（类型 {}）不接受数据字典"
-
-#: approval (flow enhancement)
-msgid "Form field {} multiple must be boolean"
-msgstr "表单字段 {} 的多选标记必须是布尔值"
-
-#: approval (flow enhancement)
-msgid "Form field {} max_length must be 1-{}"
-msgstr "表单字段 {} 的最大长度必须在 1-{} 之间"
-
-#: approval (flow enhancement)
-msgid "Form field {} {} must be numeric"
-msgstr "表单字段 {} 的 {} 必须是数字"
-
-#: approval (flow enhancement)
-msgid "Form field {} placeholder is too long"
-msgstr "表单字段 {} 的占位提示过长"
-
-#: approval (flow enhancement)
-msgid "Table field {} requires columns"
-msgstr "明细子表字段 {} 需要至少一列"
-
-#: approval (flow enhancement)
-msgid "Table field {} has too many columns"
-msgstr "明细子表字段 {} 的列数超出上限"
-
-#: approval (flow enhancement)
-msgid "Table field {} column must be an object"
-msgstr "明细子表字段 {} 的列定义必须是对象"
-
-#: approval (flow enhancement)
-msgid "Table field {} column key is required"
-msgstr "明细子表字段 {} 的列 key 不能为空"
-
-#: approval (flow enhancement)
-msgid "Table field {} column key {} is duplicated"
-msgstr "明细子表字段 {} 的列 key {} 重复"
-
-#: approval (flow enhancement)
-msgid "Table field {} column type {} is not supported"
-msgstr "明细子表字段 {} 的列类型 {} 不受支持"
-
-#: approval (flow enhancement)
-msgid "Field {} has an invalid option value"
-msgstr "字段 {} 的取值不在可选项中"
-
-#: approval (flow enhancement)
-msgid "Field {} must be a number"
-msgstr "字段 {} 必须是数字"
-
-#: approval (flow enhancement)
-msgid "Field {} must be at least {}"
-msgstr "字段 {} 不能小于 {}"
-
-#: approval (flow enhancement)
-msgid "Field {} must be at most {}"
-msgstr "字段 {} 不能大于 {}"
-
-#: approval (flow enhancement)
-msgid "Field {} exceeds the maximum length of {}"
-msgstr "字段 {} 超出最大长度 {}"
-
-#: approval (flow enhancement)
-msgid "Field {} must be a date range (YYYY-MM-DD)"
-msgstr "字段 {} 必须是日期范围（YYYY-MM-DD）"
-
-#: approval (flow enhancement)
-msgid "Field {} start date cannot be after the end date"
-msgstr "字段 {} 的开始日期不能晚于结束日期"
-
-#: approval (flow enhancement)
-msgid "Field {} must be a single value"
-msgstr "字段 {} 只能选择一个值"
-
-#: approval (flow enhancement)
-msgid "Field {} must be a list of options"
-msgstr "字段 {} 必须是选项列表"
-
-#: approval (flow enhancement)
-msgid "Field {} must be a boolean"
-msgstr "字段 {} 必须是布尔值"
-
-#: approval (flow enhancement)
-msgid "Field {} must be a list of files"
-msgstr "字段 {} 必须是文件列表"
-
-#: approval (flow enhancement)
-msgid "Field {} supports at most {} files"
-msgstr "字段 {} 最多支持 {} 个文件"
-
-#: approval (flow enhancement)
-msgid "Field {} contains an invalid file id"
-msgstr "字段 {} 包含无效的文件标识"
-
-#: approval (flow enhancement)
-msgid "Field {} supports at most {} rows"
-msgstr "字段 {} 最多支持 {} 行明细"
-
-#: approval (flow enhancement)
-msgid "Field {} row must be an object"
-msgstr "字段 {} 的明细行必须是对象"
-
-#: approval (flow enhancement)
-msgid "Field {} column {} must be a number"
-msgstr "字段 {} 的列 {} 必须是数字"
-
-#: approval (flow enhancement)
-msgid "Field {} column {} must be a date"
-msgstr "字段 {} 的列 {} 必须是日期"
-
-#: approval (flow enhancement)
-msgid "Field {} column {} must be text"
-msgstr "字段 {} 的列 {} 必须是文本"
-
-#: approval (flow enhancement)
-msgid "Field {} must be a single user"
-msgstr "字段 {} 只能选择一名用户"
-
-#: approval (flow enhancement)
-msgid "Field {} user does not exist or is disabled"
-msgstr "字段 {} 选择的用户不存在或已停用"
-
-#: approval (flow enhancement)
-msgid "Please select an approver for node {}"
-msgstr "请为节点 {} 选择审批人"
-
-#: approval (flow enhancement)
-msgid "The selected approver does not exist or is disabled"
-msgstr "选择的审批人不存在或已停用"
-
-#: approval (flow enhancement)
-msgid "The selected approver is not in the candidate pool of node {}"
-msgstr "选择的审批人不在节点 {} 的候选池内"
-
-#: approval (flow enhancement)
-msgid "Counter-sign is not supported while the application is in parallel branches"
-msgstr "并行审批中不支持加签/减签"
-
-#: approval (flow enhancement)
-msgid "The current node uses sequential approval; counter-signing is not supported. Please use transfer"
-msgstr "当前节点为依次会签，不支持加签，请使用转交"
-
-#: approval (flow enhancement)
-msgid "Return is not supported while the application is in parallel branches"
-msgstr "并行审批中不支持退回"
-
-#: approval (flow enhancement)
-msgid "Unsupported node type: {}"
-msgstr "不支持的节点类型：{}"
-
-#: approval (flow enhancement)
-msgid "Unsupported approve type: {}"
-msgstr "不支持的审批方式：{}"
-
-#: approval (flow enhancement)
-msgid "Parallel branch target must be greater than the fork node"
-msgstr "并行分支的目标节点必须在网关节点之后"
-
-#: approval (flow enhancement)
-msgid "A parallel fork requires at least two branch routes"
-msgstr "并行分支节点至少需要两条分支路由"
-
-#: approval (flow enhancement)
-msgid "Parallel branch targets must be unique and in ascending order"
-msgstr "并行分支的目标节点必须唯一且按升序排列"
-
-#: approval (flow enhancement)
-msgid "A parallel fork requires a join node after its branches"
-msgstr "并行分支之后需要配置汇聚节点"
-
-#: approval (flow enhancement)
-msgid "A join node cannot be shared by multiple parallel forks"
-msgstr "汇聚节点不能被多个并行网关共用"
-
-#: approval (flow enhancement)
-msgid "Nested parallel gateways are not supported"
-msgstr "不支持嵌套的并行网关"
-
-#: approval (flow enhancement)
-msgid "Exclusive routes are not supported inside parallel branches"
-msgstr "并行分支内不支持出口路由"
-
-#: approval (flow enhancement)
-msgid "Node conditions are not supported inside parallel branches"
-msgstr "并行分支内不支持节点条件"
-
-#: approval (flow enhancement)
-msgid "A parallel fork does not support node conditions; use route conditions instead"
-msgstr "并行网关不支持节点条件，请改用分支路由条件"
-
-#: approval (flow enhancement)
-msgid "A join node must follow a parallel fork"
-msgstr "汇聚节点必须位于某个并行网关之后"
-
-#: approval (flow enhancement)
-msgid "A join node does not support node conditions"
-msgstr "汇聚节点不支持节点条件"
-
-#: approval (flow enhancement)
-msgid "Selected approvers"
-msgstr "发起人自选审批人"
-
-#: approval (flow enhancement)
-msgid "Node type"
-msgstr "节点类型"
-
-#: approval (flow enhancement)
-msgid "Sequence"
-msgstr "候选序号"
-
-#: approval (flow enhancement)
-msgid "Branch key"
-msgstr "并行分支标识"
-
-#: approval (flow enhancement)
-msgid "Branch state"
-msgstr "并行分支进度"
-
-#: approval (flow enhancement)
-msgid "Approval node"
-msgstr "审批节点"
-
-#: approval (flow enhancement)
-msgid "Parallel fork"
-msgstr "并行分支"
-
-#: approval (flow enhancement)
-msgid "Parallel join"
-msgstr "并行汇聚"
-
-#: approval (flow enhancement)
-msgid "Sequential approvers"
-msgstr "依次会签"
-
-#: approval (flow enhancement)
-msgid "Selected by initiator"
-msgstr "发起人自选"
-
-#: approval (flow enhancement)
-msgid "Branch progress"
-msgstr "并行分支进度"
-
-#: approval (flow enhancement)
-msgid "Nodes inside a parallel branch cannot be returned to; return to a node before the parallel fork instead"
-msgstr "并行分支内的节点不支持退回，请退回到并行网关之前的节点"
-
-#: approval (flow enhancement)
-msgid "The flow routes are invalid or contain a loop, please contact the administrator"
-msgstr "流程路由无效或存在环，请联系管理员"

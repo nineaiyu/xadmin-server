@@ -221,13 +221,14 @@ class Command(BaseCommand):
         self.stdout.write(f"demo book flow ready: {FLOW_NAME}({FLOW_CODE})")
 
     def _ensure_menu(self) -> None:
+        # 标题用词条键（与种子菜单同口径）：en 环境回退成键名会破坏国际化
         dir_meta, _ = MenuMeta.objects.update_or_create(
             pk=DIR_META_PK,
-            defaults={"title": "示例", "icon": "ep:reading", "is_show_menu": True},
+            defaults={"title": "menus.demo", "icon": "ep:reading", "is_show_menu": True},
         )
         menu_meta, _ = MenuMeta.objects.update_or_create(
             pk=MENU_META_PK,
-            defaults={"title": "图书管理（示例）", "icon": "ep:reading", "is_show_menu": True},
+            defaults={"title": "menus.demoBook", "icon": "ep:reading", "is_show_menu": True},
         )
         # all_objects + deleted_at=None：历史清理若只软删过菜单，本命令自动复活复用
         Menu.all_objects.update_or_create(

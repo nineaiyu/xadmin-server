@@ -47,6 +47,22 @@ jobs:
       - name: Check cross-app direct imports
         run: python scripts/check_cross_app_imports.py
 
+  i18n-catalog:
+    name: i18n catalog gate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+
+      - name: Check gettext catalogs are in sync with source
+        # 词条是否需要重新生成：源码 gettext 字面量 ↔ zh/en po 语义比对（漏译 / 空译文 /
+        # 陈旧 msgid / fuzzy / 重复 / 动态 _()）。不比对 #: 位置注释，避免行号漂移误红。
+        run: python scripts/check_i18n_catalog.py
+
   menu-permissions:
     name: Menu permission reconcile gate
     runs-on: ubuntu-latest
