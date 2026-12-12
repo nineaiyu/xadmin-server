@@ -47,6 +47,42 @@ pytestmark = pytest.mark.django_db
 #  2026-11 改密口令加密挑战端点：admin/default 补 passwordChallenge:UserInfo（338 → 339 / 33 → 34）
 EXPECTED_ROLE_MENUS = {"admin": 339, "test": 87, "default": 34, "demo": 67}
 
+#: 装载后的库内授权规模：种子声明 + 菜单分组后自动补齐的祖先目录
+#: （admin +7、test +5、demo +5、default +2——分组目录按角色实际持有的页面补齐）
+EXPECTED_ROLE_MENUS_AFTER_SEED = {"admin": 346, "test": 92, "default": 36, "demo": 72}
+
+
+class TestAncestorRepair:
+    """菜单重组后的祖先目录补齐：只授权叶子的历史角色不能丢整棵子树。"""
+
+    def test_missing_ancestors_are_granted_and_idempotent(self):
+        from identity.models import UserRole
+        from system.models import Menu, MenuMeta
+        from system.services.seeding.grants import ensure_granted_menu_ancestors
+
+        root = Menu.objects.create(
+            name="ancestor-root-x",
+            path="/ancestor-root-x",
+            menu_type=0,
+            rank=1,
+            meta=MenuMeta.objects.create(title="分组"),
+        )
+        child = Menu.objects.create(
+            name="ancestor-child-x",
+            path="/ancestor-root-x/child",
+            menu_type=1,
+            rank=1,
+            parent=root,
+            meta=MenuMeta.objects.create(title="子页"),
+        )
+        role = UserRole.objects.create(name="ancestor-role-x", code="ancestor-role-x")
+        role.menu.add(child)
+
+        assert ensure_granted_menu_ancestors() >= 1
+        assert role.menu.filter(pk=root.pk).exists()
+        # 幂等：再次执行不产生新增
+        assert ensure_granted_menu_ancestors() == 0
+
 
 def _plan_grants():
     plan = build_plan(discover())
@@ -261,7 +297,7 @@ class TestEndToEnd:
             role.code: role.menu.count()
             for role in UserRole.objects.filter(code__in=EXPECTED_ROLE_MENUS, deleted_at__isnull=True)
         }
-        assert actual == EXPECTED_ROLE_MENUS
+        assert actual == EXPECTED_ROLE_MENUS_AFTER_SEED
 
     def test_seed_end_fills_directory_field_whitelist(self, seed_creator_user):
         """端到端：通讯录授权后，种子收尾必须补齐绑定模型的字段白名单。
@@ -316,7 +352,7 @@ class TestEndToEnd:
         call_command("load_init_json", verbosity=0)
         role = UserRole.objects.get(code="default")
         baseline = role.menu.count()
-        assert baseline == EXPECTED_ROLE_MENUS["default"]
+        assert baseline == EXPECTED_ROLE_MENUS_AFTER_SEED["default"]
 
         # 运行期额外授予一个菜单（模拟客户的人工授权 / 二开模块权限点）
         extra = Menu.objects.create(

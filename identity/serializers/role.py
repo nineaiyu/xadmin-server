@@ -68,11 +68,13 @@ class RoleSerializer(ActiveUniqueValidationMixin, BaseModelSerializer):
         return count if count is not None else obj.userinfo_set.count()
 
     def validate_menu(self, value: Any) -> Any:
-        """页面/目录勾选展开为「自身 + 全部后代权限点」。
+        """页面/目录勾选展开为「自身 + 全部后代权限点 + 全部祖先目录」。
 
         授权树把「整页已授权」折叠成页面键提交（回显/提交同形）；运行时权限只认
-        menu_type=PERMISSION 的记录，若不展开，编辑任意节点后保存会静默删除该页
-        所有接口权限（菜单仍可见、接口 403）。
+        menu_type=PERMISSION 的记录，若不向下展开，编辑任意节点后保存会静默删除该页
+        所有接口权限（菜单仍可见、接口 403）。向上补齐**活跃**祖先目录：只勾叶子
+        页面/权限点时父链缺失，该页会在导航树里失去归属（被当成顶级菜单挂到默认
+        分组下）；停用目录不进路由，授权它既不可见也会污染「持有全部活跃菜单」口径。
         """
         from system.models import Menu
 
@@ -86,6 +88,21 @@ class RoleSerializer(ActiveUniqueValidationMixin, BaseModelSerializer):
                     continue
                 selected[child.pk] = child
                 frontier.append(child.pk)
+        rows = list(Menu.objects.filter(deleted_at__isnull=True).values_list("id", "parent_id", "is_active"))
+        parent_by_id = {pk: parent_id for pk, parent_id, _ in rows}
+        active_ids = {pk for pk, _, is_active in rows if is_active}
+        missing: set[Any] = set()
+        for pk in list(selected):
+            parent_id = parent_by_id.get(pk)
+            seen: set[Any] = set()
+            while parent_id and parent_id not in selected and parent_id not in missing and parent_id not in seen:
+                seen.add(parent_id)
+                if parent_id in active_ids:
+                    missing.add(parent_id)
+                parent_id = parent_by_id.get(parent_id)
+        if missing:
+            for menu in Menu.objects.filter(pk__in=missing):
+                selected[menu.pk] = menu
         return list(selected.values())
 
     def validate_name(self, value: Any) -> Any:

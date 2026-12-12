@@ -15,6 +15,7 @@
 import json
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 from .types import LEVEL_ERROR, LEVEL_WARNING, Problem, SeedFileSpec
 
@@ -161,6 +162,42 @@ def role_menu_names(code: str, declarations: list[GrantDeclaration]) -> tuple[st
     """某个角色声明的菜单名（供演示卸载等需要「种子基准值」的场景复用）。"""
 
     return merge_grants(declarations).get(code, ())
+
+
+def ensure_granted_menu_ancestors() -> int:
+    """为角色已授权的菜单补齐祖先目录（幂等），返回新增的「角色 × 菜单」数。
+
+    菜单重组后（如把叶子挪进新的分组目录），历史角色的授权仍只指向叶子/旧目录；
+    缺少中间目录会让整棵子树在侧栏不可见。种子装载完成后统一补齐祖先链，
+    内置角色与自定义角色都覆盖。
+
+    只补**活跃**目录：停用目录本就不进路由，授权它既不可见也破坏
+    「系统管理员恰好持有全部活跃菜单」的不变量（如隐藏的搜索目录 SearchData）；
+    父链穿过停用节点继续向上找，避免在停用目录处断链。
+    """
+
+    from identity.models import UserRole
+    from system.models import Menu
+
+    rows = list(Menu.objects.filter(deleted_at__isnull=True).values_list("id", "parent_id", "is_active"))
+    parent_by_id = {pk: parent_id for pk, parent_id, _ in rows}
+    active_ids = {pk for pk, _, is_active in rows if is_active}
+    added = 0
+    for role in UserRole.objects.filter(deleted_at__isnull=True).prefetch_related("menu"):
+        granted = {menu.pk for menu in role.menu.all()}
+        missing: set[Any] = set()
+        for menu_id in granted:
+            parent_id = parent_by_id.get(menu_id)
+            seen: set[Any] = set()
+            while parent_id and parent_id not in granted and parent_id not in missing and parent_id not in seen:
+                seen.add(parent_id)
+                if parent_id in active_ids:
+                    missing.add(parent_id)
+                parent_id = parent_by_id.get(parent_id)
+        if missing:
+            role.menu.add(*[menu for menu in Menu.objects.filter(pk__in=missing)])
+            added += len(missing)
+    return added
 
 
 def seed_role_menu_names(code: str) -> tuple[str, ...]:

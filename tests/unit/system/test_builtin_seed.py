@@ -242,13 +242,24 @@ class TestSeedOrderingFillsBuiltinRoles:
         # DeptManager：固定权限点清单 + userinfo/deptinfo 字段白名单（每菜单一份全字段）
         manager_spec = spec["DeptManager"]
         manager = UserRole.objects.get(code="DeptManager")
-        assert set(manager.menu.values_list("name", flat=True)) == set(manager_spec["menu_names"])
+        # 收尾的祖先补齐会给权限点补上所属页面/目录（导航父链完整）；
+        # 多出的只能是目录或页面——不得出现清单外的接口权限点（越权面）
+        declared = set(manager_spec["menu_names"])
+        granted = set(manager.menu.values_list("name", flat=True))
+        assert declared <= granted
+        extra = granted - declared
+        assert extra, "祖先补齐应带来父页面/目录"
+        assert not Menu.objects.filter(name__in=extra, menu_type=Menu.MenuChoices.PERMISSION).exists(), (
+            f"内置角色多出未声明的接口权限点：{extra}"
+        )
         for model_name in manager_spec["field_models"]:
             assert ModelLabelField.objects.filter(name=model_name, parent__isnull=True).exists(), (
                 f"字段树缺 {model_name} 根节点"
             )
+        # 字段白名单只挂在接口权限点上（目录/页面不承载字段面，祖先后补不建行）
         field_perms = FieldPermission.objects.filter(role=manager)
-        assert field_perms.count() == manager.menu.count() > 0
+        permission_menus = manager.menu.filter(menu_type=Menu.MenuChoices.PERMISSION)
+        assert field_perms.count() == permission_menus.count() > 0
         assert all(fp.field.count() > 0 for fp in field_perms), "字段白名单不得为空行（fail-closed 裁空）"
 
         # 幂等：重复导入不重复建行（get_or_create / menu.set 对齐语义）

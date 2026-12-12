@@ -113,6 +113,15 @@ class Command(LoadCommand):
                 pass
         self._sync_builtin_roles_after_seed()
 
+        # 菜单重组（叶子挪进新分组目录）后，历史角色授权仍只指向叶子：补齐祖先目录，
+        # 否则侧栏会把缺少父目录的子树整棵丢掉。必须放在内置角色同步之后——
+        # 该同步会新增/修正角色授权，先补祖先会漏掉它新授予的菜单。
+        from system.services.seeding.grants import ensure_granted_menu_ancestors
+
+        ancestors = ensure_granted_menu_ancestors()
+        if ancestors:
+            self.stdout.write(f"[种子授权] 补齐角色菜单祖先目录：{ancestors} 处（幂等）")
+
     @staticmethod
     def _parse_apps(raw: Any) -> tuple[str, ...] | None:
         """``--apps a,b`` → ``("a", "b")``；未指定返回 ``None``（表示全部）。"""

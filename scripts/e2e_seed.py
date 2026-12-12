@@ -84,7 +84,7 @@ DATA_PERMISSION_ALL_RULES = [
 
 
 def grant_user_management_menus(role):
-    """授予「系统管理 → 用户管理」页面及其全部接口权限菜单。"""
+    """授予「用户管理」页面、全部祖先目录与其全部接口权限菜单。"""
     from system.models import Menu
 
     page_menu = Menu.objects.filter(path="/system/user/index", menu_type=Menu.MenuChoices.MENU).first()
@@ -92,14 +92,18 @@ def grant_user_management_menus(role):
         print("skip role menus: /system/user/index menu not found")
         return
     menus = [page_menu]
-    if page_menu.parent_id:
-        menus.append(page_menu.parent)
+    # 页面位于三级（系统管理 → 组织与权限 → 用户管理）：父链缺一节，
+    # 导航树就会把中间目录当成顶级菜单，按真实层级逐级补齐
+    parent = page_menu.parent
+    while parent is not None:
+        menus.append(parent)
+        parent = parent.parent
     menus.extend(Menu.objects.filter(parent=page_menu, menu_type=Menu.MenuChoices.PERMISSION))
     role.menu.set(menus)
 
 
 def _page_with_parent_menus(path):
-    """按 path 取页面菜单 + 父目录（不含接口权限点），供裁剪式授权变体复用。"""
+    """按 path 取页面菜单 + 全部祖先目录（不含接口权限点），供裁剪式授权变体复用。"""
     from system.models import Menu
 
     page_menu = Menu.objects.filter(path=path, menu_type=Menu.MenuChoices.MENU).first()
@@ -107,8 +111,10 @@ def _page_with_parent_menus(path):
         print(f"skip page menus: {path} menu not found")
         return None, []
     menus = [page_menu]
-    if page_menu.parent_id:
-        menus.append(page_menu.parent)
+    parent = page_menu.parent
+    while parent is not None:
+        menus.append(parent)
+        parent = parent.parent
     return page_menu, menus
 
 

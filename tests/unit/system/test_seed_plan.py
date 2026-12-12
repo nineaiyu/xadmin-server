@@ -293,7 +293,9 @@ class TestValidate:
         # 2026-12 审批增强：新增 node_type / node_assignees / sequence / branch_key / branch_state
         # 等字段树，并随 sync_field_permissions --app approval,dataset --update-seed 带入两个应用
         # 既有字段树的历史漂移（字段 +55、字段权限 grant +2；非本轮语义变更）
-        assert summary.totals["menu"] == 754
+        # 2026-12 系统管理菜单分组：新增「组织与权限 / 平台配置 / 安全与运维 / 开发工具」4 个目录（菜单 +4）
+        # 2026-12 全量菜单分组：审批中心 / 集成中心 / 系统设置各增 2 个分组目录（菜单 +6）
+        assert summary.totals["menu"] == 764
         assert summary.totals["field"] == 2217
         assert summary.totals["grant"] == 252
         assert summary.permission_total == 675

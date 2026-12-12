@@ -55,6 +55,16 @@ class TestFieldPermissionSerializer:
 
 
 class TestRoleSerializer:
+    def test_validate_menu_expands_descendants_and_ancestors(self, menu_factory):
+        """只提交页面键：向下展开权限点、向上补齐目录，父链完整才进导航树。"""
+        root = menu_factory("系统管理", menu_type=Menu.MenuChoices.DIRECTORY)
+        group = menu_factory("组织与权限", menu_type=Menu.MenuChoices.DIRECTORY, parent=root)
+        page = menu_factory("用户管理", menu_type=Menu.MenuChoices.MENU, parent=group)
+        perm = menu_factory("list:SystemUser", path="api/identity/user$", method="GET", parent=page)
+
+        result = RoleSerializer().validate_menu([page])
+        assert {menu.pk for menu in result} == {root.pk, group.pk, page.pk, perm.pk}
+
     def test_save_fields_builds_field_permission(self, role, menu_factory, field_tree):
         menu = menu_factory("menu", menu_type=Menu.MenuChoices.MENU)
         _, children = field_tree()
