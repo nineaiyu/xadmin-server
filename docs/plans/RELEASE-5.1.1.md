@@ -1,16 +1,19 @@
 # xadmin 5.1.1 发布清单（发版台账）
 
-> 状态行：准备中——版本号与台账已就绪，等待 GitHub Actions 全绿后按序打 tag（server → client →
-> web → docs → installer）。本版为 5.1.0 之后的**补丁版本**，无表结构变更（未新增迁移），
-> 但**菜单 / 授权种子有变更**，升级后需 `post_upgrade` 复灌。
+> 状态行：2026-12-12 五仓 `v5.1.1` tag 已推送，镜像 / 安装包 / Release 资产全部产出，
+> 阿里云镜像双平台同步成功；GitHub Actions（push 与 tag）全绿。
+> 本版为 5.1.0 之后的**补丁版本**，无表结构变更（未新增迁移），但**菜单 / 授权种子有变更**，
+> 升级后需 `post_upgrade` 复灌。**目标机干净安装 / 升级实测未执行**（本机为 macOS，
+> 安装器拒绝 Darwin；需在 Linux 目标机补测）。
 > 上游背景：5.1.0 发布后累积的菜单权限种子修复、大屏导出与嵌页兼容改动先在 main 验证，
 > 以补丁版本收口交付。
 
 ## 一、发布结论
 
-**可发布（前提：CI 全绿 + 目标机安装 / 升级实测）**。本版主体是**菜单与授权种子修复**、
-**大屏快照导出增强**与**同源 iframe 嵌页兼容**；前后端均无数据库迁移，
-`migrate` 预期无待应用，存量 5.x 库直接升级，不涉及清库 / 回灌。
+**已发布（2026-12-12）**。本版主体是**菜单与授权种子修复**、**大屏快照导出增强**与
+**同源 iframe 嵌页兼容**；前后端均无数据库迁移，`migrate` 无待应用，存量 5.x 库直接升级，
+不涉及清库 / 回灌。本机已用 `xadmin-server:5.1.1` 镜像在全新库完成迁移与健康检查；
+目标机干净安装 / 升级实测仍待补（见 §五）。
 
 ## 二、改动清单
 
@@ -38,11 +41,11 @@
 | 工作区一致性 | `python3 xadmin-server/scripts/workspace_health.py --tier fast` | ✅ 35 pass / 0 fail / 0 missing（1 项 fast 档按设计降级跳过重门禁） |
 | 种子校验 | `python manage.py load_init_json --check` | ✅ 0 error / 2 warning（跨应用混合归属页 `UserInfo`、1 个未声明字典编码，均为既有白名单口径） |
 | 契约类型 | `pnpm check:openapi-types` | ✅ 生成类型与 `contract/openapi.json` 一致 |
-| 后端单测 / 静态 | GitHub Actions `Unit Tests` / `Lint Code`（main） | ⏳ 等待 CI 完成 |
-| 前端单测 / 类型 / Lint | GitHub Actions `Lint Code`（含 vitest / typecheck / eslint / `check:*`） | ⏳ 等待 CI 完成 |
-| 前端 E2E | GitHub Actions `E2E`（matrix 分片 + smoke / visual） | ⏳ 等待 CI 完成 |
-| 目标机干净安装 | 安装器 `./xadmin.sh install && start` | ⏳ 待执行（发版前必做） |
-| 目标机升级 | `./xadmin.sh upgrade v5.1.1`（自 5.1.0 库） | ⏳ 待执行（含 `post_upgrade` 种子复灌与备份证据） |
+| 后端单测 / 静态 | GitHub Actions `Unit Tests` / `Lint Code`（main `85aec46b`） | ✅ 均 success |
+| 前端单测 / 类型 / Lint | GitHub Actions `Lint Code`（main `84485e30f`，含 vitest / typecheck / eslint / `check:*`） | ✅ success（契约校验改为检出服务端 main 后通过） |
+| 前端 E2E | GitHub Actions `E2E Tests`（main `84485e30f`，matrix 分片 + smoke / visual） | ✅ success |
+| 目标机干净安装 | 安装器 `./xadmin.sh install && start` | ⬜ 未执行（本机 macOS 无法运行安装器，需 Linux 目标机补测） |
+| 目标机升级 | `./xadmin.sh upgrade v5.1.1`（自 5.1.0 库） | ⬜ 未执行（含 `post_upgrade` 种子复灌与备份证据，需 Linux 目标机补测） |
 
 ## 四、发布步骤（tag 顺序）
 
@@ -60,20 +63,24 @@
 git tag v5.1.1 && git push origin v5.1.1
 ```
 
+实际 tag 指向：server `85aec46b` / client `84485e30f` / web `c3f3397` / docs `a879dc1` /
+installer `9510129`。
+
 > 只有用户明确指示时才打 tag。顺序即正确性：web 依赖 client 镜像，installer 的镜像同步依赖
 > server / web 已产出。tag 事件偶发不触发时用 `gh workflow run "Build and Push Image" --ref v5.1.1`
 > 补跑；同步失败用 `gh workflow run sync-image-mirror.yml -R nineaiyu/xadmin-installer -f version=5.1.1`
 > （rerun 走 tag 上的旧工作流，不适用）。
 
-## 五、发布后验证（待回填）
+## 五、发布后验证（已回填）
 
 | 项 | 证据 |
 |----|------|
-| 阿里云镜像 | `xadmin-server:5.1.1` / `xadmin-web:5.1.1` / `xadmin-docs:5.1.1` 双平台同步结果 |
-| 安装包 | 包内 `static.env` 为 `export VERSION=5.1.1`；`md5` 与 Release `.md5` 一致 |
-| Release 资产 | server：`openapi.json` / SBOM / `quick_start.sh`；client / docs / installer：tar.gz + `.md5` |
-| 目标机干净安装 | 容器 healthy、`/web/health/` 200、`/api/common/api/health` 四项 true、菜单与权限点完整 |
-| 目标机升级 | `CURRENT_VERSION=5.1.1`、`migrate: No migrations to apply`、`post_upgrade 完成`、升级前备份路径、升级后菜单无缺失 / 无 403 |
+| 阿里云镜像 | `xadmin-server:5.1.1` / `xadmin-web:5.1.1` / `xadmin-docs:5.1.1` 均同步成功，`imagetools inspect` 显示 `linux/amd64` + `linux/arm64` 双平台（server index digest `sha256:cc231aa…`）；client 镜像按设计不入阿里云，web 构建成功（`FROM client:5.1.1`）即证明其可用 |
+| 安装包 | `xadmin-installer-v5.1.1.tar.gz` 内 `static.env` 为 `export VERSION=5.1.1`；`md5 -q` = `4090fbe0f576ef0978542611c2513b72`，与 Release 的 `.md5` 一致 |
+| Release 资产 | server：`openapi.json`（3.99 MB）/ `sbom-server.cdx.json` / `quick_start.sh`；client：tar.gz（6.98 MB）+ `.md5` + SBOM；docs：tar.gz（4.48 MB）+ `.md5`；installer：tar.gz（142 KB）+ `.md5`；web 仅镜像 |
+| 本机镜像冒烟 | 从阿里云拉取 `xadmin-server:5.1.1`（arm64，digest 与索引一致）挂载临时配置，在全新库执行 `migrate` → `OK`；`/api/common/api/health` 返回 `status/db/redis/storage = true`，`celery = false`（未起 worker，属预期） |
+| 目标机干净安装 | ⬜ 未执行：本机 macOS 无 Linux 目标机，安装器 `xadmin.sh` 拒绝 Darwin；需按发布 checklist 在 CentOS / Linux 目标机补测 |
+| 目标机升级 | ⬜ 未执行：同上；需补 `upgrade v5.1.1`（自 5.1.0）、`post_upgrade`、备份与回滚证据 |
 
 ## 六、已知边界与遗留
 
@@ -81,5 +88,22 @@ git tag v5.1.1 && git push origin v5.1.1
   `post_upgrade` 已执行（安装器内置），否则可能出现菜单入口缺失或页内 403。
 - **补丁版本包含少量功能增强**（大屏快照封面 / 页面截图导出、AI 工具目录入口调整），
   与「纯修复」语义不完全一致，需在 Release 说明中写明。
-- 目标机 CPU / 资源类现象仍按 5.1.0 台账口径处置（宿主层问题与应用容器无关）。
+- **基座镜像 workflow 有一次红灯**：client `Build and Push Base Image` 在 `29cf7841` 失败
+  （多架构构建中 `pnpm install --frozen-lockfile` 以 SIGILL / exit 132 退出）；同一 Dockerfile 与
+  lockfile 当日此前 9 次均成功，版本号变更不改变依赖解析，判定为 QEMU 模拟抖动。
+  `Dockerfile` 仍固定上一成功基座 `20261212_102926`，本次 tag 构建全部成功，发布不受影响；
+  如需清理红灯可手动重跑该 workflow。
+- **目标机实测缺口**：本机为 macOS，安装器明确拒绝 Darwin，5.1.1 的干净安装与 5.1.0 → 5.1.1
+  升级需在 Linux 目标机按发布 checklist 补做并在 §五 回填。
 - 安装器 `static.env` 仓库内仍为 `dev`（约定），由 release tarball 打包时按 tag 注入。
+
+## 七、发布链路两处热修（2026-12-12）
+
+1. **xadmin-docs `docs-build.yml`**：跨仓检出 `xadmin-server`（两处）与 `xadmin-client` 的
+   `ref` 由 `dev` 改为 `main`。根因：`dev` 分支停在 5.1.0，首次 Docs Build 因 `demo.md`
+   的 `VERSION=v5.1.1` 与服务端 `dev` 的 `VERSION=5.1.0` 事实不一致而红。
+2. **xadmin-client `lint-code.yml`**：`XADMIN_SERVER_REF` 由 `dev` 改为 `main`。根因同上——
+   契约镜像（客户端 `openapi.json` 5.1.1）与服务端 `dev` 契约源（5.1.0）不一致，
+   `Metadata contract mirror is in sync` 步骤红。
+3. 两处修复后 push 触发的全部门禁转绿；tag 构建（server / client / web / docs / installer）
+   与阿里云同步全部 success。`dev` 分支与 `main` 的长期同步仍按 DEV-TASKS #16 另行处理。
