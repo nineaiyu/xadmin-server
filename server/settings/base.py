@@ -121,6 +121,13 @@ from server.settings.csp import (  # noqa: E402,F401
     CONTENT_SECURITY_POLICY_REPORT_ONLY,
 )
 
+# 点击劫持防护：页面层由 CSP `frame-ancestors 'self'` 承担（xadmin-web 的 nginx 不另发
+# X-Frame-Options，见部署文档）。Django 默认 DENY 会连带禁止**同源** iframe——后台菜单
+# 内嵌的接口文档 / 任务监控，以及权限不足时 iframe 里的 403 错误页都会被浏览器拒绝，
+# 表现为「页面打不开且控制台只报 X-Frame-Options」。与页面层对齐为 SAMEORIGIN：
+# 仅允许同源嵌入，跨源仍被拒绝。
+X_FRAME_OPTIONS = "SAMEORIGIN"
+
 # Prometheus 指标采集（默认关闭）：仅在显式启用时挂载，避免无谓开销与端点暴露。
 # 开关与令牌**无条件导出**：读取方（packages/xadmin-common/common/api/metrics.py）走 getattr(settings, ...)，
 # 漏导出会让端点永远 404（2026-09-16 实测踩中，与 SECURITY_AES_V1_DECRYPT_ENABLED 同类缺陷）

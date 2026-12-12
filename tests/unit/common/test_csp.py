@@ -333,3 +333,16 @@ class TestCSPModeAsyncChain:
         middleware = CSPModeMiddleware(handler)
         response = self._acall(middleware, rf.get("/"))
         assert "report-uri /api/common/api/csp-report" in response.headers[CSP_HEADER_REPORT_ONLY]
+
+
+class TestClickjackingPolicy:
+    """同源 iframe 内嵌（接口文档 / 任务监控）依赖 SAMEORIGIN。
+
+    Django 默认 DENY 会连带拒绝同源 iframe：菜单内嵌页与 iframe 里的 403 权限错误页
+    都会被浏览器拒绝，表现为「页面打不开、控制台只有 X-Frame-Options」。
+    """
+
+    def test_same_origin_framing_allowed(self, api_client):
+        assert dj_settings.X_FRAME_OPTIONS == "SAMEORIGIN"
+        response = api_client.get(HEALTH_URL)
+        assert response.headers.get("X-Frame-Options") == "SAMEORIGIN"
