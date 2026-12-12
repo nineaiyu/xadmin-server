@@ -261,6 +261,39 @@ def list_conversations(user: Any, feature: Any) -> list[dict[str, Any]]:
     return [conversation_payload(row, row.message_total) for row in rows]
 
 
+def backfill_legacy_conversations() -> int:
+    """把无会话归属的存量消息按 ``(creator, feature)`` 归入自动创建的「历史对话」。
+
+    多会话上线前的消息没有 ``conversation``：常规 ``migrate`` 由迁移里的数据操作归组，
+    而存量库结构对齐（``legacy_align``）只对齐结构与账本、不执行迁移数据操作，因此
+    升级收尾（``post_upgrade``）需要这一步补偿。幂等：无孤儿消息时不建会话。
+    返回本次归组的消息条数。
+    """
+    from django.db.models import Count
+
+    from ai.models.ai import AiChatMessage, AiConversation
+
+    groups = (
+        AiChatMessage.objects.filter(conversation__isnull=True, creator__isnull=False)
+        .values("creator_id", "feature")
+        .annotate(total=Count("id"))
+    )
+    grouped = 0
+    for group in groups:
+        conversation = AiConversation.objects.create(
+            creator_id=group["creator_id"],
+            modifier_id=group["creator_id"],
+            feature=group["feature"],
+            title="历史对话",
+        )
+        grouped += AiChatMessage.objects.filter(
+            creator_id=group["creator_id"],
+            feature=group["feature"],
+            conversation__isnull=True,
+        ).update(conversation=conversation)
+    return grouped
+
+
 def create_or_rename_conversation(
     user: Any, feature: Any, conversation_id: Any = None, title: Any = None
 ) -> dict[str, Any]:

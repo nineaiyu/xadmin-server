@@ -14,9 +14,11 @@
    独立前缀化；全新库为 0 命中 no-op）；
 3. ``load_init_json``     —— 内置种子与新增权限点入库（含设置页重组后的角色页面授权回填，
    以及已下线权限点的残留清理——旧库结构对齐路径不执行本仓库数据迁移）；
-4. ``compilemessages``    —— 编译语言包（缺 gettext 时降级为警告）；
-5. ``expire_caches config_*`` —— 失效配置缓存；
-6. 权限点缺口扫描（只报告，不修改数据；修复命令 sync_menu_permissions）。
+4. AI 会话存量消息归集 —— 旧库结构对齐路径不执行迁移里的数据操作，升级收尾按
+   ``(creator, feature)`` 把无会话归属的消息归入「历史对话」（幂等）；
+5. ``compilemessages``    —— 编译语言包（缺 gettext 时降级为警告）；
+6. ``expire_caches config_*`` —— 失效配置缓存；
+7. 权限点缺口扫描（只报告，不修改数据；修复命令 sync_menu_permissions）。
 
 用法：
     python manage.py post_upgrade
@@ -89,22 +91,22 @@ class Command(BaseCommand):
         )
 
     def handle(self, *args: Any, **options: Any) -> None:
-        self.stdout.write("[1/6] 迁移账本认领（兼容保留：对存量库为 no-op，不执行 DDL）…")
+        self.stdout.write("[1/7] 迁移账本认领（兼容保留：对存量库为 no-op，不执行 DDL）…")
         try:
             management.call_command("upgrade_ledger", apply=True)
         except (Exception, SystemExit) as exc:  # noqa: BLE001 未知链路只告警，migrate 会给出硬失败
             self.stdout.write(self.style.WARNING(f"      账本认领失败（若库来自更早版本请先 upgrade_check）：{exc}"))
 
-        self.stdout.write("[2/6] API 前缀平移（存量库 /api/system/<四域> → 独立前缀，幂等）…")
+        self.stdout.write("[2/7] API 前缀平移（存量库 /api/system/<四域> → 独立前缀，幂等）…")
         try:
             management.call_command("migrate_api_prefixes", "--apply")
         except Exception as exc:
             self.stdout.write(self.style.WARNING(f"      前缀平移失败：{exc}"))
 
         if options["skip_seed"]:
-            self.stdout.write("[3/6] 跳过种子导入（--skip-seed）")
+            self.stdout.write("[3/7] 跳过种子导入（--skip-seed）")
         else:
-            self.stdout.write("[3/6] 导入内置种子（load_init_json，幂等）…")
+            self.stdout.write("[3/7] 导入内置种子（load_init_json，幂等）…")
             management.call_command("load_init_json")
             granted = self._backfill_regrouped_page_grants()
             if granted:
@@ -118,23 +120,26 @@ class Command(BaseCommand):
         except Exception as exc:  # noqa: BLE001 规则补齐失败不阻断升级，风险层仍走代码默认值
             self.stdout.write(self.style.WARNING(f"      验证码风险规则补齐失败（跳过）：{exc}"))
 
+        self.stdout.write("[4/7] AI 会话存量消息归集（结构对齐路径的数据迁移补偿）…")
+        self._backfill_legacy_conversations()
+
         if options["skip_compile"]:
-            self.stdout.write("[4/6] 跳过语言包编译（--skip-compile）")
+            self.stdout.write("[5/7] 跳过语言包编译（--skip-compile）")
         else:
-            self.stdout.write("[4/6] 编译语言包（compilemessages）…")
+            self.stdout.write("[5/7] 编译语言包（compilemessages）…")
             try:
                 management.call_command("compilemessages", verbosity=0)
             except Exception as exc:
                 self.stdout.write(self.style.WARNING(f"      编译失败（界面文案可能回退英文）：{exc}"))
 
-        self.stdout.write("[5/6] 失效配置缓存…")
+        self.stdout.write("[6/7] 失效配置缓存…")
         try:
             management.call_command("expire_caches", "config_*")
         except Exception as exc:
             self.stdout.write(self.style.WARNING(f"      缓存失效失败：{exc}"))
 
         if options["skip_permissions"]:
-            self.stdout.write("[6/6] 跳过权限点扫描（--skip-permissions）")
+            self.stdout.write("[7/7] 跳过权限点扫描（--skip-permissions）")
         else:
             self._scan_permissions(skip_field_permissions=options["skip_field_permissions"])
 
@@ -152,8 +157,24 @@ class Command(BaseCommand):
         if removed:
             self.stdout.write(self.style.SUCCESS(f"      已清理下线权限点：{removed} 条"))
 
+    def _backfill_legacy_conversations(self) -> None:
+        """把无会话归属的存量 AI 消息归入「历史对话」。
+
+        多会话上线前的消息没有 ``conversation``：常规 ``migrate`` 由迁移里的数据操作
+        归组，旧库结构对齐路径不执行该操作，故升级收尾兜底；归组本身幂等，失败不阻断。
+        """
+        try:
+            from ai.services.assistant.ai_chat import backfill_legacy_conversations
+
+            grouped = backfill_legacy_conversations()
+        except Exception as exc:  # noqa: BLE001 归组失败不阻断升级收尾
+            self.stdout.write(self.style.WARNING(f"      AI 历史消息归组失败（跳过）：{exc}"))
+            return
+        if grouped:
+            self.stdout.write(self.style.SUCCESS(f"      归组存量消息：{grouped} 条"))
+
     def _scan_permissions(self, skip_field_permissions: bool = False) -> None:
-        self.stdout.write("[6/6] 权限点与字段白名单…")
+        self.stdout.write("[7/7] 权限点与字段白名单…")
         try:
             from identity.models import UserInfo
 
@@ -185,7 +206,7 @@ class Command(BaseCommand):
         逐行补白名单（只加不减，见 ``_complete_field_whitelists``）。
         """
         if skip:
-            self.stdout.write("[6/6] 跳过字段白名单补齐（--skip-field-permissions）")
+            self.stdout.write("[7/7] 跳过字段白名单补齐（--skip-field-permissions）")
             return
         bound = self._bind_legacy_menu_models()
         if bound:
