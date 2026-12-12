@@ -6899,8 +6899,8 @@ msgid "Auditor"
 msgstr "审计员"
 
 #: identity/builtin.py:36
-msgid "Builtin role: assign audit menus manually as needed"
-msgstr "内置角色：审计菜单请按需手动配置"
+msgid "Builtin role: read-only audit scope (operation logs / login logs / online users / account risks)"
+msgstr "内置角色：只读审计面（操作日志 / 登录日志 / 在线用户 / 账号风险）"
 
 #: identity/builtin.py:45
 msgid "Department Manager"

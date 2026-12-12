@@ -170,13 +170,21 @@ class TestSeedLoadM2MBudget:
         with CaptureQueriesContext(connection) as ctx:
             call_command("load_init_json", verbosity=0)
 
-        sql = [query["sql"] for query in ctx.captured_queries]
-        menu_model = [item for item in sql if '"system_menu_model"' in item]
-        field_permission = [item for item in sql if '"system_fieldpermission_field"' in item]
+        # 只统计写语句：读语句里含字段权限审计的 prefetch（数量随内置角色/授权面增长，
+        # 如审计员角色纳入只读审计面后多出几条），与「批量写退化回逐行写」无关
+        def writes(table: str) -> list[str]:
+            return [
+                query["sql"]
+                for query in ctx.captured_queries
+                if f'"{table}"' in query["sql"] and not query["sql"].lstrip().upper().startswith("SELECT")
+            ]
 
-        # 逐行 set() 时分别是 ~700 / ~260 条；批量化后只有「查父行 + 清空 + 少量多值插入」
-        assert len(menu_model) <= 8, f"菜单模型绑定退回逐行写入：{len(menu_model)} 条语句"
-        assert len(field_permission) <= 60, f"字段白名单退回逐行写入：{len(field_permission)} 条语句"
+        menu_model = writes("system_menu_model")
+        field_permission = writes("system_fieldpermission_field")
+
+        # 逐行 set() 时分别是 ~700 / ~260 条；批量化后每个父行一次 DELETE + 少量多值 INSERT
+        assert len(menu_model) <= 4, f"菜单模型绑定退回逐行写入：{len(menu_model)} 条写语句"
+        assert len(field_permission) <= 60, f"字段白名单退回逐行写入：{len(field_permission)} 条写语句"
 
     def test_repeated_load_is_idempotent(self, seed_creator_user):
         call_command("load_init_json", verbosity=0)

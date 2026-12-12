@@ -33,9 +33,33 @@ BUILTIN_ROLES = [
     {
         "code": "SystemAuditor",
         "name": _("Auditor"),
-        "description": _("Builtin role: assign audit menus manually as needed"),
+        "description": _(
+            "Builtin role: read-only audit scope (operation logs / login logs / online users / account risks)"
+        ),
         "grant_all_menus": False,
-        # 菜单由管理员按需分配，字段白名单同样按已授权权限点自动补齐
+        # 审计面为固定只读清单（同步强制对齐）：只给查看/导出类权限点，
+        # 强制下线、删除、扫描处置等运维写动作一律不授予
+        "menu_names": [
+            "SystemOperationLog",
+            "list:SystemOperationLog",
+            "retrieve:SystemOperationLog",
+            "exportData:SystemOperationLog",
+            "exportAsync:SystemOperationLog",
+            "SystemUserLoginLog",
+            "list:SystemUserLoginLog",
+            "exportData:SystemUserLoginLog",
+            "exportAsync:SystemUserLoginLog",
+            "SystemUserOnline",
+            "list:SystemUserOnline",
+            "retrieve:SystemUserOnline",
+            "exportData:SystemUserOnline",
+            "exportAsync:SystemUserOnline",
+            "SystemAccountRisk",
+            "list:SystemAccountRisk",
+            "stats:SystemAccountRisk",
+            "scanStatus:SystemAccountRisk",
+        ],
+        # 字段白名单按已授权权限点自动补齐
         "fill_field_permissions": True,
     },
     {
@@ -62,8 +86,6 @@ BUILTIN_ROLES = [
             "retrieve:SystemDept",
             # 「我的管辖」页数据源（GET /api/identity/dept/managed，恒定本人范围）
             "managed:SystemDept",
-            # 用户表单的岗位下拉（部门管理员维护本部门用户时必需）
-            "userOptions:SystemPost",
         ],
         # 字段白名单（fail-closed：无白名单读写字段被整体裁剪）：开箱可用需要基础
         # 白名单，同步为模型全字段；管理员在角色页细化后不再回写（见 _ensure_role_fields）
@@ -132,9 +154,12 @@ def sync_builtin_roles() -> int:
                 with transaction.atomic():
                     role.menu.set(active_menu_ids)
         elif spec.get("menu_names"):
-            # 固定权限点清单（内置角色：治理面强制对齐，人工调整不保留）
-            wanted = list(Menu.objects.filter(name__in=spec["menu_names"], is_active=True).values_list("pk", flat=True))
-            if set(role.menu.values_list("pk", flat=True)) != set(wanted):
+            # 固定菜单清单（内置角色：治理面强制对齐，人工调整不保留）。
+            # 必须连带活跃祖先目录：只授权叶子/页面时，父目录缺失会让侧栏把
+            # 整棵子树丢掉（migrate 的 post_migrate 同步发生在 load_init_json
+            # 之前，此前只在种子收尾补祖先，重启后侧栏又会空掉）。
+            wanted = _with_active_ancestors(list(Menu.objects.filter(name__in=spec["menu_names"], is_active=True)))
+            if set(role.menu.values_list("pk", flat=True)) != {menu.pk for menu in wanted}:
                 with transaction.atomic():
                     role.menu.set(wanted)
 
@@ -143,6 +168,30 @@ def sync_builtin_roles() -> int:
         if spec.get("fill_field_permissions"):
             changed += _fill_builtin_role_fields(role, spec["code"])
     return changed
+
+
+def _with_active_ancestors(menus: list[Any]) -> list[Any]:
+    """固定清单角色补活跃祖先目录（缺父目录时侧栏会把整棵子树丢掉）。
+
+    与种子收尾的 ``ensure_granted_menu_ancestors`` 同口径：只补活跃目录，
+    父链穿过停用节点继续向上，避免在停用目录处断链。
+    """
+
+    from system.services import Menu
+
+    parent_by_id = dict(Menu.objects.filter(deleted_at__isnull=True).values_list("id", "parent_id"))
+    active_ids = set(Menu.objects.filter(deleted_at__isnull=True, is_active=True).values_list("id", flat=True))
+    selected = {menu.pk for menu in menus}
+    missing: set[Any] = set()
+    for pk in selected:
+        parent_id = parent_by_id.get(pk)
+        while parent_id and parent_id not in selected and parent_id not in missing:
+            if parent_id in active_ids:
+                missing.add(parent_id)
+            parent_id = parent_by_id.get(parent_id)
+    if not missing:
+        return menus
+    return [*menus, *Menu.objects.filter(pk__in=missing)]
 
 
 def _fill_builtin_role_fields(role: Any, code: Any) -> int:

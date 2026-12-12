@@ -45,11 +45,11 @@ pytestmark = pytest.mark.django_db
 #  2026-10 种子授权补全（授权种子补全）：admin 补通讯录/我的管辖/标签/数据字典/模块管理
 #  5 页与对应权限点 + 部门管理员任命/我的管辖视角动作，302 → 338
 #  2026-11 改密口令加密挑战端点：admin/default 补 passwordChallenge:UserInfo（338 → 339 / 33 → 34）
-EXPECTED_ROLE_MENUS = {"admin": 763, "test": 109, "default": 35, "demo": 65}
+EXPECTED_ROLE_MENUS = {"admin": 763, "test": 109, "default": 35, "demo": 60}
 
 #: 装载后的库内授权规模：种子声明 + 菜单分组后自动补齐的祖先目录
-#: （admin 声明即全量活跃菜单、test +5、demo +5、default +2——分组目录按角色实际持有的页面补齐）
-EXPECTED_ROLE_MENUS_AFTER_SEED = {"admin": 763, "test": 114, "default": 37, "demo": 70}
+#: （admin 声明即全量活跃菜单、test +5、demo +4、default +2——分组目录按角色实际持有的页面补齐）
+EXPECTED_ROLE_MENUS_AFTER_SEED = {"admin": 763, "test": 114, "default": 37, "demo": 64}
 
 
 class TestAncestorRepair:

@@ -270,6 +270,35 @@ class TestSeedOrderingFillsBuiltinRoles:
         assert FieldPermission.objects.filter(role=manager).count() == before_fp
 
     @pytest.mark.django_db
+    def test_load_init_json_fills_auditor_readonly_scope(self, seed_creator_user):
+        """审计员内置角色：开箱只读审计面，且不得持有运维写动作。
+
+        只配权限点不给页面时审计员侧栏为空；给页面但漏只读点则打开页面 403。
+        这里锁定「页面 + 只读权限点」都在，且权限点只落在查看/导出类动作上。
+        """
+
+        call_command("load_init_json", verbosity=0)
+        spec = {item["code"]: item for item in BUILTIN_ROLES}["SystemAuditor"]
+        role = UserRole.objects.get(code="SystemAuditor")
+        names = set(role.menu.values_list("name", flat=True))
+        assert set(spec["menu_names"]) <= names
+
+        pages = set(role.menu.filter(menu_type=Menu.MenuChoices.MENU).values_list("name", flat=True))
+        assert {"SystemOperationLog", "SystemUserLoginLog", "SystemUserOnline", "SystemAccountRisk"} <= pages
+
+        readonly_prefixes = ("list:", "retrieve:", "exportData:", "exportAsync:", "stats:", "scanStatus:")
+        points = set(role.menu.filter(menu_type=Menu.MenuChoices.PERMISSION).values_list("name", flat=True))
+        assert points, "审计员应至少持有只读权限点"
+        writable = sorted(name for name in points if not name.startswith(readonly_prefixes))
+        assert writable == [], f"审计员不得持有写动作：{writable}"
+
+        # 字段白名单只挂在权限点上（页面/目录不承载字段面），且只覆盖绑定模型的权限点
+        field_perms = FieldPermission.objects.filter(role=role)
+        assert 0 < field_perms.count() <= len(points)
+        assert all(fp.menu.menu_type == Menu.MenuChoices.PERMISSION for fp in field_perms)
+        assert all(fp.field.count() > 0 for fp in field_perms), "字段白名单不得为空行（fail-closed 裁空）"
+
+    @pytest.mark.django_db
     def test_load_init_json_fills_non_builtin_role_field_gaps(self, seed_creator_user):
         """非内置角色（演示角色、二开新建角色）的字段白名单缺口同样由收尾补齐。
 

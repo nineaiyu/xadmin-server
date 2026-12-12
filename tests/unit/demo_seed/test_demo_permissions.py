@@ -28,7 +28,10 @@ LOADJSON = SERVER_ROOT / "loadjson"
 
 
 def _grant_files() -> list[Path]:
-    return sorted(SERVER_ROOT.glob("*/seeds/grants.json"))
+    # 平台层 loadjson/grants.json 同样是授权声明：只查应用层时，平台层可以给演示
+    # 角色塞进 allow-list 之外的入口（历史缺陷：接口文档 / Flower 监控 frame 页
+    # 授予演示角色却没有对应权限点，点开 iframe 恒 403）
+    return sorted([*SERVER_ROOT.glob("*/seeds/grants.json"), LOADJSON / "grants.json"])
 
 
 def test_allow_list_has_no_destructive_entries():

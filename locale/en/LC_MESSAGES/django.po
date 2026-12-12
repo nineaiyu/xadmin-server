@@ -6862,7 +6862,7 @@ msgid "Auditor"
 msgstr ""
 
 #: identity/builtin.py:36
-msgid "Builtin role: assign audit menus manually as needed"
+msgid "Builtin role: read-only audit scope (operation logs / login logs / online users / account risks)"
 msgstr ""
 
 #: identity/builtin.py:45

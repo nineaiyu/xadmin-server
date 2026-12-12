@@ -37,12 +37,7 @@
     ],
     "demo": [
       "About",
-      "SearchData",
-      "SwaggerApiDocs",
-      "SystemFlower",
-      "UserInfo",
-      "permissions",
-      "system"
+      "UserInfo"
     ],
     "test": [
       "About",
