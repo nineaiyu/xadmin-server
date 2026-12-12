@@ -125,11 +125,12 @@ jobs:
           name: sbom-server
           path: sbom/sbom-server.cdx.json
 
-      # 静态 OpenAPI 随版本发布：最小 config.yml（DEBUG=false 时 ALLOWED_HOSTS 必填），
-      # 指向 service 容器 PG；SECRET_KEY 仅为通过拒启校验
+      # 静态 OpenAPI 随版本发布：最小 config.yml（DEBUG=false 时 ALLOWED_HOSTS /
+      # CAPTCHA_TICKET_SECRET 必填，缺失即 captcha.E002 拒启），指向 service 容器 PG；
+      # SECRET_KEY 仅为通过拒启校验
       - name: Prepare CI database
         run: |
-          printf "ALLOWED_HOSTS: ['ci-openapi-export']\nDB_HOST: 127.0.0.1\nDB_PORT: 55433\nDB_USER: server\nDB_PASSWORD: pgtest\nDB_DATABASE: xadmin_realtest\n" > config.yml
+          printf "ALLOWED_HOSTS: ['ci-openapi-export']\nDB_HOST: 127.0.0.1\nDB_PORT: 55433\nDB_USER: server\nDB_PASSWORD: pgtest\nDB_DATABASE: xadmin_realtest\nCAPTCHA_TICKET_SECRET: 'ci-openapi-export-ticket'\nCAPTCHA_TICKET_AUDIENCE: 'ci-openapi-export'\n" > config.yml
           SECRET_KEY=ci-openapi-export uv run --no-sync python manage.py migrate --no-input
 
       - name: Export OpenAPI schema
