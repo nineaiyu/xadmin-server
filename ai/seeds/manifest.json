@@ -34,5 +34,6 @@
       "kind": "generated",
       "order": 60
     }
-  ]
+  ],
+  "grants": "grants.json"
 }

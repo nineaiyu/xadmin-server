@@ -80,5 +80,6 @@
     "approval_status",
     "leave_status",
     "leave_type"
-  ]
+  ],
+  "grants": "grants.json"
 }

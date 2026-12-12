@@ -35,6 +35,7 @@
       "order": 60
     }
   ],
+  "grants": "grants.json",
   "sample": [
     {
       "name": "sample/dataset.json",

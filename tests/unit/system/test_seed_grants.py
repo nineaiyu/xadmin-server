@@ -45,11 +45,11 @@ pytestmark = pytest.mark.django_db
 #  2026-10 种子授权补全（授权种子补全）：admin 补通讯录/我的管辖/标签/数据字典/模块管理
 #  5 页与对应权限点 + 部门管理员任命/我的管辖视角动作，302 → 338
 #  2026-11 改密口令加密挑战端点：admin/default 补 passwordChallenge:UserInfo（338 → 339 / 33 → 34）
-EXPECTED_ROLE_MENUS = {"admin": 339, "test": 87, "default": 34, "demo": 65}
+EXPECTED_ROLE_MENUS = {"admin": 763, "test": 109, "default": 35, "demo": 65}
 
 #: 装载后的库内授权规模：种子声明 + 菜单分组后自动补齐的祖先目录
-#: （admin +7、test +5、demo +5、default +2——分组目录按角色实际持有的页面补齐）
-EXPECTED_ROLE_MENUS_AFTER_SEED = {"admin": 346, "test": 92, "default": 36, "demo": 70}
+#: （admin 声明即全量活跃菜单、test +5、demo +5、default +2——分组目录按角色实际持有的页面补齐）
+EXPECTED_ROLE_MENUS_AFTER_SEED = {"admin": 763, "test": 114, "default": 37, "demo": 70}
 
 
 class TestAncestorRepair:
@@ -150,6 +150,40 @@ class TestDeclarationIntegrity:
                 menu_names.update(row["fields"]["name"] for row in json.loads(spec.path.read_text(encoding="utf-8")))
         role_codes = set(EXPECTED_ROLE_MENUS)
         assert validate_grants(declarations, menu_names=menu_names, role_codes=role_codes) == []
+
+    def test_admin_role_covers_every_active_page_and_point(self):
+        """管理员角色必须覆盖全部活跃页面及其权限点。
+
+        新增 app 只在 ``seeds/menu.json`` 登记菜单、忘了在 ``seeds/manifest.json``
+        声明 ``grants`` 时，该应用的菜单不会授予任何种子角色：管理员侧栏整块缺失；
+        页面给了但权限点没给则「页面能开、打开/操作 403」。两类缺口都由本用例拦截。
+        """
+
+        import json
+
+        plan = build_plan(discover())
+        pages: set[str] = set()
+        points_of_component: dict[str, set[str]] = {}
+        for spec in plan.all_specs():
+            if spec.model != "system.menu":
+                continue
+            for row in json.loads(spec.path.read_text(encoding="utf-8")):
+                fields = row["fields"]
+                if not fields.get("is_active", True):
+                    continue
+                name = fields["name"]
+                if fields.get("menu_type") == 1:
+                    pages.add(name)
+                elif fields.get("menu_type") == 2 and ":" in name:
+                    points_of_component.setdefault(name.split(":", 1)[1], set()).add(name)
+
+        admin = set(merge_grants(_plan_grants())["admin"])
+        missing_pages = sorted(pages - admin)
+        missing_points = sorted(
+            name for page in pages for name in points_of_component.get(page, ()) if name not in admin
+        )
+        assert missing_pages == [], f"管理员角色缺少页面授权：{missing_pages}"
+        assert missing_points == [], f"管理员角色缺少页内权限点：{missing_points}"
 
     def test_userrole_seed_no_longer_carries_m2m_menus(self):
         """覆盖式列表必须从 fixture 中消失，否则重灌种子会再次清零其它层的授权。

@@ -4,34 +4,35 @@
     "admin": [
       "Chat",
       "ask:ChatRoom",
+      "clear:ChatRoom",
       "create:ChatRoom",
+      "createGroup:ChatRoom",
       "file:ChatMessage",
+      "leave:ChatRoom",
       "list:ChatContact",
       "list:ChatMessage",
       "list:ChatRoom",
-      "recall:ChatMessage",
-      "stream:ChatRoom",
-      "upload:ChatMessage",
-      "createGroup:ChatRoom",
       "members:ChatRoom",
+      "recall:ChatMessage",
       "rename:ChatRoom",
-      "leave:ChatRoom"
+      "stream:ChatRoom",
+      "upload:ChatMessage"
     ],
     "default": [
       "Chat",
       "ask:ChatRoom",
       "create:ChatRoom",
+      "createGroup:ChatRoom",
       "file:ChatMessage",
+      "leave:ChatRoom",
       "list:ChatContact",
       "list:ChatMessage",
       "list:ChatRoom",
-      "recall:ChatMessage",
-      "stream:ChatRoom",
-      "upload:ChatMessage",
-      "createGroup:ChatRoom",
       "members:ChatRoom",
+      "recall:ChatMessage",
       "rename:ChatRoom",
-      "leave:ChatRoom"
+      "stream:ChatRoom",
+      "upload:ChatMessage"
     ],
     "demo": [
       "Chat",
@@ -53,17 +54,17 @@
       "Chat",
       "ask:ChatRoom",
       "create:ChatRoom",
+      "createGroup:ChatRoom",
       "file:ChatMessage",
+      "leave:ChatRoom",
       "list:ChatContact",
       "list:ChatMessage",
       "list:ChatRoom",
-      "recall:ChatMessage",
-      "stream:ChatRoom",
-      "upload:ChatMessage",
-      "createGroup:ChatRoom",
       "members:ChatRoom",
+      "recall:ChatMessage",
       "rename:ChatRoom",
-      "leave:ChatRoom"
+      "stream:ChatRoom",
+      "upload:ChatMessage"
     ]
   }
 }

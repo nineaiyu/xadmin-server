@@ -55,6 +55,7 @@
       "order": 60
     }
   ],
+  "grants": "grants.json",
   "dict_codes": [
     "export_status",
     "import_action",

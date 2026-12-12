@@ -75,6 +75,12 @@
 - 新页面：URL 与 `src/views/` 目录保持一致（参照 DataReport/DataScreen）；
 - 需要偏离时：先在本文第 3 节登记例外与理由，再改种子；
 - 菜单 description 字段（≤256 字符）可用于在该行种子上留下护栏说明。
+- **新增应用 / 首次落菜单时要接通授权声明**：该应用 `seeds/manifest.json` 必须声明
+  `"grants": "grants.json"`，并在本层 `grants.json` 给「管理员」角色声明本层页面**与权限点**。
+  缺 `grants` 声明时该应用菜单不授予任何种子角色（管理员侧栏整块缺失）；只给页面不给
+  权限点则「页面能开、页内操作 403」。两类缺口由
+  `tests/unit/system/test_seed_grants.py::TestDeclarationIntegrity::test_admin_role_covers_every_active_page_and_point`
+  拦截。
 
 ## 5. 对账白名单（预期偏差登记）
 

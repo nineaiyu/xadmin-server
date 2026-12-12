@@ -49,12 +49,21 @@ BUILTIN_ROLES = [
         ),
         "grant_all_menus": False,
         "menu_names": [
+            # 页面：只给权限点不给页面时，部门管理员的侧栏为空（导航没有入口，
+            # 只能靠直接输地址访问），与「用户管理子集 + 部门查看 + 我的管辖」不符
+            "SystemUser",
+            "SystemDept",
+            "SystemMyScope",
             "list:SystemUser",
             "retrieve:SystemUser",
             "create:SystemUser",
             "partialUpdate:SystemUser",
             "list:SystemDept",
             "retrieve:SystemDept",
+            # 「我的管辖」页数据源（GET /api/identity/dept/managed，恒定本人范围）
+            "managed:SystemDept",
+            # 用户表单的岗位下拉（部门管理员维护本部门用户时必需）
+            "userOptions:SystemPost",
         ],
         # 字段白名单（fail-closed：无白名单读写字段被整体裁剪）：开箱可用需要基础
         # 白名单，同步为模型全字段；管理员在角色页细化后不再回写（见 _ensure_role_fields）
@@ -158,10 +167,12 @@ def _ensure_role_fields(role: Any, model_names: Any) -> None:
     """内置角色字段白名单（缺失时补建为模型全字段，已有配置不覆盖）。
 
     字段权限是 fail-closed 的（无白名单 = 读空对象 / 写忽略）：内置职能角色
-    开箱可用需要基础白名单。仅在 (角色, 菜单) 无行或行为空时补建——管理员
+    开箱可用需要基础白名单。仅在 (角色, 权限点) 无行或行为空时补建——管理员
     在角色页收敛字段后不回写（与 SystemAdmin 的菜单强制同步语义不同）。
+    目录与页面不承载字段面：给它们建白名单行既无消费方，也会让「白名单行数
+    = 已授权权限点数」的守护口径失真。
     """
-    from system.services import FieldPermission, ModelLabelField
+    from system.services import FieldPermission, Menu, ModelLabelField
 
     all_fields = []
     for name in model_names:
@@ -177,7 +188,7 @@ def _ensure_role_fields(role: Any, model_names: Any) -> None:
         all_fields.extend(ModelLabelField.objects.filter(parent=root, field_type=ModelLabelField.FieldChoices.ROLE))
     if not all_fields:
         return
-    for menu in role.menu.all():
+    for menu in role.menu.filter(menu_type=Menu.MenuChoices.PERMISSION):
         permission = FieldPermission.objects.filter(role=role, menu=menu).first()
         if permission is None:
             permission = FieldPermission.objects.create(role=role, menu=menu)
