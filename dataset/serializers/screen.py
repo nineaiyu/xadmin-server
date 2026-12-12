@@ -32,6 +32,8 @@ from dataset.utils.screen_layout import (
     normalize_screen_free_layout,
     normalize_screen_layout,
     normalize_screen_template,
+)
+from dataset.utils.screen_theme import (
     normalize_screen_theme,
     normalize_screen_theme_color,
 )
