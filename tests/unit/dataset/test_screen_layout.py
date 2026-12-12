@@ -237,6 +237,42 @@ class TestVideoAndHtmlPanes:
                     [DASH],
                 )
 
+    def test_html_snapshot_cover_optional_and_validated(self):
+        """快照封面可选；一旦提供，按图片地址口径校验（http(s) 或站内根相对路径）。"""
+        ok = normalize_screen_layout(
+            [
+                {
+                    "pk": "h1",
+                    "type": "html",
+                    "x": 0,
+                    "y": 0,
+                    "w": 6,
+                    "h": 4,
+                    "url": "https://a.b/embed",
+                    "cover": "/media/cover.png",
+                }
+            ],
+            [DASH],
+        )
+        assert ok[0]["cover"] == "/media/cover.png"
+        for cover in ("javascript:alert(1)", "//evil.com"):
+            with pytest.raises(ScreenLayoutError):
+                normalize_screen_layout(
+                    [
+                        {
+                            "pk": "h1",
+                            "type": "html",
+                            "x": 0,
+                            "y": 0,
+                            "w": 6,
+                            "h": 4,
+                            "url": "https://a.b/embed",
+                            "cover": cover,
+                        }
+                    ],
+                    [DASH],
+                )
+
 
 class TestRejections:
     def test_unknown_type(self):

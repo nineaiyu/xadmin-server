@@ -292,6 +292,14 @@ def _normalize_media_pane_fields(item: dict[str, Any], pane: dict[str, Any], pan
         if not url or len(url) > SCREEN_MAX_IMAGE_URL or not url.startswith(("https://", "http://")):
             raise ScreenLayoutError(_("Invalid screen pane html url: {}").format(pane_id))
         pane["url"] = url
+        # 快照封面：iframe 内容无法被前端截图，投屏导出时用这张图代替（可选）
+        cover = str(item.get("cover") or "").strip()
+        if len(cover) > SCREEN_MAX_IMAGE_URL:
+            raise ScreenLayoutError(_("Invalid screen pane image url: {}").format(pane_id))
+        if cover:
+            if not _pane_url_allowed(cover):
+                raise ScreenLayoutError(_("Invalid screen pane image url: {}").format(pane_id))
+            pane["cover"] = cover
 
 
 def _normalize_pane_body(
