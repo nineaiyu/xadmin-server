@@ -190,6 +190,11 @@ def return_instance(instance: Any, user: Any, reason: str, target_order: Any = N
 
     invalidated = set(_cancel_pending_tasks(instance))
     invalidated.add(user.pk)
+    if target_node.approve_type == target_node.ApproveType.SEQ:
+        # 依次会签的序号推算必须按「本轮」重新开始，否则退回后首位候选人通过会
+        # 沿用上一轮的最大序号，直接跳过本轮其余候选人。仅对 SEQ 标记轮次：
+        # 会签/比例按既有口径（计数清零开关控制历史行是否混入达标线）。
+        ApprovalNodeTask.objects.filter(instance=instance, node=target_node).update(is_history=True)
     if return_count_reset_enabled():
         # 重审计数清零：实例既有任务行全部标记为历史轮次——比例会签结算与节点
         # 进度只统计本轮（随后新建的 PENDING 行），首轮已投者在新轮需重新投票。

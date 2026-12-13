@@ -87,6 +87,8 @@ _CONTRACT_PROVIDERS: dict[str, tuple[str, str]] = {
     "evaluate_login_policy_for_request": ("identity.services", "文档站登录复用主登录访问策略"),
     "is_login_mfa_required": ("identity.services", "文档站登录复用主登录 MFA 判定"),
     "get_login_mfa_methods": ("identity.services", "文档站登录复用主登录 MFA 方式探测"),
+    # --- file.services：文件域契约（框架层回收站基座的物理清除审计） ---
+    "record_file_purge_audit": ("file.services", "回收站物理清除前记录文件 DELETE 审计"),
 }
 
 __all__ = tuple(_CONTRACT_PROVIDERS)

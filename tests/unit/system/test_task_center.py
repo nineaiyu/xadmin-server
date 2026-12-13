@@ -6,6 +6,8 @@
 任务安全点检查、重跑的解析与派发（重放链路用 stub 记录，不真跑任务）。
 """
 
+import uuid
+
 import pytest
 from django.core.cache import cache
 from django.db import connection
@@ -196,6 +198,34 @@ class TestCancel:
         record.refresh_from_db()
         assert result["ok"] is True and record.status == ExportRecord.Status.REVOKED
         assert _no_broker == [str(record.pk)]
+
+    def test_pending_cancelled_marks_unified_execution_revoked(self, superuser, _no_broker):
+        """取消 PENDING 记录时同 pk 的执行记录同步收口，避免健康度长期算作待执行。"""
+        record = _export(superuser, status=ExportRecord.Status.PENDING)
+        TaskExecution.objects.create(pk=record.pk, name="x.tasks.pending", creator=superuser)
+
+        cancel_record(superuser, "export", str(record.pk))
+
+        execution = TaskExecution.objects.get(pk=record.pk)
+        assert execution.status == TaskExecution.Status.REVOKED
+        assert execution.date_finished is not None
+
+    def test_pending_report_cancel_releases_dispatch_claim(self, superuser, _no_broker):
+        """取消待执行的定时报表时立即释放派发占位（执行体不会运行，finally 不会释放）。"""
+        from dataset.analysis_tasks import report_dispatch_claim_key
+
+        report_id = str(uuid.uuid4())
+        cache.set(report_dispatch_claim_key(report_id), "1", 60)
+        record = _export(
+            superuser,
+            module="Report",
+            params={"report_id": report_id},
+            status=ExportRecord.Status.PENDING,
+        )
+
+        cancel_record(superuser, "export", str(record.pk))
+
+        assert cache.get(report_dispatch_claim_key(report_id)) is None
 
     def test_running_requests_cooperative_stop(self, superuser, _no_broker):
         record = _export(superuser, status=ExportRecord.Status.RUNNING)

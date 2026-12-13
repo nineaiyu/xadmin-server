@@ -240,6 +240,14 @@ class TestExpireAndClean:
         cache.delete(f"session_touch_{session.pk}")
         assert UserSession.touch(session.pk) is True
 
+    def test_touch_offline_session_returns_false(self, superuser):
+        """已下线会话没有可刷新行：门控通过也不得报「刷新成功」。"""
+        session = register_user_session(None, superuser, UserLoginLog.LoginTypeChoices.USERNAME)
+        UserSession.objects.filter(pk=session.pk).update(status=UserSession.Status.OFFLINE)
+        cache.delete(f"session_touch_{session.pk}")
+
+        assert UserSession.touch(session.pk) is False
+
     def test_touch_gate_is_single_step(self, superuser, monkeypatch):
         """门控必须是单步占位：get+set 之间并发请求会双双通过门控，多写一次 last_active。"""
         session = register_user_session(None, superuser, UserLoginLog.LoginTypeChoices.USERNAME)

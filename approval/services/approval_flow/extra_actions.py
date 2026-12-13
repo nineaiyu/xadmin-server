@@ -110,7 +110,12 @@ def add_sign(instance: Any, user: Any, usernames: Any, comment: str = "") -> Any
             return False, str(_("No available approver for counter-sign"))
 
         existing = set(
-            ApprovalNodeTask.objects.filter(instance=instance, node=node).values_list("assignee_id", flat=True)
+            ApprovalNodeTask.objects.filter(instance=instance, node=node)
+            # 减签/转交产生的作废行与历史轮次不算“已在节点”：否则移除后无法再加签，
+            # 退回重审后的上一轮候选也会被误判为仍在节点内
+            .exclude(status=ApprovalNodeTask.Status.CANCELLED)
+            .exclude(is_history=True)
+            .values_list("assignee_id", flat=True)
         )
         added = []
         for candidate in candidates:
@@ -252,6 +257,16 @@ def transfer_task(task_pk: Any, user: Any, to_username: str, comment: str = "") 
             return False, str(_("The applicant cannot approve their own application"))
         if target.pk == task.assignee_id:
             return False, str(_("The task is already assigned to this user"))
+        existing = (
+            ApprovalNodeTask.objects.filter(instance=instance, node=task.node, assignee=target)
+            .exclude(status=ApprovalNodeTask.Status.CANCELLED)
+            .exclude(is_history=True)
+            .exists()
+        )
+        if existing:
+            # 目标已在当前节点（待办或已投）：再转交会产生重复票/双份待办，
+            # 会签与比例会签的达标线被同一人重复满足
+            return False, str(_("The selected approver is already in the node"))
 
         now = timezone.now()
         note = (comment or "").strip()[:200]

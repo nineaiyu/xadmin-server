@@ -25,7 +25,7 @@ from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiRequest, extend_schema
 from rest_framework.decorators import action
 
-from common.contracts import ensure_impact_confirmed
+from common.contracts import ensure_impact_confirmed, record_file_purge_audit
 from common.core.modelset.batch import normalize_pks
 from common.core.response import ApiResponse
 from common.settings_contract import kernel_setting
@@ -157,17 +157,7 @@ class RecycleBinAction:
                 with transaction.atomic():
                     # 文件对象物理清除也要留 DELETE 审计（业务行删除后仍可回溯文件名）
                     try:
-                        from file.models import FileAccessLog, UploadFile
-                        from file.utils.file_audit import log_file_access
-
-                        if isinstance(instance, UploadFile):
-                            log_file_access(
-                                upload=instance,
-                                user=getattr(request, "user", None),
-                                action=FileAccessLog.Action.DELETE,
-                                request=request,
-                                result=True,
-                            )
+                        record_file_purge_audit(instance, request)
                     except Exception:  # noqa: BLE001 审计失败不阻断物理清除
                         pass
                     instance.hard_delete()  # 走原始 delete 链，物理文件/级联照常清理

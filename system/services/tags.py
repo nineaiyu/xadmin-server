@@ -7,7 +7,8 @@
   目标模型侧 ``GenericRelation`` 支持 ``prefetch_related("tagged_items__tag")``；
 - 打标权限回落业务对象的写权限点（默认 update，白名单可按资源声明 method），标签
   本身的 CRUD 走独立 4 个权限点；
-- 过滤：``?tag=<id|name>``（多值 AND 语义），与数据权限编译器叠加。
+- 过滤：``?tag=<id|name>``（多值 AND 语义），与数据权限编译器叠加；元数据筛选字段与
+  列表过滤后端等消费侧装配在 :mod:`system.services.tag_filters`。
 """
 
 from typing import Any
@@ -167,6 +168,28 @@ def object_tags(model: Any, pk: Any) -> list[Any]:
     return [tag_brief(row.tag) for row in rows if row.tag_id]
 
 
+def _valid_tag_ids(tag_ids: Any) -> list[str]:
+    """收敛入参标签主键：非法 UUID 不进入查询，原值仍留在调用方的目标集合里。
+
+    ``Tag`` 主键是 UUID：把任意字符串交给 ``filter(pk__in=...)`` 会抛
+    Django ValidationError（DRF 兜底成 500）。非法值与「标签已不存在」同语义——
+    单对象写入按 fail-closed 拒绝，批量写入逐对象记入失败明细，不整批 500。
+    """
+    from system.models.tag import Tag
+
+    valid: list[str] = []
+    for item in tag_ids or []:
+        text = str(item or "").strip()
+        if not text:
+            continue
+        try:
+            Tag._meta.pk.to_python(text)
+        except (ValueError, TypeError, DjangoValidationError):
+            continue
+        valid.append(text)
+    return valid
+
+
 def set_object_tags(model: Any, pk: Any, tag_pks: Any, user: Any = None) -> list[Any]:
     """全量替换对象标签（返回最新标签列表）；标签不存在即拒绝（fail-closed）。"""
     from django.db import transaction
@@ -175,10 +198,14 @@ def set_object_tags(model: Any, pk: Any, tag_pks: Any, user: Any = None) -> list
 
     if pk in (None, ""):
         raise DjangoValidationError(_("The target object is required"))
-    wanted = [str(item) for item in (tag_pks or []) if str(item or "").strip()]
+    # 同一标签重复提交按集合语义去重：bulk_create 撞 (content_type, object_id, tag)
+    # 唯一约束会直接 500
+    wanted = list(dict.fromkeys(str(item) for item in (tag_pks or []) if str(item or "").strip()))
     if len(wanted) > MAX_TAGS_PER_OBJECT:
         raise DjangoValidationError(_("Too many tags (max {})").format(MAX_TAGS_PER_OBJECT))
-    tags = list(Tag.objects.filter(pk__in=wanted))
+    # 非法主键（非 UUID）不进入 filter：交给 ORM 会抛 ValidationError（DRF 兜底成 500），
+    # 与「标签已不存在」同语义由下方 missing 统一拒绝
+    tags = list(Tag.objects.filter(pk__in=_valid_tag_ids(wanted))) if wanted else []
     missing = set(wanted) - {str(tag.pk) for tag in tags}
     if missing:
         raise DjangoValidationError(_("Some tags no longer exist; refresh and retry"))
@@ -200,6 +227,38 @@ def set_object_tags(model: Any, pk: Any, tag_pks: Any, user: Any = None) -> list
             ]
         )
     return object_tags(model, pk)
+
+
+def _validate_batch_targets(
+    raw_pks: Any,
+    wanted_map: Any,
+    existing_tag_ids: Any,
+    visible_pks: Any,
+    guard: Any,
+) -> tuple[list[Any], list[Any]]:
+    """批量打标逐对象校验（必填/可见/权限/上限/标签存在），返回 (可落库主键, 失败明细)。"""
+    from rest_framework.exceptions import NotFound
+
+    valid_pks, failed = [], []
+    for raw_pk in raw_pks:
+        pk = str(raw_pk)
+        try:
+            if raw_pk in (None, ""):
+                raise DjangoValidationError(_("The target object is required"))
+            if visible_pks is not None and pk not in visible_pks:
+                raise NotFound()
+            if guard is not None:
+                guard(raw_pk)
+            wanted = wanted_map[pk]
+            if len(wanted) > MAX_TAGS_PER_OBJECT:
+                raise DjangoValidationError(_("Too many tags (max {})").format(MAX_TAGS_PER_OBJECT))
+            if set(wanted) - existing_tag_ids:
+                raise DjangoValidationError(_("Some tags no longer exist; refresh and retry"))
+        except (DjangoValidationError, NotFound) as exc:
+            failed.append({"pk": pk, "reason": "; ".join(getattr(exc, "messages", None) or [str(exc)])})
+            continue
+        valid_pks.append(pk)
+    return valid_pks, failed
 
 
 def set_object_tags_batch(
@@ -243,38 +302,21 @@ def set_object_tags_batch(
             wanted_map[pk] = incoming
 
     wanted_tag_ids = {item for wanted in wanted_map.values() for item in wanted}
+    # 非法主键不进 filter（会抛 ValidationError 整批 500）：留在 wanted 里由下方
+    # 「标签已不存在」判定逐对象记入 failed
+    valid_tag_ids = _valid_tag_ids(wanted_tag_ids)
     existing_tag_ids = (
-        {str(item) for item in Tag.objects.filter(pk__in=wanted_tag_ids).values_list("pk", flat=True)}
-        if wanted_tag_ids
+        {str(item) for item in Tag.objects.filter(pk__in=valid_tag_ids).values_list("pk", flat=True)}
+        if valid_tag_ids
         else set()
     )
 
-    changed, failed, valid_pks = [], [], []
-    from rest_framework.exceptions import NotFound
-
+    changed: list[Any] = []
     # 可见性一次查询求出（逐对象 exists 会被大 pk 列表放大成 N 次数据权限编译）
     visible_pks = (
         visible_object_pks(user, model, [pk for pk in raw_pks if pk not in (None, "")]) if user is not None else None
     )
-
-    for raw_pk in raw_pks:
-        pk = str(raw_pk)
-        try:
-            if raw_pk in (None, ""):
-                raise DjangoValidationError(_("The target object is required"))
-            if visible_pks is not None and pk not in visible_pks:
-                raise NotFound()
-            if guard is not None:
-                guard(raw_pk)
-            wanted = wanted_map[pk]
-            if len(wanted) > MAX_TAGS_PER_OBJECT:
-                raise DjangoValidationError(_("Too many tags (max {})").format(MAX_TAGS_PER_OBJECT))
-            if set(wanted) - existing_tag_ids:
-                raise DjangoValidationError(_("Some tags no longer exist; refresh and retry"))
-        except (DjangoValidationError, NotFound) as exc:
-            failed.append({"pk": pk, "reason": "; ".join(getattr(exc, "messages", None) or [str(exc)])})
-            continue
-        valid_pks.append(pk)
+    valid_pks, failed = _validate_batch_targets(raw_pks, wanted_map, existing_tag_ids, visible_pks, guard)
 
     if valid_pks:
         content_type = ContentType.objects.get_for_model(model)
@@ -311,7 +353,14 @@ def _tag_for_token(token: Any) -> Any:
     text = str(token or "").strip()
     if not text:
         return None
-    tag = Tag.objects.filter(pk=text).first() if _looks_like_pk(text) else None
+    tag = None
+    if _looks_like_pk(text):
+        try:
+            tag = Tag.objects.filter(pk=text).first()
+        except (ValueError, TypeError, DjangoValidationError):
+            # 长标签名恰好长得像主键（≥32 字符且含 "-"）：非 UUID 回退按名称解析，
+            # 不能让一个筛选词把列表请求打成 500
+            tag = None
     return tag or Tag.objects.filter(name=text).first()
 
 
@@ -339,147 +388,3 @@ def filter_by_tags(queryset: Any, model: Any, tokens: list[Any]) -> Any:
         )
         queryset = queryset.filter(Exists(tagged))
     return queryset
-
-
-#: 本进程登记的「标签下拉缓存 limit 集合」：失效时按实际使用过的 limit 逐个删键，
-#: 避免只删固定 limit（如 200）而其它 limit 的键等 60s TTL 才自愈；多 worker 由短 TTL 兜底
-_TAG_OPTIONS_LIMITS: set[int] = set()
-
-
-def tag_choice_options(limit: int = 200) -> list[Any]:
-    """标签下拉选项（元数据 choices 数据源；60s 短缓存，避免每次请求查表）。"""
-    from django.core.cache import cache
-
-    from system.models.tag import Tag
-
-    key = f"tag_choice_options_{limit}"
-    try:
-        cached = cache.get(key)
-    except Exception:  # noqa: BLE001 缓存不可用直接查库
-        cached = None
-    if cached is not None:
-        typed_value: list[Any] = cached
-        return typed_value
-    data = [(tag.name, tag.name) for tag in Tag.objects.all()[:limit]]
-    try:
-        cache.set(key, data, 60)
-        _TAG_OPTIONS_LIMITS.add(int(limit))
-    except Exception:  # noqa: BLE001
-        logger.debug("cache tag options failed", exc_info=True)
-    return data
-
-
-def invalidate_tag_options_cache() -> None:
-    """标签定义变更后失效下拉缓存（新建/改名/删除后元数据立即反映）。"""
-    from django.core.cache import cache
-
-    limits = set(_TAG_OPTIONS_LIMITS) | {200}
-    for limit in limits:
-        try:
-            cache.delete(f"tag_choice_options_{limit}")
-        except Exception:  # noqa: BLE001
-            logger.debug("invalidate tag options failed", exc_info=True)
-
-
-def filter_by_tag_name(queryset: Any, value: Any) -> Any:
-    """django-filter 方法体：``value`` 支持逗号分隔多标签（AND 语义）。"""
-    tokens = [item.strip() for item in str(value or "").split(",") if item.strip()]
-    if not tokens:
-        return queryset
-    return filter_by_tags(queryset, queryset.model, tokens)
-
-
-class TagChoiceFilter:
-    """标签筛选字段工厂：``tag`` 下拉（choices 动态取自标签表，供元数据渲染）。
-
-    用法（可打标对象的 FilterSet）：``tag = TagChoiceFilter(method="filter_tag")``
-    + ``Meta.fields`` 加入 ``"tag"`` + 视图 ``filter_backends`` 挂 ``TagFilterBackend``。
-    """
-
-    def __new__(cls, *args: Any, **kwargs: Any) -> Any:
-        from django import forms
-        from django.utils.translation import gettext_lazy as _
-        from django_filters import rest_framework as filters
-
-        class _TagValueField(forms.ChoiceField):
-            """校验放宽：值可为「标签名 / 标签主键 / 逗号分隔组合」。
-
-            与 ``filter_by_tag_name`` 的解析口径一致（主键与名称都支持、
-            多标签 AND 语义）；未知标签由过滤器返回空集（fail-closed），不在此处 400——
-            否则「下拉里没有的取值」（新建标签 60s 缓存窗口内、深链带主键、多标签组合）会被拦。
-            """
-
-            def valid_value(self, value: Any) -> Any:
-                return True
-
-        class _TagChoiceFilter(filters.ChoiceFilter):
-            def __init__(self, *filter_args: Any, **filter_kwargs: Any) -> None:
-                filter_kwargs.setdefault("label", _("Tag"))
-                filter_kwargs.setdefault("method", "filter_tag")
-                super().__init__(*filter_args, **filter_kwargs)
-
-            @property
-            def field(self) -> Any:
-                # 每次取值重建：标签随时可新增，元数据下拉保持最新
-                return _TagValueField(label=self.label, choices=tag_choice_options(), required=False)
-
-        return _TagChoiceFilter(*args, **kwargs)
-
-
-class TaggedPrefetchMixin:
-    """可打标视图集的标签预取：仅在逐行序列化的 action（列表/详情/导出）预取。
-
-    用 mixin 而非 ``prefetch_related_fields`` 是因为后者对**所有** action 生效
-    （写操作/单对象操作会多一次无谓查询）；预取后 ``tags`` 字段零额外查询。
-    """
-
-    #: 需要标签数据的 action（与 BaseViewSet.auto_prefetch_actions 同口径）
-    tagged_prefetch_actions = ("list", "retrieve", "export_data")
-
-    def optimize_queryset(self, queryset: Any) -> Any:
-        from django.db.models import QuerySet
-
-        queryset = super().optimize_queryset(queryset)  # type: ignore[misc]  # 宿主 mixin 未声明同名优化钩子
-        if not isinstance(queryset, QuerySet):
-            return queryset
-        if getattr(self, "action", None) in self.tagged_prefetch_actions:
-            return queryset.prefetch_related("tagged_items__tag")
-        return queryset
-
-
-class TagFilterBackend:
-    """列表过滤后端：``?tag=<id|name>``（可多值，AND 语义）。
-
-    仅对可打标模型生效（其他视图集调用即返回原 queryset，零变化）；
-    与数据权限叠加执行，不绕过任何既有过滤链。
-    """
-
-    def filter_queryset(self, request: Any, queryset: Any, view: Any) -> Any:
-        from system.models.tag import TAGGABLE_MODELS
-
-        params = request.query_params
-        raw = params.getlist("tag") if hasattr(params, "getlist") else [params.get("tag")]
-        # 两种写法都要支持：`?tag=A&tag=B`（多值）与 `?tag=A,B`（逗号分隔）。
-        # 注意 getlist 对 `?tag=A,B` 返回的是单个未切分元素，必须逐个再切分，
-        # 否则多标签会被当成一个 token（与 filterset 的 filter_by_tag_name 口径不一致，
-        # 交集恒为空集）。
-        tokens = [token.strip() for item in raw for token in str(item or "").split(",") if token.strip()]
-        if not tokens:
-            return queryset
-        model = queryset.model
-        if resource_key(model) not in TAGGABLE_MODELS:
-            return queryset
-        return filter_by_tags(queryset, model, tokens)
-
-
-class TagFilterMixin:
-    """可打标对象 FilterSet 的标签筛选混入：``?tag=<名称>``（多值逗号分隔，AND 语义）。
-
-    用法：``class XxxFilter(TagFilterMixin, BaseFilterSet)`` + ``Meta.fields`` 加 ``"tag"``
-    + 视图 ``extra_filter_class = [TagFilterBackend]``（元数据下拉来自 TagChoiceFilter）。
-    """
-
-    tag = TagChoiceFilter()
-
-    def filter_tag(self, queryset: Any, name: Any, value: Any) -> Any:
-        return filter_by_tag_name(queryset, value)

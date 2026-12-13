@@ -6,6 +6,9 @@ ViewSet 必须按对象级策略覆写；本测试静态对账「所有混入该
 ViewSet 都覆写了钩子」，防止未来新宿主静默漏覆写（漏写 = 对象级授权缺位）。
 """
 
+import pytest
+from rest_framework.exceptions import ValidationError
+
 from system.services.modelset import ChangeRolePermissionAction
 
 
@@ -43,3 +46,31 @@ class TestPermissionHookOverride:
 
         doc = inspect.getdoc(ChangeRolePermissionAction.assert_can_change_permissions) or ""
         assert "覆写" in doc or "override" in doc.lower()
+
+
+@pytest.mark.django_db
+class TestScopedAssignments:
+    """empower 赋值的主键入参归一：坏主键按越权拒绝（不是 500），大写 UUID 不误判。"""
+
+    @staticmethod
+    def _deny_message() -> str:
+        from django.utils.translation import gettext as gettext_now
+
+        return str(gettext_now("Some roles are outside your data scope"))
+
+    def test_malformed_pk_rejected_with_readable_error(self, superuser):
+        from identity.services import UserRole
+        from system.services.modelset import _scoped_assignments
+
+        with pytest.raises(ValidationError) as exc_info:
+            _scoped_assignments(UserRole, ["not-a-uuid"], superuser, self._deny_message())
+        assert self._deny_message() in str(exc_info.value)
+
+    def test_uppercase_uuid_is_normalized(self, superuser):
+        """大写 UUID 指向同一行：归一后按字符串比较不再误判为越权。"""
+        from identity.services import UserRole
+        from system.services.modelset import _scoped_assignments
+
+        role = UserRole.objects.create(name="归一测试角色", code="normalize_test_role")
+        result = _scoped_assignments(UserRole, [str(role.pk).upper()], superuser, self._deny_message())
+        assert result == {role.pk}

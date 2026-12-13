@@ -78,6 +78,19 @@ class TestAccessControl:
             chat_service.accessible_room(999999, alice)
 
 
+class TestUnreadRows:
+    def test_inactive_room_excluded_from_initial_unread(self, alice, bob):
+        """连接首屏的未读列表不包含已停用房间（成员行残留不应继续挂红点）。"""
+        from message.ws.consumers import unread_rows
+
+        room = chat_service.get_or_create_private_room(alice, bob)
+        chat_service.bump_unread(room, alice.pk)
+        assert dict(unread_rows(bob)) == {room.pk: 1}
+
+        ChatRoom.objects.filter(pk=room.pk).update(is_active=False)
+        assert unread_rows(bob) == []
+
+
 class TestMessageCreate:
     def test_client_msg_id_is_idempotent(self, alice, bob):
         room = chat_service.get_or_create_private_room(alice, bob)

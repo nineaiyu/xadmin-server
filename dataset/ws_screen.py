@@ -193,10 +193,9 @@ def can_view_screen(user: Any, screen_pk: Any) -> bool:
     screen = Screen.objects.filter(pk=screen_pk).first()
     if screen is None:
         return False
-    if getattr(user, "is_superuser", False) or screen.creator_id == user.pk:
-        return True
-    is_shared: bool = screen.visibility == "shared"
-    return is_shared
+    from dataset.models.visibility import visible_instance
+
+    return visible_instance(screen, user)
 
 
 class ScreenDisplayNotify(AsyncJsonWebsocket):

@@ -40,9 +40,9 @@ def load_visible_dashboard(user: Any, dashboard_pk: Any) -> Any:
     dashboard = Dashboard.objects.filter(pk=dashboard_pk).first()
     if dashboard is None:
         return None
-    if getattr(user, "is_superuser", False) or dashboard.creator_id == user.pk:
-        return dashboard
-    return dashboard if dashboard.visibility == "shared" else None
+    from dataset.models.visibility import visible_instance
+
+    return dashboard if visible_instance(dashboard, user) else None
 
 
 def can_view_dashboard(user: Any, dashboard_pk: Any) -> bool:

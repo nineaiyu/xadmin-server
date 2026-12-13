@@ -9,7 +9,7 @@
 from typing import TYPE_CHECKING, Any
 
 from django.db import transaction
-from django.db.models import Max
+from django.db.models import Count, Max, Q
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 
@@ -247,9 +247,8 @@ def _settle_node_after_approve(instance: Any, node: Any, branch_key: str = "") -
     invalidated: set[Any] = set()
     if node.approve_type == node.ApproveType.SEQ:
         pairs = resolve_assignee_pairs(node, instance.creator, instance.form_data, instance.node_assignees)
-        node_tasks = ApprovalNodeTask.objects.filter(instance=instance, node=node)
-        if return_count_reset_enabled():
-            node_tasks = node_tasks.exclude(is_history=True)
+        # 序号永远按本轮推算：退回后目标节点旧任务已标记历史轮次，不能混入 max(sequence)
+        node_tasks = ApprovalNodeTask.objects.filter(instance=instance, node=node).exclude(is_history=True)
         max_sequence = node_tasks.aggregate(value=Max("sequence")).get("value")
         next_sequence = 0 if max_sequence is None else int(max_sequence) + 1
         if next_sequence < len(pairs):
@@ -283,9 +282,15 @@ def _settle_node_after_approve(instance: Any, node: Any, branch_key: str = "") -
         if return_count_reset_enabled():
             # 退回重审清零开关开启：只统计本轮任务行（退回时既有行已标记历史轮次）
             node_tasks = node_tasks.exclude(is_history=True)
-        total = node_tasks.count()
-        approved = node_tasks.filter(status=ApprovalNodeTask.Status.APPROVED).count()
-        pending = node_tasks.filter(status=ApprovalNodeTask.Status.PENDING).count()
+        # 单次聚合替代三次 count：通过路径在比例会签节点上每次审批都会触发
+        stats = node_tasks.aggregate(
+            total=Count("pk"),
+            approved=Count("pk", filter=Q(status=ApprovalNodeTask.Status.APPROVED)),
+            pending=Count("pk", filter=Q(status=ApprovalNodeTask.Status.PENDING)),
+        )
+        total = stats["total"] or 0
+        approved = stats["approved"] or 0
+        pending = stats["pending"] or 0
         required = -(-total * (node.approve_ratio or 100) // 100)  # ceil
         if approved >= required:
             invalidated.update(_cancel_pending_tasks(instance, node=node))
@@ -316,6 +321,38 @@ def _task_on_active_node(instance: Any, task: Any) -> bool:
     return task.node_id is not None and instance.current_node_id == task.node_id
 
 
+def _locked_pending_task(task_pk: Any, user: Any) -> tuple[Any, Any, str | None]:
+    """在实例行锁内复核任务可处理性（通过 / 驳回共用的守卫序列）。
+
+    调用方必须已进入事务；返回 ``(task, instance, error)``，error 非空时不做任何
+    写入。守卫顺序即错误优先级：任务存在 → 未处理 → 实例在途 → 归属 → 活动节点
+    → 非申请人自审 → 节点存在。两个入口共用同一序列，避免新增守卫只改一处造成漂移。
+    """
+    ApprovalInstance, ApprovalNodeTask = _models().Instance, _models().Task
+
+    task = _load_task(task_pk)
+    if task is None:
+        return None, None, str(_("The task does not exist"))
+    if task.status != ApprovalNodeTask.Status.PENDING:
+        return None, None, str(_("The task has been processed"))
+    # 锁实例行并在锁内重新读取（锁外拿到的是快照，可能已被并发请求推进）
+    instance = ApprovalInstance.objects.select_for_update().filter(pk=task.instance_id).first()
+    if instance is None:
+        return None, None, str(_("The application does not exist"))
+    if instance.status != ApprovalInstance.Status.PENDING:
+        return None, None, str(_("The application has been finished"))
+    if task.assignee_id != user.pk:
+        return None, None, str(_("This task is not assigned to you"))
+    if not _task_on_active_node(instance, task):
+        return None, None, str(_("The task is not in the current node"))
+    if instance.creator_id == user.pk:
+        return None, None, str(_("The applicant cannot approve their own application"))
+    if task.node is None:
+        # 节点行缺失（改版只收口不删除，理论不可达；沿用 fail-closed 兜底历史数据）
+        return None, None, str(_("The node has been removed, please contact the administrator"))
+    return task, instance, None
+
+
 def approve_task(task_pk: Any, user: Any, comment: str = "") -> Any:
     """通过当前待办任务：或签任一通过/会签全部通过后推进。返回 (ok, detail)。
 
@@ -323,29 +360,12 @@ def approve_task(task_pk: Any, user: Any, comment: str = "") -> Any:
     审批人几乎同时通过时不会重复推进（下一节点重复建任务组）。sqlite（测试
     环境）忽略行锁，此时退化到「任务级 CAS + 终态 CAS」兜底。
     """
-    ApprovalInstance, ApprovalNodeTask = _models().Instance, _models().Task
+    ApprovalNodeTask = _models().Task
 
     with transaction.atomic():
-        task = _load_task(task_pk)
-        if task is None:
-            return False, str(_("The task does not exist"))
-        if task.status != ApprovalNodeTask.Status.PENDING:
-            return False, str(_("The task has been processed"))
-        # 锁实例行并在锁内重新读取（锁外拿到的是快照，可能已被并发请求推进）
-        instance = ApprovalInstance.objects.select_for_update().filter(pk=task.instance_id).first()
-        if instance is None:
-            return False, str(_("The application does not exist"))
-        if instance.status != ApprovalInstance.Status.PENDING:
-            return False, str(_("The application has been finished"))
-        if task.assignee_id != user.pk:
-            return False, str(_("This task is not assigned to you"))
-        if instance.creator_id == user.pk:
-            return False, str(_("The applicant cannot approve their own application"))
-        if not _task_on_active_node(instance, task):
-            return False, str(_("The task is not in the current node"))
-        if task.node is None:
-            # 节点行缺失（改版只收口不删除，理论不可达；沿用 fail-closed 兜底历史数据）
-            return False, str(_("The node has been removed, please contact the administrator"))
+        task, instance, error = _locked_pending_task(task_pk, user)
+        if error:
+            return False, error
 
         now = timezone.now()
         updated = ApprovalNodeTask.objects.filter(pk=task.pk, status=ApprovalNodeTask.Status.PENDING).update(
@@ -374,51 +394,30 @@ def reject_task(task_pk: Any, user: Any, reason: str) -> Any:
         return False, str(_("Rejection reason is required"))
 
     with transaction.atomic():
-        return _reject_task_locked(task_pk, user, reason)
+        task, instance, error = _locked_pending_task(task_pk, user)
+        if error:
+            return False, error
+        ApprovalInstance, ApprovalNodeTask = _models().Instance, _models().Task
 
+        now = timezone.now()
+        updated = ApprovalNodeTask.objects.filter(pk=task.pk, status=ApprovalNodeTask.Status.PENDING).update(
+            status=ApprovalNodeTask.Status.REJECTED,
+            actor=user,
+            actor_display=user_display(user),
+            comment=reason[:255],
+            acted_at=now,
+            updated_time=now,
+        )
+        if not updated:
+            return False, str(_("The task has been processed"))
 
-def _reject_task_locked(task_pk: Any, user: Any, reason: str) -> Any:
-    """驳回主体（调用方已进入事务：实例行锁保证并发串行化）。"""
-    ApprovalInstance, ApprovalNodeTask = _models().Instance, _models().Task
-
-    task = _load_task(task_pk)
-    if task is None:
-        return False, str(_("The task does not exist"))
-    if task.status != ApprovalNodeTask.Status.PENDING:
-        return False, str(_("The task has been processed"))
-    instance = ApprovalInstance.objects.select_for_update().filter(pk=task.instance_id).first()
-    if instance is None:
-        return False, str(_("The application does not exist"))
-    if instance.status != ApprovalInstance.Status.PENDING:
-        return False, str(_("The application has been finished"))
-    if task.assignee_id != user.pk:
-        return False, str(_("This task is not assigned to you"))
-    if not _task_on_active_node(instance, task):
-        return False, str(_("The task is not in the current node"))
-    if instance.creator_id == user.pk:
-        return False, str(_("The applicant cannot approve their own application"))
-    if task.node is None:
-        return False, str(_("The node has been removed, please contact the administrator"))
-
-    now = timezone.now()
-    updated = ApprovalNodeTask.objects.filter(pk=task.pk, status=ApprovalNodeTask.Status.PENDING).update(
-        status=ApprovalNodeTask.Status.REJECTED,
-        actor=user,
-        actor_display=user_display(user),
-        comment=reason[:255],
-        acted_at=now,
-        updated_time=now,
-    )
-    if not updated:
-        return False, str(_("The task has been processed"))
-
-    # 精确失效集：处理人自己 + 被作废任务（整单全部 PENDING）的 assignee
-    invalidated = {user.pk}
-    invalidated.update(_cancel_pending_tasks(instance))
-    if _finish_instance(instance, ApprovalInstance.Status.REJECTED, reason=reason):
-        _notify([instance.creator], "rejected", instance, extra=reason)
-    _invalidate_pending_count(invalidated)
-    return True, None
+        # 精确失效集：处理人自己 + 被作废任务（整单全部 PENDING）的 assignee
+        invalidated = {user.pk}
+        invalidated.update(_cancel_pending_tasks(instance))
+        if _finish_instance(instance, ApprovalInstance.Status.REJECTED, reason=reason):
+            _notify([instance.creator], "rejected", instance, extra=reason)
+        _invalidate_pending_count(invalidated)
+        return True, None
 
 
 def cancel_instance(instance: Any, user: Any) -> Any:

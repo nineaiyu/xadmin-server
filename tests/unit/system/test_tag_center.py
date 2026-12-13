@@ -13,9 +13,9 @@ from rest_framework.exceptions import NotFound
 
 from identity.models import UserInfo
 from system.models.tag import TAGGABLE_MODELS, Tag, TaggedItem
+from system.services.tag_filters import filter_by_tag_name
 from system.services.tags import (
     ensure_tag_permission,
-    filter_by_tag_name,
     filter_by_tags,
     object_tags,
     resource_key,
@@ -96,6 +96,24 @@ class TestTagging:
         tag = Tag.objects.create(name="有效标签")
         with pytest.raises(NotFound):
             set_object_tags(UserInfo, uuid.uuid4(), [tag.pk], superuser)
+        assert TaggedItem.objects.count() == 0
+
+    def test_duplicate_tag_ids_are_deduped(self, superuser):
+        """同一标签重复提交按集合语义去重（否则 bulk_create 撞唯一约束 500）。"""
+        user = UserInfo.objects.create(username="tag-demo-dup", nickname="重复")
+        tag = Tag.objects.create(name="去重标签")
+        tags = set_object_tags(UserInfo, user.pk, [tag.pk, tag.pk], superuser)
+        assert [item["name"] for item in tags] == ["去重标签"]
+        assert TaggedItem.objects.filter(object_id=str(user.pk)).count() == 1
+
+    def test_malformed_tag_id_rejected_with_service_message(self, superuser):
+        """非法标签主键（非 UUID）按「标签已不存在」拒绝，而不是 ORM 的 UUID 校验 500。"""
+        from django.utils.translation import gettext as gettext_now
+
+        user = UserInfo.objects.create(username="tag-demo-bad", nickname="坏主键")
+        with pytest.raises(DjangoValidationError) as exc_info:
+            set_object_tags(UserInfo, user.pk, ["not-a-uuid"], superuser)
+        assert str(gettext_now("Some tags no longer exist; refresh and retry")) in str(exc_info.value)
         assert TaggedItem.objects.count() == 0
 
 
@@ -212,6 +230,19 @@ class TestBatchTagging:
         assert [item["pk"] for item in failed] == [str(dave.pk)]
         assert not TaggedItem.objects.filter(object_id=str(dave.pk)).exists()
 
+    def test_batch_malformed_tag_id_goes_to_failures(self, superuser):
+        """非法标签主键逐对象记入失败明细，不因一个坏值让整批请求 500。"""
+        from django.utils.translation import gettext as gettext_now
+
+        alice = UserInfo.objects.create(username="tag-batch-bad", nickname="坏标签")
+        changed, failed = set_object_tags_batch(
+            UserInfo, [str(alice.pk)], ["not-a-uuid"], mode="replace", user=superuser
+        )
+        assert not changed
+        assert [item["pk"] for item in failed] == [str(alice.pk)]
+        assert str(gettext_now("Some tags no longer exist; refresh and retry")) in failed[0]["reason"]
+        assert TaggedItem.objects.count() == 0
+
 
 class TestFiltering:
     def test_single_and_multi_tag_and_semantics(self, superuser):
@@ -244,6 +275,21 @@ class TestFiltering:
         set_object_tags(UserInfo, alice.pk, [tag.pk], superuser)
         queryset = filter_by_tag_name(UserInfo.objects.all(), "离职待办")
         assert list(queryset.values_list("username", flat=True)) == ["tag-carol"]
+
+    def test_long_dashed_tag_name_is_parsed_as_name(self, superuser):
+        """≥32 字符且含 "-" 的标签名不走主键分支（非法 UUID 曾被当成 500 抛出）。"""
+        alice = UserInfo.objects.create(username="tag-long-name", nickname="长名")
+        long_name = "customer-success-escalation-tier-1"
+        assert len(long_name) >= 32 and "-" in long_name
+        tag = Tag.objects.create(name=long_name)
+        set_object_tags(UserInfo, alice.pk, [tag.pk], superuser)
+
+        queryset = UserInfo.objects.filter(username__startswith="tag-")
+        assert list(filter_by_tags(queryset, UserInfo, [long_name]).values_list("username", flat=True)) == [
+            "tag-long-name"
+        ]
+        # 形似主键但库内不存在的长名：按名称未命中 → 空集（不是 500）
+        assert not filter_by_tags(queryset, UserInfo, ["missing-" + "x" * 30]).exists()
 
     def test_empty_tokens_passthrough(self):
         queryset = UserInfo.objects.all()

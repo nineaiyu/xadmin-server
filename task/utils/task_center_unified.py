@@ -240,7 +240,9 @@ def _fetch(user: Any, kind: str, pk: str) -> Any:
     from task.models.import_ import ImportRecord
     from task.models.task import TaskExecution
 
-    model = {TYPE_TASK: TaskExecution, TYPE_EXPORT: ExportRecord, TYPE_IMPORT: ImportRecord}.get(kind)
+    # kind → 模型是动态映射，统一按 Any 处理（三张表字段形状不同，逐分支标注只会
+    # 制造联合类型噪声，调用处仅用 objects 查询集）
+    model: Any = {TYPE_TASK: TaskExecution, TYPE_EXPORT: ExportRecord, TYPE_IMPORT: ImportRecord}.get(kind)
     if model is None:
         return None
     try:
@@ -275,6 +277,18 @@ def cancel_record(user: Any, kind: str, pk: str) -> dict[str, Any]:
         if hasattr(record, "progress"):
             update_fields.append("progress")
         record.save(update_fields=update_fields)
+        # 同 pk 的统一执行记录一并收口：否则任务中心/健康度仍把它算作待执行
+        from task.utils.task_center import mark_execution_revoked
+
+        mark_execution_revoked(record.pk)
+        # 定时报表的派发占位在任务执行体的 finally 里释放；PENDING 态被取消时
+        # 执行体不会运行，占位会一直挂到 TTL（最长 32 分钟）挡住后续期次。
+        if kind == TYPE_EXPORT and getattr(record, "module", "") == "Report":
+            report_id = (getattr(record, "params", None) or {}).get("report_id")
+            if report_id:
+                from dataset.analysis_tasks import release_report_dispatch
+
+                release_report_dispatch(report_id)
         return {"ok": True, "detail": str(_("Task cancelled"))}
     return {"ok": True, "detail": str(_("Stop requested; it takes effect at the next safe point"))}
 

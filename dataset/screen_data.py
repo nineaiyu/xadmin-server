@@ -22,7 +22,6 @@ import time
 from typing import Any, TypedDict
 
 from django.core.exceptions import ValidationError
-from django.db.models import Q
 from django.utils.translation import gettext_lazy as _
 
 from dataset.utils.dataset import filter_layout_for_user
@@ -60,9 +59,9 @@ def load_visible_screen(user: Any, screen_pk: Any) -> Any:
     screen = Screen.objects.filter(pk=screen_pk).first()
     if screen is None:
         return None
-    if getattr(user, "is_superuser", False) or screen.creator_id == user.pk:
-        return screen
-    return screen if screen.visibility == "shared" else None
+    from dataset.models.visibility import visible_instance
+
+    return screen if visible_instance(screen, user) else None
 
 
 def collect_screen_cards(screen: Any, user: Any = None) -> list[CardRef]:
@@ -109,10 +108,12 @@ def collect_screen_cards(screen: Any, user: Any = None) -> list[CardRef]:
 
     # in_bulk 的键是字段原值（UUID），统一 str(pk) 自建映射，避免类型不一致漏查
     dashboard_qs = Dashboard.objects.filter(pk__in=dashboard_pks)
-    if user is not None and not getattr(user, "is_superuser", False):
+    if user is not None:
         # 与 REST 读侧同口径：personal 仅创建者可见，shared 全员可见；
         # 展示层虽会丢不可见窗格，但帧不应把他人 personal 仪表盘数据推到浏览器
-        dashboard_qs = dashboard_qs.filter(Q(visibility=Dashboard.Visibility.SHARED) | Q(creator=user))
+        from dataset.models.visibility import visible_queryset
+
+        dashboard_qs = visible_queryset(dashboard_qs, user)
     dashboards = {str(item.pk): item for item in dashboard_qs}
 
     refs: list[CardRef] = list(metric_refs)
@@ -222,16 +223,13 @@ def load_datasets(refs: list[CardRef]) -> dict[str, Any]:
 
 
 def _visible_dataset(dataset: Any, user: Any) -> Any:
-    """数据集定义可见性：与旧「逐卡 HTTP 重拉」对齐（REST 经 get_object 过滤，
-    personal 数据集对非创建者 404），聚合路径同样 fail-closed 进 errors。"""
+    """数据集定义可见性：与 REST 读侧同口径（判定单源 ``dataset.models.visibility``）。"""
     if dataset is None:
         # 数据集在建卡后被删：旧链路里该卡 HTTP 404 报错，此处进 errors 同语义
         raise ValidationError(_("Unknown dataset in layout"))
-    if not (
-        getattr(user, "is_superuser", False)
-        or dataset.visibility == "shared"
-        or dataset.creator_id == getattr(user, "pk", None)
-    ):
+    from dataset.models.visibility import visible_instance
+
+    if not visible_instance(dataset, user):
         raise ValidationError(_("No permission for dataset: {}").format(dataset.name))
     return dataset
 

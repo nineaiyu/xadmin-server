@@ -38,6 +38,8 @@ def layer(settings):
 
     真 Redis 层本文件临时换独立 prefix：xdist 同 worker 内其它用例的异步消费者可能
     在 reset 后继续写入，使用共享 prefix 会让本文件的注入/清理互相踩踏。
+    快照缓存键同属全局键，一并换成本用例唯一键——后台消费者/其它用例的快照
+    写入会让「删除快照后重建」读到空明细（并行偶发失败根因）。
     """
     import uuid
 
@@ -47,14 +49,25 @@ def layer(settings):
 
     layer = get_channel_layer()
     original_prefix = None
+    original_layers_key = msg_utils.ONLINE_LAYERS_CACHE_KEY
+    original_info_key = msg_utils.ONLINE_INFO_CACHE_KEY
+    suffix = uuid.uuid4().hex[:8]
     if not _is_memory_layer(layer):
         original_prefix = layer.prefix
-        layer.prefix = f"{original_prefix}_stats_{uuid.uuid4().hex[:8]}"
+        layer.prefix = f"{original_prefix}_stats_{suffix}"
+    msg_utils.ONLINE_LAYERS_CACHE_KEY = f"{original_layers_key}_{suffix}"
+    msg_utils.ONLINE_INFO_CACHE_KEY = f"{original_info_key}_{suffix}"
     reset_layer_state(layer)
-    yield layer
-    reset_layer_state(layer)
-    if original_prefix is not None:
-        layer.prefix = original_prefix
+    try:
+        yield layer
+    finally:
+        reset_layer_state(layer)
+        cache.delete(msg_utils.ONLINE_LAYERS_CACHE_KEY)
+        cache.delete(msg_utils.ONLINE_INFO_CACHE_KEY)
+        msg_utils.ONLINE_LAYERS_CACHE_KEY = original_layers_key
+        msg_utils.ONLINE_INFO_CACHE_KEY = original_info_key
+        if original_prefix is not None:
+            layer.prefix = original_prefix
 
 
 def _beat(layer, user_pk, channel="chan"):

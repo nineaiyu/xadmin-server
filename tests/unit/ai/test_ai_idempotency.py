@@ -101,6 +101,27 @@ class TestExecuteIdempotent:
         again = execute_idempotent(superuser, "leave.submit", {"a": 1}, executor)
         assert again["ok"] is False and len(calls) == 2  # 失败可立即重试
 
+    def test_success_lock_released_only_after_commit(self, superuser, django_capture_on_commit_callbacks):
+        """提交前既不能命中结果、也不能放开执行权，否则重复请求会二次执行。"""
+        calls = []
+
+        def executor(user, action, params):
+            calls.append(params)
+            return {"ok": True, "detail": "done", "data": {"n": 1}}
+
+        with django_capture_on_commit_callbacks(execute=False) as callbacks:
+            execute_idempotent(superuser, "leave.submit", {"a": 1}, executor)
+            duplicate = execute_idempotent(superuser, "leave.submit", {"a": 1}, executor)
+        assert duplicate.get("in_progress") is True
+        assert len(calls) == 1
+
+        for callback in callbacks:
+            callback()
+
+        third = execute_idempotent(superuser, "leave.submit", {"a": 1}, executor)
+        assert third.get("deduplicated") is True
+        assert len(calls) == 1
+
     def test_draft_id_in_result(self, superuser):
         result = execute_idempotent(superuser, "x", {"a": 1}, lambda u, a, p: {"ok": True, "data": {}})
         assert result["draft_id"] == draft_id(superuser, "x", {"a": 1})

@@ -37,8 +37,9 @@ def _seed_system_core(admin, covered: dict) -> list:
     """用户（挂部门/角色/岗位）+ 标签 + 字典 + 上传文件。"""
     from django.contrib.contenttypes.models import ContentType
 
+    from file.models import UploadFile
     from identity.models import DeptInfo, Post, UserInfo, UserRole
-    from system.models import DataDict, Tag, TaggedItem, UploadFile
+    from system.models import DataDict, Tag, TaggedItem
 
     roles = [UserRole.objects.create(name=f"角色{i}", code=f"role{i}") for i in range(45)]
     depts = [DeptInfo.objects.create(name=f"部门{i}", code=f"dept{i}") for i in range(45)]

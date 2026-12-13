@@ -380,6 +380,42 @@ class TestAlerts:
             assert alert.status == MonitorAlert.Status.RESOLVED
             assert alert.resolved_time is not None
 
+    def test_duplicate_alert_publish_is_throttled(self, monkeypatch):
+        """持续超标的同一组指标只通知一次，换一组指标或窗口过期后恢复提醒。"""
+        from django.core.cache import cache
+
+        from common import notifications
+
+        published = []
+
+        class FakeMessage:
+            def __init__(self, terms):
+                self.terms = terms
+
+            def publish(self):
+                published.append(self.terms)
+
+        monkeypatch.setattr(notifications, "ServerPerformanceMessage", FakeMessage)
+        util = notifications.ServerPerformanceCheckUtil()
+        util.terms_with_errors = [("term", ["disk"])]
+        util.item_states = [{"item": "disk_used", "exceeded": True}]
+
+        with override_settings(CACHES={"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}}):
+            cache.clear()
+            util.publish()
+            util.publish()
+            assert len(published) == 1
+
+            # 另一组指标不受上一组抑制
+            util.item_states = [{"item": "cpu_percent", "exceeded": True}]
+            util.publish()
+            assert len(published) == 2
+
+            # 窗口过期（缓存键失效）后允许再次提醒
+            cache.clear()
+            util.publish()
+            assert len(published) == 3
+
 
 class TestEvents:
     def test_alert_error_task_kinds(self, superuser):

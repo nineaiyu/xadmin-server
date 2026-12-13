@@ -35,6 +35,11 @@ from task.models.task import PeriodicTaskOwner, TaskExecution
 
 logger = get_logger(__name__)
 
+#: postrun 遇到这些 Celery 状态不属于「本次执行终结」：RETRY 表示任务主动重排、
+#: 稍后复用同一 task_id 再跑；STARTED 由后端在开始阶段写入。若把它们落成终态，
+#: 任务中心会显示假成功/假完成，且后续真正执行因 date_finished 非空被终态守卫跳过。
+_NON_TERMINAL_POSTRUN_STATES = frozenset({"RETRY", "STARTED"})
+
 
 def _request_user() -> Any:
     request = get_current_request()
@@ -77,7 +82,14 @@ def task_execution_on_publish(sender: Any = None, headers: Any = None, body: Any
 def task_execution_on_start(task_id: Any = None, task: Any = None, **kwargs: Any) -> None:
     if not task_id:
         return
-    TaskExecution.objects.filter(pk=task_id).update(status=TaskExecution.Status.RUNNING, date_start=timezone.now())
+    # 重试复用同一 task_id：新一轮开始必须清掉上一轮的 date_finished，否则 postrun
+    # 的终态守卫会跳过写入，记录永久停在 RUNNING。REVOKED 是人工取消终态，晚到的
+    # 执行尝试不得把它翻回 RUNNING（取消与执行竞态时以取消为准）。
+    TaskExecution.objects.filter(pk=task_id).exclude(status=TaskExecution.Status.REVOKED).update(
+        status=TaskExecution.Status.RUNNING,
+        date_start=timezone.now(),
+        date_finished=None,
+    )
 
 
 @task_postrun.connect  # type: ignore[untyped-decorator]  # 第三方装饰器（celery / django / DRF）无类型存根：函数自身标注完整，此处不因装饰器降级
@@ -85,6 +97,9 @@ def task_execution_on_finish(task_id: Any = None, state: Any = None, **kwargs: A
     if not task_id:
         return
     status = state or TaskExecution.Status.SUCCESS
+    if status in _NON_TERMINAL_POSTRUN_STATES:
+        # 本次尝试没有终结：保持 RUNNING，由下一轮 prerun/postrun 收口
+        return
     if status not in TaskExecution.Status.values:
         status = TaskExecution.Status.SUCCESS
     TaskExecution.objects.filter(pk=task_id, date_finished__isnull=True).update(
@@ -97,7 +112,10 @@ def task_execution_on_revoked(request: Any = None, terminated: Any = None, expir
     task_id = getattr(request, "id", None)
     if not task_id:
         return
-    TaskExecution.objects.filter(pk=task_id).update(status=TaskExecution.Status.REVOKED, date_finished=timezone.now())
+    # 终态守卫：取消广播可能晚于任务完成到达，已完成记录不得被改写成 REVOKED
+    TaskExecution.objects.filter(pk=task_id, date_finished__isnull=True).update(
+        status=TaskExecution.Status.REVOKED, date_finished=timezone.now()
+    )
 
 
 @worker_ready.connect  # type: ignore[untyped-decorator]  # 第三方装饰器（celery / django / DRF）无类型存根：函数自身标注完整，此处不因装饰器降级

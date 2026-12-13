@@ -83,7 +83,17 @@ class DestroyAction(mixins.DestroyModelMixin):
 
 class UpdateAction(mixins.UpdateModelMixin):
     # diff 中忽略的审计/时间字段
-    AUDIT_DIFF_IGNORED_FIELDS = {"created_time", "updated_time", "date_changed", "pk", "id"}
+    #: 字段级审计 diff 的忽略面：时间戳/主键之外，凭据字段也不进变更历史——
+    #: 审计只需证明「改过」，复制哈希/密文会把操作日志变成第二份凭据存储。
+    AUDIT_DIFF_IGNORED_FIELDS = {
+        "created_time",
+        "updated_time",
+        "date_changed",
+        "pk",
+        "id",
+        "password",
+        "otp_secret_key",
+    }
 
     def update(self, request: Any, *args: Any, **kwargs: Any) -> Any:
         """整体更新{cls}信息"""

@@ -64,8 +64,15 @@ def allow_chat_send(user_pk: Any) -> bool:
 
 
 def unread_rows(user: Any) -> list[Any]:
-    """本人未读会话（room_id, unread_count）列表（连接建立时的首屏对齐）。"""
-    return list(ChatRoomMember.objects.filter(user=user, unread_count__gt=0).values_list("room_id", "unread_count"))
+    """本人未读会话（room_id, unread_count）列表（连接建立时的首屏对齐）。
+
+    只列仍启用的房间：房间被解散/停用后成员行可能残留，首屏不应再挂红点。
+    """
+    return list(
+        ChatRoomMember.objects.filter(user=user, unread_count__gt=0, room__is_active=True).values_list(
+            "room_id", "unread_count"
+        )
+    )
 
 
 def has_chat_permission(user: Any) -> bool:

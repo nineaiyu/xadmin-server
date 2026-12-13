@@ -15,7 +15,6 @@ import json
 from typing import TYPE_CHECKING, Any
 
 from django.core.exceptions import ValidationError
-from django.db.models import Q
 from django.utils.translation import gettext_lazy as _
 
 from common.core.response import API_SUCCESS_CODE
@@ -58,12 +57,14 @@ def bounded_preview_count(queryset: Any, model: Any, limit: int = PREVIEW_PROBE_
 
 
 def visible_datasets(user_obj: Any) -> list[Any]:
-    """当前用户可见数据集（shared ∪ 本人创建；superuser 全部）。"""
-    from dataset.contracts import Dataset
+    """当前用户可见数据集（shared ∪ 本人创建；superuser 全部）。
 
-    queryset = Dataset.objects.all()
-    if not getattr(user_obj, "is_superuser", False):
-        queryset = queryset.filter(Q(visibility="shared") | Q(creator=user_obj))
+    复用数据集域可见性单源（``visible_dataset_queryset``），避免与 REST 读侧
+    各自维护一份口径后漂移。
+    """
+    from dataset.utils.dataset import visible_dataset_queryset
+
+    queryset = visible_dataset_queryset(user_obj)
     return list(queryset.values("pk", "name", "description", "bound_model", "columns", "config", "row_limit"))
 
 

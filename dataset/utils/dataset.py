@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Any
 
 from django.apps import apps
 from django.core.exceptions import FieldDoesNotExist, ValidationError
-from django.db.models import BooleanField, CharField, DateField, DateTimeField, F, Q, TextField
+from django.db.models import BooleanField, CharField, DateField, DateTimeField, F, TextField
 from django.utils.translation import gettext_lazy as _
 
 from common.utils import get_logger
@@ -442,15 +442,13 @@ def visible_dataset_queryset(user_obj: Any) -> Any:
     """数据集可见域：``personal`` 仅创建者、``shared`` 全员；超管全量。
 
     与 ``DatasetViewSet.get_queryset`` 读侧同口径（定义类资源不做行级数据权限
-    过滤）。报表等「引用数据集但不经数据集视图取对象」的链路必须复用它，
-    否则只校验存在性就能绑定他人的个人数据集。
+    过滤）。判定单源在 ``dataset.models.visibility``，报表等「引用数据集但不经
+    数据集视图取对象」的链路必须复用它，否则只校验存在性就能绑定他人的个人数据集。
     """
     from dataset.models.dataset import Dataset
+    from dataset.models.visibility import visible_queryset
 
-    queryset = Dataset.objects.all()
-    if user_obj is None or not getattr(user_obj, "is_superuser", False):
-        queryset = queryset.filter(Q(visibility=Dataset.Visibility.SHARED) | Q(creator=user_obj))
-    return queryset
+    return visible_queryset(Dataset.objects.all(), user_obj)
 
 
 def dataset_visible_to(user_obj: Any, dataset_pk: Any) -> bool:

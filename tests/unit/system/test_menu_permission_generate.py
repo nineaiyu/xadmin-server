@@ -74,6 +74,20 @@ class TestMenuPermissionGenerateApi:
         assert resp.json()["code"] == 1001
         assert not Menu.objects.filter(parent=parent, menu_type=Menu.MenuChoices.PERMISSION).exists()
 
+    def test_generate_without_component_derives_clean_suffix(self, auth_client, menu_factory):
+        """未传 component 时按视图类名推导后缀：权限码不带尾随空格（按钮授权按码精确匹配）。"""
+        parent = _make_parent(menu_factory)
+
+        resp = auth_client.post(PERMISSIONS_URL.format(parent.pk), {"views": [TARGET_VIEW]}, format="json")
+
+        assert resp.json()["code"] == 1000
+        names = list(
+            Menu.objects.filter(parent=parent, menu_type=Menu.MenuChoices.PERMISSION).values_list("name", flat=True)
+        )
+        assert names
+        assert all(name.endswith(":DataDict") for name in names)
+        assert all(name == name.strip() for name in names)
+
     def test_dry_run_previews_without_persisting(self, auth_client, menu_factory):
         parent = _make_parent(menu_factory)
 

@@ -21,7 +21,8 @@ from django.db.models.functions import TruncDate
 from django.utils import timezone
 
 from common.storage import storage_exists, storage_open
-from file.models import UploadFile
+from file.models import FileAccessLog, UploadFile
+from file.utils.file_audit import log_file_access
 from file.utils.preview import (
     KIND_IMAGE,
     KIND_OFFICE,
@@ -178,3 +179,20 @@ def resolve_preview(upload: Any, kind: Any, size: str | None = None) -> tuple[An
             return PREVIEW_STATE_OFFICE_PREPARING, None
 
     return PREVIEW_STATE_UNSUPPORTED, None
+
+
+def record_file_purge_audit(instance: Any, request: Any = None) -> None:
+    """回收站物理清除前记录文件 DELETE 审计（非文件对象为空操作）。
+
+    框架层回收站基座经 ``common.contracts`` 调用本函数：业务行删除后仍可回溯
+    文件名；审计写入失败由 ``log_file_access`` 内部降级，不阻断物理清除。
+    """
+    if not isinstance(instance, UploadFile):
+        return
+    log_file_access(
+        upload=instance,
+        user=getattr(request, "user", None),
+        action=FileAccessLog.Action.DELETE,
+        request=request,
+        result=True,
+    )

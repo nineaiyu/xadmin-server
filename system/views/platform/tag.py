@@ -39,10 +39,10 @@ from common.core.response import ApiResponse
 from common.swagger.utils import get_default_response_schema
 from system.models.tag import Tag
 from system.serializers.tag import TagAssignSerializer, TagBatchAssignSerializer, TagSerializer
+from system.services.tag_filters import invalidate_tag_options_cache
 from system.services.tags import (
     ensure_object_visible,
     ensure_tag_permission,
-    invalidate_tag_options_cache,
     object_tags,
     set_object_tags,
     set_object_tags_batch,

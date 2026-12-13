@@ -341,7 +341,10 @@ class MenuViewSet(
             items = []
             matched_views = 0
             for view in views:
-                code_suffix = view.split(".")[-1].replace("ViewSet", " ").replace("APIView", " ")
+                # 未传 component 时以视图类名推导后缀：replace 留下的尾随空格必须去掉，
+                # 否则生成 "list:DataDict " 这类带空格的权限码——按钮授权按码精确匹配，
+                # 尾随空格会让菜单上的按钮永远不显示（且种子会把这个坏码固化）
+                code_suffix = view.split(".")[-1].replace("ViewSet", " ").replace("APIView", " ").strip()
                 if len(views) == 1 and component:
                     code_suffix = component
                 permissions = get_view_permissions(view, code_suffix)

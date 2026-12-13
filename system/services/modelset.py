@@ -42,10 +42,20 @@ def _scoped_assignments(model: Any, pks: Any, user: Any, deny_message: Any) -> A
     目标用户的角色/数据权限并返回 200。现在：请求里出现取值域外的主键即整体
     拒绝（不改动任何既有授权）；请求为空（显式清空）也要求调用者对目标模型
     存在可见授权，否则同样拒绝。
+
+    入参主键先按目标模型归一：非法形态（如给 UUID 主键传任意串）按越权拒绝，
+    不能交给 ``filter(pk__in=...)`` 抛 ValidationError（DRF 兜底成 500）；
+    归一同时消除大小写差异——大写 UUID 合法且指向同一行，直接做字符串比较
+    会把它误判成越权。
     """
-    allowed = list(get_filter_queryset(model.objects.filter(pk__in=pks), user).values_list("pk", flat=True))
+    from common.core.modelset.batch import normalize_pks
+
+    normalized, invalid = normalize_pks(model, pks)
+    if invalid:
+        raise ValidationError(deny_message)
+    allowed = list(get_filter_queryset(model.objects.filter(pk__in=normalized), user).values_list("pk", flat=True))
     allowed_set = set(allowed)
-    requested = {str(pk) for pk in pks}
+    requested = {str(pk) for pk in normalized}
     if requested - {str(pk) for pk in allowed_set}:
         raise ValidationError(deny_message)
     if not requested and not getattr(user, "is_superuser", False):

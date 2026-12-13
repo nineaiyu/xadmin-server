@@ -107,8 +107,9 @@ installer `9510129`。
    契约镜像（客户端 `openapi.json` 5.1.1）与服务端 `dev` 契约源（5.1.0）不一致，
    `Metadata contract mirror is in sync` 步骤红。
 3. 两处修复后 push 触发的门禁转绿（基座镜像 workflow 例外见 §六）；tag 构建
-   （server / client / web / docs / installer）与阿里云同步全部 success。`dev` 分支与 `main`
-   的长期同步仍按 DEV-TASKS #16 另行处理。
+   （server / client / web / docs / installer）与阿里云同步全部 success。`dev` 与 `main`
+   已于 2026-12-13 对齐（server `f82b0838` / client `8ec0513fe`），DEV-TASKS #16 收口；
+   此后的质量治理提交留在 `dev`，随下一补丁发布再合 `main`。
 
 ## 八、制品与供应链核验（2026-12-13）
 

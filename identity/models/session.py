@@ -61,7 +61,8 @@ class UserSession(DbAuditModel):
     def touch(cls, session_pk: Any, gate_seconds: Any = 60) -> Any:
         """节流刷新活跃时间：Redis 门控 60s 一次，避免每请求写库。
 
-        返回 True 表示本次确实刷新了（供测试断言）；会话不存在/已下线时静默跳过。
+        返回 True 表示本次确实刷新了（供测试断言）；会话不存在/已下线时静默跳过
+        并返回 False（门控已占用但无行可更新，不作为「刷新成功」）。
         """
         from django.core.cache import cache
 
@@ -69,5 +70,5 @@ class UserSession(DbAuditModel):
         # 单步占位（get+set 非原子：并发请求可能同时通过门控，多写一次 last_active）
         if not cache.add(gate_key, 1, timeout=gate_seconds):
             return False
-        cls.objects.filter(pk=session_pk, status=cls.Status.ONLINE).update(last_active=timezone.now())
-        return True
+        updated = cls.objects.filter(pk=session_pk, status=cls.Status.ONLINE).update(last_active=timezone.now())
+        return bool(updated)

@@ -56,3 +56,36 @@ def test_all_read_only_marks_private_messages(auth_client, superuser):
     assert resp.data["data"]["updated"] == 1
     assert MessageUserRead.objects.get(owner=superuser, notice=private).unread is False
     assert MessageUserRead.objects.filter(owner=superuser, notice=announcement).exists()
+
+
+def test_batch_read_bulk_create_ignores_concurrent_duplicates(superuser):
+    """并发已读请求可能同时补建同一 (owner, notice) 行：唯一约束冲突必须被跳过而非 500。"""
+    from unittest import mock
+
+    from notifications.views.user_site_msg import UserSiteMessageViewSet
+
+    notice = MessageContent.objects.create(
+        title="concurrent-read",
+        message="m",
+        notice_type=MessageContent.NoticeChoices.NOTICE,
+        publish=True,
+    )
+
+    class _Request:
+        user = superuser
+
+    view = UserSiteMessageViewSet()
+    view.request = _Request()
+
+    captured = []
+    real_bulk_create = MessageUserRead.objects.bulk_create
+
+    def _capture(objs, *args, **kwargs):
+        captured.append(kwargs)
+        return real_bulk_create(objs, *args, **kwargs)
+
+    with mock.patch.object(MessageUserRead.objects, "bulk_create", side_effect=_capture):
+        view.read_message([notice.pk], _Request())
+
+    assert captured and captured[0].get("ignore_conflicts") is True
+    assert MessageUserRead.objects.filter(owner=superuser, notice=notice, unread=False).exists()

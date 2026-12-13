@@ -138,6 +138,39 @@ def test_list_request_has_no_object_pk(auth_client, django_capture_on_commit_cal
     assert not log.object_pk
 
 
+def test_credential_fields_not_recorded_in_changes(normal_user, monkeypatch):
+    """凭据字段（密码哈希 / OTP 密钥）不进字段级变更历史。
+
+    审计只需证明「改过」；复制哈希/密文会让操作日志变成第二份凭据存储。
+    """
+    from django.contrib.auth.hashers import make_password
+
+    import common.core.modelset.crud as crud_module
+    from common.core.modelset import BaseModelSet
+    from identity.models import UserInfo
+
+    class _DummyViewSet(BaseModelSet):
+        queryset = UserInfo.objects.all()
+
+    old_values = UserInfo.objects.filter(pk=normal_user.pk).values().first()
+    normal_user.password = make_password("New@123456")
+    normal_user.otp_secret_key = "OTPSECRET"
+    normal_user.nickname = "新昵称"
+    normal_user.save(update_fields=["password", "otp_secret_key", "nickname"])
+
+    class _Request:
+        pass
+
+    request = _Request()
+    monkeypatch.setattr(crud_module, "get_current_request", lambda: request)
+    _DummyViewSet()._stash_audit_changes(old_values)
+
+    changes = request.operation_log_changes
+    assert "password" not in changes
+    assert "otp_secret_key" not in changes
+    assert changes["nickname"]["new"] == "新昵称"
+
+
 def test_m2m_changes_recorded(auth_client, superuser, menu_factory, monkeypatch, django_capture_on_commit_callbacks):
     """M2M 关系变更纳入 diff（角色菜单授权）：与标量字段同形态落 changes。"""
     from common.core.config import SysConfig

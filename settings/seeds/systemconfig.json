@@ -99,7 +99,7 @@
     "EnableCopyPreferences": true,
     "PageTransition": "fade-transform",
     "TransitionProgress": true,
-    "TransitionLoading": false,
+    "TransitionLoading": true,
     "ShortcutSearch": true,
     "ShortcutLock": true,
     "ShortcutSidebar": true,

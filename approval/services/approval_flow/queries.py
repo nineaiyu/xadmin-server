@@ -76,9 +76,10 @@ def node_progress_for(instance: Any, node: Any = None, tasks: Any = None) -> dic
         tasks = [task for task in tasks if task.node_id == node.pk]
     # 与 engine 比例会签判定同口径：已作废行（转交换人/减签移除）不计入候选总数
     tasks = [task for task in tasks if task.status != ApprovalNodeTask.Status.CANCELLED]
-    if return_count_reset_enabled():
+    if return_count_reset_enabled() or node.approve_type == node.ApproveType.SEQ:
         # 退回重审清零开关开启：历史轮次行不计入（与 engine 结算同口径，
-        # 否则前端进度条与实际达标线不一致）
+        # 否则前端进度条与实际达标线不一致）；依次会签的序号按轮次推进，
+        # 历史行同样不得混入本轮进度（否则退回后进度直接显示已达标）
         tasks = [task for task in tasks if not task.is_history]
     total = len(tasks)
     approve_type = node.approve_type

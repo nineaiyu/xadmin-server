@@ -100,8 +100,9 @@ def execute_idempotent(
 
     幂等只作用于**成功**结果（失败允许立即重试）；``force=True`` 跳过幂等检查。
     并发保护：执行前用 ``cache.add`` 原子占位，占位失败的并发请求不执行写动作，
-    直接返回「处理中」；执行结束（成功或失败）即释放占位。返回结果追加
-    ``draft_id``；命中未强制的重复请求追加 ``deduplicated=True``。
+    直接返回「处理中」；失败/未产结果的执行结束即释放占位，成功结果与占位释放
+    一起延迟到事务提交（避免「结果未可见但执行权已放开」的二次执行窗口）。
+    返回结果追加 ``draft_id``；命中未强制的重复请求追加 ``deduplicated=True``。
     """
     key = draft_id(user, action_key, params)
     if not force:
@@ -118,16 +119,26 @@ def execute_idempotent(
                 "draft_id": key,
                 "in_progress": True,
             }
+    release_on_commit = False
     try:
         result = executor(user, action_key, params)
         result = {**result, "draft_id": key}
         if result.get("ok"):
-            # 业务写入随请求事务提交：缓存必须同边界，否则回滚后重试会命中「假成功」
+            # 业务写入随请求事务提交：缓存必须同边界，否则回滚后重试会命中「假成功」。
+            # 执行权也一并延迟到提交后释放——先释放再等提交的窗口里，重复请求既查不到
+            # 结果、又能重新占位，会把同一动作执行两次。
             from django.db import transaction
 
             payload = {"ok": True, "detail": result.get("detail"), "data": result.get("data") or {}}
-            transaction.on_commit(lambda: store_result(user, key, payload))
+            release_on_commit = not force
+
+            def _persist_and_release() -> None:
+                store_result(user, key, payload)
+                if not force:
+                    _release_execution(user, key)
+
+            transaction.on_commit(_persist_and_release)
         return result
     finally:
-        if not force:
+        if not force and not release_on_commit:
             _release_execution(user, key)

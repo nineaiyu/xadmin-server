@@ -27,6 +27,11 @@ MONITOR_THRESHOLD_SETTINGS = (
 # 阈值对账间隔（秒）：与告警检查周期一致，pubsub 丢消息后最多一个间隔内收敛
 THRESHOLD_RECONCILE_INTERVAL = 60
 _THRESHOLD_RECONCILE_CACHE_KEY = "monitor_thresholds_reconcile_at"
+# 重复告警通知抑制窗口（秒）：同一组超标指标在窗口内只发一次通知。
+# 检查周期是 60s，持续超标（如磁盘长期高于阈值）时若不抑制会每分钟产出一条
+# 站内信，把通知中心打成告警风暴；告警记录仍按状态跃迁维护（sync_alert_records）。
+ALERT_PUBLISH_INTERVAL = 1800
+_ALERT_PUBLISH_CACHE_PREFIX = "monitor_alert_publish:"
 
 
 def reconcile_monitor_thresholds() -> None:
@@ -237,7 +242,27 @@ class ServerPerformanceCheckUtil:
     def publish(self) -> None:
         if not self.terms_with_errors:
             return
+        if not self._should_publish():
+            return
         ServerPerformanceMessage(self.terms_with_errors).publish()
+
+    def _should_publish(self) -> bool:
+        """同一组超标指标在抑制窗口内只通知一次（缓存不可用时 fail-open）。
+
+        键按「本轮超标的指标名集合」区分：持续超标的同一组指标被抑制，
+        新增另一类指标仍会通知；窗口过后再次提醒，避免告警被永久静默。
+        """
+        from django.core.cache import cache
+
+        items = ",".join(sorted({state["item"] for state in self.item_states if state.get("exceeded")}))
+        key = f"{_ALERT_PUBLISH_CACHE_PREFIX}{items or 'unknown'}"
+        try:
+            if cache.get(key) is not None:
+                return False
+            cache.set(key, True, ALERT_PUBLISH_INTERVAL)
+        except Exception:  # noqa: BLE001 缓存异常不阻断告警（降级为每次通知）
+            return True
+        return True
 
     @staticmethod
     def get_monitor_latest_average_value(num: int = 3) -> Any:

@@ -256,9 +256,11 @@ class UserSiteMessageViewSet(OnlyListModelSet, CacheListResponseMixin):
             # 3. 仅对尚无记录的消息补建"已读"行
             missing_pks = [pk for pk in visible_ids if pk not in exist_ids]
         new_reads = [MessageUserRead(owner=request.user, notice_id=pk, unread=False) for pk in missing_pks]
-        # 未读量大（如系统公告全量下发）时一次性 bulk_create 会生成超大 INSERT：分批写入
+        # 未读量大（如系统公告全量下发）时一次性 bulk_create 会生成超大 INSERT：分批写入。
+        # ignore_conflicts 兜住并发：两个 all-read 请求可能同时算出同批 missing，唯一约束
+        # (owner, notice) 会让后到者整批 500；冲突行跳过即可（结果与先到者一致）。
         for start in range(0, len(new_reads), 1000):
-            MessageUserRead.objects.bulk_create(new_reads[start : start + 1000])
+            MessageUserRead.objects.bulk_create(new_reads[start : start + 1000], ignore_conflicts=True)
         # 已读后角标立即归零（未读汇总短缓存失效）
         invalidate_unread_summary(request.user)
         return ApiResponse()

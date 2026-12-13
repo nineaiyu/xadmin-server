@@ -111,6 +111,58 @@ def test_revoked_transition():
     assert execution.status == TaskExecution.Status.REVOKED
 
 
+def test_finish_retry_state_keeps_running():
+    """RETRY 不是终态：任务重排后同一 task_id 会再执行，记录必须保持 RUNNING。"""
+    execution = TaskExecution.objects.create(name="x.tasks.retry")
+    task_execution_on_start(task_id=str(execution.pk))
+
+    task_execution_on_finish(task_id=str(execution.pk), state="RETRY")
+
+    execution.refresh_from_db()
+    assert execution.status == TaskExecution.Status.RUNNING
+    assert execution.date_finished is None
+
+
+def test_retry_attempt_converges_to_final_state():
+    """重试复用同一 task_id：新一轮开始清掉上一轮终态，最终结果才能落库。"""
+    execution = TaskExecution.objects.create(name="x.tasks.retry-final")
+    task_execution_on_start(task_id=str(execution.pk))
+    task_execution_on_finish(task_id=str(execution.pk), state="FAILURE")
+    execution.refresh_from_db()
+    assert execution.status == TaskExecution.Status.FAILURE
+    assert execution.date_finished is not None
+
+    # 第二次尝试（celery retry 沿用同一 task_id）
+    task_execution_on_start(task_id=str(execution.pk))
+    execution.refresh_from_db()
+    assert execution.status == TaskExecution.Status.RUNNING
+    assert execution.date_finished is None
+
+    task_execution_on_finish(task_id=str(execution.pk), state="SUCCESS")
+    execution.refresh_from_db()
+    assert execution.status == TaskExecution.Status.SUCCESS
+    assert execution.date_finished is not None
+    assert execution.time_cost is not None
+
+
+def test_late_revoke_does_not_overwrite_finished():
+    """取消广播晚于任务完成：终态守卫不得把 SUCCESS 改写成 REVOKED。"""
+    execution = TaskExecution.objects.create(name="x.tasks.done")
+    task_execution_on_start(task_id=str(execution.pk))
+    task_execution_on_finish(task_id=str(execution.pk), state="SUCCESS")
+    execution.refresh_from_db()
+    finished_at = execution.date_finished
+
+    class _Req:
+        id = str(execution.pk)
+
+    task_execution_on_revoked(request=_Req(), terminated=True, expired=False)
+
+    execution.refresh_from_db()
+    assert execution.status == TaskExecution.Status.SUCCESS
+    assert execution.date_finished == finished_at
+
+
 def test_run_action_creates_execution_and_publishes(monkeypatch, django_capture_on_commit_callbacks):
     # 生产投递分支：eager 关闭 → on_commit send_task（settings_base 默认 eager，需按用例还原）
     _allow_runnable_tasks(monkeypatch, ["system.tasks.auto_clean_operation_job"])

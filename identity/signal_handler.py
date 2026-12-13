@@ -10,7 +10,8 @@ import itertools
 from typing import Any
 
 from django.contrib.auth import user_logged_out
-from django.db.models.signals import m2m_changed, post_migrate, post_save, pre_delete
+from django.db import transaction
+from django.db.models.signals import m2m_changed, post_migrate, post_save, pre_delete, pre_save
 from django.dispatch import receiver
 
 from common.core.filter import invalidate_data_permission_grants_cache
@@ -111,6 +112,43 @@ def invalid_role_menu_m2m_cache_handler(sender: Any, instance: Any, action: Any,
 def invalid_user_cache_handler(sender: Any, instance: Any, **kwargs: Any) -> None:
     batch_invalid_cache([instance.pk])
     logger.info(f"invalid cache {instance}")
+
+
+@receiver(pre_save, sender=UserInfo)  # type: ignore[untyped-decorator]  # 第三方装饰器（celery / django / DRF）无类型存根：函数自身标注完整，此处不因装饰器降级
+def capture_user_access_state(sender: Any, instance: Any, **kwargs: Any) -> None:
+    """记录保存前的启用/删除状态，供 post_save 判定「访问权被收回」。
+
+    登录更新 last_login 等高频保存带 ``update_fields`` 且不涉及两个字段时直接跳过，
+    不额外查库；只有可能改变访问权的保存才回读旧值。
+    """
+    update_fields = kwargs.get("update_fields")
+    if not instance.pk or (update_fields is not None and not ({"is_active", "deleted_at"} & set(update_fields))):
+        instance._prev_access_state = None
+        return
+    row = UserInfo.all_objects.filter(pk=instance.pk).values("is_active", "deleted_at").first()
+    instance._prev_access_state = (row["is_active"], row["deleted_at"]) if row else None
+
+
+@receiver(post_save, sender=UserInfo)  # type: ignore[untyped-decorator]  # 第三方装饰器（celery / django / DRF）无类型存根：函数自身标注完整，此处不因装饰器降级
+def force_logout_on_access_revoked(sender: Any, instance: Any, created: Any = False, **kwargs: Any) -> None:
+    """禁用 / 软删除即踢线：HTTP 请求会被认证层即时拦截，但已建立的 WS 长连接
+    不会因下一次请求而断开，务必同时让令牌失效并推送下线。"""
+    if created:
+        return
+    previous = getattr(instance, "_prev_access_state", None)
+    if previous is None:
+        return
+    was_active, was_deleted = previous
+    revoked = (was_active and not instance.is_active) or (was_deleted is None and instance.deleted_at is not None)
+    if not revoked:
+        return
+
+    def _kick() -> None:
+        from identity.utils.session import force_logout_user
+
+        force_logout_user(instance.pk)
+
+    transaction.on_commit(_kick)
 
 
 # 清理用户相关缓存，用户登出会自动清理

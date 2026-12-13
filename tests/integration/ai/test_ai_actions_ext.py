@@ -149,10 +149,16 @@ class TestDashboardOverview:
 
     def test_repeat_execute_hits_response_cache(self, auth_client, ai_action_settings):
         """缓存命中路径（回归）：dashboard 端点挂 60s cache_response，缓存命中返回
-        渲染后的 HttpResponse（无 .data）——重复执行必须仍能取到指标数据。"""
+        渲染后的 HttpResponse（无 .data）——重复执行必须仍能取到指标数据。
+
+        第二次显式 ``force``：幂等成功结果与执行权都在事务提交后生效，测试事务
+        不提交；force 通道绕过幂等，专门验证 dashboard 的缓存响应分支。
+        """
         first = auth_client.post(EXECUTE_URL, {"action": "dashboard.overview", "params": {}}, format="json")
         assert first.data["code"] == 1000
-        second = auth_client.post(EXECUTE_URL, {"action": "dashboard.overview", "params": {}}, format="json")
+        second = auth_client.post(
+            EXECUTE_URL, {"action": "dashboard.overview", "params": {}, "force": True}, format="json"
+        )
         assert second.data["code"] == 1000, second.data
         assert len(second.data["data"]["metrics"]) == 6
         assert second.data["data"]["rows"]

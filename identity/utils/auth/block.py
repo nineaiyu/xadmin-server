@@ -17,7 +17,9 @@ def check_is_block(
     username: Any, ipaddr: Any, ip_block: Any = LoginIpBlockUtil, login_block: Any = LoginBlockUtil
 ) -> None:
     if ip_block and ip_block(ipaddr).is_block():
-        ip_block(ipaddr).set_block_if_need()
+        # 封锁期内不再累加计数/刷新封锁键：封锁键与计数键同 TTL，若每次被拒都续期，
+        # 攻击者（或共享出口 IP 上的任一客户端）持续重试即可让该 IP 永远无法解封，
+        # 与提示文案「{} 分钟后再试」矛盾。让窗口从最后一次失败尝试自然到期。
         raise ValidateError(
             _("The address has been locked (please contact admin to unlock it or try again after {} minutes)").format(
                 settings.SECURITY_LOGIN_IP_LIMIT_TIME

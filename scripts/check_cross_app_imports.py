@@ -104,6 +104,7 @@ CONTRACT_SEAMS = {
         "approval.contracts": "框架层业务消费唯一显式契约出口：审批流拦截入口",
         "ai.contracts": "框架层业务消费唯一显式契约出口：AI 动作声明注册表",
         "settings.services": "框架层业务消费唯一显式契约出口：Setting 启动自检 + 文档站登录锁定",
+        "file.services": "框架层业务消费唯一显式契约出口：回收站物理清除的文件 DELETE 审计",
     },
 }
 

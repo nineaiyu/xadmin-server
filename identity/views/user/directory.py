@@ -19,7 +19,7 @@ from common.core.modelset import OnlyListModelSet
 from common.core.pagination import DynamicPageNumber
 from identity.models import DeptInfo, UserInfo
 from identity.serializers.directory import DirectorySerializer
-from system.services.tags import TagChoiceFilter, TagFilterBackend, TagFilterMixin
+from system.services.tag_filters import TagChoiceFilter, TagFilterBackend, TagFilterMixin
 
 
 class DirectoryFilter(TagFilterMixin, BaseFilterSet):

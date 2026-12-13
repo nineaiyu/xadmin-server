@@ -24,6 +24,7 @@ from approval.services.approval_flow import (
     remove_sign,
     return_instance,
     returnable_nodes,
+    transfer_task,
 )
 from identity.models import DeptInfo, UserInfo, UserRole
 
@@ -441,6 +442,20 @@ class TestRemoveSign:
         ok, detail = remove_sign(instance, approver, original.pk)
         assert not ok
 
+    def test_removed_signer_can_be_added_again(self, applicant, approver, approver2):
+        """减签作废的候选人可以再次加签：作废行不应被当作“已在节点”。"""
+        instance = self._and_instance_with_addsign(applicant, approver, approver2)
+        added = instance.tasks.get(node=instance.current_node, assignee=approver2, is_added=True)
+        ok, detail = remove_sign(instance, approver, added.pk, "先移出")
+        assert ok, detail
+        ok, detail = add_sign(instance, approver, "flow2_approver2", "重新加入")
+        assert ok, detail
+        assert instance.tasks.filter(
+            node=instance.current_node,
+            assignee=approver2,
+            status=ApprovalNodeTask.Status.PENDING,
+        ).exists()
+
     def test_remove_sign_settles_when_and_pending_cleared(self, applicant, approver, approver2, dept_leader):
         """减签使会签待办清零：节点即时推进（不结算则节点永久挂起无人能推进）。
 
@@ -809,3 +824,92 @@ class TestReturnToRatioNodeCurrentSemantics:
         assert ok, detail
         instance.refresh_from_db()
         assert instance.status == ApprovalInstance.Status.APPROVED
+
+
+class TestTransferTargetGuard:
+    """转交目标守卫：同一人不得在同一节点持有两份待办或重复计票。"""
+
+    def _and_instance(self, applicant, code):
+        flow = make_flow(
+            code=code,
+            nodes=[
+                {
+                    "name": "会签",
+                    "approve_type": ApprovalFlowNode.ApproveType.AND,
+                    "assignee_type": ApprovalFlowNode.AssigneeType.USER,
+                    "assignee_value": "flow2_approver1,flow2_approver2",
+                }
+            ],
+        )
+        instance, _ = create_instance(flow=flow, applicant=applicant, title="x", form_data={})
+        return instance
+
+    def test_transfer_rejects_user_with_pending_task(self, applicant, approver, approver2):
+        instance = self._and_instance(applicant, "flow2_tr_dup")
+        mine = instance.tasks.get(assignee=approver, status=ApprovalNodeTask.Status.PENDING)
+        ok, detail = transfer_task(mine.pk, approver, "flow2_approver2")
+        assert not ok
+        mine.refresh_from_db()
+        assert mine.status == ApprovalNodeTask.Status.PENDING
+        assert instance.tasks.filter(assignee=approver2, status=ApprovalNodeTask.Status.PENDING).count() == 1
+
+    def test_transfer_rejects_user_who_already_acted(self, applicant, approver, approver2):
+        instance = self._and_instance(applicant, "flow2_tr_processed")
+        task = instance.tasks.get(assignee=approver2, status=ApprovalNodeTask.Status.PENDING)
+        ok, detail = approve_task(task.pk, approver2)
+        assert ok, detail
+        mine = instance.tasks.get(assignee=approver, status=ApprovalNodeTask.Status.PENDING)
+        ok, detail = transfer_task(mine.pk, approver, "flow2_approver2")
+        assert not ok
+
+
+class TestReturnSeqRound:
+    """退回依次会签节点：新轮必须从第一位候选人重新逐个派发。"""
+
+    def _seq_then_final(self, applicant):
+        return make_flow(
+            code="flow2_ret_seq",
+            nodes=[
+                {
+                    "name": "依次审批",
+                    "approve_type": ApprovalFlowNode.ApproveType.SEQ,
+                    "assignee_type": ApprovalFlowNode.AssigneeType.USER,
+                    "assignee_value": "flow2_approver1,flow2_approver2",
+                },
+                {
+                    "name": "终审",
+                    "approve_type": ApprovalFlowNode.ApproveType.AND,
+                    "assignee_type": ApprovalFlowNode.AssigneeType.USER,
+                    "assignee_value": "flow2_leader",
+                },
+            ],
+        )
+
+    def test_return_reopens_next_candidate_of_new_round(self, applicant, approver, approver2, dept_leader):
+        flow = self._seq_then_final(applicant)
+        instance, error = create_instance(flow=flow, applicant=applicant, title="x", form_data={})
+        assert instance is not None, error
+
+        # 首轮：A → B，随后进入终审节点
+        ok, detail = approve_task(
+            instance.tasks.get(node_order=1, assignee=approver, status=ApprovalNodeTask.Status.PENDING).pk, approver
+        )
+        assert ok, detail
+        ok, detail = approve_task(
+            instance.tasks.get(node_order=1, assignee=approver2, status=ApprovalNodeTask.Status.PENDING).pk, approver2
+        )
+        assert ok, detail
+        instance.refresh_from_db()
+        assert instance.current_node.order == 2
+
+        # 终审人退回节点 1：默认不重置计数，新轮仍须逐个派发
+        ok, detail = return_instance(instance, dept_leader, "重审", target_order=1)
+        assert ok, detail
+        reopened = instance.tasks.get(node_order=1, status=ApprovalNodeTask.Status.PENDING)
+        assert reopened.assignee_id == approver.pk
+
+        ok, detail = approve_task(reopened.pk, approver)
+        assert ok, detail
+        instance.refresh_from_db()
+        assert instance.current_node.order == 1
+        assert instance.tasks.filter(node_order=1, assignee=approver2, status=ApprovalNodeTask.Status.PENDING).exists()

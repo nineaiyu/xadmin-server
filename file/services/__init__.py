@@ -30,6 +30,7 @@ __all__ = [
     # 服务函数（文件统计 / 预览状态机，视图层与跨域消费方共用）
     "build_personal_file_stats",  # noqa: F822
     "resolve_preview",  # noqa: F822
+    "record_file_purge_audit",  # noqa: F822
     # 过期清理实现体（任务函数壳留在 system.tasks：celery 任务名 = 模块 + 函数名）
     "auto_clean_tmp_file",
     "auto_clean_upload_file",
@@ -76,6 +77,7 @@ _LAZY_EXPORTS = {
     # 服务函数（预览状态机与统计聚合实现体）
     "build_personal_file_stats": "file.services.file_impl",
     "resolve_preview": "file.services.file_impl",
+    "record_file_purge_audit": "file.services.file_impl",
     # 上传内核 / 分类 / 审计
     "UploadError": "file.utils.upload_store",
     "INVALID_CODE": "file.utils.upload_store",
