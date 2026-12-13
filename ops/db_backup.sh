@@ -13,6 +13,11 @@ set -euo pipefail
 
 BACKUP_DIR=${BACKUP_DIR:-/backups}
 KEEP_DAYS=${KEEP_DAYS:-7}
+# WAL 归档保留期（PITR，docs/ops/pitr.md）：挂载归档目录后每轮清理超出保留期的已归档段。
+# 保留窗口必须覆盖最近一次可用于回放的基础备份/数据目录副本；未设置或目录不存在时跳过，
+# 0 表示只巡检不清理。归档量大时磁盘会被线性吃满（归档失败进而导致 pg_wal 膨胀）。
+WAL_ARCHIVE_DIR=${WAL_ARCHIVE_DIR:-}
+WAL_ARCHIVE_KEEP_DAYS=${WAL_ARCHIVE_KEEP_DAYS:-14}
 # RPO 目标 6h（原 24h）；仍需更短窗口时改走 WAL 归档/PITR
 BACKUP_INTERVAL=${BACKUP_INTERVAL:-21600}
 PGHOST=${PGHOST:-postgresql}
@@ -206,6 +211,34 @@ prune_remote() {
     fi
 }
 
+# WAL 归档保留期清理（PITR，docs/ops/pitr.md）：只删超出保留期的已完成段（*.gz），
+# 不碰归档器正在写的 *.gz.tmp 与目录内其他文件；清理失败只告警，不中断备份主流程
+# （归档目录属主通常是容器内 postgres，db-backup 以 root 运行时才可删除）
+prune_wal_archive() {
+    if [[ -z "${WAL_ARCHIVE_DIR}" || ! -d "${WAL_ARCHIVE_DIR}" ]]; then
+        return 0
+    fi
+    if ! [[ "${WAL_ARCHIVE_KEEP_DAYS}" =~ ^[0-9]+$ ]]; then
+        warn "WAL 归档保留期配置非法（WAL_ARCHIVE_KEEP_DAYS=${WAL_ARCHIVE_KEEP_DAYS}），本轮跳过清理"
+        return 0
+    fi
+    if [[ "${WAL_ARCHIVE_KEEP_DAYS}" -eq 0 ]]; then
+        log "wal archive prune skipped (WAL_ARCHIVE_KEEP_DAYS=0)"
+        return 0
+    fi
+    local removed count=0
+    if ! removed=$(find "${WAL_ARCHIVE_DIR}" -maxdepth 1 -type f -name '*.gz' \
+        -mtime +"${WAL_ARCHIVE_KEEP_DAYS}" -print -delete 2>/dev/null); then
+        warn "WAL 归档清理失败（目录权限/磁盘？）：${WAL_ARCHIVE_DIR}，请手工核对"
+        send_alert "wal archive prune failed" "dir=${WAL_ARCHIVE_DIR} keep=${WAL_ARCHIVE_KEEP_DAYS}d"
+        return 0
+    fi
+    if [[ -n "${removed}" ]]; then
+        count=$(printf '%s\n' "${removed}" | wc -l | tr -d ' ')
+    fi
+    log "wal archive prune done (keep=${WAL_ARCHIVE_KEEP_DAYS}d removed=${count})"
+}
+
 # WAL 归档链路巡检（PITR，docs/ops/pitr.md §2.2）：archive_mode=on 时每轮检查一次。
 # 两个信号都不依赖库空闲（空闲不切段、不算停滞，不能用「最新归档时间」判断）：
 #   1) 归档器失败态：last_failed_time 晚于 last_archived_time（目录不可写/磁盘满/权限）；
@@ -260,7 +293,7 @@ check_remote_required() {
 }
 
 mkdir -p "${BACKUP_DIR}"
-log "db-backup started (interval=${BACKUP_INTERVAL}s keep=${KEEP_DAYS}d media=${BACKUP_MEDIA} remote=${BACKUP_REMOTE_TYPE:-none} required=${BACKUP_REMOTE_REQUIRED} once=${BACKUP_ONCE})"
+log "db-backup started (interval=${BACKUP_INTERVAL}s keep=${KEEP_DAYS}d media=${BACKUP_MEDIA} remote=${BACKUP_REMOTE_TYPE:-none} required=${BACKUP_REMOTE_REQUIRED} wal-archive=${WAL_ARCHIVE_DIR:-none} wal-keep=${WAL_ARCHIVE_KEEP_DAYS}d once=${BACKUP_ONCE})"
 check_remote_required
 
 FAILED=0
@@ -273,6 +306,7 @@ while true; do
     fi
     prune_local
     prune_remote
+    prune_wal_archive
     check_wal_archive
     if [[ "${BACKUP_ONCE}" == "1" ]]; then
         log "BACKUP_ONCE=1，单轮备份结束"

@@ -7,7 +7,7 @@
 - 数据库包 + .sha256 校验和 sidecar
 - 媒体目录打包开关（BACKUP_MEDIA）
 - 异地副本同步（local / rclone 分派）
-- 保留期滚动清理
+- 保留期滚动清理（备份包 + PITR WAL 归档）
 - pg_dump 失败时不残留半成品
 """
 
@@ -256,3 +256,53 @@ class TestRemoteRequired:
         result = run_script(sandbox)
         assert result.returncode == 0
         assert "异地副本未配置" not in result.stderr
+
+
+class TestWalArchivePrune:
+    """PITR WAL 归档保留期：只删超期的已完成段，不碰正在写的 .gz.tmp 与新段。"""
+
+    def test_prunes_expired_archives_keeps_fresh(self, sandbox):
+        archive_dir = sandbox["tmp_path"] / "wal-archive"
+        archive_dir.mkdir()
+        stale = archive_dir / "000000010000000000000001.gz"
+        stale.write_bytes(b"x")
+        os.utime(stale, (0, 0))
+        in_flight = archive_dir / "000000010000000000000002.gz.tmp"
+        in_flight.write_bytes(b"x")
+        os.utime(in_flight, (0, 0))
+        fresh = archive_dir / "000000010000000000000003.gz"
+        fresh.write_bytes(b"x")
+
+        result = run_script(
+            sandbox,
+            WAL_ARCHIVE_DIR=str(archive_dir),
+            WAL_ARCHIVE_KEEP_DAYS="14",
+        )
+        assert result.returncode == 0, result.stderr
+        assert not stale.exists()
+        assert in_flight.exists()
+        assert fresh.exists()
+        assert "wal archive prune done" in result.stdout
+
+    def test_keep_days_zero_disables_prune(self, sandbox):
+        archive_dir = sandbox["tmp_path"] / "wal-archive"
+        archive_dir.mkdir()
+        stale = archive_dir / "000000010000000000000001.gz"
+        stale.write_bytes(b"x")
+        os.utime(stale, (0, 0))
+
+        result = run_script(
+            sandbox,
+            WAL_ARCHIVE_DIR=str(archive_dir),
+            WAL_ARCHIVE_KEEP_DAYS="0",
+        )
+        assert result.returncode == 0, result.stderr
+        assert stale.exists()
+
+    def test_missing_archive_dir_is_skipped(self, sandbox):
+        result = run_script(
+            sandbox,
+            WAL_ARCHIVE_DIR=str(sandbox["tmp_path"] / "no-such-archive"),
+        )
+        assert result.returncode == 0, result.stderr
+        assert "wal archive prune" not in result.stdout

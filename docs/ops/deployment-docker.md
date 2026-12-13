@@ -96,6 +96,10 @@ docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
 - 备份：`db-backup` 服务每 **6 小时**（`BACKUP_INTERVAL`，原 24h）自动执行 `pg_dump | gzip`，产出
   `${VOLUME_DIR}/xadmin-db-backups/<库名>_<时间戳>.sql.gz`，滚动保留 7 天（`KEEP_DAYS`）。
   每个包附带 `.sha256` 校验和，落盘即做 `gzip -t` 完整性校验，损坏包不落正式名。
+- WAL 归档保留期（PITR）：`db-backup` 同时挂载归档目录（与 `postgresql` 服务同一宿主路径，
+  可用 `PITR_ARCHIVE_DIR` 覆盖），每轮按 `WAL_ARCHIVE_KEEP_DAYS`（默认 14 天）清理超期的
+  已归档段，避免归档目录只增不减吃满磁盘；`0` 表示只巡检不清理。保留窗口须覆盖最近一次
+  可用于回放的基础备份/数据目录副本（见 [pitr.md](pitr.md) §2.1）。
 - 媒体目录：`BACKUP_MEDIA=true`（默认）时把 `./data/upload` 打包为同名 `.media.tar.gz` 一并备份。
 - 异地副本：`BACKUP_REMOTE_TYPE` 支持 `local`（独立磁盘/NFS 挂载点）、`rsync`（远端主机）、`rclone`（云对象存储）；
   留空表示未启用。**生产必须指向与源库不同故障域的存储**，否则同盘故障仍会双丢。

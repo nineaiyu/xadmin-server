@@ -154,10 +154,18 @@ services:
       # （常驻模式仍继续本地备份，只记 ERROR/告警——不允许因缺异地配置停掉本地备份）；
       # 生产 overlay 默认置 1，确认无第二故障域可用的部署显式设 0 并在发布清单留痕
       BACKUP_REMOTE_REQUIRED: ${BACKUP_REMOTE_REQUIRED:-0}
+      # WAL 归档保留期（PITR，docs/ops/pitr.md）：挂载归档目录后每轮清理超期的已完成段，
+      # 避免归档目录只增不减吃满磁盘；0=只巡检不清理。窗口须覆盖最近一次可用于回放的
+      # 基础备份/数据目录副本（默认 14 天，与文档建议一致）。
+      WAL_ARCHIVE_DIR: /wal-archive
+      WAL_ARCHIVE_KEEP_DAYS: ${WAL_ARCHIVE_KEEP_DAYS:-14}
     volumes:
       - ./ops/db_backup.sh:/ops/db_backup.sh:ro
       - ./data/upload:/media:ro
       - ${VOLUME_DIR:-../}/xadmin-db-backups:/backups
+      # WAL 归档目录（与 postgresql 服务同一宿主路径，PITR_ARCHIVE_DIR 可覆盖）：
+      # 目录不存在时脚本跳过清理，不影响备份主流程
+      - ${PITR_ARCHIVE_DIR:-${VOLUME_DIR:-../}/xadmin-postgresql/archive}:/wal-archive
       # local 异地副本的目标挂载点（BACKUP_REMOTE_TYPE=local 时容器写入此目录）。
       # 生产应指向独立磁盘/NFS，而非与源库同盘的目录：
       #   BACKUP_REMOTE_DIR=/mnt/backup-remote docker compose up -d db-backup
