@@ -259,10 +259,14 @@ def _bootstrap_django() -> None:
     management.call_command("migrate", run_syncdb=True, verbosity=0, interactive=False)
     print("migrate done")
 
-    # 初始化基础数据（菜单/角色/超管），密码取 XADMIN_ADMIN_PASSWORD
+    # 初始化基础数据（菜单/角色/超管），密码取 XADMIN_ADMIN_PASSWORD。
+    # 必须跳过 IP 归属库下载：init_data 默认会从阿里云 OSS 拉取 ~70MB GeoLite2 +
+    # ~3.6MB ipipfree，冷 runner（尤其跨境链路）慢速流式下载会把整个 seed 拖过
+    # Playwright webServer 的 180s 预算，表现为「整片 E2E 启动超时」；E2E 不校验
+    # IP 归属，缺库只影响登录地展示（代码按缺库降级）。
     from ops.init_data import main as init_data_main
 
-    sys.argv = ["init_data"]
+    sys.argv = ["init_data", "--skip-ip-db"]
     init_data_main()
 
 
