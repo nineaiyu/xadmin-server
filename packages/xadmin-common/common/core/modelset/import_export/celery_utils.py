@@ -38,7 +38,7 @@ def has_active_celery_worker() -> Any:
     try:
         active_workers = current_app.control.inspect().active()
         result = bool(active_workers)
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 worker 探测失败按无 worker 走同步降级
         # 探测失败（broker 不可达等）视为无 worker，走同步降级
         logger.warning(f"probe active celery worker failed: {e}")
         result = False
@@ -112,7 +112,7 @@ def run_view_by_celery_task(view: Any, request: Any, kwargs: Any, data: Any, bat
                 submitted.append(meta["task_id"])
                 logger.info(f"add {view_str} task success. {res}")
             return ApiResponse(detail=_("Task add success"))
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 任务投递失败降级同步执行并告警
             logger.error(f"Celery task submission failed: {e}, executing task directly")
             if submitted:
                 # 已有分片投递成功：不能再回落同步全量导入（同一批数据会被导入两次）。

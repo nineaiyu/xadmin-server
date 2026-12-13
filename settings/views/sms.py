@@ -144,11 +144,10 @@ class SmsConfigViewSet(BaseSettingViewSet):
             # 供应商侧拒绝（模板/签名/配额）：回显可读原因，业务码 1001（参数校验失败）
             try:
                 error = e.detail["errmsg"]
-            except Exception:
+            except (KeyError, IndexError, TypeError):
                 error = e.detail
             return ApiResponse(code=1001, detail=error)
-        except Exception:
-            # 测试入口兜底：SDK/网络等原始异常细节只留服务端日志，对外统一文案避免泄露内部信息
+        except Exception:  # noqa: BLE001 测试入口兜底：原始异常只进服务端日志，对外统一文案
             logger.warning("SMS test send unexpected error", exc_info=True)
             return ApiResponse(code=1002, detail=_("SMS test failed, please check the SMS configuration"))
         # 成功必须走默认业务码（1000）：前端按 code 判定成败，HTTP 200 会被当成业务失败

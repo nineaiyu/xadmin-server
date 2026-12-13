@@ -64,7 +64,7 @@ def maybe_alert_sensitive_operation(info: dict[str, Any]) -> None:
                 "created_time": local_now_display(),
             }
         ).publish(is_async=True)
-    except Exception:
+    except Exception:  # noqa: BLE001 告警投递失败不阻断敏感操作主流程（回滚节流位后继续）
         logger.warning("send sensitive operation alert failed", exc_info=True)
         # 投递失败回滚节流位：不回滚会让该用户该路径在 60s 窗口内静默
         try:

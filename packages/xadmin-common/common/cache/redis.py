@@ -9,6 +9,7 @@ import time
 from typing import Any
 
 from django_redis import get_redis_connection
+from redis.exceptions import RedisError
 
 from common.utils import get_logger
 
@@ -20,7 +21,7 @@ def format_return(data: Any) -> Any:
         if isinstance(data, bytes):
             data = data.decode(encoding="utf-8")
         return json.loads(data)
-    except Exception:
+    except (json.JSONDecodeError, TypeError, UnicodeDecodeError):
         # 非 JSON 缓存值：原样返回（兼容历史/外部写入）
         return data
 
@@ -28,7 +29,7 @@ def format_return(data: Any) -> Any:
 def format_input(data: Any) -> Any:
     try:
         return json.dumps(data)
-    except Exception:
+    except (TypeError, ValueError):
         # 不可 JSON 序列化的值：原样返回，由调用方按需处理
         return data
 
@@ -67,7 +68,7 @@ class CacheList(CacheRedis):
             b_data = self.connect.rpop(self.key)
             if b_data:
                 return json.loads(b_data)
-        except Exception as e:
+        except (RedisError, json.JSONDecodeError, TypeError, UnicodeDecodeError) as e:
             logger.warning(f"{self.key} pop failed {e}")
 
     def delete(self) -> None:
@@ -99,7 +100,7 @@ class CacheSet(CacheRedis):
     def pop(self, val: Any) -> Any:
         try:
             return self.connect.srem(self.key, format_input(val))
-        except Exception as e:
+        except RedisError as e:
             logger.warning(f"{self.key} pop {val} failed {e}")
 
     def delete(self) -> None:
@@ -146,7 +147,7 @@ class CacheSortedSet(CacheRedis):
     def pop(self, val: Any) -> Any:
         try:
             return self.connect.zrem(self.key, format_input(val))
-        except Exception as e:
+        except RedisError as e:
             logger.warning(f"{self.key} pop {val} failed {e}")
 
     def delete(self) -> None:
@@ -177,7 +178,7 @@ class CacheHash(CacheRedis):
     def pop(self, val: Any) -> Any:
         try:
             return self.connect.hdel(self.key, val)
-        except Exception as e:
+        except RedisError as e:
             logger.warning(f"{self.key} pop {val} failed {e}")
 
     def delete(self) -> None:

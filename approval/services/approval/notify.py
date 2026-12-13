@@ -29,7 +29,7 @@ def notify_approvers(approval: Any, approvers: Any) -> None:
     for user in approvers:
         try:
             ApprovalRequestMessage(user, "submitted", approval).publish(is_async=True)
-        except Exception:
+        except Exception:  # noqa: BLE001 提交通知尽力而为，失败不影响审批受理
             logger.warning("send approval notify failed. approval:%s user:%s", approval.pk, user.pk, exc_info=True)
 
 
@@ -48,7 +48,7 @@ def notify_step(approval: Any, step: Any) -> None:
     for user in step.assignees.all():
         try:
             ApprovalRequestMessage(user, "submitted", approval).publish(is_async=True)
-        except Exception:
+        except Exception:  # noqa: BLE001 逐级通知尽力而为，失败不影响流程推进
             logger.warning(
                 "send approval level notify failed. approval:%s level:%s user:%s",
                 approval.pk,
@@ -85,7 +85,7 @@ def notify_applicant(approval: Any, event: str) -> None:
         return
     try:
         ApprovalRequestMessage(approval.creator, event, approval).publish(is_async=True)
-    except Exception:
+    except Exception:  # noqa: BLE001 结果通知尽力而为，失败不影响审批结论落库
         logger.warning("send approval result failed. approval:%s event:%s", approval.pk, event, exc_info=True)
 
 

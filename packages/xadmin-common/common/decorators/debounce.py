@@ -32,7 +32,7 @@ class EventLoopThread(threading.Thread):
         asyncio.set_event_loop(self._loop)
         try:
             self._loop.run_forever()
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 防抖事件循环异常退出仅记录
             logger.error(f"Event loop stopped with err: {e} ")
 
     def get_loop(self) -> asyncio.AbstractEventLoop:
@@ -149,7 +149,7 @@ def _run_func(key: str, func: Callable[..., Any], *args: Any, **kwargs: Any) -> 
             # 保证执行时使用的是新的 connection 数据库连接
             # 避免出现 MySQL server has gone away 的情况
             func(*args, **kwargs)
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 防抖执行失败转错误消息返回
         msg = str(e)
         log_func = logger.error
         if msg in ignore_err_exceptions:

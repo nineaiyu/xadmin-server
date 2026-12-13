@@ -109,6 +109,7 @@
 uv run pytest <相关用例> -q
 uv run ruff format --check . && uv run ruff check . && uv run mypy
 python scripts/check_file_length.py && python scripts/check_function_length.py
+python scripts/check_broad_exceptions.py              # 未声明 except Exception 只减不增
 python manage.py sync_menu_permissions --dry-run      # 缺口 0
 python manage.py load_init_json --check               # 0 error
 
@@ -341,6 +342,7 @@ python scripts/check_tutorial_mirror.py               # 动了 demo / 教程才�
 uv run pytest -n auto
 uv run ruff format --check . && uv run ruff check . && uv run mypy
 python scripts/check_file_length.py && python scripts/check_function_length.py
+python scripts/check_broad_exceptions.py
 # 前端
 pnpm test:run && pnpm typecheck && pnpm lint
 pnpm check:function-length && pnpm check:hook-length && pnpm check:module-cycles

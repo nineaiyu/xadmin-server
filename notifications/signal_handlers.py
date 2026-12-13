@@ -47,8 +47,7 @@ def create_system_messages(app_config: AppConfig, **kwargs: Any) -> None:
         try:
             info["cls"].post_insert_to_db(sub)
             logger.info(f"Create MsgSubscription: type={message_type}")
-        except Exception:
-            # 订阅补建失败不阻断迁移，但必须可见：该类型消息将没有订阅行
+        except Exception:  # noqa: BLE001 订阅补建失败不阻断迁移，仅告警
             logger.warning(f"Create MsgSubscription failed: type={message_type}", exc_info=True)
 
 

@@ -74,7 +74,7 @@ class BACKEND(models.TextChoices):
                     enable_backends.append(b)
             except ValueError:
                 logger.warning("Unknown notification backend %r in subscription, skip it", b)
-            except Exception:
+            except Exception:  # noqa: BLE001 后端初始化异常一律跳过，不阻断其余渠道
                 logger.warning("Check notification backend %s enable state failed, skip it", b, exc_info=True)
         return enable_backends
 

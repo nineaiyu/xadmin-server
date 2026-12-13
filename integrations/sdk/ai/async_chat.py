@@ -139,7 +139,7 @@ class AsyncChatCompletionsClient:
             except AiSdkError:
                 # SDK 语义错误（含出站守卫拒绝）：重试无意义，原样上抛
                 raise
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 重试包装：提供方异常类型不固定，统一重试/包装
                 if attempt + 1 < attempts:
                     logger.warning("ai async chat request failed (attempt %s/%s): %s", attempt + 1, attempts, exc)
                     await asyncio.sleep(_backoff(attempt))
@@ -198,7 +198,7 @@ class AsyncChatCompletionsClient:
             client = httpx.AsyncClient(timeout=self.timeout)
             try:
                 cm, response = await _open_with(client)
-            except Exception:
+            except Exception:  # noqa: BLE001 关闭失败不覆盖原始请求异常
                 await client.aclose()
                 raise
             return _OwnedStream(client, cm, response)
@@ -217,7 +217,7 @@ class AsyncChatCompletionsClient:
         response = await self._send_with_retry(lambda: self._post_once(self._url, body))
         try:
             payload = response.json()
-        except Exception as exc:
+        except (ValueError, TypeError) as exc:
             logger.warning("ai async chat invalid json: %s", exc)
             raise AiSdkError("The AI provider returned an invalid response") from exc
         if not isinstance(payload, dict):
@@ -237,7 +237,7 @@ class AsyncChatCompletionsClient:
         response = await self._send_with_retry(lambda: self._post_once(self._url, body))
         try:
             payload = response.json()
-        except Exception as exc:
+        except (ValueError, TypeError) as exc:
             logger.warning("ai async chat tools invalid json: %s", exc)
             raise AiSdkError("The AI provider returned an invalid response") from exc
         if not isinstance(payload, dict):
@@ -313,7 +313,7 @@ class AsyncChatCompletionsClient:
                     yield {"type": "content", "text": str(content)}
         except AiSdkError:
             raise
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 流式读取中断：记录后按已收内容降级
             logger.warning("ai async chat stream interrupted: %s", exc)
             raise AiSdkError("The AI provider stream was interrupted") from exc
         finally:

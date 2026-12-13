@@ -266,7 +266,7 @@ class UploadFileViewSet(
                     upload, dedup_hit = store_upload_file(request.user, file_obj)
                     dedup_hits += 1 if dedup_hit else 0
                     result.append(upload)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 上传边界：存储 / 校验失败统一转业务错误并留审计
             logger.exception(f"user:{request.user} upload file save failed: {e}")
             log_file_access(
                 user=request.user,

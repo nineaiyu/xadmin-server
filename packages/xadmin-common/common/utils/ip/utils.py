@@ -145,6 +145,6 @@ def get_ip_city(ip: Any) -> Any:
 def lookup_domain(domain: Any) -> Any:
     try:
         return socket.gethostbyname(domain), ""
-    except Exception as e:
+    except (OSError, TypeError, UnicodeError) as e:
         # 域名解析失败：返回可读原因（由调用方展示）
         return None, f"Cannot resolve {domain}: Unknown host, {e}"

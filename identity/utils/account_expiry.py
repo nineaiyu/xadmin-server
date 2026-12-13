@@ -52,7 +52,7 @@ def _notify(user: Any, title: Any, message: Any) -> None:
 
     try:
         SiteMessageUtil.notify_info(users=user, title=str(title), message=str(message))
-    except Exception:
+    except Exception:  # noqa: BLE001 站内信渠道异常不阻断到期提醒任务
         logger.warning("send account expiry site message failed. user: %s", user, exc_info=True)
     email = getattr(user, "email", "")
     if email:
@@ -60,7 +60,7 @@ def _notify(user: Any, title: Any, message: Any) -> None:
             from common.tasks import send_mail_async
 
             send_mail_async.delay(str(title), str(message), [email], html_message=str(message))
-        except Exception:
+        except Exception:  # noqa: BLE001 邮件队列异常不阻断到期提醒任务
             logger.warning("send account expiry mail failed. user: %s", user, exc_info=True)
 
 

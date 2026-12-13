@@ -39,7 +39,7 @@ class CeleryTaskLoggerHandler(StreamHandler[Any]):
         try:
             self.write_task_log(task_id, record)
             self.flush()
-        except Exception:
+        except Exception:  # noqa: BLE001 日志处理器自愈：flush 失败不阻断日志
             self.handleError(record)
 
     def write_task_log(self, task_id: Any, msg: Any) -> None:

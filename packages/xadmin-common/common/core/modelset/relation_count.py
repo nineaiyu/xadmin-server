@@ -55,6 +55,6 @@ class RelationCountMixin:
         if hasattr(self, "get_serializer_class"):
             try:
                 serializer_class = self.get_serializer_class()
-            except Exception:  # pragma: no cover - schema 生成 / action 未就绪等边界
+            except Exception:  # noqa: BLE001 序列化器解析失败回退 serializer_class  # pragma: no cover - schema 生成 / action 未就绪等边界
                 logger.debug("relation count 解析序列化器失败，回退 serializer_class", exc_info=True)
         return dict(getattr(serializer_class, "relation_count_fields", None) or {})

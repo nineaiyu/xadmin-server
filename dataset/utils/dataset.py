@@ -13,7 +13,7 @@
 from typing import TYPE_CHECKING, Any
 
 from django.apps import apps
-from django.core.exceptions import ValidationError
+from django.core.exceptions import FieldDoesNotExist, ValidationError
 from django.db.models import BooleanField, CharField, DateField, DateTimeField, F, Q, TextField
 from django.utils.translation import gettext_lazy as _
 
@@ -326,7 +326,7 @@ def _check_numeric(model: Any, field: str, whitelist: Any = None) -> Any:
         return spec
     try:
         model_field = model._meta.get_field(spec.raw)
-    except Exception as exc:
+    except FieldDoesNotExist as exc:
         raise ValidationError(_("Field {} is not available for datasets").format(spec.raw)) from exc
     if model_field.__class__.__name__ not in NUMERIC_FIELD_CLASSES:
         raise ValidationError(_("Field {} is not numeric, cannot aggregate").format(spec.raw))

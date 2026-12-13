@@ -221,7 +221,7 @@ def stream_export_response(view: Any, request: Any, file_format: str) -> FileRes
         response["Content-Disposition"] = _content_disposition(filename)
         response["Access-Control-Expose-Headers"] = "Content-Disposition"
         return response
-    except Exception:
+    except Exception:  # noqa: BLE001 流式导出失败仅告警并清理临时文件
         logger.warning("stream export failed", exc_info=True)
         _safe_unlink(path)
         raise

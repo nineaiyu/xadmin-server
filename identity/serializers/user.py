@@ -291,7 +291,7 @@ class UserSerializer(TaggedObjectSerializerMixin, BaseModelSerializer):
                     # 不再把密文/明文误当密码落库（导入/脚本等明文提交场景应关闭该开关）
                     try:
                         plain_password = AESCipherV2(attrs.get("username")).decrypt(password)
-                    except Exception as e:
+                    except Exception as e:  # noqa: BLE001 解密失败统一按凭据拒绝（密钥/格式/库异常均为不可信输入）
                         logger.warning(f"create user password decrypt failed:{e}. rejected")
                         raise ValidationError(PASSWORD_DECRYPT_FAILED_MESSAGE, code=PASSWORD_DECRYPT_FAILED_CODE) from e
                     if not plain_password:
@@ -304,7 +304,7 @@ class UserSerializer(TaggedObjectSerializerMixin, BaseModelSerializer):
                     # 解码后恰好走到空串分支，而非抛 Incorrect padding）。
                     try:
                         plain_password = AESCipherV2(attrs.get("username")).decrypt(password) or password
-                    except Exception as e:
+                    except Exception as e:  # noqa: BLE001 明文模式回退：任何解密失败都按提交明文处理
                         plain_password = password
                         # 明文模式下解密失败是预期分支（导入/脚本/E2E），不按 warning 刷日志
                         logger.debug(f"create user password decrypt failed:{e}. fallback to submitted plaintext")

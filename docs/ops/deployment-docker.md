@@ -217,6 +217,10 @@ CORS_ALLOWED_ORIGINS:     # 跨域部署时配置；nginx 同源反代无需配�
 - **DB 连接联动核算（必查）**：`GUNICORN_MAX_WORKER × DB_POOL_MAX_SIZE + celery 子进程数 × DB_POOL_MAX_SIZE < PG max_connections`。默认池 2-8：4 worker = 4×8+2×8=48，8 worker = 8×8+2×8=80，均低于 compose 默认 200；继续扩 worker 时同步核对（池配置见 §6.1 TD-25/ADR-006 注意项）；
 - 低配边界（1-2 核 / 小内存 VPS）：维持默认 4，优先观察监控再动容量，不盲调。
 
+**大表容量体检**：`python manage.py doctor` 只读输出操作日志 / 登录日志 / 文件访问日志 /
+站内消息四张表的估算行数与占用（`pg_stat_user_tables`，不执行 `COUNT(*)`）；单表达到 2000 万行
+即告警并提示评估按月分区或归档清理，清理与归档口径见 [log-archive.md](log-archive.md)。
+
 
 ## 4. 可观测性
 

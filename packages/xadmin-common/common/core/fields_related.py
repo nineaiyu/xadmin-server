@@ -9,7 +9,7 @@
 from functools import partial
 from typing import Any
 
-from django.core.exceptions import ObjectDoesNotExist
+from django.core.exceptions import FieldDoesNotExist, ObjectDoesNotExist
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db.models import Model
 from django.db.models.fields.files import FieldFile
@@ -60,7 +60,7 @@ def get_search_choices_max_count(default: int = 200, ttl: int = 60) -> Any:
         _CHOICES_MAX_CACHE["value"] = value
         _CHOICES_MAX_CACHE["expires"] = now + ttl
         return value
-    except Exception:
+    except Exception:  # noqa: BLE001 配置读取失败不缓存，下一次请求自动重试
         return default  # 读取异常不缓存，下一次请求自动重试
 
 
@@ -196,8 +196,8 @@ class BasePrimaryKeyRelatedField(serializers.RelatedField):
             # data[attr] = getattr(value, attr)
             try:
                 data[attr] = attr_get(value, attr, "__")
-            except Exception:
-                # 属性不存在/取值异常：该 attr 不输出，其它 attr 照常
+            except AttributeError:
+                # 属性不存在：该 attr 不输出，其它 attr 照常
                 continue
             if isinstance(data[attr], FieldFile):
                 data[attr] = get_file_absolute_uri(data[attr], self.request)
@@ -211,7 +211,12 @@ class BasePrimaryKeyRelatedField(serializers.RelatedField):
             if self.label_format:
                 try:
                     data["label"] = self.label_format.format(**data)
-                except Exception:  # 使用权限控制的时候，format字段可能不在权限里面
+                except (
+                    KeyError,
+                    IndexError,
+                    ValueError,
+                    AttributeError,
+                ):  # 使用权限控制的时候，format字段可能不在权限里面
                     data["label"] = data.get("pk")
             else:
                 if "label" not in self.attrs:
@@ -343,7 +348,7 @@ class BasePrimaryKeyRelatedField(serializers.RelatedField):
                     field = model._meta.get_field(attr_name)
                     if field:
                         return self._map_django_field_type(field)
-        except Exception:
+        except (FieldDoesNotExist, AttributeError):
             # 字段元数据取用异常：回退启发式判定（非致命）
             pass
 

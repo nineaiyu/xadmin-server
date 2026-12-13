@@ -87,7 +87,7 @@ class ApiLogin(GenericAPIView):
         try:
             serializer = self.get_serializer(data=request.data)
             serializer.is_valid(raise_exception=True)
-        except Exception:
+        except Exception:  # noqa: BLE001 登录校验异常统一按失败处理（防枚举）
             # 凭证错误与登录链路异常统一按失败处理（计数 + 限流），不回显差异避免账号枚举
             login_block.incr_failed_count()
             ip_block.set_block_if_need()

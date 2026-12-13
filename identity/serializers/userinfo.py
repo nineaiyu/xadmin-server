@@ -81,7 +81,7 @@ def decrypt_submitted_password(
                 plain = AESCipherV2(challenge).decrypt(ciphertext)
             else:
                 plain = AESCipherV2(user.username).decrypt(ciphertext)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 解密失败统一拒绝（密钥/挑战/格式异常均视为不可信输入）
             logger.warning(f"{log_prefix} {field} decrypt failed:{e}. rejected")
             raise ValidationError(PASSWORD_DECRYPT_FAILED_MESSAGE, code=PASSWORD_DECRYPT_FAILED_CODE) from e
         if not plain:
@@ -96,7 +96,7 @@ def decrypt_submitted_password(
             plain = AESCipherV2(challenge).decrypt(ciphertext) if challenge else ""
         else:
             plain = AESCipherV2(user.username).decrypt(ciphertext)
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 明文模式回退：任何解密失败都按提交明文处理
         logger.warning(f"{log_prefix} {field} decrypt failed:{e}. fallback to submitted plaintext")
         plain = ""
     return plain or ciphertext

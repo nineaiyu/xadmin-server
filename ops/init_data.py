@@ -66,7 +66,7 @@ def main() -> None:
         management.call_command("compilemessages")
         if not args.skip_ip_db:
             management.call_command("download_ip_db")
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 初始化脚本尽力而为，迁移失败仅提示后继续
         print(f"[init] migrate/compilemessages failed, continue: {e}")
 
     # 超管仅首次创建（幂等保护）；已有用户时跳过，继续补全种子数据

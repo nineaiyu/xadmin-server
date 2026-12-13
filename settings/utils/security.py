@@ -179,8 +179,7 @@ class BlockGlobalIpUtilBase:
             if data:
                 return parse_datetime(data)
             return "N/A"
-        except Exception:
-            # 缓存不可用：返回 N/A（解除时间查询为展示用途，不阻断登录）
+        except Exception:  # noqa: BLE001 缓存不可用时解除时间按 N/A 展示，不阻断登录
             return "N/A"
 
 

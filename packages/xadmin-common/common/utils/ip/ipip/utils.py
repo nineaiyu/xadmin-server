@@ -27,7 +27,7 @@ def init_ipip_db() -> None:
 def get_ip_city_by_ipip(ip: Any) -> Any:
     try:
         init_ipip_db()
-    except Exception:
+    except Exception:  # noqa: BLE001 IP 库初始化失败按查不到降级
         # IP 库初始化失败：返回 None（保持「查不到」语义，调用方已判空）
         return None
     if ipip_db is None:  # 初始化失败时保持原有「查不到返回 None」语义

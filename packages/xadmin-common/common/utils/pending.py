@@ -94,7 +94,7 @@ def get_pending_result(
                     set_pending_cache(unique_key, cache_data, cache_obj, cache_timeout)
                     return True, {"err_msg": "请求重复,请稍后再试"}
 
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 重复请求探测异常按放行处理并告警
         logger.warning(f"get pending result exception: {e}")
         set_pending_cache(unique_key, cache_data, cache_obj, cache_timeout)
         return False, {"err_msg": "内部错误"}

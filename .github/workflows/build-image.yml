@@ -115,9 +115,11 @@ jobs:
       # pip-audit 发现任一已知漏洞即非零退出，阻断后续 build-and-push-image
       - name: Generate SBOM (CycloneDX) and dependency audit
         # mkdir -p：新版 pip-audit 不再自动创建输出父目录，缺 sbom/ 时写文件直接 FileNotFound
+        # 必须显式 -r requirements.txt：否则 pip-audit 审计的是 runner 自身环境，
+        # SBOM 会只剩 pip-audit 工具链依赖，不含 Django / Celery 等运行时组件
         run: |
           mkdir -p sbom
-          pip-audit -f cyclonedx-json -o sbom/sbom-server.cdx.json
+          pip-audit -r requirements.txt -f cyclonedx-json -o sbom/sbom-server.cdx.json
 
       - name: Upload SBOM artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

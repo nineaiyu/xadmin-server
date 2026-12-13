@@ -134,6 +134,7 @@ uv run ruff format --check . && uv run ruff check .
 uv run mypy                            # 业务 app 已全量入列，新增告警就地修复
 python scripts/check_cross_app_imports.py
 python scripts/check_file_length.py && python scripts/check_function_length.py
+python scripts/check_broad_exceptions.py              # 未声明 except Exception 只减不增
 python scripts/check_cache_keys.py --strict            # 纯本地门禁（CI 不跑）
 python scripts/check_ledger_ids.py && python scripts/check_menu_titles.py
 python scripts/check_i18n_catalog.py                 # 词条与源码同步（漏译/陈旧/fuzzy/动态 _()）

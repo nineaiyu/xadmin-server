@@ -101,7 +101,7 @@ def get_upload_input_type_suffix(value: Any, default: Any) -> str:
             and default in ["object_related_field", "m2m_related_field"]
         ):
             return "_file"
-    except Exception:
+    except (AttributeError, TypeError):
         # 字段类型探测异常：按非文件字段处理（返回空标记）
         pass
     return ""

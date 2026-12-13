@@ -25,6 +25,7 @@
 import re
 from typing import TYPE_CHECKING, Any
 
+from django.core.exceptions import FieldDoesNotExist
 from django.db.models import Q
 from django.utils.translation import gettext_lazy as _
 from drf_spectacular.plumbing import build_array_type, build_basic_type, build_object_type
@@ -154,7 +155,7 @@ class SuggestionsAction:
                 continue
             try:
                 model_field = model._meta.get_field(attr.split("__")[0])
-            except Exception:
+            except FieldDoesNotExist:
                 # attrs 里可能声明展示辅助（如 get_xxx_display），不是模型字段，跳过
                 continue
             is_cross_level = "__" in attr

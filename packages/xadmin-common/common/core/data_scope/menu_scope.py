@@ -57,7 +57,7 @@ def _load_menu(menu_pk: Any) -> tuple[Any, Any] | None:
         row = Menu.objects.filter(pk=menu_pk, is_active=True).values_list("name", "menu_type").first()
         typed_row: tuple[Any, Any] | None = row
         return typed_row
-    except Exception:
+    except Exception:  # noqa: BLE001 菜单表不可用不应把数据权限放大：回落为仅当前菜单
         # 菜单表不可用不应把数据权限放大：回落为仅当前菜单（与旧口径一致）
         logger.warning("resolve data scope menu context failed. menu:%s", menu_pk, exc_info=True)
         return None
@@ -71,7 +71,7 @@ def _load_list_menu_pk(resource: str) -> Any:
             .values_list("pk", flat=True)
             .first()
         )
-    except Exception:
+    except Exception:  # noqa: BLE001 菜单反查失败按空范围降级并告警
         logger.warning("resolve data scope list menu failed. resource:%s", resource, exc_info=True)
         return None
 
@@ -93,7 +93,7 @@ def _descendant_permission_pks(menu_pk: Any, *, list_only: bool = False) -> froz
     """
     try:
         rows = list(Menu.objects.filter(is_active=True).values_list("pk", "parent_id", "name", "menu_type"))
-    except Exception:
+    except Exception:  # noqa: BLE001 菜单反查失败按空范围降级并告警
         logger.warning("resolve data scope descendant menus failed. menu:%s", menu_pk, exc_info=True)
         return frozenset()
 
@@ -199,7 +199,7 @@ def resolve_scope_for_user(user_obj: Any) -> MenuScope | None:
     result = resolve_menu_scope(menu_pk)
     try:
         setattr(user_obj, _SCOPE_CACHE_ATTR, (key, result))
-    except Exception:
+    except Exception:  # noqa: BLE001 自定义 user 对象禁止写属性时退回重算
         # 自定义 user 对象可能禁止写属性；退回每次重算，不影响正确性
         pass
     return result

@@ -50,7 +50,7 @@ class BaseImClient:
         try:
             response = self._client().get(url, params=params or {}, headers=headers or {}, timeout=timeout)
             payload = response.json()
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 http 客户端可注入，请求异常类型不固定
             # 不拼接原始异常文本：requests 的异常常带完整 URL（钉钉/企微 token 在 query 中）
             raise ImSdkError(f"request failed: {type(exc).__name__}") from exc
         return self._check(payload, url) if isinstance(payload, dict) else {}
@@ -59,7 +59,7 @@ class BaseImClient:
         try:
             response = self._client().post(url, json=body, params=params or {}, headers=headers or {}, timeout=timeout)
             payload = response.json()
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 http 客户端可注入，请求异常类型不固定
             raise ImSdkError(f"request failed: {type(exc).__name__}") from exc
         return self._check(payload, url) if isinstance(payload, dict) else {}
 

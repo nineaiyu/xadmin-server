@@ -12,6 +12,8 @@
 import datetime
 from typing import Any
 
+from system.utils.platform.report_marks import PASS, WARN
+
 
 def report_redis_persistence(report: Any) -> None:
     """Redis 持久化档位自检（appendonly；FakeRedis 等不支持 CONFIG GET 时跳过）。"""
@@ -22,13 +24,13 @@ def report_redis_persistence(report: Any) -> None:
         raw = conn.config_get("appendonly")
         enabled = str(raw.get("appendonly", "")).strip().lower() == "yes"
     except Exception as exc:  # noqa: BLE001 FakeRedis / 自定义后端不支持 CONFIG GET：跳过
-        report("⚠️", "Redis 持久化", f"无法读取 appendonly 配置（跳过）：{exc}")
+        report(WARN, "Redis 持久化", f"无法读取 appendonly 配置（跳过）：{exc}")
         return
     if enabled:
-        report("✅", "Redis 持久化", "AOF 已开启（broker 消息崩溃丢失窗口 ≤1s）")
+        report(PASS, "Redis 持久化", "AOF 已开启（broker 消息崩溃丢失窗口 ≤1s）")
     else:
         report(
-            "⚠️",
+            WARN,
             "Redis 持久化",
             "AOF 未开启（appendonly=no）：该实例同时是 Celery broker，崩溃丢消息窗口为分钟级（RDB 快照间隔）",
             "compose 栈保持 REDIS_APPENDONLY 默认 yes；自管 Redis 显式 --appendonly yes"
@@ -82,7 +84,7 @@ def _beat_findings() -> list[dict[str, Any]]:
 def report_beat_schedule(report: Any) -> None:
     """周期任务调度存活自检输出（单项异常不中断整体）。"""
     for item in _beat_findings():
-        mark = "✅" if item["level"] == "pass" else "⚠️"
+        mark = PASS if item["level"] == "pass" else WARN
         report(mark, item["name"], item["detail"], item.get("fix"))
 
 
@@ -119,7 +121,7 @@ def report_stale_module_periodic_tasks(report: Any, detail_limit: int) -> None:
     )
     if stale:
         report(
-            "⚠️",
+            WARN,
             "模块裁剪",
             f"停用模块的周期任务仍启用：{'、'.join(stale)}",
             "重启进程（启动期对账会自动清理重建周期任务）",

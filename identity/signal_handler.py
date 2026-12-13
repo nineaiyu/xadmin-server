@@ -160,5 +160,5 @@ def post_migrate_sync_builtin_roles(sender: Any, **kwargs: Any) -> None:
     try:
         changed = sync_builtin_roles()
         logger.info("builtin roles synced via post_migrate, changed: %s", changed)
-    except Exception:
+    except Exception:  # noqa: BLE001 内置角色同步失败不阻断 migrate（启动期容错）
         logger.exception("sync builtin roles failed")

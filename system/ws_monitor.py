@@ -110,7 +110,7 @@ class MonitorNotify(AsyncJsonWebsocket):
                 await asyncio.sleep(LIVE_PUSH_INTERVAL)
         except asyncio.CancelledError:
             raise
-        except Exception:
+        except Exception:  # noqa: BLE001 监控推送失败只记录，不影响主流程
             logger.exception("Monitor push failed")
         finally:
             if not self.disconnected:

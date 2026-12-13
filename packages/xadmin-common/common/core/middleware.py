@@ -163,7 +163,7 @@ class ApiLoggingMiddleware(MiddlewareMixin):
         insert_operation_log(info)
         try:
             maybe_alert_sensitive_operation(info)
-        except Exception:
+        except Exception:  # noqa: BLE001 敏感操作告警链路异常不影响响应与日志
             # 告警链路异常不影响响应，也不影响日志本身
             logger.warning("sensitive operation alert failed", exc_info=True)
         if logger.isEnabledFor(logging.DEBUG):

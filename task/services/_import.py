@@ -122,7 +122,7 @@ def run_async_import(record_id: Any, view_path: Any, user_pk: Any) -> Any:
         state = False
         _mark_import_terminated(record, ImportRecord.Status.REVOKED, str(exc), total, revoked=True)
         logger.info("async import cancelled by user: %s", record_id)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 导入异常统一落 FAILURE 终态后原样抛出
         state = False
         _mark_import_terminated(record, ImportRecord.Status.FAILURE, str(exc), total)
         logger.exception("async import failed: %s", record_id)
@@ -203,7 +203,7 @@ def _run_import_rows(record: Any, view: Any, rows: Any) -> Any:
                     with transaction.atomic():
                         _import_row(view, record.action, row)
                     success_rows += 1
-                except Exception as exc:
+                except Exception as exc:  # noqa: BLE001 单行错误逐行收集，不中断整批导入
                     errors.append(
                         {
                             "row": idx,
@@ -293,7 +293,7 @@ def _finalize_import(
             record.failed_rows,
             aborted,
         )
-    except Exception:
+    except Exception:  # noqa: BLE001 终态收尾失败须记录并原样抛出
         logger.exception("async import finalize failed: %s", record.pk)
         raise
     finally:
@@ -319,7 +319,7 @@ def _finalize_import(
                         ],
                     },
                 ).publish()
-            except Exception:
+            except Exception:  # noqa: BLE001 导入完成通知失败不影响导入结果
                 logger.warning("Send import data message failed", exc_info=True)
 
 

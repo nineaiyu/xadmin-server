@@ -66,7 +66,7 @@ class ListAction(mixins.ListModelMixin):
                 payload = result.data.get("data")
                 if payload is not None:
                     data[key] = payload
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 内联元数据构建失败按无元数据降级
                 logger.warning(f"inline metadata {action_name} failed on {self.__class__.__name__}: {e}")
             finally:
                 if original_action is not None:

@@ -134,7 +134,7 @@ def recursion_urls(pre_namespace: Any, pre_url: Any, urlpatterns: Any, url_order
                 try:
                     view_set = import_string(item.lookup_str)
                     url_ordered_dict[name]["label"] = get_doc_first_line(view_set.__doc__)
-                except Exception:
+                except Exception:  # noqa: BLE001 视图导入/文档解析失败只少一行说明，不影响路由收录
                     # 视图 docstring 解析失败：仅少一行文档说明，不影响路由收录
                     pass
 
@@ -235,7 +235,7 @@ def auto_register_app_url(urlpatterns: Any) -> None:
             urls = import_from_string(f"{app_module_name}.config.PERMISSION_WHITE_REURL")
             if urls and isinstance(white_urls, dict):
                 white_urls.update(urls)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 白名单 URL 自动注册失败仅告警
             logger.warning(f"auto register {name} permission_white_reurl failed. {e}")
 
 

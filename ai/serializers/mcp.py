@@ -20,6 +20,7 @@ from common.base.crypto import signer
 from common.core.fields import DisplayRelatedField
 from common.core.response.validation import trim_required
 from common.core.serializers import BaseModelSerializer
+from common.utils.outbound import OutboundBlocked
 
 MAX_ALLOWED_TOOLS = 100
 MAX_TOOL_NAME_LENGTH = 128
@@ -106,7 +107,7 @@ class McpServerSerializer(BaseModelSerializer):
     def validate_url(self, value: Any) -> Any:
         try:
             return validate_server_url(value)
-        except Exception as exc:  # ValidationError → DRF 字段错误
+        except (OutboundBlocked, ValueError) as exc:  # 出站守卫拒绝 / 畸形 URL → DRF 字段错误
             raise serializers.ValidationError(_error_messages(exc)) from exc
 
     def validate_timeout(self, value: Any) -> Any:

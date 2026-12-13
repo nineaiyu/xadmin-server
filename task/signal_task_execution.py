@@ -69,7 +69,7 @@ def task_execution_on_publish(sender: Any = None, headers: Any = None, body: Any
                 defaults["creator"] = owner.creator
     try:
         TaskExecution.objects.get_or_create(pk=task_id, defaults=defaults)
-    except Exception:  # 记账失败不能影响任务投递
+    except Exception:  # noqa: BLE001 记账失败不能影响任务投递
         logger.exception("TaskExecution on_publish failed: %s", task_id)
 
 

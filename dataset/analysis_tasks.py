@@ -183,7 +183,7 @@ def _dispatch_report(report: Any) -> bool:
     try:
         task_id = _precreate_record(report)
         run_scheduled_report.apply_async(kwargs={"report_id": str(report.pk), "dispatch_claim": True}, task_id=task_id)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 派发失败须落失败态并释放抢占后才抛出
         if task_id:
             ExportRecord.objects.filter(pk=task_id).update(
                 status=ExportRecord.Status.FAILURE, error=str(exc)[:2000], updated_time=timezone.now()
@@ -359,7 +359,7 @@ def _run_scheduled_report(self: Any, report_id: str, bookkeep_schedule: bool) ->
         mark_execution_revoked(record.pk)
         logger.info("scheduled report cancelled by user: %s", record.pk)
         return 0
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 执行异常统一落失败态、记账后原样抛出
         record.status = ExportRecord.Status.FAILURE
         record.error = str(exc)[:2000]
         record.save(update_fields=["status", "error", "updated_time"])

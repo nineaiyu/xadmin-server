@@ -168,5 +168,5 @@ def post_migrate_sync_builtin_tags(sender: Any, **kwargs: Any) -> None:
     try:
         changed = sync_builtin_tags()
         logger.info("builtin tags synced via post_migrate, changed: %s", changed)
-    except Exception:
+    except Exception:  # noqa: BLE001 内置标签同步失败不阻断 migrate
         logger.exception("sync builtin tags failed")

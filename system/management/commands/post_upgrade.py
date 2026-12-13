@@ -100,7 +100,7 @@ class Command(BaseCommand):
         self.stdout.write("[2/7] API 前缀平移（存量库 /api/system/<四域> → 独立前缀，幂等）…")
         try:
             management.call_command("migrate_api_prefixes", "--apply")
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 升级补全：前缀平移失败仅告警不阻断
             self.stdout.write(self.style.WARNING(f"      前缀平移失败：{exc}"))
 
         if options["skip_seed"]:
@@ -129,13 +129,13 @@ class Command(BaseCommand):
             self.stdout.write("[5/7] 编译语言包（compilemessages）…")
             try:
                 management.call_command("compilemessages", verbosity=0)
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 升级补全：词条编译失败仅告警
                 self.stdout.write(self.style.WARNING(f"      编译失败（界面文案可能回退英文）：{exc}"))
 
         self.stdout.write("[6/7] 失效配置缓存…")
         try:
             management.call_command("expire_caches", "config_*")
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 升级补全：缓存失效失败仅告警
             self.stdout.write(self.style.WARNING(f"      缓存失效失败：{exc}"))
 
         if options["skip_permissions"]:
@@ -151,7 +151,7 @@ class Command(BaseCommand):
             from system.services.dead_permissions import remove_dead_permissions
 
             removed = remove_dead_permissions()
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 升级补全：权限点清理失败仅告警
             self.stdout.write(self.style.WARNING(f"      下线权限点清理失败（跳过）：{exc}"))
             return
         if removed:
@@ -193,7 +193,7 @@ class Command(BaseCommand):
             else:
                 self.stdout.write(self.style.SUCCESS("      权限点完整覆盖"))
             self._fix_field_permissions(sync, skip=skip_field_permissions)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 升级补全：字段权限扫描失败仅告警
             self.stdout.write(self.style.WARNING(f"      扫描失败（跳过）：{exc}"))
 
     def _fix_field_permissions(self, sync: Any, skip: bool = False) -> None:
@@ -310,5 +310,5 @@ class Command(BaseCommand):
 
             invalidate_metadata_payload_cache()
             self.stdout.write("      已失效元数据缓存（列/字段）")
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 升级补全：清缓存失败仅告警
             self.stdout.write(self.style.WARNING(f"      清缓存失败（可能短暂显示旧列）：{exc}"))

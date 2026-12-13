@@ -101,7 +101,7 @@ def run_faces(faces: list, found, tier: str, allow_write: bool) -> list:
                 produced = gate_runner.run(found, tier=tier, allow_write=allow_write)
             else:
                 produced = FACE_MODULES[face].run(found, tier=tier)
-        except Exception as exc:  # 面级异常归一为 fail（禁止 try/except → skip）
+        except Exception as exc:  # noqa: BLE001 面级异常归一为 fail（禁止 try/except → skip）
             produced = [
                 report.CheckResult(
                     face,

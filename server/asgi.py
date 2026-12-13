@@ -64,7 +64,7 @@ def get_signature_user(scope: dict[str, Any]) -> Any:
                 set_current_request(request)
                 logger.info("web socket auth success")
                 return user
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 多后端认证：任一后端异常须继续尝试下一个
             logger.warning(f"web socket auth failed by {backend_str}. Exception: {e}")
     logger.error("web socket auth failed.")
     return None

@@ -73,7 +73,7 @@ class BaseTerminal:
                     # 采集数据不满足序列化器契约（切勿静默 save：DRF 会 raise 且被外层吞成 print）：
                     # 心跳是监控与资源告警的数据源，失败必须留下可定位原因
                     logger.error(f"Save heartbeat skipped, invalid data: {status_serializer.errors}")
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 心跳保存失败仅告警并关闭旧连接
                 logger.warning(f"Save status error, close old connections: {exc}")
                 close_old_connections()
             finally:

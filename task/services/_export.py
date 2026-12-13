@@ -94,7 +94,7 @@ def _drain_streaming_response(response: Any) -> Any:
     try:
         for chunk in response.streaming_content:
             handle.write(chunk)
-    except Exception:
+    except Exception:  # noqa: BLE001 读取响应体失败须关闭临时文件后原样抛出
         handle.close()
         raise
     handle.seek(0)
@@ -154,7 +154,7 @@ def _notify_export_result(record: Any, user: Any, state: Any, start_time: Any) -
                 ],
             },
         ).publish()
-    except Exception:
+    except Exception:  # noqa: BLE001 导出完成通知失败不影响导出结果
         logger.warning("Send export data message failed", exc_info=True)
 
 
@@ -243,7 +243,7 @@ def run_async_export(record_id: Any, view_path: Any, query_params: Any, user_pk:
         record.save(update_fields=["status", "error", "updated_time"])
         mark_execution_revoked(record.pk)
         logger.info("async export cancelled by user: %s", record_id)
-    except Exception:
+    except Exception:  # noqa: BLE001 导出异常统一落失败态并交给 celery 告警
         state = False
         record.status = ExportRecord.Status.FAILURE
         # 记录创建者可见错误列：不落内部异常原文，细节只进服务端日志

@@ -186,7 +186,7 @@ class ChatCompletionsClient:
                 # 出站守卫拒绝（私网/环回未登记）：配置类错误，重试无意义
                 logger.warning("ai chat outbound blocked: %s", "; ".join(str(item) for item in exc.messages))
                 raise AiSdkError("AI provider base_url is blocked by the outbound policy") from exc
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 重试包装：提供方异常类型不固定，统一重试/包装
                 if attempt + 1 < attempts:
                     logger.warning("ai chat request failed (attempt %s/%s): %s", attempt + 1, attempts, exc)
                     time.sleep(min(_RETRY_BASE_DELAY * (2**attempt), _RETRY_MAX_DELAY))
@@ -216,7 +216,7 @@ class ChatCompletionsClient:
         response = self._post(url, self._body(messages, **overrides))
         try:
             payload = response.json()
-        except Exception as exc:
+        except (ValueError, TypeError) as exc:
             logger.warning("ai chat invalid json: %s", exc)
             raise AiSdkError("The AI provider returned an invalid response") from exc
         if not isinstance(payload, dict):
@@ -268,7 +268,7 @@ class ChatCompletionsClient:
         response = self._post(url, self._body(messages, tools=tools, tool_choice=tool_choice, **overrides))
         try:
             payload = response.json()
-        except Exception as exc:
+        except (ValueError, TypeError) as exc:
             logger.warning("ai chat tools invalid json: %s", exc)
             raise AiSdkError("The AI provider returned an invalid response") from exc
         if not isinstance(payload, dict):
@@ -368,7 +368,7 @@ class ChatCompletionsClient:
                             slot["function"]["arguments"] += str(arguments)
         except AiSdkError:
             raise
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 流式读取中断：记录后按已收内容降级
             logger.warning("ai chat stream interrupted: %s", exc)
             raise AiSdkError("The AI provider stream was interrupted") from exc
         raw_tool_calls = [

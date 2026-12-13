@@ -5,18 +5,20 @@
 检查项（只读，不修改任何数据）：
 1. 配置与密钥：SECRET_KEY 来源（显式 / 自动生成）与自动密钥文件权限；
 2. 数据库连通；
-3. Redis 缓存读写 + 持久化档位（appendonly，条目实现在 utils/platform/ops_doctor.py：
+3. 大表容量（操作 / 登录 / 文件访问日志与站内消息的行数与体积，对照分区评估阈值；
+   实现在 utils/platform/capacity_doctor.py，非 PostgreSQL 自动跳过）；
+4. Redis 缓存读写 + 持久化档位（appendonly，条目实现在 utils/platform/ops_doctor.py：
    该实例同时是 Celery broker，AOF 关闭时崩溃丢消息窗口为分钟级，只告警不判失败）；
-4. 周期任务调度存活（同上模块：beat 停摆会让全部周期任务——含 Webhook 重试兜底
+5. 周期任务调度存活（同上模块：beat 停摆会让全部周期任务——含 Webhook 重试兜底
    扫描——静默停跑，最近一次调度超 1 小时或从未调度即告警）；
-5. 语言包编译（locale/*/LC_MESSAGES/*.mo 缺失或过期 → 界面回退英文）；
-6. 权限点缺口（代码路由 ↔ 库内权限点，非超管 403 的根因）；
-7. 内置种子（平台层 ``loadjson/`` + 各应用 ``seeds/``：清单/归属/引用，未注册应用告警）；
-8. 模块裁剪配置（config.yml 的 MODULE_PRESET / MODULE_ENABLE / MODULE_DISABLE 有效性，
+6. 语言包编译（locale/*/LC_MESSAGES/*.mo 缺失或过期 → 界面回退英文）；
+7. 权限点缺口（代码路由 ↔ 库内权限点，非超管 403 的根因）；
+8. 内置种子（平台层 ``loadjson/`` + 各应用 ``seeds/``：清单/归属/引用，未注册应用告警）；
+9. 模块裁剪配置（config.yml 的 MODULE_PRESET / MODULE_ENABLE / MODULE_DISABLE 有效性，
    含停用模块的周期任务条目残留——重启后由启动期对账自动清理）；
-9. 安全基线三态（CSRF_REQUIRE_ORIGIN / SECURITY_HTTPS_ENABLED / CSP_MODE：默认宽松档只告警）；
-10. 前端契约镜像（contract/schema ↔ docs/schema；单仓检出自动跳过）；
-11. 前后端版本一致性（server/const.py ↔ xadmin-client/package.json；单仓检出自动跳过）。
+10. 安全基线三态（CSRF_REQUIRE_ORIGIN / SECURITY_HTTPS_ENABLED / CSP_MODE：默认宽松档只告警）；
+11. 前端契约镜像（contract/schema ↔ docs/schema；单仓检出自动跳过）；
+12. 前后端版本一致性（server/const.py ↔ xadmin-client/package.json；单仓检出自动跳过）。
 
 退出码：存在失败项返回 1（可用于 CI）；仅警告返回 0。
 
@@ -34,17 +36,16 @@ from typing import Any
 from django.conf import settings
 from django.core.management.base import BaseCommand
 
+from system.utils.platform.capacity_doctor import report_table_capacity
 from system.utils.platform.captcha_doctor import captcha_risk_findings
 from system.utils.platform.ops_doctor import (
     report_beat_schedule,
     report_redis_persistence,
     report_stale_module_periodic_tasks,
 )
+from system.utils.platform.report_marks import FAIL, PASS, WARN
 from system.utils.platform.security_doctor import report_security_posture
 
-PASS = "✅"
-WARN = "⚠️"
-FAIL = "❌"
 DETAIL_LIMIT = 8
 # 官方示例 app：按需注册（XADMIN_APPS），未注册时其 seeds 被忽略是预期行为，
 # 不在 doctor 里报「种子写了但没生效」的告警（二开 app 仍按未注册告警）。
@@ -70,6 +71,7 @@ class Command(BaseCommand):
 
         self._check_secret_key()
         self._check_database()
+        report_table_capacity(self._report)  # 大表容量：只读统计，非 PostgreSQL 自动跳过
         self._check_redis()
         report_redis_persistence(self._report)  # Redis 持久化档位：条目实现在 utils/platform/ops_doctor.py
         self._check_locale()
@@ -138,7 +140,7 @@ class Command(BaseCommand):
             with connection.cursor() as cursor:
                 cursor.execute("SELECT 1")
             self._report(PASS, "数据库", f"连接正常（{connection.vendor} / {connection.settings_dict.get('NAME')}）")
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 自检：连接失败转失败项
             self._report(FAIL, "数据库", f"连接失败：{exc}", "检查 config.yml 的 DB_* 与数据库服务状态")
 
     def _check_redis(self) -> None:
@@ -158,7 +160,7 @@ class Command(BaseCommand):
                     "缓存读回不一致（IGNORE_EXCEPTIONS 可能吞掉了连接错误）",
                     "检查 config.yml 的 REDIS_* 与 Redis 服务状态",
                 )
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 自检：Redis 失败转失败项
             self._report(FAIL, "Redis", f"连接失败：{exc}", "检查 config.yml 的 REDIS_* 与 Redis 服务状态")
 
     def _check_locale(self) -> None:
@@ -227,7 +229,7 @@ class Command(BaseCommand):
                 )
             if not gaps and not orphans and not duplicates:
                 self._report(PASS, "权限点", "代码路由与库内权限点一致")
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 自检：权限扫描失败转告警
             self._report(WARN, "权限点", f"扫描失败（跳过）：{exc}")
 
     def _check_seeds(self) -> None:
@@ -246,7 +248,7 @@ class Command(BaseCommand):
             plan = build_plan(discovery, include_sample=True)
             result = validate_plan(plan, manifests=discovery.manifests)
             problems = [*discovery.problems, *result.problems]
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 自检：种子校验失败转告警
             self._report(WARN, "内置种子", f"校验失败（跳过）：{exc}", "python manage.py load_init_json --list")
             return
 
@@ -319,7 +321,7 @@ class Command(BaseCommand):
             else:
                 self._report(PASS, "模块裁剪", detail)
             self._check_module_periodic_tasks()
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 自检：模块配置非法转失败项
             self._report(
                 FAIL,
                 "模块裁剪",
@@ -431,7 +433,7 @@ class Command(BaseCommand):
                     front_files[name].read_text(encoding="utf8")
                 ):
                     mismatched.append(name)
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 自检：前端契约文件解析失败仅记录差异
                 mismatched.append(f"{name}（解析失败：{exc}）")
         missing = sorted(set(local_files) - set(front_files))
         if mismatched or missing:

@@ -84,7 +84,7 @@ class ReentrantLock:
         def _release() -> None:
             try:
                 lock.release()
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 锁过期/连接抖动：释放失败不影响主流程
                 # 锁已过期并被他人持有（redis-py LockNotOwnedError）或连接抖动：
                 # 释放语义已达成（不再持有），仅记录，不向业务抛错
                 logger.warning("reentrant lock release skipped: %s (%s)", self.name, exc)
@@ -106,7 +106,7 @@ class ReentrantLock:
                 try:
                     # extend 校验 token（Lua 原子）：锁易主后续期失败，看门狗退出
                     lock.extend(self.timeout)
-                except Exception as exc:
+                except Exception as exc:  # noqa: BLE001 看门狗续租失败仅记录并退出线程
                     logger.warning("reentrant lock watchdog exit: %s (%s)", self.name, exc)
                     return
 

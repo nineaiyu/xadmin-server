@@ -229,5 +229,5 @@ class ColorHandler(logging.StreamHandler[Any]):
             self.flush()
         except RecursionError:
             raise
-        except Exception:
+        except Exception:  # noqa: BLE001 日志输出兜底：交给 handleError，绝不让日志本身抛异常
             self.handleError(record)

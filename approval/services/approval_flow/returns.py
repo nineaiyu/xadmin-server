@@ -63,6 +63,67 @@ def returnable_nodes(instance: Any) -> list[Any]:
     ]
 
 
+def _resolve_return_target(instance: Any, user: Any, target_order: Any) -> tuple[Any, list[Any], str | None]:
+    """退回的目标解析：参与者校验 → 目标节点定位 → 候选预解析（写入前 fail-closed）。
+
+    返回 (target_node, pairs, error)；error 非空时不产生任何写入。
+    """
+    ApprovalNodeTask = _models().Task
+
+    is_participant = (
+        ApprovalNodeTask.objects.filter(instance=instance, node=instance.current_node)
+        .filter(Q(assignee=user) | Q(actor=user))
+        .exists()
+    )
+    if not (is_participant or getattr(user, "is_superuser", False)):
+        return None, [], str(_("Only the current node approvers can return the application"))
+
+    current_order = instance.current_node.order
+    visited = set(ApprovalNodeTask.objects.filter(instance=instance).values_list("node_order", flat=True))
+    if target_order in (None, ""):
+        earlier = [order for order in visited if order < current_order]
+        if not earlier:
+            return None, [], str(_("There is no earlier node to return to"))
+        target_order = max(earlier)
+    try:
+        target_order = int(target_order)
+    except (TypeError, ValueError):
+        return None, [], str(_("Operation failed. Abnormal data"))
+    if target_order >= current_order:
+        return None, [], str(_("The return target must be an earlier node that has been visited"))
+    if target_order not in visited:
+        return None, [], str(_("The return target must be an earlier node that has been visited"))
+
+    # 版本化联动：解析实例钉住版本下的目标节点行（不存在即定义已不可达，fail-closed）
+    target_node = nodes_effective_at(instance.flow, _instance_version(instance)).filter(order=target_order).first()
+    if target_node is None:
+        return None, [], str(_("The node has been removed, please contact the administrator"))
+    if order_in_parallel_span(ordered_nodes(instance.flow, _instance_version(instance)), target_order):
+        # 并行区域内的节点不可单独重开：分支完成记录无法收敛（明确拒绝并给替代路径）
+        return (
+            None,
+            [],
+            str(
+                _(
+                    "Nodes inside a parallel branch cannot be returned to; "
+                    "return to a node before the parallel fork instead"
+                )
+            ),
+        )
+
+    # 目标节点候选预解析：无可用审批人时在写入前拒绝（退回不能造成卡死单）
+    pairs = resolve_assignee_pairs(target_node, instance.creator, instance.form_data, instance.node_assignees)
+    if not pairs:
+        return (
+            None,
+            [],
+            str(_("Node {} has no available approver. Please check the approver configuration of this node")).format(
+                target_node.name
+            ),
+        )
+    return target_node, pairs, None
+
+
 @transaction.atomic  # type: ignore[untyped-decorator]  # 第三方装饰器（celery / django / DRF）无类型存根：函数自身标注完整，此处不因装饰器降级
 def return_instance(instance: Any, user: Any, reason: str, target_order: Any = None, task_pk: Any = None) -> Any:
     """退回：当前节点待办作废，实例回退到已途经的目标节点重开重审。返回 (ok, detail)。
@@ -105,46 +166,9 @@ def return_instance(instance: Any, user: Any, reason: str, target_order: Any = N
         if source_task.node_id != instance.current_node_id:
             return False, str(_("The task is not in the current node"))
 
-    is_participant = (
-        ApprovalNodeTask.objects.filter(instance=instance, node=instance.current_node)
-        .filter(Q(assignee=user) | Q(actor=user))
-        .exists()
-    )
-    if not (is_participant or getattr(user, "is_superuser", False)):
-        return False, str(_("Only the current node approvers can return the application"))
-
-    current_order = instance.current_node.order
-    visited = set(ApprovalNodeTask.objects.filter(instance=instance).values_list("node_order", flat=True))
-    if target_order in (None, ""):
-        earlier = [order for order in visited if order < current_order]
-        if not earlier:
-            return False, str(_("There is no earlier node to return to"))
-        target_order = max(earlier)
-    try:
-        target_order = int(target_order)
-    except (TypeError, ValueError):
-        return False, str(_("Operation failed. Abnormal data"))
-    if target_order >= current_order:
-        return False, str(_("The return target must be an earlier node that has been visited"))
-    if target_order not in visited:
-        return False, str(_("The return target must be an earlier node that has been visited"))
-
-    # 版本化联动：解析实例钉住版本下的目标节点行（不存在即定义已不可达，fail-closed）
-    target_node = nodes_effective_at(instance.flow, _instance_version(instance)).filter(order=target_order).first()
-    if target_node is None:
-        return False, str(_("The node has been removed, please contact the administrator"))
-    if order_in_parallel_span(ordered_nodes(instance.flow, _instance_version(instance)), target_order):
-        # 并行区域内的节点不可单独重开：分支完成记录无法收敛（明确拒绝并给替代路径）
-        return False, str(
-            _("Nodes inside a parallel branch cannot be returned to; return to a node before the parallel fork instead")
-        )
-
-    # 目标节点候选预解析：无可用审批人时在写入前拒绝（退回不能造成卡死单）
-    pairs = resolve_assignee_pairs(target_node, instance.creator, instance.form_data, instance.node_assignees)
-    if not pairs:
-        return False, str(
-            _("Node {} has no available approver. Please check the approver configuration of this node")
-        ).format(target_node.name)
+    target_node, pairs, error = _resolve_return_target(instance, user, target_order)
+    if error:
+        return False, error
 
     now = timezone.now()
     return_note = str(_("Returned to node {}: {}")).format(target_node.name, reason[:180])

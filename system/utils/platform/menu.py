@@ -99,7 +99,7 @@ def get_view_permissions(view_string: Any, code_suffix: Any = "") -> Any:
             else:
                 try:
                     models = get_related_models(view_set.queryset.model)
-                except Exception as e:
+                except Exception as e:  # noqa: BLE001 元数据反查失败仅少关联模型（权限同步继续）
                     logger.error(f"get_related_models {view_set} failed {e}", exc_info=True)
                     pass
         elif hasattr(view_set, "get_extra_actions") and view_set.get_extra_actions():
@@ -122,7 +122,7 @@ def get_view_permissions(view_string: Any, code_suffix: Any = "") -> Any:
                     item.lower(): route_mapping[item.lower()] for item in set(view_set().allowed_methods) - {"OPTIONS"}
                 }
             }
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 权限反查失败按空清单降级
         logger.warning(f"Exception while getting permissions for {view_string}: {e}")
         return permissions
 
@@ -137,13 +137,13 @@ def get_view_permissions(view_string: Any, code_suffix: Any = "") -> Any:
                 # func_name 恒为函数名（ViewSet 分支来自路由 mapping；APIView 分支
                 # 即 HTTP 方法名本身，同样是视图的方法属性），docstring 首行即标题
                 action_doc = get_doc_first_line(getattr(view_set, func_name).__doc__)
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 action doc 解析失败按视图摘要降级
                 logger.warning(f"Exception while getting action doc for {view_string}: {e}")
                 continue
             if action_doc:
                 try:
                     action_doc = action_doc.format(cls=_truncate_title(view_doc))
-                except Exception:
+                except Exception:  # noqa: BLE001 docstring 占位符非法回退视图摘要
                     # docstring 含未知占位符：回退为视图摘要
                     action_doc = view_doc
             else:

@@ -42,7 +42,7 @@ def dispatch_account_risk_scan(operator: Any) -> Any:
         raise ScanAlreadyRunning()
     try:
         return _dispatch_account_risk_scan(operator, app, TaskExecution)
-    except Exception:
+    except Exception:  # noqa: BLE001 投递失败必须释放巡检锁后原样上抛
         cache.delete(SCAN_LOCK_KEY)
         raise
 

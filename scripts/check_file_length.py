@@ -50,6 +50,7 @@ SCAN_DIRS = sorted(
         "task",
         "dataset",
         "ai",
+        "approval",
     }
 ) + [
     "ops",

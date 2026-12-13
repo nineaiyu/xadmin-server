@@ -84,7 +84,7 @@ def send_mail_async(*args: Any, **kwargs: Any) -> Any:
 
     try:
         return send_mail(*args, connection=get_connection(), **kwargs)
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 邮件发送失败交 retry_or_log 重试
         retry_or_log(
             task_self, e, what="Sending mail", max_seconds=MAIL_RETRY_BACKOFF_MAX, max_retries=MAIL_MAX_RETRIES
         )
@@ -114,7 +114,7 @@ def send_mail_attachment_async(*args: Any, **kwargs: Any) -> Any:
         email.attach_file(attachment)
     try:
         result = email.send()
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 邮件发送失败交 retry_or_log 重试
         retry_or_log(
             task_self,
             e,
@@ -262,7 +262,7 @@ def background_task_view_set_job(view: str, meta: dict[str, Any], data: str, act
         # json.dumps 崩溃，进而丢掉整批分片结果
         detail = str(result.data.get("detail", result.data))
         status = result.data.get("code") == 1000
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 分片异常必须记录失败结果，避免批次永久挂起
         # 分片异常必须落一条失败结果：否则 cache.len() 永远凑不满 task_count，
         # 整批汇总与通知永久挂起（任务中心长期"进行中"，分片结果 24h 后被 TTL 清掉）
         logger.warning(f"background task shard failed: {view}", exc_info=True)

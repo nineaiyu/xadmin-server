@@ -358,7 +358,7 @@ def refresh_titles(routes: Any, perms: Any = None, *, dry_run: bool = False) -> 
             # 的映射面内：按与生成器相同的回落顺序（action 首行 → 视图首行）取值。
             try:
                 view_cls = import_string(route.view)
-            except Exception:
+            except Exception:  # noqa: BLE001 视图导入失败（含可选依赖缺失）时跳过该路由
                 continue
             action = getattr(view_cls, (route.actions or {}).get(method.lower()) or "", None)
             new_title = (

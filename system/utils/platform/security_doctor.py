@@ -17,8 +17,7 @@ from typing import Any
 
 from django.conf import settings
 
-PASS = "✅"
-WARN = "⚠️"
+from system.utils.platform.report_marks import PASS, WARN
 
 
 def _csrf_finding() -> dict[str, Any]:

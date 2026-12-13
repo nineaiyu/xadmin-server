@@ -33,7 +33,7 @@ def sync_business_status_handler(
         return
     try:
         syncer(instance, status, reason)
-    except Exception:
+    except Exception:  # noqa: BLE001 业务回写失败不阻断审批状态流转，仅告警
         logger.exception(
             "sync business status failed. instance:%s biz_type:%s", getattr(instance, "pk", None), biz_type
         )

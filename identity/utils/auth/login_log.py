@@ -78,7 +78,7 @@ def verify_sms_email_code(request: Any, block_utils: Any, scenes: tuple[str, ...
 
     try:
         SendAndVerifyCodeUtil(target).verify(verify_code)
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 验证码校验任何异常都按失败计数并留痕
         block_util.incr_failed_count()
         ip_block.set_block_if_need()
         request.user = UserInfo.objects.filter(**{query_key: target}).first()

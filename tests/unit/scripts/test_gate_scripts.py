@@ -697,3 +697,69 @@ class TestI18nCatalog:
         write_catalog(tmp_path, "zh", "")
         write_catalog(tmp_path, "en", "")
         assert i18n.collect_problems(tmp_path) == []
+
+
+# ---------------------------------------------------------------------------
+# check_broad_exceptions.py
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def broad(tmp_path, monkeypatch):
+    module = load_gate("broad_gate_under_test", "check_broad_exceptions")
+    monkeypatch.setattr(module, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(module, "SCAN_DIRS", ["app"])
+    (tmp_path / "app").mkdir()
+    return module
+
+
+class TestBroadExceptions:
+    def test_scan_counts_only_undeclared_handlers(self, broad, tmp_path):
+        write(
+            tmp_path,
+            "app/sample.py",
+            "try:\n    pass\nexcept Exception:\n    pass\n"
+            "try:\n    pass\nexcept Exception as exc:  # noqa: BLE001 有意降级\n    pass\n"
+            "try:\n    pass\nexcept (ValueError, Exception):\n    pass\n"
+            "try:\n    pass\nexcept:\n    pass\n"
+            "try:\n    pass\nexcept ValueError:\n    pass\n",
+        )
+        assert broad.scan() == {"app/sample.py": 3}
+
+    def test_declaration_requires_ble001_and_accepts_multiline(self, broad, tmp_path):
+        # 行宽豁免（E501）不是容错声明；多行元组的声明写在类型收尾行；裸 noqa 视为已声明
+        write(
+            tmp_path,
+            "app/sample.py",
+            "try:\n    pass\nexcept Exception:  # noqa: E501\n    pass\n"
+            "try:\n    pass\nexcept (\n    ValueError,\n    Exception,\n):  # noqa: BLE001 并行分支降级\n    pass\n"
+            "try:\n    pass\nexcept Exception:  # noqa\n    pass\n",
+        )
+        assert broad.scan() == {"app/sample.py": 1}
+
+    def test_scan_face_covers_core_business_apps(self):
+        module = load_gate("broad_gate_scan_face", "check_broad_exceptions")
+        assert {"approval", "dataset", "ai", "task", "system", "identity", "file"} <= set(module.SCAN_DIRS)
+
+    def test_violations_detect_growth_and_new_file(self, broad):
+        baseline = {"app/old.py": 2}
+        assert broad.find_violations({"app/old.py": 2}, baseline) == []
+        assert broad.find_violations({"app/old.py": 3}, baseline)
+        assert broad.find_violations({"app/new.py": 1}, baseline)
+
+    def test_baseline_update_only_allows_decrease(self, broad):
+        assert broad.build_baseline({"app/a.py": 2}, {"app/a.py": 3}) == {"app/a.py": 2}
+        with pytest.raises(ValueError):
+            broad.build_baseline({"app/a.py": 4}, {"app/a.py": 3})
+        with pytest.raises(ValueError):
+            broad.build_baseline({"app/new.py": 1}, {"app/a.py": 1})
+        # 基线文件存在但为空（存量已清零）同样不给抬高：新增即拒绝
+        with pytest.raises(ValueError):
+            broad.build_baseline({"app/new.py": 1}, {})
+        # 基线文件缺失（首次建立）才允许写入当前分布
+        assert broad.build_baseline({"app/new.py": 1}, None) == {"app/new.py": 1}
+
+    def test_baseline_file_roundtrip(self, broad, tmp_path):
+        path = tmp_path / "baseline.json"
+        broad.write_baseline(path, {"app/a.py": 2})
+        assert broad.load_baseline(path) == {"app/a.py": 2}

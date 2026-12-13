@@ -95,9 +95,9 @@ def render_config_value(value: str, context_dict: dict[str, Any], model: Any) ->
                     r_value = render_config_value(f"{{{{{res}}}}}", build_config_render_context(model), model)
                     value = value.replace(f"{{{{{res}}}}}", f"{r_value}")
                 value = render_config_value(value, build_config_render_context(model), model)
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 配置渲染失败保留原值并告警
                 logger.warning(f"db config - render failed {e}")
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 配置渲染失败保留原值并告警
             logger.warning(f"db config - render failed {e}")
     # 仅解包「整值恰好是数字括号占位」的形态；全局 replace 会把业务字符串
     # 里的 `"(` / `)"` 一并删掉，造成 JSON 损坏或值被篡改
@@ -105,7 +105,7 @@ def render_config_value(value: str, context_dict: dict[str, Any], model: Any) ->
         value = value[2:-2]
     try:
         value = json.loads(value)
-    except Exception as e:
+    except (json.JSONDecodeError, TypeError, UnicodeDecodeError) as e:
         logger.warning(f"db config - json loads failed {e}")
     return value
 

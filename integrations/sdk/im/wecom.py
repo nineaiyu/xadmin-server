@@ -60,7 +60,7 @@ class WeComClient(BaseImClient):
             payload = response.json()
         except ImSdkError:
             raise
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 http 客户端可注入，请求异常类型不固定
             # 不拼接原始异常文本：requests 异常常带完整 URL（access_token 在 query 中）
             raise ImSdkError(f"request failed: {type(exc).__name__}") from exc
         return self._check(payload if isinstance(payload, dict) else {}, "message/send")

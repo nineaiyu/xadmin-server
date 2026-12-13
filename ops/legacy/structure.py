@@ -115,7 +115,7 @@ def _atomic(connection: Any) -> Any:
     try:
         yield
         connection.commit()
-    except Exception:
+    except Exception:  # noqa: BLE001 任何失败都要回滚事务后原样抛出
         connection.rollback()
         raise
     finally:

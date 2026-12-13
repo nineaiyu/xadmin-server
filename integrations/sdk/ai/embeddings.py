@@ -69,7 +69,7 @@ class EmbeddingClient:
             except OutboundBlocked as exc:
                 logger.warning("ai embedding outbound blocked: %s", "; ".join(str(item) for item in exc.messages))
                 raise AiSdkError("AI provider base_url is blocked by the outbound policy") from exc
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 重试包装：提供方异常类型不固定，统一重试/包装
                 if attempt + 1 < attempts:
                     logger.warning("ai embedding request failed (attempt %s/%s): %s", attempt + 1, attempts, exc)
                     time.sleep(min(_RETRY_BASE_DELAY * (2**attempt), _RETRY_MAX_DELAY))
@@ -101,7 +101,7 @@ class EmbeddingClient:
             raise AiSdkError("The AI provider rejected the embedding request")
         try:
             payload = response.json()
-        except Exception as exc:
+        except (ValueError, TypeError) as exc:
             logger.warning("ai embedding invalid json: %s", exc)
             raise AiSdkError("The AI provider returned an invalid response") from exc
         if not isinstance(payload, dict):

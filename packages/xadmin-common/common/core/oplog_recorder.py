@@ -180,7 +180,7 @@ def insert_operation_log(info: Any) -> Any:
     """
     try:
         log_row = OperationLog.objects.create(**info)
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 操作日志写入失败不影响业务响应
         logger.warning(f"insert operation log failed. error:{e}")
         # 旁路失败的代价必须可观测：failed 计数供监控面板/告警消费
         # （写入失败绝不能反过来把响应打成 500——旁路语义保持不变）
@@ -255,7 +255,7 @@ def build_operation_log_info(request: Any, response: Any, request_start_time: An
         if content and content_type.startswith("application/json"):
             try:
                 response_data = json.loads(content)
-            except Exception:
+            except (json.JSONDecodeError, TypeError, UnicodeDecodeError):
                 # 响应体非合法 JSON：按无可解析体处理（日志字段降级为空）
                 response_data = None
     if not isinstance(response_data, dict):
@@ -277,7 +277,7 @@ def build_operation_log_info(request: Any, response: Any, request_start_time: An
         if action_doc:
             try:
                 action_doc = action_doc.format(cls=request_module)
-            except Exception:
+            except (KeyError, IndexError, ValueError, AttributeError):
                 # docstring 含未知占位符：回退为模块名
                 action_doc = request_module
         else:

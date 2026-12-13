@@ -429,7 +429,7 @@ class IsAuthenticated(BasePermission):
             # 缓存基建修复后异常不再被吞掉（不再缓存空权限），此处 fail-closed
             # 兜底：依赖瞬时故障（如 DB 抖动）时不放行、也不 500，下一次请求自动重试
             return get_user_permission(request.user, request.method)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 权限查询异常 fail-closed（不放行、不 500，下次请求重试）
             logger.error(f"get user permission failed. user:{request.user} method:{request.method} error:{e}")
             raise PermissionDenied(_("Permission denied")) from None
 
@@ -490,6 +490,6 @@ class IsAuthenticated(BasePermission):
             request.fields = get_user_field_queryset_for_menus(
                 request.user, cls._resolve_field_menu_pks(request, menu_pk)
             )
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 字段权限查询异常 fail-closed
             logger.error(f"get user field permission failed. user:{request.user} menu:{menu_pk} error:{e}")
             raise PermissionDenied(_("Permission denied")) from None

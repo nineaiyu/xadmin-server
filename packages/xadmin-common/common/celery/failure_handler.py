@@ -97,6 +97,6 @@ def send_task_failure_alert(sender: Any = None, exception: Any = None, traceback
     try:
         message = TaskFailureMessage(task_name, exception, str(traceback) if traceback else "")
         message.publish(is_async=True)
-    except Exception:
+    except Exception:  # noqa: BLE001 告警链路自身异常不能影响 worker 执行
         # 告警链路自身异常不能影响 worker 执行
         logger.warning("Send task failure alert error", exc_info=True)

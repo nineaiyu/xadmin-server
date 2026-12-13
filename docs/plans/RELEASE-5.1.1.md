@@ -109,3 +109,53 @@ installer `9510129`。
 3. 两处修复后 push 触发的门禁转绿（基座镜像 workflow 例外见 §六）；tag 构建
    （server / client / web / docs / installer）与阿里云同步全部 success。`dev` 分支与 `main`
    的长期同步仍按 DEV-TASKS #16 另行处理。
+
+## 八、制品与供应链核验（2026-12-13）
+
+按 `docs/ops/kernel-release.md` §六「消费者如何验证」对 v5.1.1 做一次真实发布物核验，
+同时确认四仓 Release 资产、版本注入与镜像索引摘要。
+
+**1. Release 资产与哈希对账**
+
+| 仓库 | 资产 | 结果 |
+|---|---|---|
+| xadmin-server | `openapi.json` / `quick_start.sh` / `sbom-server.cdx.json` | 齐全 |
+| xadmin-client | `xadmin-client-v5.1.1.tar.gz` + `.md5` + `sbom-client.cdx.json` | MD5 `0c30e293…fb795` 一致 |
+| xadmin-installer | `xadmin-installer-v5.1.1.tar.gz` + `.md5` | MD5 `4090fbe0…13b72` 一致 |
+| xadmin-docs | `xadmin-docs-v5.1.1.tar.gz` + `.md5` | MD5 `ec22fe1a…4a315` 一致 |
+
+**2. 版本注入**：client 包内 `version.json` = `5.1.1`；installer `static.env` 的
+`VERSION=5.1.1`（release tarball 已按 tag 注入）；docs 站 `guide/demo.html` 版本事实 = `v5.1.1`。
+
+**3. 镜像索引摘要（Docker Hub，多架构）**
+
+- `nineaiyu/xadmin-server:5.1.1` → index `sha256:0643fa9b…63b2`（amd64 `27f6b7ab…8a41` / arm64 `6bb1e023…3861`）
+- `nineaiyu/xadmin-client:5.1.1` → index `sha256:def652ae…e037`（amd64 `1d0d8df6…a46b` / arm64 `cb23b679…af79`）
+
+**4. SBOM 核验**
+
+- client：CycloneDX 1.7 / 927 组件，关键版本与本仓一致（vue 3.5.47、element-plus 2.14.9、
+  pinia 4.0.3、vue-router 5.6.1、typescript 6.0.3、vite 8.3.5）。
+- server：**发现缺陷**——随版发布的 `sbom-server.cdx.json` 只有 28 个组件且全部为
+  pip-audit 工具链自身依赖，不含 Django / Celery / DRF / psycopg。根因：`build-image.yml`
+  的 `pip-audit` 漏传 `-r requirements.txt`，审计面落在 CI runner 环境。已修复为
+  `pip-audit -r requirements.txt -f cyclonedx-json`，并补守护测试（`test_kernel_release.py`）；
+  本地按修复后命令重生成：144 个组件，含 Django 6.0.11 / celery 5.6.3 / psycopg 3.3.10 /
+  djangorestframework 3.18.3，`No known vulnerabilities found`。
+
+**5. 构建溯源（attestation）**
+
+公开 API 可查到两个镜像索引摘要的 attestation（`/repos/<repo>/attestations/sha256:<digest>`
+均返回记录）。本机 `gh` 未登录（`GH_TOKEN` 缺失），`gh attestation verify` 未执行；待登录后按
+`docs/ops/kernel-release.md` §六 补跑并回填：
+
+```shell
+gh attestation verify oci://docker.io/nineaiyu/xadmin-server@sha256:0643fa9b... -R nineaiyu/xadmin-server
+gh attestation verify oci://docker.io/nineaiyu/xadmin-client@sha256:def652ae... -R nineaiyu/xadmin-client
+```
+
+**6. 内核包 Release**：`common-v*` Release 尚未触发（近 10 个 Release 无该 tag），
+内核 wheel / sdist 的 SBOM 与溯源核验留待内核包发布时按同节流程执行。
+
+**处置**：server SBOM 的生成修复随下一个发布窗口生效；本版 SBOM 不代表服务端运行时依赖，
+安全审计应以镜像内 `requirements.txt` 或修复后重新生成的 SBOM 为准。

@@ -7,6 +7,7 @@
 
 from typing import Any
 
+from django.core.exceptions import FieldDoesNotExist
 from drf_spectacular.extensions import OpenApiAuthenticationExtension, OpenApiSerializerFieldExtension
 from drf_spectacular.openapi import AutoSchema
 from drf_spectacular.plumbing import build_basic_type, build_object_type
@@ -103,7 +104,7 @@ class OpenApiPrimaryKeyRelatedField(OpenApiSerializerFieldExtension):  # type: i
                     model_field = model._meta.get_field(attr_name)
                     if model_field:
                         return self._map_django_field_type(model_field)
-        except Exception:
+        except (FieldDoesNotExist, AttributeError):
             # 字段元数据取用异常：回退启发式判定（非致命）
             pass
 

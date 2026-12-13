@@ -142,7 +142,7 @@ class BaseFileParser(BaseParser):
                     return False
             try:
                 value = json.loads(value)
-            except Exception:
+            except (json.JSONDecodeError, TypeError):
                 # 非 JSON 字符串：保留原值（数组/对象类字段的正常路径）
                 pass
         elif isinstance(field, serializers.CharField):
@@ -196,7 +196,7 @@ class BaseFileParser(BaseParser):
             meta = request.META
             self.serializer_cls = view.get_serializer_class()
             self.serializer_fields = self.serializer_cls().fields
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 解析器字段探测失败按不支持导入降级
             logger.debug(e, exc_info=True)
             raise ParseError(_("The resource does not support imports!")) from e
 
@@ -229,7 +229,6 @@ class BaseFileParser(BaseParser):
             rows = self.pop_help_text_if_need(rows)
             data = self.generate_data(field_names, rows)
             return data
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 数据解析失败统一转 ParseError（不回显底层文本）
             logger.error(e, exc_info=True)
-            # 不回显底层异常文本（可能带内部路径/列名/用户数据）
             raise ParseError(_("Parse file error")) from e

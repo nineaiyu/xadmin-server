@@ -120,7 +120,7 @@ class BasicLoginAPIView(TokenObtainPairView):
         serializer = self.get_serializer(data={"username": username, "password": password})
         try:
             serializer.is_valid(raise_exception=True)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 登录校验任何异常统一按失败处理（防枚举/不 500）
             # 校验失败（含凭证错误）：统一按登录失败计数并返回通用文案（不回显差异，防账号枚举）。
             # debug 级留异常类型线索（不含凭证/口令），供排障区分「凭证错误」与「序列化器层编程错误」
             logger.debug("login serializer validation failed: %s: %s", type(exc).__name__, exc)

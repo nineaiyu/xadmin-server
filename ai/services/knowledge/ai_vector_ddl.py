@@ -197,7 +197,7 @@ def _advisory_locked(fn: Any, *args: Any) -> None:
         cursor.execute("SELECT pg_advisory_lock(hashtext('xadmin_ai_vector_ddl'))")
         try:
             fn(*args)
-        except Exception:
+        except Exception:  # noqa: BLE001 任何失败都要回滚保存点并释放咨询锁后原样抛出
             if in_atomic:
                 cursor.execute("ROLLBACK TO SAVEPOINT xadmin_ai_vector_ddl_sp")
             raise

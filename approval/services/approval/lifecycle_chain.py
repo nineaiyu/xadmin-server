@@ -18,13 +18,10 @@ from .queries import invalidate_pending_count_cache
 
 def _approve_chain(approval: Any, user: Any, comment: str) -> Any:
     """多级链通过：标记当前级 → 推进下一级；末级通过才落整单终态（供 approve_request 调用）。"""
-    import datetime
-
     from django.db import transaction
     from django.utils import timezone
 
     from approval.models import ApprovalRequest, ApprovalRequestStep, ApprovalRequestStepAction
-    from common.core.config import SysConfig
 
     if approval.status != ApprovalRequest.Status.PENDING:
         return False, _("Only pending requests can be approved")
@@ -106,31 +103,47 @@ def _approve_chain(approval: Any, user: Any, comment: str) -> Any:
             invalidate_pending_count_cache()
             return True, None
         # 末级通过：整单终态 + 令牌有效期（申请人可在有效期内重发原请求）
-        finalized = ApprovalRequest.objects.filter(pk=approval.pk, status=ApprovalRequest.Status.PENDING).update(
-            status=ApprovalRequest.Status.APPROVED,
-            approver=user,
-            approver_display=user_display(user),
-            approved_at=now,
-            expired_at=now + datetime.timedelta(seconds=int(SysConfig.APPROVAL_TOKEN_TTL)),
-            updated_time=now,
-        )
-        if not finalized:
-            # 并发落败：整单已被撤回/驳回/置过期（撤回方只条件更新主单状态、不加锁）。
-            # 终态唯一性优先——通知/事件/自动落库一律不执行，否则 DB 已是 CANCELLED/EXPIRED
-            # 的单仍会收到「已通过」通知并触发业务落库（已撤销的操作被系统代执行）
-            approval.refresh_from_db(fields=["status"])
-            return False, _("Only pending requests can be approved")
-        sync_current_level(approval, None)
+        ok, detail = _finalize_chain_approval(approval, user, now)
+        if not ok:
+            return False, detail
 
-    approval.status = ApprovalRequest.Status.APPROVED
-    approval.approver = user
-    approval.approved_at = now
-    approval.expired_at = now + datetime.timedelta(seconds=int(SysConfig.APPROVAL_TOKEN_TTL))
     invalidate_pending_count_cache()
     notify_applicant(approval, "approved")
     _emit_approval_event("approval.approved", approval)
     # 自动完成：登记了通过后动作的路径在此落库，申请人无需再手动重放
     run_on_approved(approval, user)
+    return True, None
+
+
+def _finalize_chain_approval(approval: Any, user: Any, now: Any) -> Any:
+    """末级通过：主单条件更新为 APPROVED 并同步内存态与当前级（调用方持有事务与行锁）。
+
+    CAS 落败（已被撤回/驳回/置过期）返回错误：终态唯一性优先——通知 / 事件 / 自动落库
+    一律不执行，否则 DB 已是 CANCELLED/EXPIRED 的单仍会收到「已通过」通知并触发业务落库
+    （已撤销的操作被系统代执行）。
+    """
+    import datetime
+
+    from approval.models import ApprovalRequest
+    from common.core.config import SysConfig
+
+    expired_at = now + datetime.timedelta(seconds=int(SysConfig.APPROVAL_TOKEN_TTL))
+    finalized = ApprovalRequest.objects.filter(pk=approval.pk, status=ApprovalRequest.Status.PENDING).update(
+        status=ApprovalRequest.Status.APPROVED,
+        approver=user,
+        approver_display=user_display(user),
+        approved_at=now,
+        expired_at=expired_at,
+        updated_time=now,
+    )
+    if not finalized:
+        approval.refresh_from_db(fields=["status"])
+        return False, _("Only pending requests can be approved")
+    sync_current_level(approval, None)
+    approval.status = ApprovalRequest.Status.APPROVED
+    approval.approver = user
+    approval.approved_at = now
+    approval.expired_at = expired_at
     return True, None
 
 

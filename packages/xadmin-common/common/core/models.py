@@ -127,7 +127,7 @@ class AutoCleanFileMixin:
                     continue
                 item[2].name = item[1]
                 item[2].delete(save=False)
-        except Exception as e:
+        except OSError as e:
             logger.warning(f"remove {self} old file {filelist} failed, {e}")
 
     def __get_filelist(self, obj: Any = None) -> Any:

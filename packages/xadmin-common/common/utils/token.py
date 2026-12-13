@@ -86,7 +86,7 @@ def verify_token_cache(token: Any, key: str, success_once: bool = False) -> Any:
         if values and key == values.get("data", None):
             logger.debug(f"verify_token cache_key:{cache_key} success")
             return values
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 token 缓存读取失败按未命中处理
         logger.error(f"verify_token cache_key:{cache_key} failed Exception:{e}")
         return False
     logger.error(f"verify_token cache_key:{cache_key} failed")

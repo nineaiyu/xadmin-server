@@ -54,7 +54,7 @@ async def notify_at_user_msg(data: dict[str, Any], username: str) -> None:
                         "message_type": "chat_message",
                     }
                     await async_push_message(pk, push_message)
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 通知推送尽力而为，失败不得中断消费循环
                 logger.error(e)
 
 

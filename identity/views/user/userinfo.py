@@ -180,7 +180,7 @@ class UserInfoViewSet(DetailUpdateModelSet, ChoicesAction, UploadFileAction):
                     path=request.path,
                     changes=json.dumps({"result": "failed"}, ensure_ascii=False),
                 )
-            except Exception as e:  # 审计失败不阻断主流程
+            except Exception as e:  # noqa: BLE001 审计失败不阻断口令核验主流程
                 logger.warning(f"write verify-password audit failed:{e}")
             return ApiResponse(code=1002, detail=_("The password is incorrect"), status=400)
         return ApiResponse(detail=_("Verification successful"))

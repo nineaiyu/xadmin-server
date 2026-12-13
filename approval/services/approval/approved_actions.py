@@ -60,8 +60,7 @@ def snapshot_payload(request: Any) -> dict[str, Any]:
         return {}
     try:
         data = request.data
-    except Exception:
-        # request.data 解析失败（如非法 JSON）：按无可比较载荷处理（指纹降级为空）
+    except Exception:  # noqa: BLE001 载荷解析失败按空处理（指纹降级为空，不影响审批判定）
         return {}
     if not isinstance(data, dict):
         return {}
@@ -110,7 +109,7 @@ def run_on_approved(approval: Any, user: Any) -> None:
                     )
                     approval.auto_completed = True
                     approval.consume_time = now
-        except Exception:
+        except Exception:  # noqa: BLE001 业务回写异常回滚事务后终止，交由人工处理
             logger.exception("on approved handler raised. approval:%s", approval.pk)
             return
         if ok:

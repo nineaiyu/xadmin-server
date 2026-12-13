@@ -209,7 +209,7 @@ class SearchFieldsAction:
         try:
             filterset_class = self.filterset_class.get_filters()
             filter_fields = self.filterset_class.get_fields().keys()
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 filterset 构建失败由调用方转失败码
             # 整体无法构建（filterset 配置异常等）：由调用方转失败码
             logger.error(f"get search-field failed {e}")
             return None
@@ -250,7 +250,7 @@ class SearchFieldsAction:
                         **({"choices_truncated": True} if choices_truncated else {}),
                     }
                 )
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 search-field 构建失败记录后继续
                 logger.error(f"get search-field failed. field:{field_name} error:{e}")
                 continue
         try:
@@ -280,7 +280,7 @@ class SearchFieldsAction:
                         "default": order_choices[0][0],
                     }
                 )
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 ordering 段失败不影响已收集字段
             # ordering 段失败不影响已收集的字段元数据
             logger.error(f"get search-field ordering failed {e}")
         return results

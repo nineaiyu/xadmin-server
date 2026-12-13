@@ -121,7 +121,7 @@ def magic_call_in_times(
                     f"exec {func} finished. time:{time.time() - start_time}  cache_key:{cache_key} result:{res}"
                 )
                 status = True
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 并发去重：记录失败结果并返回状态
                 res = str(e)
                 logger.info(f"exec {func} failed. time:{time.time() - start_time}  cache_key:{cache_key} Exception:{e}")
                 status = False

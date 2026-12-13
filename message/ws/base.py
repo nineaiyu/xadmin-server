@@ -118,7 +118,7 @@ class AsyncJsonWebsocket(AsyncWebsocketConsumer):
         if text_data:
             try:
                 content = await self.decode_json(text_data)
-            except Exception as e:
+            except (json.JSONDecodeError, TypeError, UnicodeDecodeError) as e:
                 logger.error("failed to decode json", exc_info=e)
                 return
             if not isinstance(content, dict):

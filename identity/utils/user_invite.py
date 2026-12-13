@@ -133,7 +133,7 @@ def send_invite(user: Any, request: Any = None) -> str:
         from common.tasks import send_mail_async
 
         send_mail_async.delay(str(title), str(message), [user.email], html_message=str(message))
-    except Exception:
+    except Exception:  # noqa: BLE001 邮件队列异常不阻断邀请创建
         logger.warning("send invite mail failed. user: %s", user, exc_info=True)
     logger.info("invite user %s (pending)", user.username)
     return token

@@ -102,7 +102,7 @@ class MagicCacheData:
                     cache.set(cache_key, {"status": "ready", "c_time": n_time}, placeholder_ttl)
                     try:
                         data = func(*args, **kwargs)
-                    except Exception as e:
+                    except Exception as e:  # noqa: BLE001 异常时清占位后原样上抛，不缓存空结果
                         # 关键：异常时清除占位，下一次调用重新计算，不缓存空结果
                         cache.delete(cache_key)
                         logger.error(

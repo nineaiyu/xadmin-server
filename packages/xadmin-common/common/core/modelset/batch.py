@@ -130,7 +130,7 @@ class BatchDestroyAction:
                     success.append(row_pk)
                 else:
                     failures.append({"pk": row_pk, "reason": str(_("Not deleted"))})
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 单条删除失败记入失败清单，继续批量
                 logger.error(f"failed to destroy instance {instance} with error {e}")
                 failures.append({"pk": row_pk, "reason": _batch_error_message(e)})
         return ApiResponse(

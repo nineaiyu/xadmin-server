@@ -363,7 +363,7 @@ class SendVerifyCodeAPIView(GenericAPIView):
             # 业务校验失败（ValidateError 等），异常文案本身面向用户
             LoginIpBlockUtil(ipaddr).set_block_if_need()
             return ApiResponse(code=1001, detail=str(e.detail))
-        except Exception:
+        except Exception:  # noqa: BLE001 未预期异常转可读失败文案（不向客户端泄露内部细节）
             # 未预期异常不向客户端暴露内部细节
             logger.exception("Send verify code check failed")
             LoginIpBlockUtil(ipaddr).set_block_if_need()
@@ -387,7 +387,7 @@ class SendVerifyCodeAPIView(GenericAPIView):
             # 限流（CodeSendOverRate）等控制流异常必须原样上抛：中间件映射成 429，
             # 不能被下面的兜底吞成 1002
             raise
-        except Exception:
+        except Exception:  # noqa: BLE001 投递通道异常类型由 SMTP/短信网关决定，统一转可读文案
             # 连接类异常：SMTP / 短信网关不可达抛的是连接类异常（不是 ValueError），
             # 以前会直接 500 且把内部地址抛给前端；改为可读文案 + 服务端完整堆栈
             logger.warning("Send verify code transport failed", exc_info=True)

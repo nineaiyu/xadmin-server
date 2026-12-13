@@ -85,10 +85,10 @@ class Subscription:
 
                     with safe_db_connection():
                         _next(item)
-                except Exception as e:
+                except Exception as e:  # noqa: BLE001 订阅消息处理异常记录后继续
                     error(msg, item)
                     logger.error(f"Subscribe handler handle msg error: {e}")
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 订阅循环异常记录后决定是否退出
             if self.unsubscribed:
                 logger.debug("Subscription unsubscribed")
             else:
@@ -98,13 +98,13 @@ class Subscription:
 
         try:
             complete()
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 complete 回调异常仅记录
             logger.error(f"Complete subscribe error: {e}")
             pass
 
         try:
             self.unsubscribe()
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 关闭 Redis 观察者异常仅记录
             logger.error(f"Redis observer close error: {e}")
 
     def keep_handle_msg(self, _next: Any, error: Any, complete: Any) -> Any:
@@ -118,7 +118,7 @@ class Subscription:
         logger.info(f"Unsubscribed from channel: {self.sub}")
         try:
             self.sub.close()
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 退订异常仅告警
             logger.warning(f"Unsubscribe msg error: {e}")
 
     def retry(self, _next: Any, error: Any, complete: Any) -> None:
@@ -130,7 +130,7 @@ class Subscription:
                 self.unsubscribe()
                 self.pb.resubscribe(_next, error, complete)
                 break
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 订阅重试异常记录后继续重试
                 logger.error(f"Retry #{times} {self.ch} subscribe channel error: {e}")
                 times += 1
                 time.sleep(times * 2)

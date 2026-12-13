@@ -158,6 +158,10 @@ jobs:
         # 防超长函数回潮：≥100 行新增即失败；存量基线只减不增（AST 计行）
         run: python scripts/check_function_length.py
 
+      - name: Check undocumented broad exceptions
+        # 宽泛异常只减不增：未声明（无 noqa 理由）的 except Exception / 裸 except 新增或增长即失败
+        run: python scripts/check_broad_exceptions.py
+
       - name: Check ledger ids in source
         # 防台账编号回潮：ADR 决策编号与任务编号只允许出现在提交信息与 docs/ 台账本体
         run: python scripts/check_ledger_ids.py

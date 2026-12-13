@@ -45,9 +45,9 @@ def invalidate_data_permission_grants_cache() -> None:
         # 版本键不存在（尚未初始化 / 被清理）：直接写 2，让可能存在的版本 1 条目全部不可达
         try:
             cache.set(GRANTS_CACHE_VERSION_KEY, 2, None)
-        except Exception:
+        except Exception:  # noqa: BLE001 数据权限缓存故障降级并告警，不阻断查询
             logger.warning("reset data permission grants cache version failed", exc_info=True)
-    except Exception:
+    except Exception:  # noqa: BLE001 数据权限缓存故障降级并告警，不阻断查询
         logger.warning("invalidate data permission grants cache failed", exc_info=True)
 
 
@@ -55,14 +55,14 @@ def _grants_cache_version() -> Any:
     """当前授权池缓存版本号；缓存不可用时返回 None（调用方跳过缓存直查）。"""
     try:
         version = cache.get(GRANTS_CACHE_VERSION_KEY)
-    except Exception:
+    except Exception:  # noqa: BLE001 数据权限缓存故障降级并告警，不阻断查询
         logger.warning("read data permission grants cache version failed", exc_info=True)
         return None
     if version is None:
         version = 1
         try:
             cache.set(GRANTS_CACHE_VERSION_KEY, version, None)
-        except Exception:
+        except Exception:  # noqa: BLE001 数据权限缓存故障降级并告警，不阻断查询
             logger.warning("init data permission grants cache version failed", exc_info=True)
     return version
 
@@ -82,7 +82,7 @@ def _load_grants(user_obj: Any, dq: Any, scope_key: str = "") -> Any:
     if version is not None:
         try:
             cached = cache.get(cache_key)
-        except Exception:
+        except Exception:  # noqa: BLE001 数据权限缓存故障降级并告警，不阻断查询
             cached = None
             logger.warning("read data permission grants cache failed", exc_info=True)
         if cached is not None and all(isinstance(item, dict) and "menu_ids" in item for item in cached):
@@ -124,7 +124,7 @@ def _load_grants(user_obj: Any, dq: Any, scope_key: str = "") -> Any:
                 [{"rules": g.rules, "mode_type": g.mode_type, "menu_ids": sorted(g.menu_ids)} for g in grants],
                 GRANTS_CACHE_TTL,
             )
-        except Exception:
+        except Exception:  # noqa: BLE001 数据权限缓存故障降级并告警，不阻断查询
             logger.warning("cache data permission grants failed", exc_info=True)
     return grants
 

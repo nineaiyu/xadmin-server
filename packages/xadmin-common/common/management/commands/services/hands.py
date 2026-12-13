@@ -63,7 +63,7 @@ def check_database_connection() -> None:
             # （2026-09-18 部署实测：GinIndex 检查失败曾重试刷屏 60s×N 轮后才退出，启动即挂死）
             logger.error(f"System check failed (deterministic, not retrying): {exc}")
             sys.exit(12)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 启动命令异常记录后重试
             logger.warning(f"Unexpect error occur: {str(exc)}")
         time.sleep(1)
     logger.error("Connection database failed, exit")
@@ -75,7 +75,7 @@ def perform_db_migrate() -> None:
     logger.info("Migrate model change to database ...")
     try:
         management.call_command("migrate")
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 migrate 失败记录并以退出码终止
         logger.error(f"Perform migrate failed, {e} exit")
         sys.exit(11)
 
@@ -98,7 +98,7 @@ def collect_static() -> None:
     try:
         management.call_command("collectstatic", "--no-input", "-c", verbosity=0, interactive=False)
         logger.info("Collect static files done")
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 collectstatic 失败不阻断启动
         # 收集失败仅跳过（不阻断启动；静态缺失可在页面层/部署时发现），保留告警便于定位
         logger.warning(f"Collect static files failed: {exc}")
 
@@ -127,7 +127,7 @@ def download_ip_db(force: bool = False) -> None:
         os.makedirs(os.path.dirname(path), exist_ok=True)
         try:
             download_file(src, path)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 IP 库下载失败不阻断启动
             # 单库下载失败不阻断启动（IP 归属查询按缺库降级），失败保留告警线索
             logger.warning(f"Download ip db failed: {path}, {exc}")
 
@@ -135,7 +135,7 @@ def download_ip_db(force: bool = False) -> None:
 def expire_caches() -> None:
     try:
         management.call_command("expire_caches", "config_*")
-    except Exception:
+    except Exception:  # noqa: BLE001 缓存清理失败不阻断启动（缓存本身有 TTL 兜底）
         # 缓存过期清理失败：不阻断启动（缓存本身有 TTL 兜底）
         pass
 
@@ -147,7 +147,7 @@ def check_settings() -> None:
             Setting.objects.exists()
             time.sleep(1)
             return
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 启动命令异常记录后重试
             logger.warning(f"Unexpect error occur: {str(exc)}, retry")
         time.sleep(1)
     logger.error("check settings database failed, exit")
@@ -177,7 +177,7 @@ def check_permission_gaps() -> None:
                 f"检测到 {len(gaps)} 条权限点缺口（非超管将 403），运行 `python manage.py sync_menu_permissions` 修复；"
                 f"示例：{first_method} {first_route.url}"
             )
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 权限点自检失败仅告警
         logger.warning(f"权限点自检跳过：{exc}")
 
 

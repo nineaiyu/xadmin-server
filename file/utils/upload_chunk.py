@@ -315,8 +315,7 @@ def complete_session(user_obj: Any, session_pk: Any, *, declared_md5: str = "") 
         # 分片属于另一份内容（串会话/损坏）：整个会话不可复用，作废并清理分片
         _transition_and_purge(session, UploadSession.Status.ABORTED, from_status=UploadSession.Status.MERGING)
         raise
-    except Exception:
-        # 其余失败（声明 md5 不符 / 存储抖动）：会话仍可复用——认领退回 PENDING
+    except Exception:  # noqa: BLE001 合并失败须退回 PENDING 保留可复用会话后原样抛出
         UploadSession.objects.filter(pk=session_pk, status=UploadSession.Status.MERGING).update(
             status=UploadSession.Status.PENDING, updated_time=timezone.now()
         )

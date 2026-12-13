@@ -184,8 +184,7 @@ class AiProfile(DbAuditModel, DbUuidModel):
         try:
             typed_value: str = signer.decrypt(self.api_key)
             return typed_value
-        except Exception:
-            # 解密失败（密钥轮换/密文损坏）：按未配置处理，不炸调用链
+        except Exception:  # noqa: BLE001 密文损坏 / 密钥轮换按未配置处理，不阻断 AI 调用链
             return ""
 
     @api_key_plain.setter

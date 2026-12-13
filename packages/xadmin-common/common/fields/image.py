@@ -69,7 +69,7 @@ class ProcessedImageFieldFile(ImageFieldFile):
                 for i in self.field.scales:
                     self.name = f"{name.split('.')[0]}_{i}.jpg"
                     super().delete(False)
-            except Exception:
+            except OSError:
                 # 缩略图派生文件缺失/删除失败：忽略（主文件删除继续）
                 pass
         self.name = name

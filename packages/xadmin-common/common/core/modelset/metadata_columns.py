@@ -123,7 +123,7 @@ class SearchColumnsAction:
         if ordering_fields is None and callable(getattr(self, "get_ordering_fields", None)):
             try:
                 ordering_fields = self.get_ordering_fields(request)
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 ordering 字段构建失败记录后继续
                 logger.error(f"get ordering fields failed {e}")
                 ordering_fields = None
         if ordering_fields == "__all__":

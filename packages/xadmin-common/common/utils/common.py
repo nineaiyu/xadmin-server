@@ -61,7 +61,7 @@ def get_docker_mem_usage_if_limit() -> float | None:
                 except OSError:
                     inactive_file = 0
                 return ((usage_bytes - inactive_file) / limit_bytes) * 100
-    except (OSError, ValueError):
+    except (OSError, ValueError, psutil.Error):
         pass
     try:
         with open("/sys/fs/cgroup/memory/memory.limit_in_bytes") as f:
@@ -87,8 +87,8 @@ def get_docker_mem_usage_if_limit() -> float | None:
             inactive_file_v1 = int(inactive_file_v1)
         return ((usage_in_bytes - inactive_file_v1) / limit_in_bytes) * 100
 
-    except Exception:
-        # 磁盘用量读取失败：返回 None，调用方按「未知」处理（监控非关键路径）
+    except (OSError, ValueError, TypeError, IndexError, ZeroDivisionError, psutil.Error):
+        # 容量/用量读取失败（含 psutil 采样异常）：返回 None，调用方按「未知」处理（监控非关键路径）
         return None
 
 
@@ -107,7 +107,7 @@ def get_net_io_bytes() -> tuple[int, int]:
     try:
         net = psutil.net_io_counters()
         return int(net.bytes_sent), int(net.bytes_recv)
-    except Exception:
+    except psutil.Error:
         # 网卡计数不可用：返回零值（监控采集降级，不阻断心跳）
         return 0, 0
 

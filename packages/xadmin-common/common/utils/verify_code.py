@@ -126,7 +126,7 @@ class SendAndVerifyCodeUtil:
             if not self.code:
                 self.__generate()
             self.__send()
-        except Exception:
+        except Exception:  # noqa: BLE001 发送失败必须清码后原样上抛
             self.__clear()
             raise
 
@@ -232,7 +232,7 @@ class TokenTempCache:
             return None
         try:
             return value.get("data", None)
-        except Exception as e:
+        except AttributeError as e:
             logger.error(e, exc_info=True)
             return None
 

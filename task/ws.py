@@ -134,7 +134,7 @@ class TaskLogNotify(AsyncJsonWebsocket):
                 await asyncio.sleep(interval)
         except asyncio.CancelledError:
             raise
-        except Exception:
+        except Exception:  # noqa: BLE001 推送循环异常只记录，连接照常关闭
             logger.exception("TaskLog push failed: %s", self.pk)
         finally:
             if not self.disconnected:

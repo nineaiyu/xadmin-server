@@ -105,7 +105,7 @@ class Command(BaseCommand):
                 object_count=queryset.count(),
                 fields=fields,
             )
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 导出失败必须包装成 CommandError 中止（清理半成品文件）
             # 导出失败必须中止：静默继续会产出截断文件，分层导出随后读到半截 JSON
             if stream:
                 stream.close()

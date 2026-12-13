@@ -202,7 +202,7 @@ class ControlledLookupFilterBackend(BaseFilterBackend):
                     return False
                 raise ValueError(f"invalid boolean: {value!r}")
             return model_field.to_python(value)
-        except Exception as exc:
+        except (ValidationError, ValueError, TypeError) as exc:
             raise RestValidationError(_("Invalid filter value for %(field)s") % {"field": model_field.name}) from exc
 
 

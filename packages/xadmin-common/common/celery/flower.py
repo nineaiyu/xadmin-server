@@ -60,7 +60,7 @@ class CeleryFlowerAPIView(GenericAPIView):
                 remote_url,
                 {"headers": {"Authorization": f"Basic {basic_auth}"}, "timeout": (3, 10)},
             )
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 flower 不可用时仅告警
             logger.warning(f"celery flower service unavailable. {e}")
             msg = _("<h3>Celery flower service unavailable. Please contact the administrator</h3>")
             response = HttpResponse(msg)

@@ -117,7 +117,7 @@ class BaseViewSet:
                 related = select_related if model_field.many_to_one or model_field.one_to_one else prefetch_related
                 if source not in related:
                     related.append(source)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 prefetch 自动推断失败仅告警
             logger.warning(f"auto infer prefetch related fields failed on {self.__class__.__name__}: {e}")
         self._serializer_related_fields = (select_related, prefetch_related)
         return self._serializer_related_fields

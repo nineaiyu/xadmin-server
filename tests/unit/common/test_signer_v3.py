@@ -58,7 +58,7 @@ def test_v3_ciphertext_not_readable_by_legacy_cipher():
     token = AESCipherV3(KEY).encrypt("payload")
     try:
         out = AESCipher(KEY).decrypt(token)
-    except Exception:
+    except Exception:  # noqa: BLE001 旧路径解密失败形态不唯一，只要解不出即满足断言
         out = None
     assert out != "payload"
 

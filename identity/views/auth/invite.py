@@ -122,7 +122,7 @@ class InviteAcceptAPIView(GenericAPIView):
         if settings.SECURITY_INVITE_ENCRYPTED_ENABLED:
             try:
                 password = AESCipherV2(token).decrypt(password)
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 解密失败按受控拒绝（不泄露令牌/密文差异）
                 logger.warning("invite accept password decrypt failed. user: %s, error: %s", user.username, e)
                 password = ""
             if not password:

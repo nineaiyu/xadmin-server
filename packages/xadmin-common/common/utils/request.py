@@ -41,8 +41,7 @@ def get_request_user(request: Any) -> Any:
         if auth_result is None:  # 未命中凭证时沿用「抛错进入 refresh 兜底」的既有语义
             raise ValueError("authentication failed")
         user, token = auth_result
-    except Exception:
-        # 访问令牌不可用（过期/非法/未携带）：进入 refresh 兜底链路
+    except Exception:  # noqa: BLE001 访问令牌后端可抛任意异常：进入 refresh 兜底链路
         try:
             body = getattr(request, "request_data", {})
             refresh_token = body.get("refresh")
@@ -52,7 +51,7 @@ def get_request_user(request: Any) -> Any:
                     kernel_required_setting("REST_FRAMEWORK").get("DEFAULT_AUTHENTICATION_CLASSES")[0]
                 )()
                 user = auth_class.get_user(token)
-        except Exception:
+        except Exception:  # noqa: BLE001 refresh 后端可抛任意异常：按匿名用户降级
             # refresh 令牌同样不可用：按匿名用户处理（由视图权限决定 401）。
             # 留一条 debug 痕迹：解析服务异常（区别于令牌无效）曾被静默吞掉，
             # 依赖方排障时无法区分「无凭证」与「解析链路故障」
@@ -162,7 +161,7 @@ def get_request_data(request: Any) -> Any:
             body = request.body
             if body:
                 data = json.loads(body)
-        except Exception:
+        except (json.JSONDecodeError, UnicodeDecodeError, TypeError):
             # 请求体非 JSON：按原始载荷处理（日志用途，不阻断请求）
             pass
         if not isinstance(data, dict):
@@ -250,8 +249,7 @@ def get_verbose_name(queryset: Any = None, view: Any = None, model: Any = None) 
             model = view.get_serializer().Meta.model
         if model and not verbose_name:
             verbose_name = model._meta.verbose_name
-    except Exception:
-        # 视图模型推断不可用：返回调用方传入的缺省值
+    except Exception:  # noqa: BLE001 视图模型推断不可用：返回调用方缺省值
         pass
     return model, verbose_name
 

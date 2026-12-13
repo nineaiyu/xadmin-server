@@ -225,7 +225,7 @@ class ImportAsyncAction(ExportImportThrottleMixin):
         try:
             parser.serializer_cls = self.get_serializer_class()
             parser.serializer_fields = parser.serializer_cls().fields
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 解析器探测失败按不支持导入降级
             logger.debug(e, exc_info=True)
             return ApiResponse(code=1001, detail=_("The resource does not support imports!"))
         parser.check_content_length(request.META)
@@ -237,7 +237,7 @@ class ImportAsyncAction(ExportImportThrottleMixin):
         stream_data = stream_data.strip(codecs.BOM_UTF8)
         try:
             column_titles = list(parser.get_column_titles(parser.generate_rows(stream_data)))
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 文件解析失败统一转 ParseError
             logger.error(e, exc_info=True)
             raise ParseError(_("Parse file error: {}").format(str(e))) from e
         return ApiResponse(

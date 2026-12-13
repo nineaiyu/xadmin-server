@@ -248,7 +248,7 @@
 
 | 项 | 当前基线 | 守护 |
 |---|---|---|
-| 宽泛异常吞噬（`except Exception`） | 余量只减不增（存量已治理 36+ 处） | 随改动面清理 + code review |
+| 宽泛异常吞噬（`except Exception`） | **未声明面已清零（2026-12-13）**：扫描面（含 approval）基线 0，全仓未声明 0 处，新增即失败；明细见 D-10 | `scripts/check_broad_exceptions.py`（CI + 基线只减不增） |
 | 前端 `as unknown as` | **0 处（2026-10-11 清零）** | `scripts/check-as-unknown.mjs` |
 | 前端超长 hook | **基线清零（2026-10-11）**：≥240 行 0 个、≥120 行 0 个（四个超长 hook 已按域拆分） | 行数门禁 |
 | 后端超长函数 | **基线清零（2026-10-11）**：`scripts/check_function_length.py`（AST 计行，≥100 行即失败、基线只减不增）；两存量项（113 / 111）已按产物族 / 风险族拆分达标，超阈值函数 0 个 | `scripts/check_function_length.py` |

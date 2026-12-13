@@ -275,7 +275,7 @@ def remove_file(name: str) -> None:
         else:
             os.remove(name)
         logger.info(f"remove {name} success")
-    except Exception as e:
+    except OSError as e:
         # FileNotFoundError is raised if the file or directory was removed
         # concurrently.
         logger.warning(f"remove {name} failed {e}")
@@ -382,7 +382,7 @@ class AESCipherV2:
             cipher = AES.new(key, AES.MODE_GCM, nonce=iv)
             plain = cipher.decrypt_and_verify(body[: -self.V2_TAG_LENGTH], body[-self.V2_TAG_LENGTH :])
             return plain.decode("utf-8")
-        except Exception:
+        except (ValueError, TypeError):
             # GCM 认证失败 / 格式非法：返回空串，交由业务层按解密失败处理
             return ""
 
@@ -397,7 +397,7 @@ class AESCipherV2:
             frame = sys._getframe(depth)
             code = frame.f_code
             return f"{code.co_filename.rsplit('/', 1)[-1]}:{frame.f_lineno} {code.co_name}"
-        except Exception:  # 栈深度不足或实现无 _getframe：观测信息降级，不影响解密
+        except (AttributeError, ValueError):  # 栈深度不足或实现无 _getframe：观测信息降级，不影响解密
             return "unknown"
 
     @staticmethod
@@ -409,7 +409,7 @@ class AESCipherV2:
         """
         try:
             return bool(kernel_setting("SECURITY_AES_V1_DECRYPT_ENABLED"))
-        except Exception:
+        except Exception:  # noqa: BLE001 读不到配置时保持默认开启（兼容存量前端密文）
             # 读不到配置时保持默认开启（兼容存量前端密文；显式关闭要求配置可达）
             return True
 

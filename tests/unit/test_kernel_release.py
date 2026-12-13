@@ -231,6 +231,17 @@ class TestSupplyChainWiring:
         # Release 附件上传仍走 contents：确认既有 softprops 步骤未被破坏
         assert "contents: write" in text and _uses_action(text, "softprops/action-gh-release", "v3")
 
+    def test_server_sbom_audits_locked_requirements(self):
+        """服务端 SBOM 必须以锁定的 requirements.txt 为审计面。
+
+        回归根因：漏传 ``-r requirements.txt`` 时 pip-audit 审计的是 CI runner 自身环境，
+        发布出去的 SBOM 只剩 pip-audit 工具链依赖，不含 Django / Celery 等运行时组件。
+        """
+        text = BUILD_IMAGE_WORKFLOW.read_text(encoding="utf-8")
+        assert "pip-audit -r requirements.txt -f cyclonedx-json" in text, (
+            "服务端 SBOM 生成必须指定 -r requirements.txt（uv export 产物），否则审计面是 CI 环境"
+        )
+
     def test_client_build_image_workflow_attests_image_provenance(self):
         if not CLIENT_BUILD_IMAGE_WORKFLOW.is_file():
             pytest.skip("xadmin-client 仓库未检出（单仓检出守卫）")
