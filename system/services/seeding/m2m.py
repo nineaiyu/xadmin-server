@@ -159,11 +159,11 @@ def apply_m2m_relations(batches: Any, *, using: Any = DEFAULT_DB_ALIAS) -> int:
         manager = through._default_manager.using(using)
 
         wanted = [parent_pk.to_python(value) for value in dict.fromkeys(batch.parents)]
+        # 存在性判定用 base manager：与 loaddata 口径一致（raw 保存不看软删管理器），
+        # 回收站里的父行同样会被种子刷新 m2m，而不是被判定「不存在」后静默跳过
         present = {
             str(value)
-            for value in model._default_manager.using(using)
-            .filter(pk__in=wanted)
-            .values_list(parent_pk.name, flat=True)
+            for value in model._base_manager.using(using).filter(pk__in=wanted).values_list(parent_pk.name, flat=True)
         }
         parents = [value for value in wanted if str(value) in present]
         if not parents:

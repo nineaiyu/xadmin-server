@@ -352,3 +352,33 @@ class TestGrantsCache:
         dept.is_active = False
         dept.save(update_fields=["is_active"])
         assert get_filter_queryset(Book.objects.all(), normal_user).count() == 0
+
+
+class TestGrantsCacheVersion:
+    """版本键缺失时必须换新版本：固定初值会让撤销前的缓存快照重新可达（fail-open）。"""
+
+    def test_missing_version_never_reuses_fixed_value(self):
+        from django.core.cache import cache
+
+        from common.core.filter import GRANTS_CACHE_VERSION_KEY, _grants_cache_version
+
+        cache.delete(GRANTS_CACHE_VERSION_KEY)
+        version = _grants_cache_version()
+        assert version != 1
+        cache.delete(GRANTS_CACHE_VERSION_KEY)
+        assert _grants_cache_version() != version
+
+    def test_invalidate_without_version_key_switches_generation(self):
+        from django.core.cache import cache
+
+        from common.core.filter import (
+            GRANTS_CACHE_VERSION_KEY,
+            _grants_cache_version,
+            invalidate_data_permission_grants_cache,
+        )
+
+        cache.delete(GRANTS_CACHE_VERSION_KEY)
+        before = _grants_cache_version()
+        cache.delete(GRANTS_CACHE_VERSION_KEY)
+        invalidate_data_permission_grants_cache()
+        assert cache.get(GRANTS_CACHE_VERSION_KEY) not in (None, 1, before)

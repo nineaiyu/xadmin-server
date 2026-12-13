@@ -12,7 +12,7 @@ from django.utils.module_loading import import_string
 from common.core.url_inventory import get_all_url_dict, get_doc_first_line, permission_path_matches
 from common.utils import get_logger
 from system.models import Menu, ModelLabelField
-from system.utils.platform.menu import MENU_TITLE_MAX, get_view_permissions
+from system.utils.platform.menu import MENU_TITLE_MAX, _truncate_title, get_view_permissions
 
 from .constants import DEAD_ENDPOINT_PREFIXES
 from .declarations import (
@@ -351,8 +351,12 @@ def refresh_titles(routes: Any, perms: Any = None, *, dry_run: bool = False) -> 
                 for entry in get_view_permissions(route.view, suffix)
             }
         entry = canonical_cache[cache_key].get((route.url, method))
+        # 兜底标题用视图类名（与 get_view_permissions 的回落口径一致），
+        # 不写完整模块路径：`system.views.admin.menu.MenuViewSet` 会突破 24 字上限，
+        # 一旦落库被固化，菜单树与授权选择器排版会被撑破
+        fallback_title = route.view.rsplit(".", 1)[-1]
         if entry is not None:
-            new_title = entry["description"] or route.view
+            new_title = entry["description"] or fallback_title
         else:
             # 普通 ViewSet（非 GenericViewSet）的 action 不在 get_view_permissions
             # 的映射面内：按与生成器相同的回落顺序（action 首行 → 视图首行）取值。
@@ -360,12 +364,11 @@ def refresh_titles(routes: Any, perms: Any = None, *, dry_run: bool = False) -> 
                 view_cls = import_string(route.view)
             except Exception:  # noqa: BLE001 视图导入失败（含可选依赖缺失）时跳过该路由
                 continue
-            action = getattr(view_cls, (route.actions or {}).get(method.lower()) or "", None)
-            new_title = (
-                get_doc_first_line(getattr(action, "__doc__", None))
-                or get_doc_first_line(getattr(view_cls, "__doc__", None))
-                or route.view
-            ).rstrip("。")
+            handler = (route.actions or {}).get(method.lower())
+            action = getattr(view_cls, handler, None) if handler else None
+            # action 缺失时不能取 None.__doc__（"The type of the None singleton." 会被写成标题）
+            action_doc = get_doc_first_line(action.__doc__) if action is not None else ""
+            new_title = _truncate_title(action_doc or get_doc_first_line(view_cls.__doc__) or fallback_title)
         meta = perm.meta
         if meta is None or not meta.title or meta.title.startswith("menus."):
             continue

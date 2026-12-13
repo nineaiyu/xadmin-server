@@ -28,6 +28,28 @@ from typing import Any
 SHARED_LIST_SUFFIXES: set[str] = set()
 PARENT_FALLBACK_SUFFIXES: set[str] = set()
 
+#: 对象级详情动作：权限点 path 中的正则主键组（``(?P<pk>[^/.]+)``）只允许覆盖这些动作。
+#: 自定义单段 action（export-data / import-data / recycle 等）必须持有自己的权限点，
+#: 否则「只看详情」的权限会被当作 pk 段覆盖进来（详情读 ⇒ 全表导出）。
+DETAIL_ACTIONS = frozenset({"retrieve", "update", "partial_update", "destroy"})
+
+
+def pattern_covers_action(pattern: str, action: Any, url: str) -> bool:
+    """正则型权限点是否允许覆盖当前视图动作。
+
+    把请求末段替换为哨兵后权限点仍命中，说明该权限点是「通配主键组」吞掉了
+    这一整段（详情权限 ``.../(?P<pk>[^/.]+)$`` 命中 ``/user/export-data``）；
+    此时只有对象级详情动作可以放行。带子资源字面量段的动作权限
+    （``.../(?P<pk>[^/.]+)/approve$``、``...(status|metrics)$``）替换末段后
+    不再命中，不受影响。
+    """
+    if not action or action in DETAIL_ACTIONS or "(" not in pattern:
+        return True
+    from common.core.url_inventory import permission_path_matches
+
+    probe = f"{str(url).rsplit('/', 1)[0]}/__xadmin_action_probe__"
+    return not permission_path_matches(pattern, probe)
+
 
 @dataclass(frozen=True)
 class SharedPermissionSpec:
@@ -199,7 +221,10 @@ def _registering_action(register: Any, **action_kwargs: Any) -> Any:
     from rest_framework.decorators import action
 
     def decorator(func: Any) -> Any:
-        url_path = action_kwargs.get("url_path") or func.__name__.replace("_", "-")
+        # DRF 的缺省 url_path 就是方法名本身（不替换下划线，见 rest_framework.decorators.action）：
+        # 这里必须同规则，否则注册表登记 search-columns 而路由实际是 search_columns，
+        # 后缀不被剥离 → 该端点对非超管恒 403。
+        url_path = action_kwargs.get("url_path") or func.__name__
         register(url_path)
         return action(**action_kwargs)(func)
 

@@ -56,6 +56,27 @@ class TestMultipartFieldNames:
         assert request._read_started is False, "超限请求不应触发正文读取"
 
 
+class TestOversizedOrUnreadableBody:
+    def test_unreadable_body_degrades_without_raising(self):
+        """超大请求体（RequestDataTooBig）不得让审计解析抛异常。
+
+        中间件在 process_response 阶段解析审计正文，异常会把本应返回的
+        403/405 改写成 500；审计读取失败只能降级为空载荷。
+        """
+        from django.core.exceptions import RequestDataTooBig
+
+        class _Request:
+            META = {"CONTENT_TYPE": "application/json"}
+            GET = {}
+            POST = {}
+
+            @property
+            def body(self):
+                raise RequestDataTooBig("body exceeded DATA_UPLOAD_MAX_MEMORY_SIZE")
+
+        assert get_request_data(_Request()) == {}
+
+
 class TestDrfParsingStillWorks:
     """读正文之后的 DRF 解析链：点号键展开仍在（回归护栏）。"""
 

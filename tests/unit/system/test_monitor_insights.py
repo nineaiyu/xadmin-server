@@ -278,6 +278,34 @@ class TestHistoryDbAggregation:
         assert rates["summary"]["net_recv_rate"] == {"min": None, "max": None, "avg": None, "last": None}
 
 
+class TestMonitorResilience:
+    def test_far_future_window_iso_does_not_overflow(self):
+        """9999-12-31T23:59:59Z 在 +08:00 本地化会越界：监控查询不得 500。"""
+        from system.services.monitor.history import _iso
+
+        moment = datetime.datetime(9999, 12, 31, 23, 59, 59, tzinfo=datetime.UTC)
+        with timezone.override("Asia/Shanghai"):
+            assert _iso(moment) == moment.isoformat()
+
+    def test_celery_broker_failure_returns_error_payload(self, monkeypatch):
+        """broker 不可达时 celery 采集必须降级为 error 载荷，不能把面板打成 500。"""
+        from server import celery as celery_server
+        from system.services.monitor.metrics import collect_celery_status
+
+        class _BrokenInspect:
+            def stats(self):
+                raise RuntimeError("broker down")
+
+            def active(self):
+                raise RuntimeError("broker down")
+
+            def reserved(self):
+                raise RuntimeError("broker down")
+
+        monkeypatch.setattr(celery_server.app.control, "inspect", lambda timeout=1: _BrokenInspect())
+        assert collect_celery_status() == {"workers": [], "total": 0, "error": "RuntimeError"}
+
+
 class TestHealthSummary:
     def test_critical_resource_and_degraded_celery(self):
         from system.services.monitor import metrics

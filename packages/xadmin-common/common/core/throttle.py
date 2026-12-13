@@ -6,6 +6,7 @@
 # date : 6/2/2023
 
 
+import hashlib
 from typing import Any
 
 from rest_framework.throttling import AnonRateThrottle, SimpleRateThrottle, UserRateThrottle
@@ -80,7 +81,13 @@ class ClientScopedThrottle(SimpleRateThrottle):
         # JSON 解析产物与 QueryDict 均为 dict 子类；其余形态（None 等）直接走 IP 维度
         client_id = str(data.get("client_id") or "").strip() if isinstance(data, dict) else ""
         if client_id:
-            ident = f"client_{client_id}"
+            # client_id 来自未校验的请求体：超长值会生成等长缓存键，匿名端点可借此
+            # 放大 Redis 内存；超过可读长度改用摘要（保留 client_ 前缀便于排查）
+            ident = (
+                f"client_{client_id}"
+                if len(client_id) <= 64
+                else f"client_{hashlib.sha256(client_id.encode()).hexdigest()}"
+            )
         else:
             ident = f"ip_{get_request_ip(request)}"
         return self.cache_format % {"scope": self.scope, "ident": ident}

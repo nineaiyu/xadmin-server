@@ -9,6 +9,7 @@ from types import SimpleNamespace
 from typing import Any
 
 from django.core.cache import cache
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db.models import (
     Q,
     QuerySet,
@@ -42,9 +43,11 @@ def invalidate_data_permission_grants_cache() -> None:
     try:
         cache.incr(GRANTS_CACHE_VERSION_KEY)
     except ValueError:
-        # 版本键不存在（尚未初始化 / 被清理）：直接写 2，让可能存在的版本 1 条目全部不可达
+        # 版本键不存在（尚未初始化 / 被清理）：写入不可复现的随机值，让任何旧版本
+        # 条目全部不可达。固定初值会在版本键被 LRU 驱逐后重新命中撤销前的快照
+        # （fail-open 方向，已撤销的数据权限继续放行）。
         try:
-            cache.set(GRANTS_CACHE_VERSION_KEY, 2, None)
+            cache.set(GRANTS_CACHE_VERSION_KEY, uuid.uuid4().int, None)
         except Exception:  # noqa: BLE001 数据权限缓存故障降级并告警，不阻断查询
             logger.warning("reset data permission grants cache version failed", exc_info=True)
     except Exception:  # noqa: BLE001 数据权限缓存故障降级并告警，不阻断查询
@@ -59,7 +62,9 @@ def _grants_cache_version() -> Any:
         logger.warning("read data permission grants cache version failed", exc_info=True)
         return None
     if version is None:
-        version = 1
+        # 初值不可复现：版本键被驱逐后若回落固定值（历史为 1），撤销前写入的
+        # 同版本条目会重新可达（fail-open），随机值保证旧条目永不复用。
+        version = uuid.uuid4().int
         try:
             cache.set(GRANTS_CACHE_VERSION_KEY, version, None)
         except Exception:  # noqa: BLE001 数据权限缓存故障降级并告警，不阻断查询
@@ -281,8 +286,30 @@ class UUIDPkFilter(filters.CharFilter):
         return super().filter(queryset, value)
 
 
+class TypedPkFilter(filters.CharFilter):
+    """主键型查询参数：按模型主键字段类型归一，非法值 400（不是 500）。
+
+    各模型主键类型不一（UUID 与自增整数混用）：固定为 ``NumberFilter`` 时，
+    UUID 主键模型收到 ``?pk=<uuid>`` 会被数值校验拦成 400，收到 ``?pk=1``
+    才进 ORM 并在查询集求值时抛 Django ValidationError → 500。
+    """
+
+    def filter(self, queryset: Any, value: Any) -> Any:
+        if value in EMPTY_VALUES:
+            return queryset
+        model = queryset.model
+        field = model._meta.pk if self.field_name == "pk" else model._meta.get_field(self.field_name)
+        if getattr(field, "is_relation", False):
+            field = field.target_field
+        try:
+            cleaned = field.to_python(value)
+        except (DjangoValidationError, ValueError, TypeError):
+            raise RestValidationError({self.field_name: _("Invalid primary key")}) from None
+        return queryset.filter(**{self.field_name: cleaned})
+
+
 class BaseFilterSet(filters.FilterSet):
-    pk = filters.NumberFilter(field_name="id")
+    pk = TypedPkFilter(field_name="pk")
     spm = filters.CharFilter(field_name="spm", method="get_spm_filter")
     creator = filters.NumberFilter(field_name="creator")
     modifier = filters.NumberFilter(field_name="modifier")

@@ -17,7 +17,7 @@ from django.db.models import Prefetch
 from identity.models import DeptInfo, LoginAccessPolicy, UserRole
 from settings.models import Setting
 from system.models import *
-from system.services.seeding import discover, platform_file
+from system.services.seeding import SeedPlanError, discover, platform_file
 from system.services.seeding.split import bucket_rows, write_buckets
 
 
@@ -148,7 +148,10 @@ class Command(BaseCommand):
                 rows_by_model[model._meta.label_lower] = json.loads(path.read_text(encoding="utf-8"))
 
         buckets = bucket_rows(rows_by_model, manifests, selected=selected)
-        written = write_buckets(buckets, root=raw_output or None, manifests=manifests)
+        try:
+            written = write_buckets(buckets, root=raw_output or None, manifests=manifests)
+        except SeedPlanError as exc:
+            raise CommandError(str(exc)) from exc
 
         total = sum(len(rows) for rows in rows_by_model.values())
         self.stdout.write(

@@ -169,15 +169,18 @@ def get_user_permission_codes(user: Any, method: str | None = None) -> set[str]:
     return set(menu_queryset.filter(**filters).values_list("name", flat=True))
 
 
-def get_menu_pk(permission_data: Any, url: Any) -> Any:
+def get_menu_pk(permission_data: Any, url: Any, view: Any = None) -> Any:
     # 1.直接get api/system/permission$   /api/system/config/system
     p_data = permission_data.get(f"{url[1:]}$")
     if not p_data:
         # 回退分支：逐条覆盖匹配（口径见 permission_path_matches，与扫描/应用授权同源）。
         # 无 `$` 后缀按段边界前缀覆盖（api/user 仍覆盖 /api/user/1，但不粘连 /api/userfoo）；
         # 带 `$` 后缀（精确）语义不变；坏正则跳过该权限点。
+        # 传入 view 时，正则主键型权限点只覆盖对象级详情动作：单段自定义 action
+        # （/user/export-data）不能被详情正则当作 pk 段放行。
+        action = getattr(view, "action", None) if view is not None else None
         for p_path, permission_item in permission_data.items():
-            if permission_path_matches(p_path, url):
+            if permission_meta.pattern_covers_action(p_path, action, url) and permission_path_matches(p_path, url):
                 return permission_item
     return p_data
 
@@ -451,7 +454,7 @@ class IsAuthenticated(BasePermission):
         shared = permission_meta.shared_list_pattern()
         if shared:
             url = shared.sub("", url, count=1)
-        p_data = menu_data = get_menu_pk(permission_data, url)
+        p_data = menu_data = get_menu_pk(permission_data, url, view)
         if not p_data:
             p_data = menu_data = _shared_method_menu_pk(request, view, url)
         if not p_data:

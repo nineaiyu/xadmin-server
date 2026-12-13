@@ -259,8 +259,11 @@ def collect_redis_info() -> Any:
         import redis as redis_lib
 
         broker = redis_lib.from_url(settings.CELERY_BROKER_URL)
-        data["queues"] = {queue: broker.llen(queue) for queue in _celery_queue_names()}
-        broker.close()
+        try:
+            data["queues"] = {queue: broker.llen(queue) for queue in _celery_queue_names()}
+        finally:
+            # llen 抛错也要归还连接：面板轮询会累积泄漏的连接
+            broker.close()
     except Exception as e:  # noqa: BLE001 memory broker / broker 不可用时不影响其余指标
         data["queues"] = {"error": str(e)}
     return data
@@ -297,13 +300,18 @@ def collect_celery_status() -> Any:
         return {"workers": [], "total": 0, "skipped": True}
     inspect = app.control.inspect(timeout=1)
     # 各自是一次独立广播（每个最长阻塞 timeout），并发提交把墙钟时间压回 ~1s
-    with concurrent.futures.ThreadPoolExecutor(max_workers=3) as executor:
-        stats_f = executor.submit(inspect.stats)
-        active_f = executor.submit(inspect.active)
-        reserved_f = executor.submit(inspect.reserved)
-        stats = stats_f.result() or {}
-        active = active_f.result() or {}
-        reserved = reserved_f.result() or {}
+    try:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=3) as executor:
+            stats_f = executor.submit(inspect.stats)
+            active_f = executor.submit(inspect.active)
+            reserved_f = executor.submit(inspect.reserved)
+            stats = stats_f.result() or {}
+            active = active_f.result() or {}
+            reserved = reserved_f.result() or {}
+    except Exception as e:  # noqa: BLE001 broker 不可达时监控面板不能 500（与 redis 采集同口径）
+        logger.warning("collect celery status failed", exc_info=True)
+        # 只回传异常类型：连接异常文案可能带 broker 地址信息
+        return {"workers": [], "total": 0, "error": type(e).__name__}
     workers = []
     for name, stat in stats.items():
         pool_info = stat.get("pool") or {}

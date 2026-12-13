@@ -19,7 +19,7 @@ from typing import Any
 
 from django.conf import settings
 
-from .types import KIND_CONTRACT, KIND_GENERATED, PLATFORM, SeedManifest
+from .types import KIND_CONTRACT, KIND_GENERATED, PLATFORM, SeedManifest, SeedPlanError
 
 # 可归属的六类种子：模型 → (文件名, kind, 层内顺序)。顺序复刻历史装载序
 # （菜单元数据先于菜单、字段白名单先于字段树）。
@@ -109,9 +109,8 @@ def write_layer_model(
     if merge:
         data = _merge_rows(path, data)
         data = _absorb_siblings(siblings, data)
-    write_rows(path, data)
-    for sibling in siblings:
-        write_rows(sibling, [])
+    # 清单先落（损坏即 fail-closed），再写行文件：反序会在清单解析失败时留下
+    # 「行已写盘、清单未登记」的半迁移状态，下次装载直接读不到这些行
     if model in SPLIT_MODELS:
         sync_manifest(
             path.parent / "manifest.json",
@@ -121,6 +120,9 @@ def write_layer_model(
             manifests=manifests,
             removed={item.name for item in siblings},
         )
+    write_rows(path, data)
+    for sibling in siblings:
+        write_rows(sibling, [])
     return path
 
 
@@ -245,7 +247,14 @@ def sync_manifest(
         if template.sample:
             payload["sample"] = []
         path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    manifest = json.loads(path.read_text(encoding="utf-8"))
+    try:
+        manifest = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        # 清单损坏必须 fail-closed（含路径）：调用方先行解析、后写行文件，
+        # 不会留下「行挪了、清单没改」的半迁移状态
+        raise SeedPlanError(f"种子清单无法解析：{path}（{exc}）") from exc
+    if not isinstance(manifest, dict):
+        raise SeedPlanError(f"种子清单顶层必须是对象：{path}")
     filename, kind, order = SPLIT_MODELS[model]
     dropped = {*removed, filename}
     entries = [item for item in manifest.get("files", []) if item.get("name") not in dropped]

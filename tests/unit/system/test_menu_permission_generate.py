@@ -6,7 +6,7 @@ from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from rest_framework.test import APIRequestFactory
 
-from system.models import Menu, ModelLabelField
+from system.models import Menu, MenuMeta, ModelLabelField
 from system.views.admin.menu import MenuViewSet
 
 pytestmark = pytest.mark.django_db
@@ -160,6 +160,73 @@ class TestMenuPermissionGenerateApi:
         assert all(perm.meta.title.startswith("U-") for perm in perms)
         assert all(perm.modifier == superuser for perm in perms)
         assert all(perm.creator == superuser for perm in perms)  # creator 不被覆盖更新改写
+
+
+class TestRefreshTitlesFallback:
+    def test_long_fallback_title_is_truncated(self, monkeypatch, menu_factory):
+        """视图/action 无 docstring 时不得把完整模块路径写进标题（突破 24 字上限）。"""
+        from types import SimpleNamespace
+
+        from system.services.permission_sync import scan
+
+        class _PlainViewSet:
+            pass  # 无 docstring 的普通视图：get_view_permissions 不产出该路由
+
+        monkeypatch.setattr(scan, "get_view_permissions", lambda view, suffix: [])
+        monkeypatch.setattr(scan, "import_string", lambda path: _PlainViewSet)
+
+        perm = menu_factory("list:Legacy", path="api/legacy$", method="GET")
+        perm.meta.title = "占位" * 20
+        perm.meta.save(update_fields=["title"])
+        route = SimpleNamespace(
+            url="api/legacy$",
+            method="GET",
+            view="system.views.admin.legacy.LegacyViewSet",
+            actions={"get": "list"},
+        )
+
+        changed = scan.refresh_titles([route], perms=[perm])
+
+        assert changed and changed[0][2] == "LegacyViewSet"
+        assert len(changed[0][2]) <= 24
+
+
+class TestCreatePermissionItems:
+    def test_conflicting_name_does_not_leave_orphan_meta(self, menu_factory):
+        """并发/同名冲突被 ignore_conflicts 跳过时，已插入的 meta 必须回收。"""
+        from system.services.permission_sync.generate import _create_permission_items
+
+        menu_factory("list:PermGen", path="api/demo$", method="GET")
+        before = MenuMeta.objects.count()
+        creates = [
+            {
+                "rank": 1,
+                "is_active": True,
+                "menu_type": Menu.MenuChoices.PERMISSION,
+                "name": "list:PermGen",
+                "parent": None,
+                "path": "api/demo$",
+                "method": "GET",
+                "meta": {"title": "列表"},
+                "model": [],
+            },
+            {
+                "rank": 2,
+                "is_active": True,
+                "menu_type": Menu.MenuChoices.PERMISSION,
+                "name": "create:PermGen",
+                "parent": None,
+                "path": "api/demo$",
+                "method": "POST",
+                "meta": {"title": "创建"},
+                "model": [],
+            },
+        ]
+
+        saved = _create_permission_items(creates, None)
+
+        assert [menu.name for menu in saved] == ["create:PermGen"]
+        assert MenuMeta.objects.count() == before + 1
 
 
 class TestMenuPermissionGenerateBatched:

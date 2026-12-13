@@ -770,6 +770,36 @@ class TestMaskPreviewRegexSafety:
         assert "timed out" in str(resp.data).lower() or "超时" in str(resp.data)
 
 
+class TestRelatedLabelMasking:
+    """关联字段 label 与掩码后的 data 同口径：label_builder 不得把原文带出来。"""
+
+    def test_label_uses_masked_username(self, normal_user):
+        from common.core.fields_related import DisplayRelatedField
+        from common.core.serializers import BaseModelSerializer
+        from system.models import DataDict
+
+        class _DictSerializer(BaseModelSerializer):
+            creator = DisplayRelatedField(
+                read_only=True, allow_null=True, attrs=["pk", "username"], label_builder=lambda value: value.username
+            )
+
+            class Meta:
+                model = DataDict
+                fields = ["pk", "creator"]
+
+        target = UserInfo.objects.create_user(username="alice", password="Test@123456")
+        _rule(field="username", mask_type="name", keep_head=1, keep_tail=0)
+        invalid_mask_cache()
+        row = DataDict.objects.create(code="mask_related_label", label="L", creator=target)
+        request = _make_request(
+            normal_user,
+            fields={"system.datadict": ["pk", "creator"], "identity.userinfo": ["pk", "username"]},
+        )
+        payload = _DictSerializer(row, context={"request": request}).data
+        assert payload["creator"]["username"] == "a****"
+        assert payload["creator"]["label"] == payload["creator"]["username"]
+
+
 class TestMaskPreviewSpawnBranch:
     """请求线程（非主线程）走 spawn：子进程需自行导入本模块，必须仍能正常脱敏。
 

@@ -253,7 +253,18 @@ def _validate_spec(
     if not isinstance(rows, list):
         return [Problem(LEVEL_ERROR, "SEED_INVALID", "种子文件顶层必须是数组", file=spec.path)], None
 
-    return _validate_rows(spec, rows, seen), rows
+    # 结构不合格的行只报错、不进入归属/引用/唯一键等后续检查：坏行（非对象、
+    # 缺 fields、model 不符）会让这些检查在取字段时抛 KeyError/TypeError，
+    # 把「报告 SEED_ROW_INVALID」变成命令崩溃。
+    valid_rows = [
+        row
+        for row in rows
+        if isinstance(row, dict)
+        and "pk" in row
+        and isinstance(row.get("fields"), dict)
+        and row.get("model") == spec.model
+    ]
+    return _validate_rows(spec, rows, seen), valid_rows
 
 
 def _check_model(spec: SeedFileSpec) -> list[Problem]:

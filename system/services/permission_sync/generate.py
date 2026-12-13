@@ -177,6 +177,12 @@ def _create_permission_items(creates: Any, user: Any) -> list[Any]:
     )
     # ignore_conflicts 无法区分被跳过的冲突行，按主键回读实际落库实例
     saved = list(Menu.objects.filter(pk__in=[menu.pk for menu in menus]).select_related("meta"))
+    saved_meta_ids = {menu.meta_id for menu in saved}
+    orphan_metas = [meta.pk for meta in metas if meta.pk not in saved_meta_ids]
+    if orphan_metas:
+        # 同名活跃行冲突被跳过的菜单：meta 已插入但没有任何菜单引用，
+        # 不清理会随每次同步累积成孤儿元数据
+        MenuMeta.objects.filter(pk__in=orphan_metas).delete()
     if saved:
         Menu.model.through.objects.bulk_create(
             [

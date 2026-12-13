@@ -235,6 +235,14 @@ class TestValidate:
         result = validate_plan(SeedPlan(apps=("alpha",), files={"alpha": (meta_spec, menu_spec)}))
         assert not any(problem.code == "MENUMETA_ORPHAN" for problem in result.problems)
 
+    def test_malformed_row_is_reported_not_crash(self, tmp_path):
+        """坏行（非对象 / 缺 fields）必须报 SEED_ROW_INVALID，不能让后续检查抛异常。"""
+        spec = _spec("alpha", "system.menu", _write(tmp_path / "menu.json", ["oops", {"pk": "x"}]))
+        result = validate_plan(SeedPlan(apps=("alpha",), files={"alpha": (spec,)}))
+        codes = [problem.code for problem in result.problems]
+        assert codes.count("SEED_ROW_INVALID") == 2
+        assert result.has_error()
+
     def test_duplicate_natural_key_inside_seed_is_error(self, tmp_path):
         """种子面内「不同 pk、相同自然键」必须在校验期报错。
 
@@ -305,8 +313,10 @@ class TestValidate:
 
 class TestRows:
     def test_same_model_from_two_layers_merges_in_load_order(self, tmp_path):
-        platform = _spec(PLATFORM, "system.menu", _write(tmp_path / "menu.json", [{"pk": "a"}, {"pk": "b"}]))
-        app = _spec("alpha", "system.menu", _write(tmp_path / "app" / "menu.json", [{"pk": "a"}]))
+        row_a = {"model": "system.menu", "pk": "a", "fields": {}}
+        row_b = {"model": "system.menu", "pk": "b", "fields": {}}
+        platform = _spec(PLATFORM, "system.menu", _write(tmp_path / "menu.json", [row_a, row_b]))
+        app = _spec("alpha", "system.menu", _write(tmp_path / "app" / "menu.json", [row_a]))
         rows, non_empty = read_specs([platform, app])
         assert [row["pk"] for row in rows["system.menu"]] == ["a", "b", "a"]
         assert len(non_empty) == 2
@@ -376,3 +386,20 @@ class TestCommandWiring:
 
         with pytest.raises(CommandError, match="未知应用"):
             call_command("load_init_json", apps="ghost", stdout=StringIO())
+
+
+class TestReadSpecs:
+    """装载路径不跑 validate：文件损坏 / 坏行必须给可读报错（含路径与行号）。"""
+
+    def test_corrupted_file_raises_readable_error(self, tmp_path):
+        path = tmp_path / "menu.json"
+        path.write_text("{broken", encoding="utf-8")
+        with pytest.raises(SeedPlanError) as excinfo:
+            read_specs([_spec("alpha", "system.menu", path)])
+        assert str(path) in str(excinfo.value)
+
+    def test_malformed_row_raises_with_row_index(self, tmp_path):
+        path = _write(tmp_path / "menu.json", ["oops"])
+        with pytest.raises(SeedPlanError) as excinfo:
+            read_specs([_spec("alpha", "system.menu", path)])
+        assert "#0" in str(excinfo.value)

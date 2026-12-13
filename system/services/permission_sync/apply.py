@@ -90,6 +90,8 @@ def plan_binding_fixes(routes: Any, perms: Any) -> Any:
         route_by_path[route.url] = route
         route_by_path[route.url.rstrip("$")] = route
     fixes = []
+    # 同一视图的模型绑定只查一次：逐个权限点回表会把数百个权限点放大成数百条查询
+    root_cache: dict[frozenset[str], set[Any]] = {}
     for perm in perms:
         if str(perm.pk).startswith(RUNTIME_PERMISSION_PREFIXES):
             # 运行时模块权限点（演示示例等）：绑定由模块自身的种子命令维护
@@ -104,7 +106,10 @@ def plan_binding_fixes(routes: Any, perms: Any) -> Any:
             continue
         current = set(perm.model.values_list("pk", flat=True))
         if action in CRUD_BIND_ACTIONS:
-            expected = _role_root_pks(related_model_labels(route.view_cls))
+            labels = frozenset(related_model_labels(route.view_cls))
+            if labels not in root_cache:
+                root_cache[labels] = _role_root_pks(labels)
+            expected = root_cache[labels]
             if not expected:
                 # 视图无模型（APIView / 自定义端点）：无法判定陈旧，不触动手工绑定
                 continue
@@ -252,14 +257,26 @@ def complete_field_permissions(
     ).order_by("name"):
         nodes_by_root.setdefault(node.parent_id, []).append(node)
 
+    # 现有白名单一次读回：逐 (角色, 菜单) 回表在数百个角色×权限点组合下会放大成
+    # 数千条查询，post_upgrade 每次升级都会走这里
+    role_ids = list(role_queryset.values_list("pk", flat=True))
+    permissions_by_pair: dict[tuple[Any, Any], Any] = {}
+    existing_by_pair: dict[tuple[Any, Any], set[Any]] = {}
+    if role_ids:
+        for permission in FieldPermission.objects.filter(role_id__in=role_ids).prefetch_related("field"):
+            pair = (permission.role_id, permission.menu_id)
+            permissions_by_pair[pair] = permission
+            existing_by_pair[pair] = {field.pk for field in permission.field.all()}
+
     completed: list[Any] = []
     for role in role_queryset:
         for menu in role.menu.all():
             roots = bindings.get(menu.pk) or []
             if not roots:
                 continue
-            permission = FieldPermission.objects.filter(role=role, menu=menu).first()
-            existing = set(permission.field.values_list("pk", flat=True)) if permission else set()
+            pair = (role.pk, menu.pk)
+            permission = permissions_by_pair.get(pair)
+            existing = existing_by_pair.get(pair, set())
             missing: list[Any] = []
             for root in roots:
                 fields = nodes_by_root.get(root.pk, [])

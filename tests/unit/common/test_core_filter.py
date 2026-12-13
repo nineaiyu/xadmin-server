@@ -8,7 +8,7 @@
 
 import pytest
 
-from identity.models import UserInfo
+from identity.models import UserInfo, UserRole
 
 pytestmark = pytest.mark.django_db
 
@@ -55,3 +55,19 @@ class TestUserViewSetFilter:
         resp = auth_client.get(USER_LIST_URL, {"is_active": "true"})
         assert resp.status_code == 200
         assert {u["username"] for u in resp.data["data"]["results"]} >= {"zhang_san", "zhang_wei", "li_si"}
+
+
+class TestPrimaryKeyFilter:
+    """主键过滤按模型主键类型归一：UUID 模型既能命中，也不会把非法值打成 500。"""
+
+    ROLE_LIST_URL = "/api/identity/role"
+
+    def test_uuid_pk_filter_matches(self, auth_client):
+        role = UserRole.objects.create(name="筛选角色", code="filter_role")
+        resp = auth_client.get(self.ROLE_LIST_URL, {"pk": str(role.pk)})
+        assert resp.status_code == 200
+        assert str(role.pk) in {item["pk"] for item in resp.data["data"]["results"]}
+
+    def test_malformed_pk_returns_400(self, auth_client):
+        resp = auth_client.get(self.ROLE_LIST_URL, {"pk": "1"})
+        assert resp.status_code == 400

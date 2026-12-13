@@ -56,14 +56,16 @@ def test_parent_fallback_pattern():
 
 
 def test_decorator_registers_and_still_returns_action():
-    """装饰器登记后仍返回 DRF action 包装结果（url_path 缺省时按方法名派生）。"""
+    """装饰器登记后仍返回 DRF action 包装结果（url_path 缺省与方法名同规则）。"""
     decorator = permission_meta.shared_list_action(methods=["get"], detail=False)
 
     @decorator
     def my_custom_action(self, request):
         return None
 
-    assert "my-custom-action" in permission_meta.SHARED_LIST_SUFFIXES  # DRF 同规则：下划线转连字符
+    # DRF 的缺省 url_path 就是方法名（不替换下划线），登记必须与路由一致
+    assert "my_custom_action" in permission_meta.SHARED_LIST_SUFFIXES
+    assert getattr(my_custom_action, "url_path", None) == "my_custom_action"
     assert getattr(my_custom_action, "mapping", None) is not None  # DRF action 包装结果（映射方法表）
 
 

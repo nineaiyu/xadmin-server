@@ -48,6 +48,7 @@ from .types import (
     PLATFORM,
     SeedFileSpec,
     SeedNote,
+    SeedPlanError,
 )
 
 logger = get_logger(__name__)
@@ -86,8 +87,18 @@ def read_specs(specs: Sequence[SeedFileSpec]) -> tuple[dict[str, list[Any]], lis
     for spec in specs:
         if not spec.path.is_file():
             continue
-        with open(spec.path, encoding="utf-8") as fp:
-            rows = json.load(fp)
+        try:
+            with open(spec.path, encoding="utf-8") as fp:
+                rows = json.load(fp)
+        except (OSError, json.JSONDecodeError) as exc:
+            # 装载路径不跑 validate：这里必须给可读报错（含文件路径），
+            # 不能把 JSONDecodeError / 坏行 KeyError 抛成 traceback
+            raise SeedPlanError(f"种子文件无法解析：{spec.path}（{exc}）") from exc
+        if not isinstance(rows, list):
+            raise SeedPlanError(f"种子文件顶层必须是数组：{spec.path}")
+        for index, row in enumerate(rows):
+            if not isinstance(row, dict) or "pk" not in row or not isinstance(row.get("fields"), dict):
+                raise SeedPlanError(f"种子行必须是含 pk / fields 对象的对象：{spec.path}#{index}")
         if not rows:
             continue
         rows_by_model.setdefault(spec.model, []).extend(rows)

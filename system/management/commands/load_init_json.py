@@ -105,6 +105,10 @@ class Command(LoadCommand):
         ModelSignal.send = lambda *args, **kwargs: []  # 忽略任何信号
         try:
             self._load_seed(plan, *args, **options)
+        except SeedPlanError as exc:
+            # 种子文件损坏/行结构非法：转可读 CommandError（含文件与行号），
+            # 不把 JSONDecodeError / KeyError 的 traceback 甩给运维
+            raise CommandError(str(exc)) from exc
         finally:
             try:
                 # send 定义在父类 Signal 上，删除子类遮蔽即恢复原方法

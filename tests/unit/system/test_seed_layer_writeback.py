@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from system.services.seeding import SeedManifest
+from system.services.seeding import SeedManifest, SeedPlanError
 from system.services.seeding.split import write_layer_model
 
 MANIFEST = {"version": 1, "app": "crm", "depends": ["system"], "url_prefixes": ["api/crm/"], "files": []}
@@ -59,6 +59,17 @@ class TestWriteLayerModel:
 
         rows = _rows(seed_dir / "menu.json")
         assert [row["fields"]["name"] for row in rows] == ["list:New", "list:Keep"]
+
+    def test_corrupted_manifest_fails_before_writing_rows(self, tmp_path):
+        """清单损坏必须 fail-closed，且不得留下「行已写盘、清单未登记」的半迁移状态。"""
+        seed_dir = tmp_path / "crm" / "seeds"
+        seed_dir.mkdir(parents=True)
+        (seed_dir / "manifest.json").write_text("{broken", encoding="utf-8")
+
+        with pytest.raises(SeedPlanError):
+            write_layer_model(tmp_path, "crm", "system.menu", [_row("pk-new", "list:New")])
+
+        assert not (seed_dir / "menu.json").exists()
 
     def test_authoritative_write_drops_stale_sibling_rows(self, tmp_path):
         """导出/重排（``merge=False``）以库或文件全量为准：兄弟文件清空且不再登记。"""

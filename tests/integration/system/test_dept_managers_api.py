@@ -22,6 +22,7 @@ USER_URL = "/api/identity/user"
 USER_LIST_PATH = "api/identity/user$"
 USER_DETAIL_PATH = "api/identity/user/(?P<pk>[^/.]+)$"
 DEPT_DETAIL_PATH = "api/identity/dept/(?P<pk>[^/.]+)$"
+DEPT_MANAGED_PATH = "api/identity/dept/managed$"
 
 
 def grant_menu(role, menu_factory, path, method, name=None):
@@ -133,7 +134,7 @@ class TestManagedScopeAPI:
         DeptManagerAssignment.objects.create(dept=dept, user=normal_user)
         dept.leader = manager_member
         dept.save(update_fields=["leader"])
-        grant_menu(role, menu_factory, DEPT_DETAIL_PATH, "GET", name="p-dept-detail")
+        grant_menu(role, menu_factory, DEPT_MANAGED_PATH, "GET", name="p-dept-managed")
 
         api_client.force_authenticate(user=normal_user)
         resp = api_client.get(f"{DEPT_URL}/managed")
@@ -175,7 +176,7 @@ class TestManagedScopeAPI:
         removed_member.delete()  # 软删除进回收站：成员列表不可见，统计同口径排除
 
         DeptManagerAssignment.objects.create(dept=dept, user=normal_user)
-        grant_menu(role, menu_factory, DEPT_DETAIL_PATH, "GET", name="p-dept-detail")
+        grant_menu(role, menu_factory, DEPT_MANAGED_PATH, "GET", name="p-dept-managed")
 
         api_client.force_authenticate(user=normal_user)
         resp = api_client.get(f"{DEPT_URL}/managed")

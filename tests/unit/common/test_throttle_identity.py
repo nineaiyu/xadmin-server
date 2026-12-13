@@ -116,6 +116,14 @@ class TestClientScopedThrottle:
         request = self._request({"client_id": "app_abc", "client_secret": "x"})
         assert self._key(OpenClientThrottle(), request) == "throttle_open_client_client_app_abc"
 
+    def test_oversized_client_id_is_hashed(self):
+        """超长 client_id 不得生成等长缓存键（匿名端点可借请求体放大 Redis 内存）。"""
+        from common.core.throttle import OpenClientThrottle
+
+        key = self._key(OpenClientThrottle(), self._request({"client_id": "x" * 100000}))
+        assert key.startswith("throttle_open_client_client_")
+        assert len(key) < 128
+
     def test_missing_client_id_falls_back_to_ip(self):
         from common.core.throttle import OAuthClientThrottle
 

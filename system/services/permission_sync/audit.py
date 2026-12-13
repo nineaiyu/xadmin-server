@@ -59,14 +59,21 @@ def audit_field_permissions(roles: Any = None) -> Any:
             menu_roots[menu.pk] = roots
     if not menu_roots:
         return []
-    # (role, menu) → 白名单字段的 parent 节点集合；行内字段为空的行等价于"没有行"
-    configured: dict[Any, set[Any]] = {}
-    for role_id, menu_id, parent_id in FieldPermission.objects.values_list("role_id", "menu_id", "field__parent_id"):
-        configured.setdefault((role_id, menu_id), set()).add(parent_id)
-    items = []
+    # (role, menu) → 白名单字段的 parent 节点集合；行内字段为空的行等价于"没有行"。
+    # 只扫本角色范围 × 本次涉及的菜单：FieldPermission 是「角色×权限点×字段」三倍体量，
+    # 全表载入在 post_upgrade / 单角色补齐场景是纯浪费
     role_queryset = UserRole.objects.filter(is_active=True).prefetch_related("menu")
     if roles is not None:
         role_queryset = role_queryset.filter(pk__in=[role.pk for role in roles])
+    role_ids = list(role_queryset.values_list("pk", flat=True))
+    if not role_ids:
+        return []
+    configured: dict[Any, set[Any]] = {}
+    for role_id, menu_id, parent_id in FieldPermission.objects.filter(
+        role_id__in=role_ids, menu_id__in=list(menu_roots)
+    ).values_list("role_id", "menu_id", "field__parent_id"):
+        configured.setdefault((role_id, menu_id), set()).add(parent_id)
+    items = []
     for role in role_queryset:
         for menu in role.menu.all():
             bound_roots = menu_roots.get(menu.pk)

@@ -127,6 +127,27 @@ class TestApplyM2MRelations:
         assert written == 0
         assert Menu.model.through.objects.count() == 0
 
+    def test_soft_deleted_parent_is_refreshed(self, menu_factory):
+        """回收站中的父行与 loaddata 同口径：仍按种子刷新 m2m，不被判「不存在」跳过。"""
+
+        menu = menu_factory("回收站菜单")
+        field = ModelLabelField.objects.create(name="f6", field_type=ModelLabelField.FieldChoices.ROLE)
+        menu.delete()
+
+        written = apply_m2m_relations(
+            [
+                SeedM2MBatch(
+                    model="system.menu",
+                    field_name="model",
+                    parents=[str(menu.pk)],
+                    pairs=[(str(menu.pk), str(field.pk))],
+                )
+            ]
+        )
+
+        assert written == 1
+        assert menu.model.count() == 1
+
     def test_failed_insert_keeps_existing_relations(self, menu_factory):
         """写入撞外键时回滚本批删除：错误照旧暴露，但既有关系不被清空。"""
 

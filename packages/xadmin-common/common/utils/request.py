@@ -164,6 +164,9 @@ def get_request_data(request: Any) -> Any:
         except (json.JSONDecodeError, UnicodeDecodeError, TypeError):
             # 请求体非 JSON：按原始载荷处理（日志用途，不阻断请求）
             pass
+        except Exception:  # noqa: BLE001 超大请求体（RequestDataTooBig）等读取失败：审计降级，不能把原响应改写成 500
+            logger.warning("read request body for audit failed", exc_info=True)
+            data = {}
         if not isinstance(data, dict):
             data = {"data": data}
     return data

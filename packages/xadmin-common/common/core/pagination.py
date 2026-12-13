@@ -97,22 +97,28 @@ class KeysetPageNumber(PageNumber):
     def _apply_cursor(self, queryset: Any, raw: str) -> Any:
         try:
             payload = json.loads(base64.urlsafe_b64decode(raw.encode()).decode())
-            created_time = datetime.fromisoformat(payload["t"])
-            if timezone.is_naive(created_time):
-                # 手工构造/旧客户端游标可能不带时区：naive 与 DB 的 aware 值比较
-                # 在 PG 上直接抛错（500），按当前时区补齐后再参与 keyset 条件
-                created_time = timezone.make_aware(created_time, timezone.get_current_timezone())
             pk = queryset.model._meta.pk.to_python(payload["pk"])
+            raw_time = payload["t"]
+            if raw_time:
+                created_time = datetime.fromisoformat(raw_time)
+                if timezone.is_naive(created_time):
+                    # 手工构造/旧客户端游标可能不带时区：naive 与 DB 的 aware 值比较
+                    # 在 PG 上直接抛错（500），按当前时区补齐后再参与 keyset 条件
+                    created_time = timezone.make_aware(created_time, timezone.get_current_timezone())
+                condition = Q(created_time__lt=created_time) | Q(created_time=created_time, pk__lt=pk)
+            else:
+                # 空时间戳 = 游标行 created_time 为 NULL（降序把 NULL 排最前）：
+                # 先续完同组 NULL 行，之后才进入非 NULL 段，翻页不漏行
+                condition = Q(created_time__isnull=True, pk__lt=pk) | Q(created_time__isnull=False)
         except (ValueError, KeyError, TypeError, json.JSONDecodeError, DjangoValidationError) as exc:
             raise ValidationError({"cursor": _("Invalid cursor")}) from exc
         # 默认 -created_time, -pk：游标之后 = 时间更早，或同一时间 pk 更小
-        return queryset.filter(Q(created_time__lt=created_time) | Q(created_time=created_time, pk__lt=pk)).order_by(
-            *self.cursor_ordering
-        )
+        return queryset.filter(condition).order_by(*self.cursor_ordering)
 
     @staticmethod
     def _encode(obj: Any) -> str:
-        payload = {"t": obj.created_time.isoformat(), "pk": obj.pk}
+        created_time = getattr(obj, "created_time", None)
+        payload = {"t": created_time.isoformat() if created_time else "", "pk": str(obj.pk)}
         return base64.urlsafe_b64encode(json.dumps(payload, separators=(",", ":")).encode()).decode()
 
     def get_paginated_response(self, data: Any) -> Any:

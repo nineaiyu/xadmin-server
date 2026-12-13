@@ -26,6 +26,7 @@ from django.core.management.base import BaseCommand, CommandError
 
 from system.services.seeding import (
     PLATFORM,
+    SeedPlanError,
     build_plan,
     discover,
     row_owners,
@@ -49,7 +50,10 @@ class Command(BaseCommand):
         selected = self._select_apps(options.get("apps"), discovery.manifests)
         plan = build_plan(discovery)
 
-        layers = self._read_layers(plan)
+        try:
+            layers = self._read_layers(plan)
+        except SeedPlanError as exc:
+            raise CommandError(str(exc)) from exc
         owners = row_owners(
             {model: [row for _source, row in items] for model, items in layers.items()}, discovery.manifests
         )
@@ -70,7 +74,10 @@ class Command(BaseCommand):
             self.stdout.write(self.style.SUCCESS("等价性校验通过（未写文件）"))
             return
 
-        self._write(buckets, discovery.manifests)
+        try:
+            self._write(buckets, discovery.manifests)
+        except SeedPlanError as exc:
+            raise CommandError(str(exc)) from exc
         self.stdout.write(self.style.SUCCESS("拆分完成，迁移前后行集合一致"))
 
     @staticmethod
@@ -91,7 +98,12 @@ class Command(BaseCommand):
         for spec in plan.all_specs():
             if spec.model not in SPLIT_MODELS or not spec.path.is_file():
                 continue
-            rows = json.loads(spec.path.read_text(encoding="utf-8"))
+            try:
+                rows = json.loads(spec.path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError) as exc:
+                raise SeedPlanError(f"种子文件无法解析：{spec.path}（{exc}）") from exc
+            if not isinstance(rows, list):
+                raise SeedPlanError(f"种子文件顶层必须是数组：{spec.path}")
             layers[spec.model].extend((spec.app, row) for row in rows)
         return dict(layers)
 

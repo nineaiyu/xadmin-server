@@ -420,6 +420,20 @@ class DisplayRelatedField(BasePrimaryKeyRelatedField):
     def to_representation(self, value: Any) -> Any:
         data = super().to_representation(value)
         if isinstance(data, dict):
-            # 基类已把 label 兜底为 pk，这里必须覆盖而非 setdefault，否则 label_builder 永不生效
-            data["label"] = self.label_builder(value)
+            # 基类已把 label 兜底为 pk，这里必须覆盖而非 setdefault，否则 label_builder 永不生效。
+            # label 由实例拼出、而 data 已过掩码：用 data 里的掩码值回填 label，
+            # 否则 label_builder（如 _username）会把关联对象的原文从 label 带出来。
+            data["label"] = self._masked_label(value, data)
         return data
+
+    def _masked_label(self, value: Any, data: Any) -> Any:
+        """label 与已掩码的 data 同口径：掩码字段的原文替换为掩码值。"""
+        label = self.label_builder(value)
+        if not isinstance(label, str):
+            return label
+        for field in value._meta.concrete_fields:
+            raw = getattr(value, field.attname, None)
+            masked = data.get(field.name)
+            if isinstance(raw, str) and raw and isinstance(masked, str) and masked != raw and raw in label:
+                label = label.replace(raw, masked)
+        return label

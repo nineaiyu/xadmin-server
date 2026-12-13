@@ -32,6 +32,13 @@ def make_request(path, user=None, method="get"):
     return Request(django_request, authenticators=[])
 
 
+class _ActionView:
+    """运行时权限解析的视图桩：只暴露 DRF 的 action 名。"""
+
+    def __init__(self, action):
+        self.action = action
+
+
 class TestGetUserMenuQueryset:
     def test_user_without_role_returns_none(self, db):
         user = UserInfo.objects.create_user(username="norole", password="Test@123456")
@@ -86,6 +93,26 @@ class TestGetMenuPk:
     def test_exact_match_with_dollar_anchor(self):
         data = {"api/demo/book$": (1, None)}
         assert get_menu_pk(data, "/api/demo/book") == (1, None)
+
+    def test_detail_regex_does_not_cover_custom_action(self):
+        """详情权限点（pk 正则）不得覆盖单段自定义 action（如 export-data）。"""
+        data = {r"api/identity/user/(?P<pk>[^/.]+)$": (2, None)}
+        assert get_menu_pk(data, "/api/identity/user/export-data", _ActionView("export_data")) is None
+        assert get_menu_pk(data, "/api/identity/user/123", _ActionView("retrieve")) == (2, None)
+
+    def test_custom_action_requires_own_permission(self):
+        data = {"api/identity/user/export-data$": (3, None)}
+        assert get_menu_pk(data, "/api/identity/user/export-data", _ActionView("export_data")) == (3, None)
+
+    def test_action_scoped_regex_permission_still_matches(self):
+        """组后带字面量段的动作权限（如 /impersonate$）不受详情收紧影响。"""
+        data = {r"api/identity/user/(?P<pk>[^/.]+)/impersonate$": (4, None)}
+        assert get_menu_pk(data, "/api/identity/user/123/impersonate", _ActionView("impersonate")) == (4, None)
+
+    def test_alternation_permission_matches_its_actions(self):
+        """字面量交替组（status|metrics）只匹配这两个 action，正常放行。"""
+        data = {"api/ai/assistant/(status|metrics)$": (5, None)}
+        assert get_menu_pk(data, "/api/ai/assistant/metrics", _ActionView("metrics")) == (5, None)
 
     def test_regex_prefix_match(self):
         data = {"api/identity/user/[^/.]+$": (2, None)}
@@ -224,6 +251,18 @@ class TestIsAuthenticatedPermission:
         request = make_request("/api/demo/book", superuser)
         assert self.permission.has_permission(request, None) is True
         assert request.ignore_field_permission is True
+
+    def test_detail_permission_does_not_grant_custom_action(self, normal_user, role, menu_factory):
+        """端到端：仅持详情权限时，单段自定义 action（export-data）必须 403。
+
+        运行期权限以 path 建字典，详情正则 `(?P<pk>[^/.]+)$` 会把 `export-data`
+        当作 pk 段命中；详情读权限不得因此放大为全表导出。
+        """
+        menu = menu_factory("retrieve:SystemUser", path=r"api/identity/user/(?P<pk>[^/.]+)$", method="GET")
+        role.menu.add(menu)
+        request = make_request("/api/identity/user/export-data", normal_user)
+        with pytest.raises(PermissionDenied):
+            self.permission.has_permission(request, _ActionView("export_data"))
 
     def test_white_url_allowed_without_menu(self, normal_user, settings):
         settings.PERMISSION_WHITE_URL = {"/api/common/health": ["GET"]}

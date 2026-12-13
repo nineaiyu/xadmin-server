@@ -115,7 +115,12 @@ def metric_label(metric: Any, with_unit: Any = True) -> Any:
 
 
 def _iso(dt: Any) -> Any:
-    return timezone.localtime(dt).isoformat()
+    try:
+        return timezone.localtime(dt).isoformat()
+    except (OverflowError, OSError, ValueError):
+        # 极端时间入参（如 9999-12-31T23:59:59Z 在 +08:00 时区本地化会越界）
+        # 回退原时区 ISO 串：合法但越界的时间参数不能把监控查询打成 500
+        return dt.isoformat()
 
 
 def _metrics_cte(table: Any) -> Any:

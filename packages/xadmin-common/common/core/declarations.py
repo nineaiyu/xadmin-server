@@ -67,7 +67,11 @@ def discover_app_declarations() -> tuple[AppDeclarations, ...]:
         module_path = f"{app_config.label}.declarations"
         try:
             module = import_module(module_path)
-        except ModuleNotFoundError:
+        except ModuleNotFoundError as exc:
+            # 只有「该 app 没有 declarations 模块」才是正常缺省；模块存在但内部 import
+            # 失败（裁剪/改名/拼错）必须留线索，否则声明面静默缺失、权限点同步出现缺口
+            if exc.name != module_path:
+                logger.warning("load app declarations failed: %s (%s)", module_path, exc)
             continue
         except Exception as exc:  # noqa: BLE001 扩展点故障不影响内核
             logger.warning("load app declarations failed: %s (%s)", module_path, exc)
