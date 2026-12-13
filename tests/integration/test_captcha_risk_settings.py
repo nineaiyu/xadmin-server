@@ -119,3 +119,50 @@ class TestRiskRules:
         )
         assert resp.status_code == 200
         assert CaptchaRule.objects.get(code="env_headless").params == {}
+
+
+class TestRiskPolicyVisibility:
+    """策略可见性：快照与运行期同源（档位 / 阈值区间 / 启用规则）。"""
+
+    def test_policy_snapshot_matches_runtime(self, auth_client):
+        resp = auth_client.get(f"{RISK_URL}/policy")
+
+        assert resp.status_code == 200, resp.data
+        data = resp.data["data"]
+        assert data["mode"] == "off"
+        assert data["enabled"] is False
+        assert data["thresholds"] == {"allow": 20, "light": 40, "hard": 70, "deny": 90}
+        codes = {row["code"] for row in data["rules"]}
+        assert {"env_headless", "honeypot", "hist_good"} <= codes
+        # 区间下界与阈值同源（20/40/70/90）
+        ranges = {row["decision"]: (row["min_score"], row["max_score"]) for row in data["decisions"]}
+        assert ranges["allow"] == (0, 19)
+        assert ranges["deny"] == (90, 100)
+
+    def test_policy_reflects_rule_updates(self, auth_client):
+        """调分/停用后快照同步（页面看到的即实际生效的）。"""
+        auth_client.put(RULES_URL, {"rules": [{"code": "env_headless", "score": 70, "enabled": False}]}, format="json")
+
+        rules = {row["code"]: row for row in auth_client.get(f"{RISK_URL}/policy").data["data"]["rules"]}
+
+        assert "env_headless" not in rules
+
+
+class TestRiskSimulate:
+    """策略可测：命中规则加权 / 直接给分 → 返回评分与决策。"""
+
+    def test_simulate_by_hits(self, auth_client):
+        resp = auth_client.post(f"{RISK_URL}/simulate", {"hits": ["honeypot"]}, format="json")
+
+        assert resp.status_code == 200, resp.data
+        assert resp.data["data"] == {"source": "rules", "score": 100, "reasons": ["honeypot"], "decision": "deny"}
+
+    def test_simulate_by_score(self, auth_client):
+        data = auth_client.post(f"{RISK_URL}/simulate", {"score": 75}, format="json").data["data"]
+
+        assert data["source"] == "score"
+        assert data["score"] == 75
+        assert data["decision"] == "hard"
+
+    def test_simulate_requires_input(self, auth_client):
+        assert auth_client.post(f"{RISK_URL}/simulate", {}, format="json").status_code == 400

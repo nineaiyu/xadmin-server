@@ -54,12 +54,17 @@ def office_cache_path(upload: Any) -> str:
     return os.path.join(preview_cache_dir(), str(upload.pk), OFFICE_CACHE_FILENAME)
 
 
-def office_preview_available(upload: Any) -> bool:
-    """Office 预览可用性：开关开、转换器已安装、源文件在且不超过大小上限。"""
+def office_preview_block_reason(upload: Any) -> str:
+    """Office 预览不可用的原因码（可用时返回空串）。
+
+    取值：``disabled``（开关关闭）/ ``converter_missing``（未安装 LibreOffice）/
+    ``too_large``（超过大小上限）/ ``source_missing``（源文件不在）。视图据此给
+    用户明确的「为什么不能预览」提示，而不是笼统的「不支持预览」。
+    """
     if not bool(_config_value("FILE_OFFICE_PREVIEW_ENABLED", True)):
-        return False
+        return "disabled"
     if office_converter_bin() is None:
-        return False
+        return "converter_missing"
     max_bytes = _config("FILE_OFFICE_MAX_BYTES", 20 * 1024 * 1024)
     if max_bytes:
         # 远端后端先取对象 size：避免为了判大小把整个文件下载到本地缓存
@@ -70,13 +75,18 @@ def office_preview_available(upload: Any) -> bool:
         except Exception:  # noqa: BLE001 取不到大小再退回本地路径判断
             remote_size = None
         if remote_size is not None and remote_size > max_bytes:
-            return False
+            return "too_large"
     source = source_path(upload)
     if not source:
-        return False
+        return "source_missing"
     if max_bytes and os.path.getsize(source) > max_bytes:
-        return False
-    return True
+        return "too_large"
+    return ""
+
+
+def office_preview_available(upload: Any) -> bool:
+    """Office 预览可用性：开关开、转换器已安装、源文件在且不超过大小上限。"""
+    return office_preview_block_reason(upload) == ""
 
 
 def convert_office_to_pdf(upload: Any) -> str | None:

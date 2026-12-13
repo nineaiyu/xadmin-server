@@ -105,6 +105,48 @@ def find_dedup_source(creator: Any, md5sum: str) -> Any:
     return UploadFile.objects.filter(creator=creator, md5sum=md5sum, is_upload=True).order_by("-created_time").first()
 
 
+def find_instant_source(creator: Any, content_hash: str, filesize: int) -> Any:
+    """秒传来源：同属主、内容指纹与文件大小都一致的既有上传件。
+
+    与 ``find_dedup_source``（md5 去重，发生在落盘/合并之后）互补：秒传发生在
+    init 阶段，命中后客户端不必再传分片。跨用户不复用（避免复用他人存储路径），
+    指纹缺失或大小不一致一律不命中（内容不同不能当同一份文件）。
+    """
+    if not content_hash or not filesize:
+        return None
+    return (
+        UploadFile.objects.filter(
+            creator=creator,
+            content_hash=content_hash,
+            filesize=filesize,
+            is_upload=True,
+        )
+        .exclude(filepath="")
+        .order_by("-created_time")
+        .first()
+    )
+
+
+def clone_upload_file(user_obj: Any, source: Any, *, filename: str = "") -> Any:
+    """秒传落库：复用来源记录的物理文件，新建一条归属本次上传人的引用记录。
+
+    不写磁盘、不重新计算摘要；删除任一记录时物理文件由
+    ``UploadFile.file_still_referenced`` 守护保留（与 md5 去重同口径）。
+    """
+    return UploadFile.objects.create(
+        creator=user_obj,
+        filename=sanitize_filename(filename) if filename else source.filename,
+        is_upload=True,
+        is_tmp=True,
+        filepath=source.filepath.name,
+        mime_type=source.mime_type,
+        filesize=source.filesize,
+        md5sum=source.md5sum,
+        content_hash=source.content_hash,
+        category=source.category,
+    )
+
+
 def invalidate_upload_stats_cache(user_pk: Any) -> None:
     """失效个人文件统计短缓存（键口径与 get_stats_cache_key 一致）。
 
@@ -164,12 +206,15 @@ def check_upload_limits(user_obj: Any, file_objs: Any) -> list[int]:
     return sizes
 
 
-def store_upload_file(user_obj: Any, file_obj: Any, *, is_tmp: bool = True, md5sum: str = "") -> tuple[Any, bool]:
+def store_upload_file(
+    user_obj: Any, file_obj: Any, *, is_tmp: bool = True, md5sum: str = "", content_hash: str = ""
+) -> tuple[Any, bool]:
     """单文件落库：md5 前置计算 → 同属主去重（复用物理文件）→ 分类 → 写记录。
 
     返回 ``(upload, dedup_hit)``；调用方负责事务边界与 stats 缓存失效。
-    分片上传的 complete 路径已在合并期算出 md5（``md5sum`` 传入），避免整文件
-    二次全量读；缺省仍由本函数从内容求值。
+    分片上传的 complete 路径已在合并期算出 md5 与内容指纹（``md5sum`` /
+    ``content_hash`` 传入），避免整文件二次全量读；缺省仍由本函数从内容求值
+    （指纹只在分片链路已知，单请求直传留空）。
     """
     filename = sanitize_filename(file_obj.name)
     # md5 在落盘前求值：命中去重时不能再写一份磁盘文件
@@ -191,6 +236,7 @@ def store_upload_file(user_obj: Any, file_obj: Any, *, is_tmp: bool = True, md5s
             mime_type=file_obj.content_type,
             filesize=file_obj.size,
             md5sum=md5sum,
+            content_hash=content_hash,
             category=category,
         )
         return upload, True
@@ -204,6 +250,7 @@ def store_upload_file(user_obj: Any, file_obj: Any, *, is_tmp: bool = True, md5s
         mime_type=file_obj.content_type,
         filesize=file_obj.size,
         md5sum=md5sum,
+        content_hash=content_hash,
         category=category,
     )
     return upload, False

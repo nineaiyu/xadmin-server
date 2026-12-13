@@ -26,6 +26,7 @@ from file.utils.preview import (
     office_cache_path,
     office_converter_bin,
     office_preview_available,
+    office_preview_block_reason,
     preview_kind,
 )
 from file.views.admin.file import PREVIEW_PREPARING_CODE, UploadFileViewSet
@@ -183,6 +184,26 @@ class TestOfficeAvailability:
         resolved = office_converter_bin()
         if CONVERTER_AVAILABLE:
             assert resolved and resolved != "/nonexistent/soffice"
+
+    def test_block_reason_distinguishes_causes(self, monkeypatch, superuser, media_root):
+        """前置检查原因可区分（缺转换器 / 超限 / 开关关闭）：提示文案不能合并成一句。"""
+        upload = make_upload(superuser, "a.docx", docx_bytes(), DOCX_MIME)
+        patch_converter(monkeypatch, available=False)
+        assert office_preview_block_reason(upload) == "converter_missing"
+        response = preview(upload, superuser)
+        assert response.data["code"] == 1005
+        assert "LibreOffice" in str(response.data["detail"])
+
+        patch_converter(monkeypatch)
+        patch_config(monkeypatch, "FILE_OFFICE_MAX_BYTES", 10)
+        assert office_preview_block_reason(upload) == "too_large"
+
+        patch_config(monkeypatch, "FILE_OFFICE_MAX_BYTES", 20 * 1024 * 1024)
+        patch_config(monkeypatch, "FILE_OFFICE_PREVIEW_ENABLED", False)
+        assert office_preview_block_reason(upload) == "disabled"
+
+        patch_config(monkeypatch, "FILE_OFFICE_PREVIEW_ENABLED", True)
+        assert office_preview_block_reason(upload) == ""
 
 
 class TestOfficeConvertAndServe:

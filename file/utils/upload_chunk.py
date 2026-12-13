@@ -7,8 +7,9 @@
     POST chunk/init      {filename, filesize, total_chunks, chunk_size, content_hash, md5?}
                           → {pk, received:[已收分片索引]}（断点续传入口）
 
-``content_hash`` = 客户端整文件 SHA-256（64 位十六进制），是断点续传的会话键：
-命中条件为「同属主 + 同名同大小 + 同内容指纹」，complete 合并后复算比对。
+``content_hash`` = 客户端整文件 SHA-256，是断点续传的会话键（同属主 + 同名同大小 +
+同指纹），complete 合并后复算比对；同内容文件已存在时 init 直接秒传返回
+``{instant: true, upload}``（见 :mod:`file.utils.upload_instant`，免传分片、政策校验同源）。
     POST chunk/part      multipart: session, index, file（单分片，幂等重传）
     POST chunk/complete  {pk, md5?} → UploadFile 载荷（与单请求 upload 同一序列化器）
     POST chunk/abort     {pk} → 清理分片与会话
@@ -373,8 +374,8 @@ def _merge_and_store(user_obj: Any, session: Any, parts: Any, declared_md5: str)
             # 内核按 UploadedFile 鸭子类型消费（name / size / content_type / chunks()）：
             # File 子类注入 content_type，size 由临时文件实测（与合并结果一致）
             merged = _MergedFile(raw, name=session.filename, content_type=mime_type)
-            # md5 已在合并期计算：传入内核避免二次全量读
-            upload, _dedup_hit = store_upload_file(user_obj, merged, md5sum=md5sum)
+            # md5 与内容指纹都在合并期算出：传入内核避免二次全量读，指纹供秒传命中
+            upload, _dedup_hit = store_upload_file(user_obj, merged, md5sum=md5sum, content_hash=session.content_hash)
         return md5sum, upload
     finally:
         try:

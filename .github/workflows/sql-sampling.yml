@@ -1,0 +1,112 @@
+name: SQL Sampling (N+1)
+
+# N+1 抽样常态档：把 scripts/sql_sampling.py（含 SerializerMethodField 的 list 端点，
+# 按 5 / 40 两档页宽实测每请求 SQL 数，斜率 ≥ 0.5 判 N+1）从「按需本机抽查」变成
+# 夜间可回归：
+#   - 真 PG + 真 Redis（与 test-nightly-pg / compose.test.yml 同参数，PG 55433、Redis 56379）；
+#   - 结果 JSON 与 markdown 摘要作为 artifact 落库，摘要同时写 step summary；
+#   - 退出码 1（存在可疑端点）= 本 job 红，红不阻断任何 PR（与其它夜间档同纪律）。
+#
+# 口径与局限（照 docs/metrics.md / 脚本 docstring）：抽样只覆盖「list 端点序列化器里
+# 声明了 SerializerMethodField」的路径，不替代 pytest 里的具体查询数断言；它回答的是
+# 「哪些列表随行数线性涨 SQL」这一类系统性 N+1。
+on:
+  workflow_dispatch:
+  schedule:
+    # 每日 UTC 19:30（北京时间 03:30）：错开全量 E2E（18:00）与 nightly PG 档
+    - cron: "30 19 * * *"
+
+concurrency:
+  group: sql-sampling-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  sampling:
+    name: SQL sampling (N+1, real PG + Redis)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    services:
+      postgres:
+        # 与 compose.test.yml 同构：settings_real 缺省连 127.0.0.1:55433 / server / pgtest，
+        # 维护库名与 DB_DATABASE 对齐（脚本经 create_test_db 建 test_<库名>）
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_USER: server
+          POSTGRES_PASSWORD: pgtest
+          POSTGRES_DB: xadmin_realtest
+        ports:
+          - 55433:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:8.10.4
+        ports:
+          - 56379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      DJANGO_SETTINGS_MODULE: tests.settings_real
+      DB_HOST: 127.0.0.1
+      DB_PORT: "55433"
+      DB_DATABASE: xadmin_realtest
+      DB_USER: server
+      DB_PASSWORD: pgtest
+      REDIS_HOST: 127.0.0.1
+      REDIS_PORT: "56379"
+      REDIS_PASSWORD: ""
+      OUT_DIR: sql-sampling
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+
+      - name: Install uv
+        # 版本由 pyproject.toml 的 [tool.uv].required-version 决定；缓存按 uv.lock 命中
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+
+      - name: Install dependencies
+        # 唯一安装依据 uv.lock；采样不碰 mysqlclient（E2E/夜间档同款排除）
+        run: uv sync --locked --no-install-package mysqlclient
+
+      - name: Run SQL sampling
+        # --json / --summary 双输出：JSON 供台账与趋势对比，markdown 供 step summary。
+        # 存在可疑端点时脚本退出码 1，本 job 随之变红（可见即信号）。
+        run: |
+          mkdir -p "$OUT_DIR"
+          uv run --no-sync python scripts/sql_sampling.py \
+            --json "$OUT_DIR/sql-sampling.json" \
+            --summary "$OUT_DIR/sql-sampling.md"
+
+      - name: Publish summary
+        if: always()
+        run: |
+          if [ -f "$OUT_DIR/sql-sampling.md" ]; then
+            cat "$OUT_DIR/sql-sampling.md" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "::warning title=无摘要::$OUT_DIR/sql-sampling.md 未产出（采样可能在建库/种子阶段失败）"
+          fi
+
+      - name: Upload sampling artifacts
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sql-sampling
+          path: |
+            sql-sampling/sql-sampling.json
+            sql-sampling/sql-sampling.md
+          retention-days: 30
+          if-no-files-found: warn

@@ -25,3 +25,12 @@ def sync_ldap_directory_job() -> Any:
     summary = run_ldap_sync()
     logger.info("LDAP sync finished: %s", summary)
     return summary
+
+
+def enqueue_ldap_sync() -> Any:
+    """投递一次目录同步（设置页「立即同步」入口），返回 celery 任务句柄。
+
+    与周期任务同一任务体：``LDAP_SYNC_ENABLED`` 关闭时任务内直接跳过，
+    摘要落 ``LDAP:sync`` 审计，设置页的同步状态据此回读。
+    """
+    return sync_ldap_directory_job.delay()

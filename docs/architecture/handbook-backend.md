@@ -264,3 +264,52 @@ config.yml（config.py）→ 同名环境变量 → 代码默认值   ← server
   `check_cross_app_imports` 管不到，只能靠 review。
 - 新 app 由 `generate_crud` 生成的骨架默认按 services 分层，照生成的目录放业务实现。
 
+### 1.16 平台能力三件套的可演示口径（文件 / 报表 / 验证码）
+
+三块能力各自的「能用、看得见、可回归」口径，出问题先按这里的入口与配置项核对。
+
+**分片上传 / 断点续传 / 秒传**（`file/utils/upload_chunk.py`，端点 `/api/file/file/chunk/*`）
+
+| 环节 | 端点 | 行为 |
+|------|------|------|
+| init | `POST chunk/init` | `content_hash`（整文件 SHA-256）必填；命中未完成会话 → 返回已收分片（断点续传）；命中**已上传的同内容文件**（同属主 + 同指纹 + 同大小）→ 直接返回 `{instant: true, upload}`（秒传，免传分片） |
+| part | `POST chunk/part` | 单分片幂等重传；已作废/非本人会话一律业务码拒绝 |
+| complete | `POST chunk/complete` | 两段式事务合并：校验分片行完整性 → CAS 认领 `PENDING→MERGING` → 锁外合并 → 收口；合并期同时计算 md5 与指纹并落库（指纹是秒传命中依据） |
+| abort | `POST chunk/abort` | 清理分片并把会话置 `aborted`（合并中的会话拒绝作废） |
+
+- 政策校验（扩展名 / 大小上限 / 配额 / 分片计划）在 init 与秒传共用 `_validate_plan`，
+  秒传不会成为绕过配额与扩展名策略的通道；单请求直传不计算指纹（秒传只在分片链路生效）。
+- 过期会话（客户端中途放弃 / 合并崩溃残留）由 `auto_clean_upload_sessions` 定时回收。
+
+**在线预览类型矩阵与 Office 前置检查**（`file/utils/preview/`）
+
+| `preview_kind` | 判定 | 响应 |
+|---|---|---|
+| `image` | MIME `image/*` | 按需生成 JPEG 缓存（`?size=thumb\|preview`）inline |
+| `pdf` | MIME/后缀 pdf | inline `application/pdf` |
+| `text` | `text/*` 或文本后缀（csv/json/md…） | `text/plain`，截断标记走 `X-Preview-Truncated` |
+| `office` | docx/xlsx/pptx/odt/rtf… | LibreOffice 转 PDF 后 inline；转换中 1006/425（前端轮询） |
+| `null` | 其余（含 `.env`/`.pem` 等敏感后缀） | 1005 不支持预览，只给下载 |
+
+Office 前置检查不可用时**给出具体原因**（`office_preview_block_reason`）：
+`converter_missing`（未装 LibreOffice）/ `too_large`（超 `FILE_OFFICE_MAX_BYTES`）/
+`disabled`（`FILE_OFFICE_PREVIEW_ENABLED=false`）/ `source_missing`（源文件不在）。
+四种处置方式不同，因此不再统一回「不支持预览」。
+
+**定时报表投递计划**（`GET /api/dataset/reports/{pk}/schedule-preview`）
+
+- 返回调度配置（cron 或三档频次）+ **下次投递时刻** + 最近一次结果 + 投递渠道与收件人数；
+- `valid=false` 表示调度配置不可解析（非法 cron / `send_time`），该报表不会投递——
+  这是「配错了」的可见信号，不必等一期投递才发现；
+- 计算口径见 `dataset/utils/report_schedule.py`：严格未来（恰好在命中分钟时给下一期），
+  `cron_expression` 优先于三档频次，与分发侧 `dataset/analysis_tasks.py` 同一套语义。
+
+**验证码风险策略（可见 / 可测）**（`/api/settings/captcha/risk/*`）
+
+- `GET .../risk/policy`：生效快照——运行档位（`off/shadow/enforce`）、四档阈值与分数区间、
+  当前启用规则（code/分值/优先级/作用域）。数据源与运行期完全同源（`load_rules` /
+  `thresholds` / `current_risk_mode`），页面看到的即实际拦截的；
+- `POST .../risk/simulate`：`{hits: [规则 code...]}` 按当前规则加权，或 `{score: 0~100}`
+  直接给分，返回 `score / reasons / decision`；调完规则或阈值可立即验证，不必等真实流量。
+  运维口径见 [验证码风险分级运行手册](../ops/captcha-risk-runbook.md)。
+

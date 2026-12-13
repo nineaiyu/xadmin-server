@@ -11,11 +11,16 @@ from captcha.const import CAPTCHA_TYPES, captcha_globally_enabled, captcha_scene
 from captcha.filters import CaptchaLogFilter
 from captcha.meta import inspect_challenge
 from captcha.models import CaptchaLog, CaptchaRule
+from captcha.risk import policy_snapshot as captcha_risk_policy_snapshot
+from captcha.risk import simulate as captcha_risk_simulate
 from captcha.serializers import (
     CaptchaChallengeInSerializer,
     CaptchaChallengeOutSerializer,
     CaptchaChallengeResponseSerializer,
     CaptchaLogSerializer,
+    CaptchaRiskPolicySerializer,
+    CaptchaRiskSimulateInSerializer,
+    CaptchaRiskSimulateOutSerializer,
     CaptchaRuleSerializer,
     CaptchaRuleUpdateSerializer,
     CaptchaStatsInSerializer,
@@ -47,6 +52,11 @@ __all__ = [
     "CaptchaRule",
     "CaptchaRuleSerializer",
     "CaptchaRuleUpdateSerializer",
+    "CaptchaRiskPolicySerializer",
+    "CaptchaRiskSimulateInSerializer",
+    "CaptchaRiskSimulateOutSerializer",
+    "captcha_risk_policy_snapshot",
+    "captcha_risk_simulate",
     "CaptchaLogSerializer",
     "CaptchaServiceError",
     "CaptchaStatsInSerializer",

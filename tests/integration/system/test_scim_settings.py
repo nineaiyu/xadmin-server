@@ -119,3 +119,29 @@ class TestSyncStatus:
         body = auth_client.get(f"{SCIM_BASE}/sync-status").json()
         assert body["data"]["total"] == 1
         assert body["data"]["results"][0]["module"] == "SCIM:create"
+
+
+class TestSampleCall:
+    def test_anonymous_rejected(self, api_client):
+        assert api_client.get(f"{SCIM_BASE}/sample-call").status_code == 401
+
+    def test_returns_endpoint_and_examples(self, auth_client):
+        body = auth_client.get(f"{SCIM_BASE}/sample-call").json()
+        assert body["code"] == 1000
+        data = body["data"]
+        assert data["endpoint"] == "/api/scim/v2"
+        assert data["base_url"].endswith("/api/scim/v2")
+        assert data["auth_header"] == "Authorization: Bearer <SCIM_TOKEN>"
+        assert data["token_configured"] is False
+        requests = data["requests"]
+        assert len(requests) >= 5
+        assert all({"title", "method", "path"} <= set(item) for item in requests)
+        assert {"GET", "POST", "PATCH"} <= {item["method"] for item in requests}
+
+    def test_never_exposes_token(self, auth_client):
+        """示例只给占位符：即便已配置令牌，响应里也不出现明文。"""
+        rotated = auth_client.post(f"{SCIM_BASE}/rotate-token", {}, format="json").json()
+        token = rotated["data"]["token"]
+        body = auth_client.get(f"{SCIM_BASE}/sample-call").json()
+        assert body["data"]["token_configured"] is True
+        assert token not in str(body)

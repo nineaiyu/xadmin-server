@@ -1968,5 +1968,28 @@
    "method": "POST",
    "model": []
   }
+ },
+ {
+  "model": "system.menu",
+  "pk": "c3a1e492-5f02-4c02-9d02-000000000393",
+  "fields": {
+   "created_time": "2026-12-13T00:00:00Z",
+   "updated_time": "2026-12-13T00:00:00Z",
+   "description": null,
+   "creator": 1,
+   "modifier": 1,
+   "dept_belong": null,
+   "deleted_at": null,
+   "parent": "99d3f9eb-8460-5fab-9954-ef61e024d6df",
+   "menu_type": 2,
+   "name": "schedulePreview:DataReport",
+   "rank": 9,
+   "path": "api/dataset/reports/(?P<pk>[^/.]+)/schedule-preview$",
+   "component": null,
+   "is_active": true,
+   "meta": "c3a1f392-5f02-4c02-9d02-000000000393",
+   "method": "GET",
+   "model": []
+  }
  }
 ]

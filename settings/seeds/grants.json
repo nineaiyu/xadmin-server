@@ -50,6 +50,7 @@
       "partialUpdate:SmsConfig",
       "partialUpdate:SmsSetting",
       "partialUpdate:WebhookNotifySetting",
+      "policy:SecurityCaptchaRisk",
       "preview:SecurityCaptchaCode",
       "preview:SecurityCaptchaInteractive",
       "retrieve:EmailServerSetting",
@@ -80,6 +81,10 @@
       "retrieve:WebhookNotifySetting",
       "rotateToken:ScimSetting",
       "rules:SecurityCaptchaRisk",
+      "sampleCall:ScimSetting",
+      "simulate:SecurityCaptchaRisk",
+      "sync:LdapServerSetting",
+      "syncStatus:LdapServerSetting",
       "syncStatus:ScimSetting",
       "test:OAuthProviderSetting",
       "updateRules:SecurityCaptchaRisk"

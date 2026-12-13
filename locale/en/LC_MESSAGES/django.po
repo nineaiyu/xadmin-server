@@ -983,10 +983,6 @@ msgstr ""
 msgid "Knowledge document directory is unavailable, sync aborted: {}"
 msgstr ""
 
-#: ai/services/knowledge/doc_extract.py:44
-msgid "Unsupported document type: {} (supported: pdf, docx)"
-msgstr ""
-
 #: ai/services/knowledge/doc_extract.py:49
 msgid "The uploaded document is empty"
 msgstr ""
@@ -12214,10 +12210,6 @@ msgstr ""
 
 #: settings/views/oauth.py:98
 msgid "Provider must be an object"
-msgstr ""
-
-#: settings/views/oauth.py:112
-msgid "Discovery test is only available for OIDC providers"
 msgstr ""
 
 #: settings/views/oauth.py:114

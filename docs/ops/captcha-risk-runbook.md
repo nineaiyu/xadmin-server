@@ -17,6 +17,12 @@
 `PATCH /api/settings/captcha/risk`（字段 `CAPTCHA_RISK_MODE`）。也可在
 `config.yml` 覆盖，但运行期以设置页热更为准。
 
+**校准前置：先看生效快照**。`GET /api/settings/captcha/risk/policy` 返回运行档位、
+四档阈值与分数区间、当前启用规则（分值 / 优先级 / 作用域），数据源与运行期同源；
+调分或改阈值后用 `POST /api/settings/captcha/risk/simulate` 演练，
+`{"hits": ["env_headless", "no_pow"]}` 按当前规则加权、`{"score": 75}` 直接给分，
+返回 `score / reasons / decision`——不必等真实登录流量才能验证阈值是否合适。
+
 **顺序**：`off → shadow`（建议 ≥3 个自然日、≥1000 次验证）→ `enforce`。
 每次切换后观察「验证数据」页签的趋势、决策分布、风险分分布与 TopN，再决定下一步。
 

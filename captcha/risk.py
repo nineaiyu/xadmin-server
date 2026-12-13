@@ -276,3 +276,60 @@ def stricter(first: RiskResult, second: RiskResult) -> RiskResult:
     if severity(second.decision) == severity(first.decision) and second.score > first.score:
         return second
     return first
+
+
+def policy_snapshot() -> dict[str, Any]:
+    """风险策略生效快照：运行档位 + 阈值区间 + 当前启用规则（管理端可见）。
+
+    与运行期同一来源（``load_rules`` / ``thresholds`` / ``current_risk_mode``），
+    不是另抄一份配置——否则「页面上看到的」与「实际拦截的」必然漂移。
+    """
+    limits = thresholds()
+    return {
+        "mode": current_risk_mode(),
+        "enabled": current_risk_mode() != "off",
+        "thresholds": limits,
+        # 区间口径与 decide 同源：达到阈值为下一档的下界（20/40/70/90）
+        "decisions": [
+            {"decision": CAPTCHA_DECISION_ALLOW, "min_score": 0, "max_score": limits["allow"] - 1},
+            {
+                "decision": CAPTCHA_DECISION_LIGHT,
+                "min_score": limits["allow"],
+                "max_score": limits["light"] - 1,
+            },
+            {
+                "decision": CAPTCHA_DECISION_CHALLENGE,
+                "min_score": limits["light"],
+                "max_score": limits["hard"] - 1,
+            },
+            {"decision": CAPTCHA_DECISION_HARD, "min_score": limits["hard"], "max_score": limits["deny"] - 1},
+            {"decision": CAPTCHA_DECISION_DENY, "min_score": limits["deny"], "max_score": 100},
+        ],
+        "rules": [
+            {
+                "code": str(row.get("code") or ""),
+                "score": int(row.get("score") or 0),
+                "priority": int(row.get("priority") or 0),
+                "scope": str(row.get("scope") or ""),
+            }
+            for row in load_rules()
+        ],
+    }
+
+
+def simulate(hits: list[str] | None = None, score: int | None = None) -> dict[str, Any]:
+    """离线演练：给定命中规则（按当前 DB 规则加权）或直接给分，返回评分与决策。
+
+    用于「调完规则/阈值立即验证效果」——不必等真实登录流量。两者都为空由调用方
+    拒绝（``hits`` 优先于 ``score``）。
+    """
+    if hits is not None:
+        result = evaluate({str(code): True for code in hits if code})
+        return {
+            "source": "rules",
+            "score": result.score,
+            "reasons": list(result.reasons),
+            "decision": result.decision,
+        }
+    value = int(score or 0)
+    return {"source": "score", "score": value, "reasons": [], "decision": decide(value)}

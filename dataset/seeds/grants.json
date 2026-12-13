@@ -78,6 +78,7 @@
       "rollback:FormDesigner",
       "rollback:ScreenTemplate",
       "run:DataReport",
+      "schedulePreview:DataReport",
       "schemaHistory:FormDesigner",
       "submit:FormMySubmission",
       "userOptions:DataReport",

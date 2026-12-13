@@ -2562,6 +2562,145 @@
         ],
         "type": "object"
       },
+      "CaptchaRiskPolicy": {
+        "description": "风险策略生效快照（只读）：档位、阈值区间与当前启用规则。",
+        "properties": {
+          "decisions": {
+            "items": {
+              "$ref": "#/components/schemas/CaptchaRiskPolicyDecision"
+            },
+            "title": "Decision ranges",
+            "type": "array"
+          },
+          "enabled": {
+            "title": "启用",
+            "type": "boolean"
+          },
+          "mode": {
+            "title": "风险模式",
+            "type": "string"
+          },
+          "rules": {
+            "items": {
+              "$ref": "#/components/schemas/CaptchaRiskPolicyRule"
+            },
+            "title": "Active rules",
+            "type": "array"
+          },
+          "thresholds": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object"
+          }
+        },
+        "required": [
+          "decisions",
+          "enabled",
+          "mode",
+          "rules",
+          "thresholds"
+        ],
+        "type": "object"
+      },
+      "CaptchaRiskPolicyDecision": {
+        "description": "策略区间：某决策对应的分数下界 / 上界。",
+        "properties": {
+          "decision": {
+            "title": "决策",
+            "type": "string"
+          },
+          "max_score": {
+            "type": "integer"
+          },
+          "min_score": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "decision",
+          "max_score",
+          "min_score"
+        ],
+        "type": "object"
+      },
+      "CaptchaRiskPolicyRule": {
+        "description": "生效规则行（只读）：code 对应固定信号判据，运营只能调分/开关/优先级。",
+        "properties": {
+          "code": {
+            "title": "规则编码",
+            "type": "string"
+          },
+          "priority": {
+            "title": "优先级",
+            "type": "integer"
+          },
+          "scope": {
+            "title": "作用域",
+            "type": "string"
+          },
+          "score": {
+            "title": "分值",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "code",
+          "priority",
+          "scope",
+          "score"
+        ],
+        "type": "object"
+      },
+      "CaptchaRiskSimulateIn": {
+        "description": "风险评分演练入参：命中规则清单（按当前规则加权）或直接给分。",
+        "properties": {
+          "hits": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Hit rule codes",
+            "type": "array"
+          },
+          "score": {
+            "maximum": 100,
+            "minimum": 0,
+            "title": "风险分",
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "CaptchaRiskSimulateOut": {
+        "description": "风险评分演练结果：来源（rules / score）、总分、命中原因与决策。",
+        "properties": {
+          "decision": {
+            "title": "决策",
+            "type": "string"
+          },
+          "reasons": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "score": {
+            "title": "分值",
+            "type": "integer"
+          },
+          "source": {
+            "title": "来源",
+            "type": "string"
+          }
+        },
+        "required": [
+          "decision",
+          "reasons",
+          "score",
+          "source"
+        ],
+        "type": "object"
+      },
       "CaptchaRule": {
         "description": "风险规则（只读展示 + 可调分/开关/优先级）。",
         "properties": {
@@ -41182,6 +41321,59 @@
         ]
       }
     },
+    "/api/dataset/reports/{id}/schedule-preview": {
+      "get": {
+        "description": "报表投递计划预览\n\n调度配置 + 下次投递时刻 + 最近一次结果 + 投递对象（渠道 / 收件人数）。\n\n分发判定是「最近一次应执行时刻是否已过」，本动作算「下一次应执行时刻」，\n让「配置是否正确、下次什么时候发、投给谁」在管理端可见——不必等一期投递\n才能验证。``valid=false`` 表示调度配置不可解析（非法 cron / send_time），\n该报表不会投递。只读动作，不做创建者隔离（报表定义对全员共享只读）。",
+        "operationId": "api_dataset_reports_schedule_preview_retrieve",
+        "parameters": [
+          {
+            "description": "标识此 报表 的 UUID 字符串。",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "主键ID",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "number"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requestId": {
+                      "type": "string"
+                    },
+                    "timestamp": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "CookieJWTAuthentication": []
+          }
+        ],
+        "tags": [
+          "ReportViewSet"
+        ]
+      }
+    },
     "/api/dataset/reports/{id}/versions": {
       "get": {
         "description": "报表设计版本历史\n\n只读，最新在前；历史属于作者工作台，与回滚同一归属口径",
@@ -70943,6 +71135,32 @@
         ]
       }
     },
+    "/api/settings/captcha/risk/policy": {
+      "get": {
+        "description": "风险策略生效快照",
+        "operationId": "api_settings_captcha_risk_policy_retrieve",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CaptchaRiskPolicy"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "CookieJWTAuthentication": []
+          }
+        ],
+        "tags": [
+          "SecurityCaptchaRiskViewSet"
+        ]
+      }
+    },
     "/api/settings/captcha/risk/rules": {
       "get": {
         "description": "风险规则列表与更新",
@@ -71124,6 +71342,61 @@
                     }
                   },
                   "type": "object"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "CookieJWTAuthentication": []
+          }
+        ],
+        "tags": [
+          "SecurityCaptchaRiskViewSet"
+        ]
+      }
+    },
+    "/api/settings/captcha/risk/simulate": {
+      "post": {
+        "description": "风险评分演练",
+        "operationId": "api_settings_captcha_risk_simulate_create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CaptchaRiskSimulateIn"
+              }
+            },
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "$ref": "#/components/schemas/CaptchaRiskSimulateIn"
+              }
+            },
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/CaptchaRiskSimulateIn"
+              }
+            },
+            "text/csv": {
+              "schema": {
+                "$ref": "#/components/schemas/CaptchaRiskSimulateIn"
+              }
+            },
+            "text/xlsx": {
+              "schema": {
+                "$ref": "#/components/schemas/CaptchaRiskSimulateIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CaptchaRiskSimulateOut"
                 }
               }
             },
@@ -72320,6 +72593,86 @@
                         "type": "object"
                       },
                       "type": "array"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requestId": {
+                      "type": "string"
+                    },
+                    "timestamp": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "CookieJWTAuthentication": []
+          }
+        ],
+        "tags": [
+          "LdapServerSettingViewSet"
+        ]
+      }
+    },
+    "/api/settings/ldap/sync": {
+      "post": {
+        "description": "立即执行目录同步\n\n异步投递给 celery worker（不阻塞请求），摘要落 ``LDAP:sync`` 审计后\n由 sync-status 回读；同步开关关闭或目录未配置时直接拒绝。",
+        "operationId": "api_settings_ldap_sync_create",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "number"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requestId": {
+                      "type": "string"
+                    },
+                    "timestamp": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "CookieJWTAuthentication": []
+          }
+        ],
+        "tags": [
+          "LdapServerSettingViewSet"
+        ]
+      }
+    },
+    "/api/settings/ldap/sync-status": {
+      "get": {
+        "description": "LDAP 同步状态\n\n同步开关 / 缺失成员策略 / 周期任务调度状态 + 最近若干轮同步摘要\n（``LDAP:sync`` 审计），用于确认目录同步是否真在跑。",
+        "operationId": "api_settings_ldap_sync_status_retrieve",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "number"
                     },
                     "detail": {
                       "type": "string"
@@ -74165,7 +74518,7 @@
     },
     "/api/settings/oauth/providers/test": {
       "post": {
-        "description": "测试 OIDC discovery\n\n仅标准 OIDC provider 支持；返回授权 / 换码 / JWKS 端点，便于保存前确认。",
+        "description": "测试提供方连通性\n\nOIDC 走 discovery（返回授权 / 换码 / JWKS 端点）；其余 flavor 探测\n授权端点可达性并回传状态码，便于保存前确认。",
         "operationId": "api_settings_oauth_providers_test_create",
         "responses": {
           "200": {
@@ -75095,6 +75448,46 @@
       "post": {
         "description": "生成或轮换 SCIM 令牌\n\nReturns the plaintext token once; the previous token becomes invalid immediately.",
         "operationId": "api_settings_scim_rotate_token_create",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "number"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requestId": {
+                      "type": "string"
+                    },
+                    "timestamp": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "CookieJWTAuthentication": []
+          }
+        ],
+        "tags": [
+          "ScimSettingViewSet"
+        ]
+      }
+    },
+    "/api/settings/scim/sample-call": {
+      "get": {
+        "description": "SCIM 示例调用\n\n返回 Base URL、鉴权头形态与常用请求示例（令牌只占位、不回显明文），\n供 IdP 侧配置与脚本联调逐条对拍。",
+        "operationId": "api_settings_scim_sample_call_retrieve",
         "responses": {
           "200": {
             "content": {

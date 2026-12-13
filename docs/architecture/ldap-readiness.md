@@ -53,3 +53,23 @@
 **结论**：§3 的 1–6 口径已在桩目录（fake 连接注入）下断言通过；真实目录联调的主要
 剩余工作是**参数校正**（属性名/过滤器/搜索范围）与**规模验证**（分页、耗时、超时），
 以及 §1 中标注「需产品决策」的缺失成员策略确认。
+
+## 5. 启用步骤（管理面「开箱」路径）
+
+1. **填连接**：系统设置 → LDAP 目录，填 `LDAP_SERVER_URI` / `LDAP_BIND_DN` /
+   `LDAP_BIND_PASSWORD`（密文只写不回显，留空沿用）/ `LDAP_USER_SEARCH_BASE`，保存；
+2. **验连接**：同页「测试」按钮按**当前表单值**实际 bind + 搜索，返回用户 / 部门计数
+   （不写库、不改运行时配置；失败是 1002 可读文案，SDK 细节只进服务端日志）；
+3. **开登录**（可选）：`LDAP_AUTH_ENABLED` + `LDAP_AUTH_PRIORITY`（`local_first` 推荐）；
+   目录不可达时本地账密照常可用；
+4. **开同步**：`LDAP_SYNC_ENABLED` 打开后，周期任务 `identity.ldap.tasks.sync_ldap_directory_job`
+   按整点 :17 执行；缺失成员策略由 `LDAP_SYNC_MISSING_POLICY` 决定；
+5. **看同步状态**：第二个页签「同步状态」（权限位 `syncStatus:LdapServerSetting`）回显
+   开关 / 调度状态（是否已注册进 beat、上次执行时间、累计次数）与最近 10 轮摘要
+   （`LDAP:sync` 审计，`changes` 解析为计数）；
+6. **手动触发一次**：同页「立即同步」（权限位 `sync:LdapServerSetting`）把任务投递给
+   worker，不阻塞请求；同步开关关闭或目录地址未配置时直接返回可读拒绝，避免空跑；
+   结果刷新后出现在同步状态表里（eager 环境随响应直接带回摘要）。
+
+> 权限点：`retrieve` / `partialUpdate` / `create`（连接测试）/ `syncStatus` / `sync`，
+> 种子见 `settings/seeds/menu.json`（父菜单 `SettingLdap`），管理员角色授权见该应用 `grants.json`。

@@ -60,7 +60,9 @@
 | workflow | 内容 | 触发 |
 |---|---|---|
 | `test-nightly-pg.yml` | PG 容器测试档（每周六 UTC 18:30）：方言 / 连接池 / pk 序列类缺陷分诊 | schedule（红不阻断 PR） |
+| `sql-sampling.yml` | N+1 抽样常态档：`scripts/sql_sampling.py` 在真 PG + Redis 上实测含 `SerializerMethodField` 的 list 端点（页宽 5 / 40）每请求 SQL 数，斜率 ≥ 0.5 判 N+1；JSON + markdown 摘要落 artifact，摘要进 step summary | schedule（每日 UTC 19:30）+ workflow_dispatch（红不阻断 PR） |
 | `perf.yml` | k6 性能基线对比（CI 断崖档） | workflow_dispatch / schedule |
+| `e2e-perf.yml`（xadmin-client） | 前端体验基线 linux-ci 档：`e2e/perf.e2e.ts` 采集 TTFB/FCP/LCP/CLS，同环境基线存在时按断崖档比对（TTFB ×3 / LCP ×2.5 / CLS +0.05，cap 固定上限），指标落 `perf-metrics` artifact；`mode=update` 只录制基线 artifact（由人工确认提交，CI 不改仓库文件） | schedule（每日 UTC 21:00）+ workflow_dispatch（红不阻断 PR） |
 | `build-base-image.yml` / `build-image.yml` | 镜像构建（多架构推送 + 镜像构建溯源 attestation + SBOM 随 Release 分发） | push / release |
 | `publish-kernel.yml` | 内核分发包发布：SBOM + 构建溯源 + 私有源上传 + Release（`prerelease`；dry-run 默认） | workflow_dispatch |
 | `renovate.yml` | 依赖升级 PR | schedule |

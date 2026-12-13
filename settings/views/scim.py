@@ -16,6 +16,7 @@ from settings.views.system_config import SystemConfigSettingViewSet
 from system.services.credential_rotate import issue_system_config_secret
 
 SCIM_SYNC_STATUS_LIMIT = 20
+SCIM_ENDPOINT = "/api/scim/v2"
 
 
 class ScimSettingViewSet(SystemConfigSettingViewSet):
@@ -67,7 +68,7 @@ class ScimSettingViewSet(SystemConfigSettingViewSet):
             "token_configured": token_configured,
             "rate_limit": rate_limit,
             "default_role_code": role_code,
-            "endpoint": "/api/scim/v2",
+            "endpoint": SCIM_ENDPOINT,
         }
         if problems:
             return ApiResponse(code=1001, detail="; ".join(problems), data=data)
@@ -114,3 +115,74 @@ class ScimSettingViewSet(SystemConfigSettingViewSet):
             )[:SCIM_SYNC_STATUS_LIMIT]
         ]
         return ApiResponse(data={"total": total, "results": rows})
+
+    @extend_schema(responses=get_default_response_schema())
+    @action(methods=["get"], detail=False, url_path="sample-call")  # type: ignore[untyped-decorator]  # 第三方装饰器（celery / django / DRF）无类型存根：函数自身标注完整，此处不因装饰器降级
+    def sample_call(self, request: Any, *args: Any, **kwargs: Any) -> Any:
+        """SCIM 示例调用
+
+        返回 Base URL、鉴权头形态与常用请求示例（令牌只占位、不回显明文），
+        供 IdP 侧配置与脚本联调逐条对拍。
+        """
+        return ApiResponse(
+            data={
+                "endpoint": SCIM_ENDPOINT,
+                "base_url": f"{request.scheme}://{request.get_host()}{SCIM_ENDPOINT}",
+                "token_configured": bool(SysConfig.SCIM_TOKEN),
+                "auth_header": "Authorization: Bearer <SCIM_TOKEN>",
+                "requests": _sample_requests(),
+            }
+        )
+
+
+def _sample_requests() -> list[dict[str, Any]]:
+    """常用请求示例（与 ``identity/scim`` 的读写口径一致）。"""
+    return [
+        {"title": "能力声明", "method": "GET", "path": "/ServiceProviderConfig"},
+        {"title": "按用户名查询", "method": "GET", "path": '/Users?filter=userName eq "zhangsan"'},
+        {
+            "title": "创建用户",
+            "method": "POST",
+            "path": "/Users",
+            "body": {
+                "schemas": ["urn:ietf:params:scim:schemas:core:2.0:User"],
+                "userName": "zhangsan",
+                "name": {"formatted": "Zhang San"},
+                "displayName": "Zhang San",
+                "emails": [{"value": "zhangsan@example.com", "primary": True}],
+                "active": True,
+            },
+        },
+        {
+            "title": "停用用户",
+            "method": "PATCH",
+            "path": "/Users/{id}",
+            "body": {
+                "schemas": ["urn:ietf:params:scim:api:messages:2.0:PatchOp"],
+                "Operations": [{"op": "replace", "path": "active", "value": False}],
+            },
+        },
+        {
+            "title": "创建组",
+            "method": "POST",
+            "path": "/Groups",
+            "body": {
+                "schemas": ["urn:ietf:params:scim:schemas:core:2.0:Group"],
+                "displayName": "Ops Group",
+                "externalId": "ops_group",
+                "members": [{"value": "zhangsan"}],
+            },
+        },
+        {
+            "title": "组成员增删",
+            "method": "PATCH",
+            "path": "/Groups/{id}",
+            "body": {
+                "schemas": ["urn:ietf:params:scim:api:messages:2.0:PatchOp"],
+                "Operations": [
+                    {"op": "add", "path": "members", "value": [{"value": "zhangsan"}]},
+                    {"op": "remove", "path": 'members[value eq "zhangsan"]'},
+                ],
+            },
+        },
+    ]

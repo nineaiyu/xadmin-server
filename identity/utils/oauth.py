@@ -61,6 +61,7 @@ __all__ = [
     "issue_state",
     "mask_providers",
     "make_unique_username",
+    "probe_authorize_endpoint",
     "resolve_subject",
     "set_state_cookie",
     "validate_providers",
@@ -382,6 +383,23 @@ def _get(url: Any, headers: Any, timeout: Any = 10, http_client: Any = None) -> 
     if http_client is not None:
         return http_client.get(url, headers=headers, timeout=timeout)
     return _pinned_request("GET", url, headers=headers, timeout=timeout)
+
+
+def probe_authorize_endpoint(provider: dict[str, Any], timeout: int = 8) -> dict[str, Any]:
+    """探测授权端点可达性（非 OIDC provider 的「连通性测试」）。
+
+    只发一次 GET 且不跟随重定向（3xx 原样返回）：拿到任何 HTTP 响应即视为
+    可达，状态码回传供管理员判断；网络异常统一抛 `OAuthError`（不回显原始异常）。
+    """
+    url = str((provider or {}).get("authorize_url") or "")
+    if not url:
+        raise OAuthError(_("OAuth provider is missing required fields: authorize_url"))
+    try:
+        response = _pinned_request("GET", url, timeout=timeout, max_redirects=0)
+    except Exception as exc:  # noqa: BLE001 网络异常对调用方语义相同
+        logger.warning(f"oauth authorize endpoint probe failed. provider:{provider.get('key')} error:{exc}")
+        raise OAuthError(_("Failed to contact the identity provider")) from exc
+    return {"authorize_url": url, "status_code": int(getattr(response, "status_code", 0) or 0)}
 
 
 def exchange_code(provider: dict[str, Any], code: str, redirect_uri: str, http_client: Any = None) -> dict[str, Any]:

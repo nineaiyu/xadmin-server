@@ -1180,6 +1180,52 @@
  },
  {
   "model": "system.menu",
+  "pk": "0681505d-5ca9-4984-9e23-d5efa58fcbee",
+  "fields": {
+   "created_time": "2026-12-13T00:00:00Z",
+   "updated_time": "2026-12-13T00:00:00Z",
+   "description": null,
+   "creator": 1,
+   "modifier": 1,
+   "dept_belong": null,
+   "deleted_at": null,
+   "parent": "27f49261-6173-506d-a820-f543b1c5302b",
+   "menu_type": 2,
+   "name": "syncStatus:LdapServerSetting",
+   "rank": 4,
+   "path": "api/settings/ldap/sync-status$",
+   "component": null,
+   "is_active": true,
+   "meta": "94f987bd-60d2-43d5-8e0c-ad7102a31be5",
+   "method": "GET",
+   "model": []
+  }
+ },
+ {
+  "model": "system.menu",
+  "pk": "0c7fdd0e-2edb-4453-9de2-9a9e497813d3",
+  "fields": {
+   "created_time": "2026-12-13T00:00:00Z",
+   "updated_time": "2026-12-13T00:00:00Z",
+   "description": null,
+   "creator": 1,
+   "modifier": 1,
+   "dept_belong": null,
+   "deleted_at": null,
+   "parent": "27f49261-6173-506d-a820-f543b1c5302b",
+   "menu_type": 2,
+   "name": "sync:LdapServerSetting",
+   "rank": 5,
+   "path": "api/settings/ldap/sync$",
+   "component": null,
+   "is_active": true,
+   "meta": "8aefd334-56ec-4f6b-bdfe-5335df79b59b",
+   "method": "POST",
+   "model": []
+  }
+ },
+ {
+  "model": "system.menu",
   "pk": "643050a1-ae93-55e1-9cc4-7f98c2e984ad",
   "fields": {
    "created_time": "2026-09-12T12:00:00Z",
@@ -1564,6 +1610,29 @@
    "component": null,
    "is_active": true,
    "meta": "7e637dfd-199f-4fa0-8dfd-353b900c2890",
+   "method": "GET",
+   "model": []
+  }
+ },
+ {
+  "model": "system.menu",
+  "pk": "eb56ef06-597b-47ea-b244-9d0390cad2cf",
+  "fields": {
+   "created_time": "2026-12-13T00:00:00Z",
+   "updated_time": "2026-12-13T00:00:00Z",
+   "description": null,
+   "creator": 1,
+   "modifier": 1,
+   "dept_belong": null,
+   "deleted_at": null,
+   "parent": "7e6b20e1-c624-4dfd-9ec6-29278f03f525",
+   "menu_type": 2,
+   "name": "sampleCall:ScimSetting",
+   "rank": 10005,
+   "path": "api/settings/scim/sample-call$",
+   "component": null,
+   "is_active": true,
+   "meta": "c4f9fb0a-4258-41ce-8af8-6c265fe1e170",
    "method": "GET",
    "model": []
   }
@@ -1976,6 +2045,52 @@
    "is_active": true,
    "meta": "4467d1ab-212a-4190-af2d-a4bd73962cc6",
    "method": "PUT",
+   "model": []
+  }
+ },
+ {
+  "model": "system.menu",
+  "pk": "c3a1e492-5f02-4c02-9d02-000000000511",
+  "fields": {
+   "created_time": "2026-12-13T00:00:00Z",
+   "updated_time": "2026-12-13T00:00:00Z",
+   "description": null,
+   "creator": 1,
+   "modifier": 1,
+   "dept_belong": null,
+   "deleted_at": null,
+   "parent": "4d302dbd-d4d8-43be-ab62-1bbdcffc7abd",
+   "menu_type": 2,
+   "name": "policy:SecurityCaptchaRisk",
+   "rank": 10004,
+   "path": "api/settings/captcha/risk/policy$",
+   "component": null,
+   "is_active": true,
+   "meta": "c3a1f392-5f02-4c02-9d02-000000000511",
+   "method": "GET",
+   "model": []
+  }
+ },
+ {
+  "model": "system.menu",
+  "pk": "c3a1e492-5f02-4c02-9d02-000000000512",
+  "fields": {
+   "created_time": "2026-12-13T00:00:00Z",
+   "updated_time": "2026-12-13T00:00:00Z",
+   "description": null,
+   "creator": 1,
+   "modifier": 1,
+   "dept_belong": null,
+   "deleted_at": null,
+   "parent": "4d302dbd-d4d8-43be-ab62-1bbdcffc7abd",
+   "menu_type": 2,
+   "name": "simulate:SecurityCaptchaRisk",
+   "rank": 10005,
+   "path": "api/settings/captcha/risk/simulate$",
+   "component": null,
+   "is_active": true,
+   "meta": "c3a1f392-5f02-4c02-9d02-000000000512",
+   "method": "POST",
    "model": []
   }
  }

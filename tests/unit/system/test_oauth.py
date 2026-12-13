@@ -485,6 +485,43 @@ class TestProviderConfigValidation:
         assert validate_providers([dict(PROVIDER)])[0]["key"] == PROVIDER_KEY
 
 
+class TestAuthorizeEndpointProbe:
+    """非 OIDC provider 的连通性探测：只回报状态码，异常统一映射为可读文案。"""
+
+    def test_reports_status_code_without_following_redirects(self, monkeypatch):
+        from types import SimpleNamespace
+
+        from identity.utils.oauth import probe_authorize_endpoint
+
+        calls = {}
+
+        def fake_request(method, url, **kwargs):
+            calls.update({"method": method, "url": url, **kwargs})
+            return SimpleNamespace(status_code=302)
+
+        monkeypatch.setattr("identity.utils.oauth._pinned_request", fake_request)
+        result = probe_authorize_endpoint(dict(PROVIDER))
+        assert result == {"authorize_url": PROVIDER["authorize_url"], "status_code": 302}
+        assert calls["max_redirects"] == 0
+
+    def test_missing_authorize_url_raises(self):
+        from identity.utils.oauth import probe_authorize_endpoint
+
+        with pytest.raises(OAuthError):
+            probe_authorize_endpoint({"authorize_url": ""})
+
+    def test_network_error_maps_to_readable_detail(self, monkeypatch):
+        from identity.utils.oauth import probe_authorize_endpoint
+
+        def boom(*args, **kwargs):
+            raise OSError("network down")
+
+        monkeypatch.setattr("identity.utils.oauth._pinned_request", boom)
+        with pytest.raises(OAuthError) as exc_info:
+            probe_authorize_endpoint(dict(PROVIDER))
+        assert "network down" not in str(exc_info.value)
+
+
 class TestUsernameUniqueness:
     def test_make_unique_username_avoids_collision(self, superuser, oauth_config):
         """同名 subject 依次加序号：绝不覆盖既有账号（命名劫持防护）。"""

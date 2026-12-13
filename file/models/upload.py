@@ -35,6 +35,11 @@ class UploadFile(SoftDeleteModel, AutoCleanFileMixin, DbAuditModel):
     filesize = models.IntegerField(verbose_name=_("Filesize"))
     mime_type = models.CharField(max_length=255, verbose_name=_("Mime type"))
     md5sum = models.CharField(max_length=36, verbose_name=_("File md5sum"))
+    # 内容指纹（整文件 SHA-256 十六进制）：分片上传合并期计算并落库，是「秒传」的
+    # 命中依据（同名同大小不够，必须内容一致）。单请求直传不计算该值（留空）。
+    content_hash = models.CharField(
+        max_length=64, verbose_name=_("Content hash"), blank=True, default="", db_index=True
+    )
     is_tmp = models.BooleanField(
         verbose_name=_("Tmp file"),
         default=False,

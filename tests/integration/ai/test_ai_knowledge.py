@@ -127,6 +127,43 @@ class TestUpload:
         response = _upload(auth_client, name="超大文档", content="x" * 200_001)
         assert response.status_code == 400
 
+    def test_upload_xlsx_parsed_into_searchable_chunks(self, auth_client):
+        """二进制表格解析：XLSX 按工作表切成 Markdown 小节后参与检索。"""
+        import base64
+        import io
+
+        from openpyxl import Workbook
+
+        workbook = Workbook()
+        sheet = workbook.active
+        sheet.title = "报销制度"
+        sheet.append(["事项", "要求"])
+        sheet.append(["差旅报销", "发票需在出差结束后七日内提交"])
+        buffer = io.BytesIO()
+        workbook.save(buffer)
+        payload = {
+            "name": "报销制度表格",
+            "file_type": "xlsx",
+            "file_b64": base64.b64encode(buffer.getvalue()).decode(),
+        }
+        response = auth_client.post(KNOWLEDGE_URL, payload, format="json")
+        assert response.status_code == 200, response.data
+        doc = AiKnowledgeDocument.objects.get(title="报销制度表格")
+        assert doc.content.startswith("## 报销制度")
+        assert "差旅报销" in doc.content
+        assert doc.chunk_count >= 1
+        hits = retrieve("差旅报销什么时候交发票")
+        assert any("七日内提交" in item["chunk"].content for item in hits)
+
+    def test_upload_xlsx_broken_payload_rejected(self, auth_client):
+        response = auth_client.post(
+            KNOWLEDGE_URL,
+            {"name": "坏表格", "file_type": "xlsx", "file_b64": "bm90LWEtemlw"},
+            format="json",
+        )
+        assert response.status_code == 400
+        assert "XLSX" in str(response.data)
+
 
 class TestPreviewAndList:
     def test_retrieve_test_endpoint(self, auth_client):

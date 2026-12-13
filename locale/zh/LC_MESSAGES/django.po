@@ -999,10 +999,6 @@ msgstr "路径 {} 与仓库文档冲突"
 msgid "Knowledge document directory is unavailable, sync aborted: {}"
 msgstr "知识库文档目录不可用，同步已中止：{}"
 
-#: ai/services/knowledge/doc_extract.py:44
-msgid "Unsupported document type: {} (supported: pdf, docx)"
-msgstr "不支持的文档类型：{}（支持 pdf、docx）"
-
 #: ai/services/knowledge/doc_extract.py:49
 msgid "The uploaded document is empty"
 msgstr "上传的文档内容为空"
@@ -12313,10 +12309,6 @@ msgstr "每个提供商必须是对象"
 msgid "Provider must be an object"
 msgstr "提供商必须是对象"
 
-#: settings/views/oauth.py:112
-msgid "Discovery test is only available for OIDC providers"
-msgstr "仅 OIDC 提供商支持 discovery 测试"
-
 #: settings/views/oauth.py:114
 msgid "OIDC provider requires issuer or discovery_url"
 msgstr "OIDC 提供商需要填写 issuer 或 discovery_url"
@@ -14740,3 +14732,83 @@ msgstr "仅失败或已耗尽的投递可以重试"
 #: task/views/webhook.py:144
 msgid "Delivery re-dispatched"
 msgstr "投递已重新派发"
+
+#: ai/views/mcp.py:107
+msgid "Access tokens must cover /api/ai/mcp and each tool's action path; tool calls keep the token owner's permissions"
+msgstr "访问令牌需覆盖 /api/ai/mcp 与各工具动作路径；工具调用沿用令牌属主的权限"
+
+#: captcha/risk.py:186
+msgid "Active rules"
+msgstr "生效规则"
+
+#: captcha/risk.py:187
+msgid "Decision ranges"
+msgstr "决策区间"
+
+#: captcha/risk.py:188
+msgid "Thresholds"
+msgstr "阈值"
+
+#: captcha/risk.py:189
+msgid "Min score"
+msgstr "最低分"
+
+#: captcha/risk.py:190
+msgid "Max score"
+msgstr "最高分"
+
+#: captcha/risk.py:191
+msgid "Hit rule codes"
+msgstr "命中规则编码"
+
+#: captcha/serializers.py:1
+msgid "Provide hit rule codes or a risk score"
+msgstr "请提供命中规则编码或风险评分"
+
+#: captcha/serializers.py:2
+msgid "Reasons"
+msgstr "原因"
+
+#: ai/services/knowledge/doc_extract.py:44
+msgid "Failed to parse the XLSX document, please verify the file"
+msgstr "XLSX 文档解析失败，请检查文件"
+
+#: ai/services/knowledge/doc_extract.py:45
+msgid "No extractable text found in the XLSX document"
+msgstr "XLSX 文档中未找到可提取的文本"
+
+#: ai/services/knowledge/doc_extract.py:46
+msgid "The PDF document has too many pages (at most {} pages)"
+msgstr "PDF 文档页数过多（最多 {} 页）"
+
+#: ai/services/knowledge/doc_extract.py:47
+msgid "The spreadsheet is too large after decompression"
+msgstr "表格解压后体积过大"
+
+#: ai/services/knowledge/doc_extract.py:48
+msgid "Unsupported document type: {} (supported: pdf, docx, xlsx)"
+msgstr "不支持的文档类型：{}（支持 pdf、docx、xlsx）"
+
+#: file/utils/upload_instant.py:1
+msgid "Instant upload: an identical file already exists"
+msgstr "秒传：已存在内容完全相同的文件"
+
+#: file/utils/preview/office.py:1
+msgid "Office preview is disabled by configuration, please download to view"
+msgstr "Office 预览已被配置关闭，请下载后查看"
+
+#: file/utils/preview/office.py:2
+msgid "Office preview requires LibreOffice, which is not installed; please download to view"
+msgstr "Office 预览需要安装 LibreOffice，当前未安装，请下载后查看"
+
+#: file/utils/preview/office.py:3
+msgid "The file exceeds the Office preview size limit, please download to view"
+msgstr "文件超过 Office 预览大小限制，请下载后查看"
+
+#: identity/ldap/tasks.py:1
+msgid "LDAP directory sync is disabled"
+msgstr "LDAP 目录同步已关闭"
+
+#: settings/views/oauth.py:1
+msgid "OAuth provider is missing required fields: authorize_url"
+msgstr "OAuth 提供方缺少必填字段：authorize_url"

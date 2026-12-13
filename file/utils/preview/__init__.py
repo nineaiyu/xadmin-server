@@ -57,6 +57,7 @@ from .office import (
     office_cache_path,
     office_converter_bin,
     office_preview_available,
+    office_preview_block_reason,
 )
 
 __all__ = [
@@ -76,6 +77,7 @@ __all__ = [
     "office_cache_path",
     "office_converter_bin",
     "office_preview_available",
+    "office_preview_block_reason",
     "preview_cache_dir",
     "preview_cache_path",
     "preview_kind",

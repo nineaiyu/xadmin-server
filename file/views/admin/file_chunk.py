@@ -32,6 +32,7 @@ from file.utils.upload_chunk import (
     init_session,
     store_part,
 )
+from file.utils.upload_instant import instant_upload_from_plan
 from file.utils.upload_store import UploadError, invalidate_upload_stats_cache
 
 logger = get_logger(__name__)
@@ -90,6 +91,33 @@ class ChunkUploadActionMixin:
     def chunk_init(self, request: Request, *args: Any, **kwargs: Any) -> Any:
         """初始化分片上传"""
         data = request.data or {}
+        # 秒传前置：同属主已存在同内容指纹 + 同大小的文件时直接建引用记录，客户端免传分片。
+        # 政策校验与非秒传路径同源（扩展名 / 大小 / 配额 / 分片计划），不产生第二套口径。
+        try:
+            instant = instant_upload_from_plan(
+                request.user,
+                filename=data.get("filename") or "",
+                filesize=data.get("filesize") or 0,
+                total_chunks=data.get("total_chunks") or 0,
+                chunk_size=data.get("chunk_size") or DEFAULT_CHUNK_SIZE,
+                content_hash=data.get("content_hash") or "",
+                mime_type=data.get("mime_type") or "",
+            )
+        except UploadError as exc:
+            return ApiResponse(code=exc.code, detail=exc.detail)
+        if instant is not None:
+            invalidate_upload_stats_cache(request.user.pk)
+            log_file_access(
+                upload=instant,
+                user=request.user,
+                action=FileAccessLog.Action.UPLOAD,
+                request=request,
+                detail="instant",
+            )
+            return ApiResponse(
+                data={"instant": True, "upload": self.get_serializer(instant).data},
+                detail=_("Instant upload: an identical file already exists"),
+            )
         try:
             session, received, created = init_session(
                 request.user,

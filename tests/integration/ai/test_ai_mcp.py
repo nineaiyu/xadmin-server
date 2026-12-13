@@ -45,6 +45,8 @@ class TestProtocol:
         assert response.status_code in (401, 403)
 
     def test_initialize(self, auth_client, ai_action_settings):
+        from server.const import VERSION
+
         response = auth_client.post(MCP_URL, _rpc("initialize", {"protocolVersion": "2025-03-26"}), format="json")
         body = response.json()
         assert body["jsonrpc"] == "2.0"
@@ -52,6 +54,10 @@ class TestProtocol:
         assert body["result"]["protocolVersion"] == "2025-03-26"
         assert "tools" in body["result"]["capabilities"]
         assert body["result"]["serverInfo"]["name"] == "xadmin"
+        # 版本取服务端事实源（外部客户端据此判断能力差异）
+        assert body["result"]["serverInfo"]["version"] == VERSION
+        # 令牌 scope 指引随 initialize 下发给 MCP 客户端
+        assert "/api/ai/mcp" in body["result"]["instructions"]
 
     def test_initialize_unknown_version_falls_back(self, auth_client, ai_action_settings):
         response = auth_client.post(MCP_URL, _rpc("initialize", {"protocolVersion": "1999-01-01"}), format="json")

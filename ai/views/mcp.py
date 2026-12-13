@@ -98,14 +98,26 @@ class McpEndpointAPIView(AiThrottleMixin, APIView):
         return None
 
     def _handle_initialize(self, request: Any, msg_id: Any, params: Any) -> Any:
+        from server.const import VERSION
+
         requested = str((params or {}).get("protocolVersion") or "")
         version = requested if requested in MCP_SUPPORTED_VERSIONS else MCP_DEFAULT_VERSION
+        # 令牌 scope：PAT 的路径范围与 IP 白名单同样约束本端点；
+        # ``tools/call`` 的内部 dispatch 继续继承 scope——动作声明的业务路径也必须
+        # 落在凭证范围内（不能只放行 ``/api/ai/mcp``），否则调用会按无权处理。
+        instructions = str(
+            _(
+                "Access tokens must cover /api/ai/mcp and each tool's action path; tool calls keep the token owner's permissions"
+            )
+        )
         return _rpc_result(
             msg_id,
             {
                 "protocolVersion": version,
                 "capabilities": {"tools": {"listChanged": False}},
-                "serverInfo": {"name": "xadmin", "version": "1.0.0"},
+                # serverInfo.version 取服务端真实版本：外部客户端据此判断能力差异
+                "serverInfo": {"name": "xadmin", "version": VERSION},
+                "instructions": instructions,
             },
         )
 

@@ -295,10 +295,12 @@ class TestValidate:
         # 既有字段树的历史漂移（字段 +55、字段权限 grant +2；非本轮语义变更）
         # 2026-12 系统管理菜单分组：新增「组织与权限 / 平台配置 / 安全与运维 / 开发工具」4 个目录（菜单 +4）
         # 2026-12 全量菜单分组：审批中心 / 集成中心 / 系统设置各增 2 个分组目录（菜单 +6）
-        assert summary.totals["menu"] == 764
+        # 2026-12 外部身份源与平台能力补点：LDAP 同步状态/触发、SCIM 示例调用、报表投递计划、
+        # 验证码风控策略/演练共 6 个权限点（菜单 +6、权限点 +6）
+        assert summary.totals["menu"] == 770
         assert summary.totals["field"] == 2217
         assert summary.totals["grant"] == 252
-        assert summary.permission_total == 675
+        assert summary.permission_total == 681
 
 
 class TestRows:

@@ -15,9 +15,14 @@ from rest_framework.exceptions import ValidationError
 
 from captcha.contracts import (
     CaptchaInvalidError,
+    CaptchaRiskPolicySerializer,
+    CaptchaRiskSimulateInSerializer,
+    CaptchaRiskSimulateOutSerializer,
     CaptchaRule,
     CaptchaRuleSerializer,
     CaptchaRuleUpdateSerializer,
+    captcha_risk_policy_snapshot,
+    captcha_risk_simulate,
     preview_image_captcha,
     preview_interactive_challenge,
 )
@@ -206,6 +211,26 @@ class SecurityCaptchaRiskViewSet(BaseSettingViewSet):
                         CaptchaRule.objects.filter(code=item["code"]).update(**updates)
         queryset = CaptchaRule.objects.all()
         return ApiResponse(data=CaptchaRuleSerializer(queryset, many=True).data)
+
+    @extend_schema(responses={200: OpenApiResponse(response=CaptchaRiskPolicySerializer)})
+    @action(detail=False, methods=["get"], url_path="policy")  # type: ignore[untyped-decorator]
+    def policy(self, request: Any) -> Any:
+        """风险策略生效快照"""
+        return ApiResponse(data=captcha_risk_policy_snapshot())
+
+    @extend_schema(
+        request=CaptchaRiskSimulateInSerializer,
+        responses={200: OpenApiResponse(response=CaptchaRiskSimulateOutSerializer)},
+    )
+    @action(detail=False, methods=["post"], url_path="simulate")  # type: ignore[untyped-decorator]
+    def simulate(self, request: Any) -> Any:
+        """风险评分演练"""
+        serializer = CaptchaRiskSimulateInSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        return ApiResponse(
+            data=captcha_risk_simulate(hits=data.get("hits"), score=data.get("score")),
+        )
 
 
 class SecurityMFAViewSet(BaseSettingViewSet):

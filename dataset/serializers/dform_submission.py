@@ -249,15 +249,19 @@ class SubmissionExportSerializer(BaseModelSerializer):
     复用导出框架（export-data / 渲染器按 `Meta.model` 定文件名、按 fields 出列）；
     动态字段在 `__init__` 末尾注入（绕开字段权限裁剪：导出列由 schema 决定）。
     「我的填报」与「表单数据」（管理端）两个导出口径共用。
+
+    固定列含审批状态与提交时的 schema 版本：导出文件是「设计 → 提交 → 审批 → 导出」
+    链路的终点，缺状态列会让离线归档无法区分待审批 / 已通过 / 驳回。
     """
 
     form_name = serializers.SerializerMethodField(label=_("Form"))
     creator_name = serializers.SerializerMethodField(label=_("Creator"))
+    status = LabeledChoiceField(choices=DynamicFormSubmission.Status.choices, required=False, read_only=True)
 
     class Meta:
         model = DynamicFormSubmission
-        fields = ["pk", "form_name", "creator_name", "created_time"]
-        table_fields = ["form_name", "creator_name", "created_time"]
+        fields = ["pk", "form_name", "status", "schema_version", "creator_name", "created_time"]
+        table_fields = ["form_name", "status", "schema_version", "creator_name", "created_time"]
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)

@@ -182,6 +182,55 @@ class TestChunkInit:
         assert not UploadSession.objects.filter(creator=superuser).exists()
 
 
+class TestInstantUpload:
+    """秒传：同属主已存在同内容指纹 + 同大小的上传件时，init 直接落库、免传分片。"""
+
+    @staticmethod
+    def _seed(user, content=b"abcdefghij", name="big.bin"):
+        from django.core.files.base import ContentFile
+
+        digest = _content_hash(content)
+        upload = UploadFile.objects.create(
+            filename=name,
+            filesize=len(content),
+            is_upload=True,
+            creator=user,
+            filepath=ContentFile(content, name=name),
+            content_hash=digest,
+        )
+        return upload, digest
+
+    def test_instant_hit_reuses_file_without_session(self, superuser, _small_chunks):
+        source, digest = self._seed(superuser)
+
+        data = _init(superuser, content_hash=digest)
+
+        assert data["instant"] is True
+        assert data["upload"]["pk"] != source.pk
+        cloned = UploadFile.objects.get(pk=data["upload"]["pk"])
+        # 复用同一物理文件与摘要，不写盘
+        assert cloned.filepath.name == source.filepath.name
+        assert cloned.md5sum == source.md5sum
+        assert cloned.content_hash == digest
+        # 秒传不产生会话（客户端不会再传分片）
+        assert not UploadSession.objects.filter(creator=superuser).exists()
+
+    def test_same_size_different_content_is_not_instant(self, superuser, _small_chunks):
+        self._seed(superuser, b"abcdefghij")
+
+        data = _init(superuser, content_hash=_content_hash(b"ABCDEFGHIJ"))
+
+        assert data.get("instant") is not True
+        assert data["created"] is True
+
+    def test_instant_still_enforces_extension_policy(self, superuser, _small_chunks):
+        _source, digest = self._seed(superuser)
+
+        result = _init(superuser, filename="evil.sh", content_hash=digest)
+
+        assert result["code"] == 1002
+
+
 class TestChunkPart:
     def test_stores_and_is_idempotent(self, superuser, _small_chunks):
         plan = _init(superuser, filesize=10, total_chunks=3, chunk_size=4)
@@ -260,12 +309,16 @@ class TestChunkComplete:
             assert not storage_exists(part_storage_name(session.pk, index))
 
     def test_dedup_reuses_existing_copy(self, superuser, _small_chunks):
+        """同内容再传一次：init 即命中秒传（复用物理文件），不再走分片合并。"""
         _plan, response = self._full_upload(superuser, b"abcdefghij")
         first_md5 = response.data["data"]["md5sum"]
-        _plan2, response2 = self._full_upload(superuser, b"abcdefghij")
-        assert response2.data["data"]["md5sum"] == first_md5
+
+        second_init = _init(superuser, filesize=10, total_chunks=3, chunk_size=4)
+
+        assert second_init["instant"] is True
+        assert second_init["upload"]["md5sum"] == first_md5
         # 同内容两条记录复用同一物理文件
-        pks = [response.data["data"]["pk"], response2.data["data"]["pk"]]
+        pks = [response.data["data"]["pk"], second_init["upload"]["pk"]]
         assert UploadFile.objects.filter(pk__in=pks).values("filepath").distinct().count() == 1
 
     def test_md5_mismatch_rejected_and_session_kept_pending(self, superuser, _small_chunks):

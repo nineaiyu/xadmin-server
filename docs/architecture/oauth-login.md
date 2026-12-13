@@ -48,6 +48,18 @@
 > 内网自建 IdP 须在「系统管理 → 系统配置」登记 `OUTBOUND_ALLOWED_HOSTS`（公网 IdP
 > 无需任何配置）。
 
+### 保存前的连通性测试（`POST /api/settings/oauth/providers/test`）
+
+两个分支都只读当前表单值（未填的密钥回退已存值），不落库、不改运行时配置：
+
+| flavor | 行为 | 返回 |
+|--------|------|------|
+| `oidc` | 拉取 discovery 元数据（`issuer` / `discovery_url`） | `issuer` / `authorization_endpoint` / `token_endpoint` / `jwks_uri` / `userinfo_endpoint` / `scopes_supported` / `claims_supported` |
+| 其余（`oauth2` / 企业 IM） | 探测授权端点可达性（一次 GET，不跟随重定向；IM flavor 先用官方预设补齐端点） | `flavor` / `authorize_url` / `status_code` / `reachable` |
+
+失败统一 1001 + 可读文案（「无法连接身份提供商」），IdP 原始报文只进服务端日志。
+
+
 ## 四、常见现象排错
 
 | 现象 | 处置 |

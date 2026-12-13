@@ -97,6 +97,22 @@ class TestSubmissionExport:
         assert "乙(b)" not in lines[0]
         assert len(lines) == 2  # 表头 + 1 行
 
+    def test_export_carries_approval_status(self, auth_client, superuser):
+        """审批链路的终点是导出：固定列必须带状态与 schema 版本，离线归档才能区分审批结果。"""
+        form = _make_form()
+        DynamicFormSubmission.objects.create(
+            form=form,
+            data={"name": "张三"},
+            status=DynamicFormSubmission.Status.APPROVED,
+            creator=superuser,
+        )
+
+        lines = _csv_lines(auth_client.get(f"{EXPORT_URL}?type=csv"))
+
+        assert "status)" in lines[0]
+        assert "schema_version)" in lines[0]
+        assert "APPROVED" in lines[1]
+
 
 class TestSensitiveExportAfterSchemaChange:
     """敏感性按「任一版本敏感即敏感」：字段改为非敏感后历史提交的敏感值仍须掩码。"""

@@ -26,6 +26,7 @@ from dataset.serializers.report import (
 )
 from dataset.services.report import snapshot_report_version, version_keep
 from dataset.utils.dataset import dataset_visible_to
+from dataset.utils.report_schedule import schedule_snapshot
 from dataset.views.analysis_common import BaseAnalysisViewSet, _creator_guard
 from identity.utils.user_options import search_user_options
 
@@ -121,6 +122,21 @@ class ReportViewSet(DatasetQueryThrottleMixin, BaseAnalysisViewSet):
             data=ReportSerializer(report, context=self.get_serializer_context()).data,
             detail=_("Report design rolled back"),
         )
+
+    @extend_schema(responses=get_default_response_schema())
+    @action(methods=["get"], detail=True, url_path="schedule-preview")  # type: ignore[untyped-decorator]  # 第三方装饰器（celery / django / DRF）无类型存根：函数自身标注完整，此处不因装饰器降级
+    def schedule_preview(self, request: Any, *args: Any, **kwargs: Any) -> Any:
+        """报表投递计划预览
+
+        调度配置 + 下次投递时刻 + 最近一次结果 + 投递对象（渠道 / 收件人数）。
+
+        分发判定是「最近一次应执行时刻是否已过」，本动作算「下一次应执行时刻」，
+        让「配置是否正确、下次什么时候发、投给谁」在管理端可见——不必等一期投递
+        才能验证。``valid=false`` 表示调度配置不可解析（非法 cron / send_time），
+        该报表不会投递。只读动作，不做创建者隔离（报表定义对全员共享只读）。
+        """
+        report = self.get_object()
+        return ApiResponse(data=schedule_snapshot(report))
 
     @extend_schema(responses=get_default_response_schema())
     @shared_list_action(methods=["get"], detail=False, url_path="user-options")  # type: ignore[untyped-decorator]  # 第三方装饰器（celery / django / DRF）无类型存根：函数自身标注完整，此处不因装饰器降级

@@ -48,6 +48,7 @@
 | **故障排查 FAQ** | [guide/troubleshooting.md](guide/troubleshooting.md)：登录 / 容器 / 权限 / 模块裁剪 / CSP / 时区等高频现象 → 原因与处置（运维故障清册见 [ops/runbook.md](ops/runbook.md)，静默失效坑见 [dev-pitfalls.md](dev-pitfalls.md)） |
 | **升级常见问题** | [guide/upgrade-faq.md](guide/upgrade-faq.md)：升级前后最常问 / 易错（判定与流程权威口径见 [ops/upgrade-stock.md](ops/upgrade-stock.md)、[ops/deployment-upgrade.md](ops/deployment-upgrade.md)） |
 | **AI 施工手册** | [ai-dev-playbook.md](ai-dev-playbook.md)：AI 编码代理（及人）的通用开工协议——8 类任务（列表页 / 接口权限 / 表单弹层 / 模型迁移 / 新 app / 缺陷修复 / 重构性能 / 依赖升级）各自的必读文档、样例路径、施工步骤、门禁命令与完成判据；任何 AI 工具通用，Qoder 用户可经 `/xadmin-dev-playbook` 技能自动加载 |
+| **AI 平台启用与运维** | [guide/ai-platform.md](guide/ai-platform.md)：AI 助手 / 知识库 / MCP 的启用步骤、文档格式与索引重建、MCP 令牌 scope、流式与取消、自检清单与排障表 |
 
 ## 三、部署与运维（ops/）
 

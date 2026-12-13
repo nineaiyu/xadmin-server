@@ -46,3 +46,23 @@
 **结论**：§3 的 1–4 口径已在本地 mock 下断言通过；真实 IdP 联调的主要剩余工作是
 租户侧配置（Base URL / 独立 token / 匹配属性=userName）与 §1 中标注「需产品决策」
 的 deprovision 语义确认。
+
+## 5. 启用步骤（管理面「开箱」路径）
+
+1. **开令牌**：系统设置 → 开放平台 → SCIM，「生成/轮换令牌」（权限位
+   `rotateToken:ScimSetting`）只回显一次明文，随后表单里只剩「已配置」标记；
+2. **开开关**：`SCIM_ENABLED` + `SCIM_DEFAULT_ROLE_CODE`（IdP 建号时的默认角色）+
+   `SCIM_RATE_LIMIT`（如 `100/min`，空或 `0` 不限流），保存；
+3. **本地自检**：同页「保存」旁的测试动作（`POST /api/settings/scim`，权限位
+   `create:ScimSetting`）只做本地校验——开关 / 令牌 / 限流格式 / 默认角色是否可用，
+   不向外拨测（SCIM 是 IdP 主动回调，平台侧没有对端可连）；
+4. **对接示例**：「示例调用」（权限位 `sampleCall:ScimSetting`）返回 Base URL、
+   `Authorization: Bearer <SCIM_TOKEN>` 头形态，以及能力声明 / Users 过滤与建号 /
+   停用 PATCH / Groups 建组与成员增删的请求示例——令牌永不明文回显，IdP 侧照抄即可；
+5. **看同步记录**：「最近同步记录」（权限位 `syncStatus:ScimSetting`）读
+   `OperationLog.auth_type=scim` 的最近写入（模块 / 方法 / 路径 / 结果 / IP），
+   与 IdP 侧日志两侧对账。
+
+> 权限点种子见 `settings/seeds/menu.json`（父菜单 `SettingOpenPlatform`），
+> 管理员角色授权见该应用 `grants.json`。
+

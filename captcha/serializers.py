@@ -2,6 +2,8 @@
 # -*- coding:utf-8 -*-
 """交互式验证码请求 / 响应序列化器（OpenAPI 契约来源）。"""
 
+from typing import Any
+
 from django.utils.translation import gettext_lazy as _
 from rest_framework import serializers
 
@@ -236,6 +238,59 @@ class CaptchaRuleUpdateItemSerializer(serializers.Serializer):
 
 class CaptchaRuleUpdateSerializer(serializers.Serializer):
     rules = CaptchaRuleUpdateItemSerializer(many=True, label=_("Rules"))
+
+
+class CaptchaRiskPolicyDecisionSerializer(serializers.Serializer):
+    """策略区间：某决策对应的分数下界 / 上界。"""
+
+    decision = serializers.CharField(label=_("Decision"))
+    min_score = serializers.IntegerField(label=_("Min score"))
+    max_score = serializers.IntegerField(label=_("Max score"))
+
+
+class CaptchaRiskPolicyRuleSerializer(serializers.Serializer):
+    """生效规则行（只读）：code 对应固定信号判据，运营只能调分/开关/优先级。"""
+
+    code = serializers.CharField(label=_("Rule code"))
+    score = serializers.IntegerField(label=_("Score"))
+    priority = serializers.IntegerField(label=_("Priority"))
+    scope = serializers.CharField(label=_("Scope"))
+
+
+class CaptchaRiskPolicySerializer(serializers.Serializer):
+    """风险策略生效快照（只读）：档位、阈值区间与当前启用规则。"""
+
+    mode = serializers.CharField(label=_("Risk mode"))
+    enabled = serializers.BooleanField(label=_("Enabled"))
+    thresholds = serializers.DictField(child=serializers.IntegerField(), label=_("Thresholds"))
+    decisions = CaptchaRiskPolicyDecisionSerializer(many=True, label=_("Decision ranges"))
+    rules = CaptchaRiskPolicyRuleSerializer(many=True, label=_("Active rules"))
+
+
+class CaptchaRiskSimulateInSerializer(serializers.Serializer):
+    """风险评分演练入参：命中规则清单（按当前规则加权）或直接给分。"""
+
+    hits = serializers.ListField(
+        child=serializers.CharField(),
+        required=False,
+        allow_empty=False,
+        label=_("Hit rule codes"),
+    )
+    score = serializers.IntegerField(required=False, min_value=0, max_value=100, label=_("Risk score"))
+
+    def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
+        if attrs.get("hits") is None and attrs.get("score") is None:
+            raise serializers.ValidationError(_("Provide hit rule codes or a risk score"))
+        return attrs
+
+
+class CaptchaRiskSimulateOutSerializer(serializers.Serializer):
+    """风险评分演练结果：来源（rules / score）、总分、命中原因与决策。"""
+
+    source = serializers.CharField(label=_("Source"))
+    score = serializers.IntegerField(label=_("Score"))
+    reasons = serializers.ListField(child=serializers.CharField(), label=_("Reasons"))
+    decision = serializers.CharField(label=_("Decision"))
 
 
 class CaptchaStatsInSerializer(serializers.Serializer):

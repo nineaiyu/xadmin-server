@@ -17,6 +17,7 @@ from identity.utils.oauth import (
     OAuthError,
     get_providers,
     mask_providers,
+    probe_authorize_endpoint,
     validate_providers,
 )
 from identity.utils.oauth_flavors import FLAVOR_PRESETS, FLAVOR_REQUIRED_KEYS
@@ -89,9 +90,10 @@ class OAuthProviderSettingViewSet(SystemConfigSettingViewSet):
     @extend_schema(request=None, responses=get_default_response_schema())
     @action(methods=["post"], detail=False, url_path="test")  # type: ignore[untyped-decorator]  # 第三方装饰器（celery / django / DRF）无类型存根：函数自身标注完整，此处不因装饰器降级
     def test(self, request: Any, *args: Any, **kwargs: Any) -> Any:
-        """测试 OIDC discovery
+        """测试提供方连通性
 
-        仅标准 OIDC provider 支持；返回授权 / 换码 / JWKS 端点，便于保存前确认。
+        OIDC 走 discovery（返回授权 / 换码 / JWKS 端点）；其余 flavor 探测
+        授权端点可达性并回传状态码，便于保存前确认。
         """
         payload = request.data.get("provider") if isinstance(request.data, dict) else request.data
         if not isinstance(payload, dict):
@@ -108,8 +110,17 @@ class OAuthProviderSettingViewSet(SystemConfigSettingViewSet):
                 {},
             )
             provider["client_secret"] = prior.get("client_secret") or ""
-        if provider.get("flavor") != "oidc":
-            return ApiResponse(code=1001, detail=_("Discovery test is only available for OIDC providers"))
+        flavor = str(provider.get("flavor") or "oauth2")
+        # 预设端点合并（IM flavor 的授权地址来自官方预设，表单里通常不填）
+        for key, value in (FLAVOR_PRESETS.get(flavor) or {}).items():
+            if not provider.get(key):
+                provider[key] = value
+        if flavor != "oidc":
+            try:
+                result = probe_authorize_endpoint(provider)
+            except OAuthError as exc:
+                return ApiResponse(code=1001, detail=str(exc.detail))
+            return ApiResponse(data={"flavor": flavor, "reachable": True, **result})
         if not (provider.get("issuer") or provider.get("discovery_url")):
             return ApiResponse(code=1001, detail=_("OIDC provider requires issuer or discovery_url"))
         try:
@@ -118,6 +129,7 @@ class OAuthProviderSettingViewSet(SystemConfigSettingViewSet):
             return ApiResponse(code=1001, detail=str(exc.detail))
         return ApiResponse(
             data={
+                "flavor": flavor,
                 "issuer": meta.get("issuer") or provider.get("issuer") or "",
                 "authorization_endpoint": meta.get("authorization_endpoint") or "",
                 "token_endpoint": meta.get("token_endpoint") or "",

@@ -192,3 +192,85 @@ class TestPeriodicTaskRegistered:
 
         names = [next(iter(item)) for item in get_register_period_tasks()]
         assert "identity.ldap.tasks.sync_ldap_directory_job" in names
+
+
+class TestSyncStatus:
+    def test_reports_flags_and_task_state(self, auth_client):
+        body = auth_client.get(f"{LDAP_BASE}/sync-status").json()
+        assert body["code"] == 1000
+        data = body["data"]
+        assert data["enabled"] is False
+        assert data["missing_policy"] == "deactivate"
+        assert data["group_role_mapped"] == 0
+        assert data["task"]["name"] == "identity.ldap.tasks.sync_ldap_directory_job"
+        assert data["results"] == []
+
+    def test_recent_sync_summary_is_parsed(self, auth_client):
+        """同步摘要来自 LDAP:sync 审计，JSON 文本解析为结构化摘要。"""
+        import json
+
+        from audit.services import OperationLog
+
+        OperationLog.objects.create(
+            module="LDAP:sync",
+            auth_type=OperationLog.AuthType.LDAP,
+            status_code=1000,
+            response_code=1000,
+            changes=json.dumps({"created_users": 3, "conflict_users": 1}),
+        )
+        data = auth_client.get(f"{LDAP_BASE}/sync-status").json()["data"]
+        assert len(data["results"]) == 1
+        assert data["results"][0]["summary"] == {"created_users": 3, "conflict_users": 1}
+
+    def test_broken_summary_degrades_to_empty(self, auth_client):
+        """审计 changes 非法（历史脏数据）时按空摘要返回，不让状态页 500。"""
+        from audit.services import OperationLog
+
+        OperationLog.objects.create(
+            module="LDAP:sync",
+            auth_type=OperationLog.AuthType.LDAP,
+            status_code=1000,
+            response_code=1000,
+            changes="not-json",
+        )
+        data = auth_client.get(f"{LDAP_BASE}/sync-status").json()["data"]
+        assert data["results"][0]["summary"] == {}
+
+
+class TestManualSync:
+    def test_rejected_when_switch_off(self, auth_client):
+        body = auth_client.post(f"{LDAP_BASE}/sync").json()
+        assert body["code"] == 1001
+        assert body["detail"] == str(_("LDAP directory sync is disabled"))
+
+    def test_rejected_when_directory_unconfigured(self, auth_client, settings):
+        settings.LDAP_SYNC_ENABLED = True
+        body = auth_client.post(f"{LDAP_BASE}/sync").json()
+        assert body["code"] == 1001
+        assert body["detail"] == str(_("LDAP server address (LDAP_SERVER_URI) is not configured"))
+
+    def test_submitted_returns_task_id(self, auth_client, settings):
+        from unittest import mock
+
+        settings.LDAP_SYNC_ENABLED = True
+        settings.LDAP_SERVER_URI = "ldap://directory.corp.com"
+        settings.LDAP_USER_SEARCH_BASE = "dc=corp,dc=com"
+        task = mock.Mock(id="task-1", state="PENDING")
+        task.result = None
+        with mock.patch("identity.ldap.tasks.enqueue_ldap_sync", return_value=task):
+            body = auth_client.post(f"{LDAP_BASE}/sync").json()
+        assert body["code"] == 1000
+        assert body["data"]["task_id"] == "task-1"
+
+    def test_eager_summary_returned_inline(self, auth_client, settings):
+        """eager（测试 / E2E）下任务已就地跑完，摘要随响应带回。"""
+        from unittest import mock
+
+        settings.LDAP_SYNC_ENABLED = True
+        settings.LDAP_SERVER_URI = "ldap://directory.corp.com"
+        settings.LDAP_USER_SEARCH_BASE = "dc=corp,dc=com"
+        task = mock.Mock(id="task-2", state="SUCCESS")
+        task.result = {"created_users": 2}
+        with mock.patch("identity.ldap.tasks.enqueue_ldap_sync", return_value=task):
+            body = auth_client.post(f"{LDAP_BASE}/sync").json()
+        assert body["data"]["summary"] == {"created_users": 2}

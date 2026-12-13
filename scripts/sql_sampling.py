@@ -16,8 +16,11 @@
     DJANGO_SETTINGS_MODULE=tests.settings_real .venv/bin/python scripts/sql_sampling.py
     # 首次跑完建了测试库，之后 --keepdb 复用（跳过 migrate）
     DJANGO_SETTINGS_MODULE=tests.settings_real .venv/bin/python scripts/sql_sampling.py --keepdb
-    # 输出 JSON 供台账记录
-    ... scripts/sql_sampling.py --keepdb --json /tmp/sql_sampling.json
+    # 输出 JSON 供台账记录 / markdown 摘要供 CI step summary
+    ... scripts/sql_sampling.py --keepdb --json /tmp/sql_sampling.json --summary /tmp/sql_sampling.md
+
+夜间常态档：`.github/workflows/sql-sampling.yml`（每周 + 手动）复用本脚本，把 JSON 与
+markdown 摘要作为 artifact 落库，异常端点（退出码 1）即该 job 红。
 
 退出码：0 = 未见 N+1 特征（斜率 < 0.5）；1 = 存在可疑端点；2 = 环境不可用。
 """
@@ -220,10 +223,48 @@ def measure(sample: Sample, client: APIClient, overrides: dict) -> None:
     sample.fingerprints = fingerprint([q["sql"] for q in ctx_large.captured_queries])
 
 
+def render_summary(payload: dict) -> str:
+    """把抽样结果渲染成 markdown 摘要（CI step summary 用，口径与终端输出一致）。"""
+    samples = payload.get("samples") or []
+    suspects = [s for s in samples if s.get("suspect")]
+    thin = [
+        s
+        for s in samples
+        if (s.get("sql_large") or -1) >= 0 and not s.get("suspect") and (s.get("rows_large") or 0) < PAGE_LARGE
+    ]
+    lines = [
+        f"### SQL 抽样（N+1）：{len(suspects)} 个端点可疑 / {len(samples)} 个候选",
+        "",
+        f"口径：序列化器含 `SerializerMethodField` 的 list 端点，页宽 {PAGE_SMALL} / {PAGE_LARGE}，",
+        f"斜率（每行额外 SQL 数）≥ {SLOPE_THRESHOLD} 判 N+1。",
+        "",
+    ]
+    if suspects:
+        lines += [
+            f"| 端点 | 序列化器 | SQL@{PAGE_SMALL} | SQL@{PAGE_LARGE} | 斜率 | 方法字段 |",
+            "|---|---|---:|---:|---:|---|",
+        ]
+        for s in suspects:
+            lines.append(
+                f"| `{s.get('path')}` | `{s.get('serializer')}` | {s.get('sql_small')} | {s.get('sql_large')} | "
+                f"{s.get('slope')} | {', '.join(s.get('method_fields') or [])} |"
+            )
+        lines.append("")
+        for s in suspects:
+            for sql, count in (s.get("fingerprints") or [])[:3]:
+                lines.append(f"- `{s.get('path')}` ×{count}: `{sql[:160]}`")
+    else:
+        lines.append("✅ 未见 N+1 特征。")
+    if thin:
+        lines += ["", "数据不足整页（仅参考）：" + "、".join(f"`{s.get('path')}`" for s in thin)]
+    return "\n".join(lines) + "\n"
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--keepdb", action="store_true", help="复用已存在的测试库（跳过建库与 migrate）")
     parser.add_argument("--json", type=str, default="", help="结果 JSON 输出路径")
+    parser.add_argument("--summary", type=str, default="", help="markdown 摘要输出路径（CI step summary 用）")
     args = parser.parse_args()
 
     from django.core.cache import cache
@@ -279,7 +320,7 @@ def main() -> int:
     for s in suspects:
         print(f"  - {s.path} {s.method_fields}")
 
-    if args.json:
+    if args.json or args.summary:
         payload = {
             "instrument": "CaptureQueriesContext (debug cursor, 与 SQLCountMiddleware 同源)",
             "page_sizes": [PAGE_SMALL, PAGE_LARGE],
@@ -300,9 +341,13 @@ def main() -> int:
                 for s in samples
             ],
         }
-        with open(args.json, "w", encoding="utf-8") as fh:
-            json.dump(payload, fh, ensure_ascii=False, indent=2)
-        print(f"JSON 已写入 {args.json}")
+        if args.json:
+            with open(args.json, "w", encoding="utf-8") as fh:
+                json.dump(payload, fh, ensure_ascii=False, indent=2)
+            print(f"JSON 已写入 {args.json}")
+        if args.summary:
+            Path(args.summary).write_text(render_summary(payload), encoding="utf-8")
+            print(f"摘要已写入 {args.summary}")
 
     return 1 if suspects else 0
 

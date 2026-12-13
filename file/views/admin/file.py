@@ -41,7 +41,7 @@ from file.services.file_impl import (
     resolve_preview,
 )
 from file.utils.file_audit import log_file_access
-from file.utils.preview import preview_kind
+from file.utils.preview import KIND_OFFICE, office_preview_block_reason, preview_kind
 from file.utils.upload_store import (
     INVALID_CODE,
     UploadError,
@@ -54,6 +54,19 @@ from file.views.admin.file_chunk import ChunkUploadActionMixin
 from system.services.tag_filters import TagChoiceFilter, TagFilterBackend, TagFilterMixin, TaggedPrefetchMixin
 
 logger = get_logger(__name__)
+
+#: Office 预览不可用原因 → 用户可读提示（三种原因的处置方式完全不同）
+_OFFICE_BLOCK_DETAILS = {
+    "disabled": _("Office preview is disabled by configuration, please download to view"),
+    "converter_missing": _("Office preview requires LibreOffice, which is not installed; please download to view"),
+    "too_large": _("The file exceeds the Office preview size limit, please download to view"),
+    "source_missing": _("File not found"),
+}
+
+
+def _office_block_detail(reason: str) -> Any:
+    """Office 前置检查不可用原因 → 可读提示（未知原因回退为通用不支持文案）。"""
+    return _OFFICE_BLOCK_DETAILS.get(reason) or _("This file type does not support preview")
 
 
 # 上传落库内核（扩展名/大小/配额校验、md5 去重、分类、存储）见
@@ -185,6 +198,12 @@ class UploadFileViewSet(
             request=request,
             detail=f"kind={kind or ''}",
         )
+        # Office 前置检查：转换不可用时给出「具体原因」而不是笼统的「不支持预览」，
+        # 否则用户只会反复重试（缺 LibreOffice / 超限 / 开关关闭三种处置完全不同）
+        if kind == KIND_OFFICE:
+            block_reason = office_preview_block_reason(upload)
+            if block_reason:
+                return ApiResponse(code=PREVIEW_UNSUPPORTED_CODE, detail=_office_block_detail(block_reason))
         state, payload = resolve_preview(upload, kind, request.query_params.get("size"))
         if state == PREVIEW_STATE_FILE_MISSING:
             return ApiResponse(code=1001, detail=_("File not found"))

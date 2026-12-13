@@ -92,11 +92,45 @@ class TestRetrieveAndSave:
         assert response.json()["code"] == 1001
 
 
-class TestDiscovery:
-    def test_non_oidc_rejected(self, auth_client):
-        body = auth_client.post(f"{OAUTH_BASE}/test", {"provider": PROVIDER}, format="json").json()
-        assert body["code"] == 1001
+class TestConnectivity:
+    """非 OIDC provider 的连通性测试：探测授权端点，回传状态码供保存前确认。"""
 
+    def test_oauth2_probe_returns_status(self, auth_client):
+        probe = {"authorize_url": PROVIDER["authorize_url"], "status_code": 302}
+        with mock.patch("settings.views.oauth.probe_authorize_endpoint", return_value=probe):
+            body = auth_client.post(f"{OAUTH_BASE}/test", {"provider": PROVIDER}, format="json").json()
+        assert body["code"] == 1000
+        assert body["data"]["reachable"] is True
+        assert body["data"]["status_code"] == 302
+        assert body["data"]["flavor"] == "oauth2"
+
+    def test_oauth2_probe_failure_is_readable(self, auth_client):
+        from identity.utils.oauth import OAuthError
+
+        with mock.patch(
+            "settings.views.oauth.probe_authorize_endpoint",
+            side_effect=OAuthError("Failed to contact the identity provider"),
+        ):
+            body = auth_client.post(f"{OAUTH_BASE}/test", {"provider": PROVIDER}, format="json").json()
+        assert body["code"] == 1001
+        assert "Failed to contact" in body["detail"]
+
+    def test_im_flavor_merges_preset_endpoint(self, auth_client):
+        """IM flavor 表单不填授权地址：探测前合并官方预设，避免「只填三元组就测不了」。"""
+        provider = {"key": "dt", "name": "DingTalk", "flavor": "dingtalk", "client_id": "cid", "client_secret": "s"}
+        captured = {}
+
+        def fake_probe(item):
+            captured.update(item)
+            return {"authorize_url": item.get("authorize_url"), "status_code": 200}
+
+        with mock.patch("settings.views.oauth.probe_authorize_endpoint", side_effect=fake_probe):
+            body = auth_client.post(f"{OAUTH_BASE}/test", {"provider": provider}, format="json").json()
+        assert body["code"] == 1000
+        assert captured["authorize_url"].startswith("https://login.dingtalk.com")
+
+
+class TestDiscovery:
     def test_oidc_requires_issuer(self, auth_client):
         provider = dict(OIDC_PROVIDER, issuer="")
         body = auth_client.post(f"{OAUTH_BASE}/test", {"provider": provider}, format="json").json()
