@@ -180,6 +180,11 @@ class TestValidateOutboundConfigUrl:
         with pytest.raises(OutboundBlocked):
             validate_outbound_config_url("https://")
 
+    def test_malformed_ipv6_rejected(self):
+        """畸形 IPv6 不得让 urlsplit 抛 ValueError 打成 500，按不可用地址拒绝。"""
+        with pytest.raises(OutboundBlocked):
+            validate_outbound_config_url("https://[::1")
+
     @pytest.mark.parametrize("url", ["file:///etc/passwd", "gopher://x/1", "ftp://api.example.com/v1", "not-a-url", ""])
     def test_non_http_scheme_rejected(self, url):
         with pytest.raises(OutboundBlocked):

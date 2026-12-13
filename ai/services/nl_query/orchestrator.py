@@ -152,10 +152,16 @@ def interpret_question(user: Any, question: str, datasets: list[Any], conversati
     try:
         # 结构化输出上限走公共入口：未配置 max_tokens 时用安全默认（AI 配置页可调大）
         client, max_tokens = structured_chat_client()
+        from ai.services.assistant.ai_config import PURPOSE_STRUCTURED
         from ai.services.assistant.ai_usage import tracked_chat
 
         raw = tracked_chat(
-            user, "nl", build_interpret_prompt(question, datasets, user), client=client, max_tokens=max_tokens
+            user,
+            "nl",
+            build_interpret_prompt(question, datasets, user),
+            client=client,
+            max_tokens=max_tokens,
+            profile_purpose=PURPOSE_STRUCTURED,
         )
         usage = getattr(client, "last_usage", None)
         parsed, normalized, dataset, preview_count, preview_capped = _validate_and_preview(user, raw)
@@ -200,10 +206,16 @@ def stream_interpret_events(
     parsed: dict[str, Any] = {}
     try:
         client, max_tokens = structured_chat_client()
+        from ai.services.assistant.ai_config import PURPOSE_STRUCTURED
         from ai.services.assistant.ai_usage import tracked_chat_stream
 
         for item in tracked_chat_stream(
-            user, "nl", client, build_interpret_prompt(question, datasets, user), max_tokens=max_tokens
+            user,
+            "nl",
+            client,
+            build_interpret_prompt(question, datasets, user),
+            max_tokens=max_tokens,
+            profile_purpose=PURPOSE_STRUCTURED,
         ):
             text = item.get("text") or ""
             if not text:
@@ -258,7 +270,7 @@ async def stream_interpret_events_async(
         persist_message,
         system_error_message,
     )
-    from ai.services.assistant.ai_config import structured_async_chat_client
+    from ai.services.assistant.ai_config import PURPOSE_STRUCTURED, structured_async_chat_client
     from ai.services.assistant.ai_guard import guard_summary
 
     guard = guard_summary(prompt=question)
@@ -274,7 +286,9 @@ async def stream_interpret_events_async(
     try:
         client, max_tokens = await sync_to_async(structured_async_chat_client)()
         prompt = await sync_to_async(build_interpret_prompt)(question, datasets, user)
-        async for item in tracked_chat_stream_async(user, "nl", client, prompt, max_tokens=max_tokens):
+        async for item in tracked_chat_stream_async(
+            user, "nl", client, prompt, max_tokens=max_tokens, profile_purpose=PURPOSE_STRUCTURED
+        ):
             text = item.get("text") or ""
             if not text:
                 continue

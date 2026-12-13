@@ -38,6 +38,18 @@ from settings.services import AiAssistantSettingSerializer, BaseSettingViewSet
 logger = get_logger(__name__)
 
 
+def _docs_question_and_conversation(request: Any) -> tuple[str, Any]:
+    """文档问答入口的请求体解析：提问文本 + 目标会话（非对象请求体按空体处理）。
+
+    请求体是 JSON 数组等非对象形态时 ``request.data.get`` 会抛 AttributeError
+    （变成 500），这里统一按空体处理，交给原有的门禁给可读拒绝。
+    """
+    from ai.services.assistant.ai_chat import resolve_conversation
+
+    data = request.data if isinstance(request.data, dict) else {}
+    return str(data.get("question") or ""), resolve_conversation(request.user, "docs", data.get("conversation_id"))
+
+
 class AiAssistantSettingViewSet(AiThrottleMixin, BaseSettingViewSet):
     """AI 助手配置与连接测试"""
 
@@ -242,17 +254,11 @@ class AiAssistantViewSet(
         对话持久化与流式端点同口径（user 消息 + assistant/system 消息）。
         """
         from ai.services.actions.ai_actions import audit_ai_ask
-        from ai.services.assistant.ai_chat import (
-            message_payload,
-            persist_message,
-            resolve_conversation,
-            system_error_message,
-        )
+        from ai.services.assistant.ai_chat import message_payload, persist_message, system_error_message
         from ai.services.assistant.ai_usage import quota_error
 
-        question = str(request.data.get("question") or "")
         try:
-            conversation = resolve_conversation(request.user, "docs", request.data.get("conversation_id"))
+            question, conversation = _docs_question_and_conversation(request)
         except DjangoValidationError as exc:
             return ApiResponse(code=1001, detail="; ".join(exc.messages))
         quota = quota_error(request.user, "docs")
@@ -364,18 +370,12 @@ class AiAssistantViewSet(
         from ai.services.actions.ai_actions import audit_ai_ask
         from ai.services.assistant.ai import prepare_ask
         from ai.services.assistant.ai_async import ask_stream_async as ai_ask_stream_async
-        from ai.services.assistant.ai_chat import (
-            message_payload,
-            persist_message,
-            resolve_conversation,
-            system_error_message,
-        )
+        from ai.services.assistant.ai_chat import message_payload, persist_message, system_error_message
         from ai.services.assistant.ai_usage import quota_error
         from common.drf.renders import sse_response_async
 
-        question = str(request.data.get("question") or "")
         try:
-            conversation = resolve_conversation(request.user, "docs", request.data.get("conversation_id"))
+            question, conversation = _docs_question_and_conversation(request)
         except DjangoValidationError as exc:
             return ApiResponse(code=1001, detail="; ".join(exc.messages), content_type="application/json")
         quota = quota_error(request.user, "docs")

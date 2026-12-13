@@ -126,7 +126,7 @@ def native_draft_result_stream(user: Any, message: str) -> Any:
     推理/正文，前端可立即看到增量，从而避免「长时间无输出」。
     """
     from ai.services.actions.ai_tool_catalog import openai_tools
-    from ai.services.assistant.ai_config import structured_chat_client
+    from ai.services.assistant.ai_config import PURPOSE_STRUCTURED, structured_chat_client
     from ai.services.assistant.ai_usage import tracked_chat_stream
 
     client, max_tokens = structured_chat_client()
@@ -144,6 +144,7 @@ def native_draft_result_stream(user: Any, message: str) -> Any:
         tools=tools,
         tool_choice="auto",
         max_tokens=max_tokens,
+        profile_purpose=PURPOSE_STRUCTURED,
     ):
         kind = item.get("type")
         if kind == "tool_calls":
@@ -166,7 +167,7 @@ async def native_draft_result_stream_async(user: Any, message: str) -> Any:
 
     from ai.services.actions.ai_tool_catalog import openai_tools
     from ai.services.assistant.ai_async import tracked_chat_stream_async
-    from ai.services.assistant.ai_config import structured_async_chat_client
+    from ai.services.assistant.ai_config import PURPOSE_STRUCTURED, structured_async_chat_client
 
     client, max_tokens = await sync_to_async(structured_async_chat_client)()
     tools = await sync_to_async(openai_tools)(user)
@@ -184,6 +185,7 @@ async def native_draft_result_stream_async(user: Any, message: str) -> Any:
         tools=tools,
         tool_choice="auto",
         max_tokens=max_tokens,
+        profile_purpose=PURPOSE_STRUCTURED,
     ):
         kind = item.get("type")
         if kind == "tool_calls":
@@ -204,12 +206,14 @@ async def prompt_draft_result_stream_async(user: Any, message: str) -> Any:
 
     from ai.services.actions.ai_actions import build_draft_prompt, parse_draft
     from ai.services.assistant.ai_async import tracked_chat_stream_async
-    from ai.services.assistant.ai_config import structured_async_chat_client
+    from ai.services.assistant.ai_config import PURPOSE_STRUCTURED, structured_async_chat_client
 
     client, max_tokens = await sync_to_async(structured_async_chat_client)()
     prompt = await sync_to_async(build_draft_prompt)(user, message)
     chunks: list[Any] = []
-    async for item in tracked_chat_stream_async(user, "action", client, prompt, track="prompt", max_tokens=max_tokens):
+    async for item in tracked_chat_stream_async(
+        user, "action", client, prompt, track="prompt", max_tokens=max_tokens, profile_purpose=PURPOSE_STRUCTURED
+    ):
         if item.get("type") == "content":
             chunks.append(str(item.get("text") or ""))
         yield item
@@ -227,7 +231,7 @@ def native_draft_result(user: Any, message: str) -> tuple[Any, ...]:
     助手页的流式入口使用 ``native_draft_result_stream``（同一套目录与校验）。
     """
     from ai.services.actions.ai_tool_catalog import openai_tools
-    from ai.services.assistant.ai_config import structured_chat_client
+    from ai.services.assistant.ai_config import PURPOSE_STRUCTURED, structured_chat_client
     from ai.services.assistant.ai_usage import tracked_chat_tools
 
     client, max_tokens = structured_chat_client()
@@ -243,5 +247,6 @@ def native_draft_result(user: Any, message: str) -> tuple[Any, ...]:
         track="native",  # 双轨对照：用量账本按轨道统计成功率
         tool_choice="auto",
         max_tokens=max_tokens,
+        profile_purpose=PURPOSE_STRUCTURED,
     )
     return draft_result_from_chat(result, user), "native"

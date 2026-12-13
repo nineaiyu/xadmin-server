@@ -26,12 +26,18 @@ from common.utils import get_logger, parse_bool
 logger = get_logger(__name__)
 
 
+def _request_payload(request: Any) -> dict[str, Any]:
+    """请求体归一：JSON 数组等非对象体按空字典处理，交给后续门禁给可读拒绝。"""
+    return request.data if isinstance(request.data, dict) else {}
+
+
 def _resolve_action_conversation(request: Any, *, create: bool = True) -> tuple[Any, Any]:
     """助手页来源解析目标会话：返回 (conversation, error_response)。"""
     from ai.services.assistant.ai_chat import resolve_conversation
 
+    data = _request_payload(request)
     try:
-        conversation_id = request.data.get("conversation_id")
+        conversation_id = data.get("conversation_id")
         return resolve_conversation(request.user, "action", conversation_id, create=create), None
     except DjangoValidationError as exc:
         return None, ApiResponse(code=1001, detail="; ".join(exc.messages), content_type="application/json")
@@ -185,13 +191,14 @@ class AiActionExecuteMixin:
         from ai.services.actions.ai_actions import ai_action_enabled
         from ai.services.assistant.ai import is_enabled as ai_enabled_check
         from ai.services.assistant.ai import native_tools_enabled
-        from ai.services.assistant.ai_chat import message_payload, persist_message, resolve_conversation
+        from ai.services.assistant.ai_chat import message_payload, persist_message
         from ai.services.assistant.ai_guard import guard_summary
         from ai.services.assistant.ai_usage import quota_error
         from common.drf.renders import sse_response_async
         from integrations.sdk.ai.chat import AiSdkError
 
-        text = str(request.data.get("message") or "").strip()
+        payload = _request_payload(request)
+        text = str(payload.get("message") or "").strip()
         guard = guard_summary(prompt=text)
         if not ai_action_enabled():
             return ApiResponse(code=1001, detail=_("AI actions are not enabled"), content_type="application/json")
@@ -203,10 +210,9 @@ class AiActionExecuteMixin:
             )
         if not text:
             return ApiResponse(code=1001, detail=_("The request cannot be empty"), content_type="application/json")
-        try:
-            conversation = resolve_conversation(request.user, "action", request.data.get("conversation_id"))
-        except DjangoValidationError as exc:
-            return ApiResponse(code=1001, detail="; ".join(exc.messages), content_type="application/json")
+        conversation, error = _resolve_action_conversation(request)
+        if error:
+            return error
 
         user_row = persist_message(request.user, "action", "user", content=text, conversation=conversation)
         quota_hit = quota_error(request.user, "action")
@@ -361,9 +367,10 @@ class AiActionExecuteMixin:
         from ai.services.assistant.ai_idempotency import execute_idempotent
         from ai.services.assistant.ai_usage import quota_error
 
-        assistant_console = not request.data.get("room_id")
-        action_key = str(request.data.get("action") or "").strip()
-        params = request.data.get("params")
+        payload = _request_payload(request)
+        assistant_console = not payload.get("room_id")
+        action_key = str(payload.get("action") or "").strip()
+        params = payload.get("params")
         params = params if isinstance(params, dict) else {}
         if not ai_action_enabled():
             return ApiResponse(code=1001, detail=_("AI actions are not enabled"))
@@ -392,14 +399,16 @@ class AiActionExecuteMixin:
                 persist_failure(str(_("Waiting for approval")))
                 return approval_response
 
-        # 幂等：同一意图（用户 + 动作 + 规范化参数）在 TTL 内重复提交返回首次结果，
-        # force=true 为用户确认后的「仍要执行」显式通道
+        # 幂等：同一意图（用户 + 动作 + 规范化参数）在 TTL 内重复提交返回首次结果，force=true 为显式重发通道
         from functools import partial
 
         from ai.services.assistant.ai_guard import guard_summary
         from common.core.oplog_recorder import desensitize_payload
 
-        force = self._force_flag(request.data)
+        try:
+            force = self._force_flag(payload)
+        except DjangoValidationError as exc:
+            return ApiResponse(code=1001, detail="; ".join(exc.messages))
         result = execute_idempotent(
             request.user,
             action_key,
@@ -425,7 +434,7 @@ class AiActionExecuteMixin:
             persist_failure(detail)
             return ApiResponse(code=1001, detail=detail)
         if not result.get("deduplicated"):
-            self._push_action_result(request.data.get("room_id"), request.user, result)
+            self._push_action_result(payload.get("room_id"), request.user, result)
         message_row = {}
         if assistant_console:
             message_row = self._persist_assistant(
@@ -438,8 +447,7 @@ class AiActionExecuteMixin:
             data={
                 **(result.get("data") or {}),
                 "message": message_row,
-                # 幂等可见性：命中重复时前端提示「相同操作在 10 分钟内已执行」，
-                # 用户确认后可携 force=true 显式重发
+                # 幂等可见性：命中重复时前端提示「相同操作在 10 分钟内已执行」，用户可携 force=true 显式重发
                 "deduplicated": bool(result.get("deduplicated")),
                 "draft_id": result.get("draft_id") or "",
             },

@@ -133,12 +133,17 @@ def _build_messages(metrics: dict[str, Any]) -> list[dict[str, str]]:
 def summarize_metrics(metrics: dict[str, Any]) -> str:
     """LLM 摘要（结构化链路客户端 + 用量记账；user=None = 系统侧生成）。"""
     from ai.models.ai import AiUsageRecord
-    from ai.services.assistant.ai_config import structured_chat_client
+    from ai.services.assistant.ai_config import PURPOSE_STRUCTURED, structured_chat_client
     from ai.services.assistant.ai_usage import tracked_chat
 
     client, max_tokens = structured_chat_client()
     return tracked_chat(
-        None, str(AiUsageRecord.Feature.DAILY), _build_messages(metrics), client=client, max_tokens=max_tokens
+        None,
+        str(AiUsageRecord.Feature.DAILY),
+        _build_messages(metrics),
+        client=client,
+        max_tokens=max_tokens,
+        profile_purpose=PURPOSE_STRUCTURED,
     )
 
 

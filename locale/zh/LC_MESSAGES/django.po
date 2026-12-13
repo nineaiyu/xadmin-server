@@ -1060,6 +1060,14 @@ msgstr ""
 msgid "MCP server response exceeds the size limit"
 msgstr "MCP 服务器响应超出体积上限"
 
+#: ai/services/mcp/mcp_client.py:241 ai/services/mcp/mcp_client.py:258
+msgid "MCP server response timed out"
+msgstr "MCP 服务器响应超时"
+
+#: ai/services/mcp/mcp_client.py:391
+msgid "MCP server returned an invalid tool result"
+msgstr "MCP 服务器返回了不合法的工具调用结果"
+
 #: ai/services/mcp/mcp_client.py:282
 msgid "MCP server returned invalid JSON"
 msgstr "MCP 服务器返回了不合法的 JSON"

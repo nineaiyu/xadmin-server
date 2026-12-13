@@ -4,7 +4,6 @@
 # filename : verify_code
 # author : ly_13
 # date : 8/6/2024
-import secrets
 import time
 from collections.abc import Callable
 from typing import Any
@@ -18,7 +17,7 @@ from rest_framework.exceptions import APIException
 from common.cache.storage import ATOMIC_CONSUME_MARKER_SUFFIX, atomic_get_delete
 from common.settings_contract import kernel_setting
 from common.tasks import send_mail_async
-from common.utils import get_logger, random_string
+from common.utils import constant_time_equals, get_logger, random_string
 
 logger = get_logger(__name__)
 
@@ -137,7 +136,7 @@ class SendAndVerifyCodeUtil:
             raise CodeExpired
 
         # 常量时间比较（避免按字符提前返回的时序侧信道）；两侧都字符串化
-        if not secrets.compare_digest(str(right), str(code)):
+        if not constant_time_equals(right, code):
             if self._note_failed_attempt() >= MAX_VERIFY_ATTEMPTS:
                 # 连续错误达上限：作废当前验证码（不动发送限流键，
                 # 否则"输错即重置发送间隔"会变成刷短信的新入口）
@@ -153,7 +152,7 @@ class SendAndVerifyCodeUtil:
         if consumed is None:
             # 并发请求已抢到标记：按已使用处理，且不能释放不属于本方的标记
             raise CodeExpired
-        if not secrets.compare_digest(str(consumed), str(code)):
+        if not constant_time_equals(consumed, code):
             # 快照与消费值不一致 = 窗口期内验证码被重新签发；该码已被本次消费销毁，
             # 释放标记让随后重发的码可以正常校验
             self._release_consume_marker()

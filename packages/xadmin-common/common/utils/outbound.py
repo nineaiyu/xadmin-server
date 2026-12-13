@@ -415,7 +415,11 @@ def validate_outbound_config_url(
     :param scheme_message: 协议不合规时的错误文案（各资源保留各自语义）
     """
     raw = str(url or "").strip()
-    host = str(urlsplit(raw).hostname or "").lower()
+    try:
+        host = str(urlsplit(raw).hostname or "").lower()
+    except ValueError:
+        # 畸形 IPv6（如 https://[::1）会让 urlsplit 抛 ValueError：按「无有效主机」拒绝
+        raise OutboundBlocked(_("Outbound url must contain a host")) from None
     allowed = raw.startswith("https://")
     if not allowed and raw.startswith("http://"):
         if allow_loopback and host in LOOPBACK_HOSTS:

@@ -55,6 +55,16 @@ def test_test_ip_connectivity_closed_port():
     assert _connects("127.0.0.1", 1, timeout=0.2) is False
 
 
+def test_constant_time_equals_handles_non_ascii():
+    """非 ASCII 凭据不得让常量时间比较抛 TypeError（state / 验证码 / SCIM token 面）。"""
+    from common.utils import constant_time_equals
+
+    assert constant_time_equals("中文", "中文") is True
+    assert constant_time_equals("中文", "abc") is False
+    assert constant_time_equals(None, "") is True
+    assert constant_time_equals("abc", "abcd") is False
+
+
 def test_convert_html_to_markdown_basic():
     markdown = convert_html_to_markdown("<h1>标题</h1><p>正文 <b>加粗</b></p>")
     assert "标题" in markdown

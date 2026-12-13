@@ -22,11 +22,11 @@ from django.db.models.functions import TruncDate
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 
+from ai.services.assistant.ai_config import PURPOSE_CHAT
 from ai.services.assistant.ai_quota import quota_limits
 from ai.services.assistant.ai_stream_slots import (  # noqa: F401  (并发信号量实现拆出，再导出保持调用面)
     STREAM_SLOT_KEY,
     STREAM_SLOT_TTL,
-    StreamSlot,
     stream_slot,
     stream_slots_in_use,
 )
@@ -109,8 +109,7 @@ def _usage_cache_key(user: Any) -> str:
 def today_usage(user: Any) -> dict[str, Any]:
     """当前用户当日用量（调用次数 / token；60s 短缓存，兼容无缓存后端）。
 
-    配额判定读 60s 缓存：并发突发窗口内可能略超上限（可接受的吞吐换缓存命中），
-    配额是成本护栏而非精确计费。
+    配额判定读 60s 缓存：并发突发窗口内可能略超上限（成本护栏，非精确计费）。
     """
     from ai.models.ai import AiUsageRecord
 
@@ -181,13 +180,21 @@ def quota_error(user: Any, feature: str = "") -> str:
 
 
 def tracked_chat(
-    user: Any, feature: str, messages: list[Any], client: Any = None, track: str = "", **overrides: Any
+    user: Any,
+    feature: str,
+    messages: list[Any],
+    client: Any = None,
+    track: str = "",
+    profile_purpose: str = PURPOSE_CHAT,
+    **overrides: Any,
 ) -> str:
-    """单轮 LLM 调用 + 用量记账（保持 ``ChatCompletionsClient.chat`` 返回契约）。"""
+    """单轮 LLM 调用 + 用量记账（保持 ``ChatCompletionsClient.chat`` 返回契约）。
+
+    ``profile_purpose`` 决定账本档案归因（聊天 chat / 结构化链路 structured）。
+    """
     from ai.services.assistant.ai_config import active_profile_name, ai_credentials
     from integrations.sdk.ai.chat import AiSdkError, ChatCompletionsClient
 
-    owned = client is None
     client = client or ChatCompletionsClient(ai_credentials())
     started = time.monotonic()
     try:
@@ -199,12 +206,11 @@ def tracked_chat(
             duration_ms=int((time.monotonic() - started) * 1000),
             ok=False,
             detail=str(exc),
-            profile_name=active_profile_name() if owned else "",
+            profile_name=active_profile_name(profile_purpose),
             model=getattr(client, "model", ""),
             track=track,
         )
-        # 失败调用同样计入日配额（today_usage 统计全部行）：与成功路径一致
-        # 失效汇总缓存，否则 60s 窗口内失败不消耗配额、与记账口径漂移
+        # 失败调用同样计入日配额（today_usage 统计全部行）：与成功路径一致，失效汇总缓存
         invalidate_usage_cache(user)
         raise
     record_usage(
@@ -212,7 +218,7 @@ def tracked_chat(
         feature,
         usage=client.last_usage,
         duration_ms=int((time.monotonic() - started) * 1000),
-        profile_name=active_profile_name() if owned else "",
+        profile_name=active_profile_name(profile_purpose),
         model=getattr(client, "model", ""),
         track=track,
     )
@@ -228,13 +234,13 @@ def tracked_chat_tools(
     tools: list[Any],
     client: Any = None,
     track: str = "",
+    profile_purpose: str = PURPOSE_CHAT,
     **overrides: Any,
 ) -> dict[str, Any]:
     """原生 function calling 调用 + 用量记账（保持 ``chat_tools`` 返回契约）。"""
     from ai.services.assistant.ai_config import active_profile_name, ai_credentials
     from integrations.sdk.ai.chat import AiSdkError, ChatCompletionsClient
 
-    owned = client is None
     client = client or ChatCompletionsClient(ai_credentials())
     started = time.monotonic()
     try:
@@ -246,12 +252,11 @@ def tracked_chat_tools(
             duration_ms=int((time.monotonic() - started) * 1000),
             ok=False,
             detail=str(exc),
-            profile_name=active_profile_name() if owned else "",
+            profile_name=active_profile_name(profile_purpose),
             model=getattr(client, "model", ""),
             track=track,
         )
-        # 失败调用同样计入日配额（today_usage 统计全部行）：与成功路径一致
-        # 失效汇总缓存，否则 60s 窗口内失败不消耗配额、与记账口径漂移
+        # 失败调用同样计入日配额（today_usage 统计全部行）：与成功路径一致，失效汇总缓存
         invalidate_usage_cache(user)
         raise
     record_usage(
@@ -259,7 +264,7 @@ def tracked_chat_tools(
         feature,
         usage=client.last_usage,
         duration_ms=int((time.monotonic() - started) * 1000),
-        profile_name=active_profile_name() if owned else "",
+        profile_name=active_profile_name(profile_purpose),
         model=getattr(client, "model", ""),
         track=track,
     )
@@ -269,12 +274,15 @@ def tracked_chat_tools(
 
 
 def tracked_chat_stream(
-    user: Any, feature: str, client: Any, messages: list[Any], track: str = "", **overrides: Any
+    user: Any,
+    feature: str,
+    client: Any,
+    messages: list[Any],
+    track: str = "",
+    profile_purpose: str = PURPOSE_CHAT,
+    **overrides: Any,
 ) -> Any:
-    """流式 LLM 调用 + 结束时记账（逐事件透传 ``{type, text}``，行为与 SDK 一致）。
-
-    流式增量不改变调用方处理：产出结束后按累计用量记账；失败路径同样记账（ok=False）。
-    """
+    """流式 LLM 调用 + 结束时记账（逐事件透传 ``{type, text}``，失败路径同样记账 ok=False）。"""
     from ai.services.assistant.ai_config import active_profile_name
     from integrations.sdk.ai.chat import AiSdkError
 
@@ -306,7 +314,7 @@ def tracked_chat_stream(
                 duration_ms=int((time.monotonic() - started) * 1000),
                 ok=ok,
                 detail=detail,
-                profile_name=active_profile_name(),
+                profile_name=active_profile_name(profile_purpose),
                 model=getattr(client, "model", ""),
                 track=track,
             )
@@ -325,10 +333,7 @@ class _PercentileDisc95(Aggregate):
 
 
 def _latency_fields(avg: Any, p95: Any, samples: Any) -> dict[str, Any]:
-    """延迟统计（毫秒）：均值恒给，p95 仅在样本量足够时给（否则 None）。
-
-    样本不足时给 None 而非均值：均值会把长尾抹平，读起来像「延迟正常」，反而误导。
-    """
+    """延迟统计（毫秒）：均值恒给，p95 仅在样本量足够时给（小样本给均值会掩盖长尾）。"""
     sample_count = int(samples or 0)
     if not sample_count:
         return {"avg_latency_ms": None, "p95_latency_ms": None, "latency_samples": 0}
@@ -378,10 +383,7 @@ def _group_dimension(rows: Any, key: str) -> list[dict[str, Any]]:
 
 
 def usage_summary(days: int = 7, feature: str = "") -> dict[str, Any]:
-    """用量汇总（端点用）：按天 / 按链路 / 按档案 / 按模型 / Top 用户 + 合计。
-
-    合计与 each 维度带成功率与延迟（均值恒给，P95 样本足够才给，见 ``_latency_stats``）。
-    """
+    """用量汇总（端点用）：按天 / 按链路 / 按档案 / 按模型 / Top 用户 + 合计（含成功率与延迟）。"""
     from ai.models.ai import AiUsageRecord
 
     days = max(1, min(int(days or 7), USAGE_MAX_DAYS))

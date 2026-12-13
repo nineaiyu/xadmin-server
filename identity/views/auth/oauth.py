@@ -15,7 +15,7 @@
 from typing import Any
 
 from django.contrib.auth import authenticate
-from django.db import IntegrityError
+from django.db import IntegrityError, transaction
 from django.utils.translation import gettext_lazy as _
 from drf_spectacular.utils import extend_schema
 from rest_framework import serializers
@@ -142,9 +142,12 @@ def _bind_identity(request: Any, provider: str, code: str, payload: dict[str, An
         )
     if not existing:
         try:
-            UserOAuthBinding.objects.create(
-                user=user, provider=provider, subject=subject, profile=_profile_snapshot(userinfo)
-            )
+            # savepoint 内建行：ATOMIC_REQUESTS 下裸 create 撞唯一约束会把请求事务
+            # 标记为必须回滚，接口却按「已绑定」返回，导致整单静默回滚
+            with transaction.atomic():
+                UserOAuthBinding.objects.create(
+                    user=user, provider=provider, subject=subject, profile=_profile_snapshot(userinfo)
+                )
         except IntegrityError:
             # 并发下同一 IdP 身份重复绑定：唯一约束兜底，等价于幂等分支
             logger.info(f"oauth bind conflict tolerated. provider:{provider} user:{user.pk}")

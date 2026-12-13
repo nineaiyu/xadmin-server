@@ -81,7 +81,9 @@ def _sync_roles(user: Any, attrs: Any, summary: Any) -> None:
     if not mapping:
         return
     group_attr = getattr(settings, "LDAP_ATTR_GROUPS", "memberOf")
-    raw = attrs.get(group_attr) or []
+    # entry_to_attrs 会把属性名统一小写：配置里的 memberOf 必须按小写回退取，
+    # 否则恒取不到组，映射内角色会被当成「未命中」全部撤销
+    raw = attrs.get(group_attr) or attrs.get(str(group_attr).lower()) or []
     values = [str(item).strip().lower() for item in (raw if isinstance(raw, (list, tuple)) else [raw])]
     wanted = {code for key, code in mapping.items() if _group_matches(key, values)}
 

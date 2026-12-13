@@ -18,7 +18,6 @@ requirements 显式声明），密码学运算用 ``cryptography``（既有依�
 import base64
 import hashlib
 import os
-import secrets
 import struct
 from typing import Any
 
@@ -30,7 +29,7 @@ from django.core.cache import cache
 from django.utils.translation import gettext_lazy as _
 
 from common.cache.storage import ATOMIC_CONSUME_MARKER_SUFFIX, atomic_get_delete
-from common.utils import get_logger
+from common.utils import constant_time_equals, get_logger
 
 logger = get_logger(__name__)
 
@@ -75,7 +74,7 @@ def consume_challenge(user: Any, scene: Any, challenge: Any) -> bool:
     """
     key = CHALLENGE_CACHE_KEY.format(scene=scene, user_pk=user.pk)
     saved = cache.get(key)
-    if not saved or not challenge or not secrets.compare_digest(str(saved), str(challenge)):
+    if not saved or not challenge or not constant_time_equals(saved, challenge):
         return False
     consumed = atomic_get_delete(key)
     if consumed is None:
@@ -83,7 +82,7 @@ def consume_challenge(user: Any, scene: Any, challenge: Any) -> bool:
         return False
     # 值已随本次消费销毁；标记必须释放，否则下一次挑战在标记 TTL 内无法消费
     cache.delete(f"{key}{ATOMIC_CONSUME_MARKER_SUFFIX}")
-    return bool(secrets.compare_digest(str(consumed), str(challenge)))
+    return bool(constant_time_equals(consumed, challenge))
 
 
 def rp_id_and_origin(request: Any) -> tuple[Any, ...]:

@@ -3,18 +3,19 @@
 
 - 令牌来自 `SysConfig.SCIM_TOKEN`（默认空 = 未配置，任何请求 401）；
 - `SCIM_ENABLED` 关闭时 403（整体休眠，默认关闭，需显式开启）；
-- 比较用 `secrets.compare_digest`（防时序侧信道）；
+- 比较用常量时间 `constant_time_equals`（先字节化，防时序侧信道且非 ASCII 不抛错）；
 - 限流按单一服务凭证计数（`SCIM_RATE_LIMIT`，空/0 = 不限），避免 IdP 批量同步被
   通用用户限流误伤，同时保证凭证泄漏时爆炸半径可控。
 """
 
-import secrets
 from typing import Any
 
 from django.utils.translation import gettext_lazy as _
 from rest_framework.authentication import BaseAuthentication, get_authorization_header
 from rest_framework.exceptions import AuthenticationFailed, PermissionDenied
 from rest_framework.throttling import SimpleRateThrottle
+
+from common.utils import constant_time_equals
 
 
 class ScimPrincipal:
@@ -48,7 +49,7 @@ class ScimTokenAuthentication(BaseAuthentication):
             raise AuthenticationFailed(_("Invalid SCIM token")) from None
 
         expected = str(SysConfig.SCIM_TOKEN or "")
-        if not expected or not secrets.compare_digest(token, expected):
+        if not expected or not constant_time_equals(token, expected):
             raise AuthenticationFailed(_("Invalid SCIM token"))
 
         from django.contrib.auth.models import AnonymousUser

@@ -7,7 +7,6 @@
 - ``GET  /api/identity/auth/captcha/audio/<challenge_id>``：图片题音频（无障碍）。
 """
 
-import secrets
 from typing import Any
 
 from django.conf import settings
@@ -32,6 +31,7 @@ from captcha.contracts import (
 from captcha.http import audio_file_response
 from common.core.response import ApiResponse
 from common.core.throttle import CaptchaAudioThrottle, CaptchaChallengeThrottle, CaptchaVerifyThrottle
+from common.utils import constant_time_equals
 from common.utils.request import get_request_ip
 
 CAPTCHA_SID_COOKIE = "captcha_sid"
@@ -203,7 +203,7 @@ class CaptchaInspectAPIView(GenericAPIView):
         if (
             not getattr(settings, "CAPTCHA_INSPECT_ENABLED", False)
             or not expected
-            or not secrets.compare_digest(provided, expected)
+            or not constant_time_equals(provided, expected)
         ):
             raise Http404
         data = inspect_challenge(str(request.query_params.get("challenge_id") or ""))

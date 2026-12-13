@@ -364,3 +364,56 @@ class TestTrackedWrappers:
         asyncio.run(_consume())
         assert len(recorded) == 1
         assert recorded[0]["ok"] is False and recorded[0]["detail"] == "interrupted"
+
+
+class TestProfileAttribution:
+    """账本档案归因：结构化链路记 structured 激活档案，聊天链路记 chat 激活档案。"""
+
+    @staticmethod
+    def _activate_profiles() -> None:
+        from ai.models.ai import AiProfile
+        from ai.services.assistant.ai_config import PURPOSE_CHAT, PURPOSE_STRUCTURED, set_active_profile
+
+        chat = AiProfile.objects.create(
+            name="chat-profile", base_url="https://ai.example.com/v1", model="m-chat", purpose=PURPOSE_CHAT
+        )
+        structured = AiProfile.objects.create(
+            name="structured-profile",
+            base_url="https://ai.example.com/v1",
+            model="m-structured",
+            purpose=PURPOSE_STRUCTURED,
+        )
+        set_active_profile(chat, True)
+        set_active_profile(structured, True)
+
+    @staticmethod
+    def _client() -> object:
+        class Client:
+            model = "m"
+            last_usage = {"total_tokens": 3}
+
+            def chat(self, messages, **overrides):
+                return "ok"
+
+        return Client()
+
+    def test_structured_purpose_recorded(self, superuser):
+        from ai.services.assistant.ai_config import PURPOSE_STRUCTURED
+        from ai.services.assistant.ai_usage import tracked_chat
+
+        self._activate_profiles()
+        tracked_chat(
+            superuser,
+            "nl",
+            [{"role": "user", "content": "hi"}],
+            client=self._client(),
+            profile_purpose=PURPOSE_STRUCTURED,
+        )
+        assert AiUsageRecord.objects.get().profile_name == "structured-profile"
+
+    def test_default_purpose_records_chat_profile(self, superuser):
+        from ai.services.assistant.ai_usage import tracked_chat
+
+        self._activate_profiles()
+        tracked_chat(superuser, "docs", [{"role": "user", "content": "hi"}], client=self._client())
+        assert AiUsageRecord.objects.get().profile_name == "chat-profile"

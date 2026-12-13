@@ -2,6 +2,7 @@
 """MCP 客户端（外接 MCP server）单测：出站 URL 守卫 / 响应解析 / 快照与结果摘要。"""
 
 import json
+from types import SimpleNamespace
 
 import pytest
 from django.core.exceptions import ValidationError
@@ -146,6 +147,67 @@ class TestResponseParsing:
 
         assert client._call("tools/list") == {}
         assert seen["allow_loopback"] is allowed
+
+
+class TestResultAndReadGuards:
+    """畸形工具结果与流式读取墙钟上限：恶意/异常服务端不得被记成成功或长期占用 worker。"""
+
+    def test_invalid_tool_result_raises(self, monkeypatch):
+        """``result`` 不是对象（如 null）时抛错，而不是返回空 dict 让调用方误判成功。"""
+
+        def _respond(method, url, **kwargs):
+            body = kwargs.get("json") or {}
+            payload = {"jsonrpc": "2.0", "id": body.get("id"), "result": None}
+            return _FakeResponse(payload=json.dumps(payload).encode(), headers={"Content-Type": "application/json"})
+
+        monkeypatch.setattr(mcp, "pinned_request", _respond)
+        client = mcp.McpClient("http://127.0.0.1:9/mcp")
+        with pytest.raises(mcp.McpClientError):
+            client.call_tool("echo")
+
+    @staticmethod
+    def _clock(monkeypatch):
+        clock = {"now": 1000.0}
+        monkeypatch.setattr(mcp, "time", SimpleNamespace(monotonic=lambda: clock["now"]))
+        return clock
+
+    def test_json_read_hits_wall_clock_deadline(self, monkeypatch):
+        """按小块持续吐字节的响应必须在墙钟超时后中断（体积上限拦不住）。"""
+        clock = self._clock(monkeypatch)
+
+        class _TrickleResponse(_FakeResponse):
+            def iter_content(self, chunk_size=65536):
+                for _ in range(5):
+                    clock["now"] += 100.0
+                    yield b"x"
+
+        monkeypatch.setattr(
+            mcp,
+            "pinned_request",
+            lambda *args, **kwargs: _TrickleResponse(headers={"Content-Type": "application/json"}),
+        )
+        client = mcp.McpClient("http://127.0.0.1:9/mcp")
+        with pytest.raises(mcp.McpClientError):
+            client._call("tools/list")
+
+    def test_sse_read_hits_wall_clock_deadline(self, monkeypatch):
+        """SSE 持续送空行/注释行时同样按墙钟中断。"""
+        clock = self._clock(monkeypatch)
+
+        class _TrickleSseResponse(_FakeResponse):
+            def iter_lines(self, decode_unicode=False):
+                while True:
+                    clock["now"] += 100.0
+                    yield b": keep-alive"
+
+        monkeypatch.setattr(
+            mcp,
+            "pinned_request",
+            lambda *args, **kwargs: _TrickleSseResponse(headers={"Content-Type": "text/event-stream"}),
+        )
+        client = mcp.McpClient("http://127.0.0.1:9/mcp")
+        with pytest.raises(mcp.McpClientError):
+            client._call("tools/list")
 
 
 class TestToolSummary:

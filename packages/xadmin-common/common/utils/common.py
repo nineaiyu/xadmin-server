@@ -7,6 +7,7 @@
 
 import logging
 import os
+import secrets
 import socket
 from typing import Any
 
@@ -144,6 +145,18 @@ def parse_bool(value: Any) -> bool:
         if normalized in FALSE_BOOL_STRINGS:
             return False
     raise ValueError(f"invalid boolean value: {value!r}")
+
+
+def constant_time_equals(left: Any, right: Any) -> bool:
+    """常量时间比较（先按 UTF-8 字节化）：非 ASCII 凭据不得抛 TypeError。
+
+    ``secrets.compare_digest`` 对含非 ASCII 字符的 ``str`` 会抛 TypeError，而
+    state / 验证码 / SCIM token / WebAuthn challenge 都可能来自客户端。统一转字节
+    比较（孤立代理字符用 ``surrogatepass`` 兜住），长度不同也走完整比较。
+    """
+    left_bytes = str(left if left is not None else "").encode("utf-8", "surrogatepass")
+    right_bytes = str(right if right is not None else "").encode("utf-8", "surrogatepass")
+    return secrets.compare_digest(left_bytes, right_bytes)
 
 
 def convert_html_to_markdown(html_str: str) -> str:

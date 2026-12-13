@@ -53,6 +53,17 @@ class TestSyncRoles:
             _sync_roles(user, {"memberOf": []}, summary)
         assert user.roles.filter(code="other_role").exists()
 
+    def test_group_attr_normalized_entry_still_maps(self, user, ops_role):
+        """entry_to_attrs 归一后属性名是小写：配置 memberOf 仍须命中（否则映射角色被撤销）。"""
+        from identity.ldap.client import entry_to_attrs
+
+        attrs = entry_to_attrs({"attributes": {"memberOf": ["CN=OPS,OU=Groups,DC=example,DC=com"]}})
+        summary = {"roles_added": 0, "roles_removed": 0}
+        with override_settings(LDAP_GROUP_ROLE_MAP={"ops": "ops_role"}):
+            _sync_roles(user, attrs, summary)
+        assert user.roles.filter(code="ops_role").exists()
+        assert summary["roles_added"] == 1
+
     def test_full_dn_key_matches(self):
         assert _group_matches("cn=ops,ou=groups,dc=example,dc=com", ["cn=ops,ou=groups,dc=example,dc=com"])
         assert _group_matches("ops", ["cn=ops,ou=groups,dc=example,dc=com"])

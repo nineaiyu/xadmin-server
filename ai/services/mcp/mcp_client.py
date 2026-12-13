@@ -20,6 +20,7 @@
 """
 
 import json
+import time
 from typing import Any
 
 import requests
@@ -233,16 +234,18 @@ class McpClient:
             headers["Mcp-Session-Id"] = self.session_id
         return headers
 
-    def _read_limited(self, response: Any) -> str:
+    def _read_limited(self, response: Any, deadline: float) -> str:
         chunks, total = [], 0
         for chunk in response.iter_content(chunk_size=65536):
+            if time.monotonic() > deadline:
+                raise McpClientError(_("MCP server response timed out"))
             total += len(chunk)
             if total > MAX_BODY_BYTES:
                 raise McpClientError(_("MCP server response exceeds the size limit"))
             chunks.append(chunk)
         return b"".join(chunks).decode("utf-8", errors="replace")
 
-    def _read_sse(self, response: Any, request_id: Any) -> dict[str, Any]:
+    def _read_sse(self, response: Any, request_id: Any, deadline: float) -> dict[str, Any]:
         """SSE 响应：逐行取 ``data:`` 负载，返回 id 匹配的 JSON-RPC message。
 
         累计字节上限与 JSON 分支共用 ``MAX_BODY_BYTES``：远端可持续流式输出，
@@ -251,6 +254,8 @@ class McpClient:
         total = 0
         lines = 0
         for raw_line in response.iter_lines(decode_unicode=False):
+            if time.monotonic() > deadline:
+                raise McpClientError(_("MCP server response timed out"))
             lines += 1
             # 空行也计入累计（服务端可持续发送空行绕过纯字节上限，长期占用 worker）
             total += len(raw_line) + 1
@@ -289,6 +294,7 @@ class McpClient:
 
     def _request(self, payload: dict[str, Any]) -> dict[str, Any]:
         """发送 JSON-RPC 消息并返回响应 message（通知类返回 {}）。"""
+        deadline = time.monotonic() + float(self.timeout)
         try:
             response = pinned_request(
                 "POST",
@@ -313,8 +319,8 @@ class McpClient:
                     raise McpClientError(_("MCP server returned HTTP {}").format(response.status_code))
                 content_type = str(response.headers.get("Content-Type") or "").lower()
                 if "text/event-stream" in content_type:
-                    return self._read_sse(response, payload.get("id"))
-                return self._parse_message(self._read_limited(response))
+                    return self._read_sse(response, payload.get("id"), deadline)
+                return self._parse_message(self._read_limited(response, deadline))
         except requests.RequestException as exc:
             raise McpClientError(_("MCP server response read failed: {}").format(exc.__class__.__name__)) from exc
 
@@ -381,7 +387,9 @@ class McpClient:
         """调用工具（initialize → tools/call），返回原始 result。"""
         self.initialize()
         result = self._call("tools/call", {"name": name, "arguments": arguments or {}})
-        return result if isinstance(result, dict) else {}
+        if not isinstance(result, dict):
+            raise McpClientError(_("MCP server returned an invalid tool result"))
+        return result
 
     @staticmethod
     def _tool_summary(item: dict[str, Any]) -> dict[str, Any]:
@@ -480,8 +488,7 @@ def daily_quota_error(server: Any) -> str:
     from audit.services import OperationLog
 
     # 本地零点作为下界（sargable：可走 created_time 索引；__date= 会在列上套函数）。
-    # 「先查后调」的并发超发窗口（同秒多请求同时通过）作为治理护栏可接受：
-    # 配额是成本护栏而非硬性事务约束，超发上限 = 并发数 - 1 次调用。
+    # 「先查后调」的并发超发窗口作为治理护栏可接受：配额是成本护栏而非硬性事务约束。
     since = timezone.make_aware(dt.datetime.combine(timezone.localdate(), dt.time.min))
     used = OperationLog.objects.filter(
         module=MCP_AUDIT_MODULE,

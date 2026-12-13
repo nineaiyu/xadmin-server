@@ -197,6 +197,17 @@ class TestState:
         response = callback(superuser, code="")
         assert response.data["code"] == OAUTH_ERROR_CODE
 
+    def test_state_cookie_compare_handles_non_ascii(self):
+        """非 ASCII state/Cookie 不得让常量时间比较抛 TypeError（回调会打成 500）。"""
+        from types import SimpleNamespace
+
+        from identity.utils.oauth import check_state_cookie
+
+        request = SimpleNamespace(COOKIES={OAUTH_STATE_COOKIE: "中文"})
+        assert check_state_cookie(request, "中文") is True
+        assert check_state_cookie(request, "abc") is False
+        assert check_state_cookie(SimpleNamespace(COOKIES={}), "中文") is False
+
 
 class TestAuthorizeUrl:
     def test_build_authorize_url(self):

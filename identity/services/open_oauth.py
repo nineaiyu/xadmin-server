@@ -32,6 +32,7 @@ from django.utils.translation import gettext_lazy as _
 
 from common.cache.storage import atomic_get_delete
 from common.core.auth import hash_pat_token, normalize_scope_entry
+from common.utils import constant_time_equals
 from identity.models.token import ApiApplication, OAuthRefreshToken, PersonalAccessToken
 from identity.services.token_issue import OAUTH_ACCESS_PREFIX, issue_access_token
 
@@ -101,7 +102,7 @@ def verify_pkce(code_challenge: str, method: str, verifier: str) -> bool:
         return False
     digest = hashlib.sha256(verifier.encode("utf-8")).digest()
     expected = base64.urlsafe_b64encode(digest).rstrip(b"=").decode("utf-8")
-    return secrets.compare_digest(code_challenge, expected)
+    return constant_time_equals(code_challenge, expected)
 
 
 def resolve_requested_scopes(application: Any, scope_param: Any) -> Any:

@@ -806,6 +806,29 @@ class TestActionInterpretStream:
         assert "permission" in str(frames[-1][1]["detail"]).lower() or "权限" in str(frames[-1][1]["detail"])
 
 
+class TestMalformedPayload:
+    """畸形请求体（JSON 数组 / 非布尔 force）给可读业务失败，不落到 500。
+
+    业务码 1001 走统一响应信封（HTTP 200，与同文件其它门禁一致）；关键断言是
+    「不是 500、detail 可读」——旧实现在 ``request.data.get`` 与 ``_force_flag``
+    处抛未捕获异常。
+    """
+
+    def test_json_array_body_not_500(self, auth_client, ai_action_settings):
+        response = auth_client.post(EXECUTE_URL, [], format="json")
+        assert response.status_code != 500
+        assert response.data["code"] == 1001
+
+    def test_invalid_force_flag_not_500(self, auth_client, ai_action_settings):
+        from ai.services.actions.ai_actions import ACTION_DASHBOARD_OVERVIEW
+
+        payload = {"action": ACTION_DASHBOARD_OVERVIEW, "params": {}, "force": "maybe"}
+        response = auth_client.post(EXECUTE_URL, payload, format="json")
+        assert response.status_code != 500
+        assert response.data["code"] == 1001
+        assert response.data["detail"]
+
+
 class TestActionScopeInheritance:
     """AI 内部 dispatch 必须继承外部请求的凭证 scope（不能变成无 scope 的超管上下文）。"""
 

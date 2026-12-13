@@ -25,7 +25,7 @@ from django.core.exceptions import ValidationError
 from django.utils.translation import gettext_lazy as _
 
 from common.cache.storage import atomic_get_delete
-from common.utils import get_logger
+from common.utils import constant_time_equals, get_logger
 
 logger = get_logger(__name__)
 
@@ -323,7 +323,7 @@ def check_state_cookie(request: Any, state: str | None) -> bool:
     cookie_state = request.COOKIES.get(OAUTH_STATE_COOKIE)
     if not cookie_state:
         return False
-    return secrets.compare_digest(cookie_state, state)
+    return constant_time_equals(cookie_state, state)
 
 
 def build_authorize_url(provider: dict[str, Any], redirect_uri: str, state: str, nonce: str | None = None) -> str:

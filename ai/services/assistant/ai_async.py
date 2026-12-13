@@ -21,18 +21,25 @@ from asgiref.sync import sync_to_async
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.utils.translation import gettext_lazy as _
 
+from ai.services.assistant.ai_config import PURPOSE_CHAT
 from common.utils import get_logger
 
 logger = get_logger(__name__)
 
 
 async def tracked_chat_stream_async(
-    user: Any, feature: str, client: Any, messages: list[Any], track: str = "", **overrides: Any
+    user: Any,
+    feature: str,
+    client: Any,
+    messages: list[Any],
+    track: str = "",
+    profile_purpose: str = PURPOSE_CHAT,
+    **overrides: Any,
 ) -> Any:
-    """异步流式 LLM 调用 + 结束时记账（逐事件透传 ``{type, text}``）。
+    """异步流式 LLM 调用 + 结束时记账（逐事件透传 ``{type, text}``，失败路径同样记账 ok=False）。
 
-    流式增量不改变调用方处理：产出结束后按累计用量记账；失败路径同样记账（ok=False）。
-    信号量覆盖整个生成器生命周期（异常/中断路径也释放）。
+    信号量覆盖整个生成器生命周期（异常/中断路径也释放）；``profile_purpose`` 决定
+    账本档案归因（聊天 chat / 结构化链路 structured）。
     """
     from ai.services.assistant.ai_config import active_profile_name
     from ai.services.assistant.ai_stream_slots import STREAM_SLOT_REFRESH_INTERVAL
@@ -56,7 +63,7 @@ async def tracked_chat_stream_async(
             record_usage(
                 user,
                 feature,
-                profile_name=active_profile_name(),
+                profile_name=active_profile_name(profile_purpose),
                 model=getattr(client, "model", ""),
                 track=track,
                 **kwargs,
