@@ -12,7 +12,7 @@
 
 import pytest
 from django.core.management import call_command
-from django.db import connection
+from django.db import IntegrityError, connection
 from django.test.utils import CaptureQueriesContext
 
 from system.models import FieldPermission, Menu, ModelLabelField
@@ -126,6 +126,33 @@ class TestApplyM2MRelations:
 
         assert written == 0
         assert Menu.model.through.objects.count() == 0
+
+    def test_failed_insert_keeps_existing_relations(self, menu_factory):
+        """写入撞外键时回滚本批删除：错误照旧暴露，但既有关系不被清空。"""
+
+        menu = menu_factory("事务保护菜单")
+        field = ModelLabelField.objects.create(name="f5", field_type=ModelLabelField.FieldChoices.ROLE)
+        menu.model.add(field)
+        # 语法合法但不存在的子行：DELETE 已执行、INSERT 才撞外键
+        ghost = "5eed0a01-0000-4000-8000-0000000000fe"
+        # 测试事务里外键是 DEFERRABLE INITIALLY DEFERRED：不切成立即校验的话，
+        # INSERT 不会当场报错，异常会拖到 teardown 才出现（用例断言落空）
+        with connection.cursor() as cursor:
+            cursor.execute("SET CONSTRAINTS ALL IMMEDIATE")
+
+        with pytest.raises(IntegrityError):
+            apply_m2m_relations(
+                [
+                    SeedM2MBatch(
+                        model="system.menu",
+                        field_name="model",
+                        parents=[str(menu.pk)],
+                        pairs=[(str(menu.pk), ghost)],
+                    )
+                ]
+            )
+
+        assert set(menu.model.values_list("pk", flat=True)) == {field.pk}
 
 
 class TestSeedLoadM2MBudget:

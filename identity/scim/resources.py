@@ -104,17 +104,24 @@ def user_resource(user: Any, base_path: str = "/api/scim/v2/Users") -> dict[str,
         "phoneNumbers": [{"value": user.phone, "primary": True}] if user.phone else [],
         "meta": _meta("User", user, base_path),
     }
-    roles = list(user.roles.values_list("code", flat=True))
+    # 遍历关系而非 values_list：列表页已 prefetch roles，逐行走 values_list 会击穿预取（N+1）
+    roles = [role.code for role in user.roles.all()]
     if roles:
         payload["groups"] = [{"value": code, "display": code} for code in roles]
     return payload
 
 
-def group_resource(role: Any, base_path: str = "/api/scim/v2/Groups") -> dict[str, Any]:
-    """Group 资源序列化：成员 = 拥有该角色的用户。"""
-    from identity.models import UserInfo
+def group_resource(
+    role: Any, base_path: str = "/api/scim/v2/Groups", members: list[Any] | None = None
+) -> dict[str, Any]:
+    """Group 资源序列化：成员 = 拥有该角色的用户。
 
-    members = UserInfo.objects.filter(roles=role, is_active=True).order_by("pk")
+    ``members`` 由列表页批量预取后传入；未传入（单查）时按本次角色查库。
+    """
+    if members is None:
+        from identity.models import UserInfo
+
+        members = list(UserInfo.objects.filter(roles=role, is_active=True).order_by("pk"))
     payload = {
         "schemas": [SCHEMA_GROUP],
         "id": str(role.pk),

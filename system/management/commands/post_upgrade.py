@@ -134,6 +134,8 @@ class Command(BaseCommand):
 
         self.stdout.write("[6/7] 失效配置缓存…")
         try:
+            # 配置缓存键形态是 ``config_{px}_{CONFIG_KEY}``（px 为 system / user），
+            # 按 ``config_*`` 通配一次覆盖两类命名空间；该命令的 args 是必填项
             management.call_command("expire_caches", "config_*")
         except Exception as exc:  # noqa: BLE001 升级补全：缓存失效失败仅告警
             self.stdout.write(self.style.WARNING(f"      缓存失效失败：{exc}"))

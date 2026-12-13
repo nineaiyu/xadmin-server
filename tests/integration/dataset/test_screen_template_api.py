@@ -347,6 +347,21 @@ class TestTemplateVersions:
         res = auth_client.post(f"{TEMPLATE_URL}/{created['pk']}/rollback", {"version": 99}, format="json").json()
         assert res["code"] == 1001
 
+    def test_rollback_invalid_version_shape_rejected(self, auth_client):
+        """version 形态非法（非数字）回可读 400，而不是 500。
+
+        与报表 / 大屏回滚同口径：入参先收敛为整数；直接把原值丢给
+        ``filter(version=...)`` 会在取值期抛 ValueError，落到未预期异常分支。
+        """
+        created = auth_client.post(
+            TEMPLATE_URL, {"name": "坏版本", "free_layout": {"panes": [_pane()]}}, format="json"
+        ).json()["data"]
+        res = auth_client.post(f"{TEMPLATE_URL}/{created['pk']}/rollback", {"version": "abc"}, format="json")
+        assert res.status_code == 400, res.data
+        assert res.data["code"] != 500
+        # 回滚失败不改动模板（事务内未落库）
+        assert ScreenTemplate.objects.get(pk=created["pk"]).versions.count() == 1
+
 
 class TestScreenClipboard:
     """云端剪贴板：按用户单槽 upsert、只能看到自己的槽位。"""

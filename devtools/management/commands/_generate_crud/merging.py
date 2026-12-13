@@ -207,7 +207,13 @@ class MergeMixin:
         """
 
         if path.exists():
-            data = json.loads(path.read_text(encoding="utf-8"))
+            try:
+                data = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError) as exc:
+                # 清单损坏不能当空清单重建：会丢掉既有种子登记（与种子行合并同口径）
+                raise CommandError(f"现有种子清单无法解析，请先修复：{path}（{exc}）") from exc
+            if not isinstance(data, dict):
+                raise CommandError(f"现有种子清单不是对象形态，请先修复：{path}")
         else:
             data = {
                 "version": 1,

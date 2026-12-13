@@ -39,7 +39,11 @@ def model_classes(plan: SeedPlan) -> list[Any]:
 
     models = []
     for label in plan.model_labels():
-        model = django_apps.get_model(label)
+        try:
+            model = django_apps.get_model(label)
+        except LookupError:
+            # 清单声明了未注册模型（模块裁剪 / 改名）：跳过而不是让回填整体失败
+            continue
         if model is not None:
             models.append(model)
     return models

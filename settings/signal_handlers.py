@@ -31,7 +31,10 @@ setting_pub_sub = SettingSubPub()
 def refresh_settings_on_changed(sender: Any, instance: Any = None, **kwargs: Any) -> None:
     if not instance:
         return
-    setting_pub_sub.publish((instance.name, instance.cleaned_value))
+    # 停用行不生效：与 refresh_all_settings / refresh_names 同口径回退静态默认值，
+    # 否则「停用」后在保存路径上仍会把库内值热更进运行时（与重启后行为不一致）
+    value = instance.cleaned_value if instance.is_active else Setting.default_value(instance.name)
+    setting_pub_sub.publish((instance.name, value))
 
 
 @receiver(post_delete, sender=Setting)  # type: ignore[untyped-decorator]  # 第三方装饰器（celery / django / DRF）无类型存根：函数自身标注完整，此处不因装饰器降级

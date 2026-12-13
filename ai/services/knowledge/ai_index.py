@@ -77,6 +77,11 @@ def _load_meta_rows() -> Any:
     )
 
 
+#: 陈旧键占位条目：迭代与取值之间被并发重建弹出 ``_INDEX`` 的 pk 返回它，
+#: 检索侧按 ``total_tokens`` 为 0 跳过（等价于「该块本轮不参与评分」）
+STALE_ENTRY = ChunkTokens(signature="", total_tokens=0, tokens=frozenset(), title_tokens=frozenset())
+
+
 class _OrderedIndexView(Mapping[Any, ChunkTokens]):
     """只读映射：按元数据行顺序迭代 ``_INDEX``，不复制 2 万条 dict（检索每次调用）。"""
 
@@ -85,7 +90,9 @@ class _OrderedIndexView(Mapping[Any, ChunkTokens]):
         self._index = index
 
     def __getitem__(self, pk: Any) -> ChunkTokens:
-        return self._index[pk]
+        # 迭代（__iter__ 判存在）与取值之间可能被并发重建弹出该 pk：返回占位条目而不是
+        # 抛 KeyError，否则竞态会让检索接口整体 500（检索侧跳过空条目）
+        return self._index.get(pk, STALE_ENTRY)
 
     def __iter__(self) -> Any:
         for pk, _content_hash, _title in self._rows:

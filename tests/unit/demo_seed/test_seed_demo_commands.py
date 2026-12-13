@@ -169,6 +169,18 @@ def test_content_seed_without_superuser_is_safe(db):
     assert MessageContent.objects.filter(title__startswith="演示：").count() == 0
 
 
+def test_content_seed_restores_missing_delivery_row(admin):
+    """投递审计缺一条时按 pk 补齐，不得因另一条已存在而撞主键。"""
+    from demo_seed.management.commands.seed_demo_content import DELIVERY_PKS
+
+    call_command("seed_demo_content")
+    WebhookDelivery.objects.filter(pk=DELIVERY_PKS[0]).delete()
+
+    call_command("seed_demo_content")
+
+    assert WebhookDelivery.objects.filter(pk__in=DELIVERY_PKS).count() == len(DELIVERY_PKS)
+
+
 # ---------------------------------------------------------------- 一键加载 / 卸载
 
 
@@ -245,3 +257,32 @@ def test_users_clean_only_keeps_command_scoped_accounts(db):
 
     assert not UserInfo.all_objects.filter(username="demo_0001").exists()
     assert UserInfo.all_objects.filter(username="demo_flow_lily").exists()
+
+
+# ---------------------------------------------------------------- 组织 / 请假演示账号
+
+
+def test_org_seed_revives_soft_deleted_demo_user(db):
+    """回收站里的示例账号（软删行仍占 username 唯一约束）复用并复活，不撞约束。"""
+    from django.utils import timezone
+
+    from demo_seed.management.commands.seed_demo_org import USERS
+
+    username = USERS[0][0]
+    call_command("seed_demo_org")
+    UserInfo.all_objects.filter(username=username).update(deleted_at=timezone.now())
+    assert not UserInfo.objects.filter(username=username).exists()
+
+    call_command("seed_demo_org")
+
+    revived = UserInfo.all_objects.get(username=username)
+    assert revived.deleted_at is None
+    assert revived.is_active
+
+
+def test_leave_seed_makes_demo_users_loginable(db):
+    """单独执行 seed_demo_leave 也建可登录演示账号：在途请假单需本人处理。"""
+    call_command("seed_demo_leave")
+
+    for username in ("demo_flow_lily", "demo_flow_chen"):
+        assert UserInfo.objects.get(username=username).has_usable_password()

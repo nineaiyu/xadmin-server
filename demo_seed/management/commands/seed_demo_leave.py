@@ -9,7 +9,7 @@
 
 同时保证演示环境可交互：
 1. 复用/创建演示用户 ``demo_flow_lily``（申请人）与 ``demo_flow_chen``（审批人），
-   不可登录（unusable password）；
+   统一可登录口令（在途单需本人处理；与其他演示账号同口径）；
 2. 内置「演示部门」的负责人设为 chen、lily 归属该部门——请假流程首节点是
    「直属主管审批（leader）」，没有部门负责人时提交会被引擎 fail-closed 拒绝。
 
@@ -27,6 +27,7 @@ from django.utils import timezone
 
 from approval.models import ApprovalInstance, ApprovalNodeTask, Leave
 from approval.utils.leave import submit_leave
+from demo_seed.management.commands._seed_demo_flows_data import DEMO_PASSWORD
 from identity.services import DeptInfo, UserInfo
 
 # 固定 pk 段（与 loadjson 的 5eed 段、seed_demo_flows 的 6eed0001~0003 段区分）
@@ -40,7 +41,7 @@ DEMO_BIZ_TYPE = "leave"
 
 
 class Command(BaseCommand):
-    help = "生成请假申请演示数据（demo_flow_ 前缀用户，不可登录）"
+    help = "生成请假申请演示数据（demo_flow_ 前缀用户，可登录）"
 
     def add_arguments(self, parser: Any) -> None:
         parser.add_argument("--reset", action="store_true", help="先删除演示请假单与关联流程实例再生成")
@@ -60,7 +61,7 @@ class Command(BaseCommand):
         # all_objects：软删的演示用户同样复用（复活），避免 username 唯一约束冲突
         user = UserInfo.all_objects.filter(username=username).first()
         if user is None:
-            user = UserInfo.objects.create_user(username=username, password=None, nickname=nickname)
+            user = UserInfo.objects.create_user(username=username, password=DEMO_PASSWORD, nickname=nickname)
             user.email = f"{username}@example.com"
             user.is_active = True
             user.save()
@@ -70,6 +71,12 @@ class Command(BaseCommand):
             user.is_active = True
             user.save(update_fields=["deleted_at", "is_active"])
             self.stdout.write(f"restored demo user: {username}")
+        # 历史版本以 unusable password 创建：升级为可登录演示账号——在途请假单必须由本人
+        # 登录处理，不可登录会让演示单永久卡死（与 seed_demo_flows 同口径）
+        if not user.has_usable_password():
+            user.set_password(DEMO_PASSWORD)
+            user.save(update_fields=["password"])
+            self.stdout.write(f"enable login for demo user: {username}")
         restored: UserInfo = user
         return restored
 

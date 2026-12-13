@@ -269,12 +269,18 @@ class SubmissionExportSerializer(BaseModelSerializer):
         user = getattr(request, "user", None)
         mask_sensitive = self.context.get("mask_sensitive_fields", not getattr(user, "is_superuser", False))
         for key, label, sensitive in self.context.get("dynamic_fields") or []:
+            # 动态列与固定列同名（表单字段就叫 status / created_time 等）时加前缀：
+            # 直接覆盖会同时污染两处——字段表丢掉固定列（导出看不到审批状态），
+            # 行数据里同名字段被动态值覆盖（值串到错误表头下）。取值仍按原 key。
+            name = key
+            while name in self.fields:
+                name = f"data_{name}"
             # required=False：导出列标题不带 *（required 标记只对导入模板有意义）
             field = SubmissionDataField(data_key=key, label=label, sensitive=sensitive, required=False)
             field.mask_sensitive = mask_sensitive
             # 手动绑定 field_name：渲染器按 field.field_name 取值与出列名
-            field.field_name = key
-            self.fields[key] = field
+            field.field_name = name
+            self.fields[name] = field
 
     def get_form_name(self, obj: Any) -> Any:
         return obj.form.name if obj.form_id else ""

@@ -10,7 +10,7 @@ from django.apps import apps
 from django.conf import settings
 from django.db import transaction
 from django.db.models import Q
-from django.utils.translation import activate
+from django.utils.translation import activate, get_language
 from django.utils.translation import gettext_lazy as _
 
 from common.core.models import DbAuditModel
@@ -51,50 +51,55 @@ def get_sub_serializer_fields() -> Any:
     - 单个序列化器实例化异常只跳过并记录（不再中断整个同步）；
     - 清理口径改用「本轮采集 pk 集合的反向差集」（NULL 安全）。
     """
-    cls_list = []
+    original_language = get_language()
     activate(settings.LANGUAGE_CODE)
+    try:
+        cls_list = []
 
-    def get_all_subclass(base_cls: Any) -> None:
-        if base_cls.__subclasses__():
-            for cls in base_cls.__subclasses__():
-                cls_list.append(cls)
-                get_all_subclass(cls)
+        def get_all_subclass(base_cls: Any) -> None:
+            if base_cls.__subclasses__():
+                for cls in base_cls.__subclasses__():
+                    cls_list.append(cls)
+                    get_all_subclass(cls)
 
-    get_all_subclass(BaseModelSerializer)
+        get_all_subclass(BaseModelSerializer)
 
-    field_type = ModelLabelField.FieldChoices.ROLE
-    kept, processed, failed = set(), 0, []
-    failed_models: set[str] = set()
-    for cls in cls_list:
-        try:
-            instance = cls(ignore_field_permission=True)
-        except Exception as e:  # noqa: BLE001 单个坏序列化器不阻断全量同步
-            failed.append(cls.__name__)
-            model = getattr(getattr(cls, "Meta", None), "model", None)
-            if model is not None:
-                failed_models.add(model._meta.label_lower)
-            logger.warning(f"skip serializer {cls.__name__} in field sync: {e}")
-            continue
-        model = getattr(getattr(instance, "Meta", None), "model", None)
-        if not model:
-            continue
-        processed += 1
-        obj, _created = ModelLabelField.objects.update_or_create(
-            name=model._meta.label_lower,
-            field_type=field_type,
-            parent=None,
-            defaults={"label": model._meta.verbose_name},
-        )
-        kept.add(obj.pk)
-        for name, field in instance.fields.items():
-            _obj, _created = ModelLabelField.objects.update_or_create(
-                name=name, parent=obj, field_type=field_type, defaults={"label": field.label}
+        field_type = ModelLabelField.FieldChoices.ROLE
+        kept, processed, failed = set(), 0, []
+        failed_models: set[str] = set()
+        for cls in cls_list:
+            try:
+                instance = cls(ignore_field_permission=True)
+            except Exception as e:  # noqa: BLE001 单个坏序列化器不阻断全量同步
+                failed.append(cls.__name__)
+                model = getattr(getattr(cls, "Meta", None), "model", None)
+                if model is not None:
+                    failed_models.add(model._meta.label_lower)
+                logger.warning(f"skip serializer {cls.__name__} in field sync: {e}")
+                continue
+            model = getattr(getattr(instance, "Meta", None), "model", None)
+            if not model:
+                continue
+            processed += 1
+            obj, _created = ModelLabelField.objects.update_or_create(
+                name=model._meta.label_lower,
+                field_type=field_type,
+                parent=None,
+                defaults={"label": model._meta.verbose_name},
             )
-            kept.add(_obj.pk)
+            kept.add(obj.pk)
+            for name, field in instance.fields.items():
+                _obj, _created = ModelLabelField.objects.update_or_create(
+                    name=name, parent=obj, field_type=field_type, defaults={"label": field.label}
+                )
+                kept.add(_obj.pk)
 
-    deleted = _prune_stale(field_type, kept, enabled=processed > 0, skip_models=failed_models)
-    logger.info(f"sync role field tree done. kept:{len(kept)} deleted:{deleted} failed:{failed}")
-    return {"kept": len(kept), "deleted": deleted, "failed_serializers": failed}
+        deleted = _prune_stale(field_type, kept, enabled=processed > 0, skip_models=failed_models)
+        logger.info(f"sync role field tree done. kept:{len(kept)} deleted:{deleted} failed:{failed}")
+        return {"kept": len(kept), "deleted": deleted, "failed_serializers": failed}
+    finally:
+        # 语言上下文是线程级的：不恢复就污染调用方（管理命令后续输出、同进程请求）
+        activate(original_language)
 
 
 def get_app_model_fields() -> Any:
@@ -177,11 +182,16 @@ def sync_model_field() -> Any:
     返回同步摘要（新增语义按 kept 计），供管理命令 / 接口回显：
     ``{"data": {...}, "role": {...}}``
     """
+    original_language = get_language()
     activate(settings.LANGUAGE_CODE)
-    _warmup_urlconf()
-    data = get_app_model_fields()
-    role = get_sub_serializer_fields()
-    return {"data": data, "role": role}
+    try:
+        _warmup_urlconf()
+        data = get_app_model_fields()
+        role = get_sub_serializer_fields()
+        return {"data": data, "role": role}
+    finally:
+        # 同步期间切换了语言（字段文案随站点默认语言落库），结束后恢复调用方上下文
+        activate(original_language)
 
 
 def model_field_known(model: str, field: str) -> bool:

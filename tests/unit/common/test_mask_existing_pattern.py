@@ -8,6 +8,7 @@
 """
 
 import pytest
+from django.core.cache import cache
 from django.test import RequestFactory
 
 from audit.models import DataMaskRule
@@ -80,6 +81,16 @@ class TestExistingPatternFailClosed:
         _rule("(")
         user = normal_user
         value = '{"phone": {"old": null, "new": "%s"}}'.replace("%s", PHONE)
+        masked = mask_operation_changes(value, "identity.userinfo", _make_request(user), user)
+        assert PHONE not in masked
+        assert "138******78" in masked
+
+    def test_operation_log_changes_masked_for_batch_row_key(self, normal_user):
+        """批量更新的 diff 键形如 ``字段@pk``：取规则按裸字段名匹配，敏感值不得原样放行。"""
+        _rule("(")
+        cache.delete("data_mask_identity.userinfo")
+        user = normal_user
+        value = '{"phone@12": {"old": "13800000000", "new": "%s"}}'.replace("%s", PHONE)
         masked = mask_operation_changes(value, "identity.userinfo", _make_request(user), user)
         assert PHONE not in masked
         assert "138******78" in masked

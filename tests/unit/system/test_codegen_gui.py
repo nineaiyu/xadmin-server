@@ -225,6 +225,26 @@ class TestFieldOverrides:
         assert response.data["code"] == 1001
         assert "not-a-type" in response.data["detail"]
 
+    def test_toggle_only_field_adds_no_empty_extra_kwargs(self, superuser):
+        """只切表格列的字段不该在 extra_kwargs 留下空 dict（空 {} 渲染成多行，过不了 ruff format）。"""
+        payload = {"model": "demo.Book", "fields": [{"name": "isbn", "in_table": True}]}
+        serializer = _serializer(_post(superuser, "preview", payload).data["data"])
+        assert '"isbn"' not in serializer.split("extra_kwargs = {", 1)[1]
+        ast.parse(serializer)
+
+    def test_label_with_quote_keeps_source_parsable(self, superuser):
+        """label 来自表单输入：引号必须转义，否则产物是坏语法（也可能被注入代码）。"""
+        payload = {"model": "demo.Book", "fields": [{"name": "name", "label": '书名"精选'}]}
+        serializer = _serializer(_post(superuser, "preview", payload).data["data"])
+        assert "'书名\"精选'" in serializer  # 引号转义后仍是合法字面量（ruff format 口径）
+        ast.parse(serializer)
+
+    def test_frontend_dir_traversal_rejected(self, superuser):
+        """前端目录进 zip 条目名：含 .. 的路径必须拒绝（解压端 zip-slip 面）。"""
+        response = _post(superuser, "preview", {"model": "demo.Book", "frontend_dir": "../../escaped"})
+        assert response.data["code"] == 1001
+        assert "frontend-dir" in response.data["detail"]
+
 
 class TestDictBinding:
     """字典绑定：DictChoiceField 显式声明；code 存在性与字段类型硬校验。"""

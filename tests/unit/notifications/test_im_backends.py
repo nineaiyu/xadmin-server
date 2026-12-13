@@ -54,15 +54,19 @@ WECOM_PROVIDER = {
 
 
 class FakeResponse:
-    def __init__(self, payload):
+    def __init__(self, payload, status_code=200):
         self._payload = payload
+        self.status_code = status_code
 
     def json(self):
         return self._payload
 
 
 class StubHttp:
-    """按 URL 片段路由的假 http 客户端，记录全部调用。"""
+    """按 URL 片段路由的假 http 客户端，记录全部调用。
+
+    路由值可为 payload，或 ``(payload, status_code)`` 以模拟网关级错误。
+    """
 
     def __init__(self, routes=None, error=False):
         self.routes = routes or {}
@@ -74,6 +78,8 @@ class StubHttp:
             raise RuntimeError("network down")
         for fragment, payload in self.routes.items():
             if fragment in url:
+                if isinstance(payload, tuple):
+                    return FakeResponse(payload[0], status_code=payload[1])
                 return FakeResponse(payload)
         return FakeResponse({})
 
@@ -209,6 +215,38 @@ class TestDingTalkClient:
         with pytest.raises(ImSdkError):
             client.send_text(["u1"], "hello")
 
+    def test_http_error_status_rejected(self):
+        """网关级错误（5xx 且响应体无 errcode）不能被当成发送成功。"""
+        http = StubHttp(
+            {
+                "gettoken": {"errcode": 0, "access_token": "dt-tok"},
+                "asyncsend_v2": ({}, 502),
+            }
+        )
+        client = DingTalkClient({"app_key": "k", "app_secret": "s", "agent_id": "a"}, http_client=http)
+        with pytest.raises(ImSdkError, match="http 502"):
+            client.send_text(["u1"], "hello")
+
+    def test_non_json_response_readable_error(self):
+        """响应体不是 JSON（网关 HTML 页面）时给出可读异常，而不是只带异常类名。"""
+
+        class _HtmlResponse:
+            status_code = 200
+
+            def json(self):
+                raise ValueError("Expecting value: line 1 column 1 (char 0)")
+
+        class _HtmlHttp:
+            def get(self, url, params=None, headers=None, timeout=None):
+                return _HtmlResponse()
+
+            def post(self, url, json=None, params=None, headers=None, timeout=None):
+                return _HtmlResponse()
+
+        client = DingTalkClient({"app_key": "k", "app_secret": "s", "agent_id": "a"}, http_client=_HtmlHttp())
+        with pytest.raises(ImSdkError, match="not json"):
+            client.send_text(["u1"], "hello")
+
 
 class TestWeComClient:
     def test_send_body_and_token_params(self):
@@ -242,6 +280,18 @@ class TestWeComClient:
         with pytest.raises(ImSdkError):
             client.send_text(["u1"], "hello")
 
+    def test_http_error_status_rejected(self):
+        """网关级错误（5xx 且响应体无 errcode）不能被当成发送成功。"""
+        http = StubHttp(
+            {
+                "gettoken": {"errcode": 0, "access_token": "wc-tok"},
+                "message/send": ({}, 500),
+            }
+        )
+        client = WeComClient({"corp_id": "c", "corp_secret": "s", "agent_id": "1"}, http_client=http)
+        with pytest.raises(ImSdkError, match="http 500"):
+            client.send_text(["u1"], "hello")
+
 
 class TestFeishuClient:
     def test_token_url_uses_official_auth_v3_path(self):
@@ -267,8 +317,26 @@ class TestFeishuClient:
 
         assert json.loads(sends[0][2]["content"]) == {"text": "hello"}
 
-    def test_single_user_failure_isolated(self):
+    def test_partial_failure_isolated(self):
         """第一个收件人失败（不可见范围）不影响第二个。"""
+
+        class _FlakyHttp(StubHttp):
+            send_calls = 0
+
+            def _resolve(self, url):
+                if "im/v1/messages" in url:
+                    self.send_calls += 1
+                    if self.send_calls == 1:
+                        return FakeResponse({"code": 99992403, "msg": "no permission"})
+                return super()._resolve(url)
+
+        http = _FlakyHttp({"tenant_access_token/internal": {"code": 0, "tenant_access_token": "fs-tok"}})
+        client = FeishuClient({"app_id": "c", "app_secret": "s"}, http_client=http)
+        client.send_text(["un-1", "un-2"], "hello")
+        assert sum(1 for c in http.calls if "im/v1/messages" in c[1]) == 2
+
+    def test_all_recipients_failed_raises(self):
+        """全员失败必须上抛：否则「一条都没发出」会被上层当成发送成功。"""
         http = StubHttp(
             {
                 "tenant_access_token/internal": {"code": 0, "tenant_access_token": "fs-tok"},
@@ -276,8 +344,8 @@ class TestFeishuClient:
             }
         )
         client = FeishuClient({"app_id": "c", "app_secret": "s"}, http_client=http)
-        # 全部失败但不抛出（渠道级隔离在 Message.send_msg，用户级在此吞掉）
-        client.send_text(["un-1", "un-2"], "hello")
+        with pytest.raises(ImSdkError):
+            client.send_text(["un-1", "un-2"], "hello")
 
 
 # ---------------------------------------------------------------- 渠道可达性

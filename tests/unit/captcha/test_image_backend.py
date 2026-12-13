@@ -59,3 +59,10 @@ class TestImageBackend:
         generated = ImageBackend().generate()
         assert "pow" not in generated.payload
         assert ImageBackend().verify(generated.secret, {"code": generated.secret["answer"]}) is True
+
+    def test_non_ascii_answer_rejected(self, settings):
+        # 答案是客户端可控字段：非 ASCII 判不通过，不得抛 TypeError（否则匿名 verify 500）
+        settings.CAPTCHA_POW_FOR_IMAGE_FALLBACK = False
+        generated = ImageBackend().generate()
+        assert ImageBackend().verify(generated.secret, {"code": "中文答案"}) is False
+        assert ImageBackend().verify(generated.secret, "中文答案") is False

@@ -108,13 +108,23 @@ class TestOnlineReverseIndex:
         assert pks == [9011]
         assert sorted(sockets) == ["chan-1", "chan-2"]
 
-    def test_online_info_snapshot_cached(self, layer):
+    def test_online_info_snapshot_cached(self, layer, monkeypatch):
+        from asgiref.sync import async_to_sync
+
         from tests.channel_layer import inject_group_channels, inject_online_user
+
+        # 快照 TTL 调大：本用例验证的是「快照命中」而非「5 秒内跑完」。xdist 满载时
+        # 调度停顿会让 5s TTL 过期并转入重算，断言结果变成对机器负载的隐式依赖。
+        monkeypatch.setattr(msg_utils, "ONLINE_INFO_CACHE_TTL", 60)
 
         # 高号 pk：避免与其它用例的异步消费者共用低号用户，迟到断连会清掉注入的 channel
         group = msg_utils.get_user_layer_group_name(9021)
         inject_group_channels(layer, group, ["chan-a"])
         inject_online_user(layer, 9021)
+        # 注入后先确认组状态对本进程可见：若这里就失败，说明是连接/环境问题，
+        # 不应让失败点落在快照断言上而误导为缓存逻辑回归
+        if hasattr(layer, "get_layers_for_groups"):
+            assert async_to_sync(layer.get_layers_for_groups)([group]) == {group: ["chan-a"]}
 
         first = get_online_info()
         inject_online_user(layer, 9022)  # 新心跳，但快照仍在有效期内

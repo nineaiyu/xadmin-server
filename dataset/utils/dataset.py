@@ -36,6 +36,9 @@ ROW_LIMIT_CAP = 5000
 #: 单次 filters 条件数上限：请求级过滤是无状态二分探测的入口，条数不设限时
 #: 深度嵌套 / 超长条件列表可放大查询开销（与受控 lookup 的上限同口径）
 FILTER_LIMIT = 20
+#: 单个 ``in`` 条件的取值个数上限：``in`` 的 SQL 参数按元素线性展开，
+#: 上万个取值会把单条 SQL 撑成超长 IN 列表（解析开销与参数上限风险）
+FILTER_IN_VALUES_LIMIT = 500
 NUMERIC_FIELD_CLASSES = ("IntegerField", "BigIntegerField", "SmallIntegerField", "FloatField", "DecimalField")
 
 # 设计器元数据短缓存（meta 端点）：载荷只读 ModelLabelField 与模型内省，与请求用户
@@ -219,8 +222,11 @@ def validate_filters(bound_model: str, filters: Any, user_obj: Any = None, stric
             raise ValidationError(_("No field permission for {}.{}").format(bound_model, spec.raw))
         if item["op"] not in ALLOWED_OPS:
             raise ValidationError(_("Filter op {} is not allowed").format(item["op"]))
-        if item["op"] == "in" and not isinstance(item.get("value"), (list, tuple)):
-            raise ValidationError(_("Filter op in requires a list value"))
+        if item["op"] == "in":
+            if not isinstance(item.get("value"), (list, tuple)):
+                raise ValidationError(_("Filter op in requires a list value"))
+            if len(item["value"]) > FILTER_IN_VALUES_LIMIT:
+                raise ValidationError(_("Too many values in filter op in (max {})").format(FILTER_IN_VALUES_LIMIT))
         if item["op"] == "isnull" and not isinstance(item.get("value"), bool):
             raise ValidationError(_("Filter op isnull requires a boolean value"))
         _check_text_op(spec, item["op"], model)

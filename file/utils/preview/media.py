@@ -206,6 +206,10 @@ def remove_preview_cache_by_pk(pk: Any) -> int:
 def clean_preview_cache(keep_days: int | None = None, batch: int = 2000) -> dict[str, int]:
     """清理预览缓存：孤儿（源记录已不存在）+ 超保留期（默认 FILE_PREVIEW_CACHE_KEEP_DAYS）。
 
+    ``keep_days=0`` 表示「只清孤儿、不按时间淘汰」（与正式上传文件的 0 = 不清理同源口径）。
+    缓存目录名恒为主键，根目录下的散落文件（崩溃残留的 ``*.tmp`` 等）无法对应任何源记录，
+    因此按孤儿清理，不进入保留期判定。
+
     :return: `{"scanned": n, "removed_orphan": n, "removed_expired": n}`
     """
     from file.models import UploadFile
@@ -227,11 +231,12 @@ def clean_preview_cache(keep_days: int | None = None, batch: int = 2000) -> dict
         for name in names[start : start + max(1, int(batch or 1))]:
             path = os.path.join(root, name)
             if not os.path.isdir(path):
-                # 转换中途崩溃的 *.tmp 等散落文件：按 mtime 清理，不阻断后续目录
+                # 转换中途崩溃的 *.tmp 等散落文件：缓存路径恒为 <pk>/<size>.jpg，
+                # 根下的散落文件没有对应源记录 = 孤儿。统一按孤儿清理，避免
+                # 「keep_days=0 时目录不清理、散落文件却全删」的两套语义
                 try:
-                    if deadline is None or os.path.getmtime(path) < deadline:
-                        os.remove(path)
-                        expired += 1
+                    os.remove(path)
+                    orphan += 1
                 except OSError:
                     logger.warning("remove preview cache file failed: %s", path, exc_info=True)
                 continue

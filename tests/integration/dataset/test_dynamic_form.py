@@ -96,6 +96,18 @@ class TestFormSchema:
         response = auth_client.post(FORM_URL, {"name": "坏定义", "schema": schema}, format="json")
         assert response.status_code == 400
 
+    def test_update_missing_form_is_readable_error(self, auth_client):
+        """PATCH 不存在的表单回可读 400（404 语义），不落 500。
+
+        行锁取对象若直接用 ``select_for_update().get(pk=...)``，抛出的是
+        ``DoesNotExist``——不在 DRF 处理器分支内，会变成「服务器内部错误」。
+        """
+        response = auth_client.patch(
+            f"{FORM_URL}/00000000-0000-0000-0000-000000000000", {"name": "不存在"}, format="json"
+        )
+        assert response.status_code == 400, response.data
+        assert response.data["code"] != 500
+
 
 class TestSubmission:
     def test_submit_valid(self, form, normal_user):

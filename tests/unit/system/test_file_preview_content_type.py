@@ -38,3 +38,19 @@ def test_upload_policy_blocks_executable_markup():
     for name in ("evil.html", "evil.htm", "evil.svg", "evil.xhtml", "evil.xml"):
         assert validate_upload_extension(name), name
     assert validate_upload_extension("report.pdf") == ""
+
+
+def test_upload_policy_ignores_trailing_dot_and_space():
+    """尾随点/空白会被文件系统与浏览器规范化（``evil.html.`` 落盘即 ``evil.html``）。
+
+    校验前不剥掉的话扩展名取到空串，黑名单对这类写法 fail-open。
+    """
+    from file.utils.file_audit import get_filename_extension, validate_upload_extension
+
+    assert get_filename_extension("evil.html.") == "html"
+    assert get_filename_extension("evil.php ") == "php"
+    for name in ("evil.html.", "evil.html ", "evil.php..", "evil.sh.\t"):
+        assert validate_upload_extension(name), name
+    # 正常文件名与无扩展名不受影响
+    assert validate_upload_extension("report.pdf") == ""
+    assert get_filename_extension(".env") == ""

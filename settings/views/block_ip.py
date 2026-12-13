@@ -55,7 +55,9 @@ class SecurityBlockIpViewSet(ListDeleteModelSet):
         data = []
         for ip, key in keys.items():
             try:
-                pk = IpUtils(ip).ip_to_int
+                # 必须在守卫内求值：方法对象延迟到序列化时才被 DRF 调用（零参可调用属性），
+                # 非法键会绕过这里的 except 直接 500 掉整个列表
+                pk = IpUtils(ip).ip_to_int()
             except ValueError:
                 # 历史键可能是 IPv6/unknown/非法值：跳过而不是让整个列表 500
                 logger.warning("skip invalid block ip key: %s", ip)
@@ -72,7 +74,7 @@ class SecurityBlockIpViewSet(ListDeleteModelSet):
         return ApiResponse(
             data={
                 "ip": row["ip"],
-                "pk": row["pk"]() if callable(row["pk"]) else row["pk"],
+                "pk": row["pk"],
                 "created_time": row["created_time"],
             }
         )

@@ -261,7 +261,13 @@ class ScreenTemplateViewSet(BaseAnalysisViewSet):
         guarded = _creator_guard(request, template)
         if guarded:
             return guarded
-        version = request.data.get("version")
+        # 版本号先收敛为整数：模板回滚与报表/大屏回滚同口径，非法形态回可读 400。
+        # 直接把入参丢给 filter(version=...) 会在取值时抛 ValueError（非 DRF 异常）
+        # → 全局处理器落到「未预期异常」分支，请求得到 500。
+        try:
+            version = int(request.data.get("version"))
+        except (TypeError, ValueError) as exc:
+            raise ValidationError(_("A layout version is required")) from exc
         with transaction.atomic():
             # 锁行：并发回滚/保存不能交错生成重复版本号或丢失更新
             template = ScreenTemplate.objects.select_for_update().get(pk=template.pk)

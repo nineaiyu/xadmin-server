@@ -89,6 +89,13 @@ class TestIssueAndParse:
         assert tickets.parse_ticket(_craft_ticket({**base, "v": 1}, "k1", secret)) is None
         assert tickets.parse_ticket(_craft_ticket({**base, "kid": "k9"}, "k9", secret)) is None
 
+    def test_parse_rejects_non_ascii_signature(self):
+        # 签名段是客户端可控字段：非 ASCII 必须走「不匹配」，不得把 TypeError 抛出去
+        body = tickets._b64url_encode(
+            json.dumps({"v": tickets.TICKET_VERSION, "kid": next(iter(tickets.ticket_keys()))}).encode()
+        )
+        assert tickets.parse_ticket(f"{body}.签名") is None
+
     def test_ticket_ttl_for_modes(self, settings):
         settings.CAPTCHA_TICKET_TTL = 120
         settings.CAPTCHA_TICKET_TTL_ALLOW = 60
@@ -226,6 +233,38 @@ class TestVerifySign:
             tickets.verify_request_signature(ck, "cid", "slide", "login", answer, stale, self._nonce(), stale_sign)
             is False
         )
+
+    def test_non_ascii_signature_rejected(self):
+        # sign 来自匿名请求体：非 ASCII 一律判失败，不能让 TypeError 冒到视图（500）
+        gen_time = int(time.time())
+        answer = {"x": 123}
+        assert (
+            tickets.verify_request_signature("ck", "cid", "slide", "login", answer, gen_time, self._nonce(), "签名")
+            is False
+        )
+        assert (
+            tickets.verify_request_signature(
+                "ck", "cid", "slide", "login", answer, gen_time, self._nonce(), "签名" * 20
+            )
+            is False
+        )
+
+    def test_seen_nonce_window_covers_accept_window(self):
+        # 判重窗口不得短于本次接受的时间窗：否则窗口后段同一签名包可再提交一次
+        ck = "ck-session-key"
+        gen_time = int(time.time())
+        answer = {"x": 123}
+        sign = tickets.compute_verify_sign(ck, "cid", "slide", "login", tickets.answer_digest(answer), gen_time)
+        nonce = "m" * 24
+        window = tickets.SEEN_NONCE_TTL * 3
+        assert (
+            tickets.verify_request_signature(ck, "cid", "slide", "login", answer, gen_time, nonce, sign, window=window)
+            is True
+        )
+        if not hasattr(cache, "ttl"):
+            pytest.skip("cache backend without ttl()")
+        ttl = cache.ttl(f"{tickets.SEEN_NONCE_KEY_PREFIX}_{nonce}")
+        assert ttl is not None and ttl >= window - 5
 
     def test_short_nonce_and_missing_sign_rejected(self):
         gen_time = int(time.time())

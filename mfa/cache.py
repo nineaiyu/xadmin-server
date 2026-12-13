@@ -56,7 +56,9 @@ class UserConfirmStateCache:
         （旧版本数据 / 损坏）按不满足处理，不抛 KeyError。
         """
         state = self.get()
-        if not state:
+        # 非 dict 的缓存值（旧版本 / 外部误写）按不满足处理：与 views._state_expire_at
+        # 的 isinstance 防御同口径，避免 .get 抛 AttributeError 变成 500
+        if not isinstance(state, dict):
             return False
         if state.get("level", 0) < CONFIRM_TYPE_LEVEL[confirm_type]:
             return False
@@ -89,21 +91,35 @@ class OtpBindCache:
 class UsedOtpCodeCache:
     """OTP 防重放缓存：同一动态码在有效窗口内只允许使用一次"""
 
-    TIMEOUT = 90
+    #: TOTP 周期（秒）与占位有效期下限（默认窗口下的取值）
+    OTP_PERIOD = 30
+    MIN_TIMEOUT = 90
 
     def __init__(self, user: Any, code: Any) -> None:
         code_md5 = hashlib.md5(str(code).encode()).hexdigest()
         self.cache_key = f"{_cache_prefix('mfa_otp_used_key', 'mfa_otp_used')}_{user.pk}_{code_md5}"
+        self.timeout = self._resolve_timeout()
+
+    @classmethod
+    def _resolve_timeout(cls) -> int:
+        """占位有效期须覆盖动态码的真实可接受区间。
+
+        TOTP 校验按 ``±SECURITY_MFA_OTP_VALID_WINDOW`` 个周期放行，同一码最坏可在
+        ``(2 * window + 1) * OTP_PERIOD`` 秒内被接受；固定 90 秒只在默认窗口（1）下
+        成立，窗口调大后占位先过期，同一码可在剩余有效期内被二次消费。
+        """
+        window = int(getattr(settings, "SECURITY_MFA_OTP_VALID_WINDOW", 1) or 0)
+        return max(cls.MIN_TIMEOUT, (2 * window + 1) * cls.OTP_PERIOD)
 
     def exists(self) -> bool:
         return bool(cache.get(self.cache_key))
 
     def mark(self) -> None:
-        cache.set(self.cache_key, True, self.TIMEOUT)
+        cache.set(self.cache_key, True, self.timeout)
 
     def acquire(self) -> bool:
         """原子占位（add）：返回 False 表示该码已被使用；验码失败须 release。"""
-        return bool(cache.add(self.cache_key, True, self.TIMEOUT))
+        return bool(cache.add(self.cache_key, True, self.timeout))
 
     def release(self) -> None:
         cache.delete(self.cache_key)

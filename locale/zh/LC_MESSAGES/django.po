@@ -5362,6 +5362,10 @@ msgstr "筛选值与字段类型不匹配：{}"
 msgid "Too many dataset filters (max {})"
 msgstr "过滤条件过多（最多 {} 条）"
 
+#: dataset/utils/dataset.py:230
+msgid "Too many values in filter op in (max {})"
+msgstr "过滤操作 in 的取值过多（最多 {} 个）"
+
 #: dataset/utils/dataset.py:219 dataset/utils/dataset_query.py:281
 #: dataset/utils/dataset_query.py:285
 msgid "No field permission for {}.{}"
@@ -13929,6 +13933,10 @@ msgstr "未知配置项"
 #: system/views/user/configs.py:146
 msgid "This config is managed by administrators"
 msgstr "该配置由管理员统一管理，请在「用户配置」管理页调整"
+
+#: system/views/user/configs.py:148
+msgid "Config payload must be a JSON object"
+msgstr "配置提交内容必须是 JSON 对象"
 
 #: system/views/user/configs.py:157
 msgid "Only administrators can change site-wide appearance settings"

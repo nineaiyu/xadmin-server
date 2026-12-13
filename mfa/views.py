@@ -52,13 +52,18 @@ def _binding_disallowed(user: Any, backend_name: str) -> bool:
 def _missing_backup_channel(user: Any) -> bool:
     """绑定 OTP 要求至少一个备用挑战渠道（短信/邮件）。
 
-    只约束用户层：部署侧没有任何可用挑战渠道（后端未启用或 EMAIL_ENABLED /
-    SMS_ENABLED 关闭）时不拦截——纯 OTP 部署以恢复码为唯一自救通道，强制只会
-    让 MFA 无法开启；存在可用渠道而用户一个都没配置时拒绝，避免设备全丢后
-    除管理员 reset 外无任何入口。Passkey 属持有型因素而非挑战渠道，不计入。
+    只约束用户层：部署侧没有任何**该账号可用**的挑战渠道时不拦截——纯 OTP 部署以
+    恢复码为唯一自救通道，强制只会让 MFA 无法开启；账号策略（全局 / 角色 / 用户
+    白名单交集）把短信邮件都排除时同理，否则会要求用户配置一个策略禁止使用、
+    验证侧也不会出现的渠道，绑定入口变成永久死路。存在可用渠道而用户一个都没
+    配置时拒绝，避免设备全丢后除管理员 reset 外无任何入口。Passkey 属持有型因素
+    而非挑战渠道，不计入。
     """
     challenge_backends = [cls for cls in MFA_BACKEND_CLASSES if cls.challenge_required]
-    if not any(cls.global_enabled() for cls in challenge_backends):
+    usable_backends = [
+        cls for cls in challenge_backends if cls.global_enabled() and is_method_binding_allowed(user, cls.name)
+    ]
+    if not usable_backends:
         return False
     user_channels = {b.name for b in get_enabled_backends(user) if b.challenge_required}
     return not user_channels

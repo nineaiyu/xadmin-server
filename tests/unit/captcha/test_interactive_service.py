@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """交互式验证码编排：挑战缓存 / 尝试上限 / ticket 一次性 / 囤票上限。"""
 
+import time
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
@@ -244,6 +245,25 @@ class TestVerifyAndTicket:
             action=CAPTCHA_ACTION_LOGIN,
         )
         assert result == {"passed": False}
+
+    def test_non_ascii_sign_is_invalid_not_crash(self, settings, interactive):
+        # 签名段由客户端提交：非 ASCII 必须是「同形失败」，不能变成未捕获异常
+        settings.CAPTCHA_VERIFY_SIGN_REQUIRED = True
+        challenge = interactive.challenge(captcha_type="slide", scene="login", action=CAPTCHA_ACTION_LOGIN)
+        _, answer = _answer_for(challenge["challenge_id"])
+        with pytest.raises(CaptchaInvalidError):
+            interactive.verify(
+                challenge_id=challenge["challenge_id"],
+                captcha_type=challenge["type"],
+                scene="login",
+                answer=answer,
+                track=None,
+                action=CAPTCHA_ACTION_LOGIN,
+                gen_time=int(time.time()),
+                nonce="n" * 24,
+                sign="签名" * 20,
+                sid=challenge["_sid"],
+            )
 
     def test_inflight_ticket_limit(self, interactive):
         for _ in range(3):

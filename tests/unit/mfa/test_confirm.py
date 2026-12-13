@@ -156,3 +156,11 @@ class TestConfirmStateLevelSemantics:
         assert _state_expire_at({"level": 3}) is None
         # 合法结构：过期时间可正常计算
         assert _state_expire_at({"type": ConfirmType.MFA, "time": 1000.0}) is not None
+
+    def test_non_dict_cache_state_is_invalid_not_error(self, settings, normal_user):
+        """非 dict 的缓存值同样按不满足处理（与 _state_expire_at 的防御同口径）。"""
+        from django.core.cache import cache as django_cache
+
+        state_cache = UserConfirmStateCache(normal_user)
+        django_cache.set(state_cache.cache_key, "corrupted")
+        assert state_cache.is_valid_for(ConfirmType.MFA) is False

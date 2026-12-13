@@ -292,6 +292,18 @@ def test_seed_backfills_demo_book_scope(demo_role, superuser):
     assert book.dept_belong_id == demo.pk
 
 
+def test_backfill_skips_models_absent_from_registry(db):
+    """模块裁剪（应用/模型未注册）时回填按 0 跳过，而不是让整条命令抛 LookupError。
+
+    ``django.apps.get_model`` 对未注册的 app/模型抛 LookupError（不返回 None），
+    自愈任务每天调用本命令，裁剪发行版里 demo / approval 可能不在注册表内。
+    """
+    from demo_seed.management.commands.seed_demo_admin import _backfill_dept_belong
+
+    assert _backfill_dept_belong("ghost_app.somemodel", creator_scoped=False) == 0
+    assert _backfill_dept_belong("demo.not_a_model", creator_scoped=True) == 0
+
+
 # ---------------------------------------------------------------- 任务二：补充数据
 
 

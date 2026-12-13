@@ -1076,3 +1076,123 @@ class TestFieldClasses:
         backend, _ = _generate(workspace)
         serializer = (backend / "demo" / "serializers.py").read_text(encoding="utf-8")
         assert "ColorField" not in serializer
+
+
+class TestInputGuards:
+    """入参守卫：前端目录不得越出前端仓库根，url-prefix 不得含引号/空白。
+
+    前端目录会拼成 ``<client>/src/views/<frontend_dir>`` 落盘（GUI 侧进 zip 条目名），
+    含 ``..`` 能把产物写到仓库之外；url-prefix 以内插形态进入生成的 Python / TS 源码。
+    """
+
+    @pytest.mark.parametrize("bad", ["../../escaped", "/abs/path", "a/../b", "a//b"])
+    def test_unsafe_frontend_dir_rejected(self, workspace, bad):
+        from django.core.management.base import CommandError
+
+        backend, client = workspace
+        with pytest.raises(CommandError, match="frontend-dir"):
+            call_command(
+                "generate_crud",
+                "demo.Book",
+                "--frontend-dir",
+                bad,
+                "--skip-frontend",
+                output=str(backend),
+                frontend_root=str(client),
+            )
+        assert not (client / "escaped").exists()
+        assert not (client / "src").exists()
+
+    def test_nested_frontend_dir_allowed(self, workspace):
+        backend, client = _generate(workspace, "--frontend-dir", "demo/deep/book")
+        assert (client / "src" / "views" / "demo" / "deep" / "book" / "index.vue").exists()
+
+    def test_unsafe_url_prefix_rejected(self, workspace):
+        from django.core.management.base import CommandError
+
+        backend, client = workspace
+        with pytest.raises(CommandError, match="url-prefix"):
+            call_command(
+                "generate_crud",
+                "demo.Book",
+                "--url-prefix",
+                'x"); import os; #',
+                "--skip-frontend",
+                "--skip-menu-seed",
+                output=str(backend),
+                frontend_root=str(client),
+            )
+
+    def test_dict_code_escaped_into_parsable_source(self, workspace):
+        """字典 code 直接内插 Python 字符串：引号必须转义，否则产物是坏语法。"""
+        backend, _ = _generate(workspace, "--dict-field", 'name=bad"code')
+        serializer = (backend / "demo" / "serializers.py").read_text(encoding="utf-8")
+        assert "dict_code='bad\"code'" in serializer
+        compile(serializer, "serializers.py", "exec")
+        _assert_ruff_clean(backend)
+
+
+class TestSeedManifestGuard:
+    """种子清单损坏时必须报可定位的 CommandError，而不是裸 JSONDecodeError 堆栈。"""
+
+    def test_corrupted_manifest_reports_command_error(self, workspace):
+        from django.core.management.base import CommandError
+
+        backend, client = workspace
+        seed_dir = backend / "demo" / "seeds"
+        seed_dir.mkdir(parents=True)
+        (seed_dir / "manifest.json").write_text("{ broken", encoding="utf-8")
+        with pytest.raises(CommandError, match="种子清单"):
+            call_command(
+                "generate_crud",
+                "demo.Book",
+                "--skip-frontend",
+                output=str(backend),
+                frontend_root=str(client),
+            )
+
+
+class TestTableFieldFallback:
+    """表格列兜底：数值 / 日期等标量必须能入列（否则只有主键的空表头）。"""
+
+    @staticmethod
+    def _model(*pairs):
+        fields = []
+        for name, field in pairs:
+            field.set_attributes_from_name(name)
+            fields.append(field)
+
+        class _Meta:
+            many_to_many = ()
+
+        meta = _Meta()
+        meta.fields = fields
+
+        class _Model:
+            _meta = meta
+
+        return _Model()
+
+    def test_numeric_and_datetime_fields_in_table(self):
+        from django.db import models
+
+        from devtools.management.commands._generate_crud.field_plan import FieldPlanMixin
+
+        model = self._model(
+            ("price", models.FloatField(verbose_name="售价")),
+            ("on_shelf_time", models.DateTimeField(verbose_name="上架时间")),
+        )
+        assert FieldPlanMixin._table_fields(model) == ["pk", "price", "on_shelf_time"]
+
+    def test_long_text_json_and_file_stay_out_of_table(self):
+        from django.db import models
+
+        from devtools.management.commands._generate_crud.field_plan import FieldPlanMixin
+
+        model = self._model(
+            ("introduction", models.TextField(verbose_name="简介")),
+            ("extra", models.JSONField(verbose_name="扩展")),
+            ("attachment", models.FileField(verbose_name="附件")),
+            ("remark", models.CharField(verbose_name="备注", max_length=255)),
+        )
+        assert FieldPlanMixin._table_fields(model) == ["pk"]

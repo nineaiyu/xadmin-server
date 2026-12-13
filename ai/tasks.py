@@ -113,7 +113,7 @@ def ingest_upload_document_task(self: Any, document_pk: Any) -> Any:
     """异步摄取上传文档：重建分块并推进状态（失败保留可读原因）。"""
     from django.core.cache import cache
 
-    from ai.models.ai import AiKnowledgeDocument
+    from ai.models.ai import AiKnowledgeChunk, AiKnowledgeDocument
     from ai.services.knowledge.ai_knowledge import rebuild_chunks
 
     doc = AiKnowledgeDocument.objects.filter(pk=document_pk).first()
@@ -127,6 +127,13 @@ def ingest_upload_document_task(self: Any, document_pk: Any) -> Any:
     doc.save(update_fields=["ingest_status"])
     try:
         count = rebuild_chunks(doc)
+        # 排队/重建期间文档可能已被删除：此时刚建的分块会成为永不清理的孤儿块
+        # （sync_knowledge 的清理范围排除 upload/ 前缀），且仍可被所有用户检索召回，
+        # 必须就地清掉后按「文档已删除」收尾。
+        if not AiKnowledgeDocument.objects.filter(pk=doc.pk).exists():
+            AiKnowledgeChunk.objects.filter(source_path=doc.path).delete()
+            logger.info("knowledge ingest aborted, document removed. doc:%s", document_pk)
+            return {"ok": False, "detail": "document removed"}
         doc.chunk_count = count
         doc.ingest_status = AiKnowledgeDocument.IngestStatus.SUCCESS
         doc.ingest_error = ""
@@ -137,8 +144,6 @@ def ingest_upload_document_task(self: Any, document_pk: Any) -> Any:
         return {"ok": True, "chunks": count}
     except Exception as exc:  # noqa: BLE001 任务失败落状态，前端可见并可重传
         logger.warning("knowledge ingest failed. doc:%s", document_pk, exc_info=True)
-        from ai.models.ai import AiKnowledgeChunk
-
         doc.ingest_status = AiKnowledgeDocument.IngestStatus.FAILED
         doc.ingest_error = str(exc)[:500]
         # 失败时库中可能已有前一任务写入的块：按真实块数回写，不能无条件归零

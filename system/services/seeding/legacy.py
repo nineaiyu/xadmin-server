@@ -50,7 +50,11 @@ def legacy_models() -> tuple[Any, ...]:
 
     models = []
     for label in LEGACY_MODEL_LABELS:
-        model = django_apps.get_model(label)
+        try:
+            model = django_apps.get_model(label)
+        except LookupError:
+            # apps.get_model 对未注册模型抛 LookupError（不返回 None）：裁剪发行版/改名后跳过
+            continue
         if model is not None:
             models.append(model)
     return tuple(models)

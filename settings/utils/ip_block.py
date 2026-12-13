@@ -14,9 +14,10 @@ class FilterIps(list[Any]):
     """Redis 键列表的列表视图：批量删除按 pk 反查真实 IP。"""
 
     def filter(self, pk__in: Any = None) -> list[Any]:
-        if pk__in is None:
-            pk__in = []
-        return [obj.get("ip") for obj in self.__iter__() if obj.get("pk")() in pk__in]
+        # pk 是整数字符串：客户端可能提交字符串或整数形态，统一按字符串比较，
+        # 否则类型不一致时静默匹配不到（批量解除拦截返回成功却一条都没解）
+        wanted = {str(item) for item in (pk__in or [])}
+        return [obj.get("ip") for obj in self.__iter__() if str(obj.get("pk")) in wanted]
 
 
 class IpUtils:

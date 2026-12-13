@@ -145,6 +145,9 @@ class ConfigsViewSet(GenericViewSet):
             if value_key not in SELF_WRITABLE_CONFIG_KEYS:
                 return ApiResponse(code=1001, detail=_("This config is managed by administrators"))
             if isinstance(config, dict):
+                if not isinstance(request.data, dict):
+                    # 请求体不是对象（标量 / 数组）时按未知范围处理：继续按 key 取值会 AttributeError 500
+                    return ApiResponse(code=1001, detail=_("Config payload must be a JSON object"))
                 # 防止存储未知配置，下面代码禁止修改，如果添加字段，可以在 loadjson systemconfig.josn里面添加对应的配置值
                 # 站点配置对象按站点级 / 个人级分流：站点级键写系统配置（全局生效），
                 # 其余键写个人配置（个人偏好）

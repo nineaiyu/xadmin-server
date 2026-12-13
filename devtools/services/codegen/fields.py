@@ -257,3 +257,7 @@ def apply_field_overrides(ctx: Any, fields_cfg: Any) -> None:
             except CommandError as exc:
                 raise CodegenError(str(exc)) from exc
             ctx["extra_kwargs"].pop(name, None)
+        if not kwargs:
+            # 只切表格列 / 搜索面的字段不该留下空 extra_kwargs 条目：空 dict 会被渲染成
+            # 多行 ``{}``，生成物过不了 ruff format（生成即过门禁）
+            ctx["extra_kwargs"].pop(name, None)

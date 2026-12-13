@@ -139,6 +139,13 @@ class ChatCompletionsClient:
             return self.http.post(url, **kwargs)
         return outbound_pinned_post(url, kwargs, allowed_hosts=self.allowed_hosts)
 
+    @staticmethod
+    def _close_quietly(response: Any) -> None:
+        """释放响应：流式（stream=True）下消费中断时连接不会自动归还连接池。"""
+        close = getattr(response, "close", None)
+        if close is not None:
+            close()
+
     def _body(self, messages: list[Any], stream: bool = False, **overrides: Any) -> dict[str, Any]:
         body: dict[str, Any] = {
             "model": self.model,
@@ -195,9 +202,7 @@ class ChatCompletionsClient:
                 raise AiSdkError("Failed to contact the AI provider") from exc
             if (response.status_code >= 500 or response.status_code == 429) and attempt + 1 < attempts:
                 logger.warning("ai chat provider busy (%s), retrying", response.status_code)
-                close = getattr(response, "close", None)
-                if close is not None:
-                    close()
+                self._close_quietly(response)
                 time.sleep(min(_RETRY_BASE_DELAY * (2**attempt), _RETRY_MAX_DELAY))
                 continue
             return response
@@ -214,6 +219,12 @@ class ChatCompletionsClient:
             raise AiSdkError("AI client is not configured (base_url/api_key/model)")
         url = f"{self.base_url}/chat/completions"
         response = self._post(url, self._body(messages, **overrides))
+        if getattr(response, "status_code", 200) != 200:
+            # 4xx（鉴权/配额/模型不存在）不重试，也不能当成「空回答」——
+            # 上层会按空回答提示「重试或换模型」，掩盖配置错误
+            logger.warning("ai chat rejected: status=%s", response.status_code)
+            self._close_quietly(response)
+            raise AiSdkError("The AI provider rejected the request")
         try:
             payload = response.json()
         except (ValueError, TypeError) as exc:
@@ -266,6 +277,10 @@ class ChatCompletionsClient:
             raise AiSdkError("AI client tools must not be empty")
         url = f"{self.base_url}/chat/completions"
         response = self._post(url, self._body(messages, tools=tools, tool_choice=tool_choice, **overrides))
+        if getattr(response, "status_code", 200) != 200:
+            logger.warning("ai chat tools rejected: status=%s", response.status_code)
+            self._close_quietly(response)
+            raise AiSdkError("The AI provider rejected the request")
         try:
             payload = response.json()
         except (ValueError, TypeError) as exc:
@@ -310,9 +325,7 @@ class ChatCompletionsClient:
             detail = response.text[:300]
             logger.warning("ai chat stream rejected: %s", detail)
             # stream=True 下连接不自动归还连接池：显式关闭再抛错（测试桩可能无 close）
-            close = getattr(response, "close", None)
-            if close is not None:
-                close()
+            self._close_quietly(response)
             raise AiSdkError("The AI provider rejected the streaming request")
 
         produced = False
@@ -371,6 +384,9 @@ class ChatCompletionsClient:
         except Exception as exc:  # noqa: BLE001 流式读取中断：记录后按已收内容降级
             logger.warning("ai chat stream interrupted: %s", exc)
             raise AiSdkError("The AI provider stream was interrupted") from exc
+        finally:
+            # 消费中断（调用方提前停止 / 读流异常）时连接不会自动归还连接池
+            self._close_quietly(response)
         raw_tool_calls = [
             {
                 "id": slot["id"],

@@ -21,7 +21,7 @@
 from typing import Any
 
 from django.apps import apps
-from django.db import DEFAULT_DB_ALIAS
+from django.db import DEFAULT_DB_ALIAS, transaction
 
 from common.utils import get_logger
 
@@ -140,6 +140,9 @@ def apply_m2m_relations(batches: Any, *, using: Any = DEFAULT_DB_ALIAS) -> int:
     只对**已存在**的父行写入：装配层替换 ``loaddata``（单元测试的标签捕获）或部分
     ``--apps`` 装载时父行可能不在库中，此时跳过而不是撞外键。子行缺失仍按外键错误
     抛出——那说明种子自身引用有误，需要暴露。
+
+    每批「先删后插」在同一事务内完成：否则 ``bulk_create`` 撞外键时父行既有关系已被
+    删除并提交（种子写坏即静默清空角色/菜单关系），错误暴露的同时数据也被破坏。
     """
 
     written = 0
@@ -172,8 +175,9 @@ def apply_m2m_relations(batches: Any, *, using: Any = DEFAULT_DB_ALIAS) -> int:
             for parent, child in dict.fromkeys(batch.pairs)
             if str(parent_pk.to_python(parent)) in keep
         ]
-        manager.filter(**{f"{parent_column}__in": parents}).delete()
-        if rows:
-            manager.bulk_create(rows, ignore_conflicts=True, batch_size=_BULK_BATCH)
-            written += len(rows)
+        with transaction.atomic(using=using):
+            manager.filter(**{f"{parent_column}__in": parents}).delete()
+            if rows:
+                manager.bulk_create(rows, ignore_conflicts=True, batch_size=_BULK_BATCH)
+                written += len(rows)
     return written

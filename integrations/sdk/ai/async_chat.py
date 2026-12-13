@@ -215,6 +215,9 @@ class AsyncChatCompletionsClient:
         self._require_config()
         body = self._body(messages, **overrides)
         response = await self._send_with_retry(lambda: self._post_once(self._url, body))
+        if getattr(response, "status_code", 200) != 200:
+            logger.warning("ai async chat rejected: status=%s", response.status_code)
+            raise AiSdkError("The AI provider rejected the request")
         try:
             payload = response.json()
         except (ValueError, TypeError) as exc:
@@ -235,6 +238,9 @@ class AsyncChatCompletionsClient:
         self._require_config()
         body = self._body(messages, tools=tools, tool_choice=tool_choice, **overrides)
         response = await self._send_with_retry(lambda: self._post_once(self._url, body))
+        if getattr(response, "status_code", 200) != 200:
+            logger.warning("ai async chat tools rejected: status=%s", response.status_code)
+            raise AiSdkError("The AI provider rejected the request")
         try:
             payload = response.json()
         except (ValueError, TypeError) as exc:

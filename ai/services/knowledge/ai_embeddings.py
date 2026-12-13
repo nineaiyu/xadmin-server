@@ -261,6 +261,14 @@ def _embed_batches(
             summary["detail"] = str(exc)
             logger.warning("build knowledge embeddings stopped: %s", exc)
             break
+        if len(vectors) != len(batch):
+            # 供应商少返/多返向量（部分实现会丢弃空文本或按字节截断批次）：按位 zip
+            # 会把别条的向量写到本条上（语义漂移且不可察觉），宁可中断等下次重试
+            summary["ok"] = False
+            summary["failed"] = len(pending) - summary["embedded"]
+            summary["detail"] = "embedding count mismatch"
+            logger.warning("build knowledge embeddings stopped: %s vectors for %s chunks", len(vectors), len(batch))
+            break
         batch_dim = len(vectors[0])
         if any(len(vector) != batch_dim for vector in vectors) or (dim and batch_dim != dim):
             summary["ok"] = False

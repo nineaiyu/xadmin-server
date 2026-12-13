@@ -55,6 +55,38 @@ def test_batch_destroy_unblocks_selected_only(auth_client):
     assert _blocked("10.2.0.2")
 
 
+def test_list_skips_invalid_block_keys(auth_client):
+    """Redis 里可能出现非 IP 的历史/异常拦截键：列表必须跳过它，而不是整页 500。
+
+    回归点：pk 曾以「未调用的 ``IpUtils.ip_to_int`` 方法对象」存放，求值推迟到
+    DRF 序列化（零参可调用属性会被调用）——``except ValueError`` 守卫形同虚设。
+    """
+    caches["default"].set(LoginIpBlockUtil.BLOCK_KEY_TMPL.format("unknown"), "x", 3600)
+    _block("10.2.0.8")
+
+    assert _listed_ips(auth_client) == {"10.2.0.8"}
+
+
+def test_list_row_pk_is_integer_string(auth_client):
+    """列表行的 pk 是整数字符串：前端按 row.pk 拼单条删除/批量删除的入参。"""
+    expected = _block("10.2.0.5")
+
+    row = next(item for item in auth_client.get(BLOCK_URL).data["data"]["results"] if item["ip"] == "10.2.0.5")
+
+    assert row["pk"] == expected
+    assert row["pk"].isdigit()
+
+
+def test_batch_destroy_accepts_numeric_pk(auth_client):
+    """批量解除拦截按字符串比较 pk：JSON 里的整数形态同样生效（此前静默为 0 条）。"""
+    pk = _block("10.2.0.7")
+
+    resp = auth_client.post(f"{BLOCK_URL}/batch-destroy", [int(pk)], format="json")
+
+    assert resp.status_code == 200, resp.data
+    assert not _blocked("10.2.0.7")
+
+
 def test_batch_destroy_rejects_non_list_payload(auth_client):
     _block("10.2.0.1")
 

@@ -92,6 +92,19 @@ def test_dead_permission_is_cleaned_on_upgrade():
     assert not Menu.objects.filter(name="retrieve:SystemUserLoginLog").exists()
 
 
+def test_config_cache_expiry_uses_config_wildcard(monkeypatch):
+    """配置缓存键是 ``config_{px}_{CONFIG_KEY}``（px 为 system / user）：失效步骤必须
+    带 ``config_*`` 通配参数命中两类命名空间（该命令参数必填，缺省会直接 CommandError）。"""
+    from django.core import management
+
+    calls: list[tuple[str, tuple]] = []
+    monkeypatch.setattr(management, "call_command", lambda name, *args, **kwargs: calls.append((name, args)))
+
+    Command().handle(skip_seed=True, skip_compile=True, skip_permissions=True, skip_field_permissions=True)
+
+    assert ("expire_caches", ("config_*",)) in calls
+
+
 def test_bind_legacy_menu_models_only_uses_role_field_tree(monkeypatch):
     """模型绑定只取 ROLE 字段树根：DATA 根绑上后会被下次同步判为陈旧删除。"""
     from types import SimpleNamespace

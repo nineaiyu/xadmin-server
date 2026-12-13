@@ -64,3 +64,15 @@ class TestAuditRecord:
         assert row.object_pk is None
         assert row.changes is None
         assert row.creator is None
+
+    def test_write_failure_does_not_poison_transaction(self):
+        """审计写入失败必须被 savepoint 隔离（ATOMIC_REQUESTS 下吞异常会让后续 SQL 全失败）。"""
+        from django.db import transaction
+
+        # 超 int4 的状态码：PostgreSQL 插入即报 NumericValueOutOfRange（立即错误，
+        # 不像外键那样可延迟到事务提交时校验），模拟审计建行失败
+        with transaction.atomic():
+            record(module="test:audit", status_code=2**31)
+            # 事务仍可用：审计失败不得阻断同事务内的业务写入
+            OperationLog.objects.create(module="test:audit-after-failure")
+        assert OperationLog.objects.filter(module="test:audit-after-failure").exists()

@@ -190,6 +190,26 @@ def test_alert_throttled_and_method_filtered(monkeypatch):
     assert len(published) == 1
 
 
+def test_alert_method_all_sentinel_in_array_config(monkeypatch):
+    """``ALL`` 哨兵：配置项是 JSON 数组，实际形态 ``["ALL"]`` 必须等价于不按方法过滤。"""
+    from common.core.config import SysConfig
+
+    published = []
+    monkeypatch.setattr(SensitiveOperationMessage, "publish", lambda self, *a, **kw: published.append(1))
+    cache.clear()
+    original_get_value = SysConfig.get_value
+
+    def fake_get_value(key, default=None):
+        if key == "SENSITIVE_OPERATION_METHODS":
+            return ["ALL"]
+        return original_get_value(key, default)
+
+    monkeypatch.setattr(SysConfig, "get_value", fake_get_value)
+    # 默认清单只放行 DELETE；ALL 生效时 GET 同样告警
+    maybe_alert_sensitive_operation({"method": "GET", "path": "/api/identity/user"})
+    assert len(published) == 1
+
+
 def test_alert_path_regex_filter(monkeypatch):
     from common.core.config import SysConfig
 

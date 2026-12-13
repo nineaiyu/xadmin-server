@@ -86,6 +86,18 @@ class TestSelfServiceGuard:
         assert UserConfig(normal_user).get_value("PUSH_MESSAGE_NOTICE") is False
 
 
+class TestPayloadShapeGuard:
+    """请求体不是 JSON 对象时（标量 / 数组）按业务错误收敛：不能落到 500。"""
+
+    @pytest.mark.parametrize("payload", ["not-an-object", [1, 2]])
+    def test_non_object_payload_rejected(self, authed_client, normal_user, seeded_platform_config, payload):
+        resp = authed_client.patch(f"{CONFIG_BASE_URL}/{seeded_platform_config}", data=payload, format="json")
+        assert resp.status_code == 200
+        assert resp.data["code"] == 1001
+        # 既有个人值不被改写
+        assert UserConfig(normal_user).get_value(seeded_platform_config)["Grey"] is False
+
+
 class TestSplitPanesSync:
     """分栏宽度持久化（SplitPanes 子键：{页面标识: 左栏百分比}，前端整包读写）。"""
 

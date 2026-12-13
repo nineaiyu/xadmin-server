@@ -223,3 +223,28 @@ class TestPreviewCacheRecycle:
         preview(upload, superuser, query=f"?size={SIZE_THUMB}")
         UploadFile.all_objects.filter(pk=upload.pk).delete()
         assert auto_clean_preview_cache(keep_days=0) == 1
+
+    def test_cache_root_scattered_files_are_orphans(self, superuser, media_root):
+        """根目录散落文件没有可推导的源记录 = 孤儿：keep_days=0 也清理，不计入按时间淘汰。
+
+        缓存路径恒为 ``<pk>/<size>.jpg``，因此根下的 ``*.tmp`` 等散落文件与孤儿目录同口径；
+        keep_days=0 的语义是「只清孤儿、不按时间淘汰」，仍被源记录引用的缓存必须保留。
+        """
+        upload = make_upload(superuser, "kept.png", png_bytes(), "image/png")
+        preview(upload, superuser, query=f"?size={SIZE_THUMB}")
+        cache_root = os.path.dirname(os.path.dirname(preview_cache_path(upload, SIZE_THUMB)))
+
+        old_scattered = os.path.join(cache_root, "crashed.tmp")
+        fresh_scattered = os.path.join(cache_root, "in-flight.tmp")
+        for path, mtime in ((old_scattered, time.time() - 10 * 86400), (fresh_scattered, time.time())):
+            with open(path, "wb") as file:
+                file.write(b"half-written")
+            os.utime(path, (mtime, mtime))
+
+        result = clean_preview_cache(keep_days=0)
+
+        assert result["removed_orphan"] == 2
+        assert result["removed_expired"] == 0
+        assert not os.path.exists(old_scattered)
+        assert not os.path.exists(fresh_scattered)
+        assert os.path.exists(preview_cache_path(upload, SIZE_THUMB))

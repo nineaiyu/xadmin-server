@@ -66,4 +66,9 @@ class ImageBackend(ChallengeBackend):
         if not isinstance(value, str):
             return False
         expected = str(secret.get("answer") or "")
-        return bool(expected) and secrets.compare_digest(value.strip().lower(), expected)
+        # 按字节比较：compare_digest 对含非 ASCII 的 str 抛 TypeError，而答案是
+        # 客户端可控字段，非 ASCII 提交必须判为不通过（契约：任何类型/字段异常都不通过）
+        return bool(expected) and secrets.compare_digest(
+            value.strip().lower().encode("utf-8", "surrogatepass"),
+            expected.encode("utf-8", "surrogatepass"),
+        )

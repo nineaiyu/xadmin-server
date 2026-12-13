@@ -180,6 +180,18 @@ def _first_applicable_rule(field: str, rules: list[dict[str, Any]], role_pks: se
     return None
 
 
+def _rule_field_name(field: Any) -> str:
+    """diff 键 → 规则匹配用的字段名。
+
+    批量更新时同一请求涉及多行，diff 键形如 ``字段@pk``（避免后一行覆盖前一行）；
+    规则按裸字段名登记，取规则时必须剥掉 ``@pk`` 后缀，否则敏感字段原值放行。
+    字段名不含 ``@``，按首个 ``@`` 切分即可。
+    """
+    name = str(field)
+    head, sep, _tail = name.partition("@")
+    return head if sep else name
+
+
 def mask_operation_changes(value: Any, model_label: Any, request: Any, user: Any) -> Any:
     """操作日志 ``changes``（``{field: {old, new}}`` JSON）按源模型规则脱敏。
 
@@ -212,7 +224,7 @@ def mask_operation_changes(value: Any, model_label: Any, request: Any, user: Any
         if not isinstance(diff, dict):
             masked[field] = diff
             continue
-        rule = _first_applicable_rule(field, rules, role_pks)
+        rule = _first_applicable_rule(_rule_field_name(field), rules, role_pks)
         if rule is None:
             masked[field] = diff
             continue

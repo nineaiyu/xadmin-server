@@ -71,6 +71,7 @@ class AnalysisMixin(FieldPlanMixin, SeedIngestMixin):
         return model
 
     def _build_context(self, model: Any, options: dict[str, Any]) -> dict[str, Any]:
+        self._validate_path_options(options)
         model_snake = self._snake(model.__name__)
         app_label = model._meta.app_label
         component = options["component"] or f"{app_label.title()}{model.__name__}"
@@ -99,6 +100,24 @@ class AnalysisMixin(FieldPlanMixin, SeedIngestMixin):
         }
         ctx.update(self._field_plan(model))
         return ctx
+
+    @staticmethod
+    def _validate_path_options(options: dict[str, Any]) -> None:
+        """``--frontend-dir`` / ``--url-prefix`` 校验（CLI 与 GUI 共用收敛点）。
+
+        前端目录会拼成 ``<client>/src/views/<frontend_dir>`` 落盘（GUI 侧进 zip 条目名），
+        含 ``..`` 或绝对路径即写出仓库外；url-prefix 内插进生成的 Python / TS 源码。
+        """
+        frontend_dir = str(options.get("frontend_dir") or "")
+        if frontend_dir:
+            parts = frontend_dir.replace("\\", "/").split("/")
+            if frontend_dir.startswith(("/", "\\")) or not all(parts) or any(part in (".", "..") for part in parts):
+                raise CommandError(
+                    f"--frontend-dir 需为前端仓库内的相对目录（不得为绝对路径或含 ..），收到：{frontend_dir!r}"
+                )
+        url_prefix = str(options.get("url_prefix") or "")
+        if url_prefix and not re.fullmatch(r"[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*", url_prefix):
+            raise CommandError(f"--url-prefix 需形如 api/<app>/<model>（仅字母数字与 . _ - /），收到：{url_prefix!r}")
 
     @staticmethod
     def _parse_ordering(options: dict[str, Any]) -> str:

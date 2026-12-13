@@ -89,7 +89,11 @@ class FieldPlanMixin:
 
     @staticmethod
     def _table_fields(model: Any) -> list[str]:
-        """表格列：关联/choices/布尔/短文本优先，最多 8 列（长文本、JSON、文件不入列）。"""
+        """表格列：关联/choices/布尔/短文本优先，最多 8 列（长文本、JSON、文件不入列）。
+
+        其余标量（数值 / 日期时间 / 时长 / UUID）兜底进末档：否则「关联 + choices +
+        短文本」都缺的模型（如只有价格与上架时间）会产出只有主键的空表头。
+        """
         buckets: dict[int, list[str]] = {1: [], 2: [], 3: [], 4: []}
         for field in model._meta.fields:
             if field.primary_key or field.name in AUDIT_FIELDS or field.name in ("created_time", "updated_time"):
@@ -102,7 +106,10 @@ class FieldPlanMixin:
                 buckets[2].append(field.name)
             elif isinstance(field, models.BooleanField):
                 buckets[3].append(field.name)
-            elif isinstance(field, models.CharField) and field.max_length <= 128:
+            elif isinstance(field, models.CharField):
+                if (getattr(field, "max_length", None) or 0) <= 128:
+                    buckets[4].append(field.name)
+            else:
                 buckets[4].append(field.name)
         for field in model._meta.many_to_many:
             if field.related_model._meta.label_lower != FILE_RELATED_MODEL:

@@ -85,7 +85,11 @@ class DynamicFormViewSet(BaseModelSet, ImpactPreviewAction):
         partial = kwargs.pop("partial", False)
         # 行锁 + 版本比对：两个管理员并发编辑时，后写者拿到的是更新后的 updated_time
         with transaction.atomic():
-            instance = self.get_queryset().select_for_update().get(pk=kwargs["pk"])
+            # 先走标准取对象（不存在 → 404 语义归一为可读 400），再按主键加锁：
+            # 直接 select_for_update().get(pk=...) 会抛 DoesNotExist/ValidationError，
+            # 两者都不在 DRF 处理器分支内，PATCH 不存在的表单会拿到 500
+            existing = self.get_object()
+            instance = self.get_queryset().select_for_update().get(pk=existing.pk)
             serializer = self.get_serializer(instance, data=request.data, partial=partial)
             serializer.is_valid(raise_exception=True)
             guarded = _creator_guard(request, instance)

@@ -310,7 +310,8 @@ class Command(BaseCommand):
                 "modifier": admin,
             },
         )
-        if not WebhookDelivery.objects.filter(pk__in=DELIVERY_PKS).exists():
+        # 两条投递记录逐条按 pk 判定：整体判定时只要残留一条，重建另一条会撞主键
+        if not WebhookDelivery.objects.filter(pk=DELIVERY_PKS[0]).exists():
             now = timezone.now()
             WebhookDelivery.objects.create(
                 pk=DELIVERY_PKS[0],
@@ -330,6 +331,8 @@ class Command(BaseCommand):
                 creator=admin,
                 modifier=admin,
             )
+        if not WebhookDelivery.objects.filter(pk=DELIVERY_PKS[1]).exists():
+            now = timezone.now()
             WebhookDelivery.objects.create(
                 pk=DELIVERY_PKS[1],
                 subscription=subscription,

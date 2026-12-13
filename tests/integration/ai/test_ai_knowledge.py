@@ -445,6 +445,23 @@ class TestBatchOperations:
         response = auth_client.post(f"{KNOWLEDGE_URL}/batch-toggle", payload, format="json")
         assert response.status_code == 400
 
+    def test_batch_destroy_tolerates_invalid_pks(self, auth_client):
+        """非法主键不得 500：DB 侧 UUID 转换失败，按「匹配不到任何文档」处理。"""
+        _upload(auth_client, name="非法主键甲")
+        response = auth_client.post(f"{KNOWLEDGE_URL}/batch-destroy", ["not-a-uuid", "  "], format="json")
+        assert response.status_code == 200, response.data
+        assert response.json()["data"]["deleted"] == 0
+        assert AiKnowledgeDocument.objects.filter(title="非法主键甲").exists()
+
+    def test_batch_toggle_tolerates_invalid_pks(self, auth_client):
+        _upload(auth_client, name="非法主键乙")
+        response = auth_client.post(
+            f"{KNOWLEDGE_URL}/batch-toggle", {"pks": ["not-a-uuid"], "is_active": False}, format="json"
+        )
+        assert response.status_code == 200, response.data
+        assert response.json()["data"]["changed"] == 0
+        assert AiKnowledgeChunk.objects.filter(source_path__startswith="upload/").count() == 3
+
 
 class TestPermissions:
     def test_anonymous_rejected(self, api_client):
@@ -639,6 +656,30 @@ class TestUploadAsyncIngest:
         assert doc.ingest_status == AiKnowledgeDocument.IngestStatus.FAILED
         assert "chunk build failed" in doc.ingest_error
 
+    def test_task_removes_chunks_when_document_deleted_mid_rebuild(self, superuser, monkeypatch):
+        """排队/重建期间文档被删除：不得留下 upload/ 前缀的孤儿分块。
+
+        上传前缀不在 sync_knowledge 的清理范围内，残留分块会永久参与检索，
+        把已删除文档的内容继续喂给所有用户。
+        """
+        from ai.services.knowledge import ai_knowledge
+        from ai.tasks import ingest_upload_document_task
+
+        doc, _ = ai_knowledge.upsert_upload_document("并发删除文档", "# 标题\n\n## 小节\n\n正文", superuser)
+        path = doc.path
+        original = ai_knowledge.rebuild_chunks
+
+        def _rebuild_then_document_removed(target):
+            count = original(target)
+            AiKnowledgeDocument.objects.filter(pk=target.pk).delete()
+            return count
+
+        monkeypatch.setattr(ai_knowledge, "rebuild_chunks", _rebuild_then_document_removed)
+        result = ingest_upload_document_task.apply(args=[str(doc.pk)]).result
+
+        assert result == {"ok": False, "detail": "document removed"}
+        assert not AiKnowledgeChunk.objects.filter(source_path=path).exists()
+
 
 class TestSyncMissingDocsGuard:
     """docs/ 不可用时同步必须失败：不能把「镜像没带文档」当成「文件全被删」清空知识库。"""
@@ -683,3 +724,49 @@ class TestSyncMissingDocsGuard:
         assert summary["removed"] == 0
         assert summary["cleanup_skipped"] is True
         assert AiKnowledgeDocument.objects.filter(pk=existing.pk).exists()
+
+
+class TestSyncUnreadableDocumentGuard:
+    """单个文档读取失败（权限/瞬时 IO）不得被当成「文件已删除」清掉登记与分块。"""
+
+    def test_unreadable_document_kept(self, tmp_path, monkeypatch):
+        from ai.services.knowledge import ai_knowledge
+
+        content = "内容"
+        kept = AiKnowledgeDocument.objects.create(
+            path="docs/guide.md",
+            source_type=AiKnowledgeDocument.SourceType.REPO,
+            title="指南",
+            content=content,
+            content_hash=AiKnowledgeDocument.hash_content(content),
+        )
+        AiKnowledgeChunk.objects.create(
+            source_path="docs/guide.md",
+            title="指南",
+            chunk_index=0,
+            content=content,
+            content_hash=AiKnowledgeDocument.hash_content(content),
+        )
+        docs = tmp_path / "docs"
+        docs.mkdir()
+        readable = docs / "ok.md"
+        readable.write_text("# OK\n\n## 小节\n\n正文", encoding="utf-8")
+
+        class _Unreadable:
+            def read_text(self, *args, **kwargs):
+                raise OSError("permission denied")
+
+        monkeypatch.setattr(ai_knowledge, "DOCS_DIR", docs)
+        monkeypatch.setattr(ai_knowledge, "ROOT_DOCS", [])
+        # 一个可读 + 一个读取失败：seen_paths 非空才会走到清理分支（缺陷触发面）
+        monkeypatch.setattr(
+            ai_knowledge,
+            "_iter_doc_files",
+            lambda: [(readable, "docs/ok.md"), (_Unreadable(), "docs/guide.md")],
+        )
+
+        summary = ai_knowledge.sync_knowledge()
+
+        assert summary["removed"] == 0
+        assert AiKnowledgeDocument.objects.filter(pk=kept.pk).exists()
+        assert AiKnowledgeChunk.objects.filter(source_path="docs/guide.md").exists()

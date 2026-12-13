@@ -22,6 +22,8 @@ class FeishuClient(BaseImClient):
     token_url = f"{API_BASE}/auth/v3/tenant_access_token/internal"
     token_ttl = 7200
     token_cache_prefix = "im_feishu_token_"
+    # 99991661 access token 无效 / 99991663 tenant access token 无效 / 99991668 已过期
+    token_invalid_codes = frozenset({99991661, 99991663, 99991668})
 
     def __init__(self, credentials: dict[str, Any], http_client: Any = None) -> None:
         super().__init__(credentials=credentials, http_client=http_client)
@@ -31,6 +33,7 @@ class FeishuClient(BaseImClient):
     def _check(self, payload: Any, url: str) -> Any:
         code = payload.get("code")
         if code not in (0, None):
+            self._discard_token_if_rejected(code)
             action = url.rsplit("/", 1)[-1].split("?")[0]
             raise ImSdkError(f"feishu rejected {action}: code={code} msg={payload.get('msg')}", code=code)
         return payload
@@ -52,6 +55,8 @@ class FeishuClient(BaseImClient):
             return
         token = self._cached_token()
         headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json; charset=utf-8"}
+        last_error: ImSdkError | None = None
+        failed = 0
         for receive_id in receive_ids:
             try:
                 self._post_json(
@@ -62,4 +67,9 @@ class FeishuClient(BaseImClient):
                 )
             except ImSdkError as exc:
                 # 单用户失败（不在应用可见范围等）不影响其余收件人
+                failed += 1
+                last_error = exc
                 logger.warning("feishu send to %s*** failed: %s", receive_id[:8], exc)
+        if last_error is not None and failed == len(receive_ids):
+            # 全员失败必须上抛：否则「一条都没发出」会被上层当成发送成功
+            raise last_error

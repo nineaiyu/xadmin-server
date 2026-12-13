@@ -13,9 +13,12 @@
 from typing import Any
 
 from django.utils import timezone
+from django.utils.dateparse import parse_datetime
+from django.utils.translation import gettext_lazy as _
 from django_filters import rest_framework as dj_filters
 from drf_spectacular.utils import extend_schema
 from rest_framework.decorators import action
+from rest_framework.exceptions import ValidationError
 from rest_framework.filters import OrderingFilter
 
 from common.core.modelset import BaseModelSet
@@ -27,6 +30,21 @@ from identity.utils.pat_scope import scope_options_for_user
 
 # 调用统计回看窗口（近 7 天）
 PAT_STATS_WINDOW_DAYS = 7
+
+
+def _parse_window_bound(value: Any) -> Any:
+    """时间窗入参（ISO8601）→ aware datetime；空值返回 None，非法格式 400。
+
+    非法格式若原样下发会给 ``filter(created_time__gte=<str>)`` 留一个取值期才爆的
+    地雷（DjangoValidationError 不是 DRF 异常 → 500），这里前置收敛为参数错误。
+    """
+    raw = str(value or "").strip()
+    if not raw:
+        return None
+    parsed = parse_datetime(raw)
+    if parsed is None:
+        raise ValidationError({"detail": _("Invalid parameter format")})
+    return timezone.make_aware(parsed) if timezone.is_naive(parsed) else parsed
 
 
 class PersonalAccessTokenFilter(dj_filters.FilterSet):
@@ -126,10 +144,14 @@ class PersonalAccessTokenViewSet(BaseModelSet):
         params = request.query_params
         if since is not None:
             queryset = queryset.filter(created_time__gte=since)
-        if params.get("start"):
-            queryset = queryset.filter(created_time__gte=params["start"])
-        if params.get("end"):
-            queryset = queryset.filter(created_time__lte=params["end"])
+        # 时间窗入参显式解析：直接把原始字符串交给 filter 会在取值时抛
+        # DjangoValidationError（DRF 不认 → 500），非法格式按 400 参数错误返回
+        start = _parse_window_bound(params.get("start"))
+        if start is not None:
+            queryset = queryset.filter(created_time__gte=start)
+        end = _parse_window_bound(params.get("end"))
+        if end is not None:
+            queryset = queryset.filter(created_time__lte=end)
         if params.get("path"):
             queryset = queryset.filter(path__icontains=params["path"])
         return queryset.order_by("-created_time")

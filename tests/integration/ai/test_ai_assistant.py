@@ -414,6 +414,40 @@ class TestMessageOps:
         assert invalid.json()["code"] == 1001
 
 
+class TestInvalidIdParams:
+    """非法主键不得 500：UUID/整数转换失败按「找不到」处理，返回可读 1001 / 空结果。"""
+
+    def test_delete_conversation_invalid_id(self, auth_client):
+        response = auth_client.delete(f"{ASSISTANT_URL}/conversations?id=not-a-uuid")
+        assert response.status_code == 200, response.content
+        assert response.json()["code"] == 1001
+
+    def test_history_invalid_conversation_id(self, auth_client):
+        response = auth_client.get(f"{ASSISTANT_URL}/history", {"conversation_id": "not-a-uuid"})
+        assert response.status_code == 200, response.content
+        assert response.json()["data"]["results"] == []
+
+    def test_clear_history_invalid_conversation_id(self, auth_client):
+        response = auth_client.delete(f"{ASSISTANT_URL}/history?conversation_id=not-a-uuid")
+        assert response.status_code == 200, response.content
+        assert response.json()["data"]["deleted"] == 0
+
+    def test_delete_message_invalid_id(self, auth_client):
+        response = auth_client.delete(f"{ASSISTANT_URL}/messages?id=abc")
+        assert response.status_code == 200, response.content
+        assert response.json()["code"] == 1001
+
+    def test_truncate_messages_invalid_ids(self, auth_client):
+        response = auth_client.delete(f"{ASSISTANT_URL}/messages?conversation_id=x&from_id=y")
+        assert response.status_code == 200, response.content
+        assert response.json()["data"]["deleted"] == 0
+
+    def test_feedback_invalid_message_id(self, auth_client):
+        response = auth_client.post(f"{ASSISTANT_URL}/feedback", {"message_id": "abc", "value": "up"}, format="json")
+        assert response.status_code == 200, response.content
+        assert response.json()["code"] == 1001
+
+
 class TestSource:
     """出处点击溯源：按 path + chunk_index 回查知识块全文。"""
 

@@ -113,6 +113,35 @@ class TestSubmissionExport:
         assert "schema_version)" in lines[0]
         assert "APPROVED" in lines[1]
 
+    def test_dynamic_column_shadowing_fixed_column_keeps_both(self, auth_client, superuser):
+        """表单字段 key 与固定导出列同名（如 status）时不得覆盖固定列。
+
+        覆盖会同时坏两处：字段表丢掉固定列（导出看不到审批状态），行数据里
+        同名键被动态值覆盖（值串到错误表头下）。动态列改名前缀化后两者共存。
+        """
+        form = _make_form(
+            name="同名键表单",
+            schema={
+                "fields": [
+                    {"key": "name", "label": "姓名", "type": "input"},
+                    {"key": "status", "label": "自填状态", "type": "input"},
+                ]
+            },
+        )
+        DynamicFormSubmission.objects.create(
+            form=form,
+            data={"name": "张三", "status": "自填值"},
+            status=DynamicFormSubmission.Status.APPROVED,
+            creator=superuser,
+        )
+
+        lines = _csv_lines(auth_client.get(f"{EXPORT_URL}?type=csv"))
+
+        header = lines[0]
+        assert header.count("status)") == 2  # 固定列 + 前缀化后的动态列
+        assert lines[1].count("自填值") == 1
+        assert "APPROVED" in lines[1]
+
 
 class TestSensitiveExportAfterSchemaChange:
     """敏感性按「任一版本敏感即敏感」：字段改为非敏感后历史提交的敏感值仍须掩码。"""

@@ -18,7 +18,7 @@ from django.conf import settings as dj_settings
 
 from dataset.models import Dataset
 from dataset.models.dform import DynamicForm, DynamicFormSubmission
-from dataset.utils.dataset import FILTER_LIMIT, execute_dataset
+from dataset.utils.dataset import FILTER_IN_VALUES_LIMIT, FILTER_LIMIT, execute_dataset
 from system.models import DataPermission, FieldPermission, Menu, MenuMeta, ModelLabelField
 
 pytestmark = pytest.mark.django_db
@@ -202,6 +202,20 @@ class TestRequestFilterFieldPermission:
         body = response.json()
         assert body["code"] == 1001
         assert str(FILTER_LIMIT) in str(body["detail"])
+
+    def test_filter_in_values_limit(self, user_dataset, auth_client):
+        """``in`` 的取值清单同样设上限：上万个取值会撑成超长 IN 列表。"""
+        filters = [
+            {"field": "username", "op": "in", "value": [f"u{index}" for index in range(FILTER_IN_VALUES_LIMIT + 1)]}
+        ]
+        response = auth_client.post(
+            f"{DATASET_URL}/{user_dataset.pk}/execute",
+            {"filters": filters, "count_only": True},
+            format="json",
+        )
+        body = response.json()
+        assert body["code"] == 1001
+        assert str(FILTER_IN_VALUES_LIMIT) in str(body["detail"])
 
 
 class TestFilterJsonAnnotation:

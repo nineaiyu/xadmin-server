@@ -7,6 +7,7 @@
 按域拆分（文件行数门禁）的后端部分，组合与入口见 renderers.py。
 """
 
+import json
 from typing import TYPE_CHECKING, Any
 
 from .templating import render_template
@@ -70,7 +71,7 @@ class RenderBackendMixin:
         for name, code in dict_fields.items():
             field = next((item for item in model._meta.fields if item.name == name), None)
             cast = ", value_cast=int" if field is not None and field.get_internal_type() in integer_types else ""
-            lines.append(f'    {name} = DictChoiceField(dict_code="{code}"{cast})')
+            lines.append(f"    {name} = DictChoiceField(dict_code={RenderBackendMixin._py_str(code)}{cast})")
         lines.append("")
         return lines
 
@@ -101,16 +102,29 @@ class RenderBackendMixin:
         return "\n".join(lines)
 
     @staticmethod
+    def _py_str(value: Any) -> str:
+        """Python 字符串字面量：转义引号 / 反斜杠 / 控制字符，且选转义更少的引号。
+
+        引号口径与 black / ruff format 一致（改用另一种引号能少转义时切换），否则含引号的
+        入参会让生成物「能跑但过不了 ruff format --check」。
+        """
+        text = str(value)
+        escaped = json.dumps(text, ensure_ascii=False)[1:-1]
+        if text.count("'") < text.count('"'):
+            return "'" + escaped.replace('\\"', '"').replace("'", "\\'") + "'"
+        return f'"{escaped}"'
+
+    @staticmethod
     def _py_value(value: Any) -> str:
         if isinstance(value, list):
-            return "[" + ", ".join(f'"{item}"' for item in value) + "]"
+            return "[" + ", ".join(RenderBackendMixin._py_str(item) for item in value) + "]"
         if isinstance(value, bool):
             return "True" if value else "False"
         if isinstance(value, (int, float)):
             return str(value)
         if value is None:
             return "None"
-        return f'"{value}"'
+        return RenderBackendMixin._py_str(value)
 
     # ------------------------------------------------------------ 产物模板
 

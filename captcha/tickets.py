@@ -42,7 +42,7 @@ logger = get_logger(__name__)
 TICKET_VERSION = 2
 NONCE_KEY_PREFIX = "captcha_nonce"
 SEEN_NONCE_KEY_PREFIX = "captcha_seen"
-#: verify 签名 nonce 的防重放窗口（与时间窗一致）
+#: verify 签名 nonce 的防重放窗口下限（实际取 max(本次时间窗, 此值)）
 SEEN_NONCE_TTL = 300
 #: 派生密钥用途域（换域即全量作废存量票据）
 _DERIVED_SECRET_INFO = b"xadmin:captcha-ticket:v1"
@@ -126,6 +126,19 @@ def _sign(secret: str, body: str) -> str:
     return hmac.new(secret.encode(), body.encode(), hashlib.sha256).hexdigest()
 
 
+def _digest_equal(expected: str, provided: str) -> bool:
+    """签名常量时间比较。
+
+    统一按字节比较：``compare_digest`` 对含非 ASCII 字符的 ``str`` 直接抛
+    ``TypeError``，而票据签名段 / verify 的 ``sign`` 都是客户端可控字段，
+    非 ASCII 输入必须走「不匹配」分支而不是把异常抛给调用方（否则匿名端点 500）。
+    """
+    return hmac.compare_digest(
+        expected.encode("utf-8", "surrogatepass"),
+        provided.encode("utf-8", "surrogatepass"),
+    )
+
+
 def action_allowed_for_scene(scene: str, action: str) -> bool:
     """票据 / verify 声明的 action 必须落在该 scene 的服务端登记表内。"""
     return action in CAPTCHA_SCENE_ACTIONS.get(scene, ())
@@ -189,7 +202,7 @@ def parse_ticket(ticket: str) -> dict[str, Any] | None:
         return None
     kid = str(payload.get("kid") or "")
     secret = ticket_keys().get(kid)
-    if not secret or not hmac.compare_digest(_sign(secret, body), signature):
+    if not secret or not _digest_equal(_sign(secret, body), signature):
         return None
     return payload
 
@@ -330,12 +343,14 @@ def verify_request_signature(
     if not sign or not str(sign).strip():
         return False
     expected = compute_verify_sign(ck, challenge_id, captcha_type, scene, answer_digest(answer), gen_time)
-    if not hmac.compare_digest(expected, str(sign).strip()):
+    if not _digest_equal(expected, str(sign).strip()):
         return False
     # nonce 防重放：add 失败 = 已见过（同一签名包重放必被拒）
+    # 去重窗口必须覆盖本次接受的整个时间窗，否则窗口内后段（300s 之后）同一签名包
+    # 可以再提交一次，nonce 判重失效。
     from django.core.cache import cache
 
     try:
-        return bool(cache.add(f"{SEEN_NONCE_KEY_PREFIX}_{nonce}", 1, SEEN_NONCE_TTL))
+        return bool(cache.add(f"{SEEN_NONCE_KEY_PREFIX}_{nonce}", 1, max(int(window), SEEN_NONCE_TTL)))
     except Exception:  # noqa: BLE001 缓存不可用时验签侧按失败处理（协议面 fail-closed）
         return False

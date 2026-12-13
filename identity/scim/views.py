@@ -10,6 +10,7 @@
 
 from typing import Any
 
+from django.db.models import Prefetch
 from django.utils.translation import gettext_lazy as _
 from rest_framework import status
 from rest_framework.exceptions import (
@@ -219,7 +220,8 @@ class UsersView(ScimView):
         start_index, count = parse_paging(request.query_params)
         attribute, value = parse_filter(request.query_params.get("filter", ""))
         # 软删用户不出现在目录列表（单查不拦，见类 docstring）
-        queryset = UserInfo.objects.all()
+        # prefetch roles：资源投影含 groups，逐行查关系会变成 N+1
+        queryset = UserInfo.objects.all().prefetch_related("roles")
         if attribute == "userName":
             queryset = queryset.filter(username=value)
         elif attribute == "id":
@@ -228,7 +230,8 @@ class UsersView(ScimView):
             try:
                 queryset = queryset.filter(pk=_uuid.UUID(str(value)))
             except (TypeError, ValueError):
-                queryset = queryset.none() if value.isdigit() else queryset.none()
+                # 非合法主键形态按「无命中」返回空页（对端按 id 过滤属常规行为，不作 400）
+                queryset = queryset.none()
         elif attribute:
             raise ScimApiError(400, str(_("Unsupported filter attribute")), scim_type="invalidFilter")
 
@@ -289,7 +292,14 @@ class GroupsView(ScimView):
     def get(self, request: Any) -> Any:
         start_index, count = parse_paging(request.query_params)
         attribute, value = parse_filter(request.query_params.get("filter", ""))
-        queryset = UserRole.objects.all()
+        # 成员一次预取到 _scim_members：逐组查成员会变成 N+1
+        queryset = UserRole.objects.all().prefetch_related(
+            Prefetch(
+                "userinfo_set",
+                queryset=UserInfo.objects.filter(is_active=True).order_by("pk"),
+                to_attr="_scim_members",
+            )
+        )
         if attribute == "displayName":
             queryset = queryset.filter(name=value)
         elif attribute == "externalId":
@@ -306,7 +316,13 @@ class GroupsView(ScimView):
 
         total = queryset.count()
         page = queryset.order_by("pk")[start_index - 1 : start_index - 1 + count]
-        return Response(list_response([group_resource(role) for role in page], total, start_index))
+        return Response(
+            list_response(
+                [group_resource(role, members=getattr(role, "_scim_members", None)) for role in page],
+                total,
+                start_index,
+            )
+        )
 
     def post(self, request: Any) -> Any:
         payload = request.data if isinstance(request.data, dict) else {}

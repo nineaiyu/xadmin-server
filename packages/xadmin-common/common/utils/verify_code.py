@@ -15,6 +15,7 @@ from django.utils.translation import gettext_lazy as _
 from rest_framework import status
 from rest_framework.exceptions import APIException
 
+from common.cache.storage import ATOMIC_CONSUME_MARKER_SUFFIX, atomic_get_delete
 from common.settings_contract import kernel_setting
 from common.tasks import send_mail_async
 from common.utils import get_logger, random_string
@@ -144,6 +145,20 @@ class SendAndVerifyCodeUtil:
                 cache.delete(self._failed_key)
             raise CodeError
 
+        # 成功路径原子消费：上面的 get→compare 与随后的 delete 不是一个原子操作，
+        # 并发提交同一验证码时每个请求都能通过比较并各自放行（一码多用 = 双花）。
+        # 互斥标记把「读取即删除」收成单胜者，抢不到标记的一方按已使用处理；
+        # 输错分支不经过这里，因此「输错一次仍可重试」的语义不变。
+        consumed = atomic_get_delete(self.key)
+        if consumed is None:
+            # 并发请求已抢到标记：按已使用处理，且不能释放不属于本方的标记
+            raise CodeExpired
+        if not secrets.compare_digest(str(consumed), str(code)):
+            # 快照与消费值不一致 = 窗口期内验证码被重新签发；该码已被本次消费销毁，
+            # 释放标记让随后重发的码可以正常校验
+            self._release_consume_marker()
+            raise CodeExpired
+
         self.__clear()
         return True
 
@@ -161,17 +176,28 @@ class SendAndVerifyCodeUtil:
             logger.warning("verify code attempt counter unavailable", exc_info=True)
             return 1
 
+    def _release_consume_marker(self) -> None:
+        """释放原子消费互斥标记。
+
+        本类的缓存键按目标复用（同一邮箱换场景重新发码），标记残留会让新码在标记
+        TTL 内被一律判成「已使用」；释放仅发生在值已被删除之后，不重开重放窗口。
+        """
+        cache.delete(f"{self.key}{ATOMIC_CONSUME_MARKER_SUFFIX}")
+
     def __clear(self) -> None:
         cache.delete(self.key)
         cache.delete(self.limit_key)
         cache.delete(self._failed_key)
+        self._release_consume_marker()
 
     def __ttl(self) -> Any:
         return cache.ttl(self.key)
 
     def __rata(self) -> None:
-        token_send_at = cache.get(self.limit_key, 0)
-        if token_send_at:
+        # 原子占位：先查后写上一步是两次往返，并发发码的两个请求会同时通过检查
+        # （同一窗口可发出多条验证码 = 短信/邮件轰炸面）。cache.add 是「键不存在才写」，
+        # 由缓存后端保证单胜者，抢不到占位的一方直接按限流拒绝。
+        if not cache.add(self.limit_key, 1, self.limit):
             raise CodeSendOverRate(cache.ttl(self.limit_key))
 
     def __get_code(self) -> Any:

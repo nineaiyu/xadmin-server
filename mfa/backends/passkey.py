@@ -61,7 +61,11 @@ class PasskeyBackend(BaseMFA):
             except Exception:  # noqa: BLE001 客户端数据不可信，归一为校验失败
                 return False, str(_("Invalid passkey data"))
         else:
-            payload = dict(code or {})
+            payload = code
+        # JSON 标量（数字/字符串/布尔）同样能通过 json.loads，但不是断言对象：
+        # dict() 转换会抛 TypeError/ValueError 变成 500，统一归一为可读失败
+        if not isinstance(payload, dict):
+            return False, str(_("Invalid passkey data"))
         credential_id = str(payload.get("credential_id") or "")
         if not credential_id:
             return False, str(_("Invalid passkey data"))

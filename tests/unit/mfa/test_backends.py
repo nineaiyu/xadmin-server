@@ -21,6 +21,7 @@ from mfa.backends.email import EmailBackend
 from mfa.backends.otp import OtpBackend
 from mfa.backends.passkey import PasskeyBackend
 from mfa.backends.sms import SmsBackend
+from mfa.cache import UsedOtpCodeCache
 
 pytestmark = pytest.mark.django_db
 
@@ -191,6 +192,12 @@ class TestPasskeyBackend:
             str(_("This passkey is not bound to the current account")),
         )
 
+    def test_check_code_json_scalar_payload_normalized(self, normal_user):
+        """JSON 标量（数字/字符串/布尔）不是断言对象：归一为可读失败，不抛 500。"""
+        backend = PasskeyBackend(normal_user, request=self._request())
+        for code in ("123456", '"abc"', "true", "null", "[]"):
+            assert backend.check_code(code) == (False, str(_("Invalid passkey data")))
+
     def test_check_code_verify_value_error(self, normal_user, monkeypatch):
         UserPasskey.objects.create(user=normal_user, creator=normal_user, credential_id="cred-1", public_key=b"\x00")
 
@@ -315,3 +322,20 @@ class TestOtpReplayProtection:
         assert backend.check_code("000000")[0] is False
         code = pyotp.TOTP(normal_user.otp_secret_key).now()
         assert backend.check_code(code) == (True, "")
+
+
+class TestOtpReplayPlaceholderTtl:
+    """防重放占位 TTL 必须覆盖动态码的真实可接受区间（±VALID_WINDOW 个周期）。"""
+
+    def test_default_window_keeps_floor(self, settings):
+        settings.SECURITY_MFA_OTP_VALID_WINDOW = 1
+        assert UsedOtpCodeCache(SimpleNamespace(pk=1), "123456").timeout == 90
+
+    def test_timeout_covers_widened_window(self, settings):
+        # 窗口放大到 3 时同一码可在 (2*3+1)*30 = 210 秒内被接受，占位须同步延长
+        settings.SECURITY_MFA_OTP_VALID_WINDOW = 3
+        assert UsedOtpCodeCache(SimpleNamespace(pk=1), "123456").timeout == 210
+
+    def test_zero_window_falls_back_to_floor(self, settings):
+        settings.SECURITY_MFA_OTP_VALID_WINDOW = 0
+        assert UsedOtpCodeCache(SimpleNamespace(pk=1), "123456").timeout == 90

@@ -137,6 +137,25 @@ class TestAutoCleanTmpFile:
         assert UploadFile.objects.filter(pk=fresh_tmp.pk).exists()
         assert UploadFile.objects.filter(pk=expired_regular.pk).exists()
 
+    def test_iterates_rows_in_chunks(self, superuser, monkeypatch):
+        """积压的临时文件行必须分批迭代，整表 list() 会把全部实例读进 worker 内存。"""
+        from django.db.models import QuerySet
+
+        calls = []
+        original_iterator = QuerySet.iterator
+
+        def spy(self, *args, **kwargs):
+            calls.append(kwargs.get("chunk_size", args[0] if args else None))
+            return original_iterator(self, *args, **kwargs)
+
+        monkeypatch.setattr(QuerySet, "iterator", spy)
+        _make_upload(superuser, is_tmp=True, created_days_ago=10)
+
+        auto_clean_tmp_file()
+
+        assert calls, "临时文件清理未使用分批迭代（整表加载会撑爆内存）"
+        assert calls[0]
+
 
 class TestPeriodicJobs:
     def test_auto_clean_operation_job(self):

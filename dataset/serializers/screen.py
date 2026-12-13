@@ -10,7 +10,6 @@ from collections.abc import Collection
 from typing import Any
 
 from django.core.exceptions import ValidationError
-from django.db.models import Q
 from django.utils.translation import gettext_lazy as _
 from rest_framework import serializers
 
@@ -24,6 +23,7 @@ from dataset.models.dataset import (
     ScreenTemplateVersion,
     ScreenVersion,
 )
+from dataset.models.visibility import visible_queryset
 from dataset.utils.dataset import ALLOWED_DATE_TRUNC, numeric_columns_of, visible_dataset_queryset
 from dataset.utils.screen_layout import (
     SCREEN_MAX_GROUP,
@@ -58,9 +58,7 @@ def visible_dashboard_pks(user: Any, referenced: Any) -> set[Any]:
         except ValidationError:
             continue
         valid.add(str(pk))
-    queryset = Dashboard.objects.all()
-    if user is None or not getattr(user, "is_superuser", False):
-        queryset = queryset.filter(Q(visibility=Dashboard.Visibility.SHARED) | Q(creator=user))
+    queryset = visible_queryset(Dashboard.objects.all(), user)
     return {str(pk) for pk in queryset.filter(pk__in=valid).values_list("pk", flat=True)}
 
 

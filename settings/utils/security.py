@@ -14,7 +14,7 @@ from django.core.cache import cache
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
-from common.utils import ip
+from common.utils.ip.utils import contains_ip
 
 
 class BlockUtil:
@@ -139,11 +139,11 @@ class BlockGlobalIpUtilBase:
 
     @property
     def ip_in_black_list(self) -> bool:
-        return ip.contains_ip(self.ip, settings.SECURITY_LOGIN_IP_BLACK_LIST)
+        return bool(contains_ip(self.ip, settings.SECURITY_LOGIN_IP_BLACK_LIST))
 
     @property
     def ip_in_white_list(self) -> bool:
-        return ip.contains_ip(self.ip, settings.SECURITY_LOGIN_IP_WHITE_LIST)
+        return bool(contains_ip(self.ip, settings.SECURITY_LOGIN_IP_WHITE_LIST))
 
     def set_block_if_need(self) -> None:
         if self.ip_in_white_list or self.ip_in_black_list:

@@ -24,7 +24,9 @@ logger = get_task_logger(__name__)
 def auto_clean_tmp_file(clean_day: int = 1) -> None:
     clean_time = timezone.now() - datetime.timedelta(days=clean_day)
     _rows_count = 0
-    for instance in UploadFile.all_objects.filter(created_time__lte=clean_time, is_tmp=True):
+    # 分批迭代：临时文件可能积压到几十万行，整表 list() 会把全部实例读进 worker 内存；
+    # 逐行 has_business_reference() 查询保持不变（引用中的行必须整体跳过）
+    for instance in UploadFile.all_objects.filter(created_time__lte=clean_time, is_tmp=True).iterator(chunk_size=2000):
         if instance.has_business_reference():
             # is_tmp 可能被历史数据误置 True：仍被业务引用时不能硬删（外键 SET_NULL 会断链）
             logger.warning("skip business-referenced tmp upload: %s", instance.pk)

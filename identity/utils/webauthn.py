@@ -29,6 +29,7 @@ from cryptography.hazmat.primitives.asymmetric import ec, ed25519, padding, rsa
 from django.core.cache import cache
 from django.utils.translation import gettext_lazy as _
 
+from common.cache.storage import ATOMIC_CONSUME_MARKER_SUFFIX, atomic_get_delete
 from common.utils import get_logger
 
 logger = get_logger(__name__)
@@ -67,14 +68,22 @@ def generate_challenge(user: Any, scene: Any = SCENE_AUTHENTICATE) -> str:
 def consume_challenge(user: Any, scene: Any, challenge: Any) -> bool:
     """校验并消费挑战值（一次性；不匹配或已过期返回 False）。
 
-    删除结果即消费结果：并发提交同一挑战时只有一个请求能删除成功（delete 原子），
-    另一个按已消费拒绝，避免 get + delete 的 TOCTOU。
+    先做前置比较，保住「不匹配不消费」语义（提交错误的挑战值不能烧掉合法挑战），
+    再走内核的原子「读取即删除」：并发提交同一挑战时只有一方拿到值，其余方得到
+    ``None`` 并按已消费拒绝。拿到值后连互斥标记一起释放——挑战键按用户 + 场景复用，
+    标记残留会让下一次挑战在标记 TTL 内被一律判成已消费。
     """
     key = CHALLENGE_CACHE_KEY.format(scene=scene, user_pk=user.pk)
     saved = cache.get(key)
     if not saved or not challenge or not secrets.compare_digest(str(saved), str(challenge)):
         return False
-    return bool(cache.delete(key))
+    consumed = atomic_get_delete(key)
+    if consumed is None:
+        # 并发方已抢到互斥标记：本次按已消费拒绝，且不释放不属于本方的标记
+        return False
+    # 值已随本次消费销毁；标记必须释放，否则下一次挑战在标记 TTL 内无法消费
+    cache.delete(f"{key}{ATOMIC_CONSUME_MARKER_SUFFIX}")
+    return bool(secrets.compare_digest(str(consumed), str(challenge)))
 
 
 def rp_id_and_origin(request: Any) -> tuple[Any, ...]:

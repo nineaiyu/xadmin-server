@@ -3,6 +3,7 @@
 """AI 知识库文档管理视图：上传/预览/启停用/删除 + 仓库文档重建。"""
 
 from typing import Any
+from uuid import UUID
 
 from django.conf import settings
 from django.db import transaction
@@ -35,6 +36,21 @@ from common.core.response import ApiResponse
 from common.core.throttle import AiThrottleMixin
 from common.swagger.utils import get_default_response_schema
 from common.utils import parse_bool
+
+
+def normalize_uuid_pks(values: Any) -> list[str]:
+    """主键列表归一：非法 UUID 直接剔除，避免 DB 转换抛异常裸奔成 500。
+
+    非法 id 语义上就是「匹配不到任何文档」，与「传了不存在的 id」同口径处理
+    （批量端点静默跳过、单值端点按不存在拒绝），不需要新增错误文案。
+    """
+    valid: list[str] = []
+    for value in values or []:
+        try:
+            valid.append(str(UUID(str(value))))
+        except (AttributeError, TypeError, ValueError):
+            continue
+    return valid
 
 
 class AiKnowledgeDocumentFilter(BaseFilterSet):
@@ -131,7 +147,7 @@ class AiKnowledgeDocumentViewSet(
         # 裸奔成 500，按可读参数错误拒绝（与序列化器校验同语义）
         if any(not isinstance(item, (str, int)) for item in request.data):
             return ApiResponse(code=1004, detail=_("Operation failed. Abnormal data"))
-        queryset = self.filter_queryset(self.get_queryset()).filter(pk__in=request.data)
+        queryset = self.filter_queryset(self.get_queryset()).filter(pk__in=normalize_uuid_pks(request.data))
         count = 0
         failures = []
         for doc in queryset:
@@ -180,7 +196,7 @@ class AiKnowledgeDocumentViewSet(
             raise ValidationError({"is_active": _("Invalid boolean value")}) from None
         documents = [
             doc
-            for doc in self.filter_queryset(self.get_queryset()).filter(pk__in=pks)
+            for doc in self.filter_queryset(self.get_queryset()).filter(pk__in=normalize_uuid_pks(pks))
             if bool(doc.is_active) != want_active
         ]
         set_documents_active(documents, want_active)
@@ -318,7 +334,7 @@ class AiKnowledgeDocumentViewSet(
         document = None
         document_param = request.data.get("document")
         if document_param:
-            document = self.get_queryset().filter(pk=document_param).first()
+            document = self.get_queryset().filter(pk__in=normalize_uuid_pks([document_param])).first()
             if document is None:
                 from ai.services.knowledge.embedding_progress import release_lock
 

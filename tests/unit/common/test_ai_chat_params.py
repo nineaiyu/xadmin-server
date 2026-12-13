@@ -154,9 +154,24 @@ class TestRetry:
     def test_client_error_no_retry(self, no_sleep):
         http = _FakeHttp([_FakeResponse(status_code=401, payload={})])
         client = ChatCompletionsClient({**FULL_CREDENTIALS, "max_retries": 3}, http_client=http)
-        with pytest.raises(AiSdkError, match="empty answer"):
+        with pytest.raises(AiSdkError, match="rejected the request"):
             client.chat([])
         assert len(http.calls) == 1
+
+    def test_client_error_not_reported_as_empty_answer(self, no_sleep):
+        """4xx 不能被当成「空回答」：上层按空回答提示「重试或换模型」，会掩盖鉴权/配额错误。"""
+        http = _FakeHttp([_FakeResponse(status_code=403, payload={"error": "quota exceeded"})])
+        client = ChatCompletionsClient({**FULL_CREDENTIALS, "max_retries": 1}, http_client=http)
+        with pytest.raises(AiSdkError) as excinfo:
+            client.chat([])
+        assert "empty answer" not in str(excinfo.value)
+        assert len(http.calls) == 1
+
+    def test_tools_client_error_rejected(self, no_sleep):
+        http = _FakeHttp([_FakeResponse(status_code=429, payload={})])
+        client = ChatCompletionsClient({**FULL_CREDENTIALS, "max_retries": 0}, http_client=http)
+        with pytest.raises(AiSdkError, match="rejected the request"):
+            client.chat_tools([], tools=[{"type": "function", "function": {"name": "f"}}])
 
     def test_no_retry_by_default(self, no_sleep):
         http = _FakeHttp([ConnectionError("boom")])
@@ -174,6 +189,64 @@ class TestRetry:
         assert response.status_code == 200
         assert len(http.calls) == 2
         assert http.calls[-1]["stream"] is True
+
+
+class TestStreamRelease:
+    """流式响应必须显式关闭：消费中断时 stream=True 的连接不会自动归还连接池。"""
+
+    @staticmethod
+    def _response(lines, closed, status_code=200):
+        class _StreamResponse:
+            text = ""
+
+            def __init__(self):
+                self.status_code = status_code
+
+            def iter_lines(self, *args, **kwargs):
+                yield from lines
+
+            def close(self):
+                closed.append(True)
+
+        return _StreamResponse()
+
+    def test_response_closed_after_stream_finished(self):
+        closed: list[bool] = []
+        lines = ['data: {"choices": [{"delta": {"content": "ok"}}]}', "data: [DONE]", ""]
+        http = _FakeHttp([self._response(lines, closed)])
+        client = ChatCompletionsClient(FULL_CREDENTIALS, http_client=http)
+        assert [item["text"] for item in client.chat_stream([])] == ["ok"]
+        assert closed == [True]
+
+    def test_response_closed_when_stream_interrupted(self):
+        closed: list[bool] = []
+
+        class _Broken:
+            text = ""
+            status_code = 200
+
+            def iter_lines(self, *args, **kwargs):
+                yield 'data: {"choices": [{"delta": {"content": "部分"}}]}'
+                raise ConnectionError("dropped")
+
+            def close(self):
+                closed.append(True)
+
+        http = _FakeHttp([_Broken()])
+        client = ChatCompletionsClient(FULL_CREDENTIALS, http_client=http)
+        with pytest.raises(AiSdkError, match="interrupted"):
+            list(client.chat_stream([]))
+        assert closed == [True]
+
+    def test_response_closed_when_consumer_abandons_stream(self):
+        closed: list[bool] = []
+        lines = [f'data: {{"choices": [{{"delta": {{"content": "{i}"}}}}]}}' for i in range(3)]
+        http = _FakeHttp([self._response(lines, closed)])
+        client = ChatCompletionsClient(FULL_CREDENTIALS, http_client=http)
+        stream = client.chat_stream([])
+        next(stream)
+        stream.close()  # 调用方提前停止（生成器被显式关闭）
+        assert closed == [True]
 
 
 class TestStreamDecoding:

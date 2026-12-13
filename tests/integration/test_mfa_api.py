@@ -142,6 +142,22 @@ class TestBindingPolicyGate:
         resp = authed_client.post(OTP_START_URL)
         assert resp.data["code"] == 1000, resp.data
 
+    def test_start_allowed_when_policy_excludes_backup_channels(self, authed_client, normal_user, settings):
+        """策略把短信/邮件都排除时不再要求备用渠道。
+
+        该守卫的目的是「别让用户在没有自救通道时开启 OTP」，而策略排除后这些渠道
+        在验证侧本就不会出现——继续要求配置它们会让 OTP 绑定永久失败（渠道层与
+        验证层同口径）。
+        """
+        # 先按未收窄的策略完成密码二次确认（收窄后 password 方式也不可用）
+        confirm_password(authed_client)
+        settings.EMAIL_ENABLED = True
+        settings.SMS_ENABLED = True
+        settings.SECURITY_MFA_METHODS = ["otp"]
+        resp = authed_client.post(OTP_START_URL)
+        assert resp.data["code"] == 1000, resp.data
+        assert resp.data["data"]["secret"]
+
 
 class TestUserConfirm:
     def test_methods_by_confirm_type(self, authed_client):

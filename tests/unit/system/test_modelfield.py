@@ -293,6 +293,39 @@ class TestSyncEndpoint:
         assert "failed_serializers" in summary["role"]
 
 
+@pytest.mark.django_db
+class TestSyncLanguageScope:
+    """同步期间切到站点默认语言渲染字段文案，结束后必须恢复调用方语言上下文。
+
+    语言是线程级状态：不恢复会污染同进程的后续请求与管理命令输出。
+    """
+
+    @staticmethod
+    def _run_and_read_back(func):
+        from django.utils import translation
+
+        previous = translation.get_language()
+        translation.activate("en")
+        try:
+            func()
+            return translation.get_language()
+        finally:
+            if previous:
+                translation.activate(previous)
+            else:
+                translation.deactivate()
+
+    def test_role_field_sync_restores_language(self):
+        from system.services.modelfield import get_sub_serializer_fields
+
+        assert self._run_and_read_back(get_sub_serializer_fields) == "en"
+
+    def test_sync_model_field_restores_language(self):
+        from system.services.modelfield import sync_model_field
+
+        assert self._run_and_read_back(sync_model_field) == "en"
+
+
 def test_model_field_known_uses_reverse_fk(db):
     """已同步字段树时：合法字段通过、未知字段拒绝（反向外键默认名 modellabelfield_set）。"""
     from system.models import ModelLabelField

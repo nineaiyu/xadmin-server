@@ -16,6 +16,8 @@ try/except + json 序列化 + 截断的写入样板，口径极易漂移（漏�
 import json
 from typing import Any
 
+from django.db import transaction
+
 from audit.models import OperationLog
 from common.utils import get_logger
 
@@ -89,6 +91,10 @@ def record(
         # changes 序列化与落库同界：循环引用等序列化异常与建行失败一并按「只告警」处理
         if changes is not None:
             fields["changes"] = json.dumps(changes, ensure_ascii=False, default=str)[:CHANGES_MAX_LENGTH]
-        OperationLog.objects.create(**fields)
+        # 建行单独包 savepoint：ATOMIC_REQUESTS 下请求已被事务包裹，数据库错误直接
+        # 吞掉会把该事务标记为「需回滚」，后续业务 SQL 全部抛 TransactionManagementError
+        # ——审计失败反而阻断了主流程。savepoint 让失败只回滚本行。
+        with transaction.atomic():
+            OperationLog.objects.create(**fields)
     except Exception:  # noqa: BLE001 审计失败不影响业务主流程
         logger.warning("write operation audit record failed", exc_info=True)

@@ -209,6 +209,25 @@ class TestBuildAndHybrid:
         assert summary["ok"] is False
         assert summary["detail"] == "inconsistent embedding dimension"
 
+    def test_vector_count_mismatch_aborts_before_write(self, stub_client, monkeypatch):
+        """供应商少返向量时按位 zip 会把别条的向量写到本条上：必须中断而非错位落库。"""
+        _make_embedding_profile()
+        stub_client({})
+        for index in range(3):
+            _make_chunk("docs/a.md", index, f"数据库备份说明第{index}段")
+        monkeypatch.setattr(
+            _StubEmbeddingClient,
+            "embed",
+            lambda self, texts: [[1.0, 0.0] for _text in list(texts)[:-1]],
+        )
+
+        summary = build_embeddings()
+
+        assert summary["ok"] is False
+        assert summary["detail"] == "embedding count mismatch"
+        assert summary["embedded"] == 0
+        assert AiKnowledgeChunk.objects.exclude(embedding_vector__isnull=True).count() == 0
+
 
 class TestStaleVectors:
     def test_stale_vector_skipped_by_vector_channel(self, stub_client, monkeypatch):

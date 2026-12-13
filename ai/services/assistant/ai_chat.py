@@ -39,6 +39,28 @@ def normalize_feature(value: Any) -> str:
     return text if text in valid else str(AiChatMessage.Feature.DOCS)
 
 
+def coerce_int_pk(value: Any) -> int | None:
+    """整数主键归一（非法值返回 None）。
+
+    查询层直接吃非法字符串会抛 ``ValueError``（Field 'id' expected a number），
+    DRF 不归一该异常，端点会裸奔成 500——非法 id 语义上就是「找不到」。
+    """
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def coerce_uuid_pk(value: Any) -> Any:
+    """UUID 主键归一（非法值返回 None）：理由同上（``UUIDField`` 转换失败抛 ValidationError）。"""
+    import uuid
+
+    try:
+        return uuid.UUID(str(value))
+    except (AttributeError, TypeError, ValueError):
+        return None
+
+
 def clip_content(text: str) -> str:
     text = text or ""
     if len(text) <= MAX_CONTENT_STORED:
@@ -166,7 +188,11 @@ def load_history(
 
     queryset = AiChatMessage.objects.filter(creator=user, feature=normalize_feature(feature))
     if conversation_id:
-        queryset = queryset.filter(conversation_id=conversation_id)
+        conversation_pk = coerce_uuid_pk(conversation_id)
+        if conversation_pk is None:
+            # 非法会话 id：视作无该会话（不可匹配任何行），不把转换异常抛成 500
+            return {"results": [], "has_more": False}
+        queryset = queryset.filter(conversation_id=conversation_pk)
     if before_id:
         try:
             queryset = queryset.filter(id__lt=int(before_id))
@@ -185,7 +211,10 @@ def clear_history(user: Any, feature: Any, conversation_id: Any = None) -> int:
 
     queryset = AiChatMessage.objects.filter(creator=user, feature=normalize_feature(feature))
     if conversation_id:
-        queryset = queryset.filter(conversation_id=conversation_id)
+        conversation_pk = coerce_uuid_pk(conversation_id)
+        if conversation_pk is None:
+            return 0
+        queryset = queryset.filter(conversation_id=conversation_pk)
     deleted, __ = queryset.delete()
     return int(deleted or 0)
 
@@ -221,7 +250,12 @@ def resolve_conversation(user: Any, feature: Any, conversation_id: Any = None, *
 
     feature = normalize_feature(feature)
     if conversation_id:
-        conversation = AiConversation.objects.filter(pk=conversation_id, creator=user, feature=feature).first()
+        conversation_pk = coerce_uuid_pk(conversation_id)
+        conversation = (
+            AiConversation.objects.filter(pk=conversation_pk, creator=user, feature=feature).first()
+            if conversation_pk is not None
+            else None
+        )
         if conversation is None:
             raise DjangoValidationError(_("Conversation not found"))
         return conversation
@@ -303,9 +337,12 @@ def create_or_rename_conversation(
     from ai.models.ai import AiConversation
 
     if conversation_id:
-        conversation = AiConversation.objects.filter(
-            pk=conversation_id, creator=user, feature=normalize_feature(feature)
-        ).first()
+        conversation_pk = coerce_uuid_pk(conversation_id)
+        conversation = (
+            AiConversation.objects.filter(pk=conversation_pk, creator=user, feature=normalize_feature(feature)).first()
+            if conversation_pk is not None
+            else None
+        )
         if conversation is None:
             raise DjangoValidationError(_("Conversation not found"))
         conversation.title = str(title or "").strip()[:120]
@@ -325,7 +362,10 @@ def delete_conversation(user: Any, conversation_id: Any) -> bool:
     """删除会话及其消息（级联）；只作用于本人会话。"""
     from ai.models.ai import AiConversation
 
-    deleted, __ = AiConversation.objects.filter(pk=conversation_id, creator=user).delete()
+    conversation_pk = coerce_uuid_pk(conversation_id)
+    if conversation_pk is None:
+        return False
+    deleted, __ = AiConversation.objects.filter(pk=conversation_pk, creator=user).delete()
     return bool(deleted)
 
 
@@ -336,7 +376,10 @@ def delete_message(user: Any, message_id: Any) -> bool:
     """删除单条消息（仅本人），返回是否删除。"""
     from ai.models.ai import AiChatMessage
 
-    deleted, __ = AiChatMessage.objects.filter(pk=message_id, creator=user).delete()
+    message_pk = coerce_int_pk(message_id)
+    if message_pk is None:
+        return False
+    deleted, __ = AiChatMessage.objects.filter(pk=message_pk, creator=user).delete()
     return bool(deleted)
 
 
@@ -344,7 +387,11 @@ def truncate_messages(user: Any, conversation_id: Any, from_id: Any) -> int:
     """截断会话：删除 ``id >= from_id`` 的全部消息（编辑重发/替换式重生成）。"""
     from ai.models.ai import AiChatMessage
 
-    queryset = AiChatMessage.objects.filter(creator=user, conversation_id=conversation_id, id__gte=from_id)
+    conversation_pk = coerce_uuid_pk(conversation_id)
+    message_pk = coerce_int_pk(from_id)
+    if conversation_pk is None or message_pk is None:
+        return 0
+    queryset = AiChatMessage.objects.filter(creator=user, conversation_id=conversation_pk, id__gte=message_pk)
     deleted, __ = queryset.delete()
     return int(deleted or 0)
 
@@ -358,7 +405,8 @@ def set_feedback(user: Any, message_id: Any, value: Any) -> dict[str, Any]:
     feedback = str(value or "").strip().lower()
     if feedback not in ("", "up", "down"):
         raise DjangoValidationError(_("Invalid feedback value"))
-    row = AiChatMessage.objects.filter(pk=message_id, creator=user).first()
+    message_pk = coerce_int_pk(message_id)
+    row = AiChatMessage.objects.filter(pk=message_pk, creator=user).first() if message_pk is not None else None
     if row is None or row.role != "assistant":
         raise DjangoValidationError(_("Feedback target not found"))
     row.feedback = feedback

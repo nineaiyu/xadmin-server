@@ -59,6 +59,16 @@ def _extension_list(value: Any) -> set[str]:
     return {str(item).strip().lower().lstrip(".") for item in (value or []) if str(item).strip()}
 
 
+def get_filename_extension(filename: Any) -> str:
+    """文件名 → 归一化扩展名（小写、无前导点）。
+
+    尾随空白与点会被文件系统 / 浏览器规范化（``shell.php.`` 落盘后即为 ``shell.php``），
+    校验前必须先剥掉：否则 ``shell.php.`` 取到的扩展名是空串，黑名单 fail-open。
+    """
+    name = str(filename or "").strip().rstrip(".")
+    return os.path.splitext(name)[1].lower().lstrip(".").strip()
+
+
 def get_upload_policy() -> dict[str, list[str]]:
     """当前上传扩展名策略（黑名单 / 白名单），供前端提示与校验同源。"""
     return {
@@ -73,7 +83,7 @@ def validate_upload_extension(filename: Any) -> str:
     fail-closed 规则：白名单非空 → 必须命中白名单；命中黑名单一律拒绝（黑名单优先，
     防止「白名单里误加 exe」类配置把危险类型放进来）。
     """
-    ext = os.path.splitext(str(filename or ""))[1].lower().lstrip(".")
+    ext = get_filename_extension(filename)
     policy = get_upload_policy()
     if ext in set(policy["block_extensions"]):
         return str(_("File type .{} is not allowed to upload").format(ext or "?"))
@@ -237,7 +247,7 @@ def validate_upload_content(filename: Any, file_obj: Any) -> str:
     - 扩展名未映射：文本内容放行（自定义文本文件不受影响），二进制内容一律拒绝
       （无法证明内容与扩展名相符，按「无法识别的二进制」处理）。
     """
-    ext = os.path.splitext(str(filename or ""))[1].lower().lstrip(".")
+    ext = get_filename_extension(filename)
     head = read_file_head(file_obj)
     if head is None:
         return str(_("Unrecognized file content is not allowed to upload"))

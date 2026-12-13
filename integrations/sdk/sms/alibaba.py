@@ -77,7 +77,11 @@ class AlibabaSMS(BaseSMSClient):
         except TeaException as e:
             if e.code == "SignatureDoesNotMatch":
                 raise APIException(code=e.code, detail=_("Signature does not match")) from e
-            logger.warning("Alibaba sms transport error: code=%s message=%s", e.code, e.message)
+            # 传输失败时 SDK 的 message 是内部异常的 repr，内含完整请求 URL
+            # （RPC 参数含 PhoneNumbers 与 TemplateParam=验证码），原文只可能进日志
+            # 泄露手机号/验证码，故这里只记业务码与内部异常类型
+            cause = getattr(e, "inner_exception", None) or e
+            logger.warning("Alibaba sms transport error: code=%s cause=%s", e.code, type(cause).__name__)
             raise APIException(
                 code=e.code,
                 detail=_("SMS sending failed, please try again later or contact the administrator"),

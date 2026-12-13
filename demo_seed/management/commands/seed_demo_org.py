@@ -182,23 +182,25 @@ class Command(BaseCommand):
             )
             depts[code] = dept
         for username, nickname, dept_code, _role, phone in USERS:
-            user, created = UserInfo.objects.get_or_create(
-                username=username,
-                defaults={
-                    "nickname": nickname,
-                    "dept": depts[dept_code],
-                    "is_active": True,
-                    "phone": phone,
-                    "email": f"{username}@demo.local",
-                },
-            )
-            if not created:
+            # 软删行仍占用 username 唯一约束：走 all_objects 复用并复活，
+            # 否则（回收站里的示例账号）重建会直接撞约束失败
+            user = UserInfo.all_objects.filter(username=username).first()
+            if user is None:
+                user = UserInfo(
+                    username=username,
+                    nickname=nickname,
+                    dept=depts[dept_code],
+                    is_active=True,
+                    phone=phone,
+                    email=f"{username}@demo.local",
+                )
+            else:
                 user.nickname = nickname
                 user.dept = depts[dept_code]
                 user.is_active = True
-                user.save(update_fields=["nickname", "dept", "is_active", "updated_time"])
+                user.deleted_at = None
             user.set_password(self.password)
-            user.save(update_fields=["password", "updated_time"])
+            user.save()
         # 部门主管：研发部主管 demo_lead、财务部 demo_fin
         for code, _name, leader_username in DEPTS:
             leader = UserInfo.objects.filter(username=leader_username).first()

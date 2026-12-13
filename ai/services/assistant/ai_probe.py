@@ -82,6 +82,20 @@ def probe_json(client: Any) -> tuple[Any, ...]:
     )
 
 
+def _tool_call_names(calls: Any, limit: int = 3) -> list[str]:
+    """从 tool_calls 里取函数名：畸形条目（非 dict / 缺 name / 空名）跳过并过滤。
+
+    探测失败只应记录 ``ok=False``，不能因个别畸形条目让整次探测抛错
+    （``probe_profile`` 会连带丢弃其余能力的结果）。
+    """
+    names = []
+    for call in calls:
+        name = call.get("name") if isinstance(call, dict) else None
+        if isinstance(name, str) and name.strip():
+            names.append(name)
+    return names[:limit]
+
+
 def probe_tool_calls(client: Any) -> tuple[Any, ...]:
     """原生 function calling 能力（准入判据）：期望返回 tool_calls。"""
     try:
@@ -97,7 +111,7 @@ def probe_tool_calls(client: Any) -> tuple[Any, ...]:
     calls = result.get("tool_calls") or []
     ok = bool(calls)
     detail = "Native tool calls supported" if ok else "The model answered without tool_calls"
-    return CAPABILITY_TOOL_CALLS, _entry(ok, detail, {"probe_tools": [call["name"] for call in calls][:3]})
+    return CAPABILITY_TOOL_CALLS, _entry(ok, detail, {"probe_tools": _tool_call_names(calls)})
 
 
 def probe_reasoning(client: Any) -> tuple[Any, ...]:

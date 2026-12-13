@@ -106,7 +106,11 @@ class FileAccessActionMixin:
         最近 100 条 + 各动作计数。"""
         upload = self.get_object()
         queryset = FileAccessLog.objects.filter(file=upload).order_by("-created_time")
-        counts = {row["action"]: row["count"] for row in queryset.values("action").annotate(count=Count("pk"))}
+        # 聚合前必须清空排序：显式 order_by 的字段会被带进 GROUP BY（按 created_time 分组），
+        # 同一动作下每行各自成组，计数恒为 1
+        counts = {
+            row["action"]: row["count"] for row in queryset.order_by().values("action").annotate(count=Count("pk"))
+        }
         return ApiResponse(
             data={
                 "results": FileAccessLogSerializer(queryset[:100], many=True).data,

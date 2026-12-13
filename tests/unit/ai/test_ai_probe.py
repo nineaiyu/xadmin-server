@@ -99,6 +99,17 @@ class TestProbeFunctions:
         _, entry = probe_tool_calls(FakeClient(content="用文本回答"))
         assert entry["ok"] is False
 
+    def test_tool_calls_malformed_entries_do_not_fail(self):
+        """畸形 tool_call（非 dict / 缺 name / 空名）跳过：探测不抛错，结果仍可读。"""
+        calls = ["oops", {"id": "2"}, {"name": "   "}, {"name": "xadmin_probe_echo"}]
+        key, entry = probe_tool_calls(FakeClient(tool_calls=calls))
+        assert key == CAPABILITY_TOOL_CALLS and entry["ok"] is True
+        assert entry["probe_tools"] == ["xadmin_probe_echo"]
+
+        # 全部畸形：ok 仍按「返回了 tool_calls」判定，名称列表为空而不是抛错
+        _, empty = probe_tool_calls(FakeClient(tool_calls=[["bad"], {"id": "x"}]))
+        assert empty["ok"] is True and empty["probe_tools"] == []
+
     def test_reasoning_ok_and_absent(self):
         _, hit = probe_reasoning(FakeClient(reasoning="thinking..."))
         _, miss = probe_reasoning(FakeClient(content="391"))

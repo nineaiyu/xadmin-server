@@ -337,6 +337,11 @@ def sync_knowledge() -> dict[str, Any]:
         try:
             text = path.read_text(encoding="utf-8", errors="ignore")
         except OSError:
+            # 读取失败（权限/瞬时 IO）不等于「文件已删除」：照旧登记为存在，
+            # 否则下面的清理分支会连带删掉该文档的登记、分块与向量（重扫恢复
+            # 时还要重新付 embedding 成本），一次瞬时故障就清空一篇文档。
+            seen_paths.add(rel_path)
+            logger.warning("ai knowledge document unreadable, kept existing rows: %s", rel_path)
             continue
         seen_paths.add(rel_path)
         title = _doc_title(text, path.stem)

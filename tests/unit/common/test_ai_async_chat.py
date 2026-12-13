@@ -188,6 +188,16 @@ async def test_chat_tools_normalizes_calls():
     assert result["tool_calls"] == [{"id": "c1", "name": "search", "arguments": '{"q": "数据集"}'}]
 
 
+async def test_chat_rejects_non_200():
+    """异步 chat/chat_tools 与同步版同口径：4xx 不能落成「空回答」。"""
+    http = _FakeAsyncHttp(post_payload={}, post_status=401)
+    client = AsyncChatCompletionsClient(CREDENTIALS, http_client=http)
+    with pytest.raises(AiSdkError, match="rejected the request"):
+        await client.chat([{"role": "user", "content": "hi"}])
+    with pytest.raises(AiSdkError, match="rejected the request"):
+        await client.chat_tools([{"role": "user", "content": "hi"}], tools=[{"type": "function"}])
+
+
 async def _async_noop(_seconds):
     return None
 

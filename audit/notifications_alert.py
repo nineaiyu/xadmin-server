@@ -18,6 +18,20 @@ logger = get_logger(__name__)
 SENSITIVE_ALERT_THROTTLE_SECONDS = 60
 
 
+def _method_allowed(methods: Any, method: Any) -> bool:
+    """方法清单判定：空清单 = 不按方法过滤；``ALL`` 哨兵同样放行全部方法。
+
+    配置项 ``SENSITIVE_OPERATION_METHODS`` 写入侧强制 JSON 数组（种子描述「ALL 或空
+    表示不按方法过滤」），因此 ``ALL`` 的实际形态是 ``["ALL"]``；字符串形态
+    （settings 回退 / 老配置）一并兼容，大小写不敏感。
+    """
+    if not methods:
+        return True
+    items = [methods] if isinstance(methods, str) else methods
+    allowed = {str(item).strip().upper() for item in items}
+    return "ALL" in allowed or str(method or "").upper() in allowed
+
+
 def maybe_alert_sensitive_operation(info: dict[str, Any]) -> None:
     """敏感操作命中判定 + 节流告警（由操作日志中间件在日志落库后调用）。
 
@@ -32,7 +46,7 @@ def maybe_alert_sensitive_operation(info: dict[str, Any]) -> None:
 
     methods = SysConfig.SENSITIVE_OPERATION_METHODS
     method = info.get("method")
-    if methods and methods != "ALL" and method not in methods:
+    if not _method_allowed(methods, method):
         return
     paths = SysConfig.SENSITIVE_OPERATION_PATHS
     path = info.get("path") or ""

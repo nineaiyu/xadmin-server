@@ -206,6 +206,16 @@ class TestHistory:
         assert data["range"]["range_key"] == "custom"
         assert data["range"]["start"].startswith("2026-09-18T00:00")
 
+    @pytest.mark.parametrize("value", ["nan", "inf", "1e300"])
+    def test_non_finite_window_bounds_fall_back(self, superuser, value):
+        """非法时间戳（nan / inf / 超出平台秒数）按「未提供」处理，不抛 500。"""
+        resp = invoke("history", user=superuser, query=f"start={value}&range=1h")
+        assert resp.status_code == 200
+        assert resp.data["data"]["range"]["range_key"] == "1h"
+        resp = invoke("history", user=superuser, query=f"end={value}&start=2026-09-18T00:00:00")
+        assert resp.status_code == 200
+        assert resp.data["data"]["range"]["range_key"] == "custom"
+
 
 class TestHistoryDbAggregation:
     """聚合下推数据库后的口径回归：DB 聚合与内存参考实现逐桶一致。"""

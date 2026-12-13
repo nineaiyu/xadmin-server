@@ -111,6 +111,16 @@ class TestRetrievalIndexParity:
         with pytest.raises(TypeError):
             view["x"] = None  # type: ignore[index]  Mapping 只读：写入必须失败
 
+    def test_stale_pk_lookup_does_not_raise(self):
+        """迭代与取值之间被并发重建弹出：取值返回空条目（检索侧跳过），不得 KeyError。"""
+        from ai.services.knowledge.ai_index import _OrderedIndexView
+
+        view = _OrderedIndexView([(424242, "h", "t")], {})
+        entry = view[424242]
+        assert entry.total_tokens == 0
+        assert not entry.tokens and not entry.title_tokens
+        assert list(view.items()) == [], "视图迭代仍按 _INDEX 存在性收口，不含陈旧键"
+
     def test_fallback_prefilters_in_sql(self):
         """兜底扫描先在 DB 侧 icontains 预筛：SQL 带 WHERE 子句且不再全表读入。
 

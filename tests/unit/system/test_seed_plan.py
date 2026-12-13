@@ -312,6 +312,36 @@ class TestRows:
         assert len(non_empty) == 2
 
 
+class TestUnregisteredModels:
+    """未注册模型（裁剪发行版 / 改名）按「跳过」处理：不能抛 LookupError 中断装载后处理。"""
+
+    def test_legacy_models_skips_unregistered(self, monkeypatch):
+        from system.services.seeding import legacy as legacy_module
+
+        class _Registry:
+            """最小 app registry 替身：只认识一个 label，其余按 Django 口径抛 LookupError。"""
+
+            def get_model(self, label):
+                if label == "system.menumeta":
+                    return type("_Model", (), {"_meta": type("_Meta", (), {"label_lower": label})})
+                raise LookupError(f"No installed app with label {label!r}")
+
+        monkeypatch.setattr(legacy_module, "django_apps", _Registry())
+        models = legacy_module.legacy_models()
+        assert [model._meta.label_lower for model in models] == ["system.menumeta"]
+
+    def test_model_classes_skips_unregistered(self):
+        from system.services.seeding import loader as loader_module
+
+        plan = SeedPlan(
+            platform=(
+                _spec(PLATFORM, "system.menumeta", Path("menumeta.json")),
+                _spec(PLATFORM, "not_registered.model", Path("ghost.json"), order=20),
+            )
+        )
+        assert [model._meta.label_lower for model in loader_module.model_classes(plan)] == ["system.menumeta"]
+
+
 class TestCommandWiring:
     def test_list_prints_map_without_loading(self, monkeypatch):
         called = {}

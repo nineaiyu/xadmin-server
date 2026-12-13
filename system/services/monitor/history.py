@@ -62,7 +62,11 @@ def parse_window_dt(value: Any) -> Any:
                 return None
             if timestamp > 1e11:  # 毫秒时间戳
                 timestamp /= 1000
-            dt = datetime.datetime.fromtimestamp(timestamp, tz=datetime.UTC)
+            try:
+                dt = datetime.datetime.fromtimestamp(timestamp, tz=datetime.UTC)
+            except (OverflowError, OSError, ValueError):
+                # nan / inf / 超出平台的秒数（如 ?start=1e300）：非法入参按「未提供」处理
+                return None
     if timezone.is_naive(dt):
         dt = timezone.make_aware(dt)
     return dt

@@ -13,7 +13,6 @@
 from typing import Any
 
 from django.core.exceptions import ValidationError
-from django.db.models import Q
 from django.utils.translation import gettext_lazy as _
 from django_filters import rest_framework as filters
 from django_filters.rest_framework import DjangoFilterBackend
@@ -31,6 +30,7 @@ from common.core.throttle import DatasetQueryThrottleMixin
 from common.swagger.utils import get_default_response_schema
 from common.utils import parse_bool
 from dataset.models.dataset import Dashboard, Dataset
+from dataset.models.visibility import visible_queryset
 from dataset.serializers.dataset import DashboardSerializer, DatasetSerializer
 from dataset.utils.dataset import aggregate_dataset, designer_meta_payload, execute_dataset, validate_filters
 
@@ -57,12 +57,9 @@ class DatasetViewSet(RelationCountMixin, BaseModelSet, ImpactPreviewAction, Data
     dataset_query_actions = ("execute", "aggregate")
 
     def get_queryset(self) -> Any:
-        queryset = super().get_queryset()
-        user = self.request.user
-        if getattr(user, "is_superuser", False):
-            return queryset
         # 两档可见性：personal 仅创建者；shared 全员（含创建者）可读
-        return queryset.filter(Q(visibility=Dataset.Visibility.SHARED) | Q(creator=user))
+        # 判定单源在 dataset.models.visibility（大屏引用校验等链路复用同一口径）
+        return visible_queryset(super().get_queryset(), self.request.user)
 
     def _perform_write_guard(self, serializer: Any) -> Any:
         """非创建者不得修改/删除他人数据集（共享只读）。"""
@@ -216,11 +213,8 @@ class DashboardViewSet(ImpactPreviewAction, BaseModelSet):
     filter_backends = [DjangoFilterBackend, OrderingFilter]
 
     def get_queryset(self) -> Any:
-        queryset = super().get_queryset()
-        user = self.request.user
-        if getattr(user, "is_superuser", False):
-            return queryset
-        return queryset.filter(Q(visibility=Dashboard.Visibility.SHARED) | Q(creator=user))
+        # 同 Dataset：可见性判定单源在 dataset.models.visibility
+        return visible_queryset(super().get_queryset(), self.request.user)
 
     def perform_create(self, serializer: Any) -> None:
         serializer.save(creator=self.request.user, modifier=self.request.user)

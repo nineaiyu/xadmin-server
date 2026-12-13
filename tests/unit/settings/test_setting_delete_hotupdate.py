@@ -62,6 +62,24 @@ class TestDefaultValue:
         assert Setting.default_value("TOTALLY_UNKNOWN_KEY_XYZ") is None
 
 
+class TestSaveHonorsInactiveRow:
+    """停用行（is_active=False）不参与热更：保存路径与批量刷新口径必须一致。"""
+
+    def test_inactive_row_publishes_static_default(self, published):
+        Setting.objects.create(
+            name="SITE_URL",
+            value=json.dumps("https://inactive.example.com"),
+            is_active=False,
+        )
+
+        assert published[-1] == ("SITE_URL", CONFIG.get("SITE_URL"))
+
+    def test_active_row_publishes_stored_value(self, published):
+        Setting.objects.create(name="SITE_URL", value=json.dumps("https://active.example.com"))
+
+        assert published[-1] == ("SITE_URL", "https://active.example.com")
+
+
 class TestDeleteRestoresRuntimeValue:
     def test_delete_restores_static_default(self, published):
         row = Setting.objects.create(name="SITE_URL", value=json.dumps("https://hot-update.example.com"))

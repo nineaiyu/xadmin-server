@@ -101,9 +101,9 @@ def _sync_roles(user: Any, attrs: Any, summary: Any) -> None:
 
 
 def run_ldap_sync() -> dict[str, Any]:
+    """执行一次完整同步。返回摘要 dict；连接失败抛 LDAPException/LdapConfigError。"""
     from identity.ldap.sync_dir import _sync_depts, _sync_users  # noqa: E402  (反向依赖，延迟导入避免循环)
 
-    """执行一次完整同步。返回摘要 dict；连接失败抛 LDAPException/LdapConfigError。"""
     if not settings.LDAP_SYNC_ENABLED:
         return {"skipped": True, "reason": "LDAP_SYNC_ENABLED is off"}
     summary = {key: 0 for key in _SUMMARY_AUDIT_KEYS}

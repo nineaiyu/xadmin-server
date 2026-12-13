@@ -154,6 +154,23 @@ class TestFileAccessAudit:
         assert resp.data["data"]["counts"]["download"] == 1
         assert resp.data["data"]["results"][0]["action"]["value"] == "download"
 
+    def test_access_logs_counts_aggregate_per_action(self, auth_client):
+        """各动作计数按 action 聚合：同动作多行必须累加。
+
+        回归点：聚合查询继承列表的显式 order_by("-created_time") 时，排序字段会被
+        带进 GROUP BY（每行各自成组），计数恒为 1。
+        """
+        resp = _upload(auth_client, name="counts.txt")
+        upload_pk = resp.data["data"][0]["pk"]
+        for _ in range(2):
+            assert auth_client.get(f"/api/file/file/{upload_pk}/download").status_code == 200
+
+        data = auth_client.get(f"/api/file/file/{upload_pk}/access-logs").data["data"]
+
+        assert data["counts"]["download"] == 2
+        assert data["counts"]["upload"] == 1
+        assert data["total"] == 3
+
     def test_delete_logged(self, auth_client):
         resp = _upload(auth_client, name="to-delete.txt")
         upload_pk = resp.data["data"][0]["pk"]

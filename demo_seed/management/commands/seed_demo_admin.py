@@ -187,7 +187,10 @@ def _backfill_dept_belong(model_label: str, *, creator_scoped: bool) -> int:
     演示 app 内全部 dept_belong 为空的行（如示例图书，创建人是超管）。
     """
 
-    model = django_apps.get_model(model_label)
+    try:
+        model = django_apps.get_model(model_label)
+    except LookupError:  # 模块裁剪：应用/模型未注册时无可回填对象，跳过而不是中断整条命令
+        return 0
     if model is None or not any(field.name == "dept_belong" for field in model._meta.fields):
         return 0
     demo_dept = _demo_dept()
@@ -244,7 +247,11 @@ def backfill_demo_scope() -> None:
 
     # 节点任务与实例同域：实例回填后再把任务的 dept_belong 对齐，避免任务列表
     # 因 dept_belong 为空被数据权限裁掉（演示审批页的待办/进度会缺行）。
-    task_model = django_apps.get_model("approval", "ApprovalNodeTask")
+    task_model: Any = None
+    try:
+        task_model = django_apps.get_model("approval", "ApprovalNodeTask")
+    except LookupError:  # 审批模块被裁剪：没有节点任务可对齐
+        pass
     if task_model is not None and any(field.name == "dept_belong" for field in task_model._meta.fields):
         tasks = task_model.objects.filter(dept_belong__isnull=True, instance__dept_belong__isnull=False).select_related(
             "instance"

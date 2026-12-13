@@ -8,6 +8,7 @@
 import secrets
 from typing import Any
 
+from django.db import transaction
 from django.utils.translation import gettext_lazy as _
 
 from common.core.auth.credentials import (
@@ -64,11 +65,12 @@ def issue_system_config_secret(key: str, user: Any = None) -> dict[str, Any]:
     if key not in ROTATABLE_SYSTEM_CONFIG_KEYS:
         return {"ok": False, "action": "skip", "detail": str(NOT_ROTATABLE_DETAIL)}
     raw = secrets.token_urlsafe(32)
-    row = SystemConfig.objects.filter(key=key).first()
-    if row is None:
-        row = SystemConfig.objects.create(key=key, value=encrypt_setting_value(key, raw), creator=user)
-    else:
-        row.value = encrypt_setting_value(key, raw)
+    cipher = encrypt_setting_value(key, raw)
+    # 用 get_or_create 而不是「先查后建」：两个设置页请求并发首次启用同一密钥时，
+    # 后到的一侧会撞 key 唯一约束变成 500；get_or_create 命中已有行即复用
+    row, created = SystemConfig.objects.get_or_create(key=key, defaults={"value": cipher, "creator": user})
+    if not created:
+        row.value = cipher
         row.save(update_fields=["value", "updated_time"])
     SysConfig.invalid_config_cache(key=key)
     detail = {"key": key, "scope": "system_config", "action": "issue", "ok": True}
@@ -99,10 +101,13 @@ def rotate_model_field(name: str, user: Any = None) -> dict[str, Any]:
     field = meta["field"]
     queryset = model.objects.exclude(**{field: ""}).exclude(**{f"{field}__isnull": True})
     count = 0
-    for row in queryset:
-        setattr(row, field, encrypt_secret(_model_secret_plaintext(name)))
-        row.save(update_fields=[field, "updated_time"])
-        count += 1
+    # 整批一个事务：中途失败（加密服务不可用 / 单行约束异常）时不能留下
+    # 「一部分行已换新密钥、一部分还是旧密钥」的半轮换状态——对端验签会全量失败
+    with transaction.atomic():
+        for row in queryset:
+            setattr(row, field, encrypt_secret(_model_secret_plaintext(name)))
+            row.save(update_fields=[field, "updated_time"])
+            count += 1
     detail = {"key": name, "scope": "model_field", "action": "rotate", "ok": True, "count": count}
     write_credential_audit(detail, user=user)
     if count == 0:
