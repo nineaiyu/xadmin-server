@@ -32,10 +32,14 @@ def auto_off_shelf_books(days: int = DEFAULT_OFF_SHELF_DAYS, dry_run: bool = Fal
     - 任务管理页「立即运行」时按 PeriodicTask.kwargs 下发参数（默认 ``{"days": 30}``）；
     - ``dry_run=True`` 只统计不落库（演示"先看命中再决定"的安全阀）；
     - 返回可读统计字符串，写入任务执行记录。
+
+    阈值下界收敛：负数（kwargs 误填 / 上游传参错误）按 0 处理，语义是「无时间阈值，
+    命中全部已上架书籍」；否则 ``cutoff`` 会落到未来，把刚上架的书籍也当成滞销。
     """
     from demo.models import Book
 
-    cutoff = timezone.now() - timedelta(days=days)
+    threshold = max(0, int(days))
+    cutoff = timezone.now() - timedelta(days=threshold)
     # 只处理「已上架且落过上架时间」的数据；软删数据被默认管理器排除
     queryset = Book.objects.filter(status=Book.Status.ON_SHELF, on_shelf_time__lt=cutoff)
     matched = queryset.count()
@@ -45,6 +49,6 @@ def auto_off_shelf_books(days: int = DEFAULT_OFF_SHELF_DAYS, dry_run: bool = Fal
         return detail
     # QuerySet.update 不触发 auto_now：显式刷新 updated_time（也不动 modifier，保持"最后操作人"语义）
     updated = queryset.update(status=Book.Status.DRAFT, is_active=False, updated_time=timezone.now())
-    detail = f"auto off shelf: matched={matched} updated={updated} (threshold={days}d)"
+    detail = f"auto off shelf: matched={matched} updated={updated} (threshold={threshold}d)"
     logger.info(detail)
     return detail

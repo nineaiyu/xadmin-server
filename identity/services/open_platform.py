@@ -7,6 +7,7 @@
 业务实现。视图侧保留同名再导出，既有调用路径不变。
 """
 
+import hashlib
 import hmac
 import json
 import secrets
@@ -18,13 +19,18 @@ from django.utils.translation import gettext_lazy as _
 
 from common.core.auth import hash_pat_token
 from common.core.response import API_SUCCESS_CODE
+from common.utils import get_logger
 from identity.models.token import ApiApplication, PersonalAccessToken
 from task.services import decrypt_secret, encrypt_secret, loopback_allowed, sign_payload
+
+logger = get_logger(__name__)
 
 CLIENT_SECRET_PREFIX = "aps"
 CALLBACK_TIMEOUT_SECONDS = 10
 #: 多地址串行探测的总预算：单个地址慢也不无限拉长管理页请求（超预算地址按失败明示）
 CALLBACK_PROBE_TOTAL_BUDGET_SECONDS = 30
+#: 应用不存在时参与常量时间比较的固定哈希：让 client_id 的存在性不产生可测时序差
+ABSENT_APPLICATION_SECRET_HASH = hashlib.sha256(b"xadmin-absent-application").hexdigest()
 
 
 def build_client_credentials() -> tuple[str, str, str, str]:
@@ -44,15 +50,21 @@ def verify_application_credentials(client_id: str, client_secret: str) -> Any:
     """校验应用凭据（启用/过期/owner 启用），返回 ``(application, 错误文案)``。
 
     OAuth token/revoke 与 client-credentials 换发共用；哈希比较用 ``compare_digest``
-    防时序侧信道（与 PAT 认证口径一致）。
+    防时序侧信道（与 PAT 认证口径一致）。应用不存在时同样执行一次常量时间比较
+    （对手工填的固定假值），避免「client_id 是否存在」暴露成可测时序差。
     """
     application = ApiApplication.objects.filter(client_id=client_id).select_related("creator").first()
-    if application is None or not hmac.compare_digest(application.client_secret_hash, hash_pat_token(client_secret)):
+    expected_hash = application.client_secret_hash if application is not None else ABSENT_APPLICATION_SECRET_HASH
+    matched = hmac.compare_digest(expected_hash, hash_pat_token(client_secret))
+    if application is None or not matched:
         return None, _("Invalid client credentials")
     now = timezone.now()
     if not application.is_active or (application.expired_at and application.expired_at <= now):
         return None, _("Application is disabled or expired")
-    if application.creator is None or not application.creator.is_active:
+    owner = application.creator
+    # owner 走关系取值（不过软删管理器）：回收站账号换发出的凭证在认证链必然被拒，
+    # 这里提前 fail-closed，避免下发「死凭证」
+    if owner is None or not owner.is_active or getattr(owner, "deleted_at", None):
         return None, _("Application owner account is disabled")
     return application, None
 
@@ -108,7 +120,11 @@ def send_test_callback(
             response = client.post(url, data=body, headers=headers, timeout=timeout or CALLBACK_TIMEOUT_SECONDS)
         return {"url": url, "success": 200 <= response.status_code < 300, "status_code": response.status_code}
     except Exception as exc:  # noqa: BLE001 网络异常与拒绝同语义，按失败结果返回不打断管理页
-        return {"url": url, "success": False, "detail": str(exc)}
+        # 原始异常可能带内网地址 / DNS 解析细节 / 栈，直接回显给管理页等于把探测面的
+        # 内部拓扑交给任何有权点「测试回调」的人；只回稳定文案 + 异常类型名，细节进日志
+        logger.warning(f"api application callback probe failed. application:{application.pk} error:{exc}")
+        detail = _("Callback probe failed: %(type)s") % {"type": type(exc).__name__}
+        return {"url": url, "success": False, "detail": str(detail)}
 
 
 def application_usage_stats(application: ApiApplication, days: int) -> dict[str, Any]:

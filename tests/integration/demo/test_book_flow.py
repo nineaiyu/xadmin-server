@@ -141,6 +141,24 @@ class TestBookOnShelfFlow:
         assert book.instance_id != first_instance_pk
         assert ApprovalInstance.objects.filter(pk=first_instance_pk).exists()
 
+    def test_resubmit_after_instance_removed(self, auth_client, approver, book):
+        """在途实例被清理（状态仍是审批中）可重提：否则业务单既无待办也无法重提，永久卡死。"""
+        make_book_flow(approver.username)
+        auth_client.post(f"{BOOK_LIST_URL}/{book.pk}/submit")
+        book.refresh_from_db()
+        ApprovalInstance.objects.filter(pk=book.instance_id).delete()
+        book.refresh_from_db()
+        assert book.status == Book.Status.PENDING
+        assert book.instance_id is None
+
+        resp = auth_client.post(f"{BOOK_LIST_URL}/{book.pk}/submit")
+
+        assert resp.status_code == 200, resp.data
+        assert resp.data["code"] == 1000
+        book.refresh_from_db()
+        assert book.status == Book.Status.PENDING
+        assert book.instance_id is not None
+
 
 class TestBookRecycleBin:
     """回收站（软删除）：删除进回收站 → 恢复 / 物理清除。"""

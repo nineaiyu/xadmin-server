@@ -111,7 +111,9 @@ class TestGenerateDailyReport:
         monkeypatch.setattr(daily_report, "summarize_metrics", boom, raising=True)
         payload = daily_report.generate_daily_report()
         assert payload["summary"] == ""
-        assert "LLM unreachable" in payload["summary_error"]
+        # 只回稳定文案 + 类型名，不透出原始异常文本（可能含供应商地址/报文）
+        assert "RuntimeError" in payload["summary_error"]
+        assert "LLM unreachable" not in payload["summary_error"]
         assert payload["metrics"]["error_requests_24h"] == 5
 
 

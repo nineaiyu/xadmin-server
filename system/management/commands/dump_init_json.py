@@ -17,7 +17,7 @@ from django.db.models import Prefetch
 from identity.models import DeptInfo, LoginAccessPolicy, UserRole
 from settings.models import Setting
 from system.models import *
-from system.services.seeding import SeedPlanError, discover, platform_file
+from system.services.seeding import PLATFORM, SeedPlanError, discover, platform_file
 from system.services.seeding.split import bucket_rows, write_buckets
 
 
@@ -148,8 +148,11 @@ class Command(BaseCommand):
                 rows_by_model[model._meta.label_lower] = json.loads(path.read_text(encoding="utf-8"))
 
         buckets = bucket_rows(rows_by_model, manifests, selected=selected)
+        # 导出的可写面：平台层 + 选中应用（全量导出即全部应用）。某层该模型的行全部
+        # 迁走后要落空列表，否则旧行留在原层被下次装载当成归属层之外的副本。
+        layers = {PLATFORM, *(selected or list(manifests))}
         try:
-            written = write_buckets(buckets, root=raw_output or None, manifests=manifests)
+            written = write_buckets(buckets, root=raw_output or None, manifests=manifests, layers=layers)
         except SeedPlanError as exc:
             raise CommandError(str(exc)) from exc
 

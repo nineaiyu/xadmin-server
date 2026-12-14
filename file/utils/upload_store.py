@@ -22,7 +22,7 @@ import re
 from typing import Any
 
 from django.core.cache import cache
-from django.db.models import Sum
+from django.db.models import Q, Sum
 from django.utils.translation import gettext_lazy as _
 
 from common.core.config import SysConfig, get_personal_config_data, get_personal_int_config
@@ -98,11 +98,17 @@ def find_dedup_source(creator: Any, md5sum: str) -> Any:
     """去重来源：同属主的既有活动上传件；跨用户不复用（避免越权复用他人文件的存储路径）。
 
     只认 ``is_upload=True`` 且未软删除的记录（回收站中的文件不参与复用），
-    空 md5（异常文件）不复用。
+    空 md5（异常文件）不复用；``filepath`` 为空的历史行同样排除——拿它当来源会
+    新建一条指向不存在存储对象的记录（上传看似成功，文件其实没有）。
     """
     if not md5sum:
         return None
-    return UploadFile.objects.filter(creator=creator, md5sum=md5sum, is_upload=True).order_by("-created_time").first()
+    return (
+        UploadFile.objects.filter(creator=creator, md5sum=md5sum, is_upload=True)
+        .exclude(Q(filepath="") | Q(filepath__isnull=True))
+        .order_by("-created_time")
+        .first()
+    )
 
 
 def find_instant_source(creator: Any, content_hash: str, filesize: int) -> Any:
@@ -121,7 +127,7 @@ def find_instant_source(creator: Any, content_hash: str, filesize: int) -> Any:
             filesize=filesize,
             is_upload=True,
         )
-        .exclude(filepath="")
+        .exclude(Q(filepath="") | Q(filepath__isnull=True))
         .order_by("-created_time")
         .first()
     )

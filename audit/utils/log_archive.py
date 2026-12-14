@@ -14,7 +14,9 @@
    未归档的边界月不删除（最多多留一个月，保留期是下限）；
 3. **恢复查询**：``iter_restore_rows`` 流式读取归档（不落库、不建临时表），
    支撑「半年前谁改的」类追溯与季度演练（「从冷归档恢复查询」）；
-4. **校验**：``verify_archive`` 重新计算 sha256 与行数，供巡检（``--verify``）。
+4. **校验**：``verify_archive`` 重新计算 sha256 与行数，供巡检（``--verify``）；
+   结果按归档文件签名缓存 24h，清理链路的重复校验不再每次全量解压；手动
+   ``--verify`` 绕过缓存，始终做权威校验。
 
 归档目录：``settings.LOG_ARCHIVE_DIR``（默认 ``DATA_DIR/log_archive``，环境变量
 ``LOG_ARCHIVE_DIR`` 可覆盖为备份卷路径以便纳入异地同步；注意备份脚本 ``prune_local``
@@ -38,6 +40,8 @@ from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 
+from audit.utils.archive_verify import invalidate_verify_cache
+from audit.utils.archive_verify import verify_archive as _verify_archive
 from common.core.response import API_SUCCESS_CODE
 
 logger = logging.getLogger(__name__)
@@ -172,6 +176,8 @@ def archive_month(
         "created_time": timezone.now().isoformat(),
     }
     manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+    # 归档重建后旧校验结果立即失效（签名通常也会变，显式删除避免同秒覆盖的极端情况）
+    invalidate_verify_cache(model_key, month, gz_path)
     logger.info("归档 %s %s：%s 行 / %s 字节（%s）", model_key, month, rows, size, checksum[:12])
     return manifest
 
@@ -359,35 +365,16 @@ def prune_archived(
     return total
 
 
-def verify_archive(model_key: str, month: str, directory: str | Path | None = None) -> dict[str, Any]:
-    """校验归档完整性：文件存在、sha256 一致、行数与清单一致。"""
+def verify_archive(
+    model_key: str, month: str, directory: str | Path | None = None, use_cache: bool = True
+) -> dict[str, Any]:
+    """校验归档完整性：文件存在、sha256 一致、行数与清单一致。
+
+    ``use_cache`` 默认走 24h 结果缓存（以三件产物的 size/mtime 为签名，归档重建或
+    外部改动即失效）；``--verify`` 等权威巡检入口显式传 ``False`` 强制全量重算。
+    """
     gz_path, sha_path, manifest_path = _paths(model_key, month, directory)
-    if not gz_path.exists() or not manifest_path.exists():
-        return {"model": model_key, "month": month, "ok": False, "reason": "归档文件或清单缺失"}
-    try:
-        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-        sidecar = sha_path.read_text(encoding="utf-8").split()[0] if sha_path.exists() else ""
-        digest = hashlib.sha256()
-        rows = 0
-        with gzip.open(gz_path, "rb") as gz:
-            for raw_line in gz:
-                digest.update(raw_line)
-                rows += 1
-        checksum = digest.hexdigest()
-    except (OSError, json.JSONDecodeError, IndexError, EOFError):
-        # 单份归档损坏只判本次校验失败，不中断整批清理（否则一个坏文件停摆全部保留期）
-        logger.warning("归档校验失败：%s/%s", model_key, month, exc_info=True)
-        return {"model": model_key, "month": month, "ok": False, "reason": "归档文件损坏"}
-    ok = checksum == manifest.get("sha256") == sidecar and rows == manifest.get("rows")
-    return {
-        "model": model_key,
-        "month": month,
-        "ok": ok,
-        "rows": rows,
-        "expected_rows": manifest.get("rows"),
-        "sha256": checksum,
-        "expected_sha256": manifest.get("sha256"),
-    }
+    return _verify_archive(model_key, month, gz_path, sha_path, manifest_path, use_cache=use_cache)
 
 
 def read_restore_rows(

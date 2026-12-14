@@ -60,3 +60,30 @@ class TestAutoOffShelfBooks:
 
         assert Book.all_objects.get(pk=book.pk).status == Book.Status.ON_SHELF
         assert "matched=0" in detail
+
+    def test_negative_days_clamped_to_zero(self, superuser):
+        """负数阈值按 0 处理：cutoff 不得落到未来，输出也不得出现负阈值。"""
+        stale = _make_book(superuser, "stale", Book.Status.ON_SHELF, on_shelf_days_ago=31)
+        # 上架时间在未来的脏数据：阈值 -3 天的 cutoff 会落在未来并把它一并下架
+        future = _make_book(superuser, "future", Book.Status.ON_SHELF)
+        Book.objects.filter(pk=future.pk).update(on_shelf_time=timezone.now() + timedelta(days=5))
+
+        detail = auto_off_shelf_books(days=-3)
+
+        stale.refresh_from_db()
+        future.refresh_from_db()
+        assert stale.status == Book.Status.DRAFT
+        assert future.status == Book.Status.ON_SHELF
+        assert "threshold=0d" in detail and "threshold=-3d" not in detail
+        # 与显式 0 天同口径（0 = 无时间阈值，命中全部已上架且落过上架时间的书籍）
+        assert "matched=1" in detail
+
+    def test_zero_days_sweeps_all_on_shelf(self, superuser):
+        """阈值 0 的语义保持不变：命中全部已上架数据（非负输入行为不变）。"""
+        fresh = _make_book(superuser, "fresh", Book.Status.ON_SHELF, on_shelf_days_ago=1)
+
+        detail = auto_off_shelf_books(days=0)
+
+        fresh.refresh_from_db()
+        assert fresh.status == Book.Status.DRAFT
+        assert "threshold=0d" in detail

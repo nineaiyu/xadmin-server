@@ -53,9 +53,12 @@ def submit_book(book: Book, user: UserInfo) -> tuple[bool, str | None]:
 
     仅「草稿 / 已驳回」可提交（审批中在途、已上架不可重提）；无可用流程定义时
     拒绝提交并提示（fail-closed，不静默直通——缺流程是配置问题，不该假装成功）。
+    审批中但没有在途实例（实例被清理）的存量单视为可重提，避免状态机永久卡死。
     """
     Book = _models()
-    if book.status == Book.Status.PENDING:
+    # 审批中判定带实例条件：实例被删除 / 回收后 FK 置空，业务单仍停在 PENDING，
+    # 此时既无待办可审批、又不能重提，单据会永久卡死——放行重提即自愈
+    if book.status == Book.Status.PENDING and book.instance_id is not None:
         return False, _("This book is already under approval")
     if book.status == Book.Status.ON_SHELF:
         return False, _("This book is already on shelf")

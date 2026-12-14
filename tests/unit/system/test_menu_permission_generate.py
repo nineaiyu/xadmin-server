@@ -4,9 +4,11 @@
 import pytest
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
+from rest_framework.exceptions import ValidationError
 from rest_framework.test import APIRequestFactory
 
 from system.models import Menu, MenuMeta, ModelLabelField
+from system.services import permission_sync as sync
 from system.views.admin.menu import MenuViewSet
 
 pytestmark = pytest.mark.django_db
@@ -227,6 +229,47 @@ class TestCreatePermissionItems:
 
         assert [menu.name for menu in saved] == ["create:PermGen"]
         assert MenuMeta.objects.count() == before + 1
+
+
+class TestCrossTypeNameConflict:
+    """同名菜单被页面/目录占用：预览必须报冲突，落库不得静默跳过。
+
+    唯一约束是「未删除同名」（不是「同名权限点」）：只查 ``menu_type=PERMISSION`` 会让
+    预览显示 create，执行时被 ``ignore_conflicts`` 静默跳过——管理员以为生成成功。
+    """
+
+    @staticmethod
+    def _permission():
+        return {
+            "code": "list:PermGen",
+            "url": "/api/system/demo/",
+            "method": "GET",
+            "description": "列表",
+            "models": [],
+        }
+
+    def test_page_menu_with_same_name_is_previewed_as_conflict(self, perm_viewset, menu_factory):
+        occupied = menu_factory("list:PermGen", menu_type=Menu.MenuChoices.MENU)
+
+        items = perm_viewset._build_permission_items(None, [self._permission()], skip_existing=False)
+
+        assert [action for action, _menu, _data in items] == ["conflict"]
+        assert str(occupied.pk) in items[0][2]["reason"]
+        payload = sync.serialize_permission_items(items)
+        assert payload["create_count"] == 0
+        assert payload["update_count"] == 0
+        assert payload["conflict_count"] == 1
+        assert payload["results"][0]["reason"]
+
+    def test_save_rejects_conflicting_items(self, perm_viewset, menu_factory):
+        menu_factory("list:PermGen", menu_type=Menu.MenuChoices.MENU)
+        items = perm_viewset._build_permission_items(None, [self._permission()], skip_existing=False)
+
+        with pytest.raises(ValidationError):
+            perm_viewset._save_permission_items(items)
+
+        assert not Menu.objects.filter(name="list:PermGen", menu_type=Menu.MenuChoices.PERMISSION).exists()
+        assert Menu.objects.filter(name="list:PermGen", menu_type=Menu.MenuChoices.MENU).count() == 1
 
 
 class TestMenuPermissionGenerateBatched:

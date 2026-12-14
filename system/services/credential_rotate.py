@@ -108,10 +108,13 @@ def rotate_model_field(name: str, user: Any = None) -> dict[str, Any]:
             setattr(row, field, encrypt_secret(_model_secret_plaintext(name)))
             row.save(update_fields=[field, "updated_time"])
             count += 1
+    if count == 0:
+        # 没有任何已配置的行：不写审计——记成 action=rotate 会让总览的
+        # 「上次轮换时间」凭空刷新（重加密之外唯一被当作轮换的只有这里），
+        # 与同模块其它 skip 分支一样只返回结果
+        return {"ok": True, "action": "skip", "detail": str(NOT_CONFIGURED_DETAIL)}
     detail = {"key": name, "scope": "model_field", "action": "rotate", "ok": True, "count": count}
     write_credential_audit(detail, user=user)
-    if count == 0:
-        return {"ok": True, "action": "skip", "detail": str(NOT_CONFIGURED_DETAIL)}
     return {"ok": True, "action": "rotate", "detail": "", "count": count}
 
 

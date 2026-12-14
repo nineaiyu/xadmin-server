@@ -137,6 +137,15 @@ class TestApprovalFlowCrud:
         )
         assert no_value.status_code == 400
 
+    def test_batch_destroy_tolerates_malformed_pk(self, auth_client):
+        """批量删除收到非法主键：进失败明细（HTTP 200），不因 UUID 解析把整批打成 500。"""
+        flow = make_flow(code="batch_destroy_bad_pk")
+        response = auth_client.post(f"{FLOWS_URL}/batch-destroy", ["not-a-uuid", str(flow.pk)], format="json")
+        assert response.status_code == 200, response.data
+        assert [row["pk"] for row in response.data["data"]["failures"]] == ["not-a-uuid"]
+        assert response.data["data"]["success"] == [str(flow.pk)]
+        assert not ApprovalFlow.objects.filter(pk=flow.pk).exists()
+
     def test_numeric_condition_value_required(self, auth_client):
         """数值运算符的条件值必须可转数值：引擎对转换失败按不命中跳节点，保存期拦截。"""
         payload = {
@@ -838,3 +847,23 @@ class TestApprovalFlowP2Actions:
         assert approved.data["code"] == 1000
         instance.refresh_from_db()
         assert instance.status == ApprovalInstance.Status.APPROVED
+
+    def test_invalid_task_pk_on_remove_sign_and_return(self, applicant, api_client, approver_client):
+        """减签/退回收到非法 task 主键时按「任务不存在」返回，不把畸形串送进 ORM。"""
+        flow = make_flow(
+            code="p2_bad_task_pk",
+            nodes=[{"name": "初审", "assignee_type": "user", "assignee_value": "flow_approver"}],
+        )
+        instance_pk = self._start(api_client, flow, "非法主键申请")
+        removed = approver_client.post(
+            f"{INSTANCES_URL}/{instance_pk}/remove-sign", {"task": "not-a-uuid"}, format="json"
+        )
+        assert removed.status_code == 200
+        assert removed.data["code"] == 1001
+        returned = approver_client.post(
+            f"{INSTANCES_URL}/{instance_pk}/return",
+            {"reason": "退回", "task": "not-a-uuid"},
+            format="json",
+        )
+        assert returned.status_code == 200
+        assert returned.data["code"] == 1001

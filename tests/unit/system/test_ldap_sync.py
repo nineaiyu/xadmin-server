@@ -370,3 +370,53 @@ class TestConnectionTest:
         settings.LDAP_SERVER_URI = ""
         with pytest.raises(ldap_sync.LdapConfigError):
             ldap_sync.test_ldap_connection()
+
+
+class TestRestoreResync:
+    """回收站恢复后触发目录同步：软删期间跳过的角色对齐立即补上。"""
+
+    @staticmethod
+    def _restore(user):
+        user.deleted_at = None
+        user.save(update_fields=["deleted_at"])
+
+    def test_restore_enqueues_sync(self, sync_on, django_capture_on_commit_callbacks, monkeypatch):
+        from django.utils import timezone
+
+        user = UserInfo.objects.create_user(username="restored-ldap", password="x")
+        user.deleted_at = timezone.now()
+        user.save(update_fields=["deleted_at"])
+
+        calls: list[int] = []
+        monkeypatch.setattr("identity.ldap.tasks.enqueue_ldap_sync", lambda: calls.append(1))
+
+        with django_capture_on_commit_callbacks(execute=True):
+            self._restore(user)
+        assert calls == [1]
+
+    def test_restore_with_ldap_disabled_does_not_enqueue(
+        self, settings, django_capture_on_commit_callbacks, monkeypatch
+    ):
+        from django.utils import timezone
+
+        settings.LDAP_SYNC_ENABLED = False
+        user = UserInfo.objects.create_user(username="restored-no-ldap", password="x")
+        user.deleted_at = timezone.now()
+        user.save(update_fields=["deleted_at"])
+
+        calls: list[int] = []
+        monkeypatch.setattr("identity.ldap.tasks.enqueue_ldap_sync", lambda: calls.append(1))
+
+        with django_capture_on_commit_callbacks(execute=True):
+            self._restore(user)
+        assert calls == []
+
+    def test_normal_edit_does_not_enqueue(self, sync_on, django_capture_on_commit_callbacks, monkeypatch):
+        user = UserInfo.objects.create_user(username="restored-edit", password="x")
+        calls: list[int] = []
+        monkeypatch.setattr("identity.ldap.tasks.enqueue_ldap_sync", lambda: calls.append(1))
+
+        user.nickname = "新昵称"
+        with django_capture_on_commit_callbacks(execute=True):
+            user.save(update_fields=["nickname"])
+        assert calls == []

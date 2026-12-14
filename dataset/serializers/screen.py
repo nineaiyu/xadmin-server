@@ -104,9 +104,10 @@ def layout_references(user: Any, panes: Any) -> tuple[set[Any], Collection[objec
     }
     # 容器统一为「成员对象集合」视角：keys 视图与占位单元素集共用一个类型面
     known_datasets: Collection[object] = datasets.keys()
-    if referenced_datasets and not datasets and Dataset.objects.exists():
-        # 引用的数据集全部不存在：known 集为空会令窗格存在性校验被跳过，
-        # 放入窗格不可能命中的占位值，保持「引用必须存在」的既有拒绝语义
+    if referenced_datasets and not datasets:
+        # 引用的数据集全部不存在（含全库 0 数据集的空库场景）：known 集为空会令窗格
+        # 存在性校验被跳过，必须 fail-closed —— 放入窗格不可能命中的占位值，
+        # 保持「引用必须存在」的拒绝语义
         known_datasets = {object()}
     return known_dashboards, known_datasets, datasets
 

@@ -58,7 +58,7 @@ class CaptchaRiskAlertMessage(SystemMessage):
         subscription.save()
 
     def publish(self, is_async: Any = False) -> None:
-        subscription = SystemMsgSubscription.objects.get(message_type=self.get_message_type())
+        subscription = self.get_subscription()
         if not subscription.users.exists():
             self.post_insert_to_db(subscription)
         super().publish(is_async=is_async)

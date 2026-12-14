@@ -105,9 +105,8 @@ class Command(BaseCommand):
     # ---------------------------------------------------------------- 演示请假单
 
     def _create_leaves(self, applier: UserInfo, approver: UserInfo, dept: DeptInfo) -> None:
-        if Leave.objects.filter(pk__in=LEAVE_PKS).exists():
-            self.stdout.write("demo leaves already exist, skip")
-            return
+        # 逐条按固定 pk 判定：中断 / 手工删单后重跑只补缺失的那几条，不整体跳过
+        existing = {str(pk) for pk in Leave.objects.filter(pk__in=LEAVE_PKS).values_list("pk", flat=True)}
         today = timezone.localdate()
 
         def day(offset: int) -> datetime.date:
@@ -158,6 +157,8 @@ class Command(BaseCommand):
             ),
         ]
         for pk, leave_type, start, end, days, reason, action, baseline in plan:
+            if pk in existing:
+                continue
             leave = Leave.objects.create(
                 pk=pk,
                 leave_type=leave_type,

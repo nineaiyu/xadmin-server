@@ -510,6 +510,21 @@ class TestEvents:
         assert follow["total"] == 3
         assert follow["truncated"] is False
 
+    def test_null_business_code_is_not_an_error(self, superuser):
+        """未写入业务码的行按成功处理，不能混进「异常请求」。
+
+        非 JSON 响应（如 xlsx 导出）落库时没有业务码；``exclude(status_code=成功码)``
+        不会排除 NULL 行，不显式判空会把它们整批显示成异常请求（与操作日志页
+        ``error_status`` 过滤、日志清理保留策略的口径相反）。
+        """
+        OperationLog.objects.create(module="monitor:export", status_code=None, exec_time=0.1, creator=superuser)
+        OperationLog.objects.create(module="demo", status_code=1001, exec_time=0.1, creator=superuser)
+
+        data = invoke("events", user=superuser, query="kind=error&range=24h").data["data"]
+
+        assert [row["status_code"] for row in data["results"]] == [1001]
+        assert data["total"] == 1
+
     def test_alert_events_without_params_keeps_behavior_and_reports_total(self, superuser):
         now = timezone.now()
         for _ in range(3):

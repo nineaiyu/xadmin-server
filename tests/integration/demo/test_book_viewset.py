@@ -95,6 +95,19 @@ class TestBookCrudSmoke:
         assert resp.data["code"] == 1000
         assert Book.objects.count() == 0
 
+    def test_partial_update_cannot_soft_delete(self, auth_client, superuser, upload_file):
+        """软删标记只读：PATCH deleted_at 不得绕过删除权限点与删除二次确认。"""
+        book = Book.objects.create(
+            name="不可绕过删除", isbn="i3", author="a", admin=superuser, admin2=superuser, file=upload_file
+        )
+
+        resp = auth_client.patch(f"{BOOK_LIST_URL}/{book.pk}", {"deleted_at": "2026-01-01T00:00:00Z"}, format="json")
+
+        assert resp.data["code"] == 1000, resp.data
+        book.refresh_from_db()
+        assert book.deleted_at is None
+        assert Book.objects.filter(pk=book.pk).exists()
+
     def test_search_filter_by_name(self, auth_client, superuser, upload_file):
         Book.objects.create(
             name="Python入门", isbn="i1", author="a", admin=superuser, admin2=superuser, file=upload_file

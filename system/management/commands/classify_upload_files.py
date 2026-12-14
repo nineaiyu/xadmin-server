@@ -23,7 +23,7 @@ from django.utils import timezone
 
 from common.utils import get_logger
 from file.models import UploadFile
-from file.utils.upload_category import resolve_upload_category
+from file.utils.upload_category import available_upload_categories, resolve_upload_category
 
 logger = get_logger(__name__)
 
@@ -47,8 +47,10 @@ class Command(BaseCommand):
         changed = 0
         skipped = 0
         batch: list[Any] = []
+        # 字典取值整批读一次：逐行 resolve 会每次重读字典缓存（约 4 次 Redis 往返/行）
+        available = available_upload_categories()
         for upload in queryset.iterator(chunk_size=batch_size):
-            category = resolve_upload_category(upload.filename, upload.mime_type)
+            category = resolve_upload_category(upload.filename, upload.mime_type, available)
             if category and category != upload.category:
                 upload.category = category
                 # bulk_update 不触发 auto_now，手动补 updated_time（列表排序/审计口径一致）

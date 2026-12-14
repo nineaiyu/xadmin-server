@@ -243,7 +243,7 @@ SWEEP_BATCH_LIMIT = 100
     module="webhook",
 )  # type: ignore[untyped-decorator]  # 第三方装饰器（celery）无类型存根：函数自身标注完整，此处不因装饰器降级
 def sweep_expired_webhook_retries() -> int:
-    """兜底扫描到期重试的失败投递并重派（审查修复 BE-M2）。
+    """兜底扫描到期重试的失败投递并重派。
 
     失败重试原本只依赖上一轮任务派发的 Celery countdown 消息：broker（Redis）
     重启 / 丢消息时 ``status=failed`` 且 ``next_retry_at`` 已到期的投递将无人

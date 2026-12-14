@@ -12,6 +12,9 @@
 import datetime
 
 import pytest
+from django.db import connection
+from django.db.models import Prefetch
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from django.utils.translation import gettext as _
 from rest_framework.permissions import AllowAny
@@ -36,6 +39,8 @@ from approval.services.approval import (
     resolve_level_users,
     resolve_rule,
 )
+from approval.services.approval.chains import PENDING_STEPS_ATTR, pending_steps_prefetch
+from approval.views.approval import ApprovalRequestViewSet
 from common.core.approval import ApprovalRequired
 from common.core.response import ApiResponse
 from identity.models import DeptInfo, UserInfo, UserRole
@@ -487,6 +492,67 @@ class TestApproveType:
         # 会签已通过者不再可操作（前端按钮自然消失），未处理者仍可操作
         assert can_act(record, chain_users[0]) is False
         assert can_act(record, chain_users[1]) is True
+
+
+class TestCanActPrefetch:
+    """列表 can_act 的取数口径：预取后查询数与行数无关，判定结果与逐行查询一致。"""
+
+    @staticmethod
+    def _flags_and_queries(queryset, user):
+        with CaptureQueriesContext(connection) as captured:
+            rows = list(queryset)
+            flags = [can_act(row, user) for row in rows]
+        return flags, len(captured.captured_queries)
+
+    def _make_records(self, applicant, users, count):
+        _enable_interception()
+        _make_multi_rule("AND", [user.username for user in users[:2]], users[2].username)
+        # 路径逐条不同：同指纹在途单会被复用（防重复提交），无法造出多行
+        for index in range(count):
+            assert _dispatch_delete(applicant, path=f"/api/test/{index + 1}").status_code == 412
+        return ApprovalRequest.objects.filter(creator=applicant)
+
+    def test_list_queryset_carries_prefetch(self):
+        """列表 queryset 必须携带级次/动作预取，否则 can_act 回落到逐行查询。"""
+        view = ApprovalRequestViewSet()
+        view.action = "list"
+        lookups = view.optimize_queryset(ApprovalRequest.objects.all())._prefetch_related_lookups
+        assert "current_assignees" in lookups
+        assert any(isinstance(item, Prefetch) and item.prefetch_to == PENDING_STEPS_ATTR for item in lookups)
+
+    def test_query_count_independent_of_rows(self, applicant, chain_users):
+        records = self._make_records(applicant, chain_users, 4)
+        prefetch = pending_steps_prefetch()
+        approver = chain_users[0]
+
+        flags_one, queries_one = self._flags_and_queries(
+            records[:1].prefetch_related("current_assignees", prefetch), approver
+        )
+        flags_many, queries_many = self._flags_and_queries(
+            records.prefetch_related("current_assignees", prefetch), approver
+        )
+
+        assert flags_one == [True]
+        assert flags_many == [True] * 4
+        # 行数翻 4 倍，查询数不变（主查询 + 候选人 / 级次 / 动作三条预取）
+        assert queries_many == queries_one
+
+    def test_prefetch_matches_per_row_queries(self, applicant, chain_users):
+        """同一批数据：预取路径零查询、旧逐行路径每行 3 条，且结论一致。"""
+        records = self._make_records(applicant, chain_users, 3)
+        approver = chain_users[0]
+        prefetched = list(records.prefetch_related("current_assignees", pending_steps_prefetch()))
+        plain = list(records)
+
+        with CaptureQueriesContext(connection) as captured:
+            flags_prefetched = [can_act(row, approver) for row in prefetched]
+        assert len(captured.captured_queries) == 0
+
+        with CaptureQueriesContext(connection) as captured:
+            flags_plain = [can_act(row, approver) for row in plain]
+        assert len(captured.captured_queries) == 3 * len(plain)
+
+        assert flags_prefetched == flags_plain == [True] * len(plain)
 
 
 class TestChainCasLostRace:

@@ -310,7 +310,8 @@ def tracked_chat_stream(
             record_usage(
                 user,
                 feature,
-                usage=client.last_usage if ok else None,
+                # 中断/失败路径同样记录已产生的用量：供应商已计费的 token 不能漏账
+                usage=getattr(client, "last_usage", None),
                 duration_ms=int((time.monotonic() - started) * 1000),
                 ok=ok,
                 detail=detail,

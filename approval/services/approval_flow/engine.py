@@ -114,7 +114,8 @@ def _normalized_node_assignees(
             return None, str(_("Please select an approver for node {}").format(node.name))
         from django.db.models import Q
 
-        pks = [int(text) for text in identifiers if text.isdigit() and len(text) <= 18]
+        # isdecimal 而非 isdigit：上标数字（如「²」）.isdigit 为真但 int() 抛错
+        pks = [int(text) for text in identifiers if text.isdecimal() and len(text) <= 18]
         query = Q(username__in=identifiers)
         if pks:
             query |= Q(pk__in=pks)

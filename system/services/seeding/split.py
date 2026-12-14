@@ -72,15 +72,72 @@ def write_buckets(
     *,
     root: Path | str | None = None,
     manifests: Mapping[str, SeedManifest] | None = None,
+    layers: Iterable[str] | None = None,
 ) -> list[Path]:
-    """把分好的行写回各层文件（``root`` 供导出到自定义目录/测试使用）。"""
+    """把分好的行写回各层文件（``root`` 供导出到自定义目录/测试使用）。
+
+    ``layers`` 是本次允许写盘的层（缺省只有分到行的层）：某层该模型的行全部迁走后，
+    该层仍要落一个**空列表文件**——否则旧行留在原层，下次装载会把它当成归属层之外的
+    副本（同主键跨层，谁生效取决于装载顺序）。从未承载过该模型的层不产生空文件。
+    """
 
     base = Path(root) if root is not None else Path(settings.PROJECT_DIR)
+    targets = sorted(set(layers) if layers is not None else set(buckets))
     written: list[Path] = []
-    for app in sorted(buckets):
-        for model, rows in buckets[app].items():
+    for app in targets:
+        model_rows = buckets.get(app, {})
+        for model, rows in model_rows.items():
             written.append(write_layer_model(base, app, model, rows, manifests=manifests))
+        # 迁空层：本层此前承载过该模型（规范文件在盘上或清单登记），本次一行不剩
+        for model in SPLIT_MODELS:
+            if model in model_rows or not layer_holds(base, app, model, manifests=manifests):
+                continue
+            written.append(write_layer_model(base, app, model, [], manifests=manifests))
     return written
+
+
+def layer_holds(
+    base: Path,
+    app: str,
+    model: str,
+    *,
+    manifests: Mapping[str, SeedManifest] | None = None,
+) -> bool:
+    """该层此前是否承载过这个模型（规范文件在盘上，或清单里登记了同模型文件）。"""
+
+    if _layer_file(base, app, _filename(model)).is_file():
+        return True
+    manifest = (manifests or {}).get(app)
+    return manifest is not None and any(spec.model == model for spec in manifest.files)
+
+
+def drop_layer_rows(
+    base: Path,
+    app: str,
+    model: str,
+    pks: Iterable[str],
+    *,
+    manifests: Mapping[str, SeedManifest] | None = None,
+) -> Path | None:
+    """从某层同模型文件里移除指定主键的行（归属漂移后的旧层副本）。
+
+    只删该层的副本、保留同层其它行；文件不存在或没有命中时返回 ``None``。
+    """
+
+    path = _layer_file(base, app, _filename(model))
+    if not path.is_file():
+        return None
+    try:
+        rows = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    if not isinstance(rows, list):
+        return None
+    wanted = {str(pk) for pk in pks}
+    kept = [row for row in rows if not isinstance(row, dict) or str(row.get("pk")) not in wanted]
+    if len(kept) == len(rows):
+        return None
+    return write_layer_model(base, app, model, kept, manifests=manifests)
 
 
 def write_layer_model(

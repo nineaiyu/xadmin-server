@@ -216,3 +216,36 @@ class TestModelSwitchBoundary:
         assert stats["model"] == "other-embed"
         assert stats["fresh"] == 1  # 变更文档已按新模型补齐
         assert stats["stale"] == 1  # 未变更文档保持旧模型（向量通道跳过，词频兜底）
+
+
+class TestDeliveryFailureReleasesLock:
+    """投递失败（broker 不可用 / eager 执行异常）必须立即释放单飞锁。"""
+
+    def test_eager_delivery_failure_releases_lock(self, settings, monkeypatch):
+        settings.CELERY_TASK_ALWAYS_EAGER = True
+        _make_embedding_profile()
+
+        from ai.models.ai import AiKnowledgeDocument
+
+        doc = AiKnowledgeDocument.objects.create(
+            path="upload/deliver-fail.md",
+            source_type=AiKnowledgeDocument.SourceType.UPLOAD,
+            title="deliver-fail",
+            content=CONTENT_V1,
+        )
+        AiKnowledgeChunk.objects.create(
+            source_path=doc.path, chunk_index=0, content=CONTENT_V1, content_hash="deliver-fail-hash", title="x"
+        )
+
+        released: list[int] = []
+        monkeypatch.setattr("ai.services.knowledge.embedding_progress.try_acquire_lock", lambda: True)
+        monkeypatch.setattr("ai.services.knowledge.embedding_progress.release_lock", lambda: released.append(1))
+
+        def boom(*args, **kwargs):
+            raise RuntimeError("broker down")
+
+        monkeypatch.setattr("ai.tasks.build_embeddings_task", SimpleNamespace(apply=boom, apply_async=boom))
+
+        with pytest.raises(RuntimeError, match="broker down"):
+            schedule_auto_rebuild(doc)
+        assert released == [1], "投递失败必须立即释放锁，不能挂满 TTL"

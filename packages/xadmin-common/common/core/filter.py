@@ -34,20 +34,41 @@ logger = get_logger(__name__)
 # 授权池缓存：版本号在数据权限 / 部门 / 授权关系变更时自增（system/signal_handler.py 与
 # identity/signal_handler.py），
 # 让既有缓存条目立即不可达；TTL 仅兜底。缓存后端异常时静默回落直查，不影响权限结果。
+# 键名走 CACHE_KEY_TEMPLATE（宿主可配前缀）：多环境共用同一 Redis 库时按前缀隔离，
+# 否则一个环境的版本自增 / 失效会顶掉另一个环境的授权池；模板未配置回落本模块默认名。
 GRANTS_CACHE_VERSION_KEY = "data_permission_grants_version"
+GRANTS_CACHE_KEY = "data_permission_grants"
 GRANTS_CACHE_TTL = 300
+
+
+def _grants_cache_prefix(name: str, default: str) -> str:
+    """授权池缓存键前缀（模板未登记该键时回落模块默认名，键名不会失控）。"""
+    template = kernel_required_setting("CACHE_KEY_TEMPLATE")
+    return str(template.get(name, default) or default)
+
+
+def _grants_version_key() -> str:
+    """授权池版本号键（含宿主前缀）。"""
+    return _grants_cache_prefix("data_permission_grants_version_key", GRANTS_CACHE_VERSION_KEY)
+
+
+def _grants_cache_key(version: Any, object_pk: Any, dept_pk: Any, menu_pk: Any, scope_key: str) -> str:
+    """授权池条目键（含宿主前缀）：与版本号键同命名空间，隔离口径一致。"""
+    prefix = _grants_cache_prefix("data_permission_grants_key", GRANTS_CACHE_KEY)
+    return f"{prefix}_{version}_{object_pk}_{dept_pk}_{menu_pk}_{scope_key}"
 
 
 def invalidate_data_permission_grants_cache() -> None:
     """失效授权池缓存（数据权限 / 部门 / 用户或部门-授权关系变更时调用）。"""
+    version_key = _grants_version_key()
     try:
-        cache.incr(GRANTS_CACHE_VERSION_KEY)
+        cache.incr(version_key)
     except ValueError:
         # 版本键不存在（尚未初始化 / 被清理）：写入不可复现的随机值，让任何旧版本
         # 条目全部不可达。固定初值会在版本键被 LRU 驱逐后重新命中撤销前的快照
         # （fail-open 方向，已撤销的数据权限继续放行）。
         try:
-            cache.set(GRANTS_CACHE_VERSION_KEY, uuid.uuid4().int, None)
+            cache.set(version_key, uuid.uuid4().int, None)
         except Exception:  # noqa: BLE001 数据权限缓存故障降级并告警，不阻断查询
             logger.warning("reset data permission grants cache version failed", exc_info=True)
     except Exception:  # noqa: BLE001 数据权限缓存故障降级并告警，不阻断查询
@@ -56,8 +77,9 @@ def invalidate_data_permission_grants_cache() -> None:
 
 def _grants_cache_version() -> Any:
     """当前授权池缓存版本号；缓存不可用时返回 None（调用方跳过缓存直查）。"""
+    version_key = _grants_version_key()
     try:
-        version = cache.get(GRANTS_CACHE_VERSION_KEY)
+        version = cache.get(version_key)
     except Exception:  # noqa: BLE001 数据权限缓存故障降级并告警，不阻断查询
         logger.warning("read data permission grants cache version failed", exc_info=True)
         return None
@@ -66,7 +88,7 @@ def _grants_cache_version() -> Any:
         # 同版本条目会重新可达（fail-open），随机值保证旧条目永不复用。
         version = uuid.uuid4().int
         try:
-            cache.set(GRANTS_CACHE_VERSION_KEY, version, None)
+            cache.set(version_key, version, None)
         except Exception:  # noqa: BLE001 数据权限缓存故障降级并告警，不阻断查询
             logger.warning("init data permission grants cache version failed", exc_info=True)
     return version
@@ -83,7 +105,7 @@ def _load_grants(user_obj: Any, dq: Any, scope_key: str = "") -> Any:
     dept_pk = dept.pk if dept and dept.pk else ""
     menu_pk = getattr(user_obj, "menu", None) or ""
     version = _grants_cache_version()
-    cache_key = f"data_permission_grants_{version}_{user_obj.pk}_{dept_pk}_{menu_pk}_{scope_key}"
+    cache_key = _grants_cache_key(version, user_obj.pk, dept_pk, menu_pk, scope_key)
     if version is not None:
         try:
             cached = cache.get(cache_key)

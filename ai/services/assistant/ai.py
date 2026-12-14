@@ -140,20 +140,21 @@ def _last_user_question(history: list[dict[str, str]] | None) -> str:
     return ""
 
 
-def _retrieve_with_context(question: str, history: list[dict[str, str]] | None) -> list[Any]:
+def _retrieve_with_context(question: str, history: list[dict[str, str]] | None, user: Any = None) -> list[Any]:
     """检索（追问增强）：先按当前问题检索；无命中且有历史时拼上一轮提问重试一次。
 
     指代不明的追问（「那它的默认值呢？」）单独检索几乎必空——拼接上一轮
     提问后给检索一次命中机会；两次都空则交由调用方走通用对话降级。
+    ``user`` 透传检索层做知识库可见域收口（上传文档默认仅本人/数据权限可见）。
     """
-    retrieved = retrieve(question)
+    retrieved = retrieve(question, user=user)
     if retrieved:
         return retrieved
     prior = _last_user_question(history)
     if prior and prior != question:
         # 上一轮提问截半保留：合并后再按问题长度上限截断，保证当前问题完整不丢
         merged = f"{prior[: MAX_QUESTION_LENGTH // 2]} {question}"[:MAX_QUESTION_LENGTH]
-        return retrieve(merged)
+        return retrieve(merged, user=user)
     return []
 
 
@@ -214,7 +215,7 @@ def _prepare_rag(question: str, user: Any = None, history: list[dict[str, str]] 
     if quota:
         raise DjangoValidationError(quota)
 
-    retrieved = _retrieve_with_context(question, history)
+    retrieved = _retrieve_with_context(question, history, user=user)
     if not retrieved:
         # 知识库无命中：降级为通用对话（问答不再因知识库缺内容而拒绝），
         # sources 为空表示回答无文档出处（前端不渲染出处区）。

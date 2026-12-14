@@ -360,16 +360,20 @@ def _validate_user_value(item: dict[str, Any], value: Any, label: str) -> str | 
     numeric = []
     for identifier in identifiers:
         lookup.add(identifier)
-        if identifier.isdigit() and len(identifier) <= 18:
+        # isdecimal 而非 isdigit：上标数字（如「²」）.isdigit 为真但 int() 抛错
+        if identifier.isdecimal() and len(identifier) <= 18:
             numeric.append(int(identifier))
     from django.db.models import Q
 
     query = Q(username__in=lookup)
     if numeric:
         query |= Q(pk__in=numeric)
-    found = set(UserInfo.objects.filter(query, is_active=True).values_list("username", flat=True))
-    found_numeric = set(str(pk) for pk in UserInfo.objects.filter(query, is_active=True).values_list("pk", flat=True))
-    missing = [identifier for identifier in identifiers if identifier not in found and identifier not in found_numeric]
+    # 一次取 (username, pk)：主键与用户名两种引用形态共用同一结果集（同一 query 不重复查库）
+    found: set[str] = set()
+    for username, pk in UserInfo.objects.filter(query, is_active=True).values_list("username", "pk"):
+        found.add(str(username))
+        found.add(str(pk))
+    missing = [identifier for identifier in identifiers if identifier not in found]
     if missing:
         return str(_("Field {} user does not exist or is disabled").format(label))
     return None

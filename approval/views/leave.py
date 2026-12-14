@@ -26,6 +26,7 @@ from approval.serializers.leave import LeaveSerializer
 from approval.utils.leave import cancel_leave, leave_conflict_queryset, leave_stats, submit_leave
 from common.core.filter import BaseFilterSet
 from common.core.modelset import BaseModelSet
+from common.core.modelset.batch import normalize_pks
 from common.core.response import ApiResponse
 from common.swagger.utils import get_default_response_schema
 
@@ -121,10 +122,13 @@ class LeaveViewSet(BaseModelSet):
         审批中/已批准的申请不删除，但必须进入失败明细，避免管理员误以为全部删除。
         """
         pks = request.data if isinstance(request.data, (list, tuple)) else []
+        # 主键类型安全归一：非法 UUID 直接进 filter 会在求值时抛 Django ValidationError
+        # （DRF 处理器覆盖不到 → 500）；非法项交回基类归一流程记入失败明细
+        valid_pks, _invalid = normalize_pks(Leave, pks)
         protected = {
             str(pk)
             for pk in self.get_queryset()
-            .filter(pk__in=pks, status__in=[Leave.Status.PENDING, Leave.Status.APPROVED])
+            .filter(pk__in=valid_pks, status__in=[Leave.Status.PENDING, Leave.Status.APPROVED])
             .values_list("pk", flat=True)
         }
         self.queryset = self.queryset.exclude(status__in=[Leave.Status.PENDING, Leave.Status.APPROVED])

@@ -93,6 +93,22 @@ class TestConditionAndAssignee:
         # 未知运算符：跳过该节点
         assert eval_condition({"field": "amount", "op": "unknown", "value": 1}, data) is False
 
+    def test_eval_condition_contains_missing_value_fail_closed(self):
+        """缺值不参与 contains 比较：str(None) 会让「Non」这类子串恒真。"""
+        assert eval_condition({"field": "missing", "op": "contains", "value": "Non"}, {}) is False
+        assert eval_condition({"field": "reason", "op": "contains", "value": "出"}, {"reason": "出差"}) is True
+
+    def test_eval_condition_references_whitelist(self, monkeypatch):
+        """实现真正引用 CONDITION_OPS：收窄白名单后，原本支持的运算符也 fail-closed。"""
+        import approval.services.approval_flow.conditions as conditions
+
+        data = {"amount": 1500}
+        assert eval_condition({"field": "amount", "op": "gte", "value": 1000}, data) is True
+        monkeypatch.setattr(conditions, "CONDITION_OPS", ("eq", "ne"))
+        assert eval_condition({"field": "amount", "op": "gte", "value": 1000}, data) is False
+        # 白名单内的运算符不受影响
+        assert eval_condition({"field": "amount", "op": "ne", "value": 1000}, data) is True
+
     def test_resolve_assignees_by_type(self, applicant, approver, approver2):
         flow = make_flow()
         role_node = ApprovalFlowNode.objects.create(
@@ -193,6 +209,54 @@ class TestConditionAndAssignee:
         )
         assert validate_form(flow, {"amount": 100}) is None
         assert "金额" in validate_form(flow, {})
+
+    def test_validate_form_user_field_tolerates_non_decimal_digits(self):
+        """选人控件收到上标数字（isdigit 为真但 int() 抛错）按「用户不存在」拒绝。"""
+        flow = ApprovalFlow.objects.create(
+            name="选人",
+            code="pick_user",
+            form_schema=[{"key": "pick", "label": "选人", "type": "user"}],
+        )
+        error = validate_form(flow, {"pick": "²"})
+        assert error is not None
+
+
+class TestNonDecimalDigitAssignees:
+    """主键解析的上标数字容错：isdigit 为真但 int() 抛错，必须按无候选人处理。"""
+
+    def test_field_assignee_non_decimal_digits(self, applicant):
+        flow = ApprovalFlow.objects.create(name="字段审批人", code="field_digit", is_active=True)
+        node = ApprovalFlowNode.objects.create(
+            flow=flow,
+            name="字段",
+            order=1,
+            assignee_type=ApprovalFlowNode.AssigneeType.FIELD,
+            assignee_value="approvers",
+        )
+        assert resolve_assignees(node, applicant, {"approvers": "²"}) == []
+
+    def test_select_assignee_non_decimal_digits(self, applicant):
+        flow = ApprovalFlow.objects.create(name="自选审批人", code="select_digit", is_active=True)
+        node = ApprovalFlowNode.objects.create(
+            flow=flow,
+            name="自选",
+            order=1,
+            assignee_type=ApprovalFlowNode.AssigneeType.SELECT,
+            assignee_value="",
+        )
+        assert resolve_assignees(node, applicant, {}, {"1": ["²"]}) == []
+
+    def test_create_instance_rejects_non_decimal_digit_selection(self, applicant):
+        """发起链路自选审批人的主键解析同样按「不存在」拒绝，而不是抛 ValueError。"""
+        flow = make_flow(
+            code="select_digit_create",
+            nodes=[{"name": "自选", "assignee_type": ApprovalFlowNode.AssigneeType.SELECT, "assignee_value": ""}],
+        )
+        instance, error = create_instance(
+            flow=flow, applicant=applicant, title="自选单", form_data={}, node_assignees={"1": ["²"]}
+        )
+        assert instance is None
+        assert error
 
 
 class TestEngineFlow:

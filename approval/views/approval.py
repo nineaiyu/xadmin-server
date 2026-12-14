@@ -29,6 +29,7 @@ from approval.services.approval import (
     cancel_request,
     pending_count_for,
     pending_queryset_for,
+    pending_steps_prefetch,
     reject_request,
 )
 from approval.utils.approval_mfa import ensure_approval_action_confirmed
@@ -105,8 +106,9 @@ class ApprovalRequestViewSet(
     ordering = ["-created_time"]
     ordering_fields = ["created_time"]
     select_related_fields = ("creator", "approver")
-    # current_assignees（当前级候选人投影）列表逐行展示：prefetch 避免 N+1
-    prefetch_related_fields = ("current_assignees",)
+    # current_assignees（当前级候选人投影）列表逐行展示：prefetch 避免 N+1；
+    # pending_steps 为 can_act 的级次/动作预取（同样逐行消费，见 chains.pending_steps_prefetch）
+    prefetch_related_fields = ("current_assignees", pending_steps_prefetch())
 
     def get_serializer_class(self) -> Any:
         # 详情额外返回 steps（多级审批链进度），列表保持轻量

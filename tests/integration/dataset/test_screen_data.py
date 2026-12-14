@@ -250,6 +250,63 @@ class TestCollectScreenCards:
         screen = _make_screen(superuser)
         assert collect_screen_cards(screen) == []
 
+    def test_metric_pane_keeps_configured_grouping(self, superuser, dataset):
+        """指标卡窗格的分组按窗格配置下发（保存侧校验并落库的字段，推送侧不得丢弃）。"""
+        screen = _make_screen(
+            superuser,
+            layout=[
+                {
+                    "pk": "m1",
+                    "type": "metric",
+                    "x": 0,
+                    "y": 0,
+                    "w": 3,
+                    "h": 2,
+                    "dataset": str(dataset.pk),
+                    "metric": "count",
+                    "group_by": "username",
+                },
+            ],
+        )
+        refs = collect_screen_cards(screen)
+        assert [(ref["group_by"], ref["date_trunc"]) for ref in refs] == [("username", "")]
+
+        payloads = build_screen_data_payload(superuser, screen, rev=1)
+        data = payloads[0]["cards"][0]["data"]
+        # 分组口径：series 按分组字段展开（带原始值 raw，供下钻），不是单桶 Total
+        assert data["name"] == "username"
+        assert data["series"]
+        assert all("raw" in item for item in data["series"])
+
+    def test_metric_pane_keeps_configured_trend_bucket(self, superuser, dataset):
+        """指标卡窗格的时间桶同样按配置下发：按日分桶的趋势序列（无 raw 单值语义）。"""
+        screen = _make_screen(
+            superuser,
+            layout=[
+                {
+                    "pk": "m1",
+                    "type": "metric",
+                    "x": 0,
+                    "y": 0,
+                    "w": 3,
+                    "h": 2,
+                    "dataset": str(dataset.pk),
+                    "metric": "count",
+                    "group_by": "created_time",
+                    "date_trunc": "day",
+                },
+            ],
+        )
+        ref = collect_screen_cards(screen)[0]
+        assert (ref["group_by"], ref["date_trunc"]) == ("created_time", "day")
+
+        payloads = build_screen_data_payload(superuser, screen, rev=1)
+        data = payloads[0]["cards"][0]["data"]
+        assert data["name"] == "created_time"
+        assert data["series"]
+        # 日桶名形如 2026-12-14（趋势序列无 raw）
+        assert all(len(str(item["name"])) == 10 and "raw" not in item for item in data["series"])
+
     def test_free_canvas_panes_expand_like_grid(self, dashboard_a, dashboard_b, superuser):
         """自由画布按同一展开口径：自由载荷非空优先，栅格载荷不参与。"""
         screen = _make_screen(
@@ -354,6 +411,22 @@ class TestBuildScreenDataPayload:
         assert [error["card"] for error in payload["errors"]] == ["c1", "c2"]
         assert all(error["detail"] for error in payload["errors"])
         assert payload["cards"] == []
+
+    def test_malformed_dataset_reference_keeps_frame(self, dashboard_a, superuser):
+        """帧内混入非法数据集主键：只该卡进 errors，其余卡正常出帧（不整帧失败）。
+
+        历史布局 / 手改数据里的脏主键若直接进 in_bulk 会抛 ValidationError，
+        整帧（含同一屏的其余卡片）都会收不到数据。
+        """
+        dashboard_a.layout.append({"id": "c9", "dataset": "not-a-uuid", "title": "脏引用", "chart_type": "number"})
+        dashboard_a.save(update_fields=["layout"])
+        screen = _make_screen(superuser, [dashboard_a])
+
+        payloads = build_screen_data_payload(superuser, screen, rev=1)
+
+        assert [card["card"] for card in payloads[0]["cards"]] == ["c1", "c2"]
+        assert [error["card"] for error in payloads[0]["errors"]] == ["c9"]
+        assert payloads[0]["errors"][0]["detail"]
 
     def test_empty_screen_builds_no_frames(self, superuser):
         screen = _make_screen(superuser)
@@ -614,6 +687,24 @@ class TestCarouselPageState:
         screen = _make_screen(superuser, [dashboard_a, dashboard_b])
         payloads = build_screen_data_payload(superuser, screen, rev=1, page_index=None)
         assert len(payloads) == 2
+
+    def test_page_index_follows_screen_dashboard_order(self, dashboard_a, dashboard_b, superuser):
+        """页序 = ``screen.dashboards``（翻页清单 / switch、page 指令的 index 坐标系）。
+
+        清单首位仪表盘没有卡片时不得让后续页整体前移：否则展示端上报第 0 页会收到
+        第 1 页的数据，而第 0 页永远收不到自己的帧。
+        """
+        from dataset.models.dataset import Dashboard
+
+        empty = Dashboard.objects.create(
+            name=f"空看板-{uuid.uuid4().hex[:6]}", layout=[], visibility="shared", creator=superuser
+        )
+        screen = _make_screen(superuser, [empty, dashboard_b])
+
+        payloads = build_screen_data_payload(superuser, screen, rev=1, page_index=0)
+
+        assert [payload["dashboard"] for payload in payloads] == [str(empty.pk)]
+        assert payloads[0]["cards"] == []
 
     def test_canvas_ignores_page_index(self, dashboard_a, dashboard_b, superuser):
         screen = _make_screen(

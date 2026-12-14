@@ -75,6 +75,8 @@ class AnalysisMixin(FieldPlanMixin, SeedIngestMixin):
         model_snake = self._snake(model.__name__)
         app_label = model._meta.app_label
         component = options["component"] or f"{app_label.title()}{model.__name__}"
+        if not re.fullmatch(r"[A-Za-z][A-Za-z0-9]{0,63}", component):
+            raise CommandError(f"--component 需以字母开头且仅含字母数字（如 DemoBook），收到：{component!r}")
         router_path = model_snake.replace("_", "-")
         ordering = self._parse_ordering(options)
         client_root = Path(options["frontend_root"]) if options["frontend_root"] else self._default_client_root()
@@ -94,8 +96,7 @@ class AnalysisMixin(FieldPlanMixin, SeedIngestMixin):
             "with_import_export": options["with_import_export"],
             "menu_icon": str(options.get("menu_icon") or "").strip(),
             "default_ordering": ordering or self._default_ordering(model),
-            # 只有确实会写前端词条时才把菜单标题落 key；--skip-frontend 或找不到
-            # 前端仓库时保留中文标题，避免生成一个无人翻译的 menus.<Component>
+            # 只有确实会写前端词条时才把菜单标题落 key；--skip-frontend 或找不到前端仓库时保留中文标题
             "use_locale_title": not options["skip_frontend"] and client_root is not None,
         }
         ctx.update(self._field_plan(model))

@@ -80,7 +80,7 @@ python manage.py upgrade_check                 # 存量库升级判定（含列�
 6. **错误码**：新增错误码先在 `docs/exception-handling.md` 登记；业务失败用 `ApiResponse` 的
    `code != 1000` + `detail`（前端依赖 `detail` 展示）。
 7. **i18n**：`_()` 文案必须补 `locale/zh/LC_MESSAGES/django.po` 译文（zh 门禁：无空译文 / 无 fuzzy / 无重复）。
-8. **行数门禁**：单文件 ≤ 500 行、单函数 ≤ 100 行；超限就按域拆分（本项目已拆分过多轮，照既有模式走）。
+8. **行数门禁**：单文件 ≤ 500 行、单函数 ≤ 100 有效代码行（剔除空行、纯注释行与 docstring）；超限就按域拆分（本项目已拆分过多轮，照既有模式走）。
 9. **缓存**：缓存键必须单文件前缀 + 登记（`scripts/check_cache_keys.py --strict`）。
 10. **模块裁剪**：新增模块入口要在 `ModuleSpec` 声明（含 `ws_routes` 归属），否则裁剪预设会漏。
 

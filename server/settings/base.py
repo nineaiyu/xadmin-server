@@ -263,6 +263,8 @@ from server.settings.storage import STORAGES  # noqa: E402,F401 可插拔存储�
 # （如指向异地同步目录。注意不要直接放备份卷根目录——db_backup.sh 的 prune_local 会按
 #  *.sql.gz / *.media.tar.gz / *.sha256 后缀清理存量文件，见 docs/ops/pitr.md「审计冷归档」）
 LOG_ARCHIVE_DIR = os.environ.get("LOG_ARCHIVE_DIR") or os.path.join(DATA_DIR, "log_archive")
+# 未消费验证码 ticket 名额的 IP 聚合前缀（0 = 精确 IP；NAT / 代理出口可设 24 等网段前缀）
+CAPTCHA_QUOTA_IP_PREFIX = int(os.environ.get("CAPTCHA_QUOTA_IP_PREFIX", "0") or 0)
 FILE_UPLOAD_SIZE = CONFIG.FILE_UPLOAD_SIZE
 PICTURE_UPLOAD_SIZE = CONFIG.PICTURE_UPLOAD_SIZE
 FILE_UPLOAD_HANDLERS = [

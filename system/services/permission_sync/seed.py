@@ -25,13 +25,20 @@ def write_field_seed_layers(manifests: Any = None, apps: Any = None) -> Any:
 
     ``apps`` 限定只写这些应用（默认全部）；平台层行需显式包含 ``"platform"``。
     返回 ``[(层, 相对路径, 行数), ...]``，供命令输出。写入使用 ``merge=True``，
-    保留同层其它行。
+    保留同层其它行；**归属漂移的旧层副本会被删除**（同一主键只允许留在归属层），
+    否则 merge 只增不删，装载顺序会决定旧层与新层谁生效。
     """
     from django.conf import settings
 
     from identity.services import UserRole
     from system.models import FieldPermission, ModelLabelField
-    from system.services.seeding import PLATFORM, discover, read_model_rows, row_owners, write_layer_model
+    from system.services.seeding import (
+        PLATFORM,
+        discover,
+        read_model_rows,
+        row_owners,
+        write_layer_model,
+    )
 
     from .declarations import RUNTIME_PERMISSION_PREFIXES
 
@@ -52,6 +59,7 @@ def write_field_seed_layers(manifests: Any = None, apps: Any = None) -> Any:
         grouped: dict[str, list[dict[str, Any]]] = {}
         for entry in entries:
             grouped.setdefault(owners.get(str(entry["pk"]), PLATFORM), []).append(entry)
+        _drop_drifted_copies(base, model, grouped, manifests)
         for app, rows in sorted(grouped.items()):
             if selected is not None and app not in selected:
                 continue
@@ -72,6 +80,28 @@ def write_field_seed_layers(manifests: Any = None, apps: Any = None) -> Any:
     )
     flush("system.fieldpermission", permission_entries, context={"system.menu": menu_rows})
     return written
+
+
+def _drop_drifted_copies(base: Path, model: str, grouped: dict[str, list[dict[str, Any]]], manifests: Any) -> None:
+    """按目标归属收敛：同一主键只允许留在归属层，旧层副本先校验后删除。
+
+    先在单个事务内逐层核对「本层确有该主键、且目标归属不是本层」，再整文件重写
+    （``merge=False`` 的权威写入：只保留本层其它行）。归属漂移（A → B）时若不清旧层，
+    装载顺序会决定谁生效——同主键跨层只有覆盖，没有告警之外的保障。
+    """
+
+    from django.db import transaction
+
+    from system.services.seeding import PLATFORM, drop_layer_rows
+
+    targets = {str(row["pk"]): app for app, rows in grouped.items() for row in rows}
+    if not targets:
+        return
+    with transaction.atomic():
+        for app in [PLATFORM, *sorted(manifests)]:
+            stale = [pk for pk, owner in targets.items() if owner != app]
+            if stale:
+                drop_layer_rows(base, app, model, stale, manifests=manifests)
 
 
 def detect_indent(text: Any, default: Any = 1) -> Any:

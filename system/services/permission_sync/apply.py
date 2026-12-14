@@ -89,9 +89,20 @@ def plan_binding_fixes(routes: Any, perms: Any) -> Any:
     for route in routes:
         route_by_path[route.url] = route
         route_by_path[route.url.rstrip("$")] = route
+    perms = list(perms)
     fixes = []
     # 同一视图的模型绑定只查一次：逐个权限点回表会把数百个权限点放大成数百条查询
     root_cache: dict[frozenset[str], set[Any]] = {}
+    # 现存绑定同样一次读回：``perm.model.values_list()`` 是 m2m，逐权限点读会把
+    # 全量同步（种子收尾 / post_upgrade 每次升级）放大成数百条小往返
+    current_by_menu: dict[Any, set[Any]] = {}
+    menu_ids = [perm.pk for perm in perms]
+    if menu_ids:
+        through = Menu.model.through
+        for menu_id, field_id in through.objects.filter(menu_id__in=menu_ids).values_list(
+            "menu_id", "modellabelfield_id"
+        ):
+            current_by_menu.setdefault(menu_id, set()).add(field_id)
     for perm in perms:
         if str(perm.pk).startswith(RUNTIME_PERMISSION_PREFIXES):
             # 运行时模块权限点（演示示例等）：绑定由模块自身的种子命令维护
@@ -104,7 +115,7 @@ def plan_binding_fixes(routes: Any, perms: Any) -> Any:
         action = (route.actions or {}).get((perm.method or "").lower())
         if not action:
             continue
-        current = set(perm.model.values_list("pk", flat=True))
+        current = current_by_menu.get(perm.pk, set())
         if action in CRUD_BIND_ACTIONS:
             labels = frozenset(related_model_labels(route.view_cls))
             if labels not in root_cache:

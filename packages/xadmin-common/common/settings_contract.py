@@ -240,7 +240,7 @@ KERNEL_SETTINGS: dict[str, KernelSetting] = {
     "CACHE_KEY_TEMPLATE": KS(
         "dict[str, str]",
         "缓存键模板表（token 黑名单 / 待办状态等跨组件共享键名）",
-        consumers=("cache/channel.py", "cache/storage.py"),
+        consumers=("cache/channel.py", "cache/storage.py", "core/filter.py"),
     ),
     "SIMPLE_JWT": KS(
         "dict[str, Any]",

@@ -9,9 +9,11 @@
 """
 
 import datetime
+import uuid
 
 import pytest
 from django.utils import timezone
+from django.utils.translation import gettext as _gettext
 
 from approval.models.approval import ApprovalFlowNode, ApprovalInstance, ApprovalNodeTask
 from approval.services.approval_flow import (
@@ -322,6 +324,21 @@ class TestReturnToNode:
         assert not ok
         instance.refresh_from_db()
         assert instance.current_node.order == 1
+
+    def test_return_with_malformed_task_pk_rejected(self, applicant, approver):
+        """非法 task 主键在引擎入口归一为「任务不存在」：畸形值不送进 ORM（否则 500）。"""
+        instance = self._two_node_instance(applicant)
+        expected = str(_gettext("The task does not exist"))
+        for bad_value in ("not-a-uuid", "123", object()):
+            ok, detail = return_instance(instance, approver, "退回", task_pk=bad_value)
+            assert ok is False
+            assert expected in str(detail)
+        # 合法 UUID 但不属本实例：同一文案，实例状态不受影响
+        ok, detail = return_instance(instance, approver, "退回", task_pk=str(uuid.uuid4()))
+        assert ok is False
+        assert expected in str(detail)
+        instance.refresh_from_db()
+        assert instance.status == ApprovalInstance.Status.PENDING
 
     def test_return_first_node_has_no_target(self, applicant, approver):
         instance = self._two_node_instance(applicant)

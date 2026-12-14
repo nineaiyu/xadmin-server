@@ -1,7 +1,7 @@
 from typing import Any
 
 from django.apps import AppConfig
-from django.db.models.signals import m2m_changed, post_migrate, post_save
+from django.db.models.signals import m2m_changed, post_migrate, post_save, pre_save
 from django.dispatch import receiver
 from django.utils.functional import LazyObject
 
@@ -71,8 +71,38 @@ def invalid_notify_caches(instance: Any, pk_set: Any) -> None:
             SiteMessageUtil.push_notice_messages(instance, set(pks))
 
 
+PUBLISH_STATE_ATTR = "_notifications_publish_before_save"
+
+
+@receiver(pre_save, sender=MessageContent)  # type: ignore[untyped-decorator]  # 第三方装饰器（celery / django / DRF）无类型存根：函数自身标注完整，此处不因装饰器降级
+def capture_notice_publish_state(sender: Any, instance: Any, **kwargs: Any) -> None:
+    """记录保存前的 publish 值，供 post_save 判定「是否首次进入已发布状态」。
+
+    新建实例记为 False（post_save 的 created 已单独覆盖该分支）。
+    """
+    if instance._state.adding or not instance.pk:
+        setattr(instance, PUBLISH_STATE_ATTR, False)
+        return
+    previous = MessageContent.all_objects.filter(pk=instance.pk).values_list("publish", flat=True).first()
+    setattr(instance, PUBLISH_STATE_ATTR, bool(previous))
+
+
+def notice_publish_transitioned(instance: Any, created: bool) -> bool:
+    """扇出判定：仅「新建」或「publish 由 False 转 True」才推送接收人。
+
+    旧实现每次保存都扇出，编辑公告正文 / 再次点发布都会给全员再推一次。
+    接收人变更由 m2m_changed 路径负责，不受此判定影响。
+    """
+    if created:
+        return True
+    return bool(instance.publish) and not getattr(instance, PUBLISH_STATE_ATTR, False)
+
+
 @receiver(post_save, sender=MessageContent)  # type: ignore[untyped-decorator]  # 第三方装饰器（celery / django / DRF）无类型存根：函数自身标注完整，此处不因装饰器降级
-def clean_notify_cache_handler_post_save(sender: Any, instance: Any, **kwargs: Any) -> None:
+def clean_notify_cache_handler_post_save(sender: Any, instance: Any, created: bool = False, **kwargs: Any) -> None:
+    if not notice_publish_transitioned(instance, created):
+        logger.debug("notice fan-out skipped: content=%s created=%s publish=%s", instance.pk, created, instance.publish)
+        return
     pk_set = None
     if instance.notice_type == MessageContent.NoticeChoices.NOTICE:
         if instance.publish:

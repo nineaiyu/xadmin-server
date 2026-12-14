@@ -202,6 +202,14 @@ class TestDiscussion:
         assert resp.data["code"] == 1000, resp.data
         assert not instance.comments.exists()
 
+    def test_delete_comment_with_invalid_pk(self, api_client, superuser, applicant, approver):
+        """非法评论主键按「不存在」返回，不进 ORM 触发 500。"""
+        instance = self._make_instance(applicant, approver)
+        api_client.force_authenticate(user=superuser)
+        resp = api_client.post(f"{INSTANCES_URL}/{instance.pk}/comment/delete", {"pk": "not-a-uuid"}, format="json")
+        assert resp.status_code == 200
+        assert resp.data["code"] == 1004
+
     def test_comment_on_missing_instance(self, auth_client):
         resp = auth_client.post(
             f"{INSTANCES_URL}/00000000-0000-0000-0000-000000000000/comment", {"content": "x"}, format="json"

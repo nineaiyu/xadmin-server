@@ -264,6 +264,25 @@ class TestUniqueChecks:
         """
         assert {names for names, _ in _unique_checks(ModelLabelField)} == {("field_type", "name", "parent")}
 
+    def test_same_fields_with_different_conditions_are_kept(self):
+        """同字段、不同条件的两条约束是两个独立的部分唯一索引，不得被去重合并掉。"""
+        from types import SimpleNamespace
+
+        from django.db.models import Q, UniqueConstraint
+
+        stub = SimpleNamespace(
+            _meta=SimpleNamespace(
+                label_lower="demo.model",
+                concrete_fields=[],
+                constraints=[
+                    UniqueConstraint(fields=["code"], condition=Q(deleted_at__isnull=True), name="uniq_active"),
+                    UniqueConstraint(fields=["code"], condition=Q(deleted_at__isnull=False), name="uniq_deleted"),
+                ],
+                unique_together=[],
+            )
+        )
+        assert len(_unique_checks(stub)) == 2
+
     def test_modellabel_field_role_and_data_roots_are_independent(self):
         """ROLE 与 DATA 根节点同名不冲突；同 field_type 的真重复仍按冲突跳过。"""
         existing = ModelLabelField.objects.create(
@@ -319,6 +338,26 @@ class TestDetachMissingAuditUsers:
                     "model": "identity.userrole",
                     "pk": "5eed0012-0000-4000-8000-000000000002",
                     "fields": {"name": "演示角色", "code": "demo_role_2", "creator": superuser.pk},
+                }
+            ]
+        }
+        filtered, notes = detach_missing_audit_users(rows)
+        assert filtered["identity.userrole"][0]["fields"]["creator"] == superuser.pk
+        assert notes == []
+
+    def test_soft_deleted_creator_is_kept(self, superuser):
+        """进回收站的用户仍是有效外键，不能被判成缺失并置空审计字段。
+
+        ``loaddata`` 以 raw 保存，外键约束只看行是否还在；默认（软删过滤）管理器
+        会让每次装载都输出一条误导性的「创建人不存在」修剪说明，并把 creator 清空。
+        """
+        superuser.delete()
+        rows = {
+            "identity.userrole": [
+                {
+                    "model": "identity.userrole",
+                    "pk": "5eed0012-0000-4000-8000-000000000003",
+                    "fields": {"name": "演示角色", "code": "demo_role_3", "creator": superuser.pk},
                 }
             ]
         }

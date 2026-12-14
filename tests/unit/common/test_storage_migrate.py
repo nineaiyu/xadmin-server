@@ -11,8 +11,11 @@ import pytest
 from django.core.files.base import ContentFile
 from django.core.files.storage import FileSystemStorage
 
+from common.storage import MirrorStorage
 from file.models import UploadFile
 from file.utils.storage_migrate import (
+    get_remote_storage,
+    iter_upload_names,
     migrate_uploads,
     object_md5,
     summary_line,
@@ -37,6 +40,16 @@ def _create_upload(storage, name: str, content: bytes, creator=None) -> UploadFi
         creator=creator,
         modifier=creator,
     )
+
+
+class _DelegatingStorage:
+    """非 FileSystemStorage 的远端替身（对象存储不可用时命令会拒绝执行）。"""
+
+    def __init__(self, inner):
+        self.inner = inner
+
+    def __getattr__(self, item):
+        return getattr(self.inner, item)
 
 
 class TestMigrateUploads:
@@ -86,6 +99,48 @@ class TestMigrateUploads:
         assert stats["copied"] == 1
         assert target.exists("d/doc.txt") is False
 
+    def test_dry_run_reports_missing_source_and_conflict(self, tmp_path, superuser):
+        """预演与实跑同源判定：源端缺失 / 大小冲突不能被算成「待搬迁」后成功退出。"""
+        source = _make_storage(tmp_path, "src")
+        target = _make_storage(tmp_path, "dst")
+        _create_upload(source, "f/ok.txt", b"ok", superuser)
+        _create_upload(source, "f/conflict.txt", b"new", superuser)
+        target.save("f/conflict.txt", ContentFile(b"different-length"))
+        # DB 有记录、物理对象已不在（历史数据 / 人工清理）
+        UploadFile.objects.create(
+            filepath="f/gone.txt",
+            filename="gone.txt",
+            filesize=3,
+            md5sum=hashlib.md5(b"abc").hexdigest(),  # noqa: S324
+            creator=superuser,
+        )
+
+        stats = migrate_uploads(source, target, dry_run=True)
+        assert stats["scanned"] == 3
+        assert stats["copied"] == 1, "只有真正会搬迁的对象计入 copied"
+        assert stats["conflict"] == 1
+        assert stats["missing_source"] == 1
+        assert target.exists("f/ok.txt") is False
+        results = {detail["name"]: detail["result"] for detail in stats["details"]}
+        assert results == {"f/conflict.txt": "conflict", "f/gone.txt": "missing_source"}
+
+    def test_renamed_target_object_counts_as_failed(self, tmp_path, superuser):
+        """目标端把同名对象改名落盘时按失败处理，不留「已搬迁」假成功与错名副本。"""
+
+        class _RenamingStorage(FileSystemStorage):
+            def save(self, name, content, max_length=None):
+                return super().save(f"{name}.renamed", content, max_length)
+
+        source = _make_storage(tmp_path, "src")
+        target = _RenamingStorage(location=str(tmp_path / "dst"), base_url="/dst/")
+        _create_upload(source, "r/doc.txt", b"payload", superuser)
+
+        stats = migrate_uploads(source, target)
+        assert stats["copied"] == 0
+        assert stats["failed"] == 1
+        assert target.exists("r/doc.txt") is False
+        assert target.exists("r/doc.txt.renamed") is False, "错名副本应被清理"
+
     def test_limit_and_dedup(self, tmp_path, superuser):
         source = _make_storage(tmp_path, "src")
         target = _make_storage(tmp_path, "dst")
@@ -101,6 +156,76 @@ class TestMigrateUploads:
         _create_upload(source, "e/two.txt", b"two", superuser)
 
         assert migrate_uploads(source, target, limit=1)["scanned"] == 1
+
+
+def test_iter_upload_names_handles_empty_limits(tmp_path, superuser):
+    """limit 0 语义是空跑（不是「第一个」）；batch_size 0 不能把 iterator 参数弄崩。"""
+    source = _make_storage(tmp_path, "src")
+    _create_upload(source, "g/a.txt", b"a", superuser)
+
+    assert list(iter_upload_names(limit=0)) == []
+    assert [name for _pk, name in iter_upload_names(batch_size=0)] == ["g/a.txt"]
+
+
+class TestDetailsCap:
+    """失败 / 校验明细带上限：大表全冲突时不把逐条结果堆进内存。"""
+
+    def test_details_capped_while_counts_stay_complete(self, tmp_path, superuser, monkeypatch):
+        from file.utils import storage_migrate as util
+
+        monkeypatch.setattr(util, "MAX_DETAILS", 2)
+        source = _make_storage(tmp_path, "src")
+        target = _make_storage(tmp_path, "dst")
+        for index in range(5):
+            name = f"cap/{index}.txt"
+            _create_upload(source, name, b"new", superuser)
+            target.save(name, ContentFile(b"other-length-content"))
+
+        stats = util.migrate_uploads(source, target)
+
+        assert stats["conflict"] == 5, "统计口径不受明细上限影响"
+        assert len(stats["details"]) == 2
+        assert stats["details_truncated"] == 3
+        assert "truncated=3" in util.summary_line(stats, "push")
+
+    def test_no_truncation_marker_without_overflow(self, tmp_path, superuser):
+        source = _make_storage(tmp_path, "src")
+        target = _make_storage(tmp_path, "dst")
+        _create_upload(source, "cap/only.txt", b"new", superuser)
+        target.save("cap/only.txt", ContentFile(b"other-length-content"))
+
+        stats = migrate_uploads(source, target)
+
+        assert len(stats["details"]) == 1
+        assert stats["details_truncated"] == 0
+        assert "truncated=" not in summary_line(stats, "push")
+
+
+class TestRemoteStorageResolution:
+    """mirror（搬迁窗口）下「远端」必须是副本：拿 mirror 本身当目标会静默全量跳过。"""
+
+    def _configure(self, monkeypatch, delegate) -> None:
+        monkeypatch.setattr("file.utils.storage_migrate.storage_config", lambda: {"backend": "mirror"})
+        monkeypatch.setattr("common.storage.build_delegate", lambda config: delegate)
+
+    def test_mirror_backend_backfills_replica(self, tmp_path, monkeypatch, superuser):
+        primary = _make_storage(tmp_path, "local")
+        replica = _DelegatingStorage(_make_storage(tmp_path, "remote"))
+        mirror = MirrorStorage(primary, replica)
+        self._configure(monkeypatch, mirror)
+        _create_upload(primary, "m/a.txt", b"abc", superuser)
+
+        # 缺陷现场：mirror 的存在性 / 大小全委托本地主存储 → 目标永远「已存在且大小一致」
+        assert migrate_uploads(primary, mirror)["skipped"] == 1
+        assert migrate_uploads(primary, mirror, verify=True)["verify_ok"] == 1
+        assert not replica.inner.exists("m/a.txt"), "存量对象其实一个都没进对象存储"
+
+        # 修复后：远端解包成副本，搬迁真的写入对象存储且校验有意义
+        remote = get_remote_storage()
+        assert remote is replica
+        assert migrate_uploads(primary, remote)["copied"] == 1
+        assert replica.inner.exists("m/a.txt")
+        assert migrate_uploads(primary, remote, verify=True)["verify_ok"] == 1
 
 
 class TestVerify:
@@ -132,6 +257,27 @@ class TestVerify:
         storage.save("m/a.txt", ContentFile(b"abcdef"))
         assert object_md5(storage, "m/a.txt") == hashlib.md5(b"abcdef").hexdigest()  # noqa: S324
         assert object_md5(storage, "m/none.txt") is None
+
+    @pytest.mark.parametrize("broken_side", ["source", "target"])
+    def test_md5_unreadable_is_failure(self, tmp_path, superuser, monkeypatch, broken_side):
+        """md5 任一端读失败不得判 ok（fail-closed）：计入 verify_failed 并写明原因。"""
+        from file.utils import storage_migrate as util
+
+        source = _make_storage(tmp_path, "src")
+        target = _make_storage(tmp_path, "dst")
+        _create_upload(source, "u/a.txt", b"same", superuser)
+        target.save("u/a.txt", ContentFile(b"same"))
+        broken = source if broken_side == "source" else target
+
+        def fake_md5(storage, name):
+            return None if storage is broken else hashlib.md5(b"same").hexdigest()  # noqa: S324
+
+        monkeypatch.setattr(util, "object_md5", fake_md5)
+        stats = util.migrate_uploads(source, target, verify=True, check_md5=True)
+
+        assert stats["verify_ok"] == 0, "读不出内容不能算通过"
+        assert stats["verify_failed"] == 1
+        assert stats["details"] == [{"name": "u/a.txt", "result": "md5_unreadable"}]
 
 
 def test_summary_line_contains_counts():

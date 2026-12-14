@@ -87,6 +87,27 @@ class TestMyAuthorizations:
         assert app_token.is_active is True
 
 
+class TestRevokePathParameter:
+    """撤销端点的主键归一：畸形主键按「不存在」返回，不把畸形串送进 ORM（会 500）。"""
+
+    def test_my_revoke_malformed_pk(self, api_client, normal_user):
+        api_client.force_authenticate(user=normal_user)
+        response = api_client.post(f"{MY_BASE}/not-a-number/revoke")
+        assert response.status_code == 200
+        assert response.json()["code"] == 1001
+
+    def test_admin_revoke_malformed_pk(self, auth_client):
+        response = auth_client.post(f"{ADMIN_BASE}/not-a-number/revoke")
+        assert response.status_code == 200
+        assert response.json()["code"] == 1001
+
+    def test_revoke_unknown_pk(self, api_client, normal_user):
+        api_client.force_authenticate(user=normal_user)
+        response = api_client.post(f"{MY_BASE}/987654321/revoke")
+        assert response.status_code == 200
+        assert response.json()["code"] == 1001
+
+
 class TestAdminAuthorizations:
     def test_normal_user_rejected(self, api_client, normal_user):
         api_client.force_authenticate(user=normal_user)

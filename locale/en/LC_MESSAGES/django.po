@@ -7912,6 +7912,10 @@ msgstr ""
 msgid "Application owner account is disabled"
 msgstr ""
 
+#: identity/services/open_platform.py:126
+msgid "Callback probe failed: %(type)s"
+msgstr ""
+
 #: identity/services/user_admin.py:33
 msgid "Password reset successful"
 msgstr ""

@@ -107,6 +107,12 @@ python manage.py storage_migrate --verify   # 校验目标完整性
 - **幂等**：目标已存在且大小一致 → 跳过（`skipped`）；中断后重跑即从断点继续；
 - **默认不覆盖**：大小不一致记 `conflict` 并输出明细（需人工确认或 `--overwrite`）；
 - **范围**：`UploadFile` 全部记录（含软删——回收站恢复 / 变更历史依赖物理文件）；
+- **md5 校验 fail-closed**：`--md5` 下任一端读不出内容时记 `md5_unreadable` 并计入
+  `verify_failed`（不会因为读失败就判「一致」而假通过）；明细里 `result` 取值
+  `missing` / `size_mismatch` / `md5_mismatch` / `md5_unreadable`；
+- **明细上限**：失败 / 校验明细最多保留 1000 条（大表全冲突不把整表结果堆进内存），
+  其余条数在统计行的 `truncated=` 与命令输出的「超出上限未记录」提示里；**统计计数与退出码
+  仍按全量口径**（明细截断不影响判定）；
 - **退出码**：出现 `failed` / `verify_failed` / `conflict` / `missing_source` 时非 0（可接 CI / 巡检）。
 
 ## 五、运行期行为与边界

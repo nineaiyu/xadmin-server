@@ -217,6 +217,43 @@ def test_seed_clean_prunes_filled_field_permissions(demo_dept, demo_role, superu
     assert not FieldPermission.objects.filter(role=demo_role, menu=bound).exists()
 
 
+def test_seed_clean_keeps_seed_declared_field_permissions(db):
+    """clean 的字段权限回滚依据必须覆盖应用层种子（平台层没有该文件的）。
+
+    只读平台层会得到空集合，把种子既有配置与自动补齐项一起删掉。
+    """
+    from demo_seed.management.commands.seed_demo_admin import Command
+    from system.services.seeding import read_model_rows
+
+    seed_role = next(
+        row
+        for row in read_model_rows("identity.userrole", include_sample=True)
+        if row["fields"].get("code") == DEMO_ROLE_CODE
+    )
+    UserRole.all_objects.filter(code=DEMO_ROLE_CODE).delete()
+    role = UserRole.objects.create(pk=seed_role["pk"], name="演示模式", code=DEMO_ROLE_CODE, is_active=True)
+
+    declared = Command()._field_permission_seed_menus(role)
+    assert declared  # 应用层种子被读到
+
+    menu_pk = sorted(declared)[0]
+    menu = Menu.all_objects.filter(pk=menu_pk).first()
+    if menu is None:
+        menu = Menu.objects.create(
+            pk=menu_pk,
+            name="list:SystemUser",
+            path="api/identity/user$",
+            menu_type=Menu.MenuChoices.PERMISSION,
+            method="GET",
+            meta=MenuMeta.objects.create(title="种子声明的字段权限点"),
+        )
+    FieldPermission.objects.create(role=role, menu=menu)
+
+    call_command("seed_demo_admin", clean_only=True)
+
+    assert FieldPermission.objects.filter(role=role, menu=menu).exists()
+
+
 def test_seed_grants_allow_listed_pages(demo_dept, demo_role, superuser):
     """allow-list 页面及其父级/权限点被授予演示角色（有演示数据的页面可见）。"""
     from demo_seed.permissions import DEMO_PAGE_PATHS
@@ -271,13 +308,15 @@ def test_seed_isolates_demo_dept_tree(demo_role, superuser):
 
 
 def test_seed_backfills_demo_book_scope(demo_role, superuser):
-    """演示图书的 dept_belong 为空时回填到演示部门（数据权限可见）。"""
+    """示例书籍的 dept_belong 为空时回填到演示部门（数据权限可见）。"""
 
     from demo.models import Book
+    from demo_seed.management.commands.seed_demo_book import DEMO_BOOKS
 
     demo = DeptInfo.objects.create(name="演示部门", code="demo")
+    demo_name = DEMO_BOOKS[0]["name"]
     book = Book.objects.create(
-        name="演示图书",
+        name=demo_name,
         isbn="978-0-000-00000-0",
         author="demo",
         price=1.0,
@@ -292,6 +331,31 @@ def test_seed_backfills_demo_book_scope(demo_role, superuser):
     assert book.dept_belong_id == demo.pk
 
 
+def test_seed_backfill_does_not_touch_real_books(demo_role, superuser):
+    """回填范围只认演示数据：真实数据（非演示固定名称）的空归属不得被挂到演示部门。
+
+    历史实现按「demo.book 全表 dept_belong 为空」回填，真实数据与演示数据同库时
+    会把真实书籍的归属改写成演示部门（越界写）。
+    """
+
+    from demo.models import Book
+
+    DeptInfo.objects.create(name="演示部门", code="demo")
+    real = Book.objects.create(
+        name="真实业务书籍",
+        isbn="978-0-000-00000-1",
+        author="corp",
+        price=9.9,
+        admin=superuser,
+        admin2=superuser,
+    )
+
+    call_command("seed_demo_admin")
+
+    real.refresh_from_db()
+    assert real.dept_belong_id is None
+
+
 def test_backfill_skips_models_absent_from_registry(db):
     """模块裁剪（应用/模型未注册）时回填按 0 跳过，而不是让整条命令抛 LookupError。
 
@@ -300,8 +364,8 @@ def test_backfill_skips_models_absent_from_registry(db):
     """
     from demo_seed.management.commands.seed_demo_admin import _backfill_dept_belong
 
-    assert _backfill_dept_belong("ghost_app.somemodel", creator_scoped=False) == 0
-    assert _backfill_dept_belong("demo.not_a_model", creator_scoped=True) == 0
+    assert _backfill_dept_belong("ghost_app.somemodel") == 0
+    assert _backfill_dept_belong("demo.not_a_model", demo_names=("示例",)) == 0
 
 
 # ---------------------------------------------------------------- 任务二：补充数据
@@ -379,6 +443,54 @@ def test_extras_creates_and_cleans_all(demo_dept, extras_org, builtin_tags, supe
     assert ExportRecord.objects.filter(pk__in=EXPORT_PKS).count() == 0
     # 内置标签本体不受清理影响
     assert Tag.objects.filter(builtin=True).count() == len(builtin_tags)
+
+
+def test_extras_clean_removes_legacy_export_rows(demo_dept, superuser):
+    """旧段（曾与菜单段同值）的历史导出记录在清理时一并移除，不在导出中心留重名残留。"""
+    from demo_seed.management.commands.seed_demo_extras import EXPORT_PLAN
+
+    ExportRecord.objects.create(
+        pk="6eed000c-0000-4000-8000-000000000001",
+        name=EXPORT_PLAN[0]["name"],
+        module=EXPORT_PLAN[0]["module"],
+        path=EXPORT_PLAN[0]["path"],
+    )
+    call_command("seed_demo_extras")
+    call_command("seed_demo_extras", clean_only=True)
+
+    names = [item["name"] for item in EXPORT_PLAN]
+    assert not ExportRecord.objects.filter(name__in=names).exists()
+
+
+def test_export_record_pks_use_own_segment():
+    """导出记录的固定 pk 段不得与其他演示数据复用（同段不同表会让按 pk 搜日志误判）。"""
+    from demo_seed.management.commands._seed_demo_flows_data import ALL_DEMO_PKS
+    from demo_seed.management.commands.seed_demo_book import (
+        DIR_META_PK,
+        DIR_PK,
+        FLOW_PK,
+        MENU_META_PK,
+        MENU_PK,
+        NODE_PK,
+    )
+    from demo_seed.management.commands.seed_demo_content import DELEGATION_PK, DELIVERY_PKS
+    from demo_seed.management.commands.seed_demo_leave import LEAVE_PKS
+
+    others = {
+        *ALL_DEMO_PKS,
+        *LEAVE_PKS,
+        *DELIVERY_PKS,
+        DELEGATION_PK,
+        DIR_PK,
+        MENU_PK,
+        DIR_META_PK,
+        MENU_META_PK,
+        FLOW_PK,
+        NODE_PK,
+    }
+    assert len(set(EXPORT_PKS)) == len(EXPORT_PKS)
+    assert not set(EXPORT_PKS) & others
+    assert {pk.split("-", 1)[0] for pk in EXPORT_PKS} == {"6eed0005"}
 
 
 def test_real_admin_account_not_hijacked_or_deleted(demo_dept, demo_role, superuser):

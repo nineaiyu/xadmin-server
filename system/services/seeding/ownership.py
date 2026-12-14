@@ -225,8 +225,26 @@ def _prefix_index(manifests: dict[str, SeedManifest]) -> tuple[tuple[str, str], 
             normalized = _normalize_prefix(prefix)
             if normalized:
                 entries.append((normalized, app))
-    # 最长前缀优先：api/system/ 与 api/system/ai/ 并存时命中更具体的一条
+    # 最长前缀优先：api/system/ 与 api/system/ai/ 并存时命中更具体的一条。
+    # 同前缀被两个应用声明时先到先得（按清单声明顺序），冲突由
+    # :func:`prefix_conflicts` 在校验期报 error，不在分配时猜。
     return tuple(sorted(entries, key=lambda item: len(item[0]), reverse=True))
+
+
+def prefix_conflicts(manifests: dict[str, SeedManifest]) -> list[tuple[str, tuple[str, ...]]]:
+    """同一 URL 前缀被多个应用声明：``[(前缀, (应用...)), ...]``。
+
+    前缀是权限点归属的唯一判据，同前缀双声明会让权限点归属随清单声明顺序漂移，
+    必须由人工收敛（改名或收窄前缀），不能靠先到先得静默通过。
+    """
+
+    owners: dict[str, list[str]] = {}
+    for app, manifest in manifests.items():
+        for prefix in manifest.url_prefixes:
+            normalized = _normalize_prefix(prefix)
+            if normalized:
+                owners.setdefault(normalized, []).append(app)
+    return [(prefix, tuple(apps)) for prefix, apps in sorted(owners.items()) if len(set(apps)) > 1]
 
 
 def _owner_by_prefix(path: str, prefix_index: Sequence[tuple[str, str]]) -> str | None:

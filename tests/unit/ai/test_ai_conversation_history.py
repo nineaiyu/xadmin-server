@@ -46,7 +46,7 @@ class TestPrepareRagMessages:
             chunk_index=0,
         )
         monkeypatch.setattr(ai_service, "is_enabled", lambda: True)
-        monkeypatch.setattr(ai_service, "retrieve", lambda _question: [{"chunk": chunk}])
+        monkeypatch.setattr(ai_service, "retrieve", lambda _question, **_kwargs: [{"chunk": chunk}])
 
         messages, sources, _hits = ai_service._prepare_rag(
             "那它的默认值呢？",
@@ -72,7 +72,7 @@ class TestHistoryGuardInstruction:
 
         chunk = SimpleNamespace(content="文档正文", title="文档标题", source_path="guide/doc.md", chunk_index=0)
         monkeypatch.setattr(ai_service, "is_enabled", lambda: True)
-        monkeypatch.setattr(ai_service, "retrieve", lambda _question: [{"chunk": chunk}])
+        monkeypatch.setattr(ai_service, "retrieve", lambda _question, **_kwargs: [{"chunk": chunk}])
         return ai_service._prepare_rag("问题", user=None, history=history), ai_guard
 
     def test_guard_appended_with_history(self, monkeypatch):

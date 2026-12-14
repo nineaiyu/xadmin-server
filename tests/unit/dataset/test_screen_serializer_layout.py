@@ -72,6 +72,14 @@ def test_metric_with_malformed_dataset_reference_rejected(dataset):
         ScreenSerializer().validate_layout(_metric_pane("not-a-uuid"))
 
 
+def test_metric_with_any_dataset_rejected_in_empty_db():
+    """全库 0 数据集：引用必然不存在，存在性校验不得因 known 集为空被跳过（fail-closed）。"""
+    assert not Dataset.objects.exists()
+    with pytest.raises(serializers.ValidationError) as excinfo:
+        ScreenSerializer().validate_layout(_metric_pane(str(uuid.uuid4())))
+    assert "m1" in str(excinfo.value)
+
+
 def test_layout_without_metric_panes_skips_dataset_queries(dataset):
     dashboard = Dashboard.objects.create(name="布局看板", layout=[], visibility="shared")
     serializer = ScreenSerializer()

@@ -9,7 +9,7 @@ from django.utils import timezone
 
 from common.utils import get_logger
 
-from .constants import _delegations, _models, _users
+from .constants import CONDITION_OPS, _delegations, _models, _users
 from .parallel import matched_branch_indexes, next_in_branch, plan_forks
 
 logger = get_logger(__name__)
@@ -25,7 +25,8 @@ def _as_str_list(value: Any) -> list[Any]:
 def eval_condition(condition: Any, form_data: Any) -> bool:
     """节点条件求值：空条件恒真；未知运算符/取值失败一律返回 False（不经过该节点）。
 
-    表达式：``{"field": "amount", "op": "gte", "value": 1000}``；op 白名单见 CONDITION_OPS。
+    表达式：``{"field": "amount", "op": "gte", "value": 1000}``；op 必须在
+    ``CONDITION_OPS`` 白名单内（白名单外一律 fail-closed，不进下方分支）。
     op=in/not_in 时两侧都按「字符串集合」比较（表单值可以是标量或列表）。
     """
     if not condition or not isinstance(condition, dict):
@@ -34,6 +35,10 @@ def eval_condition(condition: Any, form_data: Any) -> bool:
     if not field:
         return True
     op = condition.get("op") or "eq"
+    if op not in CONDITION_OPS:
+        # 白名单外的运算符不参与比较：配置错误按「节点不通过」处理，不放大为放行
+        logger.warning("approval flow: unknown condition op %s, skip node", op)
+        return False
     expect = condition.get("value")
     actual = (form_data or {}).get(field)
 
@@ -47,6 +52,9 @@ def eval_condition(condition: Any, form_data: Any) -> bool:
         if op == "not_in":
             return not bool(set(_as_str_list(actual)) & set(_as_str_list(expect)))
         if op == "contains":
+            # 缺值不参与比较：str(None) 会误命中「None」子串（如 value="Non" 恒真）
+            if actual is None:
+                return False
             return str(expect) in str(actual)
         if op == "is_empty":
             return actual in (None, "", [], {})
@@ -59,7 +67,7 @@ def eval_condition(condition: Any, form_data: Any) -> bool:
             return {"gt": left > right, "gte": left >= right, "lt": left < right, "lte": left <= right}[op]
     except (TypeError, ValueError):
         return False
-    logger.warning("approval flow: unknown condition op %s, skip node", op)
+    # 白名单内运算符都在上方分支返回：此处仅作类型收窄兜底（fail-closed）
     return False
 
 
@@ -115,7 +123,8 @@ def resolve_assignee_pairs(node: Any, applicant: Any, form_data: Any, node_assig
         values = [str(item).strip() for item in selected if str(item).strip()]
         if not values:
             return []
-        pks = [int(value) for value in values if value.isdigit() and len(value) <= 18]
+        # isdecimal 而非 isdigit：上标数字（如「²」）.isdigit 为真但 int() 抛错
+        pks = [int(value) for value in values if value.isdecimal() and len(value) <= 18]
         query = Q(username__in=values)
         if pks:
             query |= Q(pk__in=pks)
@@ -129,7 +138,7 @@ def resolve_assignee_pairs(node: Any, applicant: Any, form_data: Any, node_assig
         ordered = []
         for value in values:
             candidate = by_name.get(value)
-            if candidate is None and value.isdigit():
+            if candidate is None and value.isdecimal():
                 candidate = by_pk.get(int(value))
             if candidate is not None and candidate not in ordered:
                 ordered.append(candidate)
@@ -149,8 +158,9 @@ def resolve_assignee_pairs(node: Any, applicant: Any, form_data: Any, node_assig
         # （正整数，见 dataset/utils/dform.py::_validate_user_pk）——单按用户名解析
         # 在 dform 场景必然为空（fail-closed 卡死发起）。数字值两侧都匹配（候选取
         # 并集，超集无害：后续仍剔除申请人与停用用户）；非数字值只按用户名。
-        # 长度钳制防超 int 范围的畸形值炸查询。
-        pks = [int(value) for value in values if value.isdigit() and len(value) <= 18]
+        # 长度钳制防超 int 范围的畸形值炸查询；isdecimal 而非 isdigit：上标数字
+        # （如「²」）.isdigit 为真但 int() 抛错
+        pks = [int(value) for value in values if value.isdecimal() and len(value) <= 18]
         queryset = queryset.filter(Q(pk__in=pks) | Q(username__in=values))
     elif assignee_type == node.AssigneeType.POST:
         # 岗位人员维度（不参与权限判定）：code 多值，仅启用且未删除岗位的在岗用户

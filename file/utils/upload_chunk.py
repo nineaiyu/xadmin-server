@@ -27,11 +27,9 @@
   分片行唯一约束兜底幂等；完整性与断点状态以分片行（行数=总分片数、
   尺寸之和=文件大小）为准，不信任客户端清单。
 
-complete 为**两段式事务**（审查修复 BE-M3）：短事务 CAS 认领 ``PENDING →
-MERGING`` → 锁外合并 I/O → 短事务收口 ``MERGING → COMPLETED``——合并时长不再
-占用数据库事务与会话行锁；崩溃残留（认领超时）可重试 complete 续跑 / abort
-作废 / 清理任务按保留期回收。过期未完成会话由 ``auto_clean_upload_sessions``
-定时清理（分片文件 + 会话行）。
+complete 为**两段式事务**：短事务 CAS 认领 ``PENDING → MERGING`` → 锁外合并 I/O →
+短事务收口 ``MERGING → COMPLETED``——合并时长不再占用数据库事务与会话行锁；崩溃残留
+（认领超时）可重试 complete 续跑 / abort 作废 / 清理任务按保留期回收（含过期未完成会话）。
 """
 
 import hashlib
@@ -43,8 +41,9 @@ from typing import Any
 
 from django.core.files.base import ContentFile, File
 from django.core.files.storage import default_storage
-from django.db import models, transaction
+from django.db import transaction
 from django.db.models import Sum
+from django.db.models.functions import Coalesce
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 
@@ -172,9 +171,10 @@ def init_session(
 ) -> tuple[Any, list[Any], bool]:
     """创建或命中（断点续传）分片会话，返回 ``(session, received_indices, created)``。
 
-    命中条件：同属主 + 同名同大小 + **同内容指纹** + pending 的既有会话（刷新页面 /
-    网络中断后重新 init 即续传，不需要额外查询端点）。内容指纹必填（见
-    ``normalize_content_hash``）：同名同大小但内容不同的两个文件必须落到两个会话。
+    命中条件：同属主 + 同名同大小 + **同内容指纹** + **同分片计划** + pending 的既有
+    会话（刷新页面 / 网络中断后重新 init 即续传）。内容指纹必填（见
+    ``normalize_content_hash``）：同名同大小但内容不同的两个文件必须落到两个会话；
+    分片计划同理——已收索引的含义由 chunk_size 决定，计划不同即新会话。
     """
     filename = sanitize_filename(filename)
     try:
@@ -194,6 +194,7 @@ def init_session(
             creator=user_obj,
             filename=filename,
             filesize=filesize,
+            chunk_size=chunk_size,
             content_hash=content_hash,
             status=UploadSession.Status.PENDING,
         )
@@ -240,6 +241,8 @@ def store_part(user_obj: Any, session: Any, index: Any, file_obj: Any) -> int:
     if default_storage.exists(name):
         default_storage.delete(name)
     default_storage.save(name, ContentFile(file_obj.read()))
+    # 分片写入即会话的「最近活动」：过期清理按 updated_time 判定，续传中的会话不被回收
+    UploadSession.objects.filter(pk=session.pk).update(updated_time=timezone.now())
     received: int = session.parts.count()
     return received
 
@@ -299,7 +302,7 @@ def _claim_for_complete(user_obj: Any, session_pk: Any) -> tuple[Any, Any]:
 
 
 def complete_session(user_obj: Any, session_pk: Any, *, declared_md5: str = "") -> tuple[Any, Any]:
-    """合并分片并走既有上传内核落库（两段式事务，审查修复 BE-M3）。
+    """合并分片并走既有上传内核落库（两段式事务）。
 
     旧实现把「锁会话行 → 合并全部分片 → 落库」包在同一个数据库事务内（合并
     时长随文件体积线性增长，形成分钟级长事务与行锁持有）。现改为 CAS 状态机：
@@ -468,21 +471,18 @@ def _delete_storage_objects(names: Any) -> None:
 
 
 def auto_clean_upload_sessions(clean_day: int = 1) -> dict[str, int]:
-    """清理过期分片会话：pending/merging 残留超 N 天（分片 + 行）与全部终态会话行。
+    """清理过期分片会话：无活动残留（分片 + 行）与全部终态会话行。
 
     分片是临时数据，会话完成即清理；本任务兜底「客户端中途放弃」「complete/abort
-    从未到达」与「合并进程崩溃后的 MERGING 残留」三类残留，防止存储与表被未完成
-    会话蚕食。MERGING 按**认领时间**（updated_time）判过期：认领仍新鲜的会话可能
-    正在合并，不做回收。
+    从未到达」与「合并进程崩溃后的 MERGING 残留」三类残留。未完成会话按**最近活动
+    时间**（``updated_time``：分片写入与状态迁移都会刷新）判过期而非创建时间——跨天
+    仍在续传的大文件不会被误清；MERGING 认领仍新鲜时可能正在合并，同样不做回收。
     """
-    from datetime import timedelta
-
-    deadline = timezone.now() - timedelta(days=clean_day)
-    stale = UploadSession.objects.filter(
-        models.Q(status=UploadSession.Status.PENDING, created_time__lte=deadline)
-        | models.Q(status=UploadSession.Status.MERGING, updated_time__lte=deadline)
-    )
+    deadline = timezone.now() - timezone.timedelta(days=clean_day)
     recoverable = (UploadSession.Status.PENDING, UploadSession.Status.MERGING)
+    stale = UploadSession.objects.annotate(last_activity=Coalesce("updated_time", "created_time")).filter(
+        status__in=recoverable, last_activity__lte=deadline
+    )
     count = 0
     for session in stale.iterator():
         with transaction.atomic():

@@ -87,6 +87,9 @@ class NoticeUserReadMessageViewSet(ListDeleteModelSet):
     choices_models = [MessageContent]
     ordering_fields = ["updated_time", "created_time"]
     filterset_class = NoticeUserReadMessageFilter
+    # notice_info 是嵌套序列化器（source=notice），自动 prefetch 推断只覆盖 RelatedField，
+    # 不显式 select_related 时每行回表取一次消息正文（N+1）
+    select_related_fields = ("notice", "owner")
 
     @extend_schema(request=None, responses=get_default_response_schema())
     @action(methods=["patch"], detail=False, url_path="all-read")  # type: ignore[untyped-decorator]  # 第三方装饰器（celery / django / DRF）无类型存根：函数自身标注完整，此处不因装饰器降级
@@ -94,17 +97,23 @@ class NoticeUserReadMessageViewSet(ListDeleteModelSet):
         """私信全部标记为已读
 
         只处理当前筛选结果；公告族不持久化已读，不在此列。
+        作用域与列表可见域同一口径：本列表对管理员展示全部接收记录，若一律按
+        本人过滤，「全部已读」在管理页点了等于没点。因此超管作用于列表可见行，
+        其余用户仍只回写自己——权限码被授予普通角色时，行级数据范围不等于
+        「可代他人标记已读」的写授权。
         """
         queryset = self.filter_queryset(self.get_queryset()).filter(
-            owner=request.user,
             unread=True,
             notice__notice_type__in=MessageContent.get_user_choices(),
         )
+        if not getattr(request.user, "is_superuser", False):
+            queryset = queryset.filter(owner=request.user)
         from django.utils import timezone
 
         updated = queryset.update(unread=False, modifier=request.user, updated_time=timezone.now())
         from notifications.views.user_site_msg import invalidate_unread_summary
 
+        # 他人未读汇总为 30s 短缓存（与列表角标同源），代他人标记后最多滞后 TTL
         invalidate_unread_summary(request.user)
         return ApiResponse(
             data={"updated": updated},

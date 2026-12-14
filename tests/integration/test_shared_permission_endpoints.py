@@ -14,8 +14,9 @@ SHARED_ENDPOINTS = [
     ("api/settings/basic$", "retrieve:SettingBasic", "/api/settings/basic"),
     ("api/settings/basic$", "retrieve:SettingWatermark", "/api/settings/basic"),
     ("api/audit/logs/operation$", "list:SystemOperationLog", "/api/audit/logs/operation"),
-    ("api/audit/logs/operation$", "changeHistory:SystemUser", "/api/audit/logs/operation"),
-    ("api/audit/logs/operation$", "changeHistory:SystemDept", "/api/audit/logs/operation"),
+    # 变更历史单码只允许按行回溯：必须携带 object_pk（全表浏览需 list 权限）
+    ("api/audit/logs/operation$", "changeHistory:SystemUser", "/api/audit/logs/operation?object_pk=probe"),
+    ("api/audit/logs/operation$", "changeHistory:SystemDept", "/api/audit/logs/operation?object_pk=probe"),
     ("api/task/executions$", "list:SystemTaskExecution", "/api/task/executions"),
     ("api/task/executions$", "log:SystemTask", "/api/task/executions"),
 ]
@@ -30,6 +31,17 @@ def test_single_side_code_can_access(api_client, normal_user, role, menu_factory
     resp = api_client.get(endpoint)
     assert resp.status_code == 200, resp.data
     assert resp.data["code"] == 1000, resp.data
+
+
+def test_change_history_code_cannot_browse_full_log(api_client, normal_user, role, menu_factory):
+    """仅持 changeHistory 码时，不带 object_pk 的列表请求必须 403（防全表审计浏览）。"""
+    role.menu.add(menu_factory("changeHistory:SystemUser", path="api/audit/logs/operation$", method="GET"))
+    django_cache.clear()
+
+    api_client.force_authenticate(user=normal_user)
+    assert api_client.get("/api/audit/logs/operation").status_code == 403
+    scoped = api_client.get("/api/audit/logs/operation?object_pk=probe")
+    assert scoped.status_code == 200, scoped.data
 
 
 def test_settings_read_keeps_or_semantics(api_client, normal_user, role, menu_factory):

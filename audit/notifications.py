@@ -58,7 +58,7 @@ class SensitiveOperationMessage(SystemMessage):
         存量库可能在超管初始化前就建好订阅（post_migrate 种子时机不保证），
         不自愈会让敏感操作告警永久静默。参照 ServerPerformanceMessage 的做法。
         """
-        subscription = SystemMsgSubscription.objects.get(message_type=self.get_message_type())
+        subscription = self.get_subscription()
         if not subscription.users.exists():
             self.post_insert_to_db(subscription)
         super().publish(is_async=is_async)

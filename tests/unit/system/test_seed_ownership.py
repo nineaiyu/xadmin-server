@@ -212,6 +212,28 @@ class TestConfigAndDict:
         assert "OWNERSHIP_DECLARATION_UNKNOWN" in _codes(result.problems)
         assert not result.has_error()
 
+    def test_duplicate_url_prefix_is_error(self):
+        """同前缀双声明会让权限点归属随清单顺序漂移：必须报 error 并列出两个应用。"""
+        manifests = {
+            "alpha": _manifest("alpha", prefixes=["api/shared/"]),
+            "beta": _manifest("beta", prefixes=["/api/shared"]),
+        }
+        result = validate_plan(SeedPlan(apps=("alpha", "beta")), manifests=manifests)
+        conflicts = [problem for problem in result.problems if problem.code == "OWNERSHIP_PREFIX_CONFLICT"]
+        assert len(conflicts) == 1
+        assert "alpha" in conflicts[0].message and "beta" in conflicts[0].message
+        assert "api/shared/" in conflicts[0].message
+        assert result.has_error()
+
+    def test_distinct_prefixes_stay_clean(self):
+        manifests = {
+            "alpha": _manifest("alpha", prefixes=["api/alpha/"]),
+            "beta": _manifest("beta", prefixes=["api/beta/"]),
+        }
+        result = validate_plan(SeedPlan(apps=("alpha", "beta")), manifests=manifests)
+        assert result.problems == ()
+        assert not result.has_error()
+
 
 class TestDictOwnership:
     """字典按**根分组**归属：同一分组不能拆到两个层（子项 code 与根 code 不同）。"""

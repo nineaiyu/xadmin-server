@@ -89,7 +89,10 @@ def collect_screen_cards(screen: Any, user: Any = None) -> list[CardRef]:
             if pane.get("type", "dashboard") == "dashboard" and pane.get("dashboard"):
                 dashboard_pks.append(str(pane["dashboard"]))
             elif pane.get("type") == "metric" and pane.get("dataset"):
-                # 指标卡窗格：无所属仪表盘，card id 即窗格 pk（展示端以同 id 合成卡接收）
+                # 指标卡窗格：无所属仪表盘，card id 即窗格 pk（展示端以同 id 合成卡接收）。
+                # 分组 / 时间桶按窗格配置下发：保存侧（序列化器）会校验并落库这两个字段，
+                # 推送侧若硬编码为空串，带分组的指标卡会被推成「无分组单值」——
+                # 与库里配置的取数口径不一致（推送帧与 HTTP 重拉结果不同）
                 metric_refs.append(
                     CardRef(
                         card=str(pane["pk"]),
@@ -97,9 +100,9 @@ def collect_screen_cards(screen: Any, user: Any = None) -> list[CardRef]:
                         dataset=str(pane["dataset"]),
                         chart_type="metric",
                         kind=KIND_AGGREGATE,
-                        group_by="",
+                        group_by=str(pane.get("group_by") or ""),
                         metric=str(pane.get("metric") or "count"),
-                        date_trunc="",
+                        date_trunc=str(pane.get("date_trunc") or ""),
                         value_field=str(pane.get("value_field") or ""),
                     )
                 )
@@ -155,7 +158,8 @@ def build_screen_data_payload(user: Any, screen: Any, rev: int, page_index: int 
     """以浏览者视角聚合整屏数据帧（逐卡执行，异常逐卡捕获不中断整帧）。
 
     返回帧列表：canvas 单帧；carousel 按 ``page_index`` 只聚合当前页一帧（展示
-    连接上报所在页，避免每轮为其余页做白跑查询——(N-1)/N 查询优化），
+    连接上报所在页，避免每轮为其余页做白跑查询——(N-1)/N 查询优化），页序与
+    ``screen.dashboards`` 同源（翻页清单与远程指令的 index 坐标系），
     ``page_index`` 为 None（旧调用方/未上报页码）或越界时回退逐仪表盘全页帧；
     两种形态的引用都为空时返回空列表（无可推数据，展示端维持空态）。
     """
@@ -164,12 +168,16 @@ def build_screen_data_payload(user: Any, screen: Any, rev: int, page_index: int 
     if active_screen_panes(screen):
         groups: list[tuple[str | None, list[CardRef]]] = [(None, refs)]
     else:
-        # carousel：按首现顺序分仪表盘成帧（dedupe 保序，同清单重复项只推一次）；
-        # page_index 命中时只聚合该页（越界/None 回退全页，fail-open 不丢数据）
-        ordered = list(dict.fromkeys(ref["dashboard"] for ref in refs))
-        groups = [(dashboard_pk, [ref for ref in refs if ref["dashboard"] == dashboard_pk]) for dashboard_pk in ordered]
-        if page_index is not None and 0 <= int(page_index) < len(ordered):
-            current_pk = ordered[int(page_index)]
+        # carousel：页序**严格取 screen.dashboards**（展示端翻页清单、远程 switch/page
+        # 指令的 index 都在这一坐标系里，见 ws_screen.apply_screen_command）。不能按
+        # 「有卡片的仪表盘」反推页序：清单首项被删/不可见/无卡片时，后续页会整体
+        # 前移，按上报页码聚合就会把别的页数据推到当前页（当前页反而收不到数据）。
+        page_order = list(dict.fromkeys(str(item) for item in (screen.dashboards or [])))
+        groups = [
+            (dashboard_pk, [ref for ref in refs if ref["dashboard"] == dashboard_pk]) for dashboard_pk in page_order
+        ]
+        if page_index is not None and 0 <= int(page_index) < len(page_order):
+            current_pk = page_order[int(page_index)]
             groups = [(current_pk, [ref for ref in refs if ref["dashboard"] == current_pk])]
 
     datasets = load_datasets(refs)
@@ -213,13 +221,27 @@ def build_screen_data_payload(user: Any, screen: Any, rev: int, page_index: int 
 
 
 def load_datasets(refs: list[CardRef]) -> dict[str, Any]:
-    """批量载入本帧引用的数据集：一次 in_bulk 替代逐卡 filter。"""
+    """批量载入本帧引用的数据集：一次 in_bulk 替代逐卡 filter。
+
+    引用的主键先逐个过主键形态校验：``in_bulk`` 遇非法主键会抛 ValidationError，
+    而帧内有任一脏引用（历史布局 / 手改数据）就会让整帧失败。非法主键按「不存在」
+    跳过（该卡随后进 errors，与「数据集已删」同语义），其余引用正常出帧。
+    """
     if not refs:
         return {}
     from dataset.models.dataset import Dataset
 
-    pks = {ref["dataset"] for ref in refs}
-    return {str(pk): obj for pk, obj in Dataset.objects.in_bulk(list(pks)).items()}
+    pk_field = Dataset._meta.pk
+    pks: list[str] = []
+    for ref in refs:
+        try:
+            pk_field.to_python(str(ref["dataset"]))
+        except ValidationError:
+            continue
+        pks.append(str(ref["dataset"]))
+    if not pks:
+        return {}
+    return {str(pk): obj for pk, obj in Dataset.objects.in_bulk(pks).items()}
 
 
 def _visible_dataset(dataset: Any, user: Any) -> Any:
@@ -250,9 +272,14 @@ def execute_card(ref: CardRef, user: Any, dataset: Any = None) -> dict[str, Any]
         # 数字卡只读 total：count_only 跳过全量行物化（与 ChartCard 同口径）
         total: dict[str, Any] = execute_dataset(dataset, user, count_only=True)
         return total
-    # date_trunc 仅折线卡下发（前端 ChartCard 同口径：其余图表忽略趋势分桶，
-    # 折线未存值时缺省 day）
-    date_trunc = (ref["date_trunc"] or "day") if ref["chart_type"] == "line" else ""
+    # date_trunc：折线卡未存值时缺省 day（前端 ChartCard 同口径）；指标卡按窗格配置
+    # 下发（保存侧允许分组 / 时间桶，推送须与库里配置一致）；其余图表忽略趋势分桶
+    if ref["chart_type"] == "line":
+        date_trunc = ref["date_trunc"] or "day"
+    elif ref["chart_type"] == "metric":
+        date_trunc = ref["date_trunc"]
+    else:
+        date_trunc = ""
     aggregated: dict[str, Any] = aggregate_dataset(
         dataset,
         user,

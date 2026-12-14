@@ -82,3 +82,46 @@ class TestPaginationBehavior:
         request = make_request({"page": "1", "no_page": "1"})
         page = paginator.paginate_queryset(UserInfo.objects.order_by("pk"), request)
         assert len(page) == 20  # 默认每页 20，说明 no_page 被忽略，未返回全部 25 条
+
+
+class TestPageNumberClamp:
+    """越界页码钳制到边界：page<1 按 1、page>末页按末页（不再 404）。"""
+
+    @staticmethod
+    def _paginate(params):
+        paginator = DynamicPageNumber(max_page_size=1000)()
+        request = make_request(params)
+        return paginator, paginator.paginate_queryset(UserInfo.objects.order_by("pk"), request)
+
+    def test_page_zero_clamps_to_first_page(self):
+        pks = make_users(5)
+        paginator, rows = self._paginate({"page": "0", "size": "2"})
+        assert [item.pk for item in rows] == pks[:2]
+        assert paginator.page.number == 1
+
+    def test_negative_page_clamps_to_first_page(self):
+        pks = make_users(5)
+        paginator, rows = self._paginate({"page": "-9", "size": "2"})
+        assert [item.pk for item in rows] == pks[:2]
+        assert paginator.page.number == 1
+
+    def test_page_beyond_last_clamps_to_last_page(self):
+        pks = make_users(5)
+        paginator, rows = self._paginate({"page": "99", "size": "2"})
+        assert [item.pk for item in rows] == pks[4:]
+        assert paginator.page.number == 3
+        assert paginator.get_paginated_response(rows).data["total"] == 5
+
+    def test_empty_list_returns_empty_first_page(self):
+        paginator, rows = self._paginate({"page": "3", "size": "2"})
+        assert rows == []
+        assert paginator.page.number == 1
+        assert paginator.get_paginated_response(rows).data["total"] == 0
+
+    def test_non_numeric_page_still_rejected(self):
+        """非整数页码仍是客户端参数错误（钳制只针对越界的合法数字）。"""
+        from rest_framework.exceptions import NotFound
+
+        make_users(3)
+        with pytest.raises(NotFound):
+            self._paginate({"page": "abc"})

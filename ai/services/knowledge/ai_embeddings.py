@@ -410,14 +410,13 @@ def schedule_auto_rebuild(document: Any = None) -> bool:
     - 无待建块：未变内容重传等场景不空转占锁（避免挤掉手工构建入口）；
     - 构建单飞锁被占：不排队，防重复消耗供应商预算（进行中的全量构建会顺带覆盖）。
 
-    模型换档不做自动全量重嵌（成本不可控，走构建按钮 force）；旧模型块由
-    ``vector_index`` 的模型一致性判据跳过（词频通道兜底）——自动调度只保证
+    模型换档不做自动全量重嵌（成本不可控，走构建按钮 force）；自动调度只保证
     「正文新鲜度」，不保证「模型一致性」。
     """
     from django.conf import settings
 
     from ai.services.assistant.ai_config import embedding_credentials
-    from ai.services.knowledge.embedding_progress import try_acquire_lock
+    from ai.services.knowledge.embedding_progress import release_lock_on_error, try_acquire_lock
 
     credentials = embedding_credentials()
     if credentials is None:
@@ -433,11 +432,18 @@ def schedule_auto_rebuild(document: Any = None) -> bool:
     from ai.tasks import build_embeddings_task
 
     task_args = [str(document.pk) if document is not None else "", False]
-    if getattr(settings, "CELERY_TASK_ALWAYS_EAGER", False):
-        # 测试/E2E：eager 下 apply_async 不执行，改 apply 同步跑完（与手工构建入口同口径）
-        build_embeddings_task.apply(args=task_args)
+    eager = bool(getattr(settings, "CELERY_TASK_ALWAYS_EAGER", False))
+    deliver = build_embeddings_task.apply if eager else build_embeddings_task.apply_async
+
+    def _deliver() -> None:
+        # 投递失败立即释放单飞锁，否则锁会挂满 TTL，后续自动构建入口全部被跳过
+        with release_lock_on_error():
+            deliver(args=task_args)
+
+    if eager:
+        _deliver()
     else:
-        transaction.on_commit(lambda: build_embeddings_task.apply_async(args=task_args))
+        transaction.on_commit(_deliver)
     return True
 
 

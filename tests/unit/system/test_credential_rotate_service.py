@@ -49,6 +49,27 @@ class TestRotateModelFieldAtomicity:
         assert dict(WebhookSubscription.objects.values_list("name", "secret")) == before
 
 
+class TestRotateModelFieldAudit:
+    def test_skip_when_nothing_configured_writes_no_rotate_audit(self):
+        """没有已配置行时不得记成一次轮换：总览的「上次轮换时间」会凭空刷新。"""
+        from audit.services import OperationLog
+        from system.services.credential import AUDIT_MODULE, _last_rotated_times, credential_overview
+        from system.services.credential_rotate import rotate_model_field
+        from task.services import WebhookSubscription
+
+        assert not WebhookSubscription.objects.exists()
+
+        result = rotate_model_field("WebhookSubscription.secret")
+
+        assert result["ok"] is True and result["action"] == "skip"
+        assert not OperationLog.objects.filter(module=AUDIT_MODULE).exists()
+        assert _last_rotated_times(["WebhookSubscription.secret"]) == {"WebhookSubscription.secret": None}
+        row = next(
+            item for item in credential_overview()["model_fields"] if item["name"] == "WebhookSubscription.secret"
+        )
+        assert row["last_rotated"] == "" and row["rotate_overdue"] is False
+
+
 class TestIssueSystemConfigSecretConcurrency:
     def test_stale_read_reuses_existing_row(self, monkeypatch):
         """先读「行不存在」已过期（并发请求刚创建）时不得再 create：命中已有行即更新值。"""

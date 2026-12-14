@@ -21,7 +21,11 @@ def allow_by_identity(ident: Any, scope: str, limit: int, window_seconds: int = 
 
     计数落在 Redis（`cache.add` 建窗 + `incr` 计数，单键原子自增，窗口首请求占位），
     缓存故障时放行（fail-open）：限流是加固，不应因缓存抖动阻断业务。
+    ``limit <= 0`` = 禁止（0 表示该入口关闭）：直接拒绝且不占窗——先占窗再判
+    ``incr <= limit`` 时，limit=0 的首个请求会被放行，限流形同关闭。
     """
+    if int(limit) <= 0:
+        return False
     from django.core.cache import cache
 
     key = f"throttle_{scope}_{ident}"
@@ -310,16 +314,22 @@ class PatThrottle(FailOpenThrottleMixin, SimpleRateThrottle):
         # 空 / "0"（数字 0 同）= 不限（直接传 parse_rate 会因缺单位 ValueError）
         from common.core.config import SysConfig, UserConfig
 
-        if request is not None:
-            user = getattr(request, "user", None)
-            if user is not None and user.is_authenticated:
-                # 用户级值已内含继承链（无个人行时即系统值），非空即权威，
-                # 个人行 "0"（不限）不会被系统级值覆盖
-                limit = UserConfig(user).PAT_RATE_LIMIT
-                if isinstance(limit, str) and limit.strip():
-                    limit = limit.strip()
-                    return None if limit == "0" else limit
-        limit = str(SysConfig.PAT_RATE_LIMIT or "").strip()
+        try:
+            if request is not None:
+                user = getattr(request, "user", None)
+                if user is not None and user.is_authenticated:
+                    # 用户级值已内含继承链（无个人行时即系统值），非空即权威，
+                    # 个人行 "0"（不限）不会被系统级值覆盖
+                    limit = UserConfig(user).PAT_RATE_LIMIT
+                    if isinstance(limit, str) and limit.strip():
+                        limit = limit.strip()
+                        return None if limit == "0" else limit
+            limit = str(SysConfig.PAT_RATE_LIMIT or "").strip()
+        except Exception:  # noqa: BLE001 配置读取故障按不限放行（限流是加固，与 FailOpenThrottleMixin 同口径）
+            # 速率配置读在限流链最前端（DRF 实例化与 allow_request 都早于
+            # FailOpenThrottleMixin 的 try 块），此处不兜底会让缓存抖动变成全线 500
+            logger.warning("read PAT rate limit config failed, treated as unlimited", exc_info=True)
+            return None
         return None if not limit or limit == "0" else limit
 
     def allow_request(self, request: Any, view: Any) -> Any:

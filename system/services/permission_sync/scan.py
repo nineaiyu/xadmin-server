@@ -136,9 +136,16 @@ def build_route_index() -> Any:
 
 
 def load_permission_menus() -> Any:
-    return list(
-        Menu.objects.filter(menu_type=Menu.MenuChoices.PERMISSION, deleted_at__isnull=True).select_related("meta")
-    )
+    """加载参与同步/审计的权限点菜单（遵循功能模块裁剪）。
+
+    停用模块的路由不会装配，其权限点若仍参与孤儿判定，``--prune`` 会把它们
+    当成「已下线权限点」物理删除。这里复用运行期同一套裁剪过滤，保证
+    「模块停用后权限点只是隐藏，不会被清理」。
+    """
+    from common.core.modules.gate import filter_menu_queryset
+
+    queryset = Menu.objects.filter(menu_type=Menu.MenuChoices.PERMISSION, deleted_at__isnull=True)
+    return list(filter_menu_queryset(queryset).select_related("meta"))
 
 
 def _method_covers(perm: Any, path: Any, method: Any) -> Any:

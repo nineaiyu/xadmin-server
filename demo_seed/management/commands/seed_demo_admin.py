@@ -30,7 +30,6 @@
     python manage.py seed_demo_admin --clean-only   # 只清理（seed_demo_clean 编排调用）
 """
 
-import json
 from typing import Any
 
 from django.apps import apps as django_apps
@@ -47,7 +46,7 @@ from demo_seed.permissions import (
 from identity.models import DeptInfo, UserInfo, UserRole
 from system.models import FieldPermission, Menu
 from system.services.permission_sync import fill_field_permissions
-from system.services.seeding import platform_file
+from system.services.seeding import read_model_rows
 
 logger = get_logger(__name__)
 
@@ -179,12 +178,16 @@ def ensure_demo_dept_tree() -> None:
         default_dept.save(update_fields=["parent", "updated_time"])
 
 
-def _backfill_dept_belong(model_label: str, *, creator_scoped: bool) -> int:
+def _backfill_dept_belong(model_label: str, *, demo_names: tuple[str, ...] | None = None) -> int:
     """把演示数据的 dept_belong 回填到演示部门子树（幂等）。
 
-    ``creator_scoped=True`` 时只处理演示账号创建、且 dept_belong 为空的行，
-    并按创建人部门回填（创建人无部门时回落到演示部门）；``False`` 时处理
-    演示 app 内全部 dept_belong 为空的行（如示例图书，创建人是超管）。
+    范围只认「演示数据」，**绝不全表回填**：真实数据与演示数据同库时，按「所有
+    dept_belong 为空的行」回填会把真实业务数据挂到演示部门（越界写数据归属）。
+
+    - ``demo_names``：按固定名称圈定演示行（示例书籍由超管创建，无法按创建人识别，
+      只能靠 ``seed_demo_book.DEMO_BOOKS`` 的固定名称）；
+    - 缺省：只处理演示账号创建、且 dept_belong 为空的行，并按创建人部门回填
+      （创建人无部门时回落到演示部门）。
     """
 
     try:
@@ -198,8 +201,8 @@ def _backfill_dept_belong(model_label: str, *, creator_scoped: bool) -> int:
         return 0
 
     queryset = model.objects.filter(dept_belong__isnull=True)
-    if not creator_scoped:
-        updated: int = queryset.update(dept_belong=demo_dept)
+    if demo_names is not None:
+        updated: int = queryset.filter(name__in=list(demo_names)).update(dept_belong=demo_dept)
         return updated
 
     queryset = queryset.filter(
@@ -211,6 +214,13 @@ def _backfill_dept_belong(model_label: str, *, creator_scoped: bool) -> int:
         row.save(update_fields=["dept_belong", "updated_time"])
         changed += 1
     return changed
+
+
+def _demo_book_names() -> tuple[str, ...]:
+    """示例书籍的固定名称（seed_demo_book 的 DEMO_BOOKS）：演示数据的圈定依据。"""
+    from demo_seed.management.commands.seed_demo_book import DEMO_BOOKS
+
+    return tuple(str(item["name"]) for item in DEMO_BOOKS)
 
 
 def backfill_demo_scope() -> None:
@@ -242,8 +252,9 @@ def backfill_demo_scope() -> None:
         "approval.leave",
         "dataset.dynamicformsubmission",
     ):
-        changed_rows += _backfill_dept_belong(model_label, creator_scoped=True)
-    changed_rows += _backfill_dept_belong("demo.book", creator_scoped=False)
+        changed_rows += _backfill_dept_belong(model_label)
+    # 示例书籍由超管创建：只能按固定名称圈定（不按「全表空归属」回填，避免越界写真实数据）
+    changed_rows += _backfill_dept_belong("demo.book", demo_names=_demo_book_names())
 
     # 节点任务与实例同域：实例回填后再把任务的 dept_belong 对齐，避免任务列表
     # 因 dept_belong 为空被数据权限裁掉（演示审批页的待办/进度会缺行）。
@@ -342,15 +353,17 @@ class Command(BaseCommand):
         self.stdout.write(f"demo role field permissions: filled {len(filled)} missing (role, menu) pairs")
 
     def _field_permission_seed_menus(self, role: UserRole) -> set[Any]:
-        """读取 loadjson 种子中该角色的字段权限菜单主键（clean 回滚依据）。"""
-        path = platform_file("fieldpermission.json")
-        try:
-            with open(path, encoding="utf-8") as fp:
-                rows = json.load(fp)
-        except (OSError, ValueError):
-            return set()
+        """读取种子中该角色的字段权限菜单主键（clean 回滚依据）。
+
+        字段权限种子按应用分层（``<app>/seeds/fieldpermission.json``），平台层没有
+        该文件：只读平台层会得到空集合，把种子既有配置与自动补齐项一起删掉。
+        """
         role_pk = str(role.pk)
-        return {row["fields"]["menu"] for row in rows if str(row["fields"].get("role")) == role_pk}
+        return {
+            row["fields"]["menu"]
+            for row in read_model_rows("system.fieldpermission", include_sample=True)
+            if str(row["fields"].get("role")) == role_pk
+        }
 
     def _prune_role_field_permissions(self, role: UserRole) -> None:
         """回滚字段权限到种子口径：删除种子未声明的补齐项（保留种子既有配置）。"""

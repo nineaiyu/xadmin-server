@@ -12,7 +12,7 @@ from typing import Any
 
 from django.db.models import QuerySet
 from django.db.models.fields import NOT_PROVIDED
-from rest_framework.fields import empty
+from rest_framework.fields import empty, get_attribute
 from rest_framework.request import Request
 from rest_framework.serializers import ModelSerializer
 
@@ -20,7 +20,7 @@ from common.contracts import apply_grant_fields
 from common.core.fields import BasePrimaryKeyRelatedField as BasePrimaryKeyRelatedField
 from common.core.fields import LabeledChoiceField
 from common.core.mask import apply_mask as apply_mask
-from common.core.mask import apply_output_mask, mask_exempt
+from common.core.mask import apply_output_mask, field_source_map, mask_exempt
 from common.core.mask import get_mask_rules as get_mask_rules
 from common.local import get_current_request
 from common.settings_contract import kernel_required_setting
@@ -65,15 +65,28 @@ class BaseModelSerializer(ModelSerializer):
         tabs 字段在实例级合并，而不是改写类级 ``Meta.fields``：``Meta`` 是类属性，
         就地追加会随实例化次数不断膨胀，且只对"下一次"实例化生效（首次实例化丢字段）。
         """
-        fields = super().get_field_names(declared_fields, info)
-        if "id" in fields:
-            fields = ["pk"] + [f for f in fields if f != "id"]
         meta = getattr(self, "Meta", None)
         tabs = getattr(meta, "tabs", None)
-        if tabs and getattr(meta, "fields", None) != "__all__":
-            for name in self.get_fields_from_tabs(tabs):
+        base_fields = getattr(meta, "fields", None)
+        if tabs and base_fields not in (None, "__all__"):
+            tab_names = list(self.get_fields_from_tabs(tabs))
+            # 子类把 tabs 内字段收窄为只读（如列表序列化器覆盖 name）时，该字段不在
+            # Meta.fields，而 DRF 的 declared-field 断言先于 tabs 合并执行。这里只把
+            # 「已由 tabs 覆盖」的声明字段从断言输入中剔除，随后统一并入返回清单：
+            # 既不就地改写类级 Meta.fields（旧实现会永久污染所有实例），也不复制
+            # DRF 的断言逻辑。
+            covered = set(tab_names)
+            declared_for_check = {name: value for name, value in declared_fields.items() if name not in covered}
+            fields = list(super().get_field_names(declared_for_check, info))
+            if "id" in fields:
+                fields = ["pk"] + [f for f in fields if f != "id"]
+            for name in tab_names:
                 if name not in fields:
                     fields.append(name)
+            return fields
+        fields = list(super().get_field_names(declared_fields, info))
+        if "id" in fields:
+            fields = ["pk"] + [f for f in fields if f != "id"]
         return fields
 
     def get_value(self, dictionary: Any) -> Any:
@@ -303,7 +316,10 @@ class BaseModelSerializer(ModelSerializer):
             return ret
         user = getattr(request, "user", None)
         self._inject_row_ownership(ret, instance, user)
-        return apply_output_mask(ret, request, user, model, self.ignore_field_permission)
+        # 输出键是序列化器字段名，规则按模型字段声明：带上 source 链才能命中
+        # 改名（source="phone"）与点号 source（a.b）的字段，否则规则静默失效
+        source_map = field_source_map(self.fields)
+        return apply_output_mask(ret, request, user, model, self.ignore_field_permission, source_map=source_map)
 
     def _has_request_context(self) -> bool:
         """自身或祖先序列化器链上是否有请求上下文。"""
@@ -333,34 +349,63 @@ class BaseModelSerializer(ModelSerializer):
         rules = get_mask_rules(model._meta.label_lower)
         if not rules:
             return
-        from common.core.mask import mask_role_pks
+        from common.core.mask import field_rule_matches, mask_role_pks
 
         role_pks = mask_role_pks(self.request, getattr(self.request, "user", None))
-        for name in list(ret):
-            # 与输出脱敏同源：按 sort + 角色命中选规则，不能拿首条规则误伤其它角色
+        for name, field in self.fields.items():
+            attrs = tuple(getattr(field, "source_attrs", ()) or ())
+            if not attrs or attrs == ("*",):
+                continue
+            # 点号 source 在已校验数据里是嵌套 dict（DRF set_value），按属性链逐段定位
+            chain = _validated_chain(ret, attrs)
+            if chain is None:
+                continue
+            # 与输出脱敏同源：按 sort + 角色命中选规则，并按 source 链还原裸字段名
+            # （字段改名 / 点号 source 时输出键与模型字段名不一致，按输出键匹配会漏）
             rule = next(
                 (
                     item
                     for item in rules
-                    if item.get("field") == name and (not item.get("roles") or bool(role_pks & set(item["roles"])))
+                    if field_rule_matches(item.get("field"), name, attrs)
+                    and (not item.get("roles") or bool(role_pks & set(item["roles"])))
                 ),
                 None,
             )
-            field = self.fields.get(name)
-            if rule is None or field is None:
+            incoming = chain[-1][0][chain[-1][1]]
+            if rule is None or not isinstance(incoming, str) or not incoming:
                 continue
-            incoming = ret.get(name)
-            if not isinstance(incoming, str) or not incoming:
+            try:
+                # get_attribute 走 DRF 的 source 口径：点号路径与列表下标都能取到
+                original = get_attribute(instance, list(attrs))
+            except (AttributeError, KeyError, TypeError):
+                # 中间关联为空（如 a.b 的 a 未设置）：无从比对，交给正常写入
                 continue
-            source = getattr(field, "source", None) or name
-            if source == "*":
-                continue
-            original = getattr(instance, source, None)
             if not isinstance(original, str) or not original or incoming == original:
                 continue
             if incoming == apply_mask(original, rule):
-                ret.pop(name, None)
+                chain[-1][0].pop(chain[-1][1], None)
+                # 叶子被丢弃后清理空父容器：残留 {"a": {}} 会让 FK/关联赋值报类型错误
+                for parent, key in reversed(chain[:-1]):
+                    if parent[key]:
+                        break
+                    parent.pop(key, None)
                 logger.warning("drop masked write-back value. model:%s field:%s", model._meta.label_lower, name)
+
+
+def _validated_chain(data: Any, attrs: tuple[str, ...]) -> Any:
+    """按 source 属性链在已校验数据里逐段下钻，返回 ``[(容器, 键), ...]``；中途缺失返回 None。
+
+    DRF 的 ``set_value`` 把 ``a.b`` 写成嵌套 dict，扁平 source 即 ``[(ret, "a")]``；
+    掩码回写守护据此拿到实际提交值，并在丢弃叶子后按同一路径清理空父容器。
+    """
+    chain = []
+    node = data
+    for attr in attrs:
+        if not isinstance(node, dict) or attr not in node:
+            return None
+        chain.append((node, attr))
+        node = node[attr]
+    return chain
 
 
 class TabsColumn:

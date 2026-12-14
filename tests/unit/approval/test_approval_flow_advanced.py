@@ -2,6 +2,8 @@
 """审批流增强：依次会签 / 发起人自选审批人 / 并行网关 / 表单控件与字典联动。"""
 
 import pytest
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 
 from approval.models.approval import ApprovalFlow, ApprovalFlowNode, ApprovalInstance, ApprovalNodeTask
 from approval.serializers.approval_flow import ApprovalFlowSerializer
@@ -292,6 +294,21 @@ class TestFormWidgets:
         )
         assert validate_form(flow, {"owner": "adv_b"}) is None
         assert validate_form(flow, {"owner": "missing_user"}) is not None
+
+    def test_user_widget_validates_by_pk_in_single_query(self, applicant, users):
+        """用户名 / 主键两种引用形态共用同一结果集：一次校验只查一次库。"""
+        flow = make_flow(
+            "user_flow_pk",
+            [{"name": "审批", "assignee_value": "adv_a"}],
+            form_schema=[{"key": "owner", "label": "负责人", "type": "user", "multiple": False}],
+        )
+        with CaptureQueriesContext(connection) as captured:
+            assert validate_form(flow, {"owner": str(users["adv_b"].pk)}) is None
+        assert len(captured.captured_queries) == 1
+
+        with CaptureQueriesContext(connection) as captured:
+            assert validate_form(flow, {"owner": "missing_user"}) is not None
+        assert len(captured.captured_queries) == 1
 
 
 class TestSerializerValidation:

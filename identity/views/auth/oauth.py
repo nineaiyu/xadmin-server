@@ -87,7 +87,8 @@ def _fetch_identity(request: Any, provider: str, config: dict[str, Any], code: s
         # 换码前解析 discovery 端点（token_url 可能只存在于 discovery 元数据里）
         prepare_oidc_provider(config)
         token_payload = exchange_code(config, code, _redirect_uri(request, provider))
-        return fetch_oidc_identity(config, token_payload, nonce=nonce)
+        # authorize 阶段必下发 nonce：回调取不到（已消费/过期）即 fail-closed
+        return fetch_oidc_identity(config, token_payload, nonce=nonce, require_nonce=True)
     token_payload = exchange_code(config, code, _redirect_uri(request, provider))
     # 传入完整 token payload：企微等 flavor 的身份标识在换码步即确定
     userinfo = fetch_userinfo(config, token_payload)
@@ -283,7 +284,7 @@ class OAuthCallbackAPIView(GenericAPIView):
         except OAuthError as exc:
             return ApiResponse(code=OAUTH_ERROR_CODE, detail=exc.detail)
 
-        binding = UserOAuthBinding.objects.filter(provider=provider, subject=subject).first()
+        binding = _existing_binding(provider, subject)
 
         if not binding:
             if not config.get("auto_create"):
@@ -294,7 +295,9 @@ class OAuthCallbackAPIView(GenericAPIView):
             binding = _create_user_and_binding(provider, config, subject, userinfo)
 
         user = binding.user
-        if not user.is_active:
+        # binding.user 走关系取值（不过软删管理器）：回收站账号的 is_active 仍为 True，
+        # 必须显式判 deleted_at——否则删号后仍能走完登录链路并签发会话
+        if not user.is_active or getattr(user, "deleted_at", None):
             return ApiResponse(code=OAUTH_ERROR_CODE, detail=_("The account has been disabled"))
 
         # OIDC 组 → 角色同步：本地角色以本次登录 claims 为准，
@@ -368,8 +371,13 @@ class OAuthUnbindAPIView(GenericAPIView):
         return ApiResponse(detail=str(_("Unbound successfully")))
 
 
-def _create_user_and_binding(provider: Any, config: Any, subject: Any, userinfo: Any) -> Any:
-    """auto_create：按 `provider_subject` 规则建号并绑定（密码置为不可用，防本地口令爆破）。"""
+def _existing_binding(provider: Any, subject: Any) -> Any:
+    """按 ``(provider, subject)`` 回查既有绑定（登录 / 建号冲突的同一收敛点）。"""
+    return UserOAuthBinding.objects.filter(provider=provider, subject=subject).select_related("user").first()
+
+
+def _create_user_with_binding(provider: Any, subject: Any, userinfo: Any) -> Any:
+    """按 `provider_subject` 规则建号并绑定（密码置为不可用，防本地口令爆破）。"""
     from identity.models import UserInfo
 
     username = make_unique_username(provider, subject)
@@ -386,3 +394,26 @@ def _create_user_and_binding(provider: Any, config: Any, subject: Any, userinfo:
         subject=subject,
         profile=_profile_snapshot(userinfo),
     )
+
+
+def _create_user_and_binding(provider: Any, config: Any, subject: Any, userinfo: Any) -> Any:
+    """auto_create：按 `provider_subject` 规则建号并绑定（密码置为不可用，防本地口令爆破）。
+
+    并发首登（同一 IdP 身份同时回调两个请求）会在 ``(provider, subject)`` 唯一约束上
+    冲突：捕获后回查对手已提交的绑定继续登录，不让用户看到 500。
+    """
+    existing = _existing_binding(provider, subject)
+    if existing is not None:
+        return existing
+    try:
+        # savepoint 内建行：ATOMIC_REQUESTS 下裸 create 撞唯一约束会把请求事务
+        # 标记为必须回滚，连既有绑定的回查也会失败
+        with transaction.atomic():
+            return _create_user_with_binding(provider, subject, userinfo)
+    except IntegrityError:
+        existing = _existing_binding(provider, subject)
+        if existing is None:
+            # 非 (provider, subject) 冲突（如用户名截断撞车）：不是并发首登，照旧上抛
+            raise
+        logger.info(f"oauth auto create conflict tolerated. provider:{provider} user:{existing.user_id}")
+        return existing

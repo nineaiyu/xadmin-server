@@ -7,6 +7,8 @@
 - 端点与 JWKS 全部来自 **issuer discovery（HTTPS）** 或管理员显式配置；
 - id_token 必须经 JWKS 公钥验签，并校验 iss / aud / exp / nonce；算法白名单
   （禁 none / HS*，防算法混淆），签名密钥按 kid 选取，密钥轮换时强制刷新一次 JWKS；
+  授权阶段已下发 nonce 时（OIDC 必发）回调取不到 nonce 即拒绝（fail-closed，
+  不得以「无 nonce」静默跳过校验）；
 - claims → 本地资料字段映射显式可配（默认 name / email / phone_number），
   建号用户名仍走 ``provider_subject`` 规则（不做 IdP 用户名对齐，防命名劫持）；
 - 组 → 角色映射仅增删**映射内出现的角色**（口径同 LDAP 组映射，映射为空即不启用）。
@@ -126,9 +128,18 @@ def _public_key(jwk: dict[str, Any], algorithm: str) -> Any:
 
 
 def verify_id_token(
-    provider: dict[str, Any], id_token: str, nonce: str | None = None, http_client: Any = None
+    provider: dict[str, Any],
+    id_token: str,
+    nonce: str | None = None,
+    http_client: Any = None,
+    require_nonce: bool = False,
 ) -> dict[str, Any]:
-    """验签并校验 id_token，返回 claims（任一环节失败统一抛 `OAuthError`）。"""
+    """验签并校验 id_token，返回 claims（任一环节失败统一抛 `OAuthError`）。
+
+    ``require_nonce=True`` 表示授权请求已下发 nonce（OIDC 必发）：回调侧取不到
+    nonce（已消费 / 过期 / 未下发）时直接拒绝，不得以 ``None`` 静默跳过校验，
+    否则 id_token 重放防护形同关闭。
+    """
     import jwt
 
     endpoints = resolve_endpoints(provider, http_client)
@@ -180,6 +191,11 @@ def verify_id_token(
     if claims is None:
         logger.warning(f"oidc id_token verify failed. provider:{provider.get('key')} error:{last_error}")
         raise OAuthError(_("The identity provider returned an invalid id_token"))
+    if require_nonce and not nonce:
+        # 授权阶段请求过 nonce（OIDC 必发）：消费不到即 fail-closed。
+        # 历史实现以「nonce is None 就跳过校验」放行，等同关闭重放防护
+        logger.warning(f"oidc nonce unavailable. provider:{provider.get('key')}")
+        raise OAuthError(_("The identity provider returned an invalid id_token"))
     if nonce is not None and str(claims.get("nonce") or "") != str(nonce):
         logger.warning(f"oidc id_token nonce mismatch. provider:{provider.get('key')}")
         raise OAuthError(_("The identity provider returned an invalid id_token"))
@@ -216,14 +232,21 @@ def claims_to_userinfo(provider: dict[str, Any], claims: dict[str, Any]) -> dict
 
 
 def fetch_oidc_identity(
-    provider: dict[str, Any], token_payload: dict[str, Any], nonce: str | None = None, http_client: Any = None
+    provider: dict[str, Any],
+    token_payload: dict[str, Any],
+    nonce: str | None = None,
+    http_client: Any = None,
+    require_nonce: bool = False,
 ) -> Any:
-    """OIDC 身份获取：``(subject, userinfo)``（换码结果里的 id_token 验签后取 claims）。"""
+    """OIDC 身份获取：``(subject, userinfo)``（换码结果里的 id_token 验签后取 claims）。
+
+    ``require_nonce`` 透传给 :func:`verify_id_token`：授权阶段已下发 nonce 时为 True。
+    """
     id_token = token_payload.get("id_token")
     if not id_token:
         logger.warning(f"oidc id_token missing. provider:{provider.get('key')}")
         raise OAuthError(_("The identity provider did not return an id_token"))
-    claims = verify_id_token(provider, id_token, nonce=nonce, http_client=http_client)
+    claims = verify_id_token(provider, id_token, nonce=nonce, http_client=http_client, require_nonce=require_nonce)
     userinfo = claims_to_userinfo(provider, claims)
     if not userinfo.get("sub"):
         raise OAuthError(_("The identity provider returned incomplete user information"))

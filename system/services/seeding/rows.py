@@ -287,12 +287,16 @@ def _unique_checks(model: Any) -> list[Any]:
         checks.append((tuple(fields), getattr(constraint, "condition", None)))
     for fields in model._meta.unique_together:
         checks.append((tuple(fields), None))
-    # 去重：同一字段可能同时命中字段级 unique 与约束
-    seen, unique_checks = set(), []
+    # 去重：同一字段可能同时命中字段级 unique 与约束。条件不同的同字段约束是
+    # **两个独立的部分唯一索引**（如字典项的 parent 非空 / 为空两套 code 唯一），
+    # 合并会让其中一套漏判，因此按「字段 + 条件」去重
+    seen: set[tuple[tuple[str, ...], str]] = set()
+    unique_checks = []
     for field_names, condition in checks:
-        if field_names in seen:
+        key = (field_names, repr(condition))
+        if key in seen:
             continue
-        seen.add(field_names)
+        seen.add(key)
         unique_checks.append((field_names, condition))
     return unique_checks
 

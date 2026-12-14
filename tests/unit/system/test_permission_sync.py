@@ -274,3 +274,34 @@ class TestPruneOrphans:
 
         assert not Menu.all_objects.filter(pk=orphan.pk).exists()
         assert not MenuMeta.objects.filter(pk=meta.pk).exists()
+
+
+@pytest.mark.django_db
+class TestLoadPermissionMenusRespectsModuleTrim:
+    """模块裁剪口径：停用模块的权限点不参与同步/孤儿判定，--prune 不会误删。"""
+
+    def test_disabled_module_permissions_excluded(self, module_config):
+        from system.models import Menu, MenuMeta
+
+        demo_meta = MenuMeta.objects.create(title="DemoBook")
+        core_meta = MenuMeta.objects.create(title="SystemUser")
+        Menu.objects.create(
+            name="list:DemoBook",
+            menu_type=Menu.MenuChoices.PERMISSION,
+            path="api/demo/book$",
+            method="GET",
+            meta=demo_meta,
+        )
+        Menu.objects.create(
+            name="list:SystemUser",
+            menu_type=Menu.MenuChoices.PERMISSION,
+            path="api/identity/user$",
+            method="GET",
+            meta=core_meta,
+        )
+
+        module_config(disable=["demo"])
+        names = {menu.name for menu in sync.load_permission_menus()}
+
+        assert "list:SystemUser" in names
+        assert "list:DemoBook" not in names, "停用模块的权限点不得进入同步/孤儿判定"

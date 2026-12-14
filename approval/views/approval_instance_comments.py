@@ -6,6 +6,7 @@
 """
 
 import re
+import uuid
 from typing import TYPE_CHECKING, Any
 
 from django.db.models import Q
@@ -130,7 +131,13 @@ class ApprovalInstanceCommentMixin:
     def delete_comment(self, request: Any, *args: Any, **kwargs: Any) -> Any:
         """删除评论（作者本人或超管）"""
         instance = self.get_object()
-        comment = instance.comments.filter(pk=request.data.get("pk")).first()
+        # 主键形态先归一：非法串直接进 filter 会在查询集求值时抛 Django ValidationError
+        # （未被 DRF 处理器覆盖 → 500），此处与动作端点的 uuid 解析同口径按「不存在」处理
+        try:
+            comment_pk = uuid.UUID(str(request.data.get("pk")))
+        except (AttributeError, TypeError, ValueError):
+            return ApiResponse(code=1004, detail=_("Comment does not exist"))
+        comment = instance.comments.filter(pk=comment_pk).first()
         if comment is None:
             return ApiResponse(code=1004, detail=_("Comment does not exist"))
         if comment.creator_id != request.user.pk and not request.user.is_superuser:

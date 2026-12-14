@@ -49,6 +49,7 @@ from common.core.modelset import (
     SearchColumnsAction,
     SearchFieldsAction,
 )
+from common.core.modelset.batch import normalize_pks
 from common.core.modelset.import_export.export_actions import OnlyExportDataAction
 from common.core.permission import user_has_permission
 from common.core.permission_meta import shared_list_action
@@ -129,9 +130,12 @@ class ApprovalFlowViewSet(RelationCountMixin, BaseModelSet, ImpactPreviewAction)
         有历史实例的流程不删除，但必须进入失败明细：静默跳过会让管理员误以为全部删除。
         """
         pks = request.data if isinstance(request.data, (list, tuple)) else []
+        # 主键类型安全归一：非法 UUID 直接进 filter 会在求值时抛 Django ValidationError
+        # （DRF 处理器覆盖不到 → 500）；非法项交回基类归一流程记入失败明细
+        valid_pks, _invalid = normalize_pks(ApprovalFlow, pks)
         protected = {
             str(pk)
-            for pk in self.get_queryset().filter(pk__in=pks, instances__isnull=False).values_list("pk", flat=True)
+            for pk in self.get_queryset().filter(pk__in=valid_pks, instances__isnull=False).values_list("pk", flat=True)
         }
         self.queryset = self.queryset.filter(instances__isnull=True)
         response = super().batch_destroy(request, *args, **kwargs)

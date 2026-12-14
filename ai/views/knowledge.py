@@ -276,7 +276,7 @@ class AiKnowledgeDocumentViewSet(
         question = str(request.data.get("question") or "").strip()
         if not question:
             return ApiResponse(code=1001, detail=_("Question cannot be empty"))
-        hits = retrieve(question[:500])
+        hits = retrieve(question[:500], user=request.user)
         return ApiResponse(
             data={
                 "results": [

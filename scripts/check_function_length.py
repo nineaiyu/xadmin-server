@@ -5,8 +5,10 @@
 口径：
 
 - 扫描面与 ``check_file_length.py`` 一致（框架内核 + 主干业务 app，排除 migrations/tests）；
-- 以 ``ast`` 计行（``end_lineno - lineno + 1``，含 def 行与装饰器之外的全部函数体）；
-- 单函数超过阈值（100 行）即视为超长函数。
+- 以 ``ast`` 定位函数、以 ``tokenize`` 计**有效代码行**：剔除空行、纯注释行与 docstring，
+  保留 def 行与字符串/数据字面量（门禁度量代码量而非文本量，避免删注释过门禁的
+  反向激励）；
+- 单函数有效代码行超过阈值（100 行）即视为超长函数。
 
 存量处理（与文件门禁同构）：
 
@@ -24,7 +26,9 @@
 """
 
 import ast
+import io
 import sys
+import tokenize
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -95,39 +99,79 @@ def _qualname(node: ast.AST, parents: list[ast.AST]) -> str:
     return ".".join(names)
 
 
+def _code_line_numbers(source: str) -> set[int]:
+    """含代码 token 的行号集合（注释 / 空行不算）；解析失败时返回空集。"""
+    skip = {
+        tokenize.COMMENT,
+        tokenize.NL,
+        tokenize.NEWLINE,
+        tokenize.INDENT,
+        tokenize.DEDENT,
+        tokenize.ENDMARKER,
+    }
+    numbers: set[int] = set()
+    try:
+        for token in tokenize.generate_tokens(io.StringIO(source).readline):
+            if token.type in skip:
+                continue
+            numbers.update(range(token.start[0], token.end[0] + 1))
+    except (tokenize.TokenError, IndentationError):
+        return set()
+    return numbers
+
+
+def _effective_lines(node: ast.AST, code_lines: set[int]) -> int:
+    """函数有效代码行：剔除空行、纯注释行与 docstring。"""
+    end = getattr(node, "end_lineno", None) or node.lineno
+    doc_start = doc_end = -1
+    body = getattr(node, "body", None) or []
+    if body and isinstance(body[0], ast.Expr):
+        value = body[0].value
+        if isinstance(value, ast.Constant) and isinstance(value.value, str):
+            doc_start = body[0].lineno
+            doc_end = getattr(body[0], "end_lineno", doc_start)
+    return sum(
+        1 for lineno in range(node.lineno, end + 1) if lineno in code_lines and not (doc_start <= lineno <= doc_end)
+    )
+
+
 def collect() -> list:
-    """返回 [(相对路径, 限定名, 行数)]，仅含达到阈值的函数。"""
+    """返回 [(相对路径, 限定名, 有效代码行数)]，仅含达到阈值的函数。"""
     rows: list = []
     for path in iter_sources():
         try:
-            tree = ast.parse(path.read_text(encoding="utf-8", errors="ignore"))
+            source = path.read_text(encoding="utf-8", errors="ignore")
+            tree = ast.parse(source)
         except SyntaxError:
             continue
-        visit(tree, [], relative(path), rows)
+        code_lines = _code_line_numbers(source)
+        if not code_lines:
+            continue
+        visit(tree, [], relative(path), code_lines, rows)
     return rows
 
 
-def visit(node: ast.AST, parents: list, rel: str, rows: list) -> None:
+def visit(node: ast.AST, parents: list, rel: str, code_lines: set[int], rows: list) -> None:
     """深度优先遍历，收集超阈值函数（嵌套函数 / 方法以限定名区分）。"""
     for child in ast.iter_child_nodes(node):
         if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
             end = getattr(child, "end_lineno", None)
             if end is not None:
-                size = end - child.lineno + 1
+                size = _effective_lines(child, code_lines)
                 if size > THRESHOLD:
                     rows.append((rel, _qualname(child, parents), size))
-            visit(child, [*parents, child], rel, rows)
+            visit(child, [*parents, child], rel, code_lines, rows)
         elif isinstance(child, ast.ClassDef):
-            visit(child, [*parents, child], rel, rows)
+            visit(child, [*parents, child], rel, code_lines, rows)
         else:
-            visit(child, parents, rel, rows)
+            visit(child, parents, rel, code_lines, rows)
 
 
 def main() -> int:
     report_only = "--report" in sys.argv[1:]
     rows = sorted(collect(), key=lambda item: item[2], reverse=True)
 
-    print(f"函数行数门禁：阈值 {THRESHOLD} 行，超阈值 {len(rows)} 个。")
+    print(f"函数行数门禁：阈值 {THRESHOLD} 有效代码行，超阈值 {len(rows)} 个。")
     for rel, name, lines in rows:
         key = f"{rel}::{name}"
         flag = ""

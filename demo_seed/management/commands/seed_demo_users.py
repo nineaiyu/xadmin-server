@@ -80,12 +80,22 @@ class Command(BaseCommand):
         rng = random.Random(20260913)
         now = timezone.now()
         created = 0
+        revived = 0
         for i in range(1, count + 1):
             username = f"{DEMO_PREFIX}{i:04d}"
-            if user_model.objects.filter(username=username).exists():
+            # all_objects：回收站里的批量演示用户仍占用 username 唯一约束，
+            # 只查默认管理器会走到 create_user 直接撞约束（重跑/卸载后恢复即失败）
+            user = user_model.all_objects.filter(username=username).first()
+            if user is not None and user.deleted_at is None:
                 continue
-            # password=None → set_unusable_password，演示账号不可登录
-            user = user_model.objects.create_user(username=username, password=None, nickname=f"演示用户{i:03d}")
+            if user is None:
+                # password=None → set_unusable_password，演示账号不可登录
+                user = user_model.objects.create_user(username=username, password=None, nickname=f"演示用户{i:03d}")
+                created += 1
+            else:
+                user.deleted_at = None
+                user.nickname = user.nickname or f"演示用户{i:03d}"
+                revived += 1
             user.gender = rng.choice([1, 1, 1, 2, 2, 2, 0])
             user.is_active = rng.random() < 0.92
             user.phone = f"138{rng.randint(0, 99999999):08d}"
@@ -94,5 +104,4 @@ class Command(BaseCommand):
             # date_joined 铺满近 12 个月：趋势卡（按月聚合）即刻有 12 个桶
             user.date_joined = now - timedelta(days=rng.randint(0, 364), hours=rng.randint(0, 23))
             user.save()
-            created += 1
-        self.stdout.write(self.style.SUCCESS(f"demo users created: {created}"))
+        self.stdout.write(self.style.SUCCESS(f"demo users created: {created}, revived: {revived}"))

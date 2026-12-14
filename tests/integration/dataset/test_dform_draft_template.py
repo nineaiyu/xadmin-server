@@ -234,6 +234,63 @@ class TestDraftOperationApproval:
         )
         assert replay.data.get("code") == 1000, replay.data
 
+    def test_flow_branch_does_not_burn_approval_token(self, api_client, normal_user, menu_factory):
+        """同时开启 approval_required 且绑定流程：流程发起失败不得白耗一次性令牌。
+
+        口径：令牌只属于「无流程」分支，流程分支先判先跑；失败（流程停用等）时令牌
+        保持未消费，修好流程后原样重放即可成功。
+        """
+        from approval.models.approval import ApprovalRequest
+
+        approver = UserInfo.objects.create_superuser(
+            username="draft_flow_approver", email="draft_flow@example.com", password="Test@123456"
+        )
+        flow = _make_flow(approver, code="dform_draft_flow_token")
+        flow.is_active = False
+        flow.save(update_fields=["is_active", "updated_time"])
+        form = _make_form(name="流程加操作审批草稿表", approval_required=True, approval_flow=flow)
+        self._grant(normal_user, menu_factory)
+        api_client.force_authenticate(user=normal_user)
+
+        created = api_client.post(f"{SUBMISSIONS_URL}", {"form": form.pk, "data": {}, "as_draft": True}, format="json")
+        pk = created.data["data"]["pk"]
+        payload = {"data": {"name": "张三"}}
+        approval = ApprovalRequest.objects.create(
+            module="动态表单提交",
+            method="POST",
+            path=f"{SUBMISSIONS_URL}/{pk}/submit",
+            object_pk=str(pk),
+            params=payload,
+            status=ApprovalRequest.Status.APPROVED,
+            creator=normal_user,
+            approver=approver,
+        )
+
+        failed = api_client.post(
+            f"{SUBMISSIONS_URL}/{pk}/submit",
+            payload,
+            format="json",
+            HTTP_X_APPROVAL_ID=str(approval.pk),
+        )
+        assert failed.data.get("code") == 1001, failed.data
+        approval.refresh_from_db()
+        assert approval.consume_time is None, "流程发起失败不得消费一次性令牌"
+        submission = DynamicFormSubmission.objects.get(pk=pk)
+        assert submission.status == DynamicFormSubmission.Status.DRAFT
+
+        # 令牌未白耗：流程恢复后原样重放即进入流程引擎
+        flow.is_active = True
+        flow.save(update_fields=["is_active", "updated_time"])
+        retried = api_client.post(
+            f"{SUBMISSIONS_URL}/{pk}/submit",
+            payload,
+            format="json",
+            HTTP_X_APPROVAL_ID=str(approval.pk),
+        )
+        assert retried.data.get("code") == 1000, retried.data
+        submission.refresh_from_db()
+        assert submission.status == DynamicFormSubmission.Status.PENDING
+
 
 class TestFormTemplate:
     def test_template_created_and_listed_by_kind(self, auth_client):

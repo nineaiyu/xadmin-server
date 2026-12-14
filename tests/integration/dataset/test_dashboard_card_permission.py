@@ -87,6 +87,23 @@ class TestFilterLayout:
         layout = [card("c1", dataset, ["some_role"]), card("c2", dataset, ["another_role"])]
         assert len(filter_layout_for_user(layout, admin)) == 2
 
+    def test_malformed_entries_are_dropped(self, dataset, normal_user):
+        """非 dict 历史项一律丢弃（fail-closed）：否则 card.get 抛 AttributeError 让整页 500。"""
+        layout = [card("c1", dataset), "legacy-card", None, card("c2", dataset)]
+        assert [item["id"] for item in filter_layout_for_user(layout, normal_user)] == ["c1", "c2"]
+        # 创建者旁路与超管旁路同样只回传合法卡片项
+        assert [item["id"] for item in filter_layout_for_user(layout, normal_user, owner_id=normal_user.pk)] == [
+            "c1",
+            "c2",
+        ]
+
+    def test_malformed_entries_dropped_for_superuser(self, dataset):
+        admin = UserInfo.objects.create_superuser(
+            username="card_admin_junk", email="card_admin_junk@example.com", password="Test@123456"
+        )
+        layout = [card("c1", dataset), "legacy-card"]
+        assert [item["id"] for item in filter_layout_for_user(layout, admin)] == ["c1"]
+
 
 class TestCardRoleValidation:
     def test_api_rejects_unknown_role_code(self, auth_client, dataset):

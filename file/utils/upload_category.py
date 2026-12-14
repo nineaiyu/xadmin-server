@@ -21,6 +21,7 @@ from system.services import get_dict_items
 
 __all__ = [
     "UPLOAD_CATEGORY_DICT",
+    "available_upload_categories",
     "guess_upload_category",
     "resolve_upload_category",
 ]
@@ -140,16 +141,27 @@ def guess_upload_category(filename: Any, mime_type: Any) -> str:
     return CATEGORY_OTHER
 
 
-def resolve_upload_category(filename: Any, mime_type: Any) -> str | None:
+def available_upload_categories() -> set[str]:
+    """字典中可落库的分类取值（批量场景一次读取，供逐行复用）。
+
+    ``get_dict_items`` 每次约 4 次 Redis 往返（读缓存 + 消费计数 + 最近使用时间），
+    逐行分类的大表回填会把它放大成 N 倍；命令侧先取一次本集合，再传给
+    ``resolve_upload_category`` 复用。
+    """
+    return {item["value"] for item in get_dict_items(UPLOAD_CATEGORY_DICT) if item["value"]}
+
+
+def resolve_upload_category(filename: Any, mime_type: Any, available: set[str] | None = None) -> str | None:
     """推断 + 字典校验：返回可直接落库的分类值；字典中无处可归时返回 None。
 
     去重命中与正常落盘两条路径共用本函数（结果一致，仅物理文件复用方式不同）。
+    ``available`` 传入调用方批量读取的分类取值集合时直接复用，单次分类语义不变。
     """
     guess = guess_upload_category(filename, mime_type)
-    available = {item["value"] for item in get_dict_items(UPLOAD_CATEGORY_DICT) if item["value"]}
-    if guess in available:
+    values = available_upload_categories() if available is None else available
+    if guess in values:
         return guess
     # 推断类型未配置（如音频无独立分类）时归入「其他」；字典连「其他」都没有则留空
-    if CATEGORY_OTHER in available:
+    if CATEGORY_OTHER in values:
         return CATEGORY_OTHER
     return None

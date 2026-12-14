@@ -143,6 +143,45 @@ class TestClientCredentials:
         application = _create_application(auth_client)
         assert _issue_token(application, secret="aps_wrong").status_code == 401
 
+
+class TestCredentialTiming:
+    """凭据校验的常量时间口径：应用不存在也执行一次 ``compare_digest``。
+
+    「先判存在性再比较」会让 client_id 是否登记暴露成可测时序差（枚举面）。
+    """
+
+    def test_missing_application_still_compares(self, monkeypatch):
+        import hmac
+
+        from identity.services.open_platform import (
+            ABSENT_APPLICATION_SECRET_HASH,
+            verify_application_credentials,
+        )
+
+        calls = []
+        real_compare = hmac.compare_digest
+
+        def spy(left, right):
+            calls.append((left, right))
+            return real_compare(left, right)
+
+        monkeypatch.setattr("identity.services.open_platform.hmac.compare_digest", spy)
+        application, error = verify_application_credentials("app_absent_client", "aps_wrong")
+        assert application is None
+        assert error is not None
+        assert len(calls) == 1
+        assert calls[0][0] == ABSENT_APPLICATION_SECRET_HASH
+
+    def test_error_identical_for_missing_application_and_wrong_secret(self, auth_client):
+        from identity.services.open_platform import verify_application_credentials
+
+        application = _create_application(auth_client)
+        missing_app, missing_error = verify_application_credentials("app_absent_client", "aps_wrong")
+        wrong_app, wrong_error = verify_application_credentials(application["client_id"], "aps_wrong")
+        assert missing_app is None
+        assert wrong_app is None
+        assert str(missing_error) == str(wrong_error)
+
     def test_disabled_application_rejects_issue_and_existing_token(self, auth_client):
         application = _create_application(auth_client)
         issued = _issue_token(application).data["data"]["access_token"]
@@ -157,6 +196,14 @@ class TestClientCredentials:
         row.expired_at = timezone.now() - timezone.timedelta(minutes=1)
         row.save(update_fields=["expired_at"])
         assert _issue_token(application).status_code == 401
+
+    def test_recycled_owner_rejected(self, auth_client):
+        """owner 进回收站（软删）：换发 401——其凭证在认证链必然被拒，不能下发死凭证。"""
+        application = _create_application(auth_client)
+        owner = ApiApplication.objects.get(pk=application["pk"]).creator
+        owner.delete()
+        assert _issue_token(application).status_code == 401
+        assert PersonalAccessToken.objects.filter(api_application_id=application["pk"]).count() == 0
 
     def test_scope_or_ip_change_revokes_existing_tokens(self, auth_client):
         """收紧 scopes / IP 白名单必须让已签发凭证立即失效，不能等 TTL。"""
@@ -287,10 +334,28 @@ class TestCallbackProbe:
         assert resp.data["code"] == 1000
         results = resp.data["data"]["results"]
         assert results[0]["success"] is False
-        assert "blocked by outbound guard" in results[0]["detail"]
+        # 只回稳定文案 + 异常类型名：原始异常（可能含地址 / 解析细节）不进管理页
+        assert "blocked by outbound guard" not in results[0]["detail"]
+        assert "ConnectionError" in results[0]["detail"]
         assert seen_kwargs["allow_private"] is False
         assert seen_kwargs["allow_loopback"] is False
         assert isinstance(seen_kwargs["allowed_hosts"], tuple)
+
+    def test_test_callback_hides_internal_details(self, auth_client, monkeypatch):
+        """探测失败的原始异常可能带内网地址 / 解析细节：管理页只看到类型名。"""
+
+        def fake_pinned_request(method, url, **kwargs):
+            raise OSError("Failed to connect to 10.10.2.5:8443 (internal resolver detail)")
+
+        monkeypatch.setattr("common.utils.outbound.pinned_request", fake_pinned_request)
+        application = _create_application(auth_client, callback_urls=["https://example.com/hook"])
+        resp = auth_client.post(f"{APPS_URL}/{application['pk']}/test-callback")
+        assert resp.data["code"] == 1000
+        row = resp.data["data"]["results"][0]
+        assert row["success"] is False
+        assert "10.10.2.5" not in row["detail"]
+        assert "internal resolver detail" not in row["detail"]
+        assert "OSError" in row["detail"]
 
     @override_settings(WEBHOOK_ALLOW_LOOPBACK=True)
     def test_test_callback_loopback_allowed_by_policy(self, auth_client, monkeypatch):

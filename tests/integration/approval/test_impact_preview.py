@@ -73,6 +73,12 @@ class TestRuleImpactPreview:
         resp = auth_client.post(f"{RULE_URL}/impact-preview", {"pk": str(rule.pk)}, format="json")
         assert resp.data["data"]["total"] == 0
 
+    def test_invalid_pk_is_rejected_without_500(self, auth_client, superuser):
+        """非法规则主键（非 UUID）按数据异常返回，不进 ORM 触发 500。"""
+        resp = auth_client.post(f"{RULE_URL}/impact-preview", {"pk": "not-a-uuid"}, format="json")
+        assert resp.status_code == 200
+        assert resp.data["code"] == 1004
+
 
 class TestDelegationImpact:
     def test_disable_impact_counts_pending_assignments(self, auth_client, superuser):

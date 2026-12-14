@@ -59,6 +59,18 @@ def _sample_message(cls: Any) -> Any:
     return msg
 
 
+def _draft_template(data: Any, field: str, row: Any) -> str:
+    """草稿模板取值：区分「未提供」与「显式空串」。
+
+    - 未提供该字段 → 回退已保存的覆盖行（沿用历史行为，保存前预览已配置效果）；
+    - 显式传空串 → 按空草稿处理（预览代码默认模板）——旧实现把空串当「未提供」，
+      「清空看默认效果」永远拿到已保存的覆盖内容。
+    """
+    if field in data:
+        return data[field] or ""
+    return (getattr(row, field, "") or "") if row is not None else ""
+
+
 class MessageTemplateViewSet(GenericViewSet):
     """通知消息模板"""
 
@@ -144,10 +156,10 @@ class MessageTemplateViewSet(GenericViewSet):
             context.update(sample.get_template_vars() or {})
         except Exception:  # noqa: BLE001 业务变量取值失败不影响默认模板预览
             pass
-        # 草稿模板：请求显式给出优先，其次已保存的覆盖行（未保存时两者皆空 → 默认渲染）
+        # 草稿模板：请求显式给出（含空串=看默认）优先，未提供才回退已保存的覆盖行
         row = MessageTemplate.objects.filter(message_type=data["message_type"]).first()
-        subject_template = data.get("subject_template") or (row.subject_template if row else "")
-        body_template = data.get("body_template") or (row.body_template if row else "")
+        subject_template = _draft_template(data, "subject_template", row)
+        body_template = _draft_template(data, "body_template", row)
         # 预览与保存同一套校验：草稿里的标签/未知变量在预览期就返回可读错误，不落 500
         available = set(context.keys())
         for draft in (subject_template, body_template):

@@ -62,6 +62,12 @@ class TestNormalizeHeader:
         assert normalize_header("用户名(pk)") == "pk"
         assert normalize_header("部门(dept_id)") == "dept_id"
 
+    def test_paren_field_extracted_with_case_and_spaces(self):
+        """括号内大小写/空白不影响提取：否则手改表头的列会被整列静默丢弃。"""
+        assert normalize_header("用户名(PK)") == "pk"
+        assert normalize_header("用户名( pk )") == "pk"
+        assert normalize_header("部门( DEPT_ID )") == "dept_id"
+
     def test_none_and_non_str(self):
         assert normalize_header(None) == ""
         assert normalize_header(123) == "123"

@@ -32,7 +32,7 @@ from django.utils.translation import gettext_lazy as _
 
 from common.cache.storage import atomic_get_delete
 from common.core.auth import hash_pat_token, normalize_scope_entry
-from common.utils import constant_time_equals
+from common.utils import constant_time_equals, get_logger
 from identity.models.token import ApiApplication, OAuthRefreshToken, PersonalAccessToken
 from identity.services.token_issue import OAUTH_ACCESS_PREFIX, issue_access_token
 
@@ -42,6 +42,8 @@ CODE_CACHE_KEY = "oauth_authorize_code_{digest}"
 #: PKCE 方法白名单：仅 S256（RFC 8252 / OAuth 2.0 Security BCP 建议）
 PKCE_METHODS = ("S256",)
 OAUTH_REFRESH_PREFIX = "aort"
+
+logger = get_logger(__name__)
 
 
 def _authorized_user(user_pk: Any) -> Any:
@@ -81,6 +83,27 @@ def consume_authorize_code(code: str) -> Any:
     原子「读即删」：并发的两次换码只有一方拿到载荷，落实授权码重用检测。
     """
     return atomic_get_delete(_code_cache_key(code))
+
+
+def peek_authorize_code(code: str) -> Any:
+    """只读授权码绑定载荷（不消费）：换码时先校验 client / redirect_uri / PKCE 绑定。
+
+    与 :func:`consume_authorize_code` 组成「先校验、后原子消费」：绑定不符时不消耗
+    授权码（错误的重定向 / 客户端因此不构成对合法客户端的拒绝服务面），一次性语义
+    仍由随后的原子消费保证。
+    """
+    if not code:
+        return None
+    payload = cache.get(_code_cache_key(code))
+    return payload if isinstance(payload, dict) else None
+
+
+def _same_authorize_binding(expected: dict[str, Any], actual: Any) -> bool:
+    """消费后复核：原子消费拿到的载荷必须与已校验过的绑定逐项一致。"""
+    if not isinstance(actual, dict):
+        return False
+    fields = ("application_pk", "redirect_uri", "code_challenge", "code_challenge_method")
+    return all(actual.get(field) == expected.get(field) for field in fields)
 
 
 def verify_pkce(code_challenge: str, method: str, verifier: str) -> bool:
@@ -137,6 +160,36 @@ def resolve_requested_scopes(application: Any, scope_param: Any) -> Any:
     if unknown:
         return None, _("Requested scope is not allowed: %(scope)s") % {"scope": ", ".join(unknown)}
     return resolved, None
+
+
+def _normalized_scope(entry: Any) -> str:
+    """scope 条目 → 锚定形态（历史未锚定条目与锚定条目据此等价比较）。"""
+    text = str(entry or "").strip()
+    if not text:
+        return ""
+    try:
+        return normalize_scope_entry(text) or text
+    except ValueError:  # 库内历史非法条目：原样保留，只与自身比较，不牵连其它条目
+        return text
+
+
+def narrow_scopes(application: Any, scopes: Any) -> list[str] | None:
+    """授权范围收敛到应用当前 scope：返回锚定清单，无交集返回 None（调用方 fail-closed）。
+
+    应用 scope 为空 = 不限，原样返回。比对按锚定形态（历史未锚定条目等价命中），
+    签发值统一为锚定值。**交集为空时不得下发空清单**：``path_allowed_by_scopes``
+    对空 scope 的语义是「不限」，空清单会让「收紧 scope」变成全量放行。
+    """
+    entries = [str(item) for item in (scopes or []) if str(item or "").strip()]
+    if not application.scopes:
+        return entries
+    allowed = {_normalized_scope(item) for item in application.scopes}
+    narrowed = []
+    for entry in entries:
+        normalized = _normalized_scope(entry)
+        if normalized and normalized in allowed:
+            narrowed.append(normalized)
+    return narrowed or None
 
 
 def issue_oauth_access_token(application: Any, user: Any, scopes: Any) -> Any:
@@ -244,21 +297,34 @@ def token_payload(
 
 
 def exchange_authorization_code(application: Any, code: Any, redirect_uri: Any, verifier: Any) -> Any:
-    """授权码换发双令牌：一次性消费 + 客户端/redirect 绑定 + PKCE + 用户可用性。
+    """授权码换发双令牌：绑定校验 + 一次性原子消费 + PKCE + 用户可用性。
+
+    顺序（RFC 6749 §4.1.3 / §5.2）：先读取授权码并校验 client / redirect_uri /
+    PKCE 绑定，全部通过后才原子消费；只有消费成功的一方继续换码，并复核消费到的
+    载荷与校验过的一致——并发换码单胜者，重放与「码被他人抢先消费」一律 invalid_grant。
 
     返回 ``(token 载荷, 错误三元组)``，载荷非 None 时错误为 None，反之亦然。
     """
-    payload = consume_authorize_code(code) if code else None
+    payload = peek_authorize_code(code)
     if payload is None:
         return None, ("invalid_grant", _("Authorization code is invalid or expired"), 400)
-    if payload["application_pk"] != str(application.pk) or payload["redirect_uri"] != redirect_uri:
+    if payload.get("application_pk") != str(application.pk) or payload.get("redirect_uri") != redirect_uri:
         return None, ("invalid_grant", _("Authorization code does not match this client"), 400)
     if not verify_pkce(payload.get("code_challenge"), payload.get("code_challenge_method"), verifier):
         return None, ("invalid_grant", _("PKCE verification failed"), 400)
-    user = _authorized_user(payload["user_pk"])
+    consumed = consume_authorize_code(code)
+    if not _same_authorize_binding(payload, consumed):
+        return None, ("invalid_grant", _("Authorization code is invalid or expired"), 400)
+    payload = consumed
+    user = _authorized_user(payload.get("user_pk"))
     if user is None:
         return None, ("invalid_grant", _("Authorized user is disabled"), 400)
-    scopes = payload.get("scopes") or []
+    # 换码只下发应用当前范围：同意与换码之间应用 scope 若被收紧，旧范围不得续命；
+    # 交集为空（应用已完全不含该范围）按失效处理，绝不回退成「空 scope = 不限」
+    scopes = narrow_scopes(application, payload.get("scopes") or [])
+    if scopes is None:
+        logger.warning(f"oauth authorize code scope revoked. application:{application.pk}")
+        return None, ("invalid_grant", _("Authorization code is invalid or expired"), 400)
     access, raw_access = issue_oauth_access_token(application, user, scopes)
     _refresh_row, raw_refresh = issue_oauth_refresh_token(application, user, scopes, access)
     return token_payload(application, raw_access, access, raw_refresh, scopes), None
@@ -286,14 +352,14 @@ def rotate_refresh_token(application: Any, raw_refresh: Any) -> Any:
         # 软删用户同样视为不可用：row.user 走关系取值，不经过 UserInfo 的软删管理器
         if user is None or not user.is_active or getattr(user, "deleted_at", None):
             return None, ("invalid_grant", _("Authorized user is disabled"), 400)
+        # 轮换只保留应用当前范围：应用 scope 收紧后（或历史行仍带旧范围时）
+        # 旧 scope 不能被 refresh 续命；交集为空按失效处理（空 scope = 不限，见 narrow_scopes）
+        scopes = narrow_scopes(application, row.scopes or [])
+        if scopes is None:
+            logger.warning(f"oauth refresh scope revoked. application:{application.pk} user:{user.pk}")
+            return None, ("invalid_grant", _("Refresh token is invalid or revoked"), 400)
         if not _revoke_refresh_row(row):
             return None, ("invalid_grant", _("Refresh token is invalid or revoked"), 400)
-        # 轮换只保留应用当前范围：应用 scope 收紧后（或历史行仍带旧范围时）
-        # 旧 scope 不能被 refresh 续命
-        scopes = row.scopes or []
-        if application.scopes:
-            allowed = {str(item) for item in application.scopes}
-            scopes = [scope for scope in scopes if scope in allowed]
         access, raw_access = issue_oauth_access_token(application, user, scopes)
         _refresh_row, raw_refresh_new = issue_oauth_refresh_token(application, user, scopes, access)
     return token_payload(application, raw_access, access, raw_refresh_new, scopes), None

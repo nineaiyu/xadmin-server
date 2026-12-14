@@ -269,9 +269,12 @@ class ApprovalInstanceActionMixin(ApprovalInstanceBatchMixin, ApprovalInstanceCo
             or instance.tasks.filter(Q(assignee=request.user) | Q(actor=request.user)).exists()
         ):
             raise PermissionDenied(_("Permission denied"))
-        ok, detail = remove_sign_task(
-            instance, request.user, request.data.get("task"), (request.data.get("comment") or "").strip()
-        )
+        # 主键形态先归一：非法串直接在引擎侧 filter 会抛 Django ValidationError → 500
+        try:
+            task_pk = str(uuid.UUID(str(request.data.get("task"))))
+        except (AttributeError, TypeError, ValueError):
+            return ApiResponse(code=1001, detail=_("The task does not exist"))
+        ok, detail = remove_sign_task(instance, request.user, task_pk, (request.data.get("comment") or "").strip())
         if not ok:
             return ApiResponse(code=1001, detail=detail)
         # 减签会降低节点任务总数 → 返回新达标线（与加签同口径的进度提示）
@@ -315,12 +318,20 @@ class ApprovalInstanceActionMixin(ApprovalInstanceBatchMixin, ApprovalInstanceCo
         reason = (request.data.get("reason") or "").strip()
         if not reason:
             raise ValidationError(_("Return reason is required"))
+        raw_task = request.data.get("task")
+        task_pk = None
+        if raw_task:
+            # 同减签：task 主键形态非法时按「任务不存在」拒绝，不把畸形串送进 ORM
+            try:
+                task_pk = str(uuid.UUID(str(raw_task)))
+            except (AttributeError, TypeError, ValueError):
+                return ApiResponse(code=1001, detail=_("The task does not exist"))
         ok, detail = return_instance(
             instance,
             request.user,
             reason,
             target_order=request.data.get("target_order"),
-            task_pk=request.data.get("task"),
+            task_pk=task_pk,
         )
         if not ok:
             return ApiResponse(code=1001, detail=detail)

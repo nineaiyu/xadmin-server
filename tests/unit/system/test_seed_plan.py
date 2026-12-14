@@ -259,6 +259,58 @@ class TestValidate:
         assert problems and "SAME_KEY" in problems[0].message
         assert result.has_error()
 
+    def test_duplicate_under_conditional_unique_is_error(self, tmp_path):
+        """条件唯一约束（``deleted_at IS NULL``）同样要判：数据库兜底是整批回滚，不是跳过。"""
+        rows = [
+            {"model": "system.menu", "pk": "menu-a", "fields": {"name": "list:Dup", "menu_type": 2}},
+            {"model": "system.menu", "pk": "menu-b", "fields": {"name": "list:Dup", "menu_type": 2}},
+        ]
+        spec = _spec("alpha", "system.menu", _write(tmp_path / "menu.json", rows))
+        result = validate_plan(SeedPlan(apps=("alpha",), files={"alpha": (spec,)}))
+        problems = [problem for problem in result.problems if problem.code == "SEED_UNIQUE_IN_SEED"]
+        assert problems and "list:Dup" in problems[0].message and "条件唯一" in problems[0].message
+        assert result.has_error()
+
+    def test_soft_deleted_duplicate_is_not_a_conflict(self, tmp_path):
+        """条件不成立的行不参与判定（软删除行释放同名），无重复时保持 0 error。"""
+        rows = [
+            {"model": "system.menu", "pk": "menu-a", "fields": {"name": "list:Dup", "menu_type": 2}},
+            {
+                "model": "system.menu",
+                "pk": "menu-b",
+                "fields": {"name": "list:Dup", "menu_type": 2, "deleted_at": "2026-01-01T00:00:00Z"},
+            },
+        ]
+        spec = _spec("alpha", "system.menu", _write(tmp_path / "menu.json", rows))
+        result = validate_plan(SeedPlan(apps=("alpha",), files={"alpha": (spec,)}))
+        assert [problem for problem in result.problems if problem.code == "SEED_UNIQUE_IN_SEED"] == []
+        assert not result.has_error()
+
+    def test_partial_index_on_single_field_is_error(self, tmp_path):
+        """字典类型层（parent 为空）的 code 全局唯一由部分索引兜底：校验期就要报错。"""
+        rows = [
+            {"model": "system.datadict", "pk": "dict-a", "fields": {"code": "same", "parent": None}},
+            {"model": "system.datadict", "pk": "dict-b", "fields": {"code": "same", "parent": None}},
+        ]
+        spec = _spec("alpha", "system.datadict", _write(tmp_path / "datadict.json", rows))
+        result = validate_plan(SeedPlan(apps=("alpha",), files={"alpha": (spec,)}))
+        problems = [problem for problem in result.problems if problem.code == "SEED_UNIQUE_IN_SEED"]
+        assert problems and "code=same" in problems[0].message
+        assert result.has_error()
+
+    def test_partial_index_with_condition_field_is_error(self, tmp_path):
+        """带条件字段的组合唯一（同一父节点下 code 唯一）同样判重。"""
+        rows = [
+            {"model": "system.datadict", "pk": "dict-root", "fields": {"code": "group", "parent": None}},
+            {"model": "system.datadict", "pk": "dict-a", "fields": {"code": "same", "parent": "dict-root"}},
+            {"model": "system.datadict", "pk": "dict-b", "fields": {"code": "same", "parent": "dict-root"}},
+        ]
+        spec = _spec("alpha", "system.datadict", _write(tmp_path / "datadict.json", rows))
+        result = validate_plan(SeedPlan(apps=("alpha",), files={"alpha": (spec,)}))
+        problems = [problem for problem in result.problems if problem.code == "SEED_UNIQUE_IN_SEED"]
+        assert problems and "parent=dict-root" in problems[0].message and "code=same" in problems[0].message
+        assert result.has_error()
+
     def test_shipped_seed_files_are_clean(self):
         """仓库内种子必须通过结构 + 归属校验（进 CI 的硬门禁）。"""
 

@@ -124,6 +124,37 @@ class TestPaginateExportBypass:
         assert page is not None
 
 
+class TestGetObjectInvalidPk:
+    """详情路由非法主键：归一为可读 400（不是 500），覆盖 UUID 与自增主键两类模型。
+
+    DRF 的 get_object 把 URL 主键原样交给 filter()：UUID 主键抛 Django ValidationError、
+    自增主键抛 ValueError，都在查询集求值前发生，内置处理器兜不住 → 500。
+    本仓统一异常处理器把 Http404 归一为 400（与「合法但不存在」同口径），故断言 400。
+    """
+
+    def test_uuid_pk_endpoint_returns_400(self, auth_client):
+        assert auth_client.get("/api/identity/dept/not-a-uuid").status_code == 400
+
+    def test_uuid_pk_second_endpoint_returns_400(self, auth_client):
+        assert auth_client.get("/api/identity/role/123").status_code == 400
+
+    def test_numeric_pk_endpoint_returns_400(self, auth_client):
+        assert auth_client.get("/api/demo/book/not-a-number").status_code == 400
+
+    def test_valid_but_missing_pk_keeps_existing_semantics(self, auth_client):
+        """合法但不存在的 UUID 仍是「查不到」语义（与本仓 Http404→400 口径一致）。"""
+        assert auth_client.get("/api/identity/dept/00000000-0000-0000-0000-000000000000").status_code == 400
+
+    def test_update_route_with_audit_diff_whitelisted_model(self, auth_client, monkeypatch):
+        """审计 diff 白名单模型的改路由同样 400：非法主键在 diff 快照之前就被归一。"""
+        from common.core.config import SysConfig
+
+        monkeypatch.setattr(
+            type(SysConfig), "AUDIT_DIFF_MODELS", property(lambda self: ["identity.DeptInfo"]), raising=False
+        )
+        assert auth_client.patch("/api/identity/dept/not-a-uuid", {"name": "x"}, format="json").status_code == 400
+
+
 class TestRecycleBinGuard:
     """回收站 purge/restore：影响面守卫复用 + pks 类型规范化 + 逐行失败不毒化整批。"""
 

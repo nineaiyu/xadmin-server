@@ -126,6 +126,60 @@ class TestSeedDemoBook:
         assert not Book.all_objects.filter(name__in=names).exists()
         assert not PeriodicTask.objects.filter(name=PERIODIC_TASK_NAME).exists()
 
+    def test_clean_only_unsticks_books_in_approval(self, superuser):
+        """卸载会删掉在途实例：业务单必须退回草稿，不能停在「审批中」。"""
+        from demo.models import Book
+        from demo.services import submit_book
+        from identity.models import UserInfo
+
+        # 审批人不能是申请人本人（引擎剔除）：另建一个超管，种子会把它写进节点审批人
+        UserInfo.objects.create_superuser("book_approver", "book_approver@test.local", "TestPwd123!")
+        call_command("seed_demo_book")
+        book = Book.objects.create(
+            name="审批中的书", isbn="978-7-111-00009-9", author="xadmin", admin=superuser, admin2=superuser
+        )
+        ok, detail = submit_book(book, superuser)
+        assert ok, detail
+        book.refresh_from_db()
+        assert book.status == Book.Status.PENDING
+
+        call_command("seed_demo_book", clean_only=True)
+
+        book.refresh_from_db()
+        assert book.instance_id is None
+        assert book.status == Book.Status.DRAFT
+
+    def test_field_tree_root_missing_warns(self):
+        """字段树根缺失时明确告警（含根 key 与后果），不当成正常路径静默跳过。"""
+        from io import StringIO
+
+        out = StringIO()
+        call_command("seed_demo_book", stdout=out)
+
+        text = out.getvalue()
+        assert "demo.book" in text, "告警必须带上缺失的字段树根 key"
+        assert "fail-closed" in text and "空对象" in text, "告警必须说明后果"
+        # 告警不改变正常路径：菜单与权限点照常生成
+        assert Menu.objects.filter(parent_id=MENU_PK, menu_type=Menu.MenuChoices.PERMISSION).count() == len(
+            PERMISSION_PLAN
+        )
+
+    def test_field_tree_root_binds_permission_menus(self):
+        """字段树根存在时权限点绑定模型，且不输出缺失告警。"""
+        from io import StringIO
+
+        from system.models import ModelLabelField
+
+        root = ModelLabelField.objects.create(
+            name="demo.book", label="示例书籍", field_type=ModelLabelField.FieldChoices.ROLE
+        )
+        out = StringIO()
+        call_command("seed_demo_book", stdout=out)
+
+        assert "field tree root missing" not in out.getvalue()
+        bound = Menu.objects.get(pk=PERMISSION_PKS[0])
+        assert list(bound.model.values_list("pk", flat=True)) == [root.pk]
+
     def test_permission_plan_covers_viewset_actions(self):
         """BookViewSet 的自定义 action（含继承）必须登记在 PERMISSION_PLAN。
 

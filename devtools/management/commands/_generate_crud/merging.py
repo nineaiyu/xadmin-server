@@ -291,7 +291,12 @@ class MergeMixin:
         复用 `_group_imports`：同模块 from-import 合并、组内按模块排序、组间空行；
         目标块优先取已有第一方 import 的连续块，否则取最后一个 import 块。
         直 `import x` 行保持块首（isort 口径：同 section 内直 import 在 from-import 前）。
+
+        文件已有多行括号 import 时改走「保留式合并」：整体重排会拆散多行语句，
+        只在同模块语句内追加名字或在同 section 的排序位置插入一行，其余原样保留。
         """
+        if cls._has_multiline_imports(lines):
+            return cls._merge_urls_import_preserving(lines, ctx, import_line)
         import_indexes = [index for index, line in enumerate(lines) if line.startswith(("import ", "from "))]
         if not import_indexes:
             return [import_line, *lines]
@@ -316,6 +321,82 @@ class MergeMixin:
         # app_label 缺失时以空串入组（不会与任何模块顶层名相等，等价于不追加第一方）
         extra_first_party = frozenset({str(ctx.get("app_label") or "")})
         return [*lines[:head], *plain, *cls._group_imports(froms, extra_first_party), *lines[tail + 1 :]]
+
+    @staticmethod
+    def _import_nodes(lines: list[str]) -> list[Any]:
+        """顶层 import 语句节点（解析失败按无 import 处理，调用方退回追加一行）。"""
+        try:
+            tree = ast.parse("\n".join(lines))
+        except SyntaxError:
+            return []
+        return [node for node in tree.body if isinstance(node, (ast.Import, ast.ImportFrom))]
+
+    @classmethod
+    def _has_multiline_imports(cls, lines: list[str]) -> bool:
+        return any(node.end_lineno and node.end_lineno > node.lineno for node in cls._import_nodes(lines))
+
+    @classmethod
+    def _merge_urls_import_preserving(cls, lines: list[str], ctx: dict[str, Any], import_line: str) -> list[str]:
+        """多行 import 安全合并：同模块并入原语句，否则按 section 排序位置插一行。
+
+        只做「加名字 / 加一行」，不改写任何既有语句的换行与分组，避免把用户维护的
+        多行括号 import 打散；名字排序与 `_group_imports` 同口径（`_import_name_sort_key`）。
+        """
+        nodes = cls._import_nodes(lines)
+        if not nodes:
+            return [import_line, *lines]
+        module = import_line[len("from ") :].split(" import", 1)[0].strip()
+        name = import_line.rsplit(" import", 1)[-1].strip()
+        same = next(
+            (node for node in nodes if isinstance(node, ast.ImportFrom) and node.level == 0 and node.module == module),
+            None,
+        )
+        if same is not None:
+            if any(alias.name == name for alias in same.names):
+                return lines
+            names = [alias.name + (f" as {alias.asname}" if alias.asname else "") for alias in same.names]
+            names = sorted(dict.fromkeys([*names, name]), key=_import_name_sort_key)
+            return cls._replace_import_node(lines, same, module, names)
+        return cls._insert_import_line(lines, nodes, ctx, module, name)
+
+    @staticmethod
+    def _replace_import_node(lines: list[str], node: Any, module: str, names: list[str]) -> list[str]:
+        start, end = node.lineno - 1, node.end_lineno
+        multiline = end - start > 1
+        inline = f"from {module} import {', '.join(names)}"
+        replacement = [inline] if not multiline and len(inline) <= 120 else []
+        if not replacement:
+            replacement = [f"from {module} import ("] + [f"    {name}," for name in names] + [")"]
+        return [*lines[:start], *replacement, *lines[end:]]
+
+    @staticmethod
+    def _insert_import_line(
+        lines: list[str], nodes: list[Any], ctx: dict[str, Any], module: str, name: str
+    ) -> list[str]:
+        def is_first_party(target: str | None) -> bool:
+            if not target:
+                return False
+            top = target.split(".")[0]
+            return top in FIRST_PARTY_TOP_LEVEL or top == ctx.get("app_label")
+
+        target_first_party = is_first_party(module)
+        candidates = [
+            node
+            for node in nodes
+            if isinstance(node, ast.ImportFrom)
+            and node.level == 0
+            and is_first_party(node.module) == target_first_party
+        ]
+        import_line = f"from {module} import {name}"
+        insert_at = next((node.lineno - 1 for node in candidates if str(node.module) > module), None)
+        if insert_at is not None:
+            return [*lines[:insert_at], import_line, *lines[insert_at:]]
+        if candidates:
+            insert_at = candidates[-1].end_lineno
+            return [*lines[:insert_at], import_line, *lines[insert_at:]]
+        # 该 section 尚无 from-import：追加在最后一个 import 语句之后并空一行分隔
+        insert_at = max(node.end_lineno for node in nodes)
+        return [*lines[:insert_at], "", import_line, *lines[insert_at:]]
 
     # ------------------------------------------------------------ 导入去重工具
 

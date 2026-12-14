@@ -12,14 +12,17 @@
 """
 
 import datetime
+import os
+import time
 
 import pytest
+from django.core.cache import cache
 from django.core.management import call_command
 from django.utils import timezone
 
 from audit.models import OperationLog, UserLoginLog
 from audit.services import auto_clean_operation_log
-from audit.utils import log_archive
+from audit.utils import archive_verify, log_archive
 
 pytestmark = pytest.mark.django_db
 
@@ -371,3 +374,37 @@ class TestColdArchiveRestoreDrill:
         with pytest.raises(SystemExit) as exc:
             call_command("log_archive", "--verify", "--dir", directory)
         assert exc.value.code == 1
+
+
+class TestVerifyCache:
+    """校验结果缓存：签名不变不重复解压；手动 --verify 绕过；文件变化即失效。"""
+
+    def test_cached_until_signature_changes_and_manual_bypass(self, tmp_path, monkeypatch):
+        when = timezone.now() - datetime.timedelta(days=300)
+        _make_logs(2, when)
+        month = log_archive.month_of(when)
+        log_archive.archive_month("operation", month, directory=tmp_path)
+        gz_path = tmp_path / f"operation-{month}.jsonl.gz"
+        cache.delete(archive_verify._verify_cache_key("operation", month, gz_path))
+
+        calls: list[int] = []
+        original = archive_verify._verify_archive_uncached
+
+        def counted(*args, **kwargs):
+            calls.append(1)
+            return original(*args, **kwargs)
+
+        monkeypatch.setattr(archive_verify, "_verify_archive_uncached", counted)
+
+        assert log_archive.verify_archive("operation", month, directory=tmp_path)["ok"] is True
+        assert log_archive.verify_archive("operation", month, directory=tmp_path)["ok"] is True
+        assert len(calls) == 1, "签名未变时第二次校验应命中缓存"
+
+        # 权威巡检入口绕过缓存
+        assert log_archive.verify_archive("operation", month, directory=tmp_path, use_cache=False)["ok"] is True
+        assert len(calls) == 2
+
+        # 外部改动（mtime/size 变化）后签名失效，重新全量校验
+        os.utime(gz_path, ns=(time.time_ns() + 10**9, time.time_ns() + 10**9))
+        assert log_archive.verify_archive("operation", month, directory=tmp_path)["ok"] is True
+        assert len(calls) == 3

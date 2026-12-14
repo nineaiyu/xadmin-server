@@ -187,3 +187,63 @@ class TestMetaRowsShortCache:
         monkeypatch.setattr(index_meta, "META_CACHE_TTL_SECONDS", 0)  # 下次读取即过期
         chunk.delete()
         assert chunk.pk not in hit_pks("数据库备份"), "TTL 过期后块删除应被发现"
+
+
+class TestRetrievalVisibility:
+    """检索可见域：仓库文档共享；上传文档按「本人 + 数据权限」收口。"""
+
+    @staticmethod
+    def _make_document(path, source_type, creator=None, active=True):
+        from ai.models.ai import AiKnowledgeDocument
+
+        return AiKnowledgeDocument.objects.create(
+            path=path,
+            source_type=source_type,
+            creator=creator,
+            title=path,
+            is_active=active,
+        )
+
+    def test_uploaded_document_scoped_to_owner_and_repo_shared(self):
+        from ai.models.ai import AiKnowledgeDocument
+        from identity.models.user import UserInfo
+
+        owner = UserInfo.objects.create_user(username="ai-retrieval-owner", password="x")
+        other = UserInfo.objects.create_user(username="ai-retrieval-other", password="x")
+        owner_doc = self._make_document(f"upload/{owner.pk}/private.md", AiKnowledgeDocument.SourceType.UPLOAD, owner)
+        other_doc = self._make_document(f"upload/{other.pk}/private.md", AiKnowledgeDocument.SourceType.UPLOAD, other)
+        repo_doc = self._make_document("docs/shared-retrieval.md", AiKnowledgeDocument.SourceType.REPO)
+        legacy_doc = self._make_document("upload/legacy.md", AiKnowledgeDocument.SourceType.UPLOAD)
+        for doc in (owner_doc, other_doc, repo_doc, legacy_doc):
+            make_chunk(doc.path, 0, CONTENT_A, title="备份")
+
+        from ai.services.knowledge.ai_index import invalidate_chunk_index
+
+        invalidate_chunk_index()
+
+        owner_paths = {item["chunk"].source_path for item in retrieve("数据库备份", user=owner)}
+        assert owner_doc.path in owner_paths
+        assert repo_doc.path in owner_paths, "仓库文档对所有登录用户共享"
+        assert legacy_doc.path in owner_paths, "无归属的历史上传保持全局共享口径"
+        assert other_doc.path not in owner_paths, "不得检索到他人上传文档"
+
+        all_paths = {item["chunk"].source_path for item in retrieve("数据库备份")}
+        assert {owner_doc.path, other_doc.path, repo_doc.path, legacy_doc.path} <= all_paths, (
+            "无用户上下文保持系统级全量"
+        )
+
+    def test_inactive_document_excluded_from_retrieval(self):
+        from ai.models.ai import AiKnowledgeDocument
+        from identity.models.user import UserInfo
+
+        owner = UserInfo.objects.create_user(username="ai-retrieval-inactive", password="x")
+        doc = self._make_document(f"upload/{owner.pk}/inactive.md", AiKnowledgeDocument.SourceType.UPLOAD, owner)
+        make_chunk(doc.path, 0, CONTENT_B, title="审批")
+        from ai.services.knowledge.ai_index import invalidate_chunk_index
+
+        invalidate_chunk_index()
+        assert doc.path in {item["chunk"].source_path for item in retrieve("审批流程", user=owner)}
+
+        doc.is_active = False
+        doc.save(update_fields=["is_active"])
+        assert doc.path not in {item["chunk"].source_path for item in retrieve("审批流程", user=owner)}

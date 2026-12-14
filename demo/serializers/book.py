@@ -108,6 +108,9 @@ class BookSerializer(BaseModelSerializer):
             "pk": {"read_only": True},  # 表示pk字段只读
             # 上架状态由「提交上架」审批流驱动（终态经信号回写），接口层只读
             "status": {"read_only": True},
+            # 软删标记只用于回收站展示：可写会让 PATCH 直接软删数据，绕过 destroy 权限点
+            # 与 APPROVAL_REQUIRED_PATHS 的删除二次确认（与其余软删模型的序列化器同口径）
+            "deleted_at": {"read_only": True},
             "admin": {
                 "attrs": ["pk", "username"],
                 "required": True,

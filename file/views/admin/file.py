@@ -111,6 +111,19 @@ class UploadFileViewSet(
     ) -> str:
         return f"{view_instance.__class__.__name__}_{view_method.__name__}_{request.user.pk}"
 
+    def data_permission_fallback_q(self, request: Request) -> Any:
+        """无适用数据授权时只看本人文件；有授权（如文件管理员）仍按授权范围。
+
+        全局数据权限对无授权用户 fail-closed（否则文件中心对普通用户不可用）；
+        这里把「无授权」收敛为「本人上传」，避免退化成全量可见，也无需额外种子。
+        """
+        from django.db.models import Q
+
+        user = getattr(request, "user", None)
+        if not user or not getattr(user, "is_authenticated", False):
+            return None
+        return Q(creator=user)
+
     @extend_schema(
         responses=get_default_response_schema(
             {

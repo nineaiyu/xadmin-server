@@ -97,11 +97,45 @@ def _format(scored: list[Any], top_k: int) -> list[Any]:
     return [{"chunk": chunks[pk], "score": round(score, 4)} for score, pk in top if pk in chunks]
 
 
-def retrieve(question: str, top_k: int = TOP_K) -> list[Any]:
+def _visible_documents(user: Any) -> Any:
+    """当前用户可见的知识库文档 queryset；``None`` = 不做可见域过滤。
+
+    - 无用户上下文（系统任务 / 离线评测）与超管：不限制（保持历史全量口径）；
+    - 普通用户：仓库文档（产品共享知识）恒可见；上传文档按「本人 + 数据权限
+      可见范围」收口，避免 A 用户检索到 B 用户的私有上传；
+    - 匿名上下文 fail-closed（接口层已要求登录，这里做双保险）。
+    """
+    if user is None:
+        return None
+
+    from django.db.models import Q
+
+    from ai.models.ai import AiKnowledgeDocument
+    from common.core.filter import get_filter_queryset
+
+    documents = AiKnowledgeDocument.objects.filter(is_active=True)
+    if not getattr(user, "is_authenticated", False):
+        return documents.none()
+    if user.is_superuser:
+        return None
+    uploads = documents.filter(source_type=AiKnowledgeDocument.SourceType.UPLOAD)
+    granted = get_filter_queryset(uploads, user)
+    # 无归属（creator 为空）的上传是历史全局口径，按共享处理；其余上传仅本人 +
+    # 数据权限可见范围，避免普通用户检索到他人私有文档
+    visible_uploads = (
+        uploads
+        if granted is None
+        else uploads.filter(Q(creator__isnull=True) | Q(creator=user) | Q(pk__in=granted.values("pk")))
+    )
+    return documents.filter(Q(source_type=AiKnowledgeDocument.SourceType.REPO) | Q(pk__in=visible_uploads.values("pk")))
+
+
+def retrieve(question: str, top_k: int = TOP_K, user: Any = None) -> list[Any]:
     """检索，返回 [{chunk 实例, score}]（score 降序，阈值过滤）。
 
     词频为基线通道；向量通道可用时走 RRF 混合（score 语义为融合分，消费方只用
-    ``chunk`` 与顺序，契约不变）。
+    ``chunk`` 与顺序，契约不变）。``user`` 提供时按知识库可见域过滤（见
+    ``_visible_documents``）；未提供时保持系统级全量口径。
     """
     question = (question or "").strip()[:MAX_QUESTION_LENGTH]
     if not question:
@@ -110,14 +144,18 @@ def retrieve(question: str, top_k: int = TOP_K) -> list[Any]:
     query_tokens = {token for token in _tokenize(question) if token not in QUERY_STOP_TOKENS}
     if not query_tokens:
         return []
+    visible_documents = _visible_documents(user)
     index = chunk_token_index()
     if index is None:
         # 超容量等场景停用缓存：退回逐块分词（与历史实现逐行等价）
-        return _retrieve_full_scan(query_tokens, top_k)
+        return _retrieve_full_scan(query_tokens, top_k, visible_documents)
+    allowed_pks = _visible_chunk_pks(visible_documents)
 
     scored = []
     for pk, entry in index.items():
         if not entry.total_tokens:
+            continue
+        if allowed_pks is not None and pk not in allowed_pks:
             continue
         score = _score_entry(query_tokens, entry.total_tokens, entry.tokens, entry.title_tokens)
         if score:
@@ -127,6 +165,17 @@ def retrieve(question: str, top_k: int = TOP_K) -> list[Any]:
     if fused is not None:
         return _format(fused, top_k)
     return _format(scored, top_k)
+
+
+def _visible_chunk_pks(visible_documents: Any) -> set[Any] | None:
+    """可见文档对应的块主键集合；``visible_documents`` 为 None 时不做过滤。"""
+    if visible_documents is None:
+        return None
+    from ai.models.ai import AiKnowledgeChunk
+
+    return set(
+        AiKnowledgeChunk.objects.filter(source_path__in=visible_documents.values("path")).values_list("pk", flat=True)
+    )
 
 
 def _hybrid(scored: list[Any], question: str, top_k: int) -> Any:
@@ -146,19 +195,22 @@ _FALLBACK_SCAN_LIMIT = 5000
 _FALLBACK_MAX_TOKENS = 32
 
 
-def _retrieve_full_scan(query_tokens: set[Any], top_k: int) -> list[Any]:
+def _retrieve_full_scan(query_tokens: set[Any], top_k: int, visible_documents: Any = None) -> list[Any]:
     """无缓存兜底：DB 侧 icontains 预筛 + 逐块分词评分（仅在缓存停用时走）。
 
     预筛条件 = 「任一查询词元出现」的 OR 组合：词元（CJK 二元组 / ASCII 词）恒为原文
     子串，预筛因此是命中集合的**超集**——评分与召回跟历史全表扫描逐行等价，但把
     Python 侧候选从「全库」收敛为「可能相关」，大语料下不再把整表读进内存。
     预筛后仍超 ``_FALLBACK_SCAN_LIMIT`` 时按模型默认排序截断（无界扫描不保留）。
+    ``visible_documents`` 提供时只在该可见域内扫描（与索引路径同口径）。
     """
     from django.db.models import Q
 
     from ai.models.ai import AiKnowledgeChunk
 
     candidates = AiKnowledgeChunk.objects.all().only("id", "source_path", "title", "content", "chunk_index")
+    if visible_documents is not None:
+        candidates = candidates.filter(source_path__in=visible_documents.values("path"))
     prefilter = None
     # 词元越长越具体：按长度取前 N 个参与预筛，控制 OR 条件规模（评分仍用全量词元）
     ranked_tokens = sorted((token for token in query_tokens if len(token) >= 2), key=lambda item: (-len(item), item))

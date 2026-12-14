@@ -237,6 +237,50 @@ class TestVerifyIdToken:
             fetch_oidc_identity(_provider(), {"access_token": "at"})
 
 
+class TestNonceFailClosed:
+    """授权阶段已下发 nonce（OIDC 必发）时，回调侧 nonce 缺失一律拒绝。
+
+    历史实现只在「nonce 参数非 None」时比对：回调取不到 nonce（已消费 / 过期 /
+    未下发）就以 None 静默跳过校验，id_token 重放防护形同关闭。
+    """
+
+    @staticmethod
+    def _client():
+        private_key = _keypair()
+        client = _StubClient({DISCOVERY_URL: _discovery_payload(), JWKS_URL: {"keys": [_jwk(private_key)]}})
+        return private_key, client
+
+    def test_required_nonce_missing_is_rejected(self):
+        private_key, client = self._client()
+        token = _sign(private_key, _claims())
+        with pytest.raises(OAuthError):
+            verify_id_token(_provider(), token, nonce=None, require_nonce=True, http_client=client)
+
+    def test_required_nonce_mismatch_is_rejected(self):
+        private_key, client = self._client()
+        token = _sign(private_key, _claims(nonce="n-1"))
+        with pytest.raises(OAuthError):
+            verify_id_token(_provider(), token, nonce="n-2", require_nonce=True, http_client=client)
+
+    def test_required_nonce_but_token_has_no_nonce_rejected(self):
+        private_key, client = self._client()
+        token = _sign(private_key, _claims())
+        with pytest.raises(OAuthError):
+            verify_id_token(_provider(), token, nonce="n-1", require_nonce=True, http_client=client)
+
+    def test_optional_nonce_keeps_plain_oauth_flow(self):
+        """未请求 nonce 的调用（纯 OAuth 链路）不受影响：不传 nonce 即不校验。"""
+        private_key, client = self._client()
+        token = _sign(private_key, _claims())
+        assert verify_id_token(_provider(), token, http_client=client)["sub"] == "user-1"
+
+    def test_fetch_oidc_identity_propagates_require_nonce(self):
+        private_key, client = self._client()
+        token = _sign(private_key, _claims())
+        with pytest.raises(OAuthError):
+            fetch_oidc_identity(_provider(), {"id_token": token}, nonce=None, require_nonce=True, http_client=client)
+
+
 class TestClaimsMapping:
     def test_default_claims_mapping(self):
         userinfo = claims_to_userinfo(_provider(), _claims())
@@ -377,6 +421,32 @@ class TestCallbackIntegration:
         assert user.nickname == "张三"
         assert user.email == "zhangsan@example.com"
         assert list(user.roles.values_list("code", flat=True)) == [role.code]
+
+    def test_callback_rejects_when_nonce_unavailable(self, monkeypatch):
+        """authorize 必发 nonce：回调侧取不到（未下发 / 已消费）即拒绝，不得降级为不校验。"""
+        from common.core.config import SysConfig
+
+        private_key = _keypair()
+        provider = _provider(enabled=True, auto_create=True)
+        monkeypatch.setattr(type(SysConfig), "OAUTH_PROVIDERS", property(lambda self: [provider]), raising=False)
+        state = issue_state("corp")
+        # 不写 nonce（等价于回调前已被消费 / 已过期），id_token 也不带 nonce claim
+        routes = {
+            DISCOVERY_URL: _discovery_payload(),
+            JWKS_URL: {"keys": [_jwk(private_key)]},
+            TOKEN_URL: lambda: {"access_token": "at", "id_token": _sign(private_key, _claims())},
+        }
+        stub = _StubClient(routes)
+        monkeypatch.setattr(
+            "identity.utils.oauth._pinned_request",
+            lambda method, url, **kwargs: getattr(stub, method.lower())(url, **kwargs),
+        )
+        client = APIClient()
+        client.cookies[OAUTH_STATE_COOKIE] = state
+        response = client.get(f"/api/identity/auth/oauth/corp/callback?code=code-1&state={state}")
+        assert response.status_code == 200
+        assert response.data.get("code") != 1000
+        assert not UserInfo.objects.filter(username__startswith="corp_").exists()
 
 
 class TestAuthorizeUrl:

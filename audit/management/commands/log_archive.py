@@ -115,7 +115,8 @@ class Command(BaseCommand):
             return
         failed = 0
         for month in months:
-            result = log_archive.verify_archive(model_key, month, directory=directory)
+            # 权威巡检：绕过 24h 结果缓存，始终全量重算 sha256 与行数
+            result = log_archive.verify_archive(model_key, month, directory=directory, use_cache=False)
             if result["ok"]:
                 self.stdout.write(f"[OK] {model_key} {month}：{result['rows']} 行，sha256 一致")
             else:

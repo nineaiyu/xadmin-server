@@ -248,3 +248,30 @@ class TestPreviewCacheRecycle:
         assert not os.path.exists(old_scattered)
         assert not os.path.exists(fresh_scattered)
         assert os.path.exists(preview_cache_path(upload, SIZE_THUMB))
+
+
+class TestPreviewGenerateLock:
+    """缩略图生成锁：只由持有者释放；生成失败不留半截临时文件。"""
+
+    def test_non_owner_does_not_release_lock(self, superuser, media_root, monkeypatch):
+        """等待超时后自建的请求不持有锁，不得替他人释放（否则并发请求会互相放行）。"""
+        from django.core.cache import cache
+
+        monkeypatch.setattr(preview_media, "GENERATE_WAIT_SECONDS", 0)
+        upload = make_upload(superuser, "broken.png", b"definitely not an image", "image/png")
+        lock_key = f"preview_generating_{upload.pk}_{SIZE_THUMB}"
+        assert cache.add(lock_key, "1", timeout=30)  # 模拟另一请求正持有生成锁
+        try:
+            assert preview_media.ensure_image_cache(upload, SIZE_THUMB) is None
+            assert cache.get(lock_key), "未持锁的请求释放了他人持有的生成锁"
+        finally:
+            cache.delete(lock_key)
+
+    def test_failed_generation_leaves_no_temp_file(self, superuser, media_root):
+        """转换失败只留告警：临时文件不能常驻 ``<pk>/`` 目录（该目录只按保留期整体淘汰）。"""
+        upload = make_upload(superuser, "broken.png", b"definitely not an image", "image/png")
+
+        assert preview_media.ensure_image_cache(upload, SIZE_THUMB) is None
+
+        cache_dir = os.path.dirname(preview_cache_path(upload, SIZE_THUMB))
+        assert not os.path.exists(cache_dir) or os.listdir(cache_dir) == []

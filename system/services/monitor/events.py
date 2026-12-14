@@ -113,7 +113,13 @@ def collect_error_events(range_key: Any = DEFAULT_EVENT_RANGE, limit: Any = EVEN
     from audit.models.log import OperationLog
 
     deadline = timezone.now() - datetime.timedelta(seconds=EVENT_RANGES.get(range_key, 86400))
-    queryset = OperationLog.objects.filter(created_time__gte=deadline).exclude(status_code=API_SUCCESS_CODE)
+    # 业务码为空的行按成功处理：非 JSON 响应（如 xlsx 导出）落库时没有业务码，而
+    # ``exclude()`` 不会排除 NULL（Django 生成 ``NOT (status_code = 1000 AND ... IS NOT NULL)``），
+    # 不显式判空会让这些成功请求整批出现在「异常请求」面板里。口径与操作日志页的
+    # ``error_status`` 过滤、日志清理保留策略一致：未写入业务码 ≠ 失败。
+    queryset = OperationLog.objects.filter(created_time__gte=deadline, status_code__isnull=False).exclude(
+        status_code=API_SUCCESS_CODE
+    )
     limit, offset = _page_params(limit, offset, EVENT_LIMIT)
     return _paged_result(
         queryset,

@@ -86,7 +86,8 @@ async def tracked_chat_stream_async(
             raise
         finally:
             await sync_to_async(_record)(
-                usage=client.last_usage if ok else None,
+                # 中断/失败路径同样记录已产生的用量（与同步流同口径）
+                usage=client.last_usage,
                 duration_ms=int((time.monotonic() - started) * 1000),
                 ok=ok,
                 detail=detail,

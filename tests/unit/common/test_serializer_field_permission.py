@@ -7,6 +7,8 @@ import pytest
 from rest_framework.request import Request
 from rest_framework.test import APIRequestFactory, force_authenticate
 
+from common.core.serializers import BaseModelSerializer, TabsColumn
+from demo.models import Book
 from demo.serializers.book import BookSerializer
 from server.utils import set_current_request
 from system.models import FieldPermission, ModelLabelField
@@ -14,6 +16,24 @@ from system.models import FieldPermission, ModelLabelField
 pytestmark = pytest.mark.django_db
 
 factory = APIRequestFactory()
+
+
+class ListMetaProbeSerializer(BaseModelSerializer):
+    """tabs 合并探针：``Meta.fields`` 为 list（不得被就地追加）。"""
+
+    class Meta:
+        model = Book
+        fields = ["name"]
+        tabs = [TabsColumn("更多", ["price"])]
+
+
+class TupleMetaProbeSerializer(BaseModelSerializer):
+    """tabs 合并探针：``Meta.fields`` 为 tuple（不得 append 报错）。"""
+
+    class Meta:
+        model = Book
+        fields = ("name", "isbn")
+        tabs = [TabsColumn("更多", ["price"])]
 
 
 async def _render(serializer_class, instance):
@@ -176,3 +196,20 @@ class TestFieldPermissionIntegration:
 
         assert get_user_field_queryset(normal_user, list_menu.pk) == {"demo.book": {"name"}}
         assert get_user_field_queryset(normal_user, detail_menu.pk) == {"demo.book": {"author"}}
+
+
+class TestTabsFieldNamesAreInstanceScoped:
+    """``Meta.tabs`` 只在实例级并入字段名：不得就地改写类级 ``Meta.fields``。
+
+    历史实现直接 append ``super().get_field_names()`` 的返回值——list 声明时那就是
+    ``Meta.fields`` 本身（类属性被实例化过程永久追加），元组声明时直接 AttributeError。
+    """
+
+    def test_list_meta_fields_not_mutated(self):
+        assert list(ListMetaProbeSerializer().fields) == ["name", "price"]
+        assert ListMetaProbeSerializer.Meta.fields == ["name"]
+
+    def test_tuple_meta_fields_with_tabs_does_not_crash(self):
+        names = list(TupleMetaProbeSerializer().fields)
+        assert "name" in names and "price" in names
+        assert TupleMetaProbeSerializer.Meta.fields == ("name", "isbn")

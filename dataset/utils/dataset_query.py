@@ -339,11 +339,14 @@ def filter_layout_for_user(layout: Any, user: Any, owner_id: Any = None) -> list
     - 超管全量可见（旁路，与数据权限口径一致）；
     - 创建者本人全量可见：卡片级授权用于「限制他人可见」，不能把创建者自己
       过滤掉（否则保存后响应丢卡，下一次保存布局会把该卡从库里删掉）；
-    - 匿名/未认证 → 空布局（fail-closed，路由层已拦截，此处兜底）。
+    - 匿名/未认证 → 空布局（fail-closed，路由层已拦截，此处兜底）；
+    - **非 dict 项一律丢弃**（fail-closed）：历史 / 手改布局里可能混入字符串等
+      脏项，后续 ``card.get(...)`` 会抛 AttributeError 让整页（或整帧推送）500；
+      这种项既不可渲染也不可判权限，与「不可见」同处理。
     """
     if user is None or not getattr(user, "is_authenticated", False):
         return []
-    cards = list(layout or [])
+    cards = [card for card in (layout or []) if isinstance(card, dict)]
     if getattr(user, "is_superuser", False):
         return cards
     if owner_id is not None and str(getattr(user, "pk", "")) == str(owner_id):

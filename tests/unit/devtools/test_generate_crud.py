@@ -299,6 +299,58 @@ class TestUrlsMerge:
         _assert_python_compiles(backend)
         _assert_ruff_clean(backend)
 
+    def test_multiline_import_is_preserved_and_merged(self, workspace):
+        """文件已有多行括号 import 时不能被打散：同模块名字在括号内排序追加。"""
+        backend, _ = workspace
+        app_dir = backend / "demo"
+        app_dir.mkdir(parents=True)
+        (app_dir / "urls.py").write_text(
+            "from rest_framework.routers import SimpleRouter\n"
+            "\n"
+            "from demo.views import (\n"
+            "    ExistingViewSet,\n"
+            ")\n"
+            "\n"
+            "router = SimpleRouter(False)\n"
+            "\n"
+            'router.register("existing", ExistingViewSet, basename="existing")\n'
+            "\n"
+            "urlpatterns = []\n"
+            "urlpatterns += router.urls\n",
+            encoding="utf-8",
+        )
+        _generate(workspace)
+        text = (app_dir / "urls.py").read_text(encoding="utf-8")
+        assert "from demo.views import (\n    BookViewSet,\n    ExistingViewSet,\n)" in text
+        assert text.index('router.register("book"') < text.index("urlpatterns = []")
+        _assert_python_compiles(backend)
+        _assert_ruff_clean(backend)
+
+    def test_other_multiline_import_untouched(self, workspace):
+        """不同模块的多行 import 原样保留，新 import 按 section 顺序单独插入。"""
+        backend, _ = workspace
+        app_dir = backend / "demo"
+        app_dir.mkdir(parents=True)
+        (app_dir / "urls.py").write_text(
+            "from rest_framework.routers import (\n    SimpleRouter,\n)\n"
+            "\n"
+            "from demo.views import ExistingViewSet\n"
+            "\n"
+            "router = SimpleRouter(False)\n"
+            "\n"
+            'router.register("existing", ExistingViewSet, basename="existing")\n'
+            "\n"
+            "urlpatterns = []\n"
+            "urlpatterns += router.urls\n",
+            encoding="utf-8",
+        )
+        _generate(workspace)
+        text = (app_dir / "urls.py").read_text(encoding="utf-8")
+        assert "from rest_framework.routers import (\n    SimpleRouter,\n)" in text
+        assert "from demo.views import BookViewSet, ExistingViewSet" in text
+        _assert_python_compiles(backend)
+        _assert_ruff_clean(backend)
+
 
 class TestMenuSeed:
     def test_seed_structure_and_deterministic_pk(self, workspace):
@@ -591,6 +643,21 @@ class TestOptions:
                 output=str(backend),
                 frontend_root=str(client),
             )
+
+    def test_invalid_component_rejected(self, workspace):
+        """--component 会内插为前端标识符 / i18n key：非法值在生成前拒绝。"""
+        from django.core.management.base import CommandError
+
+        backend, client = workspace
+        for component in ("bad name", "../evil", "1Book", "Demo-Book"):
+            with pytest.raises(CommandError, match="component"):
+                call_command(
+                    "generate_crud",
+                    "demo.Book",
+                    component=component,
+                    output=str(backend),
+                    frontend_root=str(client),
+                )
 
 
 class TestImportGrouping:

@@ -19,7 +19,9 @@ IGNORE_COLUMN = "__ignore__"
 IGNORE_TOKENS = {"-", IGNORE_COLUMN}
 
 # 与 BaseFileParser.obj_pattern 同源的旧格式 `名称(pk)`：括号内即字段名
-_PAREN_PATTERN = re.compile(r"^(.+)\(([a-z0-9_-]+)\)$")
+# （容忍括号内两侧空白与大小写：Excel 里手改表头写成 `名称(PK)` / `名称( pk )`
+# 时归一结果必须与 `名称(pk)` 一致，否则该列在不报错的情况下被整列丢弃）
+_PAREN_PATTERN = re.compile(r"^(.+)\(\s*([A-Za-z0-9_-]+)\s*\)$")
 
 
 def normalize_header(header: Any) -> Any:

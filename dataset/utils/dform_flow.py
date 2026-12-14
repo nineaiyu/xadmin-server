@@ -389,7 +389,11 @@ def register_approval_handlers() -> None:
 
 
 def sync_dform_instance(instance: Any, status: Any, reason: str = "") -> None:
-    """流程实例终态回写表单提交状态：由信号接收器调用（幂等）。"""
+    """流程实例终态回写表单提交状态：由信号接收器调用（幂等）。
+
+    只回写「当前关联实例」的信号：驳回重提会换绑新实例，旧实例的迟到信号
+    不得覆盖现有关联与状态（否则在途单被打成旧实例的终态且丢绑新实例）。
+    """
     from approval.contracts import instance_status_choices
 
     if getattr(instance, "biz_type", "") != DFORM_BIZ_TYPE or not instance.biz_id:
@@ -404,6 +408,16 @@ def sync_dform_instance(instance: Any, status: Any, reason: str = "") -> None:
             "dform submission sync skipped, business row missing. instance:%s biz_id:%s",
             instance.pk,
             instance.biz_id,
+        )
+        return
+    if submission.instance_id is not None and submission.instance_id != instance.pk:
+        # 陈旧实例信号（驳回后重提会换绑新实例）：旧实例的终态不得覆盖当前关联，
+        # 否则在途单会被旧实例的「已驳回 / 已撤回」打成终态且丢绑新实例
+        logger.warning(
+            "dform submission sync skipped, stale instance. submission:%s instance:%s current:%s",
+            submission.pk,
+            instance.pk,
+            submission.instance_id,
         )
         return
     if submission.status == status and submission.instance_id == instance.pk:

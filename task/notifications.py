@@ -45,7 +45,7 @@ class WebhookFailedMessage(SystemMessage):
 
     def publish(self, is_async: Any = False) -> None:
         """发布告警；订阅收件人为空时自愈补齐活跃超管（post_migrate 种子早于建号）。"""
-        subscription = SystemMsgSubscription.objects.get(message_type=self.get_message_type())
+        subscription = self.get_subscription()
         if not subscription.users.exists():
             self.post_insert_to_db(subscription)
         super().publish(is_async=is_async)

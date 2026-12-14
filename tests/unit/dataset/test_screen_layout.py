@@ -362,6 +362,17 @@ class TestRejections:
         with pytest.raises(ScreenLayoutError):
             normalize_screen_layout(raw, [DASH])
 
+    def test_too_many_panes_rejected_before_per_pane_checks(self):
+        """数量上限先于逐窗格校验与重叠判定（后者是 O(n²)）：超限载荷不该先进逐格流程。"""
+        raw = [
+            {"pk": f"p{i}", "type": "clock", "x": i % SCREEN_GRID_COLS, "y": i // SCREEN_GRID_COLS, "w": 1, "h": 1}
+            for i in range(SCREEN_MAX_PANES + 1)
+        ]
+        raw[0] = {"pk": "p0", "type": "unknown-widget", "x": 0, "y": 0, "w": 1, "h": 1}
+        # 文案经 _() 翻译，本地中文环境与 CI 英文环境不同：按双语写法断言
+        with pytest.raises(ScreenLayoutError, match=r"Too many screen panes|窗格数量超过上限"):
+            normalize_screen_layout(raw, [DASH])
+
     def test_duplicate_pane_id_rejected(self):
         """重复 pk 会破坏前端 key / 层级语义：即使不重叠也拒绝。"""
         raw = [
@@ -535,6 +546,13 @@ class TestFreeLayoutRejections:
         }
         with pytest.raises(ScreenLayoutError):
             normalize_screen_free_layout(raw, [DASH])
+
+    def test_too_many_panes_rejected_before_per_pane_checks(self):
+        """与栅格版同口径：数量上限先判，超限载荷不做逐窗格归一化。"""
+        panes = [_free_pane(pk=f"p{i}", x=i % 40, y=i // 40, w=16, h=16) for i in range(SCREEN_FREE_MAX_PANES + 1)]
+        panes[0] = {"pk": "p0", "type": "unknown-widget", "x": 0, "y": 0, "w": 16, "h": 16}
+        with pytest.raises(ScreenLayoutError, match=r"Too many screen panes|窗格数量超过上限"):
+            normalize_screen_free_layout({"panes": panes}, [DASH])
 
     def test_non_dict_payload_and_non_list_panes(self):
         with pytest.raises(ScreenLayoutError):

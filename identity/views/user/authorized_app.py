@@ -135,6 +135,21 @@ def revoke_application_authorizations(application: ApiApplication, user: Any = N
     return {"refresh_tokens": refresh_count, "access_tokens": access_count}
 
 
+def _find_application(pk: Any) -> Any:
+    """按路径主键取应用；主键先归一为整数，畸形串按「不存在」处理。
+
+    详情路由的 ``pk`` 直接落进 ``filter(pk=...)`` 时，非数字串会让 ORM 抛
+    ``ValidationError``（500）；这里在入口归一，畸形请求与不存在同口径返回。
+    """
+    try:
+        normalized = int(str(pk))
+    except (TypeError, ValueError):
+        return None
+    if normalized <= 0:
+        return None
+    return ApiApplication.objects.filter(pk=normalized).first()
+
+
 class AuthorizedApplicationViewSet(BaseViewSet, ListAction, GenericViewSet):
     """已授权应用（管理员审计）"""
 
@@ -150,7 +165,7 @@ class AuthorizedApplicationViewSet(BaseViewSet, ListAction, GenericViewSet):
     @action(methods=["post"], detail=True, url_path="revoke")  # type: ignore[untyped-decorator]  # 第三方装饰器（celery / django / DRF）无类型存根：函数自身标注完整，此处不因装饰器降级
     def revoke(self, request: Any, *args: Any, **kwargs: Any) -> Any:
         """撤销应用全部授权"""
-        application = ApiApplication.objects.filter(pk=kwargs.get("pk")).first()
+        application = _find_application(kwargs.get("pk"))
         if application is None:
             return ApiResponse(code=1001, detail=_("Application not found"))
         result = revoke_application_authorizations(application)
@@ -172,7 +187,7 @@ class MyAuthorizedApplicationViewSet(BaseViewSet, ListAction, GenericViewSet):
     @action(methods=["post"], detail=True, url_path="revoke")  # type: ignore[untyped-decorator]  # 第三方装饰器（celery / django / DRF）无类型存根：函数自身标注完整，此处不因装饰器降级
     def revoke(self, request: Any, *args: Any, **kwargs: Any) -> Any:
         """撤销我的应用授权"""
-        application = ApiApplication.objects.filter(pk=kwargs.get("pk")).first()
+        application = _find_application(kwargs.get("pk"))
         if application is None:
             return ApiResponse(code=1001, detail=_("Application not found"))
         result = revoke_application_authorizations(application, user=request.user)

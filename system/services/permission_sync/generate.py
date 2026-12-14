@@ -23,10 +23,13 @@ def build_permission_items(
     """构造待写入的权限点（只读，不落库）。
 
     返回 ``(action, 已有菜单或 None, 数据)`` 列表：``action=create`` 为新建（标题前缀 C-），
-    ``update`` 为覆盖既有权限点（前缀 U-）；``skip_existing`` 命中时整体跳过——
-    预览与执行共用本方法，保证「所见即所得」。
+    ``update`` 为覆盖既有权限点（前缀 U-），``conflict`` 为权限码被页面/目录菜单同名占用
+    （数据里带 ``reason``，落库阶段直接报错而不是让唯一约束静默跳过）；``skip_existing``
+    命中「同名未删除菜单」时整体跳过——预览与执行共用本方法，保证「所见即所得」。
 
-    既有权限点与角色模型清单各以一次 ``__in`` 批量查询取回，避免逐权限点回表；
+    既有菜单按**跨类型**查（唯一约束是「未删除同名」而非「同名权限点」）：
+    只按 ``menu_type=PERMISSION`` 查会让预览显示 create，落库却被 ``ignore_conflicts``
+    跳过。既有菜单与角色模型清单各以一次 ``__in`` 批量查询取回，避免逐权限点回表；
     meta 一并 select_related，供覆盖更新时直接改标题。
     """
     permissions = list(permissions)
@@ -35,7 +38,6 @@ def build_permission_items(
     existing = {
         menu.name: menu
         for menu in Menu.objects.filter(
-            menu_type=Menu.MenuChoices.PERMISSION,
             name__in=[permission.get("code") for permission in permissions],
         ).select_related("meta")
     }
@@ -65,6 +67,13 @@ def build_permission_items(
         permission_menu = existing.get(data["name"])
         if permission_menu and skip_existing:
             continue
+        if permission_menu is not None and permission_menu.menu_type != Menu.MenuChoices.PERMISSION:
+            data["reason"] = (
+                f"权限码 {data['name']} 已被{permission_menu.get_menu_type_display()}"
+                f"「{permission_menu.meta.title}」占用（pk={permission_menu.pk}）"
+            )
+            items.append(("conflict", None, data))
+            continue
         action = "update" if permission_menu else "create"
         data["meta"]["title"] = ("U-" if permission_menu else "C-") + data["meta"]["title"]
         items.append((action, permission_menu, data))
@@ -72,21 +81,24 @@ def build_permission_items(
 
 
 def serialize_permission_items(items: Any) -> dict[str, Any]:
-    """预览载荷：逐条给出动作、权限码、接口与标题，附新建/覆盖计数。"""
-    results = [
-        {
+    """预览载荷：逐条给出动作、权限码、接口与标题，附新建/覆盖/冲突计数。"""
+    results = []
+    for action, _target, data in items:
+        item = {
             "action": action,
             "name": data["name"],
             "path": data["path"],
             "method": data["method"],
             "title": data["meta"]["title"],
         }
-        for action, _target, data in items
-    ]
+        if data.get("reason"):
+            item["reason"] = data["reason"]
+        results.append(item)
     return {
         "results": results,
         "create_count": len([item for item in results if item["action"] == "create"]),
         "update_count": len([item for item in results if item["action"] == "update"]),
+        "conflict_count": len([item for item in results if item["action"] == "conflict"]),
     }
 
 
@@ -102,7 +114,15 @@ def save_permission_items(items: Any, user: Any = None) -> list[Any]:
     一次精确失效，保证「被覆盖更新的子权限点」也进失效集——只失效父菜单会让
     这些用户最长 24h 持旧权限（路由缓存 TTL）。creator/modifier 原由全局 pre_save
     信号按请求用户补齐，批量写入不触发信号，按同一口径显式赋值。
+
+    与页面/目录菜单同名的权限码**不落库而是报错**：唯一约束是「未删除同名」，
+    继续写入只会被 ``ignore_conflicts`` 静默跳过（预览说 create、实际一行没建）。
     """
+    conflicts = [data.get("reason") or data["name"] for action, _menu, data in items if action == "conflict"]
+    if conflicts:
+        from rest_framework.exceptions import ValidationError
+
+        raise ValidationError(f"权限码与既有页面/目录菜单同名，未落库：{'；'.join(conflicts)}")
     # 同一批出现重复权限码时按顺序收敛：覆盖更新后写生效（与逐条保存一致），新建先到先得
     updates: dict[str, Any] = {}
     creates: dict[str, Any] = {}

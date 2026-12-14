@@ -168,6 +168,145 @@ class TestJsonPathOutputMask:
         assert row["data.phone"] == "138******78"
 
 
+class TestSourceAwareMasking:
+    """字段改名 / 点号 source：规则按模型字段声明，输出键必须还原成裸字段名再匹配。"""
+
+    @staticmethod
+    def _renamed_phone_serializer():
+        from rest_framework import serializers
+
+        from common.core.serializers import BaseModelSerializer
+
+        class _RenamedPhoneSerializer(BaseModelSerializer):
+            mobile = serializers.CharField(source="phone", read_only=True)
+
+            class Meta:
+                model = UserInfo
+                fields = ["pk", "mobile"]
+
+        return _RenamedPhoneSerializer
+
+    @staticmethod
+    def _dotted_source_serializer():
+        from rest_framework import serializers
+
+        from common.core.serializers import BaseModelSerializer
+
+        class _DottedSourceSerializer(BaseModelSerializer):
+            dept_name = serializers.CharField(source="dept.name", read_only=True)
+
+            class Meta:
+                model = UserInfo
+                fields = ["pk", "dept_name"]
+
+        return _DottedSourceSerializer
+
+    def test_renamed_source_is_masked(self, normal_user):
+        normal_user.phone = PHONE
+        normal_user.save()
+        _rule()
+        _make_request(normal_user, fields={"identity.userinfo": ["pk", "mobile"]})
+        data = self._renamed_phone_serializer()(normal_user).data
+        assert data["mobile"] == "138******78"
+
+    def test_renamed_source_exempt_for_superuser(self, superuser):
+        superuser.phone = PHONE
+        superuser.save()
+        _rule()
+        _make_request(superuser, fields={"identity.userinfo": ["pk", "mobile"]})
+        assert self._renamed_phone_serializer()(superuser).data["mobile"] == PHONE
+
+    def test_original_and_renamed_field_both_masked(self, normal_user):
+        """同一字段以原名 + 改名两种形态输出时两个键都要掩码（别名不因直名命中而漏）。"""
+        from rest_framework import serializers
+
+        from common.core.serializers import BaseModelSerializer
+
+        class _DualPhoneSerializer(BaseModelSerializer):
+            mobile = serializers.CharField(source="phone", read_only=True)
+
+            class Meta:
+                model = UserInfo
+                fields = ["pk", "phone", "mobile"]
+
+        normal_user.phone = PHONE
+        normal_user.save()
+        _rule()
+        _make_request(normal_user, fields={"identity.userinfo": ["pk", "phone", "mobile"]})
+        data = _DualPhoneSerializer(normal_user).data
+        assert data["phone"] == "138******78"
+        assert data["mobile"] == "138******78"
+
+    def test_dotted_source_is_masked(self, normal_user):
+        from identity.models import DeptInfo
+
+        dept = DeptInfo.objects.create(name="研发部", code="src_mask_dept")
+        normal_user.dept = dept
+        normal_user.save(update_fields=["dept"])
+        _rule(field="dept", mask_type="name", keep_head=1, keep_tail=1)
+        _make_request(normal_user, fields={"identity.userinfo": ["pk", "dept_name"]})
+        data = self._dotted_source_serializer()(normal_user).data
+        assert data["dept_name"] == "研*部"
+
+    def test_field_rule_matches_bare_name_and_dotted_path(self):
+        from common.core.mask import field_rule_matches
+
+        assert field_rule_matches("phone", "mobile", ("phone",)) is True
+        assert field_rule_matches("dept", "dept_name", ("dept", "name")) is True
+        assert field_rule_matches("dept.name", "dept_name", ("dept", "name")) is True
+        assert field_rule_matches("name", "dept_name", ("dept", "name")) is False
+
+
+class TestMaskedWritebackWithSource:
+    """掩码回写守护按 source 还原裸字段名：改名与点号 source 同样丢弃掩码值。"""
+
+    def test_renamed_source_writeback_dropped(self, normal_user):
+        from rest_framework import serializers
+
+        from common.core.serializers import BaseModelSerializer
+
+        class _RenamedNicknameSerializer(BaseModelSerializer):
+            display_name = serializers.CharField(source="nickname")
+
+            class Meta:
+                model = UserInfo
+                fields = ["pk", "display_name"]
+
+        normal_user.nickname = "张三丰"
+        normal_user.save()
+        _rule(field="nickname", mask_type="name", keep_head=1, keep_tail=1)
+        _make_request(normal_user, fields={"identity.userinfo": ["pk", "display_name"]})
+        serializer = _RenamedNicknameSerializer(normal_user, data={"display_name": "张*丰"}, partial=True)
+        assert serializer.is_valid(), serializer.errors
+        serializer.save()
+        normal_user.refresh_from_db()
+        assert normal_user.nickname == "张三丰"
+
+    def test_dotted_source_writeback_dropped(self, normal_user):
+        from rest_framework import serializers
+
+        from common.core.serializers import BaseModelSerializer
+        from identity.models import DeptInfo
+
+        class _DottedDeptSerializer(BaseModelSerializer):
+            dept_name = serializers.CharField(source="dept.name")
+
+            class Meta:
+                model = UserInfo
+                fields = ["pk", "dept_name"]
+
+        dept = DeptInfo.objects.create(name="研发部", code="src_wb_dept")
+        normal_user.dept = dept
+        normal_user.save(update_fields=["dept"])
+        _rule(field="dept", mask_type="name", keep_head=1, keep_tail=1)
+        _make_request(normal_user, fields={"identity.userinfo": ["pk", "dept_name"]})
+        serializer = _DottedDeptSerializer(normal_user, data={"dept_name": "研*部"}, partial=True)
+        assert serializer.is_valid(), serializer.errors
+        serializer.save()
+        dept.refresh_from_db()
+        assert dept.name == "研发部"
+
+
 class TestSerializerMasking:
     def test_normal_user_phone_masked(self, normal_user):
         normal_user.phone = PHONE

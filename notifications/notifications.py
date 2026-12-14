@@ -4,9 +4,12 @@ from functools import cached_property
 from typing import TYPE_CHECKING, Any
 
 from celery import shared_task
+from django.db import OperationalError as DatabaseOperationalError
 from django.utils.translation import gettext_lazy as _
 from html2text import HTML2Text
+from kombu.exceptions import OperationalError as BrokerOperationalError
 
+from common.celery.retry import retry_or_log
 from common.utils import get_logger
 from common.utils.display import user_label
 from common.utils.sanitize import sanitize_rich_text
@@ -47,9 +50,31 @@ def register_backend_msg(backend: Any, method_name: str) -> str:
     return method_name
 
 
-@shared_task(verbose_name=_("Publish the station message"))  # type: ignore[untyped-decorator]  # 第三方装饰器（celery / django / DRF）无类型存根：函数自身标注完整，此处不因装饰器降级
-def publish_task(receive_user_ids: Any, backends_msg_mapper: dict[Any, Any]) -> None:
-    Message.send_msg(receive_user_ids, backends_msg_mapper)
+# 异步发布的可重试故障：数据库连接抖动 / 网络超时 / broker 暂时不可用。
+# 参数错误、模板渲染异常不在其中——重试它们只会把一次失败拖成数倍耗时。
+TRANSIENT_PUBLISH_ERRORS = (DatabaseOperationalError, BrokerOperationalError, TimeoutError, ConnectionError)
+
+
+@shared_task(bind=True, verbose_name=_("Publish the station message"))  # type: ignore[untyped-decorator]  # 第三方装饰器（celery / django / DRF）无类型存根：函数自身标注完整，此处不因装饰器降级
+def publish_task(self: Any, receive_user_ids: Any, backends_msg_mapper: dict[Any, Any]) -> None:
+    """异步分发一条已渲染的通知（瞬时故障有界退避重试）。
+
+    旧实现失败即抛出、消息永久丢失。重试只覆盖 ``TRANSIENT_PUBLISH_ERRORS``，
+    并复用统一退避范式（上限 3 次后记错误日志结束）。
+    重试幂等：``send_msg`` 逐渠道 try/except，瞬时异常只可能从渠道循环之前的
+    收件人加载阶段抛出——该阶段没有任何写入，重试不会产生重复站内信；渠道内部
+    写入的异常各自隔离并记日志，不进重试（重复投递的代价高于单条丢弃）。
+    """
+    try:
+        Message.send_msg(receive_user_ids, backends_msg_mapper)
+    except TRANSIENT_PUBLISH_ERRORS as exc:
+        retry_or_log(
+            self,
+            exc,
+            what=f"publish notification to {len(receive_user_ids or [])} recipient(s)",
+            base_seconds=30,
+            max_retries=3,
+        )
 
 
 class Message:
@@ -327,8 +352,32 @@ class SystemMessage(Message):
                 groups.setdefault(backends, []).append(user_id)
         return groups
 
+    @classmethod
+    def get_subscription(cls) -> SystemMsgSubscription:
+        """取本消息类型的系统订阅行，缺失时自愈补建（不抛出）。
+
+        运行期缺失的成因是迁移期未跑到 / 种子未复灌；旧实现直接 ``.get()``，
+        ``DoesNotExist`` 一路冒泡打断登录、任务回调等业务调用方。补建复用
+        ``post_insert_to_db`` 初始化钩子，与 ``post_migrate`` 建出的行语义一致
+        （如补齐活跃超管收件人、默认渠道）；钩子自身失败只告警，不影响发布。
+        """
+        message_type = cls.get_message_type()
+        subscription: SystemMsgSubscription | None = SystemMsgSubscription.objects.filter(
+            message_type=message_type
+        ).first()
+        if subscription is None:
+            subscription, created = SystemMsgSubscription.objects.get_or_create(message_type=message_type)
+            if created:
+                try:
+                    cls.post_insert_to_db(subscription)
+                except Exception:  # noqa: BLE001 初始化钩子失败不阻断发布（订阅行已落库）
+                    logger.warning("init system msg subscription failed: %s", message_type, exc_info=True)
+                else:
+                    logger.info("Create MsgSubscription: type=%s", message_type)
+        return subscription
+
     def publish(self, is_async: bool = False) -> None:
-        subscription = SystemMsgSubscription.objects.get(message_type=self.get_message_type())
+        subscription = self.get_subscription()
 
         # 按渠道集合分组的收件人（组数 = 渠道组合数，通常 1 组；行为与
         # 「单一收件人集合 + 单一渠道集合」的旧实现等价，除非有自选订阅者）

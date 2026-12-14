@@ -28,6 +28,18 @@ class TestAllowByIdentity:
         assert allow_by_identity("user-1", scope="unit_scope_a", limit=1, window_seconds=60) is True
         assert allow_by_identity("user-1", scope="unit_scope_b", limit=1, window_seconds=60) is True
 
+    def test_zero_or_negative_limit_denies_first_request(self):
+        """limit<=0 = 禁止：首个请求同样拒绝（旧实现先占窗再判 incr<=limit，0 档首请求被放行）。"""
+        assert allow_by_identity("user-zero", scope="unit_zero", limit=0, window_seconds=60) is False
+        assert allow_by_identity("user-zero", scope="unit_zero", limit=0, window_seconds=60) is False
+        assert allow_by_identity("user-neg", scope="unit_zero", limit=-1, window_seconds=60) is False
+
+    def test_zero_limit_does_not_consume_window(self):
+        """limit<=0 直接拒绝且不占窗：改回正数后计数从首请求重新开始。"""
+        assert allow_by_identity("user-win", scope="unit_zero_window", limit=0, window_seconds=60) is False
+        assert allow_by_identity("user-win", scope="unit_zero_window", limit=1, window_seconds=60) is True
+        assert allow_by_identity("user-win", scope="unit_zero_window", limit=1, window_seconds=60) is False
+
     def test_cache_failure_fails_open(self, monkeypatch):
         """缓存故障放行：限流是加固，不应因缓存抖动阻断业务。"""
 
@@ -186,6 +198,41 @@ def test_o8_throttle_scopes_registered_in_rates():
     rates = settings.REST_FRAMEWORK["DEFAULT_THROTTLE_RATES"]
     for scope in ("open_client", "oauth_client", "verify_code", "temp_token"):
         assert rates.get(scope), f"throttle scope {scope} not registered"
+
+
+class TestPatThrottleRateConfig:
+    """PAT 速率配置读取故障必须 fail-open（与 FailOpenThrottleMixin 同口径）。
+
+    速率读取发生在 DRF 限流实例化期与 ``allow_request`` 前段，都在
+    ``FailOpenThrottleMixin`` 的 try 块之外：不兜底会把缓存抖动放大成全站 500。
+    """
+
+    @staticmethod
+    def _broken_config():
+        class _BrokenConfig:
+            def __getattr__(self, item):
+                raise RuntimeError("redis down")
+
+        # 实例而非类：模块级契约对象按属性读取，实例 __getattr__ 才能复现读取故障
+        return _BrokenConfig()
+
+    def test_config_read_failure_means_unlimited(self, monkeypatch):
+        from common.core import config as config_module
+        from common.core.throttle import PatThrottle
+
+        monkeypatch.setattr(config_module, "SysConfig", self._broken_config())
+        assert PatThrottle().get_rate() is None
+
+    def test_request_passes_through_when_config_unavailable(self, monkeypatch):
+        from types import SimpleNamespace
+
+        from common.core import config as config_module
+        from common.core.throttle import PatThrottle
+
+        monkeypatch.setattr(config_module, "SysConfig", self._broken_config())
+        throttler = PatThrottle()
+        assert throttler.rate is None
+        assert throttler.allow_request(SimpleNamespace(auth=None, user=None), view=None) is True
 
 
 @pytest.fixture(autouse=True)

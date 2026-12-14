@@ -112,6 +112,37 @@ def test_terminal_status_syncs_back(form, applicant, approver):
     assert DynamicFormSubmission.objects.filter(pk=submission.pk).count() == 1
 
 
+class TestStaleInstanceSignal:
+    """陈旧实例信号：驳回重提换绑新实例后，旧实例的迟到终态不得覆盖当前关联。"""
+
+    def test_stale_instance_signal_keeps_current_link(self, form, applicant):
+        submission = make_submission(form, applicant)
+        create_flow_instance(submission, applicant)
+        stale_instance = submission.instance
+        sync_dform_instance(stale_instance, ApprovalInstance.Status.REJECTED, "材料不齐")
+        submission.refresh_from_db()
+
+        ok, detail = resubmit_submission(submission, applicant)
+        assert ok, detail
+        submission.refresh_from_db()
+        current_instance = submission.instance
+        assert current_instance.pk != stale_instance.pk
+
+        # 旧实例的迟到信号（撤回）到达：不得把在途单打成终态、也不得丢绑新实例
+        sync_dform_instance(stale_instance, ApprovalInstance.Status.CANCELLED, "旧实例撤回")
+        submission.refresh_from_db()
+        assert submission.status == DynamicFormSubmission.Status.PENDING
+        assert submission.instance_id == current_instance.pk
+
+    def test_current_instance_signal_still_applies(self, form, applicant):
+        """非陈旧信号照常回写（回归护栏：新实例的终态仍能落到提交行）。"""
+        submission = make_submission(form, applicant)
+        create_flow_instance(submission, applicant)
+        sync_dform_instance(submission.instance, ApprovalInstance.Status.APPROVED, "同意")
+        submission.refresh_from_db()
+        assert submission.status == DynamicFormSubmission.Status.APPROVED
+
+
 def test_resubmit_only_by_applicant_and_only_rejected(form, applicant, approver):
     submission = make_submission(form, applicant)
     create_flow_instance(submission, applicant)

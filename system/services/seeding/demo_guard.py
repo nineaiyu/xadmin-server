@@ -71,9 +71,12 @@ def detach_missing_audit_users(
     }
     if not referenced:
         return rows_by_model, []
+    # 存在性判定用 base manager：外键约束只看行是否存在，进回收站的用户仍可被引用。
+    # 用默认（软删过滤）管理器会把软删用户判成「不存在」并置空审计字段，还会在每次
+    # 装载时输出一条误导性的「创建人不存在」修剪说明（与 m2m 父行判定同口径）。
     existing = {
         str(pk)
-        for pk in user_model._default_manager.using(using).filter(pk__in=list(referenced)).values_list("pk", flat=True)
+        for pk in user_model._base_manager.using(using).filter(pk__in=list(referenced)).values_list("pk", flat=True)
     }
     missing = referenced - existing
     if not missing:

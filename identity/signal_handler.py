@@ -9,6 +9,7 @@ DataPermission/DataDict 等平台面接收器留在 system 侧同名模块。
 import itertools
 from typing import Any
 
+from django.conf import settings
 from django.contrib.auth import user_logged_out
 from django.db import transaction
 from django.db.models.signals import m2m_changed, post_migrate, post_save, pre_delete, pre_save
@@ -149,6 +150,32 @@ def force_logout_on_access_revoked(sender: Any, instance: Any, created: Any = Fa
         force_logout_user(instance.pk)
 
     transaction.on_commit(_kick)
+
+
+@receiver(post_save, sender=UserInfo)  # type: ignore[untyped-decorator]  # 第三方装饰器（celery / django / DRF）无类型存根：函数自身标注完整，此处不因装饰器降级
+def resync_ldap_roles_after_restore(sender: Any, instance: Any, created: Any = False, **kwargs: Any) -> None:
+    """回收站恢复后投递一次目录同步，让角色与 IdP 立即对齐。
+
+    软删期间目录同步刻意跳过角色（本地删除优先）；恢复后若等下一个周期任务，
+    这段时间授权可能与目录不一致。仅同步启用时投递，投递失败不影响恢复。
+    """
+    if created or instance.deleted_at is not None:
+        return
+    previous = getattr(instance, "_prev_access_state", None)
+    if not previous or previous[1] is None:
+        return
+    if not getattr(settings, "LDAP_SYNC_ENABLED", False):
+        return
+
+    def _sync() -> None:
+        try:
+            from identity.ldap.tasks import enqueue_ldap_sync
+
+            enqueue_ldap_sync()
+        except Exception:  # noqa: BLE001 目录同步投递失败不回滚恢复
+            logger.warning("enqueue ldap sync after restore failed", exc_info=True)
+
+    transaction.on_commit(_sync)
 
 
 # 清理用户相关缓存，用户登出会自动清理

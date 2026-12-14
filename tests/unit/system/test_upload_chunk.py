@@ -134,6 +134,21 @@ class TestChunkInit:
         assert other["session"] != first["session"]
         assert other["received"] == []
 
+    def test_different_chunk_plan_starts_new_session(self, superuser, _small_chunks):
+        """命中条件含分片计划：chunk_size 不同的同名同内容 init 不得续传旧会话。
+
+        已收分片索引的含义由 chunk_size 决定，两张计划不同的客户端续传同一会话会按
+        不同偏移拼分片（合并期指纹不符必然作废），按计划区分新会话才是可用路径。
+        """
+        first = _init(superuser, filesize=10, total_chunks=3, chunk_size=4)
+        _part(superuser, first["session"], 0, b"abcd")
+
+        other = _init(superuser, filesize=10, total_chunks=2, chunk_size=5)
+
+        assert other["created"] is True
+        assert other["session"] != first["session"]
+        assert other["received"] == []
+
     def test_content_hash_required(self, superuser, _small_chunks):
         """旧客户端（不传指纹）被拒绝并给出可读原因，不静默降级成同名同大小口径。"""
         response = _post(
@@ -580,7 +595,9 @@ class TestCleanup:
         # 分片必须已落行：上传失败（如限流 429）会在此暴露，而不是等清理断言时才表现为
         # 「文件仍在」——历史上顺序/并行依赖的假失败即由此而来
         assert session.parts.filter(index=0).exists()
-        UploadSession.objects.filter(pk=session.pk).update(created_time=timezone.now() - timedelta(days=2))
+        # 过期口径是「最近活动时间」：无新分片的会话，活动时间与创建时间一同停在两天前
+        stale_at = timezone.now() - timedelta(days=2)
+        UploadSession.objects.filter(pk=session.pk).update(created_time=stale_at, updated_time=stale_at)
 
         from common.storage import storage_exists
 
@@ -589,6 +606,48 @@ class TestCleanup:
         assert result["stale_aborted"] == 1
         assert not storage_exists(part_storage_name(session.pk, 0))
         assert not UploadSession.objects.filter(pk=session.pk).exists()
+
+    def test_cross_day_pending_session_with_new_part_survives(self, superuser, _small_chunks):
+        """跨天续传不误清：会话创建已过期，但新分片刷新活动时间，清理不回收。"""
+        from datetime import timedelta
+
+        from django.utils import timezone
+
+        from file.utils.upload_chunk import auto_clean_upload_sessions
+
+        plan = _init(superuser, filesize=10, total_chunks=3, chunk_size=4)
+        stale_at = timezone.now() - timedelta(days=2)
+        UploadSession.objects.filter(pk=plan["session"]).update(created_time=stale_at, updated_time=stale_at)
+
+        # 跨天后继续传下一个分片：分片写入必须刷新会话的活动时间
+        assert _part(superuser, plan["session"], 1, b"efgh").status_code == 200
+        session = UploadSession.objects.get(pk=plan["session"])
+        assert session.updated_time > stale_at + timedelta(days=1)
+
+        result = auto_clean_upload_sessions(clean_day=1)
+
+        assert result["stale_aborted"] == 0
+        assert UploadSession.objects.filter(pk=plan["session"]).exists()
+        assert session.parts.filter(index=1).exists()
+
+    def test_idle_pending_session_reaped_by_activity_time(self, superuser, _small_chunks):
+        """长期无活动即回收：创建时间新鲜但活动时间已过保留期的会话照样清理（分片一并删）。"""
+        from datetime import timedelta
+
+        from django.utils import timezone
+
+        from common.storage import storage_exists
+        from file.utils.upload_chunk import auto_clean_upload_sessions
+
+        plan = _init(superuser, filesize=10, total_chunks=3, chunk_size=4)
+        _part(superuser, plan["session"], 0, b"abcd")
+        UploadSession.objects.filter(pk=plan["session"]).update(updated_time=timezone.now() - timedelta(days=2))
+
+        result = auto_clean_upload_sessions(clean_day=1)
+
+        assert result["stale_aborted"] == 1
+        assert not UploadSession.objects.filter(pk=plan["session"]).exists()
+        assert not storage_exists(part_storage_name(plan["session"], 0))
 
     def test_completed_session_row_reaped(self, superuser, _small_chunks):
         from datetime import timedelta

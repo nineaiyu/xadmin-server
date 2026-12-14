@@ -169,6 +169,40 @@ def test_content_seed_without_superuser_is_safe(db):
     assert MessageContent.objects.filter(title__startswith="演示：").count() == 0
 
 
+def test_content_seed_restores_soft_deleted_notice(admin):
+    """公告判重绕过软删：回收站里的演示公告复活复用，不再重复插一条同名公告。"""
+    from demo_seed.management.commands.seed_demo_content import NOTICE_PLAN
+
+    call_command("seed_demo_content")
+    title = f"演示：{NOTICE_PLAN[0][0]}"
+    notice = MessageContent.objects.get(title=title)
+    notice.delete()
+    assert not MessageContent.objects.filter(title=title).exists()
+
+    call_command("seed_demo_content")
+
+    revived = MessageContent.all_objects.get(title=title)
+    assert revived.pk == notice.pk, "软删的演示公告应复活原行，而不是新建"
+    assert revived.deleted_at is None
+    assert MessageContent.all_objects.filter(title=title).count() == 1
+
+
+def test_expired_approval_request_has_consistent_fields(db):
+    """EXPIRED 演示审批单：审批人 / 通过时间 / 过期时间与状态自洽（无空字段）。"""
+    from demo_seed.management.commands._seed_demo_flows_data import REQUEST_PKS
+
+    call_command("seed_demo_flows")
+
+    expired = ApprovalRequest.objects.get(pk=REQUEST_PKS[4])
+    assert expired.status == ApprovalRequest.Status.EXPIRED
+    assert expired.approver_id is not None
+    assert expired.approved_at is not None
+    assert expired.expired_at is not None
+    assert expired.expired_at > expired.approved_at
+    # 令牌过期 = 未消费：consume_time 必须为空，否则语义变成「已执行」
+    assert expired.consume_time is None
+
+
 def test_content_seed_restores_missing_delivery_row(admin):
     """投递审计缺一条时按 pk 补齐，不得因另一条已存在而撞主键。"""
     from demo_seed.management.commands.seed_demo_content import DELIVERY_PKS
@@ -257,6 +291,44 @@ def test_users_clean_only_keeps_command_scoped_accounts(db):
 
     assert not UserInfo.all_objects.filter(username="demo_0001").exists()
     assert UserInfo.all_objects.filter(username="demo_flow_lily").exists()
+
+
+def test_users_seed_revives_soft_deleted_batch_user(db):
+    """回收站里的批量演示用户仍占 username 唯一约束：重跑要复活复用而不是重建。"""
+    call_command("seed_demo_users", count=2)
+    UserInfo.objects.filter(username="demo_0001").delete()
+    assert UserInfo.all_objects.filter(username="demo_0001", deleted_at__isnull=False).exists()
+
+    call_command("seed_demo_users", count=2)
+
+    revived = UserInfo.all_objects.get(username="demo_0001")
+    assert revived.deleted_at is None
+    assert UserInfo.all_objects.filter(username__regex=r"^demo_[0-9]+$").count() == 2
+
+
+def test_flows_seed_refills_missing_fixed_rows(admin, menus, field_trees, builtin_flows, demo_forms):
+    """中断 / 手工删除留下的缺口（固定 pk）重跑补齐，而不是整体跳过。"""
+    from demo_seed.management.commands._seed_demo_flows_data import REQUEST_PKS
+
+    call_command("seed_demo_all", skip_users=True)
+    ApprovalInstance.objects.filter(pk=FLOW_INSTANCE_PKS[0]).delete()
+    ApprovalRequest.objects.filter(pk=REQUEST_PKS[0]).delete()
+
+    call_command("seed_demo_flows")
+
+    assert ApprovalInstance.objects.filter(pk=FLOW_INSTANCE_PKS[0]).exists()
+    assert ApprovalRequest.objects.filter(pk=REQUEST_PKS[0]).exists()
+
+
+def test_leave_seed_refills_missing_fixed_rows(db):
+    """中断 / 手工删除留下的缺口（固定 pk 请假单）重跑补齐。"""
+    call_command("seed_demo_leave")
+    assert Leave.objects.filter(pk__in=LEAVE_PKS).count() == len(LEAVE_PKS)
+
+    Leave.objects.filter(pk=LEAVE_PKS[0]).delete()
+    call_command("seed_demo_leave")
+
+    assert Leave.objects.filter(pk__in=LEAVE_PKS).count() == len(LEAVE_PKS)
 
 
 # ---------------------------------------------------------------- 组织 / 请假演示账号

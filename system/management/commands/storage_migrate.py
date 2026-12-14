@@ -66,6 +66,8 @@ class Command(BaseCommand):
             self.stdout.write(f"  - {detail['name']}: {detail['result']}{suffix}")
         if len(stats["details"]) > 50:
             self.stdout.write(f"  ... 其余 {len(stats['details']) - 50} 条明细已省略")
+        if stats.get("details_truncated"):
+            self.stdout.write(f"  ... 另有 {stats['details_truncated']} 条明细超出上限未记录（统计与退出码不受影响）")
 
         problems = stats["failed"] + stats["verify_failed"] + stats["conflict"] + stats["missing_source"]
         if problems:

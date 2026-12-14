@@ -10,13 +10,16 @@ passkey challenge 同类）；图片题型同样只写挑战缓存，不再落 D
 - ``captcha_challenge_``：挑战密文（答案在服务端，TTL 默认 120s）；
 - ``captcha_attempt_``：挑战已尝试次数（与挑战同 TTL）；
 - ``captcha_challenge_lock_``：挑战校验单飞锁（防并发双签票据，TTL 15s）；
-- ``captcha_ticket_inflight_``：同 IP 未消费 ticket 计数（TTL 300s）。
+- ``captcha_ticket_inflight_``：未消费 ticket 计数（TTL 300s；默认精确 IP，
+  可配置按网段聚合，见 ``CAPTCHA_QUOTA_IP_PREFIX``）。
 """
 
+import ipaddress
 from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Any
 
+from django.conf import settings
 from django.core.cache import cache
 
 CHALLENGE_KEY_PREFIX = "captcha_challenge"
@@ -44,12 +47,33 @@ def _challenge_lock_key(challenge_id: str) -> str:
     return f"{CHALLENGE_LOCK_PREFIX}_{challenge_id}"
 
 
+def _quota_ip(ip: str) -> str:
+    """未消费名额的计数维度：默认精确 IP；配置前缀后按网段聚合（NAT/代理出口）。
+
+    ``CAPTCHA_QUOTA_IP_PREFIX`` 为 0（默认）时保持精确 IP；企业内网整办公室
+    共享出口时可设为 24 等前缀，让同网用户共用一个宽松名额池而不是互相顶掉。
+    配置非法时回退精确 IP（不因配置错误放大放行面）。
+    """
+    raw = str(ip or "").strip()
+    if not raw:
+        return raw
+    try:
+        prefix = int(getattr(settings, "CAPTCHA_QUOTA_IP_PREFIX", 0) or 0)
+    except (TypeError, ValueError):
+        prefix = 0
+    if prefix <= 0:
+        return raw
+    try:
+        return str(ipaddress.ip_network(f"{raw}/{prefix}", strict=False).network_address)
+    except ValueError:
+        return raw
+
+
 def _inflight_key(ip: str) -> str:
     from captcha.signals import hash_value
 
-    # 精确 IP 的加盐哈希（不是 /24 网段）：Redis 不落明文，同时避免同一网段
-    # 的多个用户共享「未消费 ticket ≤3」的名额而互相顶掉。
-    return f"{TICKET_INFLIGHT_KEY_PREFIX}_{hash_value(ip) or 'unknown'}"
+    # 计数维度经 ``_quota_ip`` 归一后加盐哈希：Redis 不落明文 IP。
+    return f"{TICKET_INFLIGHT_KEY_PREFIX}_{hash_value(_quota_ip(ip)) or 'unknown'}"
 
 
 def store_challenge(challenge_id: str, payload: dict[str, Any], ttl: int) -> None:

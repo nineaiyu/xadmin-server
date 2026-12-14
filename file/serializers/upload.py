@@ -105,11 +105,23 @@ class UploadFileSerializer(TaggedObjectSerializerMixin, BaseModelSerializer):
             raise ValidationError(_("File URL must be an http(s) address"))
         return text
 
+    @staticmethod
+    def _filename_from_url(url: str) -> str:
+        """外链登记的文件名：取地址末段（去查询串），无末段时退化为整条地址。"""
+        from urllib.parse import unquote, urlsplit
+
+        name = unquote((urlsplit(url).path or "").rsplit("/", 1)[-1]).strip()
+        return name or url[:255]
+
     def create(self, validated_data: dict[str, Any]) -> Any:
         url = self._clean_file_url(validated_data.get("file_url"))
         if not url:
             raise ValidationError(_("Internet url cannot be null"))
         validated_data["file_url"] = url
+        # 外链登记只提交地址：filename / filesize 是库里非空的必填列（序列化器侧只读，
+        # 客户端传不进来），不补齐会在 INSERT 时直接撞非空约束报 500
+        validated_data["filename"] = validated_data.get("filename") or self._filename_from_url(url)
+        validated_data["filesize"] = 0
         return super().create(validated_data)
 
     def update(self, instance: Any, validated_data: dict[str, Any]) -> Any:

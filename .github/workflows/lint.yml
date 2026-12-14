@@ -155,7 +155,7 @@ jobs:
         run: python scripts/check_file_length.py
 
       - name: Check oversized functions
-        # 防超长函数回潮：≥100 行新增即失败；存量基线只减不增（AST 计行）
+        # 防超长函数回潮：≥100 有效代码行（剔除空行/纯注释/docstring）新增即失败；存量基线只减不增
         run: python scripts/check_function_length.py
 
       - name: Check undocumented broad exceptions

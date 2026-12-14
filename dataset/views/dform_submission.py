@@ -275,17 +275,26 @@ class DynamicFormSubmissionViewSet(BaseModelSet, OnlyExportDataAction):
 
         instance = self.get_object()
         form = instance.form
-        needs_approval = form.approval_required and not getattr(request.user, "is_superuser", False)
-        # 操作审批重放（携令牌）先于终态守卫：审批通过（含「通过后自动落库」）后的重放
-        # 在此返回成功语义。已生效单（status=""）按终态只读收敛后，普通写已被守卫拒绝，
-        # 但携一次性令牌的重放不是改写（consume 校验 creator/指纹/一次性）——若先过守卫，
-        # 重放会被终态 1003 拦下，「审批通过自动落库」的成功回执丢失
+        # 操作审批令牌只属于「无流程」分支：绑定流程时的提交由流程引擎把关（建实例
+        # 失败即整体回滚），令牌在该分支不适用——先判分支、再谈消费，避免白耗令牌
+        approval_gate = (
+            form.approval_required and not getattr(request.user, "is_superuser", False) and not form.approval_flow_id
+        )
+        token = ""
         approved_replay = False
-        if needs_approval:
+        if approval_gate:
             from approval.contracts import APPROVAL_HEADER, APPROVAL_QUERY_PARAM, consume_approval
 
             token = request.headers.get(APPROVAL_HEADER) or request.query_params.get(APPROVAL_QUERY_PARAM)
-            if token:
+            # 操作审批重放（携令牌）先于终态守卫：审批通过（含「通过后自动落库」）后的重放
+            # 在此返回成功语义。已生效单（status=""）按终态只读收敛后，普通写已被守卫拒绝，
+            # 但携一次性令牌的重放不是改写（consume 校验 creator/指纹/一次性）——若先过守卫，
+            # 重放会被终态 1003 拦下，「审批通过自动落库」的成功回执丢失。
+            # 草稿/驳回态不在此消费：后续 schema 校验与流程发起都可能失败，令牌留到校验通过后
+            if token and instance.status not in (
+                DynamicFormSubmission.Status.DRAFT,
+                DynamicFormSubmission.Status.REJECTED,
+            ):
                 response = consume_approval(request, token)
                 if response is not None:
                     return response
@@ -308,6 +317,13 @@ class DynamicFormSubmissionViewSet(BaseModelSet, OnlyExportDataAction):
         except DjangoValidationError as exc:
             messages = getattr(exc, "messages", None) or [str(exc)]
             return ApiResponse(code=1001, detail=str(messages[0]))
+
+        # 一次性令牌在校验通过后才消费（校验失败不白耗，申请人可修正数据后重试）
+        if approval_gate and token and not approved_replay:
+            response = consume_approval(request, token)
+            if response is not None:
+                return response
+            approved_replay = True
 
         # 并发收敛（双击 / 重放）：事务 + 行锁内复核状态后再写库；配合
         # create_flow_instance 的源状态 CAS，两次并发提交只有一次能推进到 PENDING，
@@ -338,7 +354,7 @@ class DynamicFormSubmissionViewSet(BaseModelSet, OnlyExportDataAction):
                     return ApiResponse(code=1001, detail=detail)
                 return ApiResponse(detail=_("Application submitted"))
 
-            if needs_approval and not approved_replay:
+            if approval_gate and not approved_replay:
                 gate = self._operation_approval_gate(request)
                 if gate is not None:
                     return gate

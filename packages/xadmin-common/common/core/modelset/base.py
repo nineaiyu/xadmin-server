@@ -10,8 +10,10 @@ from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
 
 from django.core.exceptions import FieldDoesNotExist
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db.models import QuerySet
 from rest_framework import serializers
+from rest_framework.exceptions import NotFound
 
 from common.contracts import ensure_impact_confirmed
 from common.core.serializers import BaseModelSerializer
@@ -45,6 +47,40 @@ class BaseViewSet:
         # （未登记模型零开销直接放行）
         ensure_impact_confirmed(self, self.request, instances=[instance])
         return instance.delete()
+
+    def get_object(self) -> Any:
+        """详情路由统一入口：非法主键归一为 404，而不是 500。
+
+        DRF 的 ``get_object`` 把 URL 主键原样交给 ``filter()``：UUID 主键模型收到
+        非法串抛 Django ValidationError、自增主键模型收到非数字抛 ValueError，
+        都发生在查询集求值前，内置处理器识别不了而被兜成 500。主键形态错误与
+        「对象不存在」是同一类结果（这条 URL 没有对应资源），统一按 404 返回。
+        """
+        self._assert_lookup_value_valid()
+        return super().get_object()  # type: ignore[misc]  # 宿主 ViewSet 提供基类实现（mixin 模式）
+
+    def _assert_lookup_value_valid(self) -> None:
+        """按模型字段类型预校验 URL 里的主键（与 ``TypedPkFilter`` 同口径）。
+
+        只校验形态、不参与查询：形态非法即 404，正常值仍交给 DRF 的
+        ``filter_queryset`` + ``get_object_or_404``，不改变既有「不存在」语义。
+        """
+        lookup_field = getattr(self, "lookup_field", "pk")
+        lookup = getattr(self, "lookup_url_kwarg", None) or lookup_field
+        raw = (getattr(self, "kwargs", None) or {}).get(lookup)
+        model = getattr(getattr(self, "queryset", None), "model", None)
+        if raw is None or model is None:
+            return
+        try:
+            field = model._meta.get_field(lookup_field)
+        except FieldDoesNotExist:
+            return
+        if getattr(field, "is_relation", False):
+            field = field.target_field
+        try:
+            field.to_python(raw)
+        except (DjangoValidationError, ValueError, TypeError) as exc:
+            raise NotFound() from exc
 
     def filter_queryset(self, queryset: Any) -> Any:
         # 有序去重（dict.fromkeys）：`set()` 的迭代顺序不定，多后端组合时过滤顺序

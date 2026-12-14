@@ -14,8 +14,8 @@ from pathlib import Path
 
 import pytest
 
-from system.services.seeding import SeedManifest, SeedPlanError
-from system.services.seeding.split import write_layer_model
+from system.services.seeding import PLATFORM, SeedManifest, SeedPlanError
+from system.services.seeding.split import write_buckets, write_layer_model
 
 MANIFEST = {"version": 1, "app": "crm", "depends": ["system"], "url_prefixes": ["api/crm/"], "files": []}
 
@@ -111,6 +111,76 @@ class TestWriteLayerModel:
         assert manifest["url_prefixes"] == ["api/crm/"]
 
 
+class TestEmptiedLayer:
+    """某层某模型的行全部迁走后，原层必须落空列表文件（否则旧行残留原层）。"""
+
+    def test_emptied_layer_is_written_as_empty_list(self, tmp_path):
+        seed_dir = tmp_path / "crm" / "seeds"
+        _write(seed_dir / "menu.json", [_row("pk-old", "list:Old")])
+
+        write_buckets(
+            {"identity": {"system.menu": [_row("pk-old", "list:Old")]}},
+            root=tmp_path,
+            layers=["crm", "identity"],
+        )
+
+        assert _rows(seed_dir / "menu.json") == []
+        assert [row["pk"] for row in _rows(tmp_path / "identity" / "seeds" / "menu.json")] == ["pk-old"]
+
+    def test_layer_that_never_held_the_model_gets_no_empty_file(self, tmp_path):
+        """从未承载过该模型的层不产生空文件（否则每层都被灌满 ``[]``）。"""
+
+        write_buckets(
+            {"crm": {"system.menu": [_row("pk-1", "list:Crm")]}},
+            root=tmp_path,
+            manifests={},
+            layers=["crm", "identity"],
+        )
+
+        assert (tmp_path / "crm" / "seeds" / "menu.json").is_file()
+        assert not (tmp_path / "identity" / "seeds" / "menu.json").exists()
+        assert not (tmp_path / "identity" / "seeds" / "systemconfig.json").exists()
+
+
+class TestSeedSplitCommandWrite:
+    """``seed_split`` 的落盘：迁空层写 ``[]``，平台层保留文件但不产生无主空文件。"""
+
+    @staticmethod
+    def _seed_split_command():
+        from system.management.commands.seed_split import Command
+
+        return Command()
+
+    def test_emptied_app_layer_is_cleared(self, settings, tmp_path):
+        settings.PROJECT_DIR = str(tmp_path)
+        seed_dir = tmp_path / "crm" / "seeds"
+        _write(seed_dir / "menu.json", [_row("pk-old", "list:Old")])
+        manifests = {"crm": SeedManifest(app="crm", depends=("system",), url_prefixes=("api/crm/",))}
+
+        self._seed_split_command()._write(
+            {"identity": {"system.menu": [_row("pk-old", "list:Old")]}}, manifests, {"crm", "identity"}
+        )
+
+        assert _rows(seed_dir / "menu.json") == []
+        assert [row["pk"] for row in _rows(tmp_path / "identity" / "seeds" / "menu.json")] == ["pk-old"]
+
+    def test_platform_layer_keeps_its_files_only(self, settings, tmp_path):
+        """平台层的既有文件被重写（迁空则清空），从未有过的模型不产生空文件。"""
+
+        settings.PROJECT_DIR = str(tmp_path)
+        _write(tmp_path / "loadjson" / "menu.json", [_row("pk-shared", "list:Shared")])
+        manifests = {"system": SeedManifest(app="system", depends=(PLATFORM,), url_prefixes=("api/system/",))}
+
+        self._seed_split_command()._write(
+            {"system": {"system.menu": [_row("pk-app", "list:App")]}}, manifests, {"system"}
+        )
+
+        assert _rows(tmp_path / "loadjson" / "menu.json") == []
+        assert not (tmp_path / "loadjson" / "systemconfig.json").exists()
+        assert not (tmp_path / "loadjson" / "fieldpermission.json").exists()
+        assert [row["pk"] for row in _rows(tmp_path / "system" / "seeds" / "menu.json")] == ["pk-app"]
+
+
 @pytest.mark.django_db
 class TestUpdateSeedWriteback:
     def test_write_seed_layers_targets_app_layer(self, settings, tmp_path):
@@ -135,6 +205,76 @@ class TestUpdateSeedWriteback:
         app_manifest = json.loads((tmp_path / "crm" / "seeds" / "manifest.json").read_text(encoding="utf-8"))
         assert app_manifest["app"] == "crm"
         assert [item["name"] for item in app_manifest["files"]] == ["menu.json"]
+
+
+@pytest.mark.django_db
+class TestFieldSeedDrift:
+    """字段种子按归属收敛：归属漂移（A → B）后旧层副本必须删除。
+
+    回写使用 ``merge=True``（保留同层其它行），只增不删会让同一主键同时留在旧层与
+    归属层——装载顺序决定谁生效，旧层在后时新内容永远不落地。
+    """
+
+    def test_drifted_copy_is_removed_from_old_layer(self, settings, tmp_path):
+        from system.models import ModelLabelField
+        from system.services.permission_sync.seed import write_field_seed_layers
+
+        settings.PROJECT_DIR = str(tmp_path)
+        field_type = ModelLabelField.FieldChoices.ROLE
+        root = ModelLabelField.objects.create(name="identity.driftmodel", label="漂移模型", field_type=field_type)
+        child = ModelLabelField.objects.create(name="title", label="标题", parent=root, field_type=field_type)
+        # 旧层（dataset）残留同主键副本：归属已漂到 identity
+        stale = [
+            {
+                "model": "system.modellabelfield",
+                "pk": str(root.pk),
+                "fields": {"name": "identity.driftmodel", "parent": None},
+            },
+            {
+                "model": "system.modellabelfield",
+                "pk": str(child.pk),
+                "fields": {"name": "title", "parent": str(root.pk)},
+            },
+        ]
+        _write(tmp_path / "dataset" / "seeds" / "modellabelfield.json", stale)
+
+        write_field_seed_layers(apps=["identity"])
+
+        assert _rows(tmp_path / "dataset" / "seeds" / "modellabelfield.json") == []
+        identity_rows = _rows(tmp_path / "identity" / "seeds" / "modellabelfield.json")
+        assert {row["pk"] for row in identity_rows} == {str(root.pk), str(child.pk)}
+
+    def test_only_drifted_rows_are_removed(self, settings, tmp_path):
+        """收敛只删漂移主键：同层仍归属本层的字段节点保持原样。"""
+
+        from system.models import ModelLabelField
+        from system.services.permission_sync.seed import write_field_seed_layers
+
+        settings.PROJECT_DIR = str(tmp_path)
+        field_type = ModelLabelField.FieldChoices.ROLE
+        own = ModelLabelField.objects.create(name="dataset.ownmodel", label="本层模型", field_type=field_type)
+        moved = ModelLabelField.objects.create(name="identity.movedmodel", label="漂移模型", field_type=field_type)
+        _write(
+            tmp_path / "dataset" / "seeds" / "modellabelfield.json",
+            [
+                {
+                    "model": "system.modellabelfield",
+                    "pk": str(own.pk),
+                    "fields": {"name": "dataset.ownmodel", "parent": None},
+                },
+                {
+                    "model": "system.modellabelfield",
+                    "pk": str(moved.pk),
+                    "fields": {"name": "identity.movedmodel", "parent": None},
+                },
+            ],
+        )
+
+        write_field_seed_layers(apps=["dataset", "identity"])
+
+        assert [row["pk"] for row in _rows(tmp_path / "dataset" / "seeds" / "modellabelfield.json")] == [str(own.pk)]
+        identity_rows = _rows(tmp_path / "identity" / "seeds" / "modellabelfield.json")
+        assert str(moved.pk) in {row["pk"] for row in identity_rows}
 
 
 def _command():

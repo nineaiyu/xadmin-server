@@ -9,7 +9,13 @@
 import re
 from typing import Any
 
+from django.db.models import Prefetch
 from django.utils.translation import gettext_lazy as _
+
+#: 列表查询的待处理级次预取属性名（can_act 直接读内存，不再逐行查库）
+PENDING_STEPS_ATTR = "pending_steps"
+#: 级次内审批动作的预取属性名（会签「已处理」判定用）
+STEP_ACTIONS_ATTR = "step_actions"
 
 
 def normalize_rule_method(method: str) -> str:
@@ -128,21 +134,65 @@ def current_step(approval: Any) -> Any:
     return approval.steps.filter(status="PENDING").order_by("order").first()
 
 
+def pending_steps_prefetch() -> Any:
+    """列表查询的级次预取：PENDING 级次（按 order）及其审批动作（含处理人）。
+
+    列表逐行判定 can_act 需要「当前级 + 会签已处理动作」：不预取时每行各发三条
+    查询（候选人 / 当前级 / 动作），行数越多越慢。本预取把这三处取数收敛为固定
+    条数的查询，``can_act`` 直接读 ``PENDING_STEPS_ATTR`` / ``STEP_ACTIONS_ATTR``。
+    """
+    from approval.models.approval_rule import ApprovalRequestStep, ApprovalRequestStepAction
+
+    return Prefetch(
+        "steps",
+        queryset=ApprovalRequestStep.objects.filter(status=ApprovalRequestStep.Status.PENDING)
+        .order_by("order")
+        .prefetch_related(
+            Prefetch(
+                "actions",
+                queryset=ApprovalRequestStepAction.objects.select_related("approver"),
+                to_attr=STEP_ACTIONS_ATTR,
+            )
+        ),
+        to_attr=PENDING_STEPS_ATTR,
+    )
+
+
+def _pending_step(approval: Any) -> Any:
+    """当前级读取：优先用预取结果（无预取时回退 current_step 查询）。"""
+    steps = getattr(approval, PENDING_STEPS_ATTR, None)
+    if steps is None:
+        return current_step(approval)
+    return steps[0] if steps else None
+
+
+def _acted_in_step(step: Any, user: Any) -> bool:
+    """该级是否已有此人的审批动作（优先用预取的 actions，避免逐行 exists 查询）。"""
+    actions = getattr(step, STEP_ACTIONS_ATTR, None)
+    if actions is None:
+        return bool(step.actions.filter(approver=user).exists())
+    return any(action.approver_id == user.pk for action in actions)
+
+
 def can_act(approval: Any, user: Any) -> bool:
     """当前级候选人判定（扁平单恒 False：由全局审批人逻辑负责授权）。
 
     会签（AND）级已通过的人不再可操作（重复点击由动作层唯一约束兜底）：
     让「通过」按钮对已处理者自然消失，避免点了才报错。
+
+    列表场景由视图 ``prefetch_related`` 提供 ``current_assignees`` 与本模块的
+    ``pending_steps_prefetch()``：此处一律走关联管理器的内存结果（``.all()`` /
+    预取属性），不再对预取对象追加 ``filter``——那会绕过缓存重新查库。
     """
     if not (user and getattr(user, "is_authenticated", False)):
         return False
     if (approval.current_level or 0) <= 0:
         return False
-    if not approval.current_assignees.filter(pk=user.pk).exists():
+    if not any(item.pk == user.pk for item in approval.current_assignees.all()):
         return False
-    step = current_step(approval)
+    step = _pending_step(approval)
     if step is not None and step.approve_type == "AND":
-        return not step.actions.filter(approver=user).exists()
+        return not _acted_in_step(step, user)
     return True
 
 

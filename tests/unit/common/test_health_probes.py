@@ -78,7 +78,9 @@ class TestProbeAll:
             raise RuntimeError("redis down")
 
         monkeypatch.setattr(health, "probe_redis", boom)
-        results = health.probe_all(timeout=1)
+        # 本用例只验证「异常按失败返回」，不验证预算：xdist 满载时线程调度可能
+        # 超过 1s，超时分支会先返回 `probe timeout`，让断言变成对机器负载的依赖
+        results = health.probe_all(timeout=10)
         ok, cost = results["redis"]
         assert ok is False
         assert "redis down" in cost

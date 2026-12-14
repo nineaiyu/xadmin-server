@@ -7972,6 +7972,10 @@ msgstr "应用已停用或过期"
 msgid "Application owner account is disabled"
 msgstr "应用属主账号已停用"
 
+#: identity/services/open_platform.py:126
+msgid "Callback probe failed: %(type)s"
+msgstr "回调探测失败：%(type)s"
+
 #: identity/services/user_admin.py:33
 msgid "Password reset successful"
 msgstr "密码重置成功"
@@ -14840,3 +14844,13 @@ msgstr "LDAP 目录同步已关闭"
 #: settings/views/oauth.py:1
 msgid "OAuth provider is missing required fields: authorize_url"
 msgstr "OAuth 提供方缺少必填字段：authorize_url"
+
+#: audit/views/admin/operationlog.py:1
+msgid ""
+"Full operation log browsing requires the operation log permission; row "
+"history requires object_pk"
+msgstr "浏览全量操作日志需要操作日志权限；按行查看变更历史需指定 object_pk"
+
+#: ai/services/daily_report.py:1
+msgid "Metrics summary unavailable"
+msgstr "指标摘要暂不可用"

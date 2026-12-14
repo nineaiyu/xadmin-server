@@ -108,6 +108,57 @@ def apply_related_output_mask(field: Any, data: Any, value: Any) -> Any:
     return apply_output_mask(data, request, user, value._meta.model, ignore)
 
 
+def field_source_map(fields: Any) -> dict[str, tuple[str, ...]]:
+    """序列化器字段名 → DRF ``source`` 属性链（``source_attrs`` 口径）。
+
+    ``source`` 让输出键与模型属性解耦（``mobile = CharField(source="phone")``、
+    ``contact = CharField(source="profile.phone")``）：脱敏规则按模型字段声明，
+    匹配前必须把输出键还原成裸字段名，否则字段一改名规则即静默失效（原值下发）。
+    """
+    source_map: dict[str, tuple[str, ...]] = {}
+    for name, field in (fields or {}).items():
+        attrs = tuple(getattr(field, "source_attrs", ()) or ())
+        if attrs:
+            source_map[name] = attrs
+    return source_map
+
+
+def field_rule_matches(rule_field: Any, output_key: Any, source_attrs: Any = ()) -> bool:
+    """脱敏规则字段名是否命中输出键：直名 / 点号路径 / ``source`` 裸字段名。
+
+    ``source_attrs`` 为 DRF 的 ``source`` 属性链：首段是模型上的裸字段名
+    （``a.b`` 取 ``a``），整串是规则里可能声明的点号路径（``a.b``）。
+    输出侧（``apply_output_mask``）与写入侧（掩码回写守护）共用本判定。
+    """
+    if rule_field == output_key:
+        return True
+    attrs = tuple(source_attrs or ())
+    if not attrs:
+        return False
+    return rule_field in (attrs[0], ".".join(attrs))
+
+
+def _mask_targets(data: dict[str, Any], field_name: str, source_map: Any = None) -> list[str]:
+    """规则字段名 → 待掩码的所有输出键：直名 / JSON 路径（``data.phone``）/ ``source`` 别名。
+
+    JSON 路径列由数据集按列声明直出，规则挂在根 JSON 字段上，逐个子路径套用同一规则；
+    ``source_map`` 分支处理改名与点号 source。同一模型字段可能同时以原名与改名输出
+    （``phone`` + ``mobile``），因此三类命中是并集而不是「先命中先返回」。
+    """
+    targets = []
+    if field_name in data:
+        targets.append(field_name)
+    prefix = f"{field_name}."
+    targets.extend(key for key in data if key.startswith(prefix))
+    alias = [
+        key
+        for key, attrs in (source_map or {}).items()
+        if key in data and key not in targets and field_rule_matches(field_name, key, attrs)
+    ]
+    targets.extend(alias)
+    return targets
+
+
 def masked_fields_for(model: Any, request: Any, user: Any, ignore_field_permission: bool = False) -> set[str]:
     """当前用户在该模型上实际生效的掩码字段集合（豁免 / 无规则 → 空集）。
 
@@ -134,12 +185,21 @@ def masked_fields_for(model: Any, request: Any, user: Any, ignore_field_permissi
     return fields
 
 
-def apply_output_mask(data: Any, request: Any, user: Any, model: Any, ignore_field_permission: bool = False) -> Any:
+def apply_output_mask(
+    data: Any,
+    request: Any,
+    user: Any,
+    model: Any,
+    ignore_field_permission: bool = False,
+    source_map: Any = None,
+) -> Any:
     """按 model 的脱敏规则对输出字典逐字段掩码；豁免 / 无规则 / 非字典时原样返回。
 
     规则按 sort 升序加载；同字段「sort 小者优先」——首个命中（字段匹配 + 角色匹配）
     的规则生效，其后该字段规则跳过；不同字段互不干扰。就地修改并返回入参字典。
     键为 JSON 路径（``data.phone``，数据集列直出形态）时，按根字段规则逐项掩码。
+    ``source_map``（``field_source_map(fields)``）把序列化器字段名还原成裸字段名，
+    覆盖字段改名与点号 source；数据集 / 搜索等按模型字段直出的消费面不传。
     """
     if not isinstance(data, dict) or not data or model is None or user is None:
         return data
@@ -156,17 +216,9 @@ def apply_output_mask(data: Any, request: Any, user: Any, model: Any, ignore_fie
             continue
         if rule["roles"] and not bool(role_pks & set(rule["roles"])):
             continue
-        if field_name in data:
-            data[field_name] = apply_mask(data[field_name], rule)
-            masked_fields.add(field_name)
-            continue
-        # JSON 路径列（`data.phone`）：数据集按列声明直出，规则挂在根 JSON 字段上，
-        # 逐个子路径套用同一规则（序列化器的字段名不会带点，不受影响）
-        prefix = f"{field_name}."
-        matched = False
-        for key in [item for item in data if item.startswith(prefix)]:
+        targets = _mask_targets(data, field_name, source_map)
+        for key in targets:
             data[key] = apply_mask(data[key], rule)
-            matched = True
-        if matched:
+        if targets:
             masked_fields.add(field_name)
     return data

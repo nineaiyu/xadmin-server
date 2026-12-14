@@ -116,7 +116,8 @@ def ensure_image_cache(upload: Any, size: str = SIZE_THUMB) -> str | None:
         return target
 
     lock_key = f"preview_generating_{upload.pk}_{size}"
-    if not cache.add(lock_key, "1", timeout=GENERATE_LOCK_TIMEOUT):
+    acquired = cache.add(lock_key, "1", timeout=GENERATE_LOCK_TIMEOUT)
+    if not acquired:
         # 已有请求在生成：短等其落盘，超时后自行生成（不阻塞用户）
         deadline = time.monotonic() + GENERATE_WAIT_SECONDS
         while time.monotonic() < deadline:
@@ -124,17 +125,27 @@ def ensure_image_cache(upload: Any, size: str = SIZE_THUMB) -> str | None:
                 return target
             time.sleep(0.1)
 
+    tmp_path = ""
     try:
         os.makedirs(os.path.dirname(target), exist_ok=True)
         tmp_path = f"{target}.{uuid.uuid4().hex}.tmp"
         _generate_jpeg(source, tmp_path, _width_for(size))
         os.replace(tmp_path, target)
+        tmp_path = ""
         return target
     except Exception as exc:  # noqa: BLE001 生成失败不影响下载，只记录
         logger.warning(f"generate preview cache failed. file:{upload.pk} size:{size} error:{exc}")
         return None
     finally:
-        cache.delete(lock_key)
+        if tmp_path:
+            # 生成中途失败留下的半截临时文件：不清会常驻 <pk>/ 目录（保留期按目录整体淘汰）
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
+        if acquired:
+            # 只释放自己持有的锁：等待超时后自建的请求不持有该键，删除会误放他人的锁
+            cache.delete(lock_key)
 
 
 def _generate_jpeg(source_path_: str, target_path: str, width: int) -> None:

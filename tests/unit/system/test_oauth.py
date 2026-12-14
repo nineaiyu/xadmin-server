@@ -288,6 +288,60 @@ class TestCallbackBinding:
         response = callback(None)
         assert response.data["code"] == OAUTH_ERROR_CODE
 
+    def test_recycled_user_rejected(self, superuser, oauth_config, stub_idp):
+        """回收站（软删）账号：绑定行仍在但登录必须拒绝。
+
+        binding.user 走关系取值，不命中 UserInfo 的软删管理器，软删后 is_active 仍为 True；
+        只判 is_active 会让删号后仍走完登录链路（登记会话 / 写登录日志 / 签发 JWT）。
+        """
+        UserOAuthBinding.objects.create(user=superuser, provider=PROVIDER_KEY, subject="subject-1")
+        superuser.delete()
+        stub_idp(FakeClient())
+        response = callback(None)
+        assert response.data["code"] == OAUTH_ERROR_CODE
+        assert not UserLoginLog.objects.filter(login_type=UserLoginLog.LoginTypeChoices.OAUTH).exists()
+
+
+class TestAutoCreateRace:
+    """auto_create 首登并发：撞 ``(provider, subject)`` 唯一约束后回查既有绑定继续登录。
+
+    历史实现只在 savepoint 内建号、没有 IntegrityError 兜底：同一 IdP 身份的两个
+    回调同时首登时，后到者直接 500，用户看到「登录失败」而不是「账号已建好」。
+    """
+
+    def test_conflicting_binding_reuses_existing(self, normal_user, oauth_config, stub_idp, monkeypatch):
+        from django.db import IntegrityError
+
+        from identity.models import UserInfo
+        from identity.views.auth import oauth as oauth_views
+        from system.models import SystemConfig
+
+        SystemConfig.objects.filter(key="OAUTH_PROVIDERS").update(value=[dict(PROVIDER, auto_create=True)])
+        cache.clear()
+        winner = UserOAuthBinding.objects.create(user=normal_user, provider=PROVIDER_KEY, subject="subject-1")
+
+        lookups = {"count": 0}
+        real_lookup = oauth_views._existing_binding
+
+        def racing_lookup(provider, subject):
+            lookups["count"] += 1
+            # 前两次（视图预查 + 建号前复查）看不到对手尚未提交的行
+            return None if lookups["count"] <= 2 else real_lookup(provider, subject)
+
+        def conflicting_create(**kwargs):
+            raise IntegrityError("duplicate key value violates unique constraint")
+
+        monkeypatch.setattr(oauth_views, "_existing_binding", racing_lookup)
+        monkeypatch.setattr(UserOAuthBinding.objects, "create", conflicting_create)
+        stub_idp(FakeClient())
+        response = callback(None)
+
+        assert response.data["code"] == 1000, response.data
+        assert UserOAuthBinding.objects.count() == 1
+        assert UserOAuthBinding.objects.get().pk == winner.pk
+        # 冲突分支不留半个账号：savepoint 回滚的建号行必须消失
+        assert not UserInfo.objects.filter(username__startswith=f"{PROVIDER_KEY}_").exists()
+
 
 def _encrypted_password(user, raw: str) -> str:
     """按前端口径加密口令（测试设置默认开启传输加密）。"""

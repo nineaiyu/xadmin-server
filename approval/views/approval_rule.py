@@ -8,6 +8,7 @@
 """
 
 import re
+import uuid
 from typing import Any
 
 from django.db.models import Count, Q
@@ -131,7 +132,12 @@ class ApprovalRuleViewSet(BaseModelSet):
         payload = request.data if isinstance(request.data, dict) else {}
         rule = None
         if payload.get("pk"):
-            rule = self.get_queryset().filter(pk=payload["pk"]).first()
+            # 主键形态先归一：非法串直接进 filter 会抛 Django ValidationError → 500
+            try:
+                rule_pk = uuid.UUID(str(payload["pk"]))
+            except (AttributeError, TypeError, ValueError):
+                return ApiResponse(code=1004, detail=_("Operation failed. Abnormal data"))
+            rule = self.get_queryset().filter(pk=rule_pk).first()
         patterns = payload.get("path_patterns")
         methods = payload.get("methods")
         if rule is not None:

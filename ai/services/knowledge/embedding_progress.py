@@ -13,6 +13,8 @@
      "embedded": 已构建块数, "total": 待构建块数, "summary": 终态摘要, ...}
 """
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any
 
 from django.core.cache import cache
@@ -33,6 +35,16 @@ def try_acquire_lock() -> bool:
 
 def release_lock() -> None:
     cache.delete(BUILD_LOCK_KEY)
+
+
+@contextmanager
+def release_lock_on_error() -> Iterator[None]:
+    """投递/执行异常时立即释放单飞锁；正常路径由构建任务终态释放。"""
+    try:
+        yield
+    except BaseException:
+        release_lock()
+        raise
 
 
 def _write(values: dict[str, Any]) -> None:

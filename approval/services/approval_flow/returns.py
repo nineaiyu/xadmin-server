@@ -11,6 +11,7 @@ engine 的 approve → _advance 正常向前流转）。engine 不反向依赖�
 （``nodes_effective_at``），退回只重开「实例实际经过的那一行」，改版不影响在途单。
 """
 
+import uuid
 from typing import Any
 
 from django.db import transaction
@@ -156,11 +157,15 @@ def return_instance(instance: Any, user: Any, reason: str, target_order: Any = N
         return False, str(_("Return is not supported while the application is in parallel branches"))
 
     if task_pk:
-        # task_pk 用于精确校验被退回的待办：必须属于本实例且位于当前节点
+        # task_pk 用于精确校验被退回的待办：必须属于本实例且位于当前节点。
+        # 主键形态先在引擎入口归一：非法串直接进 filter 会在查询集求值时抛
+        # Django ValidationError（DRF 处理器覆盖不到 → 500），与视图侧同口径
+        # 按「任务不存在」拒绝，畸形值不送进 ORM。
         try:
-            source_task = ApprovalNodeTask.objects.filter(pk=task_pk, instance=instance).first()
-        except (ValueError, TypeError):
-            source_task = None
+            task_pk = uuid.UUID(str(task_pk))
+        except (AttributeError, TypeError, ValueError):
+            return False, str(_("The task does not exist"))
+        source_task = ApprovalNodeTask.objects.filter(pk=task_pk, instance=instance).first()
         if source_task is None:
             return False, str(_("The task does not exist"))
         if source_task.node_id != instance.current_node_id:

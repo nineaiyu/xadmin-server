@@ -124,7 +124,9 @@ class DemoDataMixin:
     def _create_demo_instances(self, applier: UserInfo, approver: UserInfo) -> None:
         from approval.models import ApprovalFlow
 
-        if ApprovalInstance.objects.filter(pk__in=INSTANCE_PKS).exists():
+        # 逐条按固定 pk 判定：中断 / 手工删除后重跑只补缺失的那几条，不整体跳过
+        existing = {str(pk) for pk in ApprovalInstance.objects.filter(pk__in=INSTANCE_PKS).values_list("pk", flat=True)}
+        if len(existing) == len(INSTANCE_PKS):
             self.stdout.write("demo instances already exist, skip")
             return
 
@@ -198,6 +200,8 @@ class DemoDataMixin:
         if staff is None:
             plan = [row for row in plan if row[1] is leave]
         for pk, flow, applicant, title, form_data, baseline, action in plan:
+            if pk in existing:
+                continue
             instance, error = create_instance(flow=flow, applicant=applicant, title=title, form_data=form_data)
             if error or instance is None:
                 self.stdout.write(self.style.WARNING(f"skip instance {title}: {error}"))
@@ -281,7 +285,9 @@ class DemoDataMixin:
     # ---------------------------------------------------------------- 轻量审批单 / 表单提交
 
     def _create_demo_requests(self, applier: UserInfo, approver: UserInfo) -> None:
-        if ApprovalRequest.objects.filter(pk__in=REQUEST_PKS).exists():
+        # 逐条按固定 pk 判定：中断 / 手工删除后重跑只补缺失的那几条，不整体跳过
+        existing = {str(pk) for pk in ApprovalRequest.objects.filter(pk__in=REQUEST_PKS).values_list("pk", flat=True)}
+        if len(existing) == len(REQUEST_PKS):
             self.stdout.write("demo approval requests already exist, skip")
             return
         now = timezone.now()
@@ -335,11 +341,16 @@ class DemoDataMixin:
                 user_path,
                 user_path.rsplit("/", 1)[-1],
                 {"username": "demo_fired_user", "nickname": "演示离职账号"},
-                None,
+                # EXPIRED = 审批通过但令牌过期未消费（consume_time 为空）：审批人与
+                # 两个时间戳必须一起落值，否则列表里「审批人 / 过期时间」为空的
+                # EXPIRED 单与状态自相矛盾
+                approver,
                 now - timedelta(days=6),
             ),
         ]
         for pk, status, method, path, object_pk, params, approver_ref, baseline in rows:
+            if pk in existing:
+                continue
             ApprovalRequest.objects.create(
                 pk=pk,
                 creator=applier,
@@ -356,15 +367,16 @@ class DemoDataMixin:
                 expired_at=baseline + timedelta(minutes=50) if approver_ref else None,
             )
             ApprovalRequest.objects.filter(pk=pk).update(created_time=baseline, updated_time=baseline)
-        self.stdout.write(f"demo approval requests created: {len(rows)}")
+        self.stdout.write(f"demo approval requests created: {len(rows) - len(existing)}")
 
     def _create_demo_submissions(self, applier: UserInfo) -> None:
         from dataset.models import DynamicForm, DynamicFormSubmission
         from dataset.utils.dform import validate_submission_data
 
-        if DynamicFormSubmission.objects.filter(pk__in=SUBMISSION_PKS).exists():
-            self.stdout.write("demo form submissions already exist, skip")
-            return
+        # 逐条按固定 pk 判定：中断 / 手工删除后重跑只补缺失的那几条，不整体跳过
+        existing = {
+            str(pk) for pk in DynamicFormSubmission.objects.filter(pk__in=SUBMISSION_PKS).values_list("pk", flat=True)
+        }
         onboarding = DynamicForm.objects.filter(name="示例-入职信息登记").first()
         device = DynamicForm.objects.filter(name="示例-设备领用申请").first()
         rows = []
@@ -404,7 +416,9 @@ class DemoDataMixin:
             )
         now = timezone.now()
         for index, (pk, form, data) in enumerate(rows):
+            if pk in existing:
+                continue
             DynamicFormSubmission.objects.create(pk=pk, form=form, data=data, creator=applier, dept_belong=applier.dept)
             baseline = now - timedelta(days=1, hours=index)
             DynamicFormSubmission.objects.filter(pk=pk).update(created_time=baseline)
-        self.stdout.write(f"demo form submissions created: {len(rows)}")
+        self.stdout.write(f"demo form submissions created: {len(rows) - len(existing)}")

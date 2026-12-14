@@ -8,6 +8,7 @@
 - SystemMessage / UserMessage 的 publish 落库路径（site_msg 渠道真实写库）。
 """
 
+from types import SimpleNamespace
 from unittest import mock
 
 import pytest
@@ -16,7 +17,8 @@ from django.core import mail
 from audit.notifications import SensitiveOperationMessage
 from identity.notifications import DifferentCityLoginMessage, ResetPasswordSuccessMsg
 from notifications.backends import BACKEND, client_name_mapper
-from notifications.models import MessageContent, SystemMsgSubscription, UserMsgSubscription
+from notifications.message import SiteMessageUtil
+from notifications.models import MessageContent, MessageUserRead, SystemMsgSubscription, UserMsgSubscription
 from notifications.notifications import (
     Message,
     SystemMessage,
@@ -299,3 +301,108 @@ class TestAsyncPublishTask:
         with mock.patch.object(Message, "send_msg") as fake_send:
             publish_task([normal_user.pk], {BACKEND.SITE_MSG: {"subject": "s", "message": "m"}})
         fake_send.assert_called_once_with([normal_user.pk], {BACKEND.SITE_MSG: {"subject": "s", "message": "m"}})
+
+
+class TestSiteMessagePushSemantics:
+    """站内信落库与实时推送的边界。
+
+    回归点：``store_notice`` 声明「仅落库不推送」，但接收人经 ``notice_user.set()``
+    写入时 post_add 信号会再推一次——聊天提醒（自身已推送）与 ``base_notify``
+    （自身也推送）都会让同一提醒出现两条；推送任务入队失败还会反向炸掉调用方。
+    """
+
+    @staticmethod
+    def _capture_push(monkeypatch, online_pks):
+        pushed = []
+        monkeypatch.setattr("notifications.message.get_online_users", lambda: list(online_pks))
+        monkeypatch.setattr(
+            "notifications.message.batch_user_config", lambda pks, key, default=None: {pk: True for pk in pks}
+        )
+        monkeypatch.setattr(
+            "notifications.message.push_messages_job",
+            SimpleNamespace(delay=lambda pks, message, message_type="push_message": pushed.append(pks)),
+        )
+        return pushed
+
+    def test_store_notice_persists_without_push(self, normal_user, monkeypatch):
+        pushed = self._capture_push(monkeypatch, [normal_user.pk])
+
+        notify = SiteMessageUtil.store_notice(
+            [normal_user.pk],
+            title="store-only",
+            message="m",
+            notice_type=MessageContent.NoticeChoices.USER,
+            level=MessageContent.LevelChoices.DEFAULT,
+        )
+
+        assert list(notify.notice_user.values_list("pk", flat=True)) == [normal_user.pk]
+        assert pushed == []
+
+    def test_store_notice_deduplicates_recipients(self, normal_user, monkeypatch):
+        """重复接收人只落一行（(owner, notice) 唯一约束，畸形入参不该落 IntegrityError）。"""
+        self._capture_push(monkeypatch, [normal_user.pk])
+
+        notify = SiteMessageUtil.store_notice(
+            [normal_user.pk, normal_user.pk],
+            title="store-dedup",
+            message="m",
+            notice_type=MessageContent.NoticeChoices.USER,
+            level=MessageContent.LevelChoices.DEFAULT,
+        )
+
+        assert MessageUserRead.objects.filter(notice=notify).count() == 1
+
+    def test_base_notify_pushes_exactly_once(self, normal_user, monkeypatch):
+        pushed = self._capture_push(monkeypatch, [normal_user.pk])
+
+        SiteMessageUtil.notify_info(
+            users=[normal_user],
+            title="notify-once",
+            message="m",
+            notice_type=MessageContent.NoticeChoices.USER,
+        )
+
+        assert pushed == [[normal_user.pk]]
+
+    def test_base_notify_tolerates_empty_recipients(self, normal_user, monkeypatch):
+        """空接收人短路：不落库、不推送（旧实现会写出没有接收人的孤儿记录）。"""
+        pushed = self._capture_push(monkeypatch, [normal_user.pk])
+        before = MessageContent.objects.count()
+
+        notify = SiteMessageUtil.notify_info(users=[], title="empty-recipients", message="m")
+
+        assert notify is None
+        assert MessageContent.objects.count() == before
+        assert pushed == []
+
+    def test_store_notice_skips_empty_recipients(self, normal_user, monkeypatch):
+        """store_notice 空接收人直接返回 None（调用方据此跳过后续处理）。"""
+        pushed = self._capture_push(monkeypatch, [normal_user.pk])
+        before = MessageContent.objects.count()
+
+        notify = SiteMessageUtil.store_notice(
+            [],
+            title="store-empty",
+            message="m",
+            notice_type=MessageContent.NoticeChoices.USER,
+            level=MessageContent.LevelChoices.DEFAULT,
+        )
+
+        assert notify is None
+        assert MessageContent.objects.count() == before
+        assert pushed == []
+
+    def test_enqueue_failure_does_not_break_caller(self, normal_user, monkeypatch):
+        """推送任务入队失败只记日志：站内信已落库，业务调用方不受影响。"""
+        monkeypatch.setattr("notifications.message.get_online_users", lambda: [normal_user.pk])
+        monkeypatch.setattr(
+            "notifications.message.batch_user_config", lambda pks, key, default=None: {pk: True for pk in pks}
+        )
+        monkeypatch.setattr(
+            "notifications.message.push_messages_job",
+            SimpleNamespace(delay=mock.Mock(side_effect=RuntimeError("broker down"))),
+        )
+
+        SiteMessageUtil.notify_info(users=[normal_user], title="broker-down", message="m")
+
+        assert MessageContent.objects.filter(title="broker-down").exists()

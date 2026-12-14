@@ -54,6 +54,7 @@ from .rows import build_fixtures as build_fixtures
 from .rows import read_model_rows as read_model_rows
 from .rows import read_seed_rows as read_seed_rows
 from .rows import read_specs as read_specs
+from .split import drop_layer_rows as drop_layer_rows
 from .split import write_layer_model as write_layer_model
 from .types import GRANTS_MODEL as GRANTS_MODEL
 from .types import KIND_CONTRACT as KIND_CONTRACT
@@ -114,6 +115,7 @@ __all__ = [
     "collect_problems",
     "count_rows",
     "discover",
+    "drop_layer_rows",
     "extract_m2m_relations",
     "format_ownership",
     "format_plan",

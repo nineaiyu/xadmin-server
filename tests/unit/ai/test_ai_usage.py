@@ -365,6 +365,26 @@ class TestTrackedWrappers:
         assert len(recorded) == 1
         assert recorded[0]["ok"] is False and recorded[0]["detail"] == "interrupted"
 
+    def test_sync_stream_interruption_records_partial_usage(self, superuser):
+        """同步流被客户端关闭时同样记录已产生的 token（中断不等于免费）。"""
+        from ai.services.assistant.ai_usage import tracked_chat_stream
+
+        class Client:
+            model = "m"
+            last_usage = None
+
+            def chat_stream(self, messages, **overrides):
+                self.last_usage = {"prompt_tokens": 2, "completion_tokens": 1, "total_tokens": 3}
+                yield {"type": "content", "text": "a"}
+                yield {"type": "content", "text": "b"}
+
+        stream = tracked_chat_stream(superuser, "docs", Client(), [])
+        assert next(stream)["text"] == "a"
+        stream.close()
+
+        row = AiUsageRecord.objects.get()
+        assert (row.ok, row.detail, row.tokens_total) == (False, "interrupted", 3)
+
 
 class TestProfileAttribution:
     """账本档案归因：结构化链路记 structured 激活档案，聊天链路记 chat 激活档案。"""

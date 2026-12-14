@@ -317,6 +317,10 @@ def normalize_screen_layout(raw: Any, dashboard_pks: Any, dataset_pks: Any = ())
         return []
     if not isinstance(raw, list):
         raise ScreenLayoutError(_("Invalid screen layout"))
+    # 数量上限先于逐窗格校验/重叠判定：后者是 O(n²)（每个窗格与已放置集合逐一比对），
+    # 先跑一遍再报「数量超限」会让一条数万窗格的请求在拒绝前吃掉成倍的 CPU
+    if len(raw) > SCREEN_MAX_PANES:
+        raise ScreenLayoutError(_("Too many screen panes (max {})").format(SCREEN_MAX_PANES))
 
     known_dashboards = {str(pk) for pk in dashboard_pks}
     known_datasets = {str(pk) for pk in (dataset_pks or ())}
@@ -348,8 +352,6 @@ def normalize_screen_layout(raw: Any, dashboard_pks: Any, dataset_pks: Any = ())
                 raise ScreenLayoutError(_("Screen panes overlap: {}").format(pane_id))
         normalised.append(pane)
 
-    if len(normalised) > SCREEN_MAX_PANES:
-        raise ScreenLayoutError(_("Too many screen panes (max {})").format(SCREEN_MAX_PANES))
     return normalised
 
 
@@ -387,6 +389,9 @@ def normalize_screen_free_layout(raw: Any, dashboard_pks: Any, dataset_pks: Any 
         panes_raw = []
     if not isinstance(panes_raw, list):
         raise ScreenLayoutError(_("Invalid screen free layout panes"))
+    # 与栅格版同口径：数量上限先判，避免逐窗格归一化在超限载荷上白跑
+    if len(panes_raw) > SCREEN_FREE_MAX_PANES:
+        raise ScreenLayoutError(_("Too many screen panes (max {})").format(SCREEN_FREE_MAX_PANES))
 
     known_dashboards = {str(pk) for pk in dashboard_pks}
     known_datasets = {str(pk) for pk in (dataset_pks or ())}
@@ -416,8 +421,6 @@ def normalize_screen_free_layout(raw: Any, dashboard_pks: Any, dataset_pks: Any 
         pane.update({"x": x, "y": y, "w": w, "h": h})
         normalised.append(pane)
 
-    if len(normalised) > SCREEN_FREE_MAX_PANES:
-        raise ScreenLayoutError(_("Too many screen panes (max {})").format(SCREEN_FREE_MAX_PANES))
     return {"design_w": design_w, "design_h": design_h, "panes": normalised}
 
 

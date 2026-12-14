@@ -20,6 +20,7 @@ from typing import Any
 from django.conf import settings
 from django.core.cache import cache
 from django.utils import timezone
+from django.utils.translation import gettext_lazy as _
 
 from common.utils import get_logger
 
@@ -162,7 +163,8 @@ def generate_daily_report() -> dict[str, Any]:
         payload["summary"] = summarize_metrics(metrics)
     except Exception as exc:  # noqa: BLE001 摘要失败不阻塞指标可用性
         logger.warning("AI daily report summarize failed", exc_info=True)
-        payload["summary_error"] = str(exc)[:255]
+        # 只回稳定文案 + 异常类型名，避免把供应商/网络细节（含地址、报文）透出到页面
+        payload["summary_error"] = f"{_('Metrics summary unavailable')} ({type(exc).__name__})"
     try:
         cache.set(REPORT_CACHE_KEY, payload, REPORT_CACHE_TTL)
         # 定时任务已聚合过一次：顺手刷新指标短缓存，首页首访不必再跑一遍

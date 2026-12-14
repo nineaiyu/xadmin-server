@@ -49,7 +49,9 @@ def get_unread_summary(user: Any) -> dict[str, Any]:
         cached = None
     if isinstance(cached, dict):
         return cached
-    base = MessageContent.objects.filter(publish=True)
+    # distinct 必需：公告口径按 notice_role / notice_post 多值关联过滤，同一条消息
+    # 命中用户的两个角色（或岗位）时会 join 出两行，角标会把一条消息算成两条
+    base = MessageContent.objects.filter(publish=True).distinct()
     notice = base.filter(get_user_unread_q2(user)).count()
     announce = base.filter(get_user_unread_q1(user)).count()
     data = {"notice": notice, "announce": announce, "total": notice + announce}
@@ -231,15 +233,15 @@ class UserSiteMessageViewSet(OnlyListModelSet, CacheListResponseMixin):
         else:
             if not isinstance(pks, (list, tuple, set)):
                 return ApiResponse(code=1001, detail=_("Invalid message ids"))
-            pks = list(set(pks))
-            if not pks:
-                return ApiResponse()
             try:
+                pks = list(set(pks))
+                if not pks:
+                    return ApiResponse()
                 visible_ids = list(
                     get_visible_notice_queryset(request.user).filter(pk__in=pks).values_list("pk", flat=True)
                 )
             except (ValidationError, ValueError, TypeError):
-                # 非法 UUID 不能让 filter 求值抛 500：按参数错误返回可读原因
+                # 非法 UUID / 不可哈希元素（如 [{...}]）不能让入口抛 500：按参数错误返回可读原因
                 return ApiResponse(code=1001, detail=_("Invalid message ids"))
             if not visible_ids:
                 return ApiResponse()

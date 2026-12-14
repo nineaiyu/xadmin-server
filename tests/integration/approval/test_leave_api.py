@@ -200,6 +200,25 @@ class TestLeaveApiFlow:
         applicant_client.post(f"{LEAVES_URL}/{leave_pk}/cancel", {}, format="json")
         assert auth_client.delete(f"{LEAVES_URL}/{leave_pk}").data["code"] == 1000
 
+    def test_batch_destroy_tolerates_malformed_pk(self, auth_client, superuser):
+        """批量删除收到非法主键：进失败明细（HTTP 200），不因 UUID 解析把整批打成 500。"""
+        today = timezone.localdate()
+        leave = Leave.objects.create(
+            creator=superuser,
+            modifier=superuser,
+            leave_type="annual",
+            start_date=today,
+            end_date=today,
+            days="1.0",
+            reason="批量删除非法主键",
+            status=Leave.Status.DRAFT,
+        )
+        response = auth_client.post(f"{LEAVES_URL}/batch-destroy", ["not-a-uuid", str(leave.pk)], format="json")
+        assert response.status_code == 200, response.data
+        assert [row["pk"] for row in response.data["data"]["failures"]] == ["not-a-uuid"]
+        assert response.data["data"]["success"] == [str(leave.pk)]
+        assert not Leave.objects.filter(pk=leave.pk).exists()
+
     def test_visibility_scope(self, applicant_client, auth_client):
         """普通用户只看到自己相关（本用例：仅本人提交），超管全量。"""
         applicant = UserInfo.objects.get(username="leave_applicant")

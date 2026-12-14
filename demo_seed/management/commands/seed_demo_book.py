@@ -165,6 +165,9 @@ class Command(BaseCommand):
     def _reset(self) -> None:
         from approval.models.approval import ApprovalFlow, ApprovalInstance
 
+        # 在途单的实例被删后业务单状态仍停在「审批中」（FK 只置空实例），先退回草稿，
+        # 否则这些书籍既无待办可审批、也无法重新提交，卸载残留会永久卡死
+        self._unstick_pending_books()
         # 先清流程实例（ApprovalInstance.flow 为 PROTECT），再清流程定义（节点 CASCADE）
         removed = ApprovalInstance.objects.filter(biz_type="demo_book").delete()[0]
         self.stdout.write(f"removed demo book approval instances: {removed}")
@@ -180,6 +183,23 @@ class Command(BaseCommand):
 
         self._update_approval_gate(remove=True)
         self._reset_demo_data()
+
+    def _unstick_pending_books(self) -> None:
+        """把实例即将被删除的在途示例书籍退回草稿（避免业务单停在审批中）。"""
+        from django.apps import apps
+        from django.utils import timezone
+
+        if not apps.is_installed("demo"):
+            return
+        from approval.models.approval import ApprovalInstance
+        from demo.models import Book
+
+        instance_pks = ApprovalInstance.objects.filter(biz_type="demo_book").values_list("pk", flat=True)
+        updated = Book.all_objects.filter(instance_id__in=instance_pks, status=Book.Status.PENDING).update(
+            status=Book.Status.DRAFT, updated_time=timezone.now()
+        )
+        if updated:
+            self.stdout.write(f"reset demo books stuck in approval: {updated}")
 
     # ---------------------------------------------------------------- 流程 / 菜单 / 权限点
 
@@ -265,6 +285,16 @@ class Command(BaseCommand):
         book_root = ModelLabelField.objects.filter(
             name="demo.book", parent__isnull=True, field_type=ModelLabelField.FieldChoices.ROLE
         ).first()
+        if book_root is None:
+            # 静默跳过会让「权限点未绑定模型」变成不可见的缺口：字段权限 fail-closed，
+            # 非超管打开图书列表 / 详情整块空白，且无任何错误可查
+            self.stdout.write(
+                self.style.WARNING(
+                    "demo book field tree root missing (ModelLabelField name=demo.book, field_type=role): "
+                    "权限点未绑定模型，非超管的图书列表 / 详情会因字段权限 fail-closed 输出空对象；"
+                    "先跑 `python manage.py sync_model_field` 或 load_init_json 后再执行本命令"
+                )
+            )
         for index, (action, method, path, title) in enumerate(PERMISSION_PLAN, start=1):
             meta, _ = MenuMeta.objects.update_or_create(
                 pk=f"{PERMISSION_META_PK_PREFIX}{index:02d}",

@@ -10,6 +10,7 @@ from typing import Any
 from django.db import models
 from django.utils.translation import gettext_lazy as _
 from django_filters import rest_framework as filters
+from rest_framework.exceptions import PermissionDenied
 from rest_framework.request import Request
 
 from audit.models import OperationLog
@@ -18,6 +19,7 @@ from common.core.config import SysConfig
 from common.core.filter import BaseFilterSet, ControlledLookupFilterBackend, PkMultipleFilter
 from common.core.modelset import DetailAction, OnlyExportDataAction, OnlyListModelSet
 from common.core.pagination import KeysetPageNumber
+from common.core.permission import get_user_permission_codes
 from common.core.permission_meta import shared_list_action, shared_permissions
 from common.core.response import API_SUCCESS_CODE, ApiResponse
 
@@ -106,6 +108,31 @@ class OperationLogViewSet(OnlyListModelSet, DetailAction, OnlyExportDataAction):
     serializer_class = OperationLogSerializer
     pagination_class = KeysetPageNumber
     list_serializer_class = OperationLogListSerializer
+
+    #: 全量日志浏览权限码；只有 ``changeHistory:<Model>`` 的用户按行回溯必须带 object_pk
+    FULL_LOG_PERMISSION = "list:SystemOperationLog"
+
+    def get_queryset(self) -> Any:
+        """列表查询范围收口：变更历史权限不能退化为全表浏览。
+
+        同一 ``api/audit/logs/operation`` 路径承载「操作日志列表」与各业务页的
+        「变更历史」弹窗（``changeHistory:<Model>`` 共享权限码）。持有全量日志
+        权限（或超管）可任意筛选；仅持变更历史权限时必须按 ``object_pk`` 精确
+        回溯某一行，避免单码授权获得跨模块读取全表审计正文的能力。
+        """
+        queryset = super().get_queryset()
+        if getattr(self, "action", None) != "list":
+            return queryset
+        user = getattr(self.request, "user", None)
+        if not user or not getattr(user, "is_authenticated", False) or user.is_superuser:
+            return queryset
+        if self.FULL_LOG_PERMISSION in get_user_permission_codes(user, "GET"):
+            return queryset
+        if not self.request.query_params.get("object_pk"):
+            raise PermissionDenied(
+                _("Full operation log browsing requires the operation log permission; row history requires object_pk")
+            )
+        return queryset
 
     ordering_fields = ["created_time", "updated_time", "exec_time"]
     filterset_class = OperationLogFilter

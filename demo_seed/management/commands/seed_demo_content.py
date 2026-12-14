@@ -181,9 +181,17 @@ class Command(BaseCommand):
 
     def _create_notices(self, admin: UserInfo) -> None:
         created = 0
+        restored = 0
         for index, (title, level, message, publish) in enumerate(NOTICE_PLAN):
             full_title = f"{NOTICE_TITLE_PREFIX}{title}"
-            if MessageContent.objects.filter(title=full_title).exists():
+            # 判重必须绕过软删（默认管理器看不到回收站行）：title 非唯一，软删后重跑
+            # 会再插一条同名公告，页面上出现两份；回收站里的演示公告按原行复活复用
+            existing = MessageContent.all_objects.filter(title=full_title).first()
+            if existing is not None:
+                if existing.deleted_at is not None:
+                    existing.deleted_at = None
+                    existing.save(update_fields=["deleted_at"])
+                    restored += 1
                 continue
             # publish=True 的公告会经 post_save 信号推送到全员站内信（演示预期效果）
             notice = MessageContent.objects.create(
@@ -198,7 +206,7 @@ class Command(BaseCommand):
             stamp = timezone.now() - timedelta(days=index + 1)
             MessageContent.objects.filter(pk=notice.pk).update(created_time=stamp, updated_time=stamp)
             created += 1
-        self.stdout.write(f"demo notices ready: {created}")
+        self.stdout.write(f"demo notices ready: {created}（revived {restored}）")
 
     def _create_chat(self, admin: UserInfo) -> None:
         room = chat_service.get_public_room()

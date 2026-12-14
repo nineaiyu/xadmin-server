@@ -108,12 +108,16 @@ class OpenOAuthApproveAPIView(APIView):
     """
 
     def post(self, request: Any, *args: Any, **kwargs: Any) -> Any:
+        # 先做 content-type 收紧再读 request.data：DRF 对 text/plain 等类型在解析阶段
+        # 直接抛 415，提前访问会绕过本视图约定的 403 fail-closed 响应
         content_type = (request.content_type or "").split(";")[0].strip().lower()
         if content_type != "application/json":
             return oauth_error("invalid_request", _("This action only accepts JSON requests"), status=403)
-        approved = request.data.get("approved")
+        # 请求体可能不是对象（JSON 数组 / 标量）：按「缺参数」处理，不能让 .get 抛 500
+        data = request.data if isinstance(request.data, dict) else {}
+        approved = data.get("approved")
         approved = approved is True or str(approved).lower() in ("true", "1", "yes")
-        application, redirect_uri, scopes, challenge, method, state, error = validate_authorize_request(request.data)
+        application, redirect_uri, scopes, challenge, method, state, error = validate_authorize_request(data)
         if error is not None:
             return _oauth_response(None, error)
         if not approved:
@@ -140,24 +144,26 @@ class OpenOAuthTokenAPIView(APIView):
     throttle_classes = [AnonRateThrottle, OAuthClientThrottle]
 
     def post(self, request: Any, *args: Any, **kwargs: Any) -> Any:
-        client_id = str(request.data.get("client_id") or "").strip()
-        client_secret = str(request.data.get("client_secret") or "").strip()
+        # 匿名可达端点：非对象请求体按「缺参数」处理（401），不能让 .get 抛 500
+        data = request.data if isinstance(request.data, dict) else {}
+        client_id = str(data.get("client_id") or "").strip()
+        client_secret = str(data.get("client_secret") or "").strip()
         if not client_id or not client_secret:
             return oauth_error("invalid_client", status=401)
         application, error = verify_application_credentials(client_id, client_secret)
         if application is None:
             return oauth_error("invalid_client", error, status=401)
-        grant_type = str(request.data.get("grant_type") or "").strip()
+        grant_type = str(data.get("grant_type") or "").strip()
         if grant_type == "authorization_code":
             result, error = exchange_authorization_code(
                 application,
-                str(request.data.get("code") or "").strip(),
-                str(request.data.get("redirect_uri") or "").strip(),
-                str(request.data.get("code_verifier") or ""),
+                str(data.get("code") or "").strip(),
+                str(data.get("redirect_uri") or "").strip(),
+                str(data.get("code_verifier") or ""),
             )
             return _oauth_response(result, error)
         if grant_type == "refresh_token":
-            result, error = rotate_refresh_token(application, str(request.data.get("refresh_token") or "").strip())
+            result, error = rotate_refresh_token(application, str(data.get("refresh_token") or "").strip())
             return _oauth_response(result, error)
         return oauth_error("unsupported_grant_type")
 
@@ -175,14 +181,16 @@ class OpenOAuthRevokeAPIView(APIView):
     throttle_classes = [AnonRateThrottle, OAuthClientThrottle]
 
     def post(self, request: Any, *args: Any, **kwargs: Any) -> Any:
-        client_id = str(request.data.get("client_id") or "").strip()
-        client_secret = str(request.data.get("client_secret") or "").strip()
+        # 匿名可达端点：非对象请求体按「缺参数」处理（401），不能让 .get 抛 500
+        data = request.data if isinstance(request.data, dict) else {}
+        client_id = str(data.get("client_id") or "").strip()
+        client_secret = str(data.get("client_secret") or "").strip()
         if not client_id or not client_secret:
             return oauth_error("invalid_client", status=401)
         application, error = verify_application_credentials(client_id, client_secret)
         if application is None:
             return oauth_error("invalid_client", error, status=401)
-        raw_token = str(request.data.get("token") or "").strip()
+        raw_token = str(data.get("token") or "").strip()
         if not raw_token:
             return oauth_error("invalid_request", _("token is required"))
         return ApiResponse(data={"revoked": revoke_granted_token(application, raw_token)})

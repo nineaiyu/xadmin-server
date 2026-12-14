@@ -196,6 +196,14 @@ REST、定时报表 xlsx、仪表盘/大屏 WS 推送共用该内核，不存在
   聚合结果无法掩码，继续执行等于泄露原值分布；`count` 不受影响；
 - 豁免口径与序列化器一致（超管 / `?mask=false` + 更新权限 / 无规则）。
 
+### 4.4 通讯录的手机号 / 邮箱
+
+通讯录（`DirectoryViewSet`）与用户管理共用同一套 `BaseModelSerializer` 字段权限管线：
+`phone` / `email` 是否出现在列表响应与列元数据中，由「通讯录」菜单（`SystemDirectory`）
+下的 `FieldPermission` 白名单决定，不需要额外代码开关。行级可见范围由全局数据权限
+控制（看不到的用户不会出现在名录中）。对 PII 敏感的组织在角色管理里取消勾选这两列
+即可；字段授权变更 10s 内生效（字段权限缓存 TTL），无需重启。
+
 ## 五、缓存与失效
 
 ### 5.1 缓存 key 一览（`packages/xadmin-common/common/decorators/cache.py`）

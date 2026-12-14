@@ -243,6 +243,35 @@ class TestUploadAutoCategory:
         assert second.category == "image"
 
 
+class TestUploadDedupSourceGuard:
+    """去重来源必须真的有物理文件：filepath 为空的历史行不能复用。"""
+
+    @pytest.mark.parametrize("empty_filepath", ["", None])
+    def test_source_without_filepath_not_reused(self, superuser, empty_filepath):
+        """md5 相同但 filepath 为空的行：复用会新建一条指向不存在对象的记录。"""
+        import hashlib
+        import os
+
+        content = b"ghost-bytes"
+        UploadFile.objects.create(
+            creator=superuser,
+            filename="ghost.txt",
+            filesize=len(content),
+            mime_type="text/plain",
+            md5sum=hashlib.md5(content).hexdigest(),  # noqa: S324 文件指纹（非安全用途）
+            filepath=empty_filepath,
+            is_upload=True,
+            is_tmp=False,
+        )
+
+        response = _upload(superuser, _mkfile("ghost.txt", content))
+        assert response.data["code"] == 1000, response.data
+        record = UploadFile.objects.get(pk=response.data["data"][0]["pk"])
+
+        assert record.filepath.name, "没有物理文件的来源不能参与去重"
+        assert os.path.exists(record.filepath.path)
+
+
 class TestClassifyUploadFilesCommand:
     """存量回填命令：默认只整理未分类记录，不覆盖人工分类（--all 才重算）。"""
 
@@ -289,6 +318,45 @@ class TestClassifyUploadFilesCommand:
 
         record.refresh_from_db()
         assert record.category == "image"
+
+    def test_dictionary_read_once_for_whole_batch(self, superuser, monkeypatch):
+        """字典整批只读一次：逐行 resolve 会每行重读字典缓存（约 4 次 Redis 往返）。"""
+        from django.core.management import call_command
+
+        from file.utils import upload_category as category_utils
+
+        _patch_category_dict("image", "other")
+        for index in range(3):
+            UploadFile.objects.create(
+                creator=superuser,
+                filename=f"batch{index}.png",
+                filesize=1,
+                mime_type="image/png",
+                md5sum=f"{index}" * 32,
+            )
+        calls: list[str] = []
+        original = category_utils.get_dict_items
+
+        def counting(code):
+            calls.append(code)
+            return original(code)
+
+        monkeypatch.setattr(category_utils, "get_dict_items", counting)
+        call_command("classify_upload_files")
+
+        assert calls == [category_utils.UPLOAD_CATEGORY_DICT], "整批只允许读一次字典"
+        assert UploadFile.objects.filter(category="image").count() == 3
+
+    def test_precomputed_values_keep_single_call_semantics(self, superuser):
+        """传入批量读取的取值集合时，结果与单次调用完全一致。"""
+        from file.utils.upload_category import available_upload_categories, resolve_upload_category
+
+        _patch_category_dict("image", "other")
+        available = available_upload_categories()
+
+        assert resolve_upload_category("a.png", "image/png", available) == resolve_upload_category("a.png", "image/png")
+        # 字典未配置音频分类 → 仍按「其他」回退（批量路径不改变回退口径）
+        assert resolve_upload_category("a.mp3", "audio/mpeg", available) == "other"
 
 
 class TestKeepDaysCleanup:
@@ -565,6 +633,27 @@ def test_stats_includes_category_trend_and_top_files(superuser, normal_user):
 
     # 最大文件 TopN：按大小降序
     assert [row["filename"] for row in data["top_files"]] == ["pic.png", "doc.txt", "old.bin", "none.bin"]
+
+
+def test_create_internet_url_record_fills_required_columns(superuser):
+    """外链登记（POST create）只带地址：filename / filesize 必须由服务端补齐。
+
+    这两列在库里非空、在序列化器里只读（客户端传不进来），缺失会在 INSERT 时
+    直接撞非空约束——创建接口变成恒 500。
+    """
+    factory = APIRequestFactory()
+    request = factory.post(FILE_URL, {"file_url": "https://example.com/files/report%20q1.pdf?v=2"}, format="json")
+    force_authenticate(request, user=superuser)
+    with transaction.atomic():
+        response = UploadFileViewSet.as_view({"post": "create"})(request)
+
+    assert response.data["code"] == 1000, response.data
+    data = response.data["data"]
+    assert data["filename"] == "report q1.pdf"
+    assert data["filesize"] == 0
+    record = UploadFile.objects.get(pk=data["pk"])
+    assert record.is_upload is False
+    assert record.file_url == "https://example.com/files/report%20q1.pdf?v=2"
 
 
 def test_category_filter(superuser):

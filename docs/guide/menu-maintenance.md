@@ -32,6 +32,13 @@
   用 `generate_crud` 生成到本应用 `seeds/`（自动登记 manifest），**不再往
   `loadjson/` 塞新文件**。
 
+### 1.2 模块裁剪与孤儿权限点清理
+
+`python manage.py sync_menu_permissions --prune` 只把「匹配不到任何已装配路由」的权限点
+当孤儿；同步/审计加载权限点时会先过运行期同一套模块裁剪过滤（`filter_menu_queryset`），
+停用模块的权限点只是隐藏，不会被 `--prune` 物理删除。操作顺序仍建议先 `--dry-run`
+核对，再执行 `--prune`；`--strict` 可用于上线前门禁。
+
 ## 2. 分析域 URL≠目录 映射（口径结论，2026-10）
 
 **决策：保留映射，不修齐。**

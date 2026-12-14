@@ -30,6 +30,20 @@ class PageNumber(PageNumberPagination):
     page_query_param = "page"  # URL中页码的参数
     max_page_size = 100  # 返回最大数据条数
 
+    def get_page_number(self, request: Any, paginator: Any) -> Any:
+        """越界页码钳制到边界：``page<1`` 按 1、``page>末页`` 按末页。
+
+        DRF 缺省对越界页抛 NotFound（404）：行被删减后前端停留在旧页码、深链或
+        缓存下来的分页链接都会拿到 404 而不是数据。非整数页码不在此钳制，
+        沿用 DRF 原判定（客户端参数形态错误仍报错）。
+        """
+        page_number = super().get_page_number(request, paginator)
+        try:
+            number = int(page_number)
+        except (TypeError, ValueError):
+            return page_number
+        return min(max(number, 1), max(paginator.num_pages, 1))
+
     def get_paginated_response(self, data: Any) -> Any:
         return Response(
             OrderedDict(

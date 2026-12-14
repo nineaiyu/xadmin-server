@@ -26,11 +26,17 @@
 > `_delete/2026-12-06-dev-tasks-archive/`，可恢复）——台账回到 40 KB 预算内，
 > `check_doc_size.py` 的单篇豁免随之移除；2026-10-23 ~ 2026-10-30 批次记录已于
 > 2026-12-10 滚动归档（移入工作区 `_delete/2026-12-10-dev-tasks-archive/`，可恢复），
-> 为 12-08 ~ 12-10 新批次腾出预算。
+> 为 12-08 ~ 12-10 新批次腾出预算；2026-12-07 前端超长函数拆分批次记录已于 2026-12-14
+> 滚动归档（移入工作区 `_delete/2026-12-14-dev-tasks-archive/`，可恢复）。
 >
 > 2026-12-07 起各批共用验证口径（vitest / typecheck / lint / `check:*` / 行数门禁 / 构建与首屏体积预算，
 > E2E 双浏览器 + `smoke`）；各批验证行只记差异。
 
+- **2026-12-14 巡检剩余面与决策项收口（两仓，未提交）**：补扫后端 9 个 / 前端 4 个未覆盖工作面，
+  修复 62 项缺陷并落地 27 项决策项；原「仍未修」清单再按 P0~P3 收口（掩码 `source` 映射、审批中心
+  N+1、种子 split/merge/前缀冲突、dform 审批令牌、指标卡分组口径、大屏静默刷新、表单字段 key 唯一等）。
+  验证：后端 8668 passed / 2 skipped、前端 662 测试文件全绿、smoke 9 + 定向 E2E 82 passed；函数行数
+  门禁改有效代码行口径（阈值 100）。详见工作区 `浏览器巡检报告-2026-12-13.md` §十六。
 - **2026-12-13 五赛道收口**：外部身份源、AI/MCP、RePlusPage 字段面、dataset/file/captcha、
   工程基线；后端 8318 passed、前端 4467 例、12 个新 E2E 全过。
 - **2026-12-10 审批流验证缺口补齐**：client `09c2500cc`——扩展控件逐控件 E2E、dform 选人弹窗 E2E（截图类视觉基线不纳入仓库）。
@@ -57,22 +63,6 @@
   索引与 PR 模板（server `9ee3f826` / client `c5cb0af10`）；`dev_up` 按实际 DEBUG 提示热加载
   （`39319b4d`）；登录回跳目标拒绝登录页自身，消除 redirect 自嵌套（`e078cdb9a`）；标签宽度
   字体就绪复测（`2f7e21a20`）；标签宽度 / 验证码 / 画布 / 回顶用例时序加固（`58253d4d8`）。
-- **2026-12-07 前端超长函数拆分八批（测试先行）**：八批共清掉 36 项（36 → 0）——页面取数器
-  `createDashboardFetchers` / `createMonitorFetchers`（166 / 127 行）、通知链路 `messageHandler` / `onMessage` /
-  `buildNoticeFormColumns`（147 / 131 / 149 行）、标签下拉与命令面板 `createTagDropActions` / `createNavController`
-  （144 / 143 行）、layout 余项 `applyPreferenceAttributes` / `useTagScroll` / `useHeaderAutoHide` /
-  `buildConfigureDefaults`（101～122 行）、utils 三项 `injectResponsiveStorage` / `uploadFileChunked` /
-  `useHistoryPagination`（101～132 行）、views 两项 `useDatasetPreview` / `openApprovalProgressDialog`
-  （158 / 144 行）、views 余 18 项（101～134 行：chat / account / form-my / 日志 / 在线 / 文件 / 菜单 / 用户 /
-  权限 / 审批规则与实例 / 仪表盘 / 图表卡 / 代码生成，拆出纯函数与渲染/动作工厂，公开导出面不变）、
-  App 外壳 `setup`（158 行）与门禁脚本 `main`（133 行：拆出 App 外壳组合式四模块与门禁输出编排，
-  脚本三模式输出逐字节不变）——`src/components/`、`src/layout/`、`src/utils/`（含共享 hook）清零，
-  **前端超长函数基线清零**；累计新增 848 个特征测试。
-  **验证**（按批）：vitest 597 → 629 文件 / 3947 → 4377 例，typecheck / lint / `check:*` 全量与行数门禁、
-  构建与首屏体积预算（entry-closure 登记 App 外壳四模块、移除 8 条旧导入）、覆盖率门禁三域过线；E2E 双浏览器
-  44 / 190 / 188 / 184 / 173 过 1 挂（webkit 聊天室附件用例，既有竞态、拆分前同现）/ 100 过 1 挂（两轮各 101 例：
-  既有聊天室竞态 + 首轮 data-permission 间歇失败，后者隔离/单批/复跑均绿）/ 186，`smoke` 各批全过；
-  变异 48 + 31 + 36 + 10 条全被抓住。
 - **2026-12-07 产品级跟进两项**：① 聊天室首屏历史覆盖竞态——首屏结果与「加载期间到达的消息」
   （乐观气泡 / WS 广播）合并、同 id 以首屏为准，E2E 断言按本次唯一文件名收口；② 界面偏好缺省值单一来源——
   `utils/responsive.ts` 的注入链路复用 `layoutPreferences.ts` 的 `buildConfigureDefaults`

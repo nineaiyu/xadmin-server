@@ -31,7 +31,7 @@ from system.services.seeding import (
     discover,
     row_owners,
 )
-from system.services.seeding.split import SPLIT_MODELS, write_layer_model
+from system.services.seeding.split import SPLIT_MODELS, write_buckets
 
 LayerRows = dict[str, list[tuple[str, dict[str, Any]]]]
 Bucket = dict[str, dict[str, list[dict[str, Any]]]]
@@ -75,10 +75,16 @@ class Command(BaseCommand):
             return
 
         try:
-            self._write(buckets, discovery.manifests)
+            self._write(buckets, discovery.manifests, self._sources(layers))
         except SeedPlanError as exc:
             raise CommandError(str(exc)) from exc
         self.stdout.write(self.style.SUCCESS("拆分完成，迁移前后行集合一致"))
+
+    @staticmethod
+    def _sources(layers: LayerRows) -> set[str]:
+        """本次读取过的层：行全部迁走后这些层的文件必须被清空（写 ``[]``）。"""
+
+        return {source for items in layers.values() for source, _row in items}
 
     @staticmethod
     def _select_apps(raw: Any, manifests: dict[str, Any]) -> list[str]:
@@ -138,18 +144,16 @@ class Command(BaseCommand):
                 f"（示例：{(missing or extra or changed)[:3]}）"
             )
 
-    def _write(self, buckets: Bucket, manifests: dict[str, Any]) -> None:
-        """按「层 × 模型」全量重写：某模型的行全部迁走后，原层文件必须写成空数组。
+    def _write(self, buckets: Bucket, manifests: dict[str, Any], sources: set[str]) -> None:
+        """按「层 × 模型」重写：某模型的行全部迁走后，原层文件必须写成空数组。
 
-        落盘统一走 :func:`write_layer_model`：规范文件名 + 收敛同模型的旧拆分文件
-        （``menu_<model>.json`` 等），避免同层同主键出现两份。
+        落盘统一走 :func:`write_buckets`：有行的层写行，**迁空的层写 ``[]``**
+        （不写会让旧行残留原层，下次装载把它当归属层之外的副本）。``sources`` 是本次
+        读取过的层——迁空后它不在 buckets 里，必须显式纳入可写面才会被清空；
+        平台层始终参与重写，但从未承载过某模型的层不产生空文件。规范文件名 + 收敛
+        同模型的旧拆分文件（``menu_<model>.json`` 等），避免同层同主键出现两份。
         """
 
         base = Path(settings.PROJECT_DIR)
-        targets = set(buckets) | {PLATFORM}
-        for app in sorted(targets):
-            for model in SPLIT_MODELS:
-                rows = buckets.get(app, {}).get(model, [])
-                if app != PLATFORM and not rows:
-                    continue
-                write_layer_model(base, app, model, rows, manifests=manifests)
+        targets = set(buckets) | sources | {PLATFORM}
+        write_buckets(buckets, root=base, manifests=manifests, layers=targets)

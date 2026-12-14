@@ -297,3 +297,40 @@ class TestConstHelpers:
         for scene in CAPTCHA_SCENES:
             assert scene in CAPTCHA_SCENE_ACTIONS
             assert CAPTCHA_SCENE_ACTIONS[scene]
+
+
+class TestInflightQuotaDimension:
+    """未消费 ticket 名额维度：默认精确 IP，配置前缀后按网段聚合（NAT 出口）。"""
+
+    def test_exact_ip_by_default(self, settings):
+        from captcha import cache as captcha_cache
+
+        settings.CAPTCHA_QUOTA_IP_PREFIX = 0
+        limit = captcha_cache.TICKET_INFLIGHT_LIMIT
+        for _ in range(limit):
+            assert captcha_cache.reserve_ticket_slot("10.10.0.1") is True
+        assert captcha_cache.reserve_ticket_slot("10.10.0.1") is False
+        # 精确 IP 口径下相邻 IP 不共享名额
+        assert captcha_cache.reserve_ticket_slot("10.10.0.2") is True
+
+    def test_network_prefix_aggregates_nat(self, settings):
+        from captcha import cache as captcha_cache
+
+        settings.CAPTCHA_QUOTA_IP_PREFIX = 24
+        limit = captcha_cache.TICKET_INFLIGHT_LIMIT
+        for index in range(limit):
+            assert captcha_cache.reserve_ticket_slot(f"10.11.0.{index + 1}") is True
+        # 同 /24 网段（NAT 出口）共享名额
+        assert captcha_cache.reserve_ticket_slot("10.11.0.99") is False
+        # 不同网段互不影响
+        assert captcha_cache.reserve_ticket_slot("10.11.1.1") is True
+
+    def test_invalid_prefix_falls_back_to_exact_ip(self, settings):
+        from captcha import cache as captcha_cache
+
+        settings.CAPTCHA_QUOTA_IP_PREFIX = "not-a-number"
+        limit = captcha_cache.TICKET_INFLIGHT_LIMIT
+        for _ in range(limit):
+            assert captcha_cache.reserve_ticket_slot("10.12.0.1") is True
+        assert captcha_cache.reserve_ticket_slot("10.12.0.1") is False
+        assert captcha_cache.reserve_ticket_slot("10.12.0.2") is True

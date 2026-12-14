@@ -58,11 +58,13 @@ POST_ASSIGN = {
 #: 按岗位解析审批人的演示流程：首节点 = 安全员岗（demo_post_security_officer），
 #  展示「指定岗位」审批人类型（岗位为人员维度，不参与权限判定）
 DEMO_POST_FLOW_CODE = "demo_post_review"
-#: 导出记录固定 pk（6eed 段与既有演示数据区分）+ 三种状态形态
+#: 导出记录固定 pk：独立段（6eed0005；0001 实例 / 0002 审批单 / 0003 表单提交 /
+#: 0004 请假 / 0009 委托 / 000b 投递 / 000c 菜单 / 000d 流程）。与菜单段同值会让
+#: 排查时按 pk 搜日志误判「同一行」，故各表固定 pk 段互不复用
 EXPORT_PKS = (
-    "6eed000c-0000-4000-8000-000000000001",
-    "6eed000c-0000-4000-8000-000000000002",
-    "6eed000c-0000-4000-8000-000000000003",
+    "6eed0005-0000-4000-8000-000000000001",
+    "6eed0005-0000-4000-8000-000000000002",
+    "6eed0005-0000-4000-8000-000000000003",
 )
 EXPORT_PLAN = (
     {
@@ -176,7 +178,10 @@ class Command(BaseCommand):
         removed = AiChatMessage.objects.filter(extra__demo=True).delete()[0]
         self.stdout.write(f"removed demo AI chat messages: {removed}")
 
+        # 固定 pk + 固定名称双标识：历史实现用与菜单段同值的旧 pk 段，
+        # 仅按新 pk 清理会把这些历史行留在导出中心（与重建的演示行重名）
         removed = ExportRecord.objects.filter(pk__in=EXPORT_PKS).delete()[0]
+        removed += ExportRecord.objects.filter(name__in=[item["name"] for item in EXPORT_PLAN]).delete()[0]
         self.stdout.write(f"removed demo export records: {removed}")
 
     def _demo_tag_object_ids(self) -> list[Any]:

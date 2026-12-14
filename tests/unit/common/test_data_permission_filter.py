@@ -382,3 +382,91 @@ class TestGrantsCacheVersion:
         cache.delete(GRANTS_CACHE_VERSION_KEY)
         invalidate_data_permission_grants_cache()
         assert cache.get(GRANTS_CACHE_VERSION_KEY) not in (None, 1, before)
+
+
+class TestGrantsCacheNamespace:
+    """授权池缓存键走 CACHE_KEY_TEMPLATE：多环境共用同一 Redis 库时不互相顶掉。"""
+
+    def test_keys_follow_cache_key_template(self, settings):
+        from common.core import filter as grants_filter
+
+        settings.CACHE_KEY_TEMPLATE = {
+            **settings.CACHE_KEY_TEMPLATE,
+            "data_permission_grants_key": "env_a_grants",
+            "data_permission_grants_version_key": "env_a_grants_version",
+        }
+        assert grants_filter._grants_version_key() == "env_a_grants_version"
+        assert grants_filter._grants_cache_key(1, "u", "d", "m", "") == "env_a_grants_1_u_d_m_"
+
+    def test_environments_do_not_share_version_key(self, settings):
+        """A 环境的版本自增不得让 B 环境的授权池失效（各自命名空间）。"""
+        from django.core.cache import cache
+
+        from common.core import filter as grants_filter
+
+        settings.CACHE_KEY_TEMPLATE = {
+            **settings.CACHE_KEY_TEMPLATE,
+            "data_permission_grants_version_key": "env_a_grants_version",
+        }
+        cache.set(grants_filter._grants_version_key(), 7, None)
+        settings.CACHE_KEY_TEMPLATE = {
+            **settings.CACHE_KEY_TEMPLATE,
+            "data_permission_grants_version_key": "env_b_grants_version",
+        }
+        assert cache.get(grants_filter._grants_version_key()) is None
+
+    def test_missing_template_entry_falls_back_to_module_key(self):
+        """模板未登记该键时回落模块默认名（宿主零配置也不会让键名失控）。"""
+        from common.core import filter as grants_filter
+        from common.settings_contract import kernel_required_setting
+
+        assert "data_permission_grants_version_key" not in kernel_required_setting("CACHE_KEY_TEMPLATE")
+        assert grants_filter._grants_version_key() == grants_filter.GRANTS_CACHE_VERSION_KEY
+        assert grants_filter._grants_cache_key(1, "u", "d", "m", "").startswith(f"{grants_filter.GRANTS_CACHE_KEY}_1_")
+
+
+class TestViewFallbackScope:
+    """视图声明 data_permission_fallback_q：无适用授权时收敛为本人数据。"""
+
+    @staticmethod
+    def _file(name, owner):
+        from file.models import UploadFile
+
+        return UploadFile.objects.create(
+            filename=name, filesize=1, mime_type="text/plain", md5sum=name.ljust(32, "0"), creator=owner
+        )
+
+    def test_file_center_without_grants_falls_back_to_own_files(self, superuser):
+        from rest_framework.test import APIRequestFactory
+
+        from common.core.filter import BaseDataPermissionFilter
+        from file.models import UploadFile
+        from file.views.admin.file import UploadFileViewSet
+        from identity.models import UserInfo
+
+        user = UserInfo.objects.create_user(username="file-fallback-owner", password="x")
+        own = self._file("own.txt", user)
+        self._file("other.txt", superuser)
+
+        request = APIRequestFactory().get("/api/file/file")
+        request.user = user
+        view = UploadFileViewSet()
+        queryset = BaseDataPermissionFilter().filter_queryset(request, UploadFile.objects.all(), view)
+
+        assert list(queryset) == [own], "无数据授权时只看本人文件，不得退化为全量可见"
+
+    def test_file_center_superuser_keeps_full_scope(self, superuser):
+        from rest_framework.test import APIRequestFactory
+
+        from common.core.filter import BaseDataPermissionFilter
+        from file.models import UploadFile
+        from file.views.admin.file import UploadFileViewSet
+
+        self._file("a.txt", superuser)
+        self._file("b.txt", superuser)
+
+        request = APIRequestFactory().get("/api/file/file")
+        request.user = superuser
+        queryset = BaseDataPermissionFilter().filter_queryset(request, UploadFile.objects.all(), UploadFileViewSet())
+
+        assert queryset.count() >= 2

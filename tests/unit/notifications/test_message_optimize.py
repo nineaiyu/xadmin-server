@@ -190,6 +190,14 @@ class TestReadMessage:
         assert resp.data["code"] == 1001
         assert MessageUserRead.objects.count() == 0
 
+    def test_batch_read_unhashable_pks_returns_1001(self, auth_client):
+        """畸形 pks 元素（对象）不应因去重 set() 抛 TypeError 落 500。"""
+        resp = auth_client.patch(f"{SITE_MSG_URL}/batch-read", {"pks": [{"pk": 1}]}, format="json")
+
+        assert resp.status_code == 200, resp.data
+        assert resp.data["code"] == 1001
+        assert MessageUserRead.objects.count() == 0
+
     def test_queryset_path_matches_explicit_pks_semantics(self, normal_user):
         """queryset 形态（all-read 口径）：pk 过滤与「尚无已读行」差集下推 DB，端态等价。
 
@@ -312,6 +320,32 @@ class TestAnnounceUnreadBadgeContract:
         assert auth_client.get(SITE_MSG_URL).data["unread_count"] == 1
         summary = auth_client.get(self.UNREAD_URL).data["data"]
         assert summary["total"] == 1
+
+
+class TestMultiTargetBadgeDedup:
+    """一条公告命中同一用户的多个角色/岗位时，角标只计一次。
+
+    回归点：公告口径按 ``notice_role`` / ``notice_post`` 多值关联过滤，join 会为
+    每个命中行产出一条记录——用户同时持目标中的两个角色时，一条消息会被算成两条，
+    角标与列表（distinct 口径）不一致。
+    """
+
+    UNREAD_URL = f"{SITE_MSG_URL}/unread"
+
+    def test_multi_role_announce_counted_once(self, auth_client, superuser):
+        role_a = UserRole.objects.create(name="角标角色A", code="badge_role_a")
+        role_b = UserRole.objects.create(name="角标角色B", code="badge_role_b")
+        superuser.roles.add(role_a, role_b)
+        notice = MessageContent.objects.create(
+            title="badge-multi-role", message="m", notice_type=MessageContent.NoticeChoices.ROLE, publish=True
+        )
+        notice.notice_role.add(role_a, role_b)
+
+        assert auth_client.get(SITE_MSG_URL).data["unread_count"] == 1
+        results = auth_client.get(self.UNREAD_URL).data["data"]["results"]
+        announce = next(item for item in results if item["name"] == "layout.announcement")
+        assert announce["total"] == 1
+        assert len(announce["list"]) == 1
 
 
 NOTICE_MSG_URL = "/api/notifications/notice-messages"
@@ -527,3 +561,38 @@ class TestMultiTypeCountBatching:
         assert resp.status_code == 200
         results = {item["title"]: item for item in resp.data["data"]["results"]}
         assert results["mt-dept"]["user_count"] == 1
+
+
+READ_MSG_URL = "/api/notifications/user-read-messages"
+
+
+class TestNoticeReadListBatching:
+    """已读消息列表的 notice_info 是嵌套序列化器（source=notice），必须显式 select_related。
+
+    回归点：自动 prefetch 推断只覆盖 RelatedField，嵌套序列化器被跳过——未声明
+    ``select_related_fields`` 时每行都会回表取一次消息正文（N+1）。
+    """
+
+    def test_notice_info_not_queried_per_row(self, auth_client, superuser):
+        expected_titles = set()
+        for i in range(5):
+            notice = MessageContent.objects.create(
+                title=f"read-n-{i}", message="m", notice_type=MessageContent.NoticeChoices.NOTICE, publish=True
+            )
+            MessageUserRead.objects.create(owner=superuser, notice=notice, unread=False)
+            expected_titles.add(f"read-n-{i}")
+
+        with CaptureQueriesContext(connection) as ctx:
+            resp = auth_client.get(READ_MSG_URL, {"page": 1, "size": 50, "page_size": 50})
+        assert resp.status_code == 200, resp.data
+
+        per_row = [
+            q
+            for q in _business_queries(ctx)
+            # 逐行懒加载的特征：按单条主键回表并带 LIMIT（Django 单对象查询）
+            if 'FROM "notifications_messagecontent" WHERE "notifications_messagecontent"."id" = ' in q["sql"]
+            and "LIMIT" in q["sql"].upper()
+        ]
+        assert per_row == [], per_row
+        # select_related 不改变响应形状：嵌套正文照常输出
+        assert {row["notice_info"]["title"] for row in resp.data["data"]["results"]} == expected_titles

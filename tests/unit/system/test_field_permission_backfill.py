@@ -353,6 +353,35 @@ class TestBindingShrink:
 
         assert fixes == []
 
+    def test_query_count_is_independent_of_permission_count(self) -> None:
+        """现存绑定一次批量读回：查询数不随权限点数量线性增长（全量同步每次都跑）。"""
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        from identity.models import UserSession
+
+        current_root = ModelLabelField.objects.create(name="identity.usersession", label="会话", field_type=ROLE)
+        route = self._route("api/identity/online$", self._fake_view(UserSession))
+        menus = []
+        for index in range(5):
+            meta = MenuMeta.objects.create(title=f"在线用户{index}")
+            menu = Menu.objects.create(
+                name=f"list:OnlineBatch{index}",
+                path="api/identity/online$",
+                menu_type=Menu.MenuChoices.PERMISSION,
+                method="GET",
+                meta=meta,
+            )
+            menu.model.set([current_root])
+            menus.append(menu)
+
+        with CaptureQueriesContext(connection) as ctx:
+            fixes = plan_binding_fixes([route], menus)
+
+        assert fixes == []
+        # 绑定清单 + 角色字段树根：各一次；逐权限点回表时为 5 次以上
+        assert len(ctx.captured_queries) <= 3
+
     def test_fill_after_binding_shrink_rebuilds_whitelist(
         self, demo_role: Any, bound_menu: Any, field_tree: Any
     ) -> None:

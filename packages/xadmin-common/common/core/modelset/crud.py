@@ -7,6 +7,7 @@
 
 from typing import Any
 
+from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework import mixins
 
 from common.core.response import ApiResponse
@@ -120,6 +121,12 @@ class UpdateAction(mixins.UpdateModelMixin):
         model = getattr(getattr(self, "queryset", None), "model", None)
         model_label = model._meta.label.lower() if model is not None else ""
         if not whitelist or not pk or model is None or model_label not in whitelist:
+            return None
+        try:
+            # 非法主键在这里 filter 会抛 ValidationError/ValueError（500）；diff 无从计算，
+            # 交给 get_object 把该路由归一为 404
+            model._meta.pk.to_python(pk)
+        except (DjangoValidationError, ValueError, TypeError):
             return None
         old_values = self.get_queryset().filter(pk=pk).values().first()
         if old_values is None:
