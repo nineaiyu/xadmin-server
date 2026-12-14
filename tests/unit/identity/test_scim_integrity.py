@@ -23,6 +23,60 @@ TOKEN = "scim-integrity-token"
 AUTH = {"HTTP_AUTHORIZATION": f"Bearer {TOKEN}"}
 
 
+class TestExceptionRollback:
+    """已处理异常必须自行标记回滚：异常被就地渲染成响应后，DRF 基类不会再调 set_rollback。"""
+
+    @staticmethod
+    def _view():
+        from identity.scim.views import ScimView
+
+        return ScimView()
+
+    def test_scim_api_error_marks_rollback(self, monkeypatch):
+        from identity.scim.resources import ScimApiError
+
+        calls = []
+        monkeypatch.setattr("identity.scim.views.set_rollback", lambda: calls.append(True))
+        response = self._view().handle_exception(ScimApiError(400, "bad payload"))
+        assert response.status_code == 400
+        assert calls
+
+    def test_throttled_marks_rollback(self, monkeypatch):
+        from rest_framework.exceptions import Throttled
+
+        calls = []
+        monkeypatch.setattr("identity.scim.views.set_rollback", lambda: calls.append(True))
+        response = self._view().handle_exception(Throttled())
+        assert response.status_code == 429
+        assert calls
+
+    def test_not_found_marks_rollback(self, monkeypatch):
+        from rest_framework.exceptions import NotFound
+
+        calls = []
+        monkeypatch.setattr("identity.scim.views.set_rollback", lambda: calls.append(True))
+        response = self._view().handle_exception(NotFound())
+        assert response.status_code == 404
+        assert calls
+
+    def test_scim_throttle_fails_open_on_cache_error(self, monkeypatch):
+        """SCIM 凭证限流缓存故障放行：IdP 同步不因 Redis 抖动整体 500。"""
+        from types import SimpleNamespace
+
+        from identity.scim.auth import ScimPrincipal, ScimThrottle
+
+        throttle = ScimThrottle.__new__(ScimThrottle)
+        throttle.rate = "10/m"
+        throttle.num_requests, throttle.duration = throttle.parse_rate(throttle.rate)
+        request = SimpleNamespace(auth=ScimPrincipal(), META={})
+
+        def _boom(*args, **kwargs):
+            raise RuntimeError("redis down")
+
+        monkeypatch.setattr("django.core.cache.cache.get", _boom)
+        assert throttle.allow_request(request, view=None) is True
+
+
 @pytest.fixture
 def scim_enabled():
     from common.core.config import SysConfig

@@ -63,6 +63,14 @@ class CaptchaChallengeInSerializer(serializers.Serializer):
     account = serializers.CharField(max_length=128, required=False, allow_blank=True, label=_("Account hash"))
     hp = serializers.CharField(max_length=128, required=False, allow_blank=True, label=_("Honeypot"))
 
+    def validate(self, attrs: Any) -> Any:
+        """动作绑定开启时 action 必填：否则同一道题可在 scene 内跨动作复用。"""
+        from captcha import tickets
+
+        if tickets.action_binding_enabled() and not str(attrs.get("action") or "").strip():
+            raise serializers.ValidationError({"action": _("Action is required when action binding is enabled")})
+        return attrs
+
 
 class CaptchaTrackPointSerializer(serializers.Serializer):
     x = serializers.FloatField(label=_("X coordinate"))

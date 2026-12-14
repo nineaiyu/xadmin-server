@@ -152,6 +152,35 @@ class TestClientScopedThrottle:
         assert client_key != ip_key
 
 
+class TestFailOpenThrottle:
+    """DRF 限流类同样缓存故障放行：Redis 抖动不得让挂载限流的端点全线 500。"""
+
+    @staticmethod
+    def _boom(*args, **kwargs):
+        raise RuntimeError("redis down")
+
+    def test_login_throttle_fails_open_on_cache_error(self, monkeypatch):
+        from django.test import RequestFactory
+
+        from common.core.throttle import LoginThrottle
+
+        monkeypatch.setattr("django.core.cache.cache.get", self._boom)
+        request = RequestFactory().post("/api/identity/auth/login")
+        assert LoginThrottle().allow_request(request, view=None) is True
+
+    def test_ip_scoped_throttle_fails_open_on_cache_error(self, monkeypatch):
+        from types import SimpleNamespace
+
+        from common.core.throttle import VerifyCodeThrottle
+
+        monkeypatch.setattr("django.core.cache.cache.get", self._boom)
+        request = SimpleNamespace(META={"REMOTE_ADDR": "10.1.2.3"})
+        assert VerifyCodeThrottle().allow_request(request, view=None) is True
+
+    def test_default_anon_throttle_is_fail_open(self):
+        assert "common.core.throttle.FailOpenAnonRateThrottle" in settings.REST_FRAMEWORK["DEFAULT_THROTTLE_CLASSES"]
+
+
 def test_o8_throttle_scopes_registered_in_rates():
     """四个专用档位必须在 DEFAULT_THROTTLE_RATES 登记：漏登记 = 视图挂载即 500。"""
     rates = settings.REST_FRAMEWORK["DEFAULT_THROTTLE_RATES"]

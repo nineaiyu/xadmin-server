@@ -37,6 +37,29 @@ def _parse_point(item: Any) -> tuple[float, float, float] | None:
     return x, y, t
 
 
+def validate_keyboard_track(track: Any, min_points: int = 2) -> bool:
+    """键盘路径轨迹：只校验采样点数量 / 时间单调 / 总时长，不判直线度与瞬移。
+
+    键盘（方向键 / Tab / Enter）按步长跳变，位置与速度特征与鼠标不同，套用
+    鼠标阈值会误伤无障碍用户；但完全跳过校验等于给「input=keyboard」开免检
+    通道，故保留最小结构约束（多点 + 非递减时间 + 人类可完成的时长）。
+    """
+    if not isinstance(track, list) or len(track) < min_points:
+        return False
+    timestamps = []
+    for item in track:
+        if not isinstance(item, dict):
+            return False
+        moment = _number(item.get("t"))
+        if moment is None:
+            return False
+        timestamps.append(moment)
+    if any(current < previous for previous, current in pairwise(timestamps)):
+        return False
+    duration = timestamps[-1] - timestamps[0]
+    return MIN_DURATION_MS <= duration <= MAX_DURATION_MS
+
+
 def validate_track(track: Any, min_points: int = 2) -> bool:
     """轨迹是否像一次人类操作；``track`` 缺失时由调用方决定是否强制。"""
     if not isinstance(track, list) or len(track) < min_points:

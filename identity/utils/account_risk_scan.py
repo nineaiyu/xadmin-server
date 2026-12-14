@@ -34,38 +34,36 @@ def error_cache_key(task_id: Any) -> str:
 
 def dispatch_account_risk_scan(operator: Any) -> Any:
     """创建执行记录并投递巡检任务（eager 模式同步执行，便于测试/E2E）。"""
+    import uuid as _uuid
+
     from identity.tasks import scan_account_risks_task  # noqa: F401 确保任务已注册
     from server.celery import app
     from task.models.task import TaskExecution
 
-    if not cache.add(SCAN_LOCK_KEY, "1", timeout=SCAN_LOCK_TIMEOUT):
+    # 锁值即本次巡检令牌：超时后另一轮可拿到新锁，旧任务结束时不得删掉新锁
+    lock_token = _uuid.uuid4().hex
+    if not cache.add(SCAN_LOCK_KEY, lock_token, timeout=SCAN_LOCK_TIMEOUT):
         raise ScanAlreadyRunning()
     try:
-        return _dispatch_account_risk_scan(operator, app, TaskExecution)
+        return _dispatch_account_risk_scan(operator, app, TaskExecution, lock_token)
     except Exception:  # noqa: BLE001 投递失败必须释放巡检锁后原样上抛
         cache.delete(SCAN_LOCK_KEY)
         raise
 
 
-def _dispatch_account_risk_scan(operator: Any, app: Any, execution_model: Any) -> Any:
+def _dispatch_account_risk_scan(operator: Any, app: Any, execution_model: Any, lock_token: str) -> Any:
+    kwargs = {"operator_pk": getattr(operator, "pk", None), "lock_token": lock_token}
     execution = execution_model.objects.create(
         name=SCAN_TASK_NAME,
-        kwargs={"operator_pk": getattr(operator, "pk", None)},
+        kwargs=kwargs,
         creator=operator,
     )
 
     def _dispatch() -> None:
-        app.send_task(
-            SCAN_TASK_NAME,
-            kwargs={"operator_pk": getattr(operator, "pk", None)},
-            task_id=str(execution.pk),
-        )
+        app.send_task(SCAN_TASK_NAME, kwargs=kwargs, task_id=str(execution.pk))
 
     if getattr(settings, "CELERY_TASK_ALWAYS_EAGER", False):
-        app.tasks[SCAN_TASK_NAME].apply(
-            kwargs={"operator_pk": getattr(operator, "pk", None)},
-            task_id=str(execution.pk),
-        )
+        app.tasks[SCAN_TASK_NAME].apply(kwargs=kwargs, task_id=str(execution.pk))
     else:
         transaction.on_commit(_dispatch)
     return execution

@@ -112,8 +112,20 @@ def resolve_headers(headers: Any, mapping: Any, fields: Any, ignore_unknown: boo
     返回 ``(field_names, unmatched)``：``field_names`` 与 ``headers`` 等长，
     无法解析到字段的列一律置空——解析阶段按空字段名丢弃该列，与历史
     「表头未匹配即忽略」的行为保持一致。
+
+    两列解析到同一目标字段时只保留先到列，后到列置空并计入 ``unmatched``：
+    解析结果按字段名组装行数据，重复字段会让先到列的数据被后到列静默覆盖。
     """
     resolved, unmatched = apply_column_mapping(headers, mapping, ignore_unknown)
     index = build_field_index(fields)
-    field_names = [index.get(normalize_header(item), "") if item else "" for item in resolved]
+    field_names = []
+    seen: dict[str, Any] = {}
+    for header, item in zip(headers, resolved, strict=True):
+        name = index.get(normalize_header(item), "") if item else ""
+        if name and name in seen:
+            unmatched.append(header)
+            name = ""
+        elif name:
+            seen[name] = header
+        field_names.append(name)
     return field_names, unmatched

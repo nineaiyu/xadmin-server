@@ -15,6 +15,7 @@ from rest_framework.authentication import BaseAuthentication, get_authorization_
 from rest_framework.exceptions import AuthenticationFailed, PermissionDenied
 from rest_framework.throttling import SimpleRateThrottle
 
+from common.core.throttle import FailOpenThrottleMixin
 from common.utils import constant_time_equals
 
 
@@ -69,8 +70,11 @@ class ScimTokenPermission:
         return isinstance(getattr(request, "auth", None), ScimPrincipal)
 
 
-class ScimThrottle(SimpleRateThrottle):
-    """SCIM 凭证级限流（`SCIM_RATE_LIMIT`，默认 600/min；空/0 = 不限）。"""
+class ScimThrottle(FailOpenThrottleMixin, SimpleRateThrottle):
+    """SCIM 凭证级限流（`SCIM_RATE_LIMIT`，默认 600/min；空/0 = 不限）。
+
+    缓存故障时放行：IdP 同步不应因 Redis 抖动整体 500。
+    """
 
     scope = "scim"
 

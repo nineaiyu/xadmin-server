@@ -144,6 +144,44 @@ class TestUserSync:
         assert not UserInfo.objects.filter(username="alice").exists()
 
 
+class TestDisableOwnership:
+    """停用归属：本地停用不被同步撤销，只有同步发起的停用才随目录恢复自动启用。"""
+
+    DN = "cn=alice,ou=people,dc=corp,dc=com"
+
+    def _bound(self, active, disabled_by_sync):
+        user = UserInfo.objects.create_user(username="alice", nickname="Alice")
+        user.set_unusable_password()
+        user.is_active = active
+        user.save()
+        LdapUserBinding.objects.create(user=user, dn=self.DN, disabled_by_sync=disabled_by_sync)
+        return user
+
+    def test_local_deactivation_survives_directory_enable(self, sync_on, stub_directory):
+        user = self._bound(active=False, disabled_by_sync=False)
+        stub_directory["by_base"][PEOPLE_BASE] = [user_entry(self.DN, "alice")]
+        ldap_sync.run_ldap_sync()
+        user.refresh_from_db()
+        assert user.is_active is False
+        assert LdapUserBinding.objects.get(user=user).disabled_by_sync is False
+
+    def test_sync_deactivation_resurrected_by_directory_enable(self, sync_on, stub_directory):
+        user = self._bound(active=False, disabled_by_sync=True)
+        stub_directory["by_base"][PEOPLE_BASE] = [user_entry(self.DN, "alice")]
+        ldap_sync.run_ldap_sync()
+        user.refresh_from_db()
+        assert user.is_active is True
+        assert LdapUserBinding.objects.get(user=user).disabled_by_sync is False
+
+    def test_directory_disable_marks_sync_flag(self, sync_on, stub_directory):
+        user = self._bound(active=True, disabled_by_sync=False)
+        stub_directory["by_base"][PEOPLE_BASE] = [user_entry(self.DN, "alice", uac=514)]
+        ldap_sync.run_ldap_sync()
+        user.refresh_from_db()
+        assert user.is_active is False
+        assert LdapUserBinding.objects.get(user=user).disabled_by_sync is True
+
+
 class TestMissingPolicy:
     BINDING_DN = "cn=ghost,ou=people,dc=corp,dc=com"
 
@@ -164,6 +202,15 @@ class TestMissingPolicy:
         assert user.is_active is False
         assert user.deleted_at is None
 
+    def test_deactivate_marks_sync_flag(self, sync_on, stub_directory):
+        """消失策略的停用由同步发起：置停用标志，目录回退时可自动恢复。"""
+        user = self._prepare(sync_on)
+        stub_directory["by_base"][PEOPLE_BASE] = [user_entry("cn=alive,ou=people,dc=corp,dc=com", "alive")]
+        ldap_sync.run_ldap_sync()
+        user.refresh_from_db()
+        assert user.is_active is False
+        assert LdapUserBinding.objects.get(user=user).disabled_by_sync is True
+
     def test_soft_delete_to_recycle_bin(self, sync_on, stub_directory):
         sync_on.LDAP_SYNC_MISSING_POLICY = "soft_delete"
         user = self._prepare(sync_on)
@@ -172,6 +219,8 @@ class TestMissingPolicy:
         assert summary["soft_deleted_users"] == 1
         user.refresh_from_db()
         assert user.deleted_at is not None
+        # 删除由同步发起：目录条目回归时才允许自动恢复
+        assert LdapUserBinding.objects.get(user=user).deleted_by_sync is True
 
     def test_ignore(self, sync_on, stub_directory):
         sync_on.LDAP_SYNC_MISSING_POLICY = "ignore"
@@ -193,8 +242,11 @@ class TestMissingPolicy:
         assert user.deleted_at is None
 
     def test_reappear_restores_soft_deleted(self, sync_on, stub_directory):
-        """目录重新出现：软删用户自动恢复并重新启用。"""
+        """目录重新出现：同步发起的软删自动恢复并重新启用。"""
         user = self._prepare(sync_on)
+        binding = LdapUserBinding.objects.get(user=user)
+        binding.deleted_by_sync = True
+        binding.save(update_fields=["deleted_by_sync"])
         user.delete()
         stub_directory["by_base"][PEOPLE_BASE] = [user_entry(self.BINDING_DN, "ghost")]
         summary = ldap_sync.run_ldap_sync()
@@ -202,6 +254,18 @@ class TestMissingPolicy:
         user.refresh_from_db()
         assert user.deleted_at is None
         assert user.is_active is True
+        assert LdapUserBinding.objects.get(user=user).deleted_by_sync is False
+
+    def test_manual_deletion_survives_directory_presence(self, sync_on, stub_directory):
+        """管理员手工软删的账号不被目录同步复活（与本地停用同口径）。"""
+        user = self._prepare(sync_on)
+        user.delete()  # 回收站手工删除：binding.deleted_by_sync 保持 False
+        stub_directory["by_base"][PEOPLE_BASE] = [user_entry(self.BINDING_DN, "ghost")]
+        summary = ldap_sync.run_ldap_sync()
+        assert summary["restored_users"] == 0
+        user = UserInfo.all_objects.get(pk=user.pk)
+        assert user.deleted_at is not None
+        assert LdapUserBinding.objects.get(user_id=user.pk).deleted_by_sync is False
 
     def test_local_users_without_binding_untouched(self, sync_on, stub_directory):
         """无绑定的本地账号永远不受同步策略影响。"""

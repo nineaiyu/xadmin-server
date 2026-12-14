@@ -202,3 +202,56 @@ class TestScanTaskOwnership:
     def test_unknown_task_also_404(self, auth_client):
         resp = auth_client.get(self.SCAN_STATUS_URL, {"task_id": "00000000-0000-0000-0000-000000000000"})
         assert resp.status_code == 404
+
+
+class TestGlobalRiskUniqueness:
+    """全局风险（user 为空）每类只允许一行：NULL 不参与普通唯一约束，由条件唯一约束兜底。"""
+
+    def test_global_risk_type_rejects_duplicate(self):
+        from django.db import IntegrityError, transaction
+
+        AccountRisk.objects.create(
+            user=None,
+            risk_type=AccountRisk.RiskType.SUPERUSER_COUNT,
+            user_display="Global",
+        )
+        with pytest.raises(IntegrityError), transaction.atomic():
+            AccountRisk.objects.create(
+                user=None,
+                risk_type=AccountRisk.RiskType.SUPERUSER_COUNT,
+                user_display="Global",
+            )
+
+
+class TestScanLockOwnership:
+    """巡检锁带令牌：旧任务结束只释放自己持有的锁，不误删新一轮的锁。"""
+
+    @staticmethod
+    def _run_task(monkeypatch, token):
+        import uuid
+
+        from identity import tasks
+
+        monkeypatch.setattr("identity.utils.account_risk.scan_account_risks", lambda **kwargs: {"created": 0})
+        tasks.scan_account_risks_task.apply(
+            kwargs={"operator_pk": None, "lock_token": token},
+            task_id=str(uuid.uuid4()),
+        )
+
+    def test_stale_task_keeps_new_run_lock(self, monkeypatch):
+        from django.core.cache import cache
+
+        from identity.utils.account_risk_scan import SCAN_LOCK_KEY
+
+        cache.set(SCAN_LOCK_KEY, "new-run-token", 60)
+        self._run_task(monkeypatch, "old-run-token")
+        assert cache.get(SCAN_LOCK_KEY) == "new-run-token"
+
+    def test_owner_task_releases_own_lock(self, monkeypatch):
+        from django.core.cache import cache
+
+        from identity.utils.account_risk_scan import SCAN_LOCK_KEY
+
+        cache.set(SCAN_LOCK_KEY, "same-token", 60)
+        self._run_task(monkeypatch, "same-token")
+        assert cache.get(SCAN_LOCK_KEY) is None

@@ -13,7 +13,7 @@ from django.conf import settings
 from captcha import alerts, disposal, flow, risk, telemetry, tickets
 from captcha import cache as captcha_cache
 from captcha import signals as sig
-from captcha.backends.track import validate_track
+from captcha.backends.track import validate_keyboard_track, validate_track
 from captcha.const import CAPTCHA_DECISION_DENY, CAPTCHA_TYPE_CLICK, CAPTCHA_TYPE_IMAGE, CAPTCHA_TYPE_POW
 from captcha.errors import CaptchaInvalidError
 from captcha.meta import track_required
@@ -59,18 +59,18 @@ def answer_passed(
 ) -> bool:
     """答案校验 + 轨迹门槛；点选题的最小采样点数与目标数一致（easy 也可 2 点）。"""
     passed = bool(backend.verify(stored.get("secret") or {}, answer, difficulty=difficulty))
-    if (
-        passed
-        and track_required()
-        and captcha_type not in (CAPTCHA_TYPE_POW, CAPTCHA_TYPE_IMAGE)
-        and input_mode != "keyboard"
-    ):
+    if passed and track_required() and captcha_type not in (CAPTCHA_TYPE_POW, CAPTCHA_TYPE_IMAGE):
         expected = (stored.get("secret") or {}).get("points")
         if isinstance(expected, list) and expected:
             min_points = max(len(expected), 2)
         else:
             min_points = 3 if captcha_type == CAPTCHA_TYPE_CLICK else 2
-        passed = bool(validate_track(track, min_points=min_points))
+        # 键盘路径保留结构校验（多点 / 时间单调 / 人类时长），不再整条免检；
+        # 鼠标路径维持速度与瞬移判定
+        if input_mode == "keyboard":
+            passed = bool(validate_keyboard_track(track, min_points=min_points))
+        else:
+            passed = bool(validate_track(track, min_points=min_points))
     return passed
 
 

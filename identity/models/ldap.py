@@ -23,6 +23,12 @@ class LdapUserBinding(DbAuditModel):
     )
     dn = models.CharField(_("Distinguished name"), max_length=512, unique=True, db_index=True)
     synced_at = models.DateTimeField(_("Last synced at"), null=True, blank=True)
+    #: 停用动作是否由目录同步发起：只有同步发起的停用才允许后续同步自动恢复，
+    #: 管理员在本地的停用不会被下一轮同步撤销。
+    disabled_by_sync = models.BooleanField(_("Disabled by sync"), default=False)
+    #: 软删动作是否由目录同步发起：只有同步发起的删除才允许后续同步自动恢复，
+    #: 管理员在回收站手工删除的账号不会被下一轮同步复活。
+    deleted_by_sync = models.BooleanField(_("Deleted by sync"), default=False)
 
     class Meta:
         verbose_name = _("LDAP binding")

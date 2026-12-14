@@ -9,7 +9,7 @@ from PIL import Image, ImageDraw
 
 from captcha.backends.rotate import RotateBackend, normalize_angle
 from captcha.backends.slider import SlideBackend
-from captcha.backends.track import validate_track
+from captcha.backends.track import validate_keyboard_track, validate_track
 from captcha.backends.wordclick import WordClickBackend
 
 
@@ -181,3 +181,26 @@ class TestTrackHeuristic:
     def test_bad_point_shapes(self):
         assert not validate_track([{"x": "0", "y": 0, "t": 0}, {"x": 1, "y": 0, "t": 100}])
         assert not validate_track([{"x": 0, "y": 0}, {"x": 1, "y": 0, "t": 100}])
+
+
+class TestKeyboardTrackHeuristic:
+    """键盘路径不再整条免检：仍要求多点、时间单调与人类可完成时长。"""
+
+    @staticmethod
+    def _track(times):
+        return [{"x": index * 5, "y": 0, "t": moment} for index, moment in enumerate(times)]
+
+    def test_valid_keyboard_track(self):
+        assert validate_keyboard_track(self._track([0, 120, 260]))
+        # 方向键步长跳变（x 大幅变化）不算瞬移
+        assert validate_keyboard_track([{"x": 0, "y": 0, "t": 0}, {"x": 400, "y": 0, "t": 150}])
+
+    def test_too_few_points_or_missing_timestamp(self):
+        assert not validate_keyboard_track(None)
+        assert not validate_keyboard_track([{"x": 0, "y": 0, "t": 0}])
+        assert not validate_keyboard_track([{"x": 0, "y": 0, "t": 0}, {"x": 5, "y": 0}])
+
+    def test_duration_and_time_order(self):
+        assert not validate_keyboard_track(self._track([0, 40]))  # 低于人类最短操作时长
+        assert not validate_keyboard_track(self._track([0, 70_000]))  # 超过上限
+        assert not validate_keyboard_track(self._track([100, 50]))  # 时间倒流

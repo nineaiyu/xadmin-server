@@ -41,7 +41,8 @@ REST_FRAMEWORK = {
     "EXCEPTION_HANDLER": "common.core.response.exception.common_exception_handler",
     "DEFAULT_METADATA_CLASS": "common.drf.metadata.SimpleMetadataWithFilters",
     "DEFAULT_THROTTLE_CLASSES": [
-        "rest_framework.throttling.AnonRateThrottle",
+        # 全局匿名限流：缓存故障放行（fail-open），不因 Redis 抖动让业务全线 500
+        "common.core.throttle.FailOpenAnonRateThrottle",
         # PAT 凭证级限流：非 PAT 请求 get_cache_key 返回 None 直接放行
         "common.core.throttle.PatThrottle",
     ],

@@ -150,6 +150,13 @@ class TestResolveHeaders:
         assert field_names == ["username", "nickname"]
         assert unmatched == ["昵称"]
 
+    def test_duplicate_target_field_drops_later_column(self):
+        """两列映射到同一目标字段：保留先到列，后到列置空并计入 unmatched（防静默覆盖）。"""
+        fields = MappedSerializer().fields
+        field_names, unmatched = resolve_headers(["甲", "乙"], {"甲": "username", "乙": "username"}, fields)
+        assert field_names == ["username", ""]
+        assert unmatched == ["乙"]
+
 
 class TestParserMappingIntegration:
     """三入口共用同一解析链：映射在 parse() 处生效，行数据即目标字段名。"""
@@ -175,6 +182,21 @@ class TestParserMappingIntegration:
         )
         assert data == [{"username": "admin", "nickname": "管理员"}]
         assert jms_context["import_unmatched_columns"] == ["昵称", "多余列"]
+
+    def test_duplicate_target_columns_keep_first_and_report_later(self):
+        """两列映射到同一目标字段：先到列保留，后到列丢弃并进入未匹配提示（不静默覆盖）。"""
+        content = "第一列,第二列\nfirst,second\n"
+        jms_context = {
+            "import_mapping": {"mapping": {"第一列": "username", "第二列": "username"}, "ignore_unknown": True}
+        }
+        view = make_mapped_view(jms_context)
+        parser = MappedCsvParser()
+        data = parser.parse(
+            io.BytesIO(content.encode("utf-8")),
+            parser_context={"view": view},
+        )
+        assert data == [{"username": "first"}]
+        assert jms_context["import_unmatched_columns"] == ["第二列"]
 
     def test_without_mapping_legacy_behavior(self):
         data = parse_csv("用户名,昵称\nadmin,管理员\n")

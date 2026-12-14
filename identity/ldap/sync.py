@@ -9,7 +9,8 @@
 - 冲突（用户名被本地账号/回收站占用等）默认跳过并逐条 ``OperationLog``
   审计（module=LDAP:conflict），摘要另行落一条 LDAP:sync 审计；
 - 目录侧消失的用户按 ``LDAP_SYNC_MISSING_POLICY``（deactivate/soft_delete/
-  ignore）处置；目录重新出现时自动恢复（软删→restore、禁用→启用）；
+  ignore）处置；目录重新出现时自动恢复（软删→restore；停用→启用），但仅限
+  同步发起的停用/删除，管理员在本地的停用与回收站删除保持有效（不复活、不改角色）；
 - 部门树 code 以 ``ldap:`` 前缀命名空间隔离，杜绝与手工部门编码冲突。
 """
 
@@ -71,11 +72,32 @@ def _group_matches(key: str, values: list[Any]) -> bool:
     return False
 
 
-def _sync_roles(user: Any, attrs: Any, summary: Any) -> None:
+def prefetch_role_map() -> dict[Any, set[str]] | None:
+    """映射内角色的「用户 → 角色码」快照（一次查询）：避免逐用户查当前角色。
+
+    未配置组映射时返回 None（角色同步不启用，调用方无需查库）。
+    """
+    mapping = get_group_role_map()
+    if not mapping:
+        return None
+    from identity.models import UserInfo
+
+    mapped_codes = set(mapping.values())
+    rows = UserInfo.roles.through.objects.filter(userrole__code__in=mapped_codes).values_list(
+        "userinfo_id", "userrole__code"
+    )
+    result: dict[Any, set[str]] = {}
+    for user_id, code in rows:
+        result.setdefault(user_id, set()).add(str(code))
+    return result
+
+
+def _sync_roles(user: Any, attrs: Any, summary: Any, roles_map: dict[Any, set[str]] | None = None) -> None:
     """按 LDAP 组映射挂/撤平台角色（只管理映射中出现的角色，不动手工授权）。
 
     - 命中组 → 挂对应角色；未命中 → 撤该角色；
-    - 映射为空 = 不启用（存量行为零变化）；角色 code 不存在或已停用 → 跳过挂载。
+    - 映射为空 = 不启用（存量行为零变化）；角色 code 不存在或已停用 → 跳过挂载；
+    - ``roles_map`` 为批量预取的当前角色快照（按用户），传入时不再逐用户查库。
     """
     mapping = get_group_role_map()
     if not mapping:
@@ -90,16 +112,23 @@ def _sync_roles(user: Any, attrs: Any, summary: Any) -> None:
     from identity.models import UserRole
 
     mapped_codes = set(mapping.values())
-    current = set(user.roles.filter(code__in=mapped_codes).values_list("code", flat=True))
+    if roles_map is not None:
+        current = set(roles_map.get(user.pk) or ()) & mapped_codes
+    else:
+        current = set(user.roles.filter(code__in=mapped_codes).values_list("code", flat=True))
     to_add, to_remove = wanted - current, current - wanted
     if to_add:
         roles = list(UserRole.objects.filter(code__in=to_add, is_active=True))
         if roles:
             user.roles.add(*roles)
             summary["roles_added"] += len(roles)
+            if roles_map is not None:
+                roles_map[user.pk] = current | {role.code for role in roles}
     if to_remove:
         user.roles.remove(*user.roles.filter(code__in=to_remove))
         summary["roles_removed"] += len(to_remove)
+        if roles_map is not None:
+            roles_map[user.pk] = current - to_remove
 
 
 def run_ldap_sync() -> dict[str, Any]:

@@ -46,8 +46,14 @@ def unified_login(settings):
     settings.SECURITY_LOGIN_TEMP_TOKEN_ENABLED = False
 
 
-def _challenge(api_client, captcha_type="slide", scene="login"):
-    resp = api_client.post(CHALLENGE_URL, {"type": captcha_type, "scene": scene}, format="json")
+def _challenge(api_client, captcha_type="slide", scene="login", action=None):
+    from captcha.const import CAPTCHA_SCENE_ACTIONS
+
+    payload = {"type": captcha_type, "scene": scene}
+    action = action or (CAPTCHA_SCENE_ACTIONS.get(scene) or ("",))[0]
+    if action:
+        payload["action"] = action
+    resp = api_client.post(CHALLENGE_URL, payload, format="json")
     assert resp.status_code == 200, resp.data
     assert resp.data["code"] == 1000
     data = resp.data["data"]
@@ -138,7 +144,11 @@ class TestSessionCookie:
         assert resp.data["data"]["passed"] is True
 
     def test_fresh_browser_still_gets_a_sid(self, api_client, strict_binding):
-        resp = api_client.post(CHALLENGE_URL, {"type": "slide", "scene": "login"}, format="json")
+        resp = api_client.post(
+            CHALLENGE_URL,
+            {"type": "slide", "scene": "login", "action": "identity.login.basic"},
+            format="json",
+        )
         assert resp.status_code == 200, resp.data
         assert resp.data["data"]["ts"] > 0
         cookie = resp.cookies["captcha_sid"]
@@ -201,7 +211,11 @@ class TestChallengeVerifyLogin:
 
     def test_global_switch_off_rejects_challenge(self, api_client, unified_login, settings):
         settings.CAPTCHA_ENABLED = False
-        resp = api_client.post(CHALLENGE_URL, {"type": "slide", "scene": "login"}, format="json")
+        resp = api_client.post(
+            CHALLENGE_URL,
+            {"type": "slide", "scene": "login", "action": "identity.login.basic"},
+            format="json",
+        )
         assert resp.status_code == 400
         assert resp.data["error"] == "captcha_invalid"
 
@@ -239,9 +253,25 @@ class TestChallengeVerifyLogin:
         assert login.data["code"] == 1000, login.data
 
     def test_image_fallback_rejected_when_disabled(self, api_client, unified_login):
-        resp = api_client.post(CHALLENGE_URL, {"type": "image", "scene": "login"}, format="json")
+        resp = api_client.post(
+            CHALLENGE_URL,
+            {"type": "image", "scene": "login", "action": "identity.login.basic"},
+            format="json",
+        )
         assert resp.status_code == 400
         assert resp.data["error"] == "captcha_invalid"
+
+    def test_challenge_requires_action_when_binding_enabled(self, api_client, unified_login):
+        """动作绑定开启时 action 必填：否则同一道题可在 scene 内跨动作复用。"""
+        resp = api_client.post(CHALLENGE_URL, {"type": "slide", "scene": "login"}, format="json")
+        assert resp.status_code == 400
+        assert resp.data["code"] == 400
+
+    def test_challenge_allows_missing_action_when_binding_disabled(self, api_client, unified_login, settings):
+        settings.CAPTCHA_ACTION_BIND = False
+        resp = api_client.post(CHALLENGE_URL, {"type": "slide", "scene": "login"}, format="json")
+        assert resp.status_code == 200
+        assert resp.data["code"] == 1000
 
     def test_cross_origin_challenge_rejected(self, api_client, unified_login):
         resp = api_client.post(
@@ -277,8 +307,10 @@ class TestActionBindingAPI:
         assert resp.data["error"] == "captcha_invalid"
 
     def test_send_code_ticket_rejected_for_login(self, api_client, normal_user, unified_login):
-        challenge = _challenge(api_client)
-        verify = _verify(api_client, challenge, action="auth.verify_code.send:login")
+        # 发码动作出的票不能用于登录：挑战期即绑定 action，票据沿用同一动作
+        send_action = "auth.verify_code.send:login"
+        challenge = _challenge(api_client, action=send_action)
+        verify = _verify(api_client, challenge, action=send_action)
         assert verify.data["data"]["passed"] is True
         login = api_client.post(
             LOGIN_URL,
@@ -314,7 +346,7 @@ class TestEnvPayloadValidation:
     def test_malformed_env_is_rejected_with_400(self, api_client, unified_login, env):
         resp = api_client.post(
             CHALLENGE_URL,
-            {"type": "slide", "scene": "login", "env": env},
+            {"type": "slide", "scene": "login", "env": env, "action": "identity.login.basic"},
             format="json",
         )
         assert resp.status_code == 400, resp.data
@@ -331,7 +363,7 @@ class TestEnvPayloadValidation:
         }
         resp = api_client.post(
             CHALLENGE_URL,
-            {"type": "slide", "scene": "login", "env": env},
+            {"type": "slide", "scene": "login", "env": env, "action": "identity.login.basic"},
             format="json",
         )
         assert resp.status_code == 200, resp.data

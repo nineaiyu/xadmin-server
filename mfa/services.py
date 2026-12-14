@@ -49,8 +49,11 @@ def is_method_binding_allowed(user: Any, method: str) -> bool:
     return methods is None or method in methods
 
 
-def _check_mfa_block(user: Any, ipaddr: str) -> Any:
-    """MFA 验证防爆破锁定校验，返回锁定提示文案（未锁定返回 None）"""
+def get_mfa_block_message(user: Any, ipaddr: str) -> Any:
+    """MFA 防爆破锁定提示文案（未锁定返回 None）
+
+    验证与发码入口同口径：已锁定的账号不应再消耗短信/邮件配额去发码。
+    """
     if MFABlockUtils(user.username, ipaddr).is_block():
         return _(
             "Too many failures, the account has been locked "
@@ -71,7 +74,7 @@ def get_confirm_methods(user: Any, request: Any = None, confirm_type: str = Conf
 def check_user_mfa_code(user: Any, method: str, code: str, request: Any = None) -> tuple[bool, Any]:
     """校验动态验证码（含防爆破锁定），返回 (是否通过, 失败原因)"""
     ipaddr = _get_request_ip(request)
-    locked = _check_mfa_block(user, ipaddr)
+    locked = get_mfa_block_message(user, ipaddr)
     if locked:
         return False, str(locked)
 

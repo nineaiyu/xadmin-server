@@ -14,7 +14,7 @@ SCAN_TASK_NAME = "identity.tasks.scan_account_risks_task"
 
 
 @shared_task(bind=True, name=SCAN_TASK_NAME)  # type: ignore[untyped-decorator]  # 第三方装饰器（celery）无类型存根：函数自身标注完整
-def scan_account_risks_task(self: Any, operator_pk: Any = None) -> dict[str, Any]:
+def scan_account_risks_task(self: Any, operator_pk: Any = None, lock_token: str = "") -> dict[str, Any]:
     from django.core.cache import cache
     from django.utils.translation import gettext as _
 
@@ -40,4 +40,7 @@ def scan_account_risks_task(self: Any, operator_pk: Any = None) -> dict[str, Any
     finally:
         from identity.utils.account_risk_scan import SCAN_LOCK_KEY
 
-        cache.delete(SCAN_LOCK_KEY)
+        # 只释放本轮持有的锁：锁超时后可能已被新一轮巡检重新占用，
+        # 旧任务无条件 delete 会把并发保护打破。无令牌（直接调用任务的旧路径）保持原行为。
+        if not lock_token or cache.get(SCAN_LOCK_KEY) == lock_token:
+            cache.delete(SCAN_LOCK_KEY)

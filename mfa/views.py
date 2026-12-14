@@ -14,6 +14,7 @@ from rest_framework.viewsets import GenericViewSet
 
 from common.core.permission import IsAuthenticated
 from common.core.response import ApiResponse
+from common.core.throttle import VerifyCodeThrottle
 from common.swagger.utils import get_default_response_schema
 from common.utils import get_logger
 from common.utils.request import get_request_ip
@@ -26,6 +27,7 @@ from mfa.const import CONFIRM_TYPE_TTL_SETTING, ConfirmType
 from mfa.serializers import ConfirmSerializer, OtpBindConfirmSerializer, SendCodeSerializer
 from mfa.services import (
     get_confirm_methods,
+    get_mfa_block_message,
     is_method_binding_allowed,
     send_user_mfa_code,
     verify_user_confirm,
@@ -130,11 +132,21 @@ class UserConfirmViewSet(GenericViewSet):
         )
 
     @extend_schema(request=SendCodeSerializer, responses=get_default_response_schema())
-    @action(methods=["post"], detail=False, url_path="send-code", serializer_class=SendCodeSerializer)  # type: ignore[untyped-decorator]  # 第三方装饰器（celery / django / DRF）无类型存根：函数自身标注完整，此处不因装饰器降级
+    @action(  # type: ignore[untyped-decorator]  # 第三方装饰器（celery / django / DRF）无类型存根：函数自身标注完整，此处不因装饰器降级
+        methods=["post"],
+        detail=False,
+        url_path="send-code",
+        serializer_class=SendCodeSerializer,
+        throttle_classes=[VerifyCodeThrottle],
+    )
     def send_code(self, request: Request, *args: Any, **kwargs: Any) -> Any:
         """发送挑战验证码（短信/邮件）"""
         serializer = SendCodeSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
+        # 已锁定账号不再发码：否则锁定态仍可反复烧短信/邮件配额
+        locked = get_mfa_block_message(request.user, get_request_ip(request))
+        if locked:
+            return ApiResponse(code=1002, detail=str(locked))
         ok, msg = send_user_mfa_code(request.user, serializer.validated_data["method"], request=request)
         if not ok:
             return ApiResponse(code=1002, detail=msg)

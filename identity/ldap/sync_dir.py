@@ -23,6 +23,7 @@ from identity.ldap.sync import (
     DEPT_CODE_PREFIX,
     LDAP_FILTER_OU,
     _sync_roles,
+    prefetch_role_map,
 )
 from identity.models import DeptInfo, LdapUserBinding, UserInfo
 
@@ -153,6 +154,9 @@ def _sync_users(conn: Any, summary: dict[str, Any], dept_by_dn: dict[str, Any]) 
         )
         return
 
+    bindings = {binding.dn: binding for binding in LdapUserBinding.objects.select_related("user")}
+    # 角色快照同样一次取回：映射启用时逐用户查当前角色是同步链路最大的 N+1 源
+    roles_map = prefetch_role_map()
     for entry in entries:
         dn = normalize_dn(entry["dn"])
         seen_dns.add(dn)
@@ -164,7 +168,7 @@ def _sync_users(conn: Any, summary: dict[str, Any], dept_by_dn: dict[str, Any]) 
             continue
         try:
             with transaction.atomic():
-                _sync_one_user(dn, username, attrs, attr_map, dept_by_dn, summary)
+                _sync_one_user(dn, username, attrs, attr_map, dept_by_dn, summary, bindings, roles_map)
         except Exception:  # noqa: BLE001 单条目失败不中断整批（savepoint 已回滚）
             summary["skipped_users"] += 1
             logger.warning("LDAP sync user failed: %s", dn, exc_info=True)
@@ -172,18 +176,36 @@ def _sync_users(conn: Any, summary: dict[str, Any], dept_by_dn: dict[str, Any]) 
     _apply_missing_policy(seen_dns, summary)
 
 
-def _sync_one_user(dn: Any, username: Any, attrs: Any, attr_map: Any, dept_by_dn: Any, summary: Any) -> None:
+def _sync_one_user(
+    dn: Any,
+    username: Any,
+    attrs: Any,
+    attr_map: Any,
+    dept_by_dn: Any,
+    summary: Any,
+    bindings: dict[Any, Any] | None = None,
+    roles_map: dict[Any, set[str]] | None = None,
+) -> None:
     disabled = is_entry_disabled(attrs)
     fields = _extract_fields(attrs, attr_map)
-    binding = LdapUserBinding.objects.select_related("user").filter(dn=dn).first()
+    # 批量预取绑定（一次查询）后不再逐用户 select；无映射时回退单条查询（脚本/测试直调）
+    binding = (
+        bindings.get(dn)
+        if bindings is not None
+        else LdapUserBinding.objects.select_related("user").filter(dn=dn).first()
+    )
 
     if binding is not None:
         user = binding.user
         if user is None:  # 绑定悬空（不该发生，CASCADE 保证），按新建处理
             binding.delete()
+            if bindings is not None:
+                bindings.pop(dn, None)
         else:
             _update_user(user, binding, dn, fields, disabled, dept_by_dn, summary)
-            _sync_roles(user, attrs, summary)
+            # 回收站中的手工删除账号不参与角色同步：本地删除决定优先（恢复时再按目录重算）
+            if user.deleted_at is None:
+                _sync_roles(user, attrs, summary, roles_map=roles_map)
             return
 
     local = UserInfo.all_objects.filter(username__iexact=username).first()
@@ -216,27 +238,55 @@ def _sync_one_user(dn: Any, username: Any, attrs: Any, attr_map: Any, dept_by_dn
     user.is_active = not disabled
     user.dept = dept
     user.save(update_fields=["is_active", "dept"])
-    LdapUserBinding.objects.create(user=user, dn=dn, synced_at=timezone.now())
+    new_binding = LdapUserBinding.objects.create(
+        user=user, dn=dn, synced_at=timezone.now(), disabled_by_sync=not user.is_active
+    )
+    if bindings is not None:
+        bindings[dn] = new_binding
     summary["created_users"] += 1
     if reasons:
         _audit_conflict(dn, username, reasons)
-    _sync_roles(user, attrs, summary)
+    _sync_roles(user, attrs, summary, roles_map=roles_map)
 
 
 def _update_user(user: Any, binding: Any, dn: Any, fields: Any, disabled: Any, dept_by_dn: Any, summary: Any) -> None:
     changed = []
+    binding_changed = []
     if user.deleted_at is not None:
+        if not binding.deleted_by_sync:
+            # 管理员在本地回收站手工删除的账号不被目录同步复活（与本地停用同口径）
+            logger.info("LDAP sync keeps local deletion for %s", user.username)
+            binding.synced_at = timezone.now()
+            binding.save(update_fields=["synced_at", "updated_time"])
+            return
         # 目录重新出现：自动恢复（回收站 restore），绑定关系保留
         user.deleted_at = None
         user.is_active = True
         changed.extend(["deleted_at", "is_active"])
+        if binding.deleted_by_sync:
+            binding.deleted_by_sync = False
+            binding_changed.append("deleted_by_sync")
+        if binding.disabled_by_sync:
+            binding.disabled_by_sync = False
+            binding_changed.append("disabled_by_sync")
         summary["restored_users"] += 1
-    if not user.is_active and not disabled:
-        user.is_active = True
-        changed.append("is_active")
-    if disabled and user.is_active:
-        user.is_active = False
-        changed.append("is_active")
+    if disabled:
+        # 目录禁用位：停用并记录「停用由同步发起」，目录恢复时才有资格自动启用
+        if user.is_active:
+            user.is_active = False
+            changed.append("is_active")
+            if not binding.disabled_by_sync:
+                binding.disabled_by_sync = True
+                binding_changed.append("disabled_by_sync")
+    elif not user.is_active:
+        if binding.disabled_by_sync:
+            # 仅同步发起的停用可随目录恢复；本地停用（标志为 False）保持停用
+            user.is_active = True
+            changed.append("is_active")
+            binding.disabled_by_sync = False
+            binding_changed.append("disabled_by_sync")
+        else:
+            logger.info("LDAP sync keeps local deactivation for %s", user.username)
     for field in ("nickname", "email", "phone"):
         value = fields.get(field)
         if value is None:
@@ -259,7 +309,7 @@ def _update_user(user: Any, binding: Any, dn: Any, fields: Any, disabled: Any, d
         user.save()
         summary["updated_users"] += 1
     binding.synced_at = timezone.now()
-    binding.save(update_fields=["synced_at", "updated_time"])
+    binding.save(update_fields=["synced_at", "updated_time", *binding_changed])
 
 
 def _apply_missing_policy(seen_dns: set[Any], summary: dict[str, Any]) -> None:
@@ -278,13 +328,23 @@ def _apply_missing_policy(seen_dns: set[Any], summary: dict[str, Any]) -> None:
             with transaction.atomic():
                 if policy == "soft_delete":
                     user.delete()  # SoftDeleteModel：进回收站可恢复
+                    # 删除由目录侧发起：目录条目回归时允许同步自动恢复；
+                    # 管理员手工删除（标志为 False）不会被复活
+                    binding.deleted_by_sync = True
+                    binding.synced_at = timezone.now()
+                    binding.save(update_fields=["deleted_by_sync", "synced_at", "updated_time"])
                     summary["soft_deleted_users"] += 1
                 else:
+                    binding_changed = []
                     if user.is_active:
                         user.is_active = False
                         user.save()
                         summary["deactivated_users"] += 1
+                        # 停用由目录侧发起：目录回退时允许同步自动启用
+                        if not binding.disabled_by_sync:
+                            binding.disabled_by_sync = True
+                            binding_changed.append("disabled_by_sync")
                     binding.synced_at = timezone.now()
-                    binding.save(update_fields=["synced_at", "updated_time"])
+                    binding.save(update_fields=["synced_at", "updated_time", *binding_changed])
         except Exception:  # noqa: BLE001 单条失败不中断整批
             logger.warning("LDAP missing policy failed: %s", binding.dn, exc_info=True)

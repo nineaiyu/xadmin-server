@@ -305,8 +305,10 @@ class MagicCacheResponse:
             )
 
     def calculate_timeout(self, view_instance: Any, **_: Any) -> Any:
+        # 不把解析结果写回 self.timeout：装饰器实例是方法级共享的，
+        # 写回会让首个视图实例的取值冻结后续所有请求（多视图/动态配置时串值）。
         if isinstance(self.timeout, str):
-            self.timeout = getattr(view_instance, self.timeout)
+            return getattr(view_instance, self.timeout)
         return self.timeout
 
 

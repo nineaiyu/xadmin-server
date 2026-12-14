@@ -22,7 +22,7 @@ from rest_framework.exceptions import (
 )
 from rest_framework.parsers import JSONParser
 from rest_framework.response import Response
-from rest_framework.views import APIView
+from rest_framework.views import APIView, set_rollback
 
 from identity.models import UserInfo, UserRole
 from identity.scim.auth import ScimThrottle, ScimTokenAuthentication, ScimTokenPermission
@@ -77,18 +77,26 @@ class ScimView(APIView):
         return response
 
     def handle_exception(self, exc: Any) -> Any:
+        # 就地渲染 Error 文档会绕过 DRF 基类的 set_rollback()：ATOMIC_REQUESTS 下
+        # 异常被吞掉等于「无异常提交」，这里必须自行标记回滚，避免半截写落库。
         if isinstance(exc, ScimApiError):
+            set_rollback()
             return Response(error_response(exc.status, exc.detail, exc.scim_type), status=exc.status)
         if isinstance(exc, (AuthenticationFailed, NotAuthenticated)):
+            set_rollback()
             return Response(error_response(401, str(_("Authentication failed"))), status=401)
         if isinstance(exc, PermissionDenied):
+            set_rollback()
             detail = str(getattr(exc, "detail", _("Permission denied")))
             return Response(error_response(403, detail), status=403)
         if isinstance(exc, Throttled):
+            set_rollback()
             return Response(error_response(429, str(_("Request was throttled"))), status=429)
         if isinstance(exc, ValidationError):
+            set_rollback()
             return Response(error_response(400, str(exc.detail), "invalidValue"), status=400)
         if getattr(exc, "status_code", None) == 404:
+            set_rollback()
             return Response(error_response(404, str(_("Resource not found"))), status=404)
         return super().handle_exception(exc)
 

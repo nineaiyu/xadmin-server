@@ -157,14 +157,18 @@ def png_data_uri(image: Image.Image) -> str:
     return "data:image/png;base64," + base64.b64encode(buffer.getvalue()).decode("ascii")
 
 
+#: 单边上限：与素材导入的 4096 上限同口径，防配置超大画布导致 Pillow 分配膨胀
+MAX_SIDE = 4096
+
+
 def size_setting(value: Any, default: tuple[int, int]) -> tuple[int, int]:
-    """(width, height) 配置归一：容忍 list / tuple / 字符串，非法时回退默认。"""
+    """(width, height) 配置归一：容忍 list / tuple / 字符串，非法/越界时回退默认。"""
     try:
         width, height = value
         width, height = int(width), int(height)
     except (TypeError, ValueError):
         return default
-    if width < 80 or height < 80:
+    if not (80 <= width <= MAX_SIDE) or not (80 <= height <= MAX_SIDE):
         return default
     return width, height
 

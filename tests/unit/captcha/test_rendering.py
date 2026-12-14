@@ -31,6 +31,23 @@ def test_getsize_uses_ink_axes():
     assert getsize(font, " WW ") != (right - top, bottom - left)
 
 
+class TestSizeSetting:
+    """挑战画布尺寸归一：低于下限或超过单边上限一律回退默认（防内存膨胀）。"""
+
+    def test_valid_size_passes_through(self):
+        from captcha.backends.art import MAX_SIDE, size_setting
+
+        assert size_setting([4096, 4096], (320, 180)) == (MAX_SIDE, MAX_SIDE)
+
+    def test_out_of_range_falls_back_to_default(self):
+        from captcha.backends.art import size_setting
+
+        assert size_setting([5000, 200], (320, 180)) == (320, 180)
+        assert size_setting([200, 5000], (320, 180)) == (320, 180)
+        assert size_setting([10, 10], (320, 180)) == (320, 180)
+        assert size_setting("bad", (320, 180)) == (320, 180)
+
+
 def test_render_keeps_full_glyph_width(settings):
     settings.CAPTCHA_FONT_PATH = FONT_PATH
     settings.CAPTCHA_IMAGE_SIZE = None

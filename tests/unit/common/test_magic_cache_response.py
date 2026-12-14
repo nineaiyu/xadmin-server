@@ -110,6 +110,21 @@ def test_lock_error_falls_back_to_direct_render(monkeypatch):
     assert view.calls == 1
 
 
+def test_calculate_timeout_resolves_per_view_without_mutating_decorator():
+    """timeout 写成视图属性名时按当前视图解析，且不把结果写回装饰器实例。"""
+    decorator = MagicCacheResponse(timeout="cache_timeout", key_func=lambda **_: "unit-timeout")
+
+    class ViewA:
+        cache_timeout = 60
+
+    class ViewB:
+        cache_timeout = 120
+
+    assert decorator.calculate_timeout(ViewA()) == 60
+    assert decorator.calculate_timeout(ViewB()) == 120
+    assert decorator.timeout == "cache_timeout"
+
+
 def test_no_cache_bypass_skips_read_and_write():
     view = FakeView()
     assert view.list(_Request(no_cache=1)).status_code == 200

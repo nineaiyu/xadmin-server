@@ -4158,6 +4158,10 @@ msgid ""
 "enabled"
 msgstr "出题换票的意图动作（scene 登记表内）；动作绑定开启时必填"
 
+#: captcha/serializers.py:68
+msgid "Action is required when action binding is enabled"
+msgstr "动作绑定开启时必须提交动作标识"
+
 #: captcha/serializers.py:59 captcha/serializers.py:105
 msgid "Client environment"
 msgstr "客户端环境包"
@@ -7039,6 +7043,14 @@ msgstr "辨别名（DN）"
 #: identity/models/ldap.py:25
 msgid "Last synced at"
 msgstr "最近同步时间"
+
+#: identity/models/ldap.py:28
+msgid "Disabled by sync"
+msgstr "由目录同步停用"
+
+#: identity/models/ldap.py:30
+msgid "Deleted by sync"
+msgstr "由目录同步删除"
 
 #: identity/models/ldap.py:28
 msgid "LDAP binding"

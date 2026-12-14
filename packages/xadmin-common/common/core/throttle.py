@@ -45,19 +45,38 @@ def allow_by_ip(request: Any, scope: str, limit: int, window_seconds: int = 60) 
     return allow_by_identity(ident, scope=scope, limit=limit, window_seconds=window_seconds)
 
 
-class RegisterThrottle(AnonRateThrottle):
+class FailOpenThrottleMixin:
+    """缓存故障时放行（fail-open）：限流是加固，不应因缓存抖动阻断业务。
+
+    DRF 的 ``SimpleRateThrottle`` 不捕获缓存异常，Redis 抖动会沿
+    ``check_throttles`` 冒泡成 500；口径与 :func:`allow_by_identity` 一致。
+    """
+
+    def allow_request(self, request: Any, view: Any) -> bool:
+        try:
+            return bool(super().allow_request(request, view))  # type: ignore[misc]  # 混入 DRF 限流基类
+        except Exception:  # noqa: BLE001 缓存故障不阻断业务（与 PatThrottle 容错口径一致）
+            logger.warning("throttle cache failure, fail-open: %s", type(self).__name__, exc_info=True)
+            return True
+
+
+class FailOpenAnonRateThrottle(FailOpenThrottleMixin, AnonRateThrottle):
+    """全局匿名限流（DEFAULT_THROTTLE_CLASSES 使用）：缓存故障放行。"""
+
+
+class RegisterThrottle(FailOpenThrottleMixin, AnonRateThrottle):
     scope = "register"
 
 
-class ResetPasswordThrottle(AnonRateThrottle):
+class ResetPasswordThrottle(FailOpenThrottleMixin, AnonRateThrottle):
     scope = "reset_password"
 
 
-class LoginThrottle(AnonRateThrottle):
+class LoginThrottle(FailOpenThrottleMixin, AnonRateThrottle):
     scope = "login"
 
 
-class IpScopedThrottle(SimpleRateThrottle):
+class IpScopedThrottle(FailOpenThrottleMixin, SimpleRateThrottle):
     """匿名端点按来源 IP 限流基类：IP 口径走 ``get_request_ip``（防 XFF 伪造，
     与 IP 封禁/审计同源）；全局 AnonRateThrottle 之外的单列收紧档用此基类。"""
 
@@ -67,7 +86,7 @@ class IpScopedThrottle(SimpleRateThrottle):
         return self.cache_format % {"scope": self.scope, "ident": get_request_ip(request)}
 
 
-class ClientScopedThrottle(SimpleRateThrottle):
+class ClientScopedThrottle(FailOpenThrottleMixin, SimpleRateThrottle):
     """匿名凭证端点按 client_id 限流基类：凭据即身份，计数维度跟 client 走。
 
     请求未带 client_id 时回退来源 IP（防随机 id 洗桶绕过 client 维度）；键内
@@ -143,13 +162,13 @@ class CaptchaAudioThrottle(IpScopedThrottle):
     scope = "captcha_audio"
 
 
-class UploadThrottle(UserRateThrottle):
+class UploadThrottle(FailOpenThrottleMixin, UserRateThrottle):
     """上传速率限制"""
 
     scope = "upload"
 
 
-class PasswordVerifyThrottle(UserRateThrottle):
+class PasswordVerifyThrottle(FailOpenThrottleMixin, UserRateThrottle):
     """口令核验（个人口令校验入口，如锁屏解锁）按用户维度限流。
 
     端点本身要求登录态，防的是「已登录会话被用于在线爆破本人口令」这一类
@@ -159,19 +178,19 @@ class PasswordVerifyThrottle(UserRateThrottle):
     scope = "password_verify"
 
 
-class Download1Throttle(UserRateThrottle):
+class Download1Throttle(FailOpenThrottleMixin, UserRateThrottle):
     """下载速率限制"""
 
     scope = "download1"
 
 
-class Download2Throttle(UserRateThrottle):
+class Download2Throttle(FailOpenThrottleMixin, UserRateThrottle):
     """下载速率限制"""
 
     scope = "download2"
 
 
-class AiChatThrottle(UserRateThrottle):
+class AiChatThrottle(FailOpenThrottleMixin, UserRateThrottle):
     """AI 对话类端点限流（文档问答 / NL 查数 / 受限动作 / 聊天室 AI，含流式）。
 
     LLM 代理调用是全站外部成本最高的入口：应用层节流（注入告警去重）与用量
@@ -182,7 +201,7 @@ class AiChatThrottle(UserRateThrottle):
     scope = "ai_chat"
 
 
-class AiAdminThrottle(UserRateThrottle):
+class AiAdminThrottle(FailOpenThrottleMixin, UserRateThrottle):
     """AI 管理类重操作限流（连接测试 / 档案探测 / 知识库同步 / 向量构建）。
 
     这些动作会外呼供应商或全量扫描知识库，管理端误操作/脚本重试即可放大成本。
@@ -214,7 +233,7 @@ class AiThrottleMixin:
         return throttles
 
 
-class ExportImportThrottle(UserRateThrottle):
+class ExportImportThrottle(FailOpenThrottleMixin, UserRateThrottle):
     """导出/导入重 IO 端点限流：按用户维度收敛导出/导入风暴。
 
     覆盖面（经 ExportImportThrottleMixin 按声明联合命中）：同步导出
@@ -226,7 +245,7 @@ class ExportImportThrottle(UserRateThrottle):
     scope = "export_import"
 
 
-class DatasetQueryThrottle(UserRateThrottle):
+class DatasetQueryThrottle(FailOpenThrottleMixin, UserRateThrottle):
     """数据集执行/聚合限流：大表聚合与明细拉取是重 DB 操作，按用户维度收敛
     高频刷新（看板卡片轮询 / 脚本重放造成的聚合风暴）。"""
 
@@ -276,7 +295,7 @@ class ExportImportThrottleMixin:
         return throttles
 
 
-class PatThrottle(SimpleRateThrottle):
+class PatThrottle(FailOpenThrottleMixin, SimpleRateThrottle):
     """PAT 凭证级限流：按 token_hash 计数（PAT_RATE_LIMIT，空/0 = 不限）。
 
     全局挂载（DEFAULT_THROTTLE_CLASSES）：非 PAT 请求 get_cache_key 返回 None

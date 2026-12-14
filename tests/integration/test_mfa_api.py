@@ -436,6 +436,32 @@ class TestChallengeCode:
         assert resp.status_code == 400  # serializer choices 校验直接拒绝
 
 
+class TestSendCodeGuard:
+    """发码入口：锁定态拦截 + 独立限流（不发码即不烧短信/邮件配额）。"""
+
+    def test_locked_account_cannot_send_code(self, authed_client, normal_user, settings, monkeypatch):
+        from unittest import mock
+
+        from settings.services import MFABlockUtils
+
+        block = MFABlockUtils(normal_user.username, "127.0.0.1")
+        for _ in range(int(settings.SECURITY_LOGIN_LIMIT_COUNT)):
+            block.incr_failed_count()
+        assert block.is_block() is True
+
+        with mock.patch("mfa.views.send_user_mfa_code") as send:
+            resp = authed_client.post(SEND_CODE_URL, {"method": "email"})
+        assert resp.data["code"] == 1002, resp.data
+        assert send.called is False
+        assert "locked" in resp.data["detail"] or "锁定" in resp.data["detail"]
+
+    def test_send_code_action_has_own_throttle(self):
+        from common.core.throttle import VerifyCodeThrottle
+        from mfa.views import UserConfirmViewSet
+
+        assert VerifyCodeThrottle in UserConfirmViewSet.send_code.kwargs["throttle_classes"]
+
+
 class TestLoginMFA:
     def test_login_without_mfa_unaffected(self, api_client, normal_user, login_free):
         resp = api_client.post(BASIC_LOGIN_URL, {"username": "zhangsan", "password": "Test@123456"}, format="json")

@@ -80,6 +80,13 @@ class AccountRisk(DbAuditModel):
         verbose_name_plural = verbose_name
         constraints = [
             models.UniqueConstraint(fields=["user", "risk_type"], name="uniq_account_risk_user_type"),
+            # 全局风险（user 为空，如超管总数超限）不受上面约束覆盖：PostgreSQL 中
+            # NULL 互不相等，并发巡检会插出重复行；条件唯一约束补齐「每类全局风险一行」。
+            models.UniqueConstraint(
+                fields=["risk_type"],
+                condition=models.Q(user__isnull=True),
+                name="uniq_account_risk_global_type",
+            ),
         ]
         indexes = [
             models.Index(fields=["status", "level"], name="idx_account_risk_status_level"),

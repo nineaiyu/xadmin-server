@@ -185,7 +185,9 @@ class BlockGlobalIpUtilBase:
 
 class LoginBlockUtil(BlockUtilBase):
     LIMIT_KEY_TMPL = "_LOGIN_LIMIT_{}_{}"
-    BLOCK_KEY_TMPL = "_LOGIN_BLOCK_{}"
+    # 用户维度封锁键带 USER 命名空间：与 LoginIpBlockUtil 的 IP_ 前缀分属两个键空间，
+    # 否则用户名恰为 ``IP_<ip>`` 时两者会撞同一个缓存键。
+    BLOCK_KEY_TMPL = "_LOGIN_BLOCK_USER_{}"
 
 
 class ResetBlockUtil(BlockUtilBase):
