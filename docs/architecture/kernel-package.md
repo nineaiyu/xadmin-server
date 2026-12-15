@@ -25,7 +25,7 @@ xadmin-server/                      # uv 工作区根 + 服务端本体（packag
 | 导出依赖产物 | `uv export … --no-emit-workspace …`（工作区成员为路径依赖，pip 产物剔除） |
 | 宿主安装 | `uv add xadmin-common`（或 `pip install xadmin-common`，可选 `[storage]` extra） |
 
-**依赖与版本**：分发名 `xadmin-common` 的 packaging 版本独立演进——**当前 0.2.0**（首版
+**依赖与版本**：分发名 `xadmin-common` 的 packaging 版本独立演进——**当前 0.3.0**（首版
 0.1.0），单一事实源是 `packages/xadmin-common/common/__init__.py` 的 `__version__`
 （成员 `pyproject.toml` 经 `[tool.hatch.version]` 取值，变更记于包内 `CHANGELOG.md`）；
 平台版本仍是 `server/const.py` 的 `VERSION`。内核第三方依赖声明在成员 `pyproject.toml`

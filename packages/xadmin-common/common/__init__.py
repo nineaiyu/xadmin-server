@@ -11,4 +11,4 @@
 发版流程与私有源接入见 ``docs/ops/kernel-release.md``。
 """
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"
