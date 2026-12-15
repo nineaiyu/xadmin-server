@@ -18,6 +18,7 @@ from django.utils.translation import gettext_lazy as _
 from drf_spectacular.utils import extend_schema
 from rest_framework.decorators import action
 
+from ai.views.payload import request_payload
 from common.core.response import ApiResponse
 from common.swagger.utils import get_default_response_schema
 
@@ -51,16 +52,17 @@ class AiAssistantChatMixin:
             if not delete_conversation(request.user, conversation_id):
                 return ApiResponse(code=1001, detail=_("Conversation not found"))
             return ApiResponse(data={"deleted": True})
+        payload = request_payload(request)
         try:
-            payload = create_or_rename_conversation(
+            result = create_or_rename_conversation(
                 request.user,
-                request.data.get("feature"),
-                conversation_id=request.data.get("id") or None,
-                title=request.data.get("title"),
+                payload.get("feature"),
+                conversation_id=payload.get("id") or None,
+                title=payload.get("title"),
             )
         except DjangoValidationError as exc:
             return ApiResponse(code=1001, detail="; ".join(exc.messages))
-        return ApiResponse(data=payload)
+        return ApiResponse(data=result)
 
     @extend_schema(responses=get_default_response_schema())
     @action(methods=["delete"], detail=False, url_path="messages")  # type: ignore[untyped-decorator]  # 第三方装饰器（celery / django / DRF）无类型存根：函数自身标注完整，此处不因装饰器降级
@@ -94,11 +96,12 @@ class AiAssistantChatMixin:
         """
         from ai.services.assistant.ai_chat import set_feedback
 
+        payload = request_payload(request)
         try:
-            payload = set_feedback(request.user, request.data.get("message_id"), request.data.get("value"))
+            message = set_feedback(request.user, payload.get("message_id"), payload.get("value"))
         except DjangoValidationError as exc:
             return ApiResponse(code=1001, detail="; ".join(exc.messages))
-        return ApiResponse(data=payload)
+        return ApiResponse(data=message)
 
     @extend_schema(responses=get_default_response_schema())
     @action(methods=["get"], detail=False, url_path="source")  # type: ignore[untyped-decorator]  # 第三方装饰器（celery / django / DRF）无类型存根：函数自身标注完整，此处不因装饰器降级
@@ -108,9 +111,11 @@ class AiAssistantChatMixin:
         按知识块路径与序号返回引用块全文（消息出处点击溯源）
 
         出处载荷只携带 path/chunk_index（消息契约不变），点击时按需回查；
-        块已随文档删除/重建更新时返回可读提示。
+        可见域与检索同一口径（``_visible_documents``）：他人私有上传与已停用
+        文档不得按路径直读；块已随文档删除/重建更新时返回可读提示。
         """
         from ai.models.ai import AiKnowledgeChunk
+        from ai.services.knowledge.ai_retrieval import _visible_documents
 
         path = str(request.query_params.get("path") or "").strip()
         try:
@@ -119,7 +124,11 @@ class AiAssistantChatMixin:
             return ApiResponse(code=1001, detail=_("Invalid source reference"))
         if not path:
             return ApiResponse(code=1001, detail=_("Invalid source reference"))
-        chunk = AiKnowledgeChunk.objects.filter(source_path=path, chunk_index=chunk_index).first()
+        queryset = AiKnowledgeChunk.objects.filter(source_path=path, chunk_index=chunk_index)
+        visible_documents = _visible_documents(request.user)
+        if visible_documents is not None:
+            queryset = queryset.filter(source_path__in=visible_documents.values("path"))
+        chunk = queryset.first()
         if chunk is None:
             return ApiResponse(code=1001, detail=_("The referenced document has been removed or updated"))
         return ApiResponse(

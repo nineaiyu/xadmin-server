@@ -1,6 +1,10 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
-"""LDAP 组织架合同步：部门树 / 用户绑定 / 缺失策略（自 sync.py 拆分，行为不变）。"""
+"""LDAP 组织架合同步：部门树 / 用户绑定 / 缺失策略（自 sync.py 拆分）。
+
+用户与部门均按 LDAP 页大小流式分批：每批一次绑定/角色预取后逐条 savepoint，
+大目录不全量驻留内存；空目录保护与 missing 策略口径不变。
+"""
 
 import json
 from typing import Any
@@ -16,8 +20,8 @@ from identity.ldap.client import (
     first_attr,
     get_attr_map,
     is_entry_disabled,
+    iter_paged_search_batches,
     normalize_dn,
-    paged_search_entries,
 )
 from identity.ldap.sync import (
     DEPT_CODE_PREFIX,
@@ -46,21 +50,24 @@ def _sync_depts(conn: Any, summary: dict[str, Any]) -> dict[str, Any]:
     """同步 OU 为部门树。返回 {规范化父 DN: dept_pk} 供用户归属计算。"""
     if not settings.LDAP_DEPT_ENABLED or not settings.LDAP_DEPT_SEARCH_BASE:
         return {}
-    entries = paged_search_entries(conn, settings.LDAP_DEPT_SEARCH_BASE, LDAP_FILTER_OU, ["ou", "name"])
     min_entries = _min_sync_entries()
-    if len(entries) < min_entries:
+    by_dn = {}
+    total_entries = 0
+    # 流式按批读取：只保留「DN → 部门名」，不驻留整批条目
+    for batch in iter_paged_search_batches(conn, settings.LDAP_DEPT_SEARCH_BASE, LDAP_FILTER_OU, ["ou", "name"]):
+        total_entries += len(batch)
+        for entry in batch:
+            attrs = entry_to_attrs(entry)
+            name = first_attr(attrs, "name") or first_attr(attrs, "ou")
+            if name:
+                by_dn[normalize_dn(entry["dn"])] = str(name)[:128]
+    if total_entries < min_entries:
         logger.warning(
             "LDAP dept search returned %s entries (< %s); skip missing policy to avoid mass deactivation",
-            len(entries),
+            total_entries,
             min_entries,
         )
         return {}
-    by_dn = {}
-    for entry in entries:
-        attrs = entry_to_attrs(entry)
-        name = first_attr(attrs, "name") or first_attr(attrs, "ou")
-        if name:
-            by_dn[normalize_dn(entry["dn"])] = str(name)[:128]
 
     # 层级排序保证父部门先落库（目录为空时跳过写入，但仍执行下方消失清扫）
     for dn in sorted(by_dn, key=lambda item: item.count(",")):
@@ -140,26 +147,53 @@ def _sync_users(conn: Any, summary: dict[str, Any], dept_by_dn: dict[str, Any]) 
     username_attr = attr_map.get("username", "sAMAccountName")
     group_attr = getattr(settings, "LDAP_ATTR_GROUPS", "memberOf")
     attributes = sorted(set(attr_map.values()) | {"userAccountControl", group_attr})
-    entries = paged_search_entries(conn, settings.LDAP_USER_SEARCH_BASE, settings.LDAP_USER_FILTER, attributes)
-    summary["total_entries"] = len(entries)
-    seen_dns = set()
-    # 空目录保护：搜索过滤条件误配时返回 0 条，不能据此把全部绑定用户按
-    # missing 策略批量停用/软删（可配置最小条目数，缺省 1 即覆盖空目录）
+    batches = iter_paged_search_batches(conn, settings.LDAP_USER_SEARCH_BASE, settings.LDAP_USER_FILTER, attributes)
     min_entries = _min_sync_entries()
-    if len(entries) < min_entries:
+    pending: list[list[Any]] = []
+    buffered = 0
+    # 空目录保护：先缓冲到最小条目数再开始写；不足则整轮跳过（含 missing 策略），
+    # 避免过滤条件误配时把全部绑定用户批量停用/软删。
+    for batch in batches:
+        pending.append(batch)
+        buffered += len(batch)
+        if buffered >= min_entries:
+            break
+    if buffered < min_entries:
+        summary["total_entries"] = buffered
         logger.warning(
             "LDAP directory returned %s entries (< %s); skip missing policy to avoid mass deactivation",
-            len(entries),
+            buffered,
             min_entries,
         )
         return
 
-    bindings = {binding.dn: binding for binding in LdapUserBinding.objects.select_related("user")}
-    # 角色快照同样一次取回：映射启用时逐用户查当前角色是同步链路最大的 N+1 源
-    roles_map = prefetch_role_map()
-    for entry in entries:
-        dn = normalize_dn(entry["dn"])
-        seen_dns.add(dn)
+    seen_dns: set[Any] = set()
+    for batch in pending:
+        _sync_user_batch(batch, attr_map, username_attr, dept_by_dn, summary, seen_dns)
+    for batch in batches:
+        _sync_user_batch(batch, attr_map, username_attr, dept_by_dn, summary, seen_dns)
+
+    _apply_missing_policy(seen_dns, summary)
+
+
+def _sync_user_batch(
+    batch: list[Any],
+    attr_map: dict[str, Any],
+    username_attr: str,
+    dept_by_dn: dict[str, Any],
+    summary: dict[str, Any],
+    seen_dns: set[Any],
+) -> None:
+    """逐批同步：本批 DN 一次绑定预取 + 本批用户一次角色预取，逐条 savepoint。
+
+    流式化的取舍：批次之间已提交，目录中途断连时保留已完成批次（同步幂等）；
+    因异常向上传播，本轮不会继续执行 missing 策略。
+    """
+    dns = [normalize_dn(entry["dn"]) for entry in batch]
+    seen_dns.update(dns)
+    bindings = {binding.dn: binding for binding in LdapUserBinding.objects.select_related("user").filter(dn__in=dns)}
+    roles_map = prefetch_role_map(user_pks=[binding.user_id for binding in bindings.values() if binding.user_id])
+    for entry, dn in zip(batch, dns, strict=True):
         attrs = entry_to_attrs(entry)
         username = first_attr(attrs, username_attr)
         username = str(username).strip() if username else ""
@@ -172,8 +206,7 @@ def _sync_users(conn: Any, summary: dict[str, Any], dept_by_dn: dict[str, Any]) 
         except Exception:  # noqa: BLE001 单条目失败不中断整批（savepoint 已回滚）
             summary["skipped_users"] += 1
             logger.warning("LDAP sync user failed: %s", dn, exc_info=True)
-
-    _apply_missing_policy(seen_dns, summary)
+    summary["total_entries"] += len(batch)
 
 
 def _sync_one_user(

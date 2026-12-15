@@ -33,13 +33,23 @@ from identity.models import UserInfo  # noqa: E402
 PERF_PREFIX = "perf_"
 
 
+def wipe_seed_users() -> int:
+    """物理清理压测用户，返回删除行数。
+
+    必须走 ``all_objects``：默认管理器是软删，重跑时旧行仍占 ``username`` 唯一约束，
+    bulk_create 会撞 ``identity_userinfo_username_key``。
+    """
+    deleted, _ = UserInfo.all_objects.filter(username__startswith=PERF_PREFIX).delete()
+    return int(deleted)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--count", type=int, default=1000, help="创建压测用户数量（默认 1000）")
     parser.add_argument("--wipe-only", action="store_true", help="只清理 perf_ 用户，不创建")
     args = parser.parse_args()
 
-    deleted, _ = UserInfo.objects.filter(username__startswith=PERF_PREFIX).delete()
+    deleted = wipe_seed_users()
     print(f"已清理旧压测用户 {deleted} 个")
 
     if args.wipe_only:

@@ -16,6 +16,7 @@ from rest_framework.viewsets import GenericViewSet
 from ai.models.ai import AiProfile
 from ai.serializers.ai import AiProfileSerializer
 from ai.services.assistant.ai import set_active_profile
+from ai.views.payload import request_payload
 from common.core.filter import BaseFilterSet
 from common.core.modelset import (
     BaseViewSet,
@@ -250,14 +251,15 @@ class AiProfileViewSet(
         profile = self.get_object()
         if not profile.is_configured:
             return ApiResponse(code=1001, detail=_("Fill in base URL, API key and model before testing"))
-        requested = request.data.get("capabilities")
-        requested = [str(item) for item in requested] if isinstance(request.data.get("capabilities"), list) else None
+        payload = request_payload(request)
+        requested = payload.get("capabilities")
+        requested = [str(item) for item in requested] if isinstance(requested, list) else None
         if requested:
             unknown = [name for name in requested if name not in ALL_CAPABILITIES]
             if unknown:
                 return ApiResponse(code=1001, detail=_("Unknown capability: {}").format(", ".join(unknown[:5])))
         try:
-            vision = parse_bool(request.data.get("vision", False))
+            vision = parse_bool(payload.get("vision", False))
         except ValueError:
             return ApiResponse(code=1004, detail=_("Invalid boolean value"))
         # 探测多次外呼供应商（最长 4 × timeout），下沉 Celery；请求只排队并返回 task_id

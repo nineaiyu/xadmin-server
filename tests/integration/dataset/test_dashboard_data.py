@@ -30,6 +30,7 @@ from dataset.ws_dashboard import (
     DashboardDataNotify,
     claim_dashboard_push,
     dashboard_group_name,
+    dashboard_push_claim_key,
     dashboard_push_due,
     dashboard_push_ts_key,
 )
@@ -398,8 +399,9 @@ class TestPushDashboardDataTask:
         )
         assert push_dashboard_data() == 0
         assert triggered == []
-        # 离盘不落节流键：观察者上线后能尽快收到首帧
+        # 离盘不落节流键（占位与时间戳都不写）：观察者上线后能尽快收到首帧
         assert cache.get(dashboard_push_ts_key(dashboard_a.pk)) is None
+        assert cache.get(dashboard_push_claim_key(dashboard_a.pk)) is None
 
     def test_scan_loads_only_pk(self):
         """beat 扫描只取 pk：layout 大 JSON 不随扫描整批载入。"""
@@ -466,6 +468,11 @@ class TestPushHelpersDashboard:
         second = claim_dashboard_push(dashboard_a.pk)
         assert first is True
         assert second is False  # 占位期内后来者落选
+        # 赢者在同一次往返里落时间戳；落选者不推进（时间戳仍是赢家写入的那一次）
+        winner_ts = cache.get(dashboard_push_ts_key(dashboard_a.pk))
+        assert isinstance(winner_ts, int)
+        assert cache.get(dashboard_push_claim_key(dashboard_a.pk)) == winner_ts
+        assert cache.ttl(dashboard_push_claim_key(dashboard_a.pk)) <= MIN_DATA_PUSH_INTERVAL
 
     def test_layer_without_get_layers_assumes_online(self):
         assert _group_has_viewers(object(), "any_group") is True

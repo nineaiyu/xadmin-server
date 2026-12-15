@@ -29,6 +29,11 @@ from common.utils import get_logger
 logger = get_logger(__name__)
 
 
+def field_permission_enabled() -> bool:
+    """字段权限总开关（序列化字段收窄 / 预取推断共用同一契约读取）。"""
+    return bool(kernel_required_setting("PERMISSION_FIELD_ENABLED"))
+
+
 def _running_in_event_loop() -> bool:
     """当前线程是否存在运行中的事件循环（与 Django async_unsafe 的判定同款）。
 
@@ -119,7 +124,7 @@ class BaseModelSerializer(ModelSerializer):
         # （fail-closed，接口输出空对象，而非"未配置即全字段"）——漏配字段权限会被
         # 静默裁空，故审计面把「角色有权限点无字段权限」列为告警
         # （system/services/permission_sync/audit.py::audit_field_permissions）。
-        if self.request and kernel_required_setting("PERMISSION_FIELD_ENABLED") and not self.ignore_field_permission:
+        if self.request and field_permission_enabled() and not self.ignore_field_permission:
             if hasattr(self.request, "user") and self.request.user and self.request.user.is_superuser:
                 allow_fields = _fields
             elif hasattr(self.request, "fields"):
@@ -163,7 +168,7 @@ class BaseModelSerializer(ModelSerializer):
             # 无请求上下文无法判定角色字段权限：输出 fail-closed（内部导出等需要
             # 全字段的调用方必须显式传 ``ignore_field_permission=True``）；不裁
             # ``self.fields``——写入校验与关联字段推断仍需完整字段表。
-            if not self.ignore_field_permission and kernel_required_setting("PERMISSION_FIELD_ENABLED"):
+            if not self.ignore_field_permission and field_permission_enabled():
                 logger.warning(
                     "serializer without request context; field permission fail-closed: %s", type(self).__name__
                 )
@@ -302,7 +307,7 @@ class BaseModelSerializer(ModelSerializer):
         无请求上下文时输出 fail-closed：无法判定角色字段权限，返回空对象而不是
         全字段（内核承诺「未配置 = 零字段」）；显式 ``ignore_field_permission`` 放行。
         """
-        if not self.ignore_field_permission and kernel_required_setting("PERMISSION_FIELD_ENABLED"):
+        if not self.ignore_field_permission and field_permission_enabled():
             # 根序列化器无请求上下文 → fail-closed；声明式嵌套序列化器跟随根请求
             # （嵌套实例在类体创建、自身没有 request，但只要祖先链上有请求就属可信输出）
             if not self._has_request_context():
@@ -317,8 +322,13 @@ class BaseModelSerializer(ModelSerializer):
         user = getattr(request, "user", None)
         self._inject_row_ownership(ret, instance, user)
         # 输出键是序列化器字段名，规则按模型字段声明：带上 source 链才能命中
-        # 改名（source="phone"）与点号 source（a.b）的字段，否则规则静默失效
-        source_map = field_source_map(self.fields)
+        # 改名（source="phone"）与点号 source（a.b）的字段，否则规则静默失效。
+        # 字段表在本实例生命周期内不变：整页序列化时逐行重建这张映射是纯浪费
+        # （列表页 20 行 × 每行 20+ 字段的 getattr），按实例缓存一次。
+        source_map = getattr(self, "_output_source_map", None)
+        if source_map is None:
+            source_map = field_source_map(self.fields)
+            self._output_source_map = source_map
         return apply_output_mask(ret, request, user, model, self.ignore_field_permission, source_map=source_map)
 
     def _has_request_context(self) -> bool:

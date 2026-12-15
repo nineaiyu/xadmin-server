@@ -412,10 +412,9 @@ def _group_has_viewers(layer: Any, group: Any) -> bool:
 def push_screen_data() -> Any:
     """扫描大屏：向「有在线展示端且已到 refresh 周期」的屏投递数据触发事件。
 
-    beat 只做「谁该刷」的节流判定（逐屏 last_push 缓存键 + cache.add 原子占位，
-    见 ws_screen.screen_push_due / claim_screen_push），不做任何数据集查询；
-    离屏（组内无连接）不触发也不占位，观众上线后能尽快收到首帧。屏数量小
-    （模板级资源），MVP 全表扫描足够。
+    beat 只做「谁该刷」的节流判定（逐屏一次 Redis 往返完成判定 / 占位 / 时间戳，
+    见 ws_screen.claim_screen_push），不做任何数据集查询；离屏（组内无连接）不触发
+    也不占位，观众上线后能尽快收到首帧。屏数量小（模板级资源），MVP 全表扫描足够。
     """
     from channels.layers import get_channel_layer
 
@@ -423,9 +422,7 @@ def push_screen_data() -> Any:
     from dataset.ws_screen import (
         broadcast_screen_data_trigger,
         claim_screen_push,
-        mark_screen_pushed,
         screen_group_name,
-        screen_push_due,
     )
 
     layer = get_channel_layer()
@@ -435,17 +432,14 @@ def push_screen_data() -> Any:
     # 只取节流判定所需列：layout/free_layout 等大 JSON 不随扫描整批载入
     for screen in Screen.objects.only("pk", "refresh").iterator():
         try:
-            # 先判节流（一次 cache get）再查在线（一次 Redis 往返），离屏不占位不落节流键
-            if not screen_push_due(screen):
-                continue
+            # 先查在线（一次 Redis 往返）：离屏不占位不落键，观众上线后尽快收到首帧
             if not _group_has_viewers(layer, screen_group_name(screen.pk)):
                 continue
-            # 原子占位（cache.add）：双 beat / 并发扫描只有一个赢者取得本轮广播权，
-            # 落选者直接跳过——「查占用 + 占用」两步拆开会有双触发竞态窗口
+            # 单次 Redis 往返完成「节流判定 + 占位 + 时间戳」：并发扫描只有一个赢者，
+            # 落选者既不广播也不推进时间戳
             if not claim_screen_push(screen):
                 continue
             broadcast_screen_data_trigger(screen.pk)
-            mark_screen_pushed(screen.pk)
             pushed += 1
         except Exception:  # noqa: BLE001 单屏失败不中断扫描（与报表分发同口径）
             logger.warning("screen data push trigger failed: %s", screen.pk, exc_info=True)
@@ -459,10 +453,10 @@ def push_screen_data() -> Any:
 def push_dashboard_data() -> Any:
     """扫描仪表盘：向「有在线观察端且已过节流窗口」的盘投递数据触发事件。
 
-    与 push_screen_data 同款分工：beat 只做「谁该刷」的节流判定（逐盘 last_push
-    缓存键 + cache.add 原子占位，见 ws_dashboard.dashboard_push_due /
-    claim_dashboard_push），不做任何数据集查询；离盘（组内无连接）不触发也不占位，
-    观察者上线后能尽快收到首帧（连接即自推首帧，不依赖本轮触发）。
+    与大屏同款分工：beat 只做「谁该刷」的节流判定（逐盘一次 Redis 往返完成判定 /
+    占位 / 时间戳，见 ws_dashboard.claim_dashboard_push），不做任何数据集查询；离盘
+    （组内无连接）不触发也不占位，观察者上线后能尽快收到首帧（连接即自推首帧，
+    不依赖本轮触发）。
     """
     from channels.layers import get_channel_layer
 
@@ -471,8 +465,6 @@ def push_dashboard_data() -> Any:
         broadcast_dashboard_data_trigger,
         claim_dashboard_push,
         dashboard_group_name,
-        dashboard_push_due,
-        mark_dashboard_pushed,
     )
 
     layer = get_channel_layer()
@@ -481,16 +473,13 @@ def push_dashboard_data() -> Any:
     pushed = 0
     for dashboard in Dashboard.objects.only("pk").iterator():
         try:
-            # 先判节流（一次 cache get）再查在线（一次 Redis 往返），离盘不占位不落节流键
-            if not dashboard_push_due(dashboard.pk):
-                continue
+            # 先查在线（一次 Redis 往返）：离盘不占位不落键，观察者上线后尽快收到首帧
             if not _group_has_viewers(layer, dashboard_group_name(dashboard.pk)):
                 continue
-            # 原子占位（cache.add）：双 beat / 并发扫描只有一个赢者取得本轮广播权
+            # 单次 Redis 往返完成「节流判定 + 占位 + 时间戳」：并发扫描只有一个赢者
             if not claim_dashboard_push(dashboard.pk):
                 continue
             broadcast_dashboard_data_trigger(dashboard.pk)
-            mark_dashboard_pushed(dashboard.pk)
             pushed += 1
         except Exception:  # noqa: BLE001 单盘失败不中断扫描（与大屏/报表分发同口径）
             logger.warning("dashboard data push trigger failed: %s", dashboard.pk, exc_info=True)

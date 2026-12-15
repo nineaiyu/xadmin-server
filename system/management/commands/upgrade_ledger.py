@@ -3,7 +3,7 @@
 """迁移账本认领命令（upgrade_ledger）：4.x 迁移链 → 5.0 合并链的对账与认领。
 
 5.0 把各业务 app 的分散迁移合并为初始迁移（表结构等价，见
-``system/utils/platform/migration_ledger.py``）。存量库直接 ``migrate`` 会因
+``system/services/migration_ledger.py``）。存量库直接 ``migrate`` 会因
 「游离记录 + 合并链待应用」而状态错乱，本命令按对账结果完成认领：
 
 - ``consistent``：迁移记录与当前链一致（全新库 / 已认领）——no-op；
@@ -22,7 +22,7 @@ from typing import Any
 
 from django.core.management.base import BaseCommand
 
-from system.utils.platform.migration_ledger import (
+from system.services.migration_ledger import (
     VERDICTS,
     LedgerError,
     collect_ledger,

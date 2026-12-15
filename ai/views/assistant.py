@@ -26,6 +26,7 @@ from ai.views.actions import AiActionExecuteMixin
 from ai.views.assistant_chat import AiAssistantChatMixin
 from ai.views.nl_query import AiNlQueryMixin
 from ai.views.observability import AiObservabilityMixin
+from ai.views.payload import request_payload
 from common.core.response import ApiResponse
 from common.core.throttle import AiThrottleMixin
 from common.drf.renders import SseRendererMixin
@@ -46,7 +47,7 @@ def _docs_question_and_conversation(request: Any) -> tuple[str, Any]:
     """
     from ai.services.assistant.ai_chat import resolve_conversation
 
-    data = request.data if isinstance(request.data, dict) else {}
+    data = request_payload(request)
     return str(data.get("question") or ""), resolve_conversation(request.user, "docs", data.get("conversation_id"))
 
 
@@ -103,7 +104,9 @@ class AiAssistantSettingViewSet(AiThrottleMixin, BaseSettingViewSet):
         """
         serializer = self.get_serializer_class()(data=request.data)
         serializer.is_valid(raise_exception=True)
-        creds = self._test_credentials(dict(request.data))
+        # 不用 dict(request.data)：表单/多值请求体（MultiValueDict）经 dict() 后标量会变成
+        # 单元素列表，``str()`` 得到 "['https://…']"，连接测试被误判为非法地址
+        creds = self._test_credentials(request.data)
         if not creds["base_url"]:
             return ApiResponse(code=1001, detail=_("Base URL is required"))
         if not (creds["api_key"] and creds["model"]):

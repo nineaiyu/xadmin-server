@@ -10,10 +10,12 @@
 import pytest
 from django.contrib.auth.hashers import make_password
 from django.db import connection
+from django.test import RequestFactory
 from django.test.utils import CaptureQueriesContext
 
 from audit.models import UserLoginLog
 from audit.views.admin.loginlog import LoginLogViewSet
+from common.local import set_current_request
 from identity.models import UserInfo
 from identity.views.admin.user import UserViewSet
 
@@ -72,6 +74,160 @@ class TestSerializerRelatedFieldsInference:
         view.action = "list"
         assert view.get_serializer_related_fields() == view.get_serializer_related_fields()
         assert view._serializer_related_fields[0] == ["dept"]
+
+
+class TestRelatedFieldsInferenceClassCache:
+    """预取推断按「序列化器类 + 字段面指纹」复用：列表热路径每请求省一次完整实例化。
+
+    推断必须实例化一次序列化器（构建全部字段并绑定字典字段，实测约 2ms/次），结果只取决于
+    序列化器类与「决定字段面的请求维输入」。指纹覆盖字段权限白名单 / ``?fields=`` /
+    应用字段授权 / 字段权限开关 / 超管豁免，因此同指纹必同字段面：不同权限集合的请求各走
+    各的缓存条目——漏取会把被收窄字段退化成 N+1，多取则是多余查询。缓存只决定「预取哪些
+    关联」，序列化输出仍由各请求自己的字段权限裁决（越权守护见
+    ``test_serialized_output_not_affected_by_prefetch_cache``）。
+    """
+
+    @staticmethod
+    def _request(user, params=None, whitelist=None, grant=None):
+        request = RequestFactory().get("/api/identity/user", params or {})
+        # BaseViewSet.get_serializer 走 DRF 口径读 query_params；RequestFactory 是
+        # WSGIRequest，这里补同源视图，避免测试请求形态差异导致推断分支不一致。
+        request.query_params = request.GET
+        request.user = user
+        if whitelist is not None:
+            request.fields = {"identity.userinfo": set(whitelist)}
+        if grant is not None:
+            request.api_grant_fields = {"identity.userinfo": set(grant)}
+        return request
+
+    @staticmethod
+    def _view(request):
+        view = UserViewSet()
+        view.action = "list"
+        view.request = request
+        # 序列化器实例化读 thread-local 请求：运行时由 IsAuthenticated 写入同一对象，
+        # 单测里需手动同源，否则指纹与实际推断所用的字段面不一致
+        set_current_request(request)
+        return view
+
+    @staticmethod
+    def _count_inference(monkeypatch):
+        """记录推断次数：被缓存命中时不会进入实例化。"""
+        calls = []
+        original = UserViewSet._infer_serializer_related_fields
+
+        def counted(self, serializer_class=None):
+            calls.append(serializer_class)
+            return original(self, serializer_class)
+
+        monkeypatch.setattr(UserViewSet, "_infer_serializer_related_fields", counted)
+        return calls
+
+    @staticmethod
+    def _enable_field_permission(monkeypatch):
+        from common.core import serializers as serializers_module
+        from common.core.modelset import base as modelset_base
+
+        monkeypatch.setattr(serializers_module, "field_permission_enabled", lambda: True)
+        monkeypatch.setattr(modelset_base, "field_permission_enabled", lambda: True)
+
+    @pytest.fixture(autouse=True)
+    def _reset_class_cache(self, monkeypatch):
+        from common.core.modelset import base as modelset_base
+
+        monkeypatch.setattr(modelset_base, "_RELATED_FIELDS_CACHE", {})
+
+    def test_superuser_requests_reuse_class_cache(self, superuser, monkeypatch):
+        calls = self._count_inference(monkeypatch)
+        first = self._view(self._request(superuser)).get_serializer_related_fields()
+        second = self._view(self._request(superuser)).get_serializer_related_fields()
+
+        assert len(calls) == 1, "同一序列化器类 + 同指纹的推断结果应跨请求复用"
+        assert first == second == (["dept"], ["roles", "posts", "rules"])
+
+    def test_cached_result_matches_fresh_inference(self, superuser):
+        """复用值与逐请求推断必须同口径：预取面不因缓存而改变。"""
+        cached = self._view(self._request(superuser)).get_serializer_related_fields()
+        fresh = UserViewSet()
+        fresh.action = "list"
+        select_fields, prefetch_fields, complete = fresh._infer_serializer_related_fields()
+        assert complete is True
+        assert cached == (select_fields, prefetch_fields)
+
+    def test_no_request_context_keeps_per_request_inference(self, monkeypatch):
+        """无请求上下文（脚本 / 任务 / 离线调用）不写类级缓存。"""
+        set_current_request(None)
+        calls = self._count_inference(monkeypatch)
+        for _ in range(2):
+            view = UserViewSet()
+            view.action = "list"
+            view.get_serializer_related_fields()
+        assert len(calls) == 2
+
+    def test_query_fields_subset_reused_and_isolated(self, superuser, monkeypatch):
+        """``?fields=`` 子集：同子集复用，不同子集互不串用。"""
+        calls = self._count_inference(monkeypatch)
+        for _ in range(2):
+            self._view(self._request(superuser, {"fields": "pk,username,nickname"})).get_serializer_related_fields()
+        assert len(calls) == 1, "同一 ?fields= 子集应复用推断结果"
+
+        narrow = self._view(self._request(superuser, {"fields": "pk"})).get_serializer_related_fields()
+        assert len(calls) == 2, "不同 ?fields= 子集不得共用缓存条目"
+        assert narrow == ([], []), "子集不含关联字段时不应预取"
+
+    def test_field_whitelist_isolated_and_reused(self, normal_user, monkeypatch):
+        """角色字段白名单：不同白名单各推断一次且预取面正确，同白名单命中缓存。"""
+        self._enable_field_permission(monkeypatch)
+        calls = self._count_inference(monkeypatch)
+
+        narrow = self._view(self._request(normal_user, whitelist=["pk", "username", "nickname"]))
+        assert narrow.get_serializer_related_fields() == ([], []), "白名单不含关联字段时不得预取"
+        wide = self._view(self._request(normal_user, whitelist=["pk", "username", "dept", "roles", "posts", "rules"]))
+        assert wide.get_serializer_related_fields() == (["dept"], ["roles", "posts", "rules"])
+        assert len(calls) == 2, "不同白名单各推断一次（不得共用条目）"
+
+        again = self._view(self._request(normal_user, whitelist=["pk", "username", "nickname"]))
+        assert again.get_serializer_related_fields() == ([], [])
+        assert len(calls) == 2, "同白名单应命中缓存"
+
+    def test_application_grant_isolated(self, superuser, monkeypatch):
+        """应用字段级授权穿透超管豁免：不同授权面互不串用，同授权面命中缓存。"""
+        calls = self._count_inference(monkeypatch)
+        restricted = self._view(self._request(superuser, grant=["pk"]))
+        assert restricted.get_serializer_related_fields() == ([], []), "授权只含 pk 时不得预取"
+
+        allowed = self._view(self._request(superuser, grant=["pk", "dept", "roles", "posts", "rules"]))
+        assert allowed.get_serializer_related_fields() == (["dept"], ["roles", "posts", "rules"])
+        assert len(calls) == 2
+
+        again = self._view(self._request(superuser, grant=["pk"]))
+        assert again.get_serializer_related_fields() == ([], [])
+        assert len(calls) == 2, "同授权面应命中缓存"
+
+    def test_empty_grant_allowlist_not_confused_with_absent(self, superuser, monkeypatch):
+        """「该模型无授权规则 = 不收窄」与「规则为空 = 全拒」必须落在不同缓存条目。"""
+        calls = self._count_inference(monkeypatch)
+        no_rule = self._view(self._request(superuser))
+        assert no_rule.get_serializer_related_fields() == (["dept"], ["roles", "posts", "rules"])
+        empty_rule = self._view(self._request(superuser, grant=[]))
+        assert empty_rule.get_serializer_related_fields() == ([], [])
+        assert len(calls) == 2
+
+    def test_serialized_output_not_affected_by_prefetch_cache(self, normal_user, monkeypatch):
+        """越权守护：预取缓存只决定「预取哪些关联」，输出字段面仍按本请求的字段权限裁决。"""
+        from identity.serializers.user import UserSerializer
+
+        self._enable_field_permission(monkeypatch)
+        # 先让「宽白名单」请求把推断结果写进缓存
+        self._view(
+            self._request(normal_user, whitelist=["pk", "username", "dept", "roles", "posts", "rules"])
+        ).get_serializer_related_fields()
+
+        user = UserInfo.objects.create(username="prefetch_scope_probe", password="x")
+        narrow_request = self._request(normal_user, whitelist=["pk", "username"])
+        set_current_request(narrow_request)
+        payload = UserSerializer(user).to_representation(user)
+        assert set(payload) <= {"pk", "username"}, payload
 
 
 class TestOptimizeQuerysetBehavior:

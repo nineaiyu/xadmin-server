@@ -5,6 +5,8 @@
 设计要点：
 - ``run_ldap_sync`` 为唯一入口，返回摘要 dict；连接/配置错误直接抛出
   （周期任务层转 TaskExecution FAILURE），不影响在线登录；
+- 分页流式：按 LDAP 页大小逐批预取「本批绑定 + 本批角色」，大目录不再一次性
+  驻留全部条目/绑定；批次之间已提交（同步幂等），中途断连不会执行 missing 策略；
 - 逐条目 savepoint 隔离，单条失败不中断整批；
 - 冲突（用户名被本地账号/回收站占用等）默认跳过并逐条 ``OperationLog``
   审计（module=LDAP:conflict），摘要另行落一条 LDAP:sync 审计；
@@ -26,7 +28,7 @@ from common.utils import get_logger
 from identity.ldap.client import (
     LdapConfigError,
     get_attr_map,
-    paged_search_entries,
+    iter_paged_search_batches,
     service_connection,
 )
 
@@ -72,10 +74,11 @@ def _group_matches(key: str, values: list[Any]) -> bool:
     return False
 
 
-def prefetch_role_map() -> dict[Any, set[str]] | None:
+def prefetch_role_map(user_pks: Any = None) -> dict[Any, set[str]] | None:
     """映射内角色的「用户 → 角色码」快照（一次查询）：避免逐用户查当前角色。
 
     未配置组映射时返回 None（角色同步不启用，调用方无需查库）。
+    ``user_pks`` 传入时只取该批用户的角色（流式同步按批预取）；空批返回空 dict。
     """
     mapping = get_group_role_map()
     if not mapping:
@@ -83,11 +86,14 @@ def prefetch_role_map() -> dict[Any, set[str]] | None:
     from identity.models import UserInfo
 
     mapped_codes = set(mapping.values())
-    rows = UserInfo.roles.through.objects.filter(userrole__code__in=mapped_codes).values_list(
-        "userinfo_id", "userrole__code"
-    )
+    queryset = UserInfo.roles.through.objects.filter(userrole__code__in=mapped_codes)
+    if user_pks is not None:
+        pks = list(user_pks)
+        if not pks:
+            return {}
+        queryset = queryset.filter(userinfo_id__in=pks)
     result: dict[Any, set[str]] = {}
-    for user_id, code in rows:
+    for user_id, code in queryset.values_list("userinfo_id", "userrole__code"):
         result.setdefault(user_id, set()).add(str(code))
     return result
 
@@ -161,8 +167,9 @@ def test_ldap_connection(config: Any = None) -> dict[str, Any]:
     with service_connection(cfg) as conn:
         user_count = 0
         if cfg.user_search_base:
-            user_count = len(
-                paged_search_entries(
+            user_count = sum(
+                len(batch)
+                for batch in iter_paged_search_batches(
                     conn,
                     cfg.user_search_base,
                     cfg.user_filter,
@@ -172,7 +179,10 @@ def test_ldap_connection(config: Any = None) -> dict[str, Any]:
             )
         dept_count = 0
         if cfg.dept_enabled and cfg.dept_search_base:
-            dept_count = len(paged_search_entries(conn, cfg.dept_search_base, LDAP_FILTER_OU, ["ou"], config=cfg))
+            dept_count = sum(
+                len(batch)
+                for batch in iter_paged_search_batches(conn, cfg.dept_search_base, LDAP_FILTER_OU, ["ou"], config=cfg)
+            )
     return {"user_count": user_count, "dept_count": dept_count}
 
 

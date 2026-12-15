@@ -10,7 +10,7 @@ from django.core.management import call_command
 from django.db import connection
 from django.db.migrations.recorder import MigrationRecorder
 
-from system.utils.platform.migration_ledger import (
+from system.services.migration_ledger import (
     LEGACY_4X_CHAIN,
     PRE_SPLIT_TABLES,
     LedgerError,

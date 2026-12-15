@@ -20,7 +20,7 @@ from common.core.response import ApiResponse
 from common.swagger.utils import get_default_response_schema
 from identity.services import UserRole
 from system.models import DataPermission, SystemConfig
-from system.utils.platform.permission_preview import (
+from system.services.permission_preview import (
     get_dept_preview,
     get_post_preview,
     get_role_preview,
@@ -135,7 +135,7 @@ class PermissionPreviewAction:
     """用户权限预览（可见菜单/API 码/数据权限规则解码/字段权限矩阵 + 实时试算）。
 
     取数全部直查 DB，不经过 24h/10s 权限缓存，确保反映当前配置
-    （详见 system/utils/platform/permission_preview/ 包模块注释）。
+    （详见 system/services/permission_preview/ 包模块注释）。
     """
 
     @extend_schema(request=None, responses=get_default_response_schema())

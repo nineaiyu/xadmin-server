@@ -30,6 +30,7 @@ __all__ = [
     "build_server",
     "service_connection",
     "user_connection",
+    "iter_paged_search_batches",
     "paged_search_entries",
     "entry_to_attrs",
     "escape_filter",
@@ -156,21 +157,52 @@ def user_connection(user_dn: Any, password: Any, config: "LdapConfig | None" = N
     return conn
 
 
-def paged_search_entries(
-    conn: Any, search_base: Any, search_filter: Any, attributes: Any, config: "LdapConfig | None" = None
+def iter_paged_search_batches(
+    conn: Any,
+    search_base: Any,
+    search_filter: Any,
+    attributes: Any,
+    config: "LdapConfig | None" = None,
+    batch_size: int | None = None,
 ) -> Any:
-    """分页搜索，返回条目属性 dict 列表（每条含 dn 与 attributes）。"""
+    """流式分页搜索：逐批产出条目（每批 ≤ 页大小），避免大目录全量驻留内存。
+
+    ldap3 的 ``generator=True`` 内部按 cookie 翻页；这里再按同一页大小切批，
+    供同步侧「每批一次绑定/角色预取 + 逐条 savepoint」消费。生成器中途失败时
+    已处理批次保留（同步幂等），调用方不会继续执行 missing 策略。
+    """
     if not search_base:
         raise LdapConfigError(str(_("LDAP search base is empty")))
+    page_size = max(int(batch_size or _resolve(config).sync_page_size or 1), 1)
     entries = conn.extend.standard.paged_search(
         search_base=search_base,
         search_filter=search_filter,
         search_scope=SUBTREE,
         attributes=attributes,
-        paged_size=_resolve(config).sync_page_size,
-        generator=False,
+        paged_size=page_size,
+        generator=True,
     )
-    return [entry for entry in entries if entry.get("type") == "searchResEntry"]
+    batch: list[Any] = []
+    for entry in entries:
+        if entry.get("type") != "searchResEntry":
+            continue
+        batch.append(entry)
+        if len(batch) >= page_size:
+            yield batch
+            batch = []
+    if batch:
+        yield batch
+
+
+def paged_search_entries(
+    conn: Any, search_base: Any, search_filter: Any, attributes: Any, config: "LdapConfig | None" = None
+) -> Any:
+    """分页搜索，返回条目属性 dict 列表（每条含 dn 与 attributes）。"""
+    return [
+        entry
+        for batch in iter_paged_search_batches(conn, search_base, search_filter, attributes, config=config)
+        for entry in batch
+    ]
 
 
 def entry_to_attrs(entry: Any) -> dict[str, Any]:

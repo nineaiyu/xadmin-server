@@ -17,8 +17,8 @@
 - 文案为面向管理员的中文直述（同登录限流等既有中文文案惯例），不入 .po。
 
 本包按职责拆分（constants / labels / decode / queries / trial_data / trial_field /
-previews），对外 API 由本文件统一再导出，导入路径保持
-``system.utils.platform.permission_preview`` 不变。
+previews），对外 API 由本文件统一再导出，导入路径为
+``system.services.permission_preview``（只读查询服务，与其它平台服务同层）。
 """
 
 from .constants import (

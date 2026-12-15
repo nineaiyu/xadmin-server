@@ -31,6 +31,7 @@ from ai.services.mcp.mcp_client import (
     summarize_tool_result,
     tools_with_callable,
 )
+from ai.views.payload import request_payload
 from common.core.filter import BaseFilterSet
 from common.core.modelset import (
     BaseViewSet,
@@ -124,8 +125,9 @@ class McpServerViewSet(
         server = self.get_object()
         if not server.enabled:
             return ApiResponse(code=1001, detail=_("MCP server is disabled"))
-        tool = str(request.data.get("tool") or "").strip()
-        arguments = request.data.get("arguments") or {}
+        payload = request_payload(request)
+        tool = str(payload.get("tool") or "").strip()
+        arguments = payload.get("arguments") or {}
         if not tool:
             return ApiResponse(code=1001, detail=_("Tool name is required"))
         if not isinstance(arguments, dict):

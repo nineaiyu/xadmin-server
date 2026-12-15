@@ -7,7 +7,7 @@ from django.core import mail
 from django.core.cache import cache
 
 from common.base.crypto import AESCipherV2
-from mfa.cache import UserConfirmStateCache
+from mfa.cache import UsedOtpCodeCache, UserConfirmStateCache
 from tests.integration.aes_v2 import encrypt_v2
 
 pytestmark = pytest.mark.django_db
@@ -61,8 +61,12 @@ def otp_user(email_ready, normal_user):
     resp = email_ready.post(OTP_START_URL)
     assert resp.data["code"] == 1000, resp.data
     secret = resp.data["data"]["secret"]
-    resp = email_ready.post(OTP_CONFIRM_URL, {"code": pyotp.TOTP(secret).now()})
+    code = pyotp.TOTP(secret).now()
+    resp = email_ready.post(OTP_CONFIRM_URL, {"code": code})
     assert resp.data["code"] == 1000, resp.data
+    # 绑定确认会消费当前动态码（同码一次）；释放占位模拟窗口推进，避免同一
+    # 30 秒窗口内的后续用例被绑定占位误伤（消费行为由 TestOtpAntiReplay 专项覆盖）。
+    UsedOtpCodeCache(normal_user, code).release()
     # 绑定完成后清掉密码确认状态：后续用例默认「未确认」，412 断言保持有效
     UserConfirmStateCache(normal_user).clear()
     return normal_user, email_ready, secret
@@ -589,8 +593,11 @@ class TestRecoveryCodes:
         resp = email_ready.post(OTP_START_URL)
         assert resp.data["code"] == 1000, resp.data
         secret = resp.data["data"]["secret"]
-        resp = email_ready.post(OTP_CONFIRM_URL, {"code": pyotp.TOTP(secret).now()})
+        code = pyotp.TOTP(secret).now()
+        resp = email_ready.post(OTP_CONFIRM_URL, {"code": code})
         assert resp.data["code"] == 1000, resp.data
+        # 绑定消费了当前码：释放占位模拟窗口推进，后续登录/确认用新码（专项用例另测消费）
+        UsedOtpCodeCache(normal_user, code).release()
         UserConfirmStateCache(normal_user).clear()
         return normal_user, email_ready, secret, resp.data["data"]["recovery_codes"]
 
@@ -787,6 +794,27 @@ class TestOtpAntiReplay:
         resp = api_client.post(LOGIN_MFA_VERIFY_URL, {"mfa_token": token, "method": "otp", "code": code}, format="json")
         assert resp.status_code == 400
 
+    def test_bind_confirm_consumes_code(self, email_ready, normal_user):
+        """绑定确认成功后同码不可再用于敏感确认（跨入口共享同码一次占位）。"""
+        resp = email_ready.post(OTP_START_URL)
+        secret = resp.data["data"]["secret"]
+        code = pyotp.TOTP(secret).now()
+        resp = email_ready.post(OTP_CONFIRM_URL, {"code": code})
+        assert resp.data["code"] == 1000, resp.data
+
+        resp = email_ready.post(CONFIRM_URL, {"confirm_type": "mfa", "method": "otp", "code": code})
+        assert resp.data["code"] == 1002, resp.data
+        assert "used" in resp.data["detail"] or "已被使用" in resp.data["detail"]
+
+    def test_bind_confirm_failure_releases_code(self, email_ready):
+        """验码失败释放占位：同一错误码重试仍是「码错误」而非「已使用」。"""
+        email_ready.post(OTP_START_URL)
+        first = email_ready.post(OTP_CONFIRM_URL, {"code": "000000"})
+        assert first.data["code"] == 1002
+        second = email_ready.post(OTP_CONFIRM_URL, {"code": "000000"})
+        assert second.data["code"] == 1002
+        assert "incorrect" in second.data["detail"] or "错误" in second.data["detail"]
+
     def test_replay_failure_counts_toward_lock(self, otp_user, settings):
         """重放拒绝与码错误同口径计入防爆破计数：重放不能作为无限制的试码预言机。"""
         user, client, secret = otp_user
@@ -856,8 +884,11 @@ class TestMethodPolicyChain:
         resp = email_ready.post(OTP_START_URL)
         assert resp.data["code"] == 1000, resp.data
         secret = resp.data["data"]["secret"]
-        resp = email_ready.post(OTP_CONFIRM_URL, {"code": pyotp.TOTP(secret).now()})
+        code = pyotp.TOTP(secret).now()
+        resp = email_ready.post(OTP_CONFIRM_URL, {"code": code})
         assert resp.data["code"] == 1000, resp.data
+        # 绑定消费了当前码：释放占位模拟窗口推进，后续用例用新码（专项用例另测消费）
+        UsedOtpCodeCache(normal_user, code).release()
         return normal_user, email_ready, secret
 
     def _listed(self, client, confirm_type="password"):

@@ -21,6 +21,7 @@ from rest_framework.viewsets import GenericViewSet
 from ai.models.ai import AiKnowledgeDocument
 from ai.serializers.ai import AiKnowledgeDocumentSerializer, KnowledgeUploadSerializer
 from ai.services.assistant.ai import remove_chunks, set_documents_active, upsert_upload_document
+from ai.views.payload import request_payload
 from common.core.filter import BaseFilterSet
 from common.core.modelset import (
     BaseViewSet,
@@ -185,13 +186,14 @@ class AiKnowledgeDocumentViewSet(
         受影响文档合并为一次批量重建/清理（单次索引失效 + 至多一次向量补齐调度），
         不逐文档触发。
         """
-        pks = request.data.get("pks") or []
+        payload = request_payload(request)
+        pks = payload.get("pks") or []
         if not isinstance(pks, (list, tuple)) or not pks:
             raise ValidationError(_("Please select the data to operate"))
-        if "is_active" not in request.data:
+        if "is_active" not in payload:
             raise ValidationError(_("is_active is required"))
         try:
-            want_active = parse_bool(request.data.get("is_active"))
+            want_active = parse_bool(payload.get("is_active"))
         except ValueError:
             raise ValidationError({"is_active": _("Invalid boolean value")}) from None
         documents = [
@@ -273,7 +275,7 @@ class AiKnowledgeDocumentViewSet(
         """
         from ai.services.knowledge.ai_retrieval import retrieve
 
-        question = str(request.data.get("question") or "").strip()
+        question = str(request_payload(request).get("question") or "").strip()
         if not question:
             return ApiResponse(code=1001, detail=_("Question cannot be empty"))
         hits = retrieve(question[:500], user=request.user)
@@ -320,8 +322,9 @@ class AiKnowledgeDocumentViewSet(
 
         if embedding_credentials() is None:
             return ApiResponse(code=1001, detail=_("No active embedding profile is configured"))
+        payload = request_payload(request)
         try:
-            force = parse_bool(request.data.get("force", False))
+            force = parse_bool(payload.get("force", False))
         except ValueError:
             raise ValidationError({"force": _("Invalid boolean value")}) from None
         if not try_acquire_lock():
@@ -332,7 +335,7 @@ class AiKnowledgeDocumentViewSet(
             )
         document_pk = ""
         document = None
-        document_param = request.data.get("document")
+        document_param = payload.get("document")
         if document_param:
             document = self.get_queryset().filter(pk__in=normalize_uuid_pks([document_param])).first()
             if document is None:

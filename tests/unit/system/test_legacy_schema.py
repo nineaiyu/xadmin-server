@@ -227,7 +227,7 @@ class TestShippedRegistryIsSelfSufficient:
     )
 
     def test_registry_has_the_framework_moves(self):
-        from system.utils.platform.migration_ledger import PRE_SPLIT_TABLES
+        from system.services.migration_ledger import PRE_SPLIT_TABLES
 
         registry = dict(PRE_SPLIT_TABLES)
         for legacy, current in (

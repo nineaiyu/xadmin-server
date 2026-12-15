@@ -24,7 +24,7 @@ from system import search_indexes
 from system.search import SEARCH_PROVIDERS
 
 # trgm 索引所属域（system 域的检索模型全部豁免，不参与「必须携带」断言）
-DOMAIN_APPS = ("identity", "file", "system", "approval")
+DOMAIN_APPS = ("identity", "file", "audit", "system", "approval")
 
 
 def _domain_modules(app_label: str) -> list:
@@ -127,8 +127,8 @@ class TestMigrationDrift:
             "迁移模型 Meta 与 system/search_indexes.py 清单漂移（新增检索字段请同步模型 Meta）"
         )
 
-    # 携带 trgm 索引的域（system 域的检索模型 OperationLog 全部豁免、
-    # uploadfile 已随 file 域迁出——它合法地不含 trgm 索引，由 fold 等值守护兜底）
+    # 携带 trgm 索引的域（system 域的检索模型全部豁免、uploadfile 已随 file 域迁出——
+    # 它合法地不含 trgm 索引，由 fold 等值守护兜底）
     TRGM_CARRYING = [app for app in DOMAIN_APPS if app != "system"]
 
     @pytest.mark.parametrize("app_label", TRGM_CARRYING)

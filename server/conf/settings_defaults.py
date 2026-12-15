@@ -8,6 +8,8 @@
 评审节奏，键不重叠由 ``test_config_defaults_single_source`` 守护。
 """
 
+from .settings_defaults_captcha import CAPTCHA_ALERT_DEFAULTS
+
 SETTINGS_CONFIG = {
     # 密码安全配置
     "SECURITY_PASSWORD_MIN_LENGTH": 10,
@@ -427,11 +429,8 @@ SETTINGS_CONFIG = {
     # 无障碍音频验证码：镜像内置 flite/sox，路径可覆盖（空 = 禁用音频回退）
     "CAPTCHA_FLITE_PATH": "/usr/bin/flite",
     "CAPTCHA_SOX_PATH": "/usr/bin/sox",
-    # 告警（接既有通知渠道）：窗口内拦截率异常 / 同 IP 挑战突增
-    "CAPTCHA_ALERT_ENABLED": True,
-    "CAPTCHA_ALERT_WINDOW_MINUTES": 10,
-    "CAPTCHA_ALERT_DENY_RATE": 0.5,
-    "CAPTCHA_ALERT_MIN_SAMPLES": 50,
+    # 告警默认值拆至 settings_defaults_captcha（域独立评审 + 主文件行数门禁）
+    **CAPTCHA_ALERT_DEFAULTS,
     # 观测层：全链路留痕（异步写，遥测故障不影响验证结果）
     "CAPTCHA_LOG_ENABLED": True,
     # 观测日志保留期（天；0 = 只记录不清理）

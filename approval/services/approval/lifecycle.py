@@ -234,11 +234,19 @@ def reject_request(approval: Any, user: Any, reason: str) -> Any:
     """驳回：reason 必填；多级链中任一级驳回即整单终止（其余在途级作废）。返回 (ok, detail)。
 
     状态流转以 CAS 落库（同 approve_request）。
+
+    reason 校验在服务层再做一次（视图层已有同样的必填校验）：批量驳回、内部调用与
+    二开直调都会绕过视图，空原因一旦落库就失去驳回依据（审批单是安全审计载体）。
+    校验前置到状态判定之前，与流程引擎 ``reject_task`` 的错误优先级保持一致；文案
+    复用既有词条，不新增 i18n 条目。
     """
     from django.utils import timezone
 
     from approval.models.approval import ApprovalRequest
 
+    reason = (reason or "").strip()
+    if not reason:
+        return False, _("Rejection reason is required")
     if (approval.current_level or 0) > 0:
         return _reject_chain(approval, user, reason)
     if approval.status != ApprovalRequest.Status.PENDING:

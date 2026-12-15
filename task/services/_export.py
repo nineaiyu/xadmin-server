@@ -44,6 +44,18 @@ def mime_type_for(file_format: Any) -> str:
     return EXPORT_MIME_TYPES.get(str(file_format or "").lower(), "application/octet-stream")
 
 
+def export_file_suffix(file_format: Any) -> str:
+    """产物扩展名：只接受已登记格式（xlsx / csv），其余一律回落 xlsx。
+
+    ``ExportRecord.file_format`` 来自 export-async 的 ``type`` 请求参数，视图侧未做
+    白名单校验：直接拼进产物文件名会把路径分隔符 / ``..`` 带进存储路径，Django 的
+    ``validate_file_name`` 抛 SuspiciousFileOperation，整单导出以通用失败文案收场。
+    渲染链同样只认 ``csv``（其余取值一律走 Excel 渲染器），因此回落 xlsx 与产物内容一致。
+    """
+    value = str(file_format or "").strip().lower()
+    return value if value in EXPORT_MIME_TYPES else "xlsx"
+
+
 def persist_export_artifact(record: Any, filename: str, content: Any, user: Any = None) -> Any:
     """导出产物落 UploadFile(is_tmp=True) 并挂接到下载中心记录。
 
@@ -222,10 +234,10 @@ def run_async_export(record_id: Any, view_path: Any, query_params: Any, user_pk:
         _save_progress(record, 80, stage=_("Rendering content"))
 
         # record.name 用户可控：产物文件名统一净化（basename + 控制字符剥离），
-        # 防路径分隔符进入存储路径或邮件附件名
+        # 防路径分隔符进入存储路径或邮件附件名；扩展名同样走登记表收敛
         from file.utils.upload_store import sanitize_filename
 
-        filename = f"{sanitize_filename(record.name)}.{record.file_format}"
+        filename = f"{sanitize_filename(record.name)}.{export_file_suffix(record.file_format)}"
         persist_export_artifact(record, filename, content, user=user)
         if hasattr(content, "close"):
             content.close()

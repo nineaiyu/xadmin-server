@@ -40,6 +40,47 @@ def _rule(pattern, mask_type="custom", field="phone", keep_head=3, keep_tail=2, 
     )
 
 
+class TestOutputSourceMapReuse:
+    """输出脱敏的「输出键 → source 链」映射按序列化器实例复用。
+
+    改名字段（``source="phone"``）能否命中脱敏规则依赖这张映射：整页序列化时逐行
+    重建纯属开销，但复用必须不改变掩码口径。这里同时钉住「同一实例复用同一映射」
+    与「复用后逐行输出仍按规则掩码」。
+    """
+
+    def test_source_map_cached_and_masking_kept(self, normal_user, monkeypatch):
+        from rest_framework import serializers
+
+        import common.core.serializers as serializers_module
+        from common.core.serializers import BaseModelSerializer
+        from common.local import set_current_request
+
+        # 关闭字段权限门禁：本用例只关心输出掩码，不引入字段白名单前置条件
+        monkeypatch.setattr(serializers_module, "kernel_required_setting", lambda name: False)
+        _rule(r"1[3-9]\d{9}")
+        user = UserInfo.objects.create(username="masked_source", phone=PHONE, password="x")
+
+        class RenamedPhoneSerializer(BaseModelSerializer):
+            mobile = serializers.CharField(source="phone", read_only=True)
+
+            class Meta:
+                model = UserInfo
+                fields = ["pk", "username", "mobile"]
+
+        set_current_request(_make_request(normal_user))
+        try:
+            serializer = RenamedPhoneSerializer()
+            first = serializer.to_representation(user)
+            source_map = serializer._output_source_map
+            second = serializer.to_representation(user)
+        finally:
+            set_current_request(None)
+
+        assert first["mobile"] == second["mobile"] == "138******78"
+        assert source_map["mobile"] == ("phone",)
+        assert serializer._output_source_map is source_map, "整页序列化不应逐行重建 source 映射"
+
+
 class TestExistingPatternFailClosed:
     def test_invalid_pattern_degraded_to_segment_mask(self):
         """存量非法正则：加载层降级为分段掩码（规则形态）。"""

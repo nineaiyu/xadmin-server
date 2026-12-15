@@ -20,6 +20,7 @@ from ai.services.nl_query.orchestrator import (
     run_gate,
     stream_interpret_events_async,
 )
+from ai.views.payload import request_payload
 from common.core.response import ApiResponse
 from common.drf.renders import sse_response_async
 from common.swagger.utils import get_default_response_schema
@@ -31,7 +32,10 @@ def _resolve_nl_conversation(request: Any) -> tuple[Any, Any]:
 
     try:
         # 门禁先行：解析不建会话，真正落库前由 ensure_conversation 按需创建
-        return resolve_conversation(request.user, "nl", request.data.get("conversation_id"), create=False), None
+        return (
+            resolve_conversation(request.user, "nl", request_payload(request).get("conversation_id"), create=False),
+            None,
+        )
     except DjangoValidationError as exc:
         return None, ApiResponse(code=1001, detail="; ".join(exc.messages), content_type="application/json")
 
@@ -46,7 +50,7 @@ class AiNlQueryMixin:
 
         白名单校验 + 试算预览计数（数据权限随调用者）
         """
-        question = str(request.data.get("question") or "").strip()
+        question = str(request_payload(request).get("question") or "").strip()
         conversation, error = _resolve_nl_conversation(request)
         if error:
             return error
@@ -69,7 +73,7 @@ class AiNlQueryMixin:
         流内以 reasoning 展示模型思考（本地思考型模型常见），done 携带与
         nl_interpret 相同结构的 `{dsl, dataset_name, preview_count, mode}`。
         """
-        question = str(request.data.get("question") or "").strip()
+        question = str(request_payload(request).get("question") or "").strip()
         conversation, error = _resolve_nl_conversation(request)
         if error:
             return error
@@ -91,7 +95,7 @@ class AiNlQueryMixin:
         conversation, error = _resolve_nl_conversation(request)
         if error:
             return error
-        ok, payload = execute_dsl(request.user, request.data.get("dsl"), conversation=conversation)
+        ok, payload = execute_dsl(request.user, request_payload(request).get("dsl"), conversation=conversation)
         if not ok:
             return ApiResponse(code=1001, detail=payload)
         return ApiResponse(data=payload)

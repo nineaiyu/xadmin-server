@@ -25,6 +25,7 @@ from dataset.utils.columns import (
     resolve_columns,
     visible_root_of,
 )
+from dataset.utils.memo import request_memo
 
 logger = get_logger(__name__)
 
@@ -65,26 +66,6 @@ def designer_meta_payload() -> dict[str, Any]:
     return payload
 
 
-def _request_memo(key: Any, loader: Any) -> Any:
-    """请求级 memo：白名单与字段权限在同一请求内不变（多卡片同屏只查一次）。
-
-    容器挂在当前请求对象上随请求销毁，跨请求零残留；无请求上下文
-    （Celery 定时报表、管理命令、测试直调）不缓存，行为与改造前一致。
-    """
-    from server.utils import get_current_request
-
-    request = get_current_request()
-    if request is None:
-        return loader()
-    store = getattr(request, "_dataset_whitelist_memo", None)
-    if store is None:
-        store = {}
-        request._dataset_whitelist_memo = store
-    if key not in store:
-        store[key] = loader()
-    return store[key]
-
-
 def available_models() -> list[Any]:
     """模型白名单：ModelLabelField DATA 根节点（label_lower 列表）。
 
@@ -100,7 +81,7 @@ def available_models() -> list[Any]:
             .values_list("name", flat=True)
         )
 
-    return list(_request_memo("available_models", _load))
+    return list(request_memo("available_models", _load))
 
 
 def available_fields(bound_model: str) -> list[Any]:
@@ -114,7 +95,7 @@ def available_fields(bound_model: str) -> list[Any]:
             .values_list("name", flat=True)
         )
 
-    return list(_request_memo(("available_fields", bound_model), _load))
+    return list(request_memo(("available_fields", bound_model), _load))
 
 
 def get_whitelisted_model(bound_model: str) -> Any:
@@ -440,7 +421,7 @@ def viewer_visible_fields(bound_model: str, user_obj: Any, strict: bool = False)
             return frozenset(fields)
         return frozenset() if strict else None
 
-    cached = _request_memo(("viewer_visible_fields", bound_model, getattr(user_obj, "pk", None), strict), _load)
+    cached = request_memo(("viewer_visible_fields", bound_model, getattr(user_obj, "pk", None), strict), _load)
     return set(cached) if cached is not None else None
 
 

@@ -27,7 +27,7 @@ from .assignees import (
     _resolve_instance_cc as _resolve_instance_cc,
 )
 from .conditions import resolve_assignee_pairs, resolve_assignees, simulate_path
-from .constants import _models, _users, return_count_reset_enabled
+from .constants import _models, _users, normalize_task_pk, return_count_reset_enabled
 from .engine_events import (  # noqa: F401 再导出：事件/通知调用面保持不变
     _alert_no_approver as _alert_no_approver,
 )
@@ -226,9 +226,14 @@ def create_instance(
 
 
 def _load_task(task_pk: Any) -> Any:
+    """按主键加载任务（含关联）；主键形态非法时返回 None（视同任务不存在）。"""
     ApprovalNodeTask = _models().Task
 
-    return ApprovalNodeTask.objects.select_related("instance", "node", "assignee", "actor").filter(pk=task_pk).first()
+    normalized = normalize_task_pk(task_pk)
+    if normalized is None:
+        return None
+    queryset = ApprovalNodeTask.objects.select_related("instance", "node", "assignee", "actor")
+    return queryset.filter(pk=normalized).first()
 
 
 def _settle_node_after_approve(instance: Any, node: Any, branch_key: str = "") -> set[Any]:
@@ -297,6 +302,10 @@ def _settle_node_after_approve(instance: Any, node: Any, branch_key: str = "") -
             invalidated.update(_cancel_pending_tasks(instance, node=node))
             _advance(instance, node, branch_key)
         elif approved + pending < required:
+            # 提前驳回：剩余可决人数已不足以达标。正常动作序列不产生该组合（驳回即
+            # 终止整单、减签同时降低 total、转交一出一进总数不变），只有外部写库 /
+            # 数据修复留下的「REJECTED 行 + 在途实例」才会落进来；保留是为了让这类
+            # 脏数据收敛到终态，而不是把单永久挂在 PENDING。
             invalidated.update(_cancel_pending_tasks(instance))
             if _finish_instance(
                 instance,
@@ -328,6 +337,10 @@ def _locked_pending_task(task_pk: Any, user: Any) -> tuple[Any, Any, str | None]
     调用方必须已进入事务；返回 ``(task, instance, error)``，error 非空时不做任何
     写入。守卫顺序即错误优先级：任务存在 → 未处理 → 实例在途 → 归属 → 活动节点
     → 非申请人自审 → 节点存在。两个入口共用同一序列，避免新增守卫只改一处造成漂移。
+
+    主键形态在 ``_load_task`` 内先行归一（畸形值按「任务不存在」拒绝，不抛 500）。
+    「节点存在」守卫只对并行分支任务可达（非分支任务在活动节点守卫处已拒绝），
+    详见该守卫处的注释。
     """
     ApprovalInstance, ApprovalNodeTask = _models().Instance, _models().Task
 
@@ -349,9 +362,37 @@ def _locked_pending_task(task_pk: Any, user: Any) -> tuple[Any, Any, str | None]
     if instance.creator_id == user.pk:
         return None, None, str(_("The applicant cannot approve their own application"))
     if task.node is None:
-        # 节点行缺失（改版只收口不删除，理论不可达；沿用 fail-closed 兜底历史数据）
+        # 节点行缺失（改版只收口不删除，仅历史脏数据会出现）：非分支任务在上面的
+        # 「活动节点」守卫处已先行 fail-closed（node_id 为空必不等于 current_node），
+        # 本分支兜住的是**并行分支内**的此类任务（分支任务以 branch_key 判定活动，
+        # 不比较 current_node）。保留此守卫只为给出「节点已删除」的可操作提示，两类
+        # 拒绝都是 fail-closed，不存在放行路径。
         return None, None, str(_("The node has been removed, please contact the administrator"))
     return task, instance, None
+
+
+def _locked_pending_instance(instance: Any, status_error: str, parallel_error: str) -> tuple[Any, Any, str | None]:
+    """在实例行锁内复核「在途 + 当前节点可操作」（加签 / 减签 / 退回共用的守卫序列）。
+
+    调用方必须已进入事务；返回 ``(instance, node, error)``，error 非空时不做任何
+    写入。守卫顺序即错误优先级：实例存在 → 在途 → 有当前节点 → 节点是审批节点。
+
+    两段文案由调用方传入（``status_error`` / ``parallel_error``），保持各动作既有
+    提示不变；并行区域（当前节点固定在汇聚节点 / 阻塞在网关）不支持参与者侧动作。
+    """
+    ApprovalInstance, ApprovalFlowNode = _models().Instance, _models().Node
+
+    instance = ApprovalInstance.objects.select_for_update().filter(pk=instance.pk).first()
+    if instance is None:
+        return None, None, str(_("The application does not exist"))
+    if instance.status != ApprovalInstance.Status.PENDING:
+        return None, None, str(status_error)
+    node = instance.current_node
+    if instance.current_node_id is None or node is None:
+        return None, None, str(_("The application has no active node"))
+    if getattr(node, "node_type", ApprovalFlowNode.NodeType.APPROVAL) != ApprovalFlowNode.NodeType.APPROVAL:
+        return None, None, str(parallel_error)
+    return instance, node, None
 
 
 def approve_task(task_pk: Any, user: Any, comment: str = "") -> Any:

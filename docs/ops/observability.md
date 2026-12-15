@@ -104,11 +104,21 @@ SENTRY_TRACES_SAMPLE_RATE: 0.1   # 0.0 = 仅错误上报（默认）；建议生
 **校准方法**：观察 ≥3 个月后按实际数据校准目标值与告警阈值（现维持下方初始口径）；初期形态
 （2026-09-16）：周期任务全 SUCCESS、HTTP 指标待流量积累。
 
+**校准工具（2026-12-14）**：`scripts/slo_calibrate.py` 聚合快照 JSONL（按 UTC 自然日保留最后一条），
+输出观测分布、数据成熟度（跨度与数据点均 ≥90 天）与目标建议；`--require-ready` 未达门槛退出 2，
+`--markdown` 生成可直接回填 [metrics.md](../metrics.md) 的表格。单测
+`tests/unit/common/test_slo_calibrate.py`。现有快照仅 2 个自然日（2026-09-17~18，之后采集中断），
+正式校准仍待累积满 90 天；首轮记录见 [metrics.md](../metrics.md) §七。
+
 **采集机制（A2，2026-09-17 上线）**：`ops/slo_snapshot_cron.sh` 每日（宿主 cron / systemd timer）
 调用 `scripts/slo_snapshot.py --append`，把快照追加进 JSONL（`SLO_SNAPSHOT_FILE`，默认
 `tmp/slo_snapshots.jsonl`）——HTTP/任务为进程累计口径，**跨重启的趋势**才有意义。
 接线有端到端测试守护（`tests/unit/common/test_slo_snapshot.py::TestCronScriptWiring`：
 stub 指标端点验证令牌透传与 JSONL 追加）。
+
+**2026-12-15 恢复**：原 LaunchAgent 已被清理，已重建 `com.xadmin.slo-snapshot`（每日 06:17），
+`EnvironmentVariables.PYTHON` 指向仓库 `.venv/bin/python`（macOS 系统 python 3.9 不支持
+`datetime.UTC`，首次恢复时曾因此失败）；已 `kickstart` 补采 1 点，快照累计 5 行。
 
 - **首次采集（2026-09-17）**：可用性 100.000%（23 请求）、P95 0.05s、任务成功率 99.89%（2831 任务）；
 - **第二次（同日，经 cron 脚本真实链路）**：可用性 100.000%（461 请求）、P95 0.01s、任务成功率 99.90%（3010 任务）；
@@ -123,8 +133,9 @@ launchctl kickstart -k gui/$(id -u)/com.xadmin.slo-snapshot     # 立即手动�
 tail -5 <仓库>/tmp/slo_cron.log                                 # 执行日志
 ```
 
-**校准触发**：采集跨度 ≥3 个月（约 ≥90 个数据点，2026-12 起季度巡检核对）→ 按实际数据
-回填目标值到下方表格与 [metrics.md](../metrics.md)。
+**校准触发**：采集跨度 ≥3 个月（约 ≥90 个数据点，2026-12 起季度巡检核对）→ 执行
+`python scripts/slo_calibrate.py --require-ready`，按实际数据回填目标值到下方表格与
+[metrics.md](../metrics.md)。
 
 ### SLO（初始口径，按实际基线校准并回填 metrics.md）
 
@@ -207,7 +218,7 @@ bash ops/oom_alert.sh
 | 今日 WARN | 102,447 → **已降噪**（96% = 缓存失效日志）| MagicCache/MagicCacheResponse 4 处 warning→debug |
 | 今日 ERROR | 415 | 含 404/权限类请求噪声 |
 | `unexpected_exception` | 累计 9,175 行（未按月切分）| 观察项 |
-| SLO 校准 | 按计划 2029-12（需运行期数据积累）| 本次登记端点启用与快照方法 |
+| SLO 校准 | 按计划 2029-12（需运行期数据积累）| 本次登记端点启用与快照方法；**2026-12-14 校准工具已就绪**（快照满 90 天即可回填，见 §三） |
 
 **发现与处置**：① 缓存失效日志高频 WARN → 降 debug；② decrypt（v1 观察）WARN 切换后归零；
 ③ **Redis 冻结韧性缺陷五轮修复**（§六）；④ metrics 死开关（修复 + 守护测试）。

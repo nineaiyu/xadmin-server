@@ -21,7 +21,7 @@ from common.utils.request import get_request_ip
 from mfa import recovery
 from mfa.backends import MFA_BACKEND_CLASSES, get_enabled_backends
 from mfa.backends.otp import OtpBackend
-from mfa.cache import OtpBindCache, UserConfirmStateCache
+from mfa.cache import OtpBindCache, UsedOtpCodeCache, UserConfirmStateCache
 from mfa.confirm import UserConfirmation
 from mfa.const import CONFIRM_TYPE_TTL_SETTING, ConfirmType
 from mfa.serializers import ConfirmSerializer, OtpBindConfirmSerializer, SendCodeSerializer
@@ -215,7 +215,8 @@ class UserOTPViewSet(GenericViewSet):
         绑定的落库动作同样要求密码二次确认：仅持有会话不足以接管登录因子。
         绑定成功同时生成一批恢复码（``data.recovery_codes``，明文仅此一次展示）。
         候选密钥未入库（check_code 依赖入库密钥），此处直接 verify_code；
-        同码重放绑定确认会被「已绑定」前置拦截，无重放收益。
+        但同样占用「同码一次」：确认成功后该动态码不可再用于登录/重新开启，
+        验码失败自动释放占位，不影响重试（``test`` 端点保持豁免，见其说明）。
         """
         user = request.user
         if _binding_disallowed(user, OtpBackend.name):
@@ -236,7 +237,12 @@ class UserOTPViewSet(GenericViewSet):
         block = MFABlockUtils(user.username, get_request_ip(request))
         if block.is_block():
             return ApiResponse(code=1001, detail=_("Too many failures, the account has been locked"))
-        if not OtpBackend.verify_code(secret, serializer.validated_data["code"]):
+        code = serializer.validated_data["code"]
+        used = UsedOtpCodeCache(user, code)
+        if not used.acquire():
+            return ApiResponse(code=1002, detail=_("The verification code has already been used"))
+        if not OtpBackend.verify_code(secret, code):
+            used.release()
             block.incr_failed_count()
             return ApiResponse(code=1002, detail=_("The OTP verification code is incorrect"))
         block.clean_failed_count()

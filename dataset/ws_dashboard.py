@@ -17,11 +17,11 @@ from typing import Any
 
 from asgiref.sync import async_to_sync
 from channels.db import database_sync_to_async
-from django.core.cache import cache
 from django.utils.translation import gettext_lazy as _
 
 from common.utils import get_logger
 from dataset.dashboard_data import build_dashboard_data_payload, load_visible_dashboard
+from dataset.utils.push_throttle import claim_push, mark_pushed, push_due
 from message.ws.base import AsyncJsonWebsocket
 from message.ws.protocol import MessageAction
 
@@ -64,33 +64,27 @@ def broadcast_dashboard_data_trigger(dashboard_pk: Any) -> None:
 
 def dashboard_push_due(dashboard_pk: Any, now: Any = None) -> bool:
     """beat 节流判定：距上次推送不足推送下限（10s）则跳过。"""
-    now = int(now if now is not None else time.time())
-    last = cache.get(dashboard_push_ts_key(dashboard_pk))
-    if last:
-        try:
-            if now - int(last) < MIN_DATA_PUSH_INTERVAL:
-                return False
-        except (TypeError, ValueError):
-            pass  # 脏值视同未推送，交由本轮重置
-    return True
+    return push_due(dashboard_push_ts_key(dashboard_pk), MIN_DATA_PUSH_INTERVAL, now)
 
 
 def mark_dashboard_pushed(dashboard_pk: Any, now: Any = None) -> None:
     """记录本轮推送时刻（离盘不落键：观察者上线后能尽快收到首帧）。"""
-    cache.set(dashboard_push_ts_key(dashboard_pk), int(now if now is not None else time.time()), DATA_PUSH_TS_TTL)
+    mark_pushed(dashboard_push_ts_key(dashboard_pk), DATA_PUSH_TS_TTL, now)
 
 
 def claim_dashboard_push(dashboard_pk: Any, now: Any = None) -> bool:
-    """原子占位一轮 beat 推送：并发扫描只有一个赢者（``cache.add`` 单命令语义）。
+    """抢占一轮仪表盘数据推送
 
-    与大屏 claim_screen_push 同款：占位键 TTL = 推送下限，到期自动放行下一轮。
+    与大屏 ``claim_screen_push`` 同款：判定 + 占位 + 时间戳收进一条 Lua 脚本（单次
+    Redis 往返）；后端不支持原子脚本时回退三步旧路径，语义不变。
     """
-    claimed: bool = cache.add(
+    return claim_push(
         dashboard_push_claim_key(dashboard_pk),
-        int(now if now is not None else time.time()),
+        dashboard_push_ts_key(dashboard_pk),
         MIN_DATA_PUSH_INTERVAL,
+        DATA_PUSH_TS_TTL,
+        now,
     )
-    return claimed
 
 
 class DashboardDataNotify(AsyncJsonWebsocket):

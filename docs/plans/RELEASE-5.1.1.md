@@ -4,8 +4,8 @@
 > 阿里云镜像双平台同步成功；GitHub Actions 的 push 门禁与 tag 构建全部 success
 > （基座镜像 workflow 一次 QEMU 抖动已登记 §六）。
 > 本版为 5.1.0 之后的**补丁版本**，无表结构变更（未新增迁移），但**菜单 / 授权种子有变更**，
-> 升级后需 `post_upgrade` 复灌。**目标机干净安装 / 升级实测未执行**（本机为 macOS，
-> 安装器拒绝 Darwin；需在 Linux 目标机补测）。
+> 升级后需 `post_upgrade` 复灌。目标机干净安装 / 升级实测已于 2026-12-14 在 Linux 目标机完成
+> （见 §三 / §五）。
 > 上游背景：5.1.0 发布后累积的菜单权限种子修复、大屏导出与嵌页兼容改动先在 main 验证，
 > 以补丁版本收口交付。
 
@@ -14,7 +14,7 @@
 **已发布（2026-12-12）**。本版主体是**菜单与授权种子修复**、**大屏快照导出增强**与
 **同源 iframe 嵌页兼容**；前后端均无数据库迁移，`migrate` 无待应用，存量 5.x 库直接升级，
 不涉及清库 / 回灌。本机已用 `xadmin-server:5.1.1` 镜像在全新库完成迁移与健康检查；
-目标机干净安装 / 升级实测仍待补（见 §五）。
+目标机干净安装 / 5.1.0 → 5.1.1 / 4.2.5 legacy 升级已于 2026-12-14 补测完成（见 §三 / §五）。
 
 ## 二、改动清单
 
@@ -45,8 +45,8 @@
 | 后端单测 / 静态 | GitHub Actions `Unit Tests` / `Lint Code`（main `85aec46b`） | ✅ 均 success |
 | 前端单测 / 类型 / Lint | GitHub Actions `Lint Code`（main `84485e30f`，含 vitest / typecheck / eslint / `check:*`） | ✅ success（契约校验改为检出服务端 main 后通过） |
 | 前端 E2E | GitHub Actions `E2E Tests`（main `84485e30f`，matrix 分片 + smoke / visual） | ✅ success |
-| 目标机干净安装 | 安装器 `./xadmin.sh install && start` | ⬜ 未执行（本机 macOS 无法运行安装器，需 Linux 目标机补测） |
-| 目标机升级 | `./xadmin.sh upgrade v5.1.1`（自 5.1.0 库） | ⬜ 未执行（含 `post_upgrade` 种子复灌与备份证据，需 Linux 目标机补测） |
+| 目标机干净安装 | 安装器 `./xadmin.sh install && start` | ✅ 已完成（2026-12-14，远端 CentOS 7.9）：`CURRENT_VERSION=5.1.1`，容器全部 healthy，health 全 true |
+| 目标机升级 | `./xadmin.sh upgrade v5.1.1`（自 5.1.0 库） | ✅ 已完成（2026-12-14，远端）：备份 → 升级 → `post_upgrade`，health 全 true；另复跑 4.2.5 legacy 原地升级（PG16→17 + legacy_align，`upgrade_check=up-to-date`） |
 
 ## 四、发布步骤（tag 顺序）
 
@@ -80,8 +80,11 @@ installer `9510129`。
 | 安装包 | `xadmin-installer-v5.1.1.tar.gz` 内 `static.env` 为 `export VERSION=5.1.1`；`md5 -q` = `4090fbe0f576ef0978542611c2513b72`，与 Release 的 `.md5` 一致 |
 | Release 资产 | server：`openapi.json`（3.99 MB）/ `sbom-server.cdx.json` / `quick_start.sh`；client：tar.gz（6.98 MB）+ `.md5` + SBOM；docs：tar.gz（4.48 MB）+ `.md5`；installer：tar.gz（142 KB）+ `.md5`；web 仅镜像 |
 | 本机镜像冒烟 | 从阿里云拉取 `xadmin-server:5.1.1`（arm64，digest 与索引一致）挂载临时配置，在全新库执行 `migrate` → `OK`；`/api/common/api/health` 返回 `status/db/redis/storage = true`，`celery = false`（未起 worker，属预期） |
-| 目标机干净安装 | ⬜ 未执行：本机 macOS 无 Linux 目标机，安装器 `xadmin.sh` 拒绝 Darwin；需按发布 checklist 在 CentOS / Linux 目标机补测 |
-| 目标机升级 | ⬜ 未执行：同上；需补 `upgrade v5.1.1`（自 5.1.0）、`post_upgrade`、备份与回滚证据 |
+| 目标机干净安装 | ✅ 已完成（2026-12-14）：远端 CentOS 7.9 执行 `./xadmin.sh install && ./xadmin.sh start`，`CURRENT_VERSION=5.1.1`，server/web/celery/PG/Redis 全部 healthy，health 全 true |
+| 目标机升级 | ✅ 已完成（2026-12-14）：远端 5.1.0 → 5.1.1（`./xadmin.sh upgrade v5.1.1`，含 DB/配置备份与 `post_upgrade`）health 全 true；另以 4.2.5 旧库复跑 `INPLACE_ALIGN=1 ./xadmin.sh upgrade v5.1.1`，PG16→17、`legacy_align`、`upgrade_check=up-to-date` |
+
+> 目标机实测环境：192.168.0.111（CentOS 7.9 / 6C / 7G / Docker 27.2.0）。细节与 k6 首轮见
+> 工作区巡检报告 §17.5（临时文档，不随仓库提交）。
 
 ## 六、已知边界与遗留
 
@@ -94,8 +97,8 @@ installer `9510129`。
   lockfile 当日此前 9 次均成功，版本号变更不改变依赖解析，判定为 QEMU 模拟抖动。
   `Dockerfile` 仍固定上一成功基座 `20261212_102926`，本次 tag 构建全部成功，发布不受影响；
   如需清理红灯可手动重跑该 workflow。
-- **目标机实测缺口**：本机为 macOS，安装器明确拒绝 Darwin，5.1.1 的干净安装与 5.1.0 → 5.1.1
-  升级需在 Linux 目标机按发布 checklist 补做并在 §五 回填。
+- **目标机实测已收口（2026-12-14）**：Linux 目标机完成 5.1.1 干净安装、5.1.0 → 5.1.1 升级、
+  4.2.5 legacy 原地升级（PG16→17 + `legacy_align` + `upgrade_check=up-to-date`），证据见 §三 / §五。
 - 安装器 `static.env` 仓库内仍为 `dev`（约定），由 release tarball 打包时按 tag 注入。
 
 ## 七、发布链路两处热修（2026-12-12）
@@ -147,8 +150,8 @@ installer `9510129`。
 **5. 构建溯源（attestation）**
 
 公开 API 可查到两个镜像索引摘要的 attestation（`/repos/<repo>/attestations/sha256:<digest>`
-均返回记录）。本机 `gh` 未登录（`GH_TOKEN` 缺失），`gh attestation verify` 未执行；待登录后按
-`docs/ops/kernel-release.md` §六 补跑并回填：
+均返回记录）。本机 `gh` 未登录（`GH_TOKEN` 缺失），`gh attestation verify` 未执行；
+2026-12-14 复核仍未登录，待登录后按 `docs/ops/kernel-release.md` §六 补跑并回填：
 
 ```shell
 gh attestation verify oci://docker.io/nineaiyu/xadmin-server@sha256:0643fa9b... -R nineaiyu/xadmin-server

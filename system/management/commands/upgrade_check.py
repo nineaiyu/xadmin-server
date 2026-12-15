@@ -22,7 +22,7 @@
   任何已发布版本，判定仅作兼容保留；按标准流程升级（``migrate`` → ``post_upgrade``）。
 
 表结构体检分两步：先找**缺失**的表 / 列，再比对定长 varchar 列的**长度**（同名迁移被改写时
-表与列都不缺、只有列定义停旧，缺表缺列检查看不见，见 ``system/utils/platform/schema_drift.py``）。
+表与列都不缺、只有列定义停旧，缺表缺列检查看不见，见 ``system/services/schema_drift.py``）。
 
 退出码：0 = 可继续升级（``up-to-date`` / ``needs-migrate`` / ``legacy-inplace-capable`` /
 ``legacy-chain-reconcilable``）；1 = 需人工介入（``schema-drift`` / ``legacy-chain`` /
@@ -34,8 +34,8 @@ from typing import Any
 
 from django.core.management.base import BaseCommand
 
-from system.utils.platform.migration_ledger import collect_migration_ledger, collect_schema_ledger
-from system.utils.platform.schema_drift import collect_column_drift
+from system.services.migration_ledger import collect_migration_ledger, collect_schema_ledger
+from system.services.schema_drift import collect_column_drift
 
 DETAIL_LIMIT = 10
 

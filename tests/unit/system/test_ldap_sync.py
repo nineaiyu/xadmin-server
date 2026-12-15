@@ -57,18 +57,21 @@ def sync_on(settings):
 
 @pytest.fixture
 def stub_directory(monkeypatch):
-    """按 search_base 路由假搜索结果。"""
+    """按 search_base 路由假搜索结果；``batch_size`` 可控制流式批大小。"""
     holder = {"by_base": {}}
 
-    def fake_search(conn, search_base, search_filter, attributes, config=None):
-        return holder["by_base"].get(search_base, [])
+    def fake_batches(conn, search_base, search_filter, attributes, config=None, batch_size=None):
+        entries = holder["by_base"].get(search_base, [])
+        size = holder.get("batch_size") or max(len(entries), 1)
+        for index in range(0, len(entries), size):
+            yield entries[index : index + size]
 
     # 连接桩接受 config 快照参数（测试连接按表单快照显式传参）
     monkeypatch.setattr(ldap_sync, "service_connection", lambda config=None: FakeConn())
-    monkeypatch.setattr(ldap_sync, "paged_search_entries", fake_search)
+    monkeypatch.setattr(ldap_sync, "iter_paged_search_batches", fake_batches)
     # 部门/用户同步实现位于 sync_dir（sync.py 仅再导出），连接桩须同时挂钩两侧绑定
     monkeypatch.setattr(sync_dir, "service_connection", lambda config=None: FakeConn(), raising=False)
-    monkeypatch.setattr(sync_dir, "paged_search_entries", fake_search, raising=False)
+    monkeypatch.setattr(sync_dir, "iter_paged_search_batches", fake_batches, raising=False)
     return holder
 
 
@@ -143,6 +146,49 @@ class TestUserSync:
         assert summary["skipped_users"] == 1
         assert not UserInfo.objects.filter(username="alice").exists()
 
+    def test_multi_batch_creates_all_users(self, sync_on, stub_directory):
+        """流式分批：每批独立提交，跨批条目全部落库且总数正确。"""
+        stub_directory["batch_size"] = 2
+        stub_directory["by_base"][PEOPLE_BASE] = [
+            user_entry(f"cn=multi{i},ou=people,dc=corp,dc=com", f"multi{i}") for i in range(5)
+        ]
+        summary = ldap_sync.run_ldap_sync()
+        assert summary["created_users"] == 5
+        assert summary["total_entries"] == 5
+        assert UserInfo.objects.filter(username__startswith="multi").count() == 5
+
+    def test_multi_batch_updates_bound_users(self, sync_on, stub_directory):
+        """流式分批：后续批次的既有绑定同样能被预取并更新（不是只查全量一次）。"""
+        stub_directory["batch_size"] = 1
+        for index in range(2):
+            user = UserInfo.objects.create_user(username=f"bound{index}", nickname="Old")
+            user.set_unusable_password()
+            user.save()
+            LdapUserBinding.objects.create(user=user, dn=f"cn=bound{index},ou=people,dc=corp,dc=com")
+        stub_directory["by_base"][PEOPLE_BASE] = [
+            user_entry(f"cn=bound{index},ou=people,dc=corp,dc=com", f"bound{index}", cn=f"New{index}")
+            for index in range(2)
+        ]
+        summary = ldap_sync.run_ldap_sync()
+        assert summary["updated_users"] == 2
+        assert UserInfo.objects.get(username="bound0").nickname == "New0"
+        assert UserInfo.objects.get(username="bound1").nickname == "New1"
+
+    def test_below_min_entries_skips_processing(self, sync_on, stub_directory):
+        """空目录保护对流式生效：未达最小条目数时整轮不写、不执行 missing 策略。"""
+        user = UserInfo.objects.create_user(username="ghost-min", nickname="Ghost")
+        user.set_unusable_password()
+        user.save()
+        LdapUserBinding.objects.create(user=user, dn="cn=ghost-min,ou=people,dc=corp,dc=com")
+        sync_on.LDAP_SYNC_MIN_ENTRIES = 2
+        stub_directory["by_base"][PEOPLE_BASE] = [user_entry("cn=alive,ou=people,dc=corp,dc=com", "alive")]
+        summary = ldap_sync.run_ldap_sync()
+        assert summary["total_entries"] == 1
+        assert summary["created_users"] == 0
+        assert summary["deactivated_users"] == 0
+        user.refresh_from_db()
+        assert user.is_active is True
+
 
 class TestDisableOwnership:
     """停用归属：本地停用不被同步撤销，只有同步发起的停用才随目录恢复自动启用。"""
@@ -201,6 +247,19 @@ class TestMissingPolicy:
         user.refresh_from_db()
         assert user.is_active is False
         assert user.deleted_at is None
+
+    def test_multi_batch_missing_policy(self, sync_on, stub_directory):
+        """流式分批下 seen_dns 跨批累积：只对真正消失的绑定执行策略。"""
+        user = self._prepare(sync_on)
+        stub_directory["batch_size"] = 1
+        stub_directory["by_base"][PEOPLE_BASE] = [
+            user_entry("cn=alive1,ou=people,dc=corp,dc=com", "alive1"),
+            user_entry("cn=alive2,ou=people,dc=corp,dc=com", "alive2"),
+        ]
+        summary = ldap_sync.run_ldap_sync()
+        assert summary["deactivated_users"] == 1
+        user.refresh_from_db()
+        assert user.is_active is False
 
     def test_deactivate_marks_sync_flag(self, sync_on, stub_directory):
         """消失策略的停用由同步发起：置停用标志，目录回退时可自动恢复。"""

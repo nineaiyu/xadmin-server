@@ -90,6 +90,24 @@ class TestRetrySemanticsPreserved:
         _issue(target, "222222")
         assert SendAndVerifyCodeUtil(target).verify("222222") is True
 
+    def test_failed_attempts_survive_resend(self):
+        """重发不重置失败计数：防止用「重发」无限刷新试码次数。"""
+        target = "verify_resend_attempts"
+        util = SendAndVerifyCodeUtil(target, code="123456", backend="email", dryrun=True)
+        util.gen_and_send()
+        for _ in range(4):
+            with pytest.raises(CodeError):
+                SendAndVerifyCodeUtil(target).verify("000000")
+
+        # 模拟重发新码（直接写缓存避开发送限流；重发路径本身不改失败计数）
+        cache.set(util.key, "654321", util.timeout)
+        with pytest.raises(CodeError):
+            SendAndVerifyCodeUtil(target).verify("111111")
+
+        # 第 5 次失败已作废当前码：新码正确也判过期（计数若被重发清零，这里会通过）
+        with pytest.raises(CodeExpired):
+            SendAndVerifyCodeUtil(target).verify("654321")
+
 
 class TestSendRateIsAtomic:
     """发送间隔限流必须是原子占位：并发发码只允许一方真正发出。"""

@@ -20,6 +20,11 @@ EXPECTED = {
         "idx_oplog_mod_obj_created",
         "idx_oplog_path",
         "idx_oplog_token_created",
+        # icontains 检索（pg_trgm）与完整 IP 等值检索（B-tree）
+        "idx_oplog_path_trgm",
+        "idx_oplog_module_trgm",
+        "idx_oplog_system_trgm",
+        "idx_oplog_ip",
     },
     UserLoginLog: {"idx_loginlog_created"},
     UploadFile: {"idx_uploadfile_tmp_created", "idx_uploadfile_md5sum"},

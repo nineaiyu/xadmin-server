@@ -20,7 +20,7 @@ from approval.services.approval.display import user_display
 
 from . import engine
 from .conditions import _split_values
-from .constants import _models, _users
+from .constants import _models, _users, normalize_task_pk
 
 # 人工催办节流窗口（秒）：同一实例内申请人在窗口内重复催办只发一次通知
 URGE_THROTTLE_SECONDS = 600
@@ -32,6 +32,10 @@ def urge_instance(instance: Any, user: Any, message: str = "") -> Any:
     - 仅申请人本人（或超管）、仅 PENDING 实例；
     - 通知对象 = 当前节点的待办任务处理人；无可催对象时拒绝（不占用节流窗口）；
     - 节流：同一实例 URGE_THROTTLE_SECONDS 内只发一次（防刷通知，缓存键随实例）。
+
+    守卫顺序与 ``engine._locked_pending_instance`` 不同（先判身份再判状态，且不进
+    行锁）：催办是无状态写入的提醒动作，不需要与审批推进串行化，身份优先的文案对
+    「非申请人点催办」更准确。两者刻意不合并，改动任一处请同时保留各自文案优先级。
     """
     ApprovalInstance, ApprovalNodeTask = _models().Instance, _models().Task
 
@@ -64,7 +68,7 @@ def add_sign(instance: Any, user: Any, usernames: Any, comment: str = "") -> Any
     权限：当前节点任一任务的处理人/被指派人或超管；不能加签申请人本人。
     并发安全：实例行锁使加签与同时发生的审批推进串行化（不会加到已被推进/终结的节点）。
     """
-    ApprovalInstance, ApprovalNodeTask = _models().Instance, _models().Task
+    ApprovalNodeTask = _models().Task
     UserInfo = _users()
 
     names = _split_values(usernames)
@@ -73,17 +77,13 @@ def add_sign(instance: Any, user: Any, usernames: Any, comment: str = "") -> Any
 
     with transaction.atomic():
         # 锁实例行并在锁内重新读取（状态与当前节点以锁内版本为准）
-        instance = ApprovalInstance.objects.select_for_update().filter(pk=instance.pk).first()
-        if instance is None:
-            return False, str(_("The application does not exist"))
-        if instance.status != ApprovalInstance.Status.PENDING:
-            return False, str(_("Only pending applications can be counter-signed"))
-        if instance.current_node_id is None:
-            return False, str(_("The application has no active node"))
-
-        node = instance.current_node
-        if node.node_type != node.NodeType.APPROVAL:
-            return False, str(_("Counter-sign is not supported while the application is in parallel branches"))
+        instance, node, error = engine._locked_pending_instance(
+            instance,
+            status_error=str(_("Only pending applications can be counter-signed")),
+            parallel_error=str(_("Counter-sign is not supported while the application is in parallel branches")),
+        )
+        if error:
+            return False, error
         if node.approve_type == node.ApproveType.OR:
             # 或签节点下任一审批人通过即流转，加签对「谁能推动节点」没有约束力
             # （新候选也会随首个通过被作废），语义弱化到没有意义 → 明确拒绝并给出替代路径
@@ -154,20 +154,16 @@ def remove_sign(instance: Any, user: Any, task_pk: Any, comment: str = "") -> An
       否则已达标节点会挂起，剩余待办人的一票否决会把已满足比例的申请整单驳回；
     - 权限：当前节点任一任务的处理人/被指派人或超管；实例行锁与审批推进互斥。
     """
-    ApprovalInstance, ApprovalNodeTask = _models().Instance, _models().Task
+    ApprovalNodeTask = _models().Task
 
     with transaction.atomic():
-        instance = ApprovalInstance.objects.select_for_update().filter(pk=instance.pk).first()
-        if instance is None:
-            return False, str(_("The application does not exist"))
-        if instance.status != ApprovalInstance.Status.PENDING:
-            return False, str(_("Only pending applications can be counter-signed"))
-        if instance.current_node_id is None:
-            return False, str(_("The application has no active node"))
-
-        node = instance.current_node
-        if node.node_type != node.NodeType.APPROVAL:
-            return False, str(_("Counter-sign is not supported while the application is in parallel branches"))
+        instance, node, error = engine._locked_pending_instance(
+            instance,
+            status_error=str(_("Only pending applications can be counter-signed")),
+            parallel_error=str(_("Counter-sign is not supported while the application is in parallel branches")),
+        )
+        if error:
+            return False, error
         if node.approve_type == node.ApproveType.OR:
             return False, str(
                 _(
@@ -183,6 +179,10 @@ def remove_sign(instance: Any, user: Any, task_pk: Any, comment: str = "") -> An
         if not (is_participant or user.is_superuser):
             return False, str(_("Only the current node approvers can counter-sign"))
 
+        task_pk = normalize_task_pk(task_pk)
+        if task_pk is None:
+            # 主键形态非法：与视图层同口径按「任务不存在」拒绝，畸形串不送进 ORM
+            return False, str(_("The task does not exist"))
         task = ApprovalNodeTask.objects.filter(pk=task_pk, instance=instance).first()
         if task is None:
             return False, str(_("The task does not exist"))

@@ -26,6 +26,7 @@ from dataset.screen_data import (
     load_datasets,
 )
 from dataset.utils.dataset import filter_layout_for_user
+from dataset.utils.memo import frame_memo_scope
 
 
 def load_visible_dashboard(user: Any, dashboard_pk: Any) -> Any:
@@ -100,25 +101,28 @@ def build_dashboard_data_payload(user: Any, dashboard: Any) -> dict[str, Any]:
     result_cache: dict[tuple[str, ...], dict[str, Any]] = {}
     cards: list[dict[str, Any]] = []
     errors: list[dict[str, Any]] = []
-    for ref in refs:
-        cache_key = (
-            ref["dataset"],
-            ref["kind"],
-            ref["chart_type"],
-            ref["group_by"],
-            ref["metric"],
-            ref["date_trunc"],
-            ref["value_field"],
-        )
-        try:
-            if cache_key in result_cache:
-                data = result_cache[cache_key]
-            else:
-                data = execute_card(ref, user, datasets.get(ref["dataset"]))
-                result_cache[cache_key] = data
-            cards.append({"card": ref["card"], "kind": ref["kind"], "data": data})
-        except Exception as exc:  # noqa: BLE001 单卡失败只记 errors，不中断整帧（旧链路单卡 4xx 同语义）
-            errors.append({"card": ref["card"], "detail": error_detail(exc)})
+    # 整帧聚合作用域：白名单 / 字段权限在帧内只解析一次（WS 推送无请求对象，
+    # 否则每张卡都要重查一遍，见 dataset.utils.memo.frame_memo_scope）
+    with frame_memo_scope():
+        for ref in refs:
+            cache_key = (
+                ref["dataset"],
+                ref["kind"],
+                ref["chart_type"],
+                ref["group_by"],
+                ref["metric"],
+                ref["date_trunc"],
+                ref["value_field"],
+            )
+            try:
+                if cache_key in result_cache:
+                    data = result_cache[cache_key]
+                else:
+                    data = execute_card(ref, user, datasets.get(ref["dataset"]))
+                    result_cache[cache_key] = data
+                cards.append({"card": ref["card"], "kind": ref["kind"], "data": data})
+            except Exception as exc:  # noqa: BLE001 单卡失败只记 errors，不中断整帧（旧链路单卡 4xx 同语义）
+                errors.append({"card": ref["card"], "detail": error_detail(exc)})
     return {
         "dashboard": str(dashboard.pk),
         "cards": cards,

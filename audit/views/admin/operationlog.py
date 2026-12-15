@@ -16,7 +16,7 @@ from rest_framework.request import Request
 from audit.models import OperationLog
 from audit.serializers.log import OperationLogListSerializer, OperationLogSerializer
 from common.core.config import SysConfig
-from common.core.filter import BaseFilterSet, ControlledLookupFilterBackend, PkMultipleFilter
+from common.core.filter import BaseFilterSet, ControlledLookupFilterBackend, IPAddressSearchFilter, PkMultipleFilter
 from common.core.modelset import DetailAction, OnlyExportDataAction, OnlyListModelSet
 from common.core.pagination import KeysetPageNumber
 from common.core.permission import get_user_permission_codes
@@ -25,7 +25,7 @@ from common.core.response import API_SUCCESS_CODE, ApiResponse
 
 
 class OperationLogFilter(BaseFilterSet):
-    ipaddress = filters.CharFilter(field_name="ipaddress", lookup_expr="icontains")
+    ipaddress = IPAddressSearchFilter(field_name="ipaddress")
     system = filters.CharFilter(field_name="system", lookup_expr="icontains")
     path = filters.CharFilter(field_name="path", lookup_expr="icontains")
     module = filters.CharFilter(field_name="module", lookup_expr="icontains")

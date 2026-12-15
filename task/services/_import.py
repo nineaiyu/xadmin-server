@@ -261,6 +261,9 @@ def _finalize_import(
     from task.models.import_ import ImportRecord
     from task.utils.import_progress import clear_import_progress
 
+    # 失败率超限中止走正常返回路径（aborted=True，外层事务已回滚，成功行归零），
+    # 通知必须按失败口径——否则站内信标题/颜色写「操作成功」而记录是 FAILURE
+    succeeded = bool(state) and not aborted
     try:
         record.total = total
         record.success_rows = 0 if aborted else success_rows
@@ -306,8 +309,8 @@ def _finalize_import(
                     {
                         "task_name": record.name,
                         "view_doc": record.module or record.name,
-                        "state": state,
-                        "status": _("Operation successful") if state else _("Operation failed"),
+                        "state": succeeded,
+                        "status": _("Operation successful") if succeeded else _("Operation failed"),
                         "tasks": [
                             {
                                 "task_id": str(record.pk),

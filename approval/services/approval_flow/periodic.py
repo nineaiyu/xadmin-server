@@ -247,6 +247,7 @@ def execute_timeout_actions(now: Any = None, batch_size: int = 200) -> dict[str,
     """节点超时自动动作：timeout_action 非空的 PENDING 任务到点后由系统按分支处理。
 
     分支（ApprovalFlowNode.TimeoutAction）：
+
     - ``approve``：系统自动通过该任务，节点结算与人工通过同口径（或签推进 / 会签齐票 /
       比例达标）；会签场景其余候选人仍需处理，不整单放行；
     - ``reject``：系统自动驳回整单（终态 REJECTED，Webhook/业务回调/申请人通知齐全）；

@@ -28,9 +28,9 @@ class TrigramIndex:
     name: str
 
 
-# 检索加速清单：用户/文件/审批单/请假（检索面向使用者且表随业务增长）
-# 表名为现名（各域默认表名，与初始迁移建表名一致）；迁移侧快照（identity/system/approval
-# 三个 0001 的模型 Meta）与本清单的漂移由 tests/unit/system/test_search_indexes.py 守护
+# 检索加速清单：用户/文件/审批单/请假/操作日志（检索面向使用者或排障入口，表随业务增长）
+# 表名为现名（各域默认表名，与初始迁移建表名一致）；迁移侧快照（identity/system/approval/audit
+# 各域迁移中的模型索引定义）与本清单的漂移由 tests/unit/system/test_search_indexes.py 守护
 SEARCH_TRGM_INDEXES = (
     TrigramIndex("identity_userinfo", "username", "idx_userinfo_username_trgm"),
     TrigramIndex("identity_userinfo", "nickname", "idx_userinfo_nickname_trgm"),
@@ -41,15 +41,19 @@ SEARCH_TRGM_INDEXES = (
     TrigramIndex("approval_approvalrequest", "module", "idx_approval_module_trgm"),
     TrigramIndex("approval_approvalrequest", "object_pk", "idx_approval_object_pk_trgm"),
     TrigramIndex("approval_leave", "reason", "idx_leave_reason_trgm"),
+    TrigramIndex("audit_operationlog", "path", "idx_oplog_path_trgm"),
+    TrigramIndex("audit_operationlog", "module", "idx_oplog_module_trgm"),
+    TrigramIndex("audit_operationlog", "system", "idx_oplog_system_trgm"),
 )
 
 # 豁免清单（(表, 字段) → 理由）：覆盖守护要求每个检索字段要么在索引清单、要么在此登记
 SEARCH_TRGM_EXEMPT = {
     ("identity_deptinfo", "name"): "小表（部门千级以内），顺序扫描成本可忽略",
     ("identity_deptinfo", "code"): "小表（部门千级以内），顺序扫描成本可忽略",
-    ("audit_operationlog", "path"): "写热表（每请求落审计）+ 超管低频检索，维持索引评审既有结论",
-    ("audit_operationlog", "module"): "写热表（每请求落审计）+ 超管低频检索，维持索引评审既有结论",
-    ("audit_operationlog", "ipaddress"): "写热表（每请求落审计）+ 超管低频检索，维持索引评审既有结论",
+    ("audit_operationlog", "ipaddress"): (
+        "inet 类型不支持 gin_trgm；完整 IP 由 IPAddressSearchFilter 改走 idx_oplog_ip B-tree 等值，"
+        "部分串 icontains 保持原语义（低频检索）"
+    ),
     ("system_tag", "name"): "小表（管理配置类，百级以内），顺序扫描成本可忽略",
     ("system_tag", "remark"): "小表（管理配置类，百级以内），顺序扫描成本可忽略",
     ("identity_post", "name"): "小表（岗位管理类，百级以内），顺序扫描成本可忽略",

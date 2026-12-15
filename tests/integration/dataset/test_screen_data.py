@@ -578,8 +578,9 @@ class TestPushScreenDataTask:
         monkeypatch.setattr("dataset.ws_screen.broadcast_screen_data_trigger", lambda pk: triggered.append(str(pk)))
         assert push_screen_data() == 0
         assert triggered == []
-        # 离屏不落节流键：观众上线后能尽快收到首帧
+        # 离屏不落节流键（占位与时间戳都不写）：观众上线后能尽快收到首帧
         assert cache.get(screen_push_ts_key(screen.pk)) is None
+        assert cache.get(screen_push_claim_key(screen.pk)) is None
 
     def test_online_screen_triggered_then_throttled(self, dashboard_a, superuser, monkeypatch):
         screen = _make_screen(superuser, [dashboard_a])
@@ -846,29 +847,34 @@ class TestTriggerMerge:
 
 
 class TestBeatPushAtomicClaim:
-    """beat 侧推送权占位：cache.add 单命令完成「查占用 + 占用」，并发扫描只有一个赢者。"""
+    """beat 侧推送权占位：单次 Redis 往返完成「节流判定 + 占位 + 时间戳」，并发只有一个赢者。"""
 
-    def test_claim_add_semantics(self, dashboard_a, superuser):
+    def test_claim_semantics_first_wins_then_throttled(self, dashboard_a, superuser):
         screen = _make_screen(superuser, [dashboard_a])
         assert claim_screen_push(screen) is True
-        # 占位期内重复占位落选（原子性：不存在 GET→SET 之间的双占窗口）
+        # 占位与时间戳在同一次往返里落库：窗口内重复占位落选（不再有 GET→SET 的双占窗口）
         assert claim_screen_push(screen) is False
+        # 仅删占位键仍被时间戳拦住（两把锁同到期）；时间戳也过期才放行下一轮
         cache.delete(screen_push_claim_key(screen.pk))
+        assert claim_screen_push(screen) is False
+        cache.delete(screen_push_ts_key(screen.pk))
         assert claim_screen_push(screen) is True
 
-    def test_preclaimed_screen_skips_broadcast(self, dashboard_a, superuser, monkeypatch):
-        """并发赢者已占位时，落选 beat 不广播（占用键存在即跳过本轮）。"""
+    def test_winner_claim_blocks_loser_and_keeps_timestamp(self, dashboard_a, superuser, monkeypatch):
+        """并发赢者已占位时，落选 beat 不广播、也不推进赢者的时间戳。"""
         screen = _make_screen(superuser, [dashboard_a])
         layer = get_channel_layer()
         consumer, _captured, _closed = _make_consumer(layer, superuser, screen.pk)
         async_to_sync(consumer.connect)()
-        assert claim_screen_push(screen) is True  # 模拟并发赢者先占位
+        assert claim_screen_push(screen) is True  # 模拟并发赢者先占位（同时落时间戳）
+        winner_ts = cache.get(screen_push_ts_key(screen.pk))
+        assert isinstance(winner_ts, int)
         triggered = []
         monkeypatch.setattr("dataset.ws_screen.broadcast_screen_data_trigger", lambda pk: triggered.append(str(pk)))
         assert push_screen_data() == 0
         assert triggered == []
-        # 落选者也不推进 last_push 节流键，赢家周期不受影响
-        assert cache.get(screen_push_ts_key(screen.pk)) is None
+        # 落选者不推进 last_push 时间戳，赢家周期不受影响
+        assert cache.get(screen_push_ts_key(screen.pk)) == winner_ts
 
     def test_winner_broadcasts_then_marks(self, dashboard_a, superuser, monkeypatch):
         screen = _make_screen(superuser, [dashboard_a])

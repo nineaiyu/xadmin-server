@@ -66,7 +66,7 @@
 | print.ts 前端打印 | 零依赖，待有打印需求时引入 |
 | 二开脚手架 | 已评估不立项；复评条件：教程章节再增 / 出现多人协作诉求。注意 G7 代码生成器属「一次性代码生成」而非运行期脚手架，不改变本项结论 |
 
-**挂起项**：Q3 Renovate main 补跑验收——`renovate.yml` 原先仅在 dev，非默认分支 dispatch 返回 404、cron 不生效；**2026-10-23 复核：main 已合并 dev，恢复条件已满足**，随下一补丁发布窗口执行 `gh workflow run renovate.yml -R nineaiyu/xadmin-server` 与 client 同名 workflow 补跑验收。
+**挂起项**：Q3 Renovate main 补跑验收——`renovate.yml` 原先仅在 dev，非默认分支 dispatch 返回 404、cron 不生效；**2026-10-23 复核：main 已合并 dev，恢复条件已满足**，随下一补丁发布窗口执行 `gh workflow run renovate.yml -R nineaiyu/xadmin-server` 与 client 同名 workflow 补跑验收。**2026-12-14 复核：dev → main 已对齐（server `f82b0838` / client `8ec0513fe`），但本机 `gh` 未登录，补跑仍待 gh 登录后执行。**
 
 ## 工作纪律红线（长期有效）
 

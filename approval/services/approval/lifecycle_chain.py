@@ -17,7 +17,13 @@ from .queries import invalidate_pending_count_cache
 
 
 def _approve_chain(approval: Any, user: Any, comment: str) -> Any:
-    """多级链通过：标记当前级 → 推进下一级；末级通过才落整单终态（供 approve_request 调用）。"""
+    """多级链通过：标记当前级 → 推进下一级；末级通过才落整单终态（供 approve_request 调用）。
+
+    ``ApprovalRequestStep.approver/acted_at`` 是**展示用**的「最近处理人」快照：或签
+    与只有一名候选人的级次即该级的实际审批人，会签未齐票时会被每票覆盖成最后一人。
+    权威留痕是 ``ApprovalRequestStepAction``（逐人一行，受 ``(step, approver)`` 唯一
+    约束），统计与审计一律以动作行为准；不要用 step.approver 判定「谁通过了本级」。
+    """
     from django.db import transaction
     from django.utils import timezone
 
@@ -64,7 +70,9 @@ def _approve_chain(approval: Any, user: Any, comment: str) -> Any:
         if not created:
             return False, _("You have already handled the current level")
         if step.approve_type == ApprovalRequestStep.ApproveType.AND:
-            # 会签：全员通过才推进；未齐时该级保持 PENDING（当前级不变，等待其余候选人）
+            # 会签：全员通过才推进；未齐时该级保持 PENDING（当前级不变，等待其余候选人）。
+            # step.approver 随之被每票覆盖为最后一人（展示用快照，见本函数 docstring），
+            # 逐人留痕以 ApprovalRequestStepAction 为准。
             approved_count = step.actions.filter(status=ApprovalRequestStepAction.Status.APPROVED).count()
             required = step.assignees.count()
             if approved_count < required:

@@ -2,6 +2,7 @@
 # -*- coding:utf-8 -*-
 """全量审批流引擎：常量与模型按需取数。"""
 
+import uuid
 from types import SimpleNamespace
 from typing import Any
 
@@ -68,3 +69,17 @@ def _delegations() -> Any:
     from approval.models import ApprovalDelegation
 
     return ApprovalDelegation
+
+
+def normalize_task_pk(task_pk: Any) -> Any:
+    """任务主键归一：非法形态返回 None（调用方按「任务不存在」拒绝）。
+
+    引擎入口同时被视图层、定时任务与二开代码直接调用：畸形串直接进 ``filter`` 会在
+    查询集求值时抛 Django ``ValidationError``（DRF 异常处理器覆盖不到 → 500），``None``
+    则会撞上「不能把 None 当查询值」。此处与视图层 ``_resolve_task`` 同口径先归一主键，
+    畸形值不送进 ORM。
+    """
+    try:
+        return uuid.UUID(str(task_pk))
+    except (AttributeError, TypeError, ValueError):
+        return None

@@ -126,7 +126,7 @@
 | 1 | ~~工作区改动复核入库~~ | **已完成（2026-10-09）**：server `35d8e0dc` / `45c3c8a8` + installer `3348910` 入库并推送；门禁全量复验通过 |
 | 2 | ~~F6 容器化测试验收终判~~ | **已完成（2026-10-09）：通过（达标）**——时长 ✅ + 9 个红 run 全部分诊收敛（零真库基建故障）；字面「连续 2 周绿」余窗顺延至 10-21 观察；处置方案（回退 sqlite）不适用 |
 | 3 | ~~T5 Renovate 验收~~ | **已完成（2026-10-16）**：修 `renovatebot/github-action@v41` → `v46.3.8`（该 action 无 major tag，此前 workflow 从未成功运行过），两仓 `gh workflow run renovate.yml` 均 success，且已实际开出 PR（`renovate/pypi-pyjwt-vulnerability`） |
-| 4 | T6 SLO 校准 | 数据成熟（满 3 个月）即校准回填 `docs/metrics.md` |
+| 4 | T6 SLO 校准 | **工具已交付（2026-12-14）**：`scripts/slo_calibrate.py`（成熟度门槛 / `--require-ready` / `--markdown`）+ 单测；**采集已于 2026-12-15 恢复**（LaunchAgent + venv python，快照累计 5 行）；现有数据未达 90 天门槛，正式回填待采集成熟 |
 | 5 | ~~5.0 端到端升级演练（4.2.5 实例 → 5.0）~~ | **已完成（2026-10-17）**：虚拟机以 4.2.5 库跑九项验收全通过（导出 → 清库重建 → 回灌 → 计数/关联/附件/旧密码/幂等 → `upgrade_check`=up-to-date + health 四项 true）。**结论 = 切分前旧库原地升级不可行**，当时路径为清库重建 + 回灌（手册 `docs/ops/upgrade-4x-to-5x.md`）；方向已由 #8 改写。**同轮修复升级通道三处缺陷**（installer：镜像 tag 带 `v` → `manifest unknown`、备份开关缺 `${VAR:-}` 缺省、基线门禁误判）+ PG 大版本数据目录迁移。 |
 | 6 | ~~文档站死链与口径守护补强~~ | **已完成（2026-10-17）**：新增 `scripts/check_docs_site_links.py`（锚点级 + 跨仓路径引用校验，进 docs CI），抓出并修复 8 处锚点死链；升级门槛串纳入事实门禁（+3 条）。 |
 | 7 | ~~回灌链路端到端集成测试~~ | **已取消（2026-10-17，用户决策）**：回灌路径对二开损失面过大（旧迁移引用须人工改写、表文件不搬、审批/表单/数据集/日志/任务/PAT 不在搬运面内），转 #8；回灌保留为逃生舱。 |
@@ -134,12 +134,16 @@
 | 9 | ~~应用级种子拆分（五批次）~~ | **已交付（2026-10-17）**：种子按 app 落 `<app>/seeds/`（平台层保留 `loadjson/`），12 个 manifest 自声明依赖与归属；`load_init_json --list/--check/--apps` + `seed_split` + `dump_init_json --split-apps`；角色授权改声明式 grants 并集（破除 loaddata m2m 覆盖清零）；决策 [ADR-095](../adr/ADR-095-per-app-seed-layering.md)，执行记录见 [执行计划](应用级种子拆分执行计划-2026.10.md) |
 | 10 | ~~前端框架一致性收敛（表单字段元数据化 + 弹窗全屏按钮体验缺口）~~ | **已完成（2026-10-18）**：调查、迁移与验证证据见 方案（历史文档已清理） §九。① ReDialog 全屏按钮默认渲染；② `check-handwritten-forms.mjs` 门禁 + 豁免登记进 CI；③ post / tag / login-policy / subscription / mcp / api-app / screen / approval-rule 八页迁至元数据表单（混合形态用字段渲染器或扩展字段）；④ 选型判定写入 component-handbook §六；⑤ 顺带修 `headerRenderer` DOM 泄漏、`time` 协议、`tag.color` 类型、MCP `pk` 只读、`formProps.rules` 整块覆盖；⑥ 最大化态强制显示还原按钮（`lay-tag/index.vue`，避免进入最大化后无可见出口）。数据集/报表因联动列维持豁免。验证：vitest 2312、后端 103 passed、E2E 双浏览器 60+（含 `tag-bar` 最大化还原 6 例） |
 | 11 | ~~下一版本 5.1.0 发布（升级口径已收敛）~~ | **已完成（2026-12-12 由 5.1.1 补丁收口）**：5.1.0 已发布，5.1.1 补丁随后发布（清单见 `RELEASE-5.1.1.md`）；目标机干净安装 / 升级实测转为该台账 §五 遗留项（需 Linux 目标机）。发布说明口径：4.2.5 与 5.0.0 ~ 5.0.2 均可原地升级（数据保留），仅无法自动对齐的库才清库重建 + 回灌 |
-| 12 | **4.2.5 旧镜像回填 + 目标机旧库升级复跑** | **已登记（2026-10-23）**：`postgres:16.8` / `redis:7.4.3` 已入 `xadmin-installer/utils/base-images.yml`；待 push 触发 `sync-base-image-mirror` + `gh workflow run sync-image-mirror.yml -f version=4.2.5` 补 `xadmin-web`，再目标机 `./xadmin.sh upgrade v<version>` 复跑，验收 `upgrade_check=up-to-date`、健康全 true、数据保留。**2026-12-05 复核**：4.2.5 原地路径已在重建基线上用样本库复验通过（见 #8），目标机复跑仍待执行 |
+| 12 | **4.2.5 旧镜像回填 + 目标机旧库升级复跑** | **✅ 已完成（2026-12-14，远端 CentOS 7.9）**：安装 4.2.5（PG16.8）后执行 `INPLACE_ALIGN=1 ./xadmin.sh upgrade v5.1.1`——PG16→17 数据目录迁移、`legacy_align` 原地对齐、`migrate` 无待应用；结果 `CURRENT_VERSION=5.1.1`、全容器 healthy、health 全 true、`upgrade_check=up-to-date`（92 已应用 / 0 待应用 / 104 表 / 0 缺列 / 0 漂移）；DB/配置备份已生成。证据见工作区巡检报告 §17.5（临时文档） |
 | 13 | ~~R5 首屏 LCP 靶心优化~~ | **✅ 已完成（2026-10-23）**：welcome 生产口径 LCP **792 → 244 ms（-69%）**、CLS 0.0095 → 0.0088–0.0095、FCP/TBT 持平；改动 = 移除欢迎卡片入场动画 + 活跃用户卡预占位；证据见 `xadmin-client/docs/perf-firstscreen.md` §六 |
 | 14 | **双篇审查整改批次（2026-10-28，代码修复完成，全量验收已跑）** | P0 5 → B 篇立即/次周 → A 篇 P1 47 编号（含版本化 2 项补测试）→ B 篇 P1 34；月度/结构性 16 项顺延，P2 backlog 按域归组。批次状态已归档；验收口径 = 每项带测试 + 门禁全绿 + 后端改动 E2E fresh |
 | 15 | **双篇审查第二轮整改（2026-10-29，已全量收口）** | A 篇 P0×1 / P1×1 / P2×6 + B 篇 P2×15 + FE-SET-01 及候选池已修复；重点为 DS-P0-01 数据掩码、KRN-P1-01 任务字段权限；单测/门禁/E2E `smoke:fresh` 全绿。结构性决策见 [ADR-099](../adr/ADR-099-http-only-refresh-token.md) / [ADR-100](../adr/ADR-100-review-retained-decisions.md) |
 | 16 | ~~main 与 dev 同步（夜间 E2E 恢复）~~ | **已完成（2026-12-13）**：两仓 `dev → main` 已对齐（server `f82b0838` / client `8ec0513fe`，含 12-10~12-12 各批次；视觉基线随 dev 更新）；夜间 E2E 观察期自 2026-12-13 重新起算，目标一次通过率 99% |
 | 17 | **安全依赖跟进（2026-12-05，工作区已完成）** | Django 6.0.11 / tornado 6.6.2 / dompurify 3.5.1 / vue-i18n 11.4.25；剩余 `i18next` 传递依赖登记接受项（`asvs-mapping.md`）；随 5.1.0 一并出镜像 |
+| 18 | **浏览器巡检缺口补检（2026-12-14）** | AI 后端 7 文件 / approval+task 11 文件 / 前端未细读面 / installer 7 处已补检；a11y 26、visual 26、perf 5、csp 2、6 分片 E2E 全绿。残余见巡检报告 §18.4 |
+| 19 | **优化/重构第一批（2026-12-14）** | 列表/元数据缓存（P95 −10~15%）、system 服务边界首批、approval 34 例状态机、dataset 帧级 memo（24 卡 −84%）；后端 8799 passed。见报告 §19.6 |
+| 20 | **优化/重构第二批（2026-12-15）** | P1 字典 memo + usage 批量 + 字段面缓存；system 账本/漂移迁 services；approval pk 归一 + reason 校验；dataset 推送 Lua 单次往返。后端 8830 passed；见报告 §20.6 |
+| 21 | **残余收口（2026-12-15）** | SLO 采集恢复；nginx 安全头修复；docs allowBuilds 验证；ASGI 4/8 worker 对照（不改默认）；dataset 节流保持 1 次缓存。外部阻塞见报告 §21.5 |
 
 > 2026-11 窗口两项主项（存量库升级通道、HNSW 向量定型实测）已于 2026-10-09 提前完成，无需再排。
 
@@ -299,7 +303,7 @@ R57-5（linkage 剔除早有提示）。
 | screen command 无 owner 守卫 | 维持 shared 协作语义（command 已是管理员级权限点），docstring 明确 |
 | message 设置页跨 settings / notifications 两域 | 维持聚合页（渠道 + 订阅 + 模板是「消息域」统一入口） |
 | 同 app 双审批引擎并存 | 维持（`approval/README.md` 决策树为唯一裁决入口） |
-| `system/utils/platform` 工具 vs 服务边界 | 命名分区已登记 + 代表模块已迁 services；全量重构登记滚动 |
+| `system/utils/platform` 工具 vs 服务边界 | 命名分区已登记 + 代表模块已迁 services；**2026-12-14 首批：permission_preview（8 文件）+ module_impact 迁入 services**；全量重构登记滚动 |
 
 **另行立项已销项（2026-12-06）**：前端模块环已清零（`check-module-cycles.mjs` 报 0 环），无需另立项。
 

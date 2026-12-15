@@ -16,13 +16,46 @@ from rest_framework import serializers
 from rest_framework.exceptions import NotFound
 
 from common.contracts import ensure_impact_confirmed
-from common.core.serializers import BaseModelSerializer
+from common.core.serializers import BaseModelSerializer, field_permission_enabled
 from common.utils import get_logger
 
 if TYPE_CHECKING:  # 宿主 ViewSet 提供的接口（mixin 模式）
     from rest_framework.request import Request
 
 logger = get_logger(__name__)
+
+#: 预取自动推断的类级缓存：键 = (序列化器类, 字段面指纹) → (select_related, prefetch_related)。
+#: 推断要完整实例化一次序列化器（构建全部字段并绑定字典字段，列表接口实测约 2ms/次），
+#: 而结果只取决于「序列化器类 + 决定字段面的请求维输入」：后者折进指纹即可跨请求复用，
+#: 列表热路径（含按角色字段白名单收窄的普通用户请求）每请求省下一次完整实例化。
+#: 指纹覆盖 ``BaseModelSerializer.get_allow_fields`` 的全部收窄来源（见
+#: ``BaseViewSet._field_panel_fingerprint``），同指纹必同字段面，不会串字段权限。
+_RELATED_FIELDS_CACHE: dict[tuple[Any, tuple[Any, ...]], tuple[list[str], list[str]]] = {}
+#: 缓存条目上限：指纹维度有限（角色白名单 × ``?fields=`` × 应用授权），超出即整表清理，
+#: 防二开把 ``?fields=`` 当成自由维度把进程内存刷爆
+_RELATED_FIELDS_CACHE_LIMIT = 256
+
+
+def _panel_names(source: Any, model_label: Any, *, empty_means_all: bool) -> tuple[str, ...] | None:
+    """字段面白名单条目的指纹段（调用方据此判断「是否参与收窄」）。
+
+    ``empty_means_all=True``（角色/菜单字段白名单 ``request.fields``）：只有「已装载且
+    非空」的字典才参与收窄，缺失或空字典视为不收窄（与 ``get_allow_fields`` 的判定一致）。
+    ``empty_means_all=False``（应用字段授权 ``api_grant_fields``）：区分「该模型无规则
+    = 不收窄」与「规则为空 = 全拒」——前者返回 None，后者返回空元组。
+    """
+    if not isinstance(source, dict) or model_label is None:
+        return None
+    if model_label not in source:
+        return () if empty_means_all and source else None
+    return tuple(sorted(str(item) for item in (source.get(model_label) or ())))
+
+
+def _store_related_fields_cache(cache_key: tuple[Any, tuple[Any, ...]], result: Any) -> None:
+    """写入类级预取推断缓存；条目超上限时整表清理（指纹维度有限，简单策略够用）。"""
+    if len(_RELATED_FIELDS_CACHE) >= _RELATED_FIELDS_CACHE_LIMIT:
+        _RELATED_FIELDS_CACHE.clear()
+    _RELATED_FIELDS_CACHE[cache_key] = result
 
 
 class BaseViewSet:
@@ -125,19 +158,79 @@ class BaseViewSet:
         - ManyRelatedField（M2M/反向关联）序列化时每行都会执行 value.all()，需要 prefetch_related；
         - FK/OneToOne 的非 pk-only 关联字段（如 BasePrimaryKeyRelatedField）每行都会访问关联对象，
           需要 select_related；仅输出 pk 的字段走 DRF 的 attname 优化，不产生额外查询。
-        推断结果按视图实例缓存（视图实例与请求同生命周期，字段权限在同一请求内不变）。
+        推断结果按视图实例缓存（视图实例与请求同生命周期），并按「序列化器类 + 字段面指纹」
+        复用 ``_RELATED_FIELDS_CACHE`` 的类级结果——列表热路径每请求省一次完整实例化。
         """
         cached = getattr(self, "_serializer_related_fields", None)
         if cached is not None:
             return cached
+        serializer_class = self.get_serializer_class()
+        fingerprint = self._field_panel_fingerprint(serializer_class)
+        if fingerprint is not None:
+            shared = _RELATED_FIELDS_CACHE.get((serializer_class, fingerprint))
+            if shared is not None:
+                self._serializer_related_fields = shared
+                return shared
+        select_related, prefetch_related, complete = self._infer_serializer_related_fields()
+        result = (select_related, prefetch_related)
+        # 推断不完整（异常只保留已收集部分）不写类级缓存：避免把偶发失败固化到进程生命周期
+        if complete and fingerprint is not None:
+            _store_related_fields_cache((serializer_class, fingerprint), result)
+        self._serializer_related_fields = result
+        return result
+
+    def _field_panel_fingerprint(self, serializer_class: Any) -> tuple[Any, ...] | None:
+        """序列化器字段面的请求维指纹；None = 无法安全复用（逐请求推断）。
+
+        覆盖 ``BaseModelSerializer.get_allow_fields`` 的全部收窄来源：``?fields=`` 子集、
+        角色/菜单字段白名单（``request.fields``）、应用字段级授权
+        （``request.api_grant_fields``）、字段权限总开关、超管与请求级豁免。
+        同指纹 ⇒ 同字段面，因此缓存结果与逐请求推断等价，不会让某个请求的预取面
+        串到另一个权限集合上（推断只决定「预取哪些关联」，序列化输出仍由各请求
+        自己的字段权限裁决）。
+
+        指纹只做粗粒度区分（宁可多分几档导致少命中，也不合并不同字段面）；无请求上下文
+        时序列化器 fail-closed 裁空字段，同样不入缓存。
+        """
+        request = getattr(self, "request", None)
+        if request is None:
+            return None
+        params = getattr(request, "query_params", None)
+        if params is None:
+            params = getattr(request, "GET", None) or {}
+        fields_param = params.get("fields") if hasattr(params, "get") else None
+        model = getattr(getattr(serializer_class, "Meta", None), "model", None)
+        model_label = model._meta.label_lower if model is not None else None
+        return (
+            fields_param or None,
+            _panel_names(getattr(request, "fields", None), model_label, empty_means_all=True),
+            _panel_names(getattr(request, "api_grant_fields", None), model_label, empty_means_all=False),
+            bool(getattr(request, "ignore_field_permission", False)),
+            bool(getattr(getattr(request, "user", None), "is_superuser", False)),
+            field_permission_enabled(),
+        )
+
+    def _infer_serializer_related_fields(self, serializer_class: Any = None) -> Any:
+        """实例化序列化器推断关联字段，返回 ``(select, prefetch, 是否完整推断)``。"""
         select_related: list[str] = []
         prefetch_related: list[str] = []
         try:
-            serializer_class = self.get_serializer_class()
+            serializer_class = serializer_class or self.get_serializer_class()
             model = getattr(getattr(serializer_class, "Meta", None), "model", None)
             if model is None:
                 raise ValueError(f"{serializer_class.__name__} has no Meta.model")
-            for field_name, field in serializer_class().fields.items():
+            # 与 BaseViewSet.get_serializer 同口径应用 ``?fields=`` 子集；字段权限白名单由
+            # BaseModelSerializer 读 thread-local 请求自行收窄，避免这里依赖视图初始化状态。
+            serializer_kwargs: dict[str, Any] = {}
+            request = getattr(self, "request", None)
+            params = getattr(request, "query_params", None)
+            if params is None and request is not None:
+                params = getattr(request, "GET", None)
+            fields_param = params.get("fields") if params is not None and hasattr(params, "get") else None
+            if fields_param and issubclass(serializer_class, BaseModelSerializer):
+                serializer_kwargs["fields"] = [item.strip() for item in fields_param.split(",") if item.strip()][:100]
+            serializer = serializer_class(**serializer_kwargs)
+            for field_name, field in serializer.fields.items():
                 source = field.source or field_name
                 if source == "*":
                     continue
@@ -155,8 +248,8 @@ class BaseViewSet:
                     related.append(source)
         except Exception as e:  # noqa: BLE001 prefetch 自动推断失败仅告警
             logger.warning(f"auto infer prefetch related fields failed on {self.__class__.__name__}: {e}")
-        self._serializer_related_fields = (select_related, prefetch_related)
-        return self._serializer_related_fields
+            return select_related, prefetch_related, False
+        return select_related, prefetch_related, True
 
     def paginate_queryset(self, queryset: Any) -> Any:
         # 文件导出忽略分页：按 action 判定——export-data 缺省格式也是 xlsx，

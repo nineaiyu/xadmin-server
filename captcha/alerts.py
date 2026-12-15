@@ -17,6 +17,7 @@ logger = get_logger(__name__)
 ALERT_TOTAL_PREFIX = "captcha_alert_total"
 ALERT_DENY_PREFIX = "captcha_alert_deny"
 ALERT_SENT_PREFIX = "captcha_alert_sent"
+ALERT_BUDGET_PREFIX = "captcha_alert_budget"
 
 
 def _enabled() -> bool:
@@ -25,6 +26,11 @@ def _enabled() -> bool:
 
 def _window() -> int:
     return max(int(getattr(settings, "CAPTCHA_ALERT_WINDOW_MINUTES", 10) or 10), 1) * 60
+
+
+def _max_per_window() -> int:
+    """每窗口全局告警上限（0 = 不限）；防海量不同 IP 把共享通知渠道刷爆。"""
+    return max(int(getattr(settings, "CAPTCHA_ALERT_MAX_PER_WINDOW", 10) or 0), 0)
 
 
 def _incr(key: str, ttl: int) -> int:
@@ -36,6 +42,15 @@ def _incr(key: str, ttl: int) -> int:
         return 0
 
 
+def _publish(kind: str, info: dict[str, Any]) -> None:
+    try:
+        from captcha.notifications import CaptchaRiskAlertMessage
+
+        CaptchaRiskAlertMessage({"kind": kind, **info}).publish_async()
+    except Exception:  # noqa: BLE001 告警面失败不拖挂验证
+        logger.debug("captcha risk alert publish failed", exc_info=True)
+
+
 def _send(kind: str, info: dict[str, Any]) -> None:
     ttl = _window()
     try:
@@ -43,12 +58,15 @@ def _send(kind: str, info: dict[str, Any]) -> None:
             return
     except Exception:  # noqa: BLE001
         return
-    try:
-        from captcha.notifications import CaptchaRiskAlertMessage
-
-        CaptchaRiskAlertMessage({"kind": kind, **info}).publish_async()
-    except Exception:  # noqa: BLE001 告警面失败不拖挂验证
-        logger.debug("captcha risk alert publish failed", exc_info=True)
+    limit = _max_per_window()
+    if limit:
+        sent = _incr(f"{ALERT_BUDGET_PREFIX}_{ttl}", ttl)
+        if sent > limit:
+            # 超配额只补一条汇总（窗口内仅一次），后续静默到下一窗口
+            if sent == limit + 1:
+                _publish("suppressed", {"window_minutes": ttl // 60, "limit": limit})
+            return
+    _publish(kind, info)
 
 
 def record_decision(decision: str, reasons: list[str] | None = None) -> None:

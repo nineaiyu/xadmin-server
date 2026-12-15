@@ -11,7 +11,6 @@ engine 的 approve → _advance 正常向前流转）。engine 不反向依赖�
 （``nodes_effective_at``），退回只重开「实例实际经过的那一行」，改版不影响在途单。
 """
 
-import uuid
 from typing import Any
 
 from django.db import transaction
@@ -22,12 +21,13 @@ from django.utils.translation import gettext_lazy as _
 from approval.services.approval.display import user_display
 
 from .conditions import nodes_effective_at, ordered_nodes, resolve_assignee_pairs
-from .constants import _models, return_count_reset_enabled
+from .constants import _models, normalize_task_pk, return_count_reset_enabled
 from .engine import (
     _cancel_pending_tasks,
     _emit_flow_event,
     _instance_version,
     _invalidate_pending_count,
+    _locked_pending_instance,
     _notify,
 )
 from .parallel import order_in_parallel_span
@@ -146,24 +146,21 @@ def return_instance(instance: Any, user: Any, reason: str, target_order: Any = N
         return False, str(_("Return reason is required"))
 
     # 锁实例行并在锁内重新读取：与并发的审批/驳回/撤回互斥
-    instance = ApprovalInstance.objects.select_for_update().filter(pk=instance.pk).first()
-    if instance is None:
-        return False, str(_("The application does not exist"))
-    if instance.status != ApprovalInstance.Status.PENDING:
-        return False, str(_("Only pending applications can be returned"))
-    if instance.current_node_id is None or instance.current_node is None:
-        return False, str(_("The application has no active node"))
-    if getattr(instance.current_node, "node_type", "approval") != "approval":
-        return False, str(_("Return is not supported while the application is in parallel branches"))
+    instance, _node, error = _locked_pending_instance(
+        instance,
+        status_error=str(_("Only pending applications can be returned")),
+        parallel_error=str(_("Return is not supported while the application is in parallel branches")),
+    )
+    if error:
+        return False, error
 
     if task_pk:
         # task_pk 用于精确校验被退回的待办：必须属于本实例且位于当前节点。
-        # 主键形态先在引擎入口归一：非法串直接进 filter 会在查询集求值时抛
-        # Django ValidationError（DRF 处理器覆盖不到 → 500），与视图侧同口径
-        # 按「任务不存在」拒绝，畸形值不送进 ORM。
-        try:
-            task_pk = uuid.UUID(str(task_pk))
-        except (AttributeError, TypeError, ValueError):
+        # 主键形态先经 ``normalize_task_pk`` 归一：非法串直接进 filter 会在查询集
+        # 求值时抛 Django ValidationError（DRF 处理器覆盖不到 → 500），与视图侧同
+        # 口径按「任务不存在」拒绝，畸形值不送进 ORM。
+        task_pk = normalize_task_pk(task_pk)
+        if task_pk is None:
             return False, str(_("The task does not exist"))
         source_task = ApprovalNodeTask.objects.filter(pk=task_pk, instance=instance).first()
         if source_task is None:

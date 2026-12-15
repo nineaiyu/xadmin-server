@@ -32,6 +32,7 @@ from django.utils.translation import gettext_lazy as _
 
 from common.utils import get_logger
 from dataset.screen_data import build_screen_data_payload, load_visible_screen
+from dataset.utils.push_throttle import claim_push, mark_pushed, push_due
 from message.ws.base import AsyncJsonWebsocket
 from message.ws.protocol import MessageAction
 
@@ -154,34 +155,29 @@ def data_push_interval(screen: Any) -> int:
 
 def screen_push_due(screen: Any, now: Any = None) -> bool:
     """beat 节流判定：距上次推送不足该屏 refresh 周期（钳 10s）则跳过。"""
-    now = int(now if now is not None else time.time())
-    last = cache.get(screen_push_ts_key(screen.pk))
-    if last:
-        try:
-            if now - int(last) < data_push_interval(screen):
-                return False
-        except (TypeError, ValueError):
-            pass  # 脏值视同未推送，交由本轮重置
-    return True
+    return push_due(screen_push_ts_key(screen.pk), data_push_interval(screen), now)
 
 
 def mark_screen_pushed(screen_pk: Any, now: Any = None) -> None:
     """记录本轮推送时刻（离屏不落键：观众上线后能尽快收到首帧）。"""
-    cache.set(screen_push_ts_key(screen_pk), int(now if now is not None else time.time()), DATA_PUSH_TS_TTL)
+    mark_pushed(screen_push_ts_key(screen_pk), DATA_PUSH_TS_TTL, now)
 
 
 def claim_screen_push(screen: Any, now: Any = None) -> bool:
-    """原子占位一轮 beat 推送：并发扫描只有一个赢者（``cache.add`` 单命令语义）。
+    """抢占一轮大屏数据推送
 
-    「查占用 + 占用」两步拆开（先 GET 判 due、后 SET 记时刻）在双 beat / 并发下
-    存在双广播窗口；占位把裁判收敛为一次 add，落选者直接跳过本轮。占位键 TTL =
-    该屏推送周期（钳 10s），到期自动放行下一轮，无需清理；last_push 时间戳键
-    （SET 覆盖，供 ``screen_push_due`` 快速预筛与观测）与其并存。
+    节流判定 + 占位 + 时间戳收进一条 Lua 脚本（单次 Redis 往返）：双 beat / 并发扫描
+    只有一个赢者，落选者既不广播也不推进时间戳；时间戳键照旧可被观测读取（int epoch
+    秒）。缓存后端不支持原子脚本时回退 ``screen_push_due`` → ``cache.add`` →
+    ``mark_screen_pushed`` 三步，语义不变。
     """
-    claimed: bool = cache.add(
-        screen_push_claim_key(screen.pk), int(now if now is not None else time.time()), data_push_interval(screen)
+    return claim_push(
+        screen_push_claim_key(screen.pk),
+        screen_push_ts_key(screen.pk),
+        data_push_interval(screen),
+        DATA_PUSH_TS_TTL,
+        now,
     )
-    return claimed
 
 
 def can_view_screen(user: Any, screen_pk: Any) -> bool:

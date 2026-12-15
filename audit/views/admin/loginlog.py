@@ -17,7 +17,7 @@ from rest_framework.request import Request
 
 from audit.models import UserLoginLog
 from audit.serializers.log import LoginLogSerializer
-from common.core.filter import BaseFilterSet, PkMultipleFilter
+from common.core.filter import BaseFilterSet, IPAddressSearchFilter, PkMultipleFilter
 from common.core.modelset import OnlyExportDataAction, OnlyListModelSet
 from common.core.pagination import KeysetPageNumber
 from common.core.response import ApiResponse
@@ -26,7 +26,7 @@ from identity.utils.session import force_logout_user
 
 
 class LoginLogFilter(BaseFilterSet):
-    ipaddress = filters.CharFilter(field_name="ipaddress", lookup_expr="icontains")
+    ipaddress = IPAddressSearchFilter(field_name="ipaddress")
     city = filters.CharFilter(field_name="city", lookup_expr="icontains")
     system = filters.CharFilter(field_name="system", lookup_expr="icontains")
     agent = filters.CharFilter(field_name="agent", lookup_expr="icontains")

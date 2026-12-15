@@ -448,6 +448,36 @@ class TestInvalidIdParams:
         assert response.json()["code"] == 1001
 
 
+class TestNonObjectBody:
+    """非对象请求体（JSON 数组 / 标量）：按空体处理给可读拒绝，不得因 .get 抛 500。
+
+    两类入口的归一函数不同（``_docs_question_and_conversation`` /
+    ``_request_payload``），这里逐端点回归，避免新增入口漏掉归一。
+    """
+
+    WRITE_ENDPOINTS = (
+        f"{ASSISTANT_URL}/ask",
+        f"{ASSISTANT_URL}/ask/stream",
+        f"{ASSISTANT_URL}/action/interpret/stream",
+        f"{ASSISTANT_URL}/action/execute",
+        f"{ASSISTANT_URL}/nl-query/interpret",
+        f"{ASSISTANT_URL}/nl-query/interpret/stream",
+        f"{ASSISTANT_URL}/nl-query/run",
+    )
+
+    @pytest.mark.parametrize("url", WRITE_ENDPOINTS)
+    def test_array_body_rejected_readably(self, ai_enabled, knowledge, auth_client, url):
+        response = auth_client.post(url, [], format="json")
+        assert response.status_code == 200, response.content
+        assert response.json()["code"] == 1001
+
+    @pytest.mark.parametrize("url", (f"{ASSISTANT_URL}/nl-query/interpret", f"{ASSISTANT_URL}/nl-query/run"))
+    def test_scalar_body_rejected_readably(self, ai_enabled, knowledge, auth_client, url):
+        response = auth_client.post(url, "plain-text", format="json")
+        assert response.status_code == 200, response.content
+        assert response.json()["code"] == 1001
+
+
 class TestSource:
     """出处点击溯源：按 path + chunk_index 回查知识块全文。"""
 
@@ -465,6 +495,64 @@ class TestSource:
     def test_missing_chunk_readable(self, ai_enabled, knowledge, auth_client):
         response = auth_client.get(f"{ASSISTANT_URL}/source", {"path": "docs/gone.md", "chunk_index": 9})
         assert response.json()["code"] == 1001
+
+    @staticmethod
+    def _grant_source_permission(user):
+        """授予 source 端点所属 GET 权限点（与 status/history 共用同一路径正则）。"""
+        from system.models import Menu, MenuMeta
+
+        meta = MenuMeta.objects.create(title="status:AiAssistant")
+        menu = Menu.objects.create(
+            name="status:AiAssistant",
+            path="api/ai/assistant/(status|source)$",
+            method="GET",
+            menu_type=Menu.MenuChoices.PERMISSION,
+            meta=meta,
+        )
+        user.roles.first().menu.set([menu])
+
+    @staticmethod
+    def _upload_document(owner, name: str, content: str):
+        """落一份上传文档（路径带上传者命名空间）+ 单个知识块，返回 path。"""
+        from ai.models.ai import AiKnowledgeChunk, AiKnowledgeDocument
+
+        path = f"upload/{owner.pk}/{name}.md"
+        AiKnowledgeDocument.objects.create(
+            path=path,
+            source_type=AiKnowledgeDocument.SourceType.UPLOAD,
+            title=name,
+            creator=owner,
+            modifier=owner,
+        )
+        AiKnowledgeChunk.objects.create(
+            source_path=path, title=name, chunk_index=0, content=content, content_hash="c" * 64
+        )
+        return path
+
+    def test_other_user_upload_not_readable(self, ai_enabled, settings, normal_user):
+        """越权读：他人私有上传不在可见域内，出处接口不得按路径直读原文。"""
+        from identity.models import UserInfo
+
+        owner = UserInfo.objects.create_user(username="ai-upload-owner", password="Test@123456")
+        path = self._upload_document(owner, "private", "机密内容：他人私有上传正文")
+        # 数据权限开启且本人无授权 → 他人上传仅对本人/授权可见（与检索同一口径）
+        settings.PERMISSION_DATA_ENABLED = True
+        self._grant_source_permission(normal_user)
+        client = APIClient(HTTP_USER_AGENT="pytest-agent")
+        client.force_authenticate(user=normal_user)
+        body = client.get(f"{ASSISTANT_URL}/source", {"path": path, "chunk_index": 0}).json()
+        assert body["code"] == 1001, body
+
+    def test_own_upload_readable(self, ai_enabled, settings, normal_user):
+        """本人上传仍在可见域内：可见域收口不得误伤自己的出处回查。"""
+        path = self._upload_document(normal_user, "own", "本人上传正文：数据权限过滤说明")
+        settings.PERMISSION_DATA_ENABLED = True
+        self._grant_source_permission(normal_user)
+        client = APIClient(HTTP_USER_AGENT="pytest-agent")
+        client.force_authenticate(user=normal_user)
+        body = client.get(f"{ASSISTANT_URL}/source", {"path": path, "chunk_index": 0}).json()
+        assert body["code"] == 1000, body
+        assert body["data"]["content"] == "本人上传正文：数据权限过滤说明"
 
 
 class TestConfigApi:
@@ -513,6 +601,23 @@ class TestConfigApi:
     def test_connection_test_missing_url(self, auth_client):
         response = auth_client.post(CONFIG_URL, {"AI_API_KEY": "sk"}, format="json")
         assert response.json()["code"] == 1001
+
+    def test_connection_test_accepts_form_encoded_body(self, auth_client, stub_llm):
+        """表单/多值请求体（multipart）：标量不得被 dict(MultiValueDict) 变成列表。
+
+        回归：``dict(request.data)`` 会把 QueryDict 的值变成单元素列表，随后
+        ``str()`` 得到 "['https://…']"——连接测试被误判为非法地址（用户明明填了 https）。
+        """
+        response = auth_client.post(
+            CONFIG_URL,
+            {"AI_BASE_URL": "https://form.example.com/v1", "AI_API_KEY": "sk-form", "AI_MODEL": "form-model"},
+            format="multipart",
+        )
+        assert response.status_code == 200, response.data
+        assert response.json()["code"] == 1000, response.json()
+        sent = stub_llm.requests[0]
+        assert sent["url"] == "https://form.example.com/v1/chat/completions"
+        assert sent["headers"]["Authorization"] == "Bearer sk-form"
 
     @staticmethod
     def _activate_profile(base_url="https://profile.example.com/v1", model="profile-model"):

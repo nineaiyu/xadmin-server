@@ -16,7 +16,7 @@ from django.db.migrations.recorder import MigrationRecorder
 
 from identity.models import UserInfo
 from system.management.commands.upgrade_check import collect_report, evaluate, is_post_split_legacy
-from system.utils.platform.schema_drift import bounded_varchar_fields, collect_column_drift
+from system.services.schema_drift import bounded_varchar_fields, collect_column_drift
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 #: 已发布的 5.0.x：其后的基线迁移被按原文件名重写，这些版本的库必须始终能被认出来

@@ -14,7 +14,7 @@ from rest_framework.viewsets import GenericViewSet
 
 from audit.models import UserLoginLog
 from audit.serializers.log import UserLoginLogSerializer
-from common.core.filter import BaseFilterSet
+from common.core.filter import BaseFilterSet, IPAddressSearchFilter
 from common.core.modelset import SearchColumnsAction, SearchFieldsAction
 from common.core.pagination import KeysetPageNumber
 from common.core.response import ApiResponse
@@ -31,7 +31,7 @@ class UserLoginLogFilter(BaseFilterSet):
     login_type = filters.ChoiceFilter(
         field_name="login_type", choices=UserLoginLog.LoginTypeChoices.choices, label=_("Login type")
     )
-    ipaddress = filters.CharFilter(field_name="ipaddress", lookup_expr="icontains", label=_("IpAddress"))
+    ipaddress = IPAddressSearchFilter(field_name="ipaddress", label=_("IpAddress"))
     city = filters.CharFilter(field_name="city", lookup_expr="icontains", label=_("Login city"))
     browser = filters.CharFilter(field_name="browser", lookup_expr="icontains", label=_("Browser"))
     system = filters.CharFilter(field_name="system", lookup_expr="icontains", label=_("System"))

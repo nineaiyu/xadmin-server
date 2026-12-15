@@ -4,6 +4,7 @@
 # filename : filter
 # author : ly_13
 # date : 6/2/2023
+import ipaddress
 import uuid
 from types import SimpleNamespace
 from typing import Any
@@ -328,6 +329,31 @@ class TypedPkFilter(filters.CharFilter):
         except (DjangoValidationError, ValueError, TypeError):
             raise RestValidationError({self.field_name: _("Invalid primary key")}) from None
         return queryset.filter(**{self.field_name: cleaned})
+
+
+class IPAddressSearchFilter(filters.CharFilter):
+    """IP 关键字过滤：完整 IP 走等值（可命中 B-tree），部分串回落 icontains。
+
+    ``GenericIPAddressField`` 在 PostgreSQL 是 inet 类型，``icontains`` 会编译成
+    ``UPPER(HOST(column)) LIKE ...``，函数表达式用不上列上的 B-tree 索引；而日志页
+    的 IP 过滤通常是完整地址（排障时按来源 IP 精确定位）。此处把合法 IP 改写为
+    ``exact``（inet 等值，命中 ``idx_oplog_ip`` 一类索引），非法值/部分串保留原有
+    ``icontains`` 语义（含 IPv6 片段）。
+    """
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        kwargs.setdefault("lookup_expr", "icontains")
+        super().__init__(*args, **kwargs)
+
+    def filter(self, queryset: Any, value: Any) -> Any:
+        if value in EMPTY_VALUES:
+            return queryset
+        keyword = str(value).strip()
+        try:
+            address = ipaddress.ip_address(keyword)
+        except ValueError:
+            return super().filter(queryset, keyword)
+        return queryset.filter(**{f"{self.field_name}__exact": str(address)})
 
 
 class BaseFilterSet(filters.FilterSet):
