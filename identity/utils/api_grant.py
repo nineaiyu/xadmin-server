@@ -15,20 +15,20 @@
   之后（对超管 owner 场景同样生效）。
 
 四级之上仍走原有菜单/字段/数据权限（全部取交集），应用授权只能收紧，永不放大。
+
+本模块负责请求上下文（应用凭证 / 菜单元信息 / 缓存）与三处挂载点；纯判定逻辑
+（模型 × 动作匹配、字段白名单并集、行级规则编译）在 ``identity.utils.api_grant_scope``。
 """
 
 from __future__ import annotations
 
 import re
-from types import SimpleNamespace
 from typing import Any
 
 from django.core.cache import cache
-from django.db.models import Q
 from django.utils.translation import gettext_lazy as _
 from rest_framework.exceptions import PermissionDenied
 
-from common.core.data_scope import ScopeResult, compile_grant
 from common.core.data_scope.menu_scope import NO_MENU_SENTINEL
 from common.core.url_inventory import permission_path_matches
 from common.utils import get_logger
@@ -45,6 +45,7 @@ from identity.utils.api_grant_catalog import (
 from identity.utils.api_grant_catalog import (
     validate_grant_payload as validate_grant_payload,  # noqa: F401 显式再导出（PEP 484 语义）
 )
+from identity.utils.api_grant_scope import grant_field_allowlist, grant_row_filter, match_grants
 from system.services import Menu
 
 logger = get_logger(__name__)
@@ -207,64 +208,6 @@ def resolve_request_model_label(request: Any, view: Any) -> Any:
     menu_meta = resolve_menu_meta(_request_menu_pk(request))
     models = (menu_meta or {}).get("models") or []
     return models[0] if len(models) == 1 else None
-
-
-def match_grants(grants: Any, model_label: Any, action: Any) -> Any:
-    """覆盖（模型 × 动作）的规则列表；白名单模式下为空 = 拒绝。"""
-    matched = []
-    for grant in grants:
-        if grant.model != ANY and grant.model != model_label:
-            continue
-        actions = grant.actions or []
-        if ANY not in actions and (not action or action not in actions):
-            continue
-        matched.append(grant)
-    return matched
-
-
-def grant_field_allowlist(matched: Any, model_label: Any) -> Any:
-    """字段级收敛白名单：None = 不限；set = 允许字段（精确模型规则并集）。
-
-    任一覆盖规则 ``fields`` 为空即视为「该模型不限字段」；``*`` 规则的 fields
-    在保存校验时强制为空（模型通配时字段语义不成立），此处直接跳过。
-    """
-    allowed = set()
-    for grant in matched:
-        if grant.model != model_label:
-            continue
-        fields = [str(item) for item in (grant.fields or []) if item]
-        if not fields:
-            return None
-        allowed.update(fields)
-    return allowed or None
-
-
-def grant_row_filter(matched: Any, model: Any, user: Any) -> Any:
-    """行级收敛：编译为 ``Q``（None = 不限）；无有效规则时 fail-closed 全拒。
-
-    复用 DataPermission 的规则编译器（``data_scope.compile_grant``）：规则的
-    ``table`` 由规则所在授权强制注入为当前模型，规则坏值编译为 DENY_ALL 即全拒。
-    """
-    rules = []
-    for grant in matched:
-        for rule in grant.row_filter or []:
-            if isinstance(rule, dict):
-                item = dict(rule)
-                item["table"] = model._meta.label_lower
-                rules.append(item)
-    if not rules:
-        return None
-    from system.services import ModeTypeAbstract
-
-    dp = SimpleNamespace(rules=rules, mode_type=ModeTypeAbstract.ModeChoices.OR)
-    result = compile_grant(dp, model, user)
-    if result is None:
-        return None
-    if result.kind == ScopeResult.KIND_ALLOW:
-        return None
-    if result.kind == ScopeResult.KIND_DENY:
-        return Q(pk__isnull=True)
-    return result.q
 
 
 def enforce_application_grant(request: Any, view: Any) -> Any:

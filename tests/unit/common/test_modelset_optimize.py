@@ -25,6 +25,11 @@ USER_URL = "/api/identity/user"
 LOGIN_LOG_URL = "/api/audit/logs/login"
 
 
+def _prefetch_names(queryset):
+    """预取声明里的关联路径名（``Prefetch`` 对象取 ``prefetch_through``，字符串原样）。"""
+    return {getattr(item, "prefetch_through", item) for item in queryset._prefetch_related_lookups}
+
+
 @pytest.fixture
 def user_page(db, dept, role, superuser):
     """一页业务数据：5 个带部门/角色的用户（superuser 也挂上部门/角色，保证每行都有 3 个关联查询），
@@ -241,8 +246,9 @@ class TestOptimizeQuerysetBehavior:
         view.action = "list"
         result = view.optimize_queryset(UserInfo.objects.all())
         assert result.query.select_related
-        # 通用标签：用户列表额外预取标签（TaggedPrefetchMixin，逐行序列化零 N+1）
-        assert set(result._prefetch_related_lookups) == {"roles", "posts", "rules", "tagged_items__tag"}
+        # 通用标签：用户列表额外预取标签（TaggedPrefetchMixin，逐行序列化零 N+1）；
+        # 标签用 Prefetch + select_related 一轮取回，预取路径名是 tagged_items
+        assert _prefetch_names(result) == {"roles", "posts", "rules", "tagged_items"}
 
     def test_explicit_fields_apply_on_all_actions(self):
         view = LoginLogViewSet()
@@ -257,7 +263,7 @@ class TestOptimizeQuerysetBehavior:
         view.auto_prefetch_related = False
         view.prefetch_related_fields = ("roles",)
         result = view.optimize_queryset(UserInfo.objects.all())
-        assert set(result._prefetch_related_lookups) == {"roles", "tagged_items__tag"}
+        assert _prefetch_names(result) == {"roles", "tagged_items"}
 
     def test_non_queryset_passthrough(self):
         view = UserViewSet()
@@ -304,6 +310,24 @@ class TestListQueryCount:
         # 页内 6 个用户（含 superuser），每个用户 dept/roles/rules/posts 四个关联字段：
         # 基线 24 条逐行查询，优化后被 3 条 M2M 批量查询替代（dept 走 JOIN），净省 21 条
         assert baseline - optimized == 21
+
+    def test_user_list_business_sql_budget(self, auth_client, user_page):
+        """列表热路径 SQL 预算：COUNT / 主查询 / 3 条 M2M 预取 / 1 条标签联表 = 6 条。
+
+        标签预取走 ``Prefetch`` + ``select_related("tag")``（一条 SQL 取回打标关联与标签），
+        此前 ``tagged_items__tag`` 是两段式预取、会多一次独立 ``system_tag`` 查询。
+        上限守住 6：新增逐行查询或把标签预取退回两段式都会突破。
+        """
+        auth_client.get(USER_URL, {"page": 1, "size": 10})  # 预热首请求常数开销（配置/字典等）
+        with CaptureQueriesContext(connection) as ctx:
+            response = auth_client.get(USER_URL, {"page": 1, "size": 10})
+        assert response.status_code == 200
+        business = [
+            query["sql"] for query in ctx.captured_queries if query["sql"].lstrip().upper().startswith("SELECT")
+        ]
+        assert len(business) <= 6, [sql[:80] for sql in business]
+        # 标签随打标关联一轮取回：不得残留独立的 system_tag 查询
+        assert not any('FROM "system_tag"' in sql for sql in business)
 
     def test_login_log_list_query_count_and_response(self, auth_client, user_page, monkeypatch):
         monkeypatch.setattr(LoginLogViewSet, "auto_prefetch_related", False)

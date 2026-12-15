@@ -643,6 +643,57 @@ class TestPendingCountPreciseInvalidation:
             assert "_invalidate_pending_count()" not in inspect.getsource(module)
 
 
+class TestEngineModuleSurface:
+    """模块拆分守护：engine 的导入面不变（结算 / 撤回主体已迁到 engine_settle）。"""
+
+    #: 拆分后仍须能按 ``engine.<name>`` 导入的名字（外部模块按该路径引用 / 打桩）
+    REEXPORTED = (
+        "_settle_node_after_approve",
+        "_task_on_active_node",
+        "_cancel_instance_locked",
+        "_advance",
+        "_enter_node",
+        "_notify",
+        "_cancel_pending_tasks",
+        "_finish_instance",
+        "_invalidate_pending_count",
+        "_emit_flow_event",
+        "_load_task",
+        "_locked_pending_task",
+        "_locked_pending_instance",
+    )
+
+    def test_names_reexported_from_engine(self):
+        from approval.services.approval_flow import engine
+
+        missing = [name for name in self.REEXPORTED if not hasattr(engine, name)]
+        assert missing == []
+
+    def test_settle_helpers_resolve_to_settle_module(self):
+        from approval.services.approval_flow import engine, engine_settle
+
+        for name in ("_settle_node_after_approve", "_task_on_active_node", "_cancel_instance_locked"):
+            assert getattr(engine, name) is getattr(engine_settle, name)
+
+    def test_public_entry_points_stay_on_engine(self):
+        from approval.services.approval_flow import engine
+
+        for name in ("create_instance", "approve_task", "reject_task", "cancel_instance"):
+            assert callable(getattr(engine, name))
+
+    def test_package_exports_unchanged(self):
+        import approval.services.approval_flow as package
+
+        assert {"create_instance", "approve_task", "reject_task", "cancel_instance"} <= set(package.__all__)
+
+    def test_settle_module_has_no_public_entry_points(self):
+        """写入型公开入口只留在 engine（避免两处入口各自演化守卫顺序）。"""
+        from approval.services.approval_flow import engine_settle
+
+        for name in ("create_instance", "approve_task", "reject_task", "cancel_instance"):
+            assert not hasattr(engine_settle, name)
+
+
 class TestBranchRoutes:
     """二期条件分支：排他网关出口路由 + 线性回退。"""
 

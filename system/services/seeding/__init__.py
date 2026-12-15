@@ -9,8 +9,14 @@
 - :mod:`discover` —— 平台层 + 各 app 层的发现
 - :mod:`plan` —— 应用选择、依赖闭包、拓扑排序
 - :mod:`validate` —— 结构 / 主键 / 模型校验
+- :mod:`checks` —— 纯检查（引用完整性、自然键 / 主键重复）
 - :mod:`loader` —— 装配与装载准备
-- :mod:`rows` —— 读文件、模块裁剪、冲突预检、落盘
+- :mod:`rows` —— 装配编排（模块裁剪、冲突预检、m2m 处理的串联）
+- :mod:`rows_io` —— 种子文件读取与落盘
+- :mod:`rows_conflicts` —— 唯一键冲突预检与引用级联剔除
+- :mod:`ownership` —— 种子行归属的汇总编排
+- :mod:`ownership_prefix` —— 归属的前缀判定与页面众数
+- :mod:`ownership_claims` —— 归属的清单声明口径（字段树 / 白名单 / 配置 / 字典）
 - :mod:`m2m` —— 多对多关系的剥离、批量抽取与落库
 - :mod:`report` —— 命令行输出
 """

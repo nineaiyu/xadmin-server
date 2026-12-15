@@ -353,3 +353,40 @@ class TestDocLockstep:
         assert len(block) == 2, "文档缺少「宿主最小对接面」小节"
         listed = sorted(set(re.findall(r"^- `([A-Z][A-Z0-9_]*)`", block[1].split("## 四", 1)[0], re.M)))
         assert listed == expected, f"宿主最小对接面与契约不一致：文档 {listed} vs 契约 {expected}"
+
+
+class TestModuleSplitSurface:
+    """条目表（声明数据）拆到 ``settings_contract_entries`` 后，公开 API 与导入路径不变。"""
+
+    EXPECTED_API = {
+        "KERNEL_SETTINGS",
+        "KernelSetting",
+        "REQUIRED",
+        "_Required",
+        "kernel_required_setting",
+        "kernel_setting",
+        "render_default",
+        "required_kernel_settings",
+    }
+
+    def test_public_api_surface_unchanged(self):
+        import common.settings_contract as contract
+
+        assert set(contract.__all__) == self.EXPECTED_API, (
+            f"契约公开 API 面变化：多 {sorted(set(contract.__all__) - self.EXPECTED_API)}，"
+            f"缺 {sorted(self.EXPECTED_API - set(contract.__all__))}"
+        )
+        for name in sorted(contract.__all__):
+            assert hasattr(contract, name), (
+                f"契约面缺少导出 {name}（`from common.settings_contract import {name}` 会失败）"
+            )
+
+    def test_entries_module_shares_same_objects(self):
+        """再导出与条目模块是同一对象：不存在第二份哨兵或第二份条目表。"""
+        import common.settings_contract as contract
+        import common.settings_contract_entries as entries
+
+        assert contract.KERNEL_SETTINGS is entries.KERNEL_SETTINGS
+        assert contract.REQUIRED is entries.REQUIRED
+        assert contract.KernelSetting is entries.KernelSetting
+        assert isinstance(contract.KERNEL_SETTINGS["SECRET_KEY"], contract.KernelSetting)

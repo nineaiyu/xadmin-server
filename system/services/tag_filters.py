@@ -104,19 +104,27 @@ class TaggedPrefetchMixin:
 
     用 mixin 而非 ``prefetch_related_fields`` 是因为后者对**所有** action 生效
     （写操作/单对象操作会多一次无谓查询）；预取后 ``tags`` 字段零额外查询。
+
+    预取用 ``Prefetch`` + ``select_related("tag")``：标签与打标关联同一轮往返取回
+    （``tagged_items__tag`` 的两段式预取要两条 SQL），列表页少一次往返；关联模型
+    自带 ``ordering``，标签顺序与两段式预取一致。
     """
 
     #: 需要标签数据的 action（与 BaseViewSet.auto_prefetch_actions 同口径）
     tagged_prefetch_actions = ("list", "retrieve", "export_data")
 
     def optimize_queryset(self, queryset: Any) -> Any:
-        from django.db.models import QuerySet
+        from django.db.models import Prefetch, QuerySet
+
+        from system.models.tag import TaggedItem
 
         queryset = super().optimize_queryset(queryset)  # type: ignore[misc]  # 宿主 mixin 未声明同名优化钩子
         if not isinstance(queryset, QuerySet):
             return queryset
         if getattr(self, "action", None) in self.tagged_prefetch_actions:
-            return queryset.prefetch_related("tagged_items__tag")
+            return queryset.prefetch_related(
+                Prefetch("tagged_items", queryset=TaggedItem.objects.select_related("tag"))
+            )
         return queryset
 
 

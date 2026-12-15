@@ -27,6 +27,9 @@ from system.services.seeding.rows import (
     filter_conflicting_rows as filter_conflicting_rows,
 )
 from system.services.seeding.rows import (
+    read_model_rows as read_model_rows,
+)
+from system.services.seeding.rows import (
     read_seed_rows as read_seed_rows,
 )
 from system.services.seeding.rows import (
@@ -42,6 +45,7 @@ __all__ = [
     "build_fixtures",
     "build_seed_fixtures",
     "filter_conflicting_rows",
+    "read_model_rows",
     "read_seed_rows",
     "read_specs",
     "write_seed_rows",

@@ -10,9 +10,12 @@
    （防「改代码默认忘了同步种子」的漂移）；
 3. property 名与配置键名保持一一对应（本目录约定，供上面两条校验成立）；
 4. 三个默认值字典（base / libs / settings）键不重叠、config_example.yml
-   的顶层键全部登记（防静默覆盖与示例漂移）。
+   的顶层键全部登记（防静默覆盖与示例漂移）；
+5. settings 默认值按域拆分后的键集合快照与合并顺序不变
+   （安全 → 业务 → 验证码 → 运行期，拆文件不重排键）。
 """
 
+import hashlib
 import re
 from pathlib import Path
 
@@ -20,7 +23,16 @@ from common.core.config import BaseConfCache, ConfigCache, MessagePushConfCache
 from server.conf import Config
 from server.conf.defaults import BASE_CONFIG, LIBS_CONFIG
 from server.conf.settings_defaults import SETTINGS_CONFIG
+from server.conf.settings_defaults_captcha import CAPTCHA_CONFIG
+from server.conf.settings_defaults_product import PRODUCT_CONFIG, RUNTIME_CONFIG
+from server.conf.settings_defaults_security import SECURITY_CONFIG
 from system.services.seeding import read_model_rows
+
+#: SETTINGS_CONFIG 键集合快照摘要（域拆分前口径；有意增删键时同步更新）
+SETTINGS_CONFIG_KEY_DIGEST = "e4427c19682a059a10e7dc737d8e487403af710ceb56279f6db113064e853a88"
+
+#: 域拆分后的合并顺序（与拆分前字典的物理顺序一致）
+SETTINGS_CONFIG_DOMAINS = (SECURITY_CONFIG, PRODUCT_CONFIG, CAPTCHA_CONFIG, RUNTIME_CONFIG)
 
 # 前端站点配置整体 JSON 走 SystemConfig 但非后端 SysConfig 键，种子豁免
 SEED_EXEMPT_KEYS = {"WEB_SITE_CONFIG"}
@@ -94,6 +106,27 @@ def test_config_groups_do_not_overlap():
     settings = set(SETTINGS_CONFIG)
     overlap = sorted(base & settings)
     assert overlap == [], f"默认值字典存在重复键（会静默覆盖）: {overlap}"
+
+
+def _key_digest(keys) -> str:
+    return hashlib.sha256("\n".join(sorted(keys)).encode("utf-8")).hexdigest()
+
+
+def test_settings_config_key_set_matches_snapshot():
+    """域拆分只搬运不新增：键集合与拆分前快照一致（有意增删键时同步更新摘要）。"""
+    current = _key_digest(SETTINGS_CONFIG)
+    assert current == SETTINGS_CONFIG_KEY_DIGEST, (
+        f"SETTINGS_CONFIG 键集合已变化（当前摘要 {current}）；确认是有意增删键后同步本文件摘要常量"
+    )
+
+
+def test_settings_config_domains_compose_in_original_order():
+    """各域键不重叠，且按原物理顺序合并为 SETTINGS_CONFIG（配置页渲染顺序不变）。"""
+    assert len(SETTINGS_CONFIG) == sum(len(domain) for domain in SETTINGS_CONFIG_DOMAINS), (
+        "域拆分后存在重复键（会静默覆盖）"
+    )
+    merged = [key for domain in SETTINGS_CONFIG_DOMAINS for key in domain]
+    assert list(SETTINGS_CONFIG) == merged, "SETTINGS_CONFIG 的键顺序与域合并顺序不一致"
 
 
 def test_example_yml_keys_are_registered():

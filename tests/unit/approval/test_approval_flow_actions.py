@@ -724,7 +724,7 @@ class TestReturnToRatioNodeCurrentSemantics:
     @staticmethod
     def _patch_return_reset(monkeypatch, enabled: bool) -> None:
         """monkeypatch 三处消费方模块的开关读取（引擎结算 / 退回写序 / 进度口径）。"""
-        for module in ("engine", "queries", "returns"):
+        for module in ("engine_settle", "queries", "returns"):
             monkeypatch.setattr(f"approval.services.approval_flow.{module}.return_count_reset_enabled", lambda: enabled)
 
     def _ratio_instance(self, applicant, approver_role):

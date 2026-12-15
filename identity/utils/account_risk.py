@@ -184,35 +184,28 @@ def _collect_risks(now: Any, progress: Any = None) -> Any:
     return items
 
 
-def scan_account_risks(operator: Any = None, progress: Any = None) -> dict[str, Any]:
-    """执行一次巡检（幂等），返回 {"created", "updated", "resolved", "total"}。
+def _existing_risk_rows(current: Any) -> Any:
+    """按「用户 × 风险类型」取回既有风险行（本次无风险项时不查库）。"""
+    from identity.models import AccountRisk
 
-    ``progress`` 可选回调 ``(percent, stage)``：供异步任务把扫描阶段写入
-    任务执行记录；同步调用（测试/脚本）不传即保持原行为。
+    if not current:
+        return {}
+    user_pks = {pk for pk, _ in current if pk is not None}
+    risk_types = {risk_type for _, risk_type in current}
+    rows = AccountRisk.objects.filter(Q(user_id__in=user_pks) | Q(user_id__isnull=True), risk_type__in=risk_types)
+    return {(row.user_id, row.risk_type): row for row in rows}
 
-    写入侧批量落库：存量行一次取回、按状态分流后 bulk_create / bulk_update，
-    自动解除一次 queryset update——避免用户量大时「逐风险项 SELECT + 逐行写」
-    的 N 次往返把同步请求拖长（巡检语义与逐行处理完全一致）。
+
+def _classify_risk_rows(current: Any, existing: Any, now: Any) -> tuple[list[Any], list[Any], list[Any]]:
+    """本次巡检结果 vs 既有行，按状态分流：新建 / 刷新 / 复活（判定顺序与阈值不变）。
+
+    - 库里没有 → 新建 PENDING；
+    - IGNORED → 保持（人工豁免不打扰）；
+    - RESOLVED → 复活（风险复现需再处理），清空处置人与留痕；
+    - 其余（PENDING）→ 刷新等级与明细。
     """
     from approval.services.approval.display import user_display
     from identity.models import AccountRisk
-
-    now = timezone.now()
-    if progress:
-        progress(10, "Scanning users")
-    items = _collect_risks(now, progress=progress)
-    if progress:
-        progress(55, "Merging risk items")
-    current = {}
-    for item in items:
-        user = item["user"]
-        current[(user.pk if user else None, item["risk_type"])] = item
-    existing = {}
-    if current:
-        user_pks = {pk for pk, _ in current if pk is not None}
-        risk_types = {risk_type for _, risk_type in current}
-        rows = AccountRisk.objects.filter(Q(user_id__in=user_pks) | Q(user_id__isnull=True), risk_type__in=risk_types)
-        existing = {(row.user_id, row.risk_type): row for row in rows}
 
     to_create, refreshed, revived = [], [], []
     for (user_id, risk_type), item in current.items():
@@ -245,6 +238,41 @@ def scan_account_risks(operator: Any = None, progress: Any = None) -> dict[str, 
             revived.append(row)
         else:
             refreshed.append(row)
+    return to_create, refreshed, revived
+
+
+def _stale_pending_pks(current: Any) -> list[Any]:
+    """风险已消失但仍待处理的既有行 pk（自动解除候选）。"""
+    from identity.models import AccountRisk
+
+    pending = AccountRisk.objects.filter(status=AccountRisk.Status.PENDING).values_list("pk", "user_id", "risk_type")
+    return [pk for pk, user_id, risk_type in pending if (user_id, risk_type) not in current]
+
+
+def scan_account_risks(operator: Any = None, progress: Any = None) -> dict[str, Any]:
+    """执行一次巡检（幂等），返回 {"created", "updated", "resolved", "total"}。
+
+    ``progress`` 可选回调 ``(percent, stage)``：供异步任务把扫描阶段写入
+    任务执行记录；同步调用（测试/脚本）不传即保持原行为。
+
+    写入侧批量落库：存量行一次取回、按状态分流后 bulk_create / bulk_update，
+    自动解除一次 queryset update——避免用户量大时「逐风险项 SELECT + 逐行写」
+    的 N 次往返把同步请求拖长（巡检语义与逐行处理完全一致）。
+    """
+    from identity.models import AccountRisk
+
+    now = timezone.now()
+    if progress:
+        progress(10, "Scanning users")
+    items = _collect_risks(now, progress=progress)
+    if progress:
+        progress(55, "Merging risk items")
+    current = {}
+    for item in items:
+        user = item["user"]
+        current[(user.pk if user else None, item["risk_type"])] = item
+    existing = _existing_risk_rows(current)
+    to_create, refreshed, revived = _classify_risk_rows(current, existing, now)
     if progress:
         progress(65, "Saving risk items")
     if to_create:
@@ -269,8 +297,7 @@ def scan_account_risks(operator: Any = None, progress: Any = None) -> dict[str, 
         progress(80, "Resolving stale risks")
 
     resolved = 0
-    pending = AccountRisk.objects.filter(status=AccountRisk.Status.PENDING).values_list("pk", "user_id", "risk_type")
-    stale_pks = [pk for pk, user_id, risk_type in pending if (user_id, risk_type) not in current]
+    stale_pks = _stale_pending_pks(current)
     for start in range(0, len(stale_pks), 500):
         resolved += AccountRisk.objects.filter(pk__in=stale_pks[start : start + 500]).update(
             status=AccountRisk.Status.RESOLVED,

@@ -170,6 +170,105 @@ def test_with_meta_inline_reuses_metadata_cache(superuser, monkeypatch):
     assert calls == []
 
 
+class _CountingCache:
+    """转发真实缓存的代理：记录 get / get_many，用于断言「一次往返取多段」。"""
+
+    def __init__(self, inner):
+        self._inner = inner
+        self.gets = []
+        self.get_manys = []
+
+    def get(self, key):
+        self.gets.append(key)
+        return self._inner.get(key)
+
+    def get_many(self, keys):
+        keys = list(keys)
+        self.get_manys.append(keys)
+        return self._inner.get_many(keys)
+
+    def __getattr__(self, item):
+        return getattr(self._inner, item)
+
+
+def test_with_meta_reads_both_payloads_in_one_round_trip(superuser, monkeypatch):
+    """with_meta 内联两段元数据：一次 MGET 取回，且内容与独立接口逐字段一致。"""
+    from common.core.modelset import metadata_cache
+
+    client = APIClient()
+    client.force_authenticate(superuser)
+    columns = client.get(COLUMNS_URL).data["data"]
+    fields = client.get(FIELDS_URL).data["data"]
+
+    proxy = _CountingCache(cache)
+    monkeypatch.setattr(metadata_cache, "cache", proxy)
+    response = client.get("/api/demo/book?with_meta=1&page=1&size=10")
+
+    assert response.status_code == 200
+    payload = response.data["data"]
+    assert payload["search_columns"] == columns
+    assert payload["search_fields"] == fields
+    # 两段载荷合并成一次 MGET；命中后不再逐键读取
+    assert len(proxy.get_manys) == 1
+    assert sorted(proxy.get_manys[0]) == sorted(
+        [
+            _metadata_key(superuser, "search_columns"),
+            _metadata_key(superuser, "search_fields"),
+        ]
+    )
+    assert proxy.gets == []
+
+
+def _metadata_key(user, method_name):
+    """按视图集 / 用户复算元数据缓存键（与 metadata_cache_key 同口径）。"""
+    from django.test import RequestFactory
+
+    from common.core.modelset.metadata import metadata_cache_key
+
+    class BookViewSet:
+        pass
+
+    request = RequestFactory().get(COLUMNS_URL)
+    request.user = user
+    return metadata_cache_key(BookViewSet(), method_name, request)
+
+
+def test_with_meta_inline_respects_field_narrowing(superuser):
+    """合并读取仍按 ?fields= 分键：收窄请求不得复用完整字段面载荷。"""
+    client = APIClient()
+    client.force_authenticate(superuser)
+
+    full = client.get(COLUMNS_URL).data["data"]
+    narrowed = client.get(f"{COLUMNS_URL}?fields=contact_phone").data["data"]
+    assert narrowed and len(narrowed) < len(full)
+
+    response = client.get("/api/demo/book?with_meta=1&page=1&size=10&fields=contact_phone")
+    assert response.data["data"]["search_columns"] == narrowed
+
+
+def test_with_meta_inline_rebuilds_after_invalidation(superuser, monkeypatch):
+    """整族失效后内联路径必须重建两段载荷，且重建结果与独立接口共用同一份缓存。
+
+    只比对稳定投影（列 key 序列 + 失效后独立接口读到的载荷）：日期类字段的
+    ``default`` 是构建时刻的时间戳，两次构建本就不同，不能整包比对。
+    """
+    from common.core.modelset.metadata import invalidate_metadata_payload_cache
+
+    client = APIClient()
+    client.force_authenticate(superuser)
+    before_keys = [column["key"] for column in client.get(COLUMNS_URL).data["data"]]
+
+    invalidate_metadata_payload_cache()
+    calls = _spy_build(monkeypatch)
+    inline = client.get("/api/demo/book?with_meta=1&page=1&size=10").data["data"]
+
+    assert calls, "失效后两段载荷都必须真实重建"
+    assert [column["key"] for column in inline["search_columns"]] == before_keys
+    # 重建后的载荷写回同一批缓存键：独立接口读到的是同一份内容
+    assert client.get(COLUMNS_URL).data["data"] == inline["search_columns"]
+    assert client.get(FIELDS_URL).data["data"] == inline["search_fields"]
+
+
 def test_cache_entry_written_with_ttl(superuser, monkeypatch):
     from common.core.modelset.metadata import METADATA_CACHE_TIMEOUT
 

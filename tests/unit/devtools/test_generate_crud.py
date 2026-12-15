@@ -1263,3 +1263,33 @@ class TestTableFieldFallback:
             ("remark", models.CharField(verbose_name="备注", max_length=255)),
         )
         assert FieldPlanMixin._table_fields(model) == ["pk"]
+
+
+class TestAnalysisMixinSurface:
+    """mix 拆分守护：前端产物与后续提示迁到 frontend_artifacts 后，调用面不变。"""
+
+    #: 拆分后仍须能按 ``AnalysisMixin.<name>`` 访问（CLI 入口与 GUI 侧按该路径调用）
+    MOVED = ("_frontend_artifacts", "_default_client_root", "_next_steps", "_print_next_steps")
+
+    def test_moved_methods_reachable_from_analysis_mixin(self):
+        from devtools.management.commands._generate_crud.analysis import AnalysisMixin
+        from devtools.management.commands._generate_crud.frontend_artifacts import FrontendArtifactsMixin
+
+        for name in self.MOVED:
+            assert getattr(AnalysisMixin, name) is getattr(FrontendArtifactsMixin, name)
+
+    def test_analysis_mixin_keeps_field_plan_and_seed_ingest(self):
+        from devtools.management.commands._generate_crud.analysis import AnalysisMixin
+        from devtools.management.commands._generate_crud.field_plan import FieldPlanMixin
+        from devtools.management.commands._generate_crud.seed_ingest import SeedIngestMixin
+
+        assert issubclass(AnalysisMixin, FieldPlanMixin)
+        assert issubclass(AnalysisMixin, SeedIngestMixin)
+
+    def test_command_still_composes_all_mixins(self):
+        from devtools.management.commands._generate_crud import Command
+        from devtools.management.commands._generate_crud.frontend_artifacts import FrontendArtifactsMixin
+
+        assert issubclass(Command, FrontendArtifactsMixin)
+        for name in self.MOVED:
+            assert callable(getattr(Command, name))

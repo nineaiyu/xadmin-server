@@ -109,7 +109,8 @@ class TestDisabledWithoutProfile:
 
 class TestBuildAndHybrid:
     def test_build_writes_vectors_and_stats(self, stub_client, monkeypatch):
-        monkeypatch.setattr("ai.services.knowledge.ai_embeddings.MIN_INDEXED_VECTORS", 1)
+        # 可用性门槛常量随索引生命周期位于 vector_index（ai_embeddings 仅再导出），补丁打在实现模块
+        monkeypatch.setattr("ai.services.knowledge.vector_index.MIN_INDEXED_VECTORS", 1)
         _make_embedding_profile()
         content = "数据库备份与恢复演练说明"
         stub_client({content: [0.5, 0.5], QUESTION: [1.0, 0.0]})
@@ -131,7 +132,8 @@ class TestBuildAndHybrid:
         assert again["embedded"] == 0 and again["skipped"] == 1
 
     def test_force_rebuild_recomputes(self, stub_client, monkeypatch):
-        monkeypatch.setattr("ai.services.knowledge.ai_embeddings.MIN_INDEXED_VECTORS", 1)
+        # 可用性门槛常量随索引生命周期位于 vector_index（ai_embeddings 仅再导出），补丁打在实现模块
+        monkeypatch.setattr("ai.services.knowledge.vector_index.MIN_INDEXED_VECTORS", 1)
         _make_embedding_profile()
         content = "数据库备份与恢复演练说明"
         stub_client({content: [0.5, 0.5]})
@@ -151,7 +153,8 @@ class TestBuildAndHybrid:
 
     def test_hybrid_recalls_semantic_only_chunk(self, stub_client, monkeypatch):
         """语义相近但无词元重叠的块应被向量通道召回（单通道命中不排首位=RRF 设计）。"""
-        monkeypatch.setattr("ai.services.knowledge.ai_embeddings.MIN_INDEXED_VECTORS", 1)
+        # 可用性门槛常量随索引生命周期位于 vector_index（ai_embeddings 仅再导出），补丁打在实现模块
+        monkeypatch.setattr("ai.services.knowledge.vector_index.MIN_INDEXED_VECTORS", 1)
         _make_embedding_profile()
         lexical_a = _make_chunk("docs/lex.md", 0, "数据库备份与恢复演练说明", title="备份")
         lexical_b = _make_chunk("docs/lex.md", 1, "数据库备份策略说明")
@@ -176,7 +179,8 @@ class TestBuildAndHybrid:
 
     def test_vector_channel_survives_provider_failure(self, stub_client, monkeypatch):
         """查询向量化失败时静默回退词频结果（问答可用性优先）。"""
-        monkeypatch.setattr("ai.services.knowledge.ai_embeddings.MIN_INDEXED_VECTORS", 1)
+        # 可用性门槛常量随索引生命周期位于 vector_index（ai_embeddings 仅再导出），补丁打在实现模块
+        monkeypatch.setattr("ai.services.knowledge.vector_index.MIN_INDEXED_VECTORS", 1)
         _make_embedding_profile()
         content = "数据库备份与恢复演练说明"
         stub_client({content: [0.5, 0.5], QUESTION: [1.0, 0.0]})
@@ -231,7 +235,8 @@ class TestBuildAndHybrid:
 
 class TestStaleVectors:
     def test_stale_vector_skipped_by_vector_channel(self, stub_client, monkeypatch):
-        monkeypatch.setattr("ai.services.knowledge.ai_embeddings.MIN_INDEXED_VECTORS", 1)
+        # 可用性门槛常量随索引生命周期位于 vector_index（ai_embeddings 仅再导出），补丁打在实现模块
+        monkeypatch.setattr("ai.services.knowledge.vector_index.MIN_INDEXED_VECTORS", 1)
         _make_embedding_profile()
         chunk = _make_chunk("docs/a.md", 0, "数据库备份与恢复演练说明")
         stub_client({"数据库备份与恢复演练说明": [1.0, 0.0], QUESTION: [1.0, 0.0]})
@@ -250,7 +255,8 @@ class TestStaleVectors:
         assert chunk.pk in {item["chunk"].pk for item in retrieve("全新内容")}
 
     def test_model_switch_ignores_old_vectors(self, stub_client, monkeypatch):
-        monkeypatch.setattr("ai.services.knowledge.ai_embeddings.MIN_INDEXED_VECTORS", 1)
+        # 可用性门槛常量随索引生命周期位于 vector_index（ai_embeddings 仅再导出），补丁打在实现模块
+        monkeypatch.setattr("ai.services.knowledge.vector_index.MIN_INDEXED_VECTORS", 1)
         profile = _make_embedding_profile(model="model-a")
         content = "数据库备份与恢复演练说明"
         stub_client({content: [1.0, 0.0]})
@@ -267,7 +273,8 @@ class TestStaleVectors:
 
 class TestRebuildPreservesVectors:
     def test_rebuild_keeps_unchanged_chunk_vectors(self, stub_client, monkeypatch):
-        monkeypatch.setattr("ai.services.knowledge.ai_embeddings.MIN_INDEXED_VECTORS", 1)
+        # 可用性门槛常量随索引生命周期位于 vector_index（ai_embeddings 仅再导出），补丁打在实现模块
+        monkeypatch.setattr("ai.services.knowledge.vector_index.MIN_INDEXED_VECTORS", 1)
         _make_embedding_profile()
         from ai.models.ai import AiKnowledgeDocument
         from ai.services.assistant.ai import rebuild_chunks

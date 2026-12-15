@@ -23,7 +23,6 @@
   ``index_meta`` 元数据行 TTL 缓存（可用性判定不再每次全表拉元数据）。
 """
 
-import threading
 import time
 from typing import Any
 
@@ -37,114 +36,26 @@ from ai.services.knowledge.ai_embedding_math import (  # noqa: F401  (纯函数�
     cosine_similarity,
     rrf_fuse,
 )
+from ai.services.knowledge.vector_index import (  # noqa: F401  (索引生命周期拆出，再导出保持调用面)
+    MAX_INDEXED_VECTORS,
+    MIN_INDEXED_VECTORS,
+    QUERY_CACHE_SIZE,
+    _embed_query,
+    _rank_vectors,
+    invalidate_vector_index,
+    vector_index,
+)
 from common.utils import get_logger
 
 logger = get_logger(__name__)
 
 #: 单次构建的批大小（按供应商 /embeddings 的常见批量上限取保守值）
 EMBED_BATCH_SIZE = 32
-#: 向量通道容量上限：超过即停用向量通道（与分词索引同口径，避免异常规模拖垮查询）
-MAX_INDEXED_VECTORS = 20000
 #: 参与融合的向量候选数（取相似度前 N 名；词频通道候选为全部达标块）
 VECTOR_CANDIDATES = 50
-#: 查询向量短缓存条数（评测集连跑 / 重复提问省一次远端调用）
-QUERY_CACHE_SIZE = 128
-#: 向量通道的最小可用条数（低于该值向量排名噪声大，直接走词频）
-MIN_INDEXED_VECTORS = 5
-
-_LOCK = threading.Lock()
-_QUERY_CACHE: dict[tuple[Any, str], Any] = {}
-_OVERFLOW_WARNED = False
-
-
-# ------------------------------------------------------------------ 可用性判定
-
-
-def _load_meta_rows() -> Any:
-    from ai.models.ai import AiKnowledgeChunk
-
-    return list(
-        AiKnowledgeChunk.objects.exclude(embedding_vector__isnull=True)
-        .order_by("source_path", "chunk_index")
-        .values_list("pk", "content_hash", "embedding_hash", "embedding_model", "embedding_dim")
-    )
-
-
-def vector_index() -> Any:
-    """新鲜向量可用性探针：``{pk: dim}``（键序稳定）；不可用时返回 None。
-
-    可用性判据与内存索引时代一致（迁移前的口径原样保留）：
-    存在 embedding 档案 + 已向量化总量未超容量 + 新鲜条数达到最小可用条数。
-    新鲜 = ``embedding_hash == content_hash`` 且模型与当前档案一致（陈旧向量
-    不参与向量通道，避免用旧正文的语义召回当前问题）。
-
-    返回值只作为「向量通道是否可用 + 候选集合规模」的判定面（检索本体走 SQL，
-    不再经该 dict 逐块算余弦）；元数据行经 ``index_meta`` 短 TTL 缓存。
-    """
-    from ai.services.assistant.ai_config import embedding_credentials
-    from ai.services.knowledge.index_meta import SCOPE_VECTOR_META, cached_meta_rows
-
-    global _OVERFLOW_WARNED
-
-    credentials = embedding_credentials()
-    if credentials is None:
-        return None
-    model = str(credentials.get("model") or "")
-    rows = cached_meta_rows(SCOPE_VECTOR_META, _load_meta_rows)
-    if len(rows) > MAX_INDEXED_VECTORS:
-        if not _OVERFLOW_WARNED:
-            logger.warning(
-                "knowledge vector channel disabled: %s vectors exceed capacity %s", len(rows), MAX_INDEXED_VECTORS
-            )
-            _OVERFLOW_WARNED = True
-        return None
-
-    usable = {
-        pk: int(dim or 0)
-        for pk, content_hash, embedding_hash, embedding_model, dim in rows
-        if embedding_hash == content_hash and embedding_model == model
-    }
-    if len(usable) < MIN_INDEXED_VECTORS:
-        return None
-    return usable
-
-
-def invalidate_vector_index() -> None:
-    """清查询向量缓存与元数据签名缓存（构建完成后调用，本进程立即生效）。
-
-    进程内向量索引已随 pgvector 落地退役（SQL 直查永远读到最新已提交数据，
-    无需索引失效）；本函数保留原调用面，只清仍存在的两层短缓存。
-    """
-    from ai.services.knowledge.index_meta import SCOPE_VECTOR_META, invalidate_index_meta
-
-    with _LOCK:
-        _QUERY_CACHE.clear()
-    invalidate_index_meta(SCOPE_VECTOR_META)
 
 
 # ------------------------------------------------------------------ 检索（向量通道 / 混合）
-
-
-def _embed_query(client: Any, question: str) -> Any:
-    """查询向量（带条数上限的短缓存；失败返回 None，由调用方回退词频）。"""
-    key = (client.model, question)
-    with _LOCK:
-        cached = _QUERY_CACHE.get(key)
-    if cached is not None:
-        return cached
-    try:
-        vectors = client.embed([question])
-    except Exception as exc:  # noqa: BLE001 向量链路任一异常都回退词频（可用性优先）
-        logger.warning("ai embedding query failed: %s", exc)
-        return None
-    if not vectors or not vectors[0]:
-        return None
-    vector = vectors[0]
-    with _LOCK:
-        if len(_QUERY_CACHE) >= QUERY_CACHE_SIZE:
-            _QUERY_CACHE.clear()
-        _QUERY_CACHE[key] = vector
-    return vector
 
 
 def search_vectors(question: str, top_k: int = VECTOR_CANDIDATES) -> list[Any]:
@@ -173,21 +84,6 @@ def search_vectors(question: str, top_k: int = VECTOR_CANDIDATES) -> list[Any]:
     except Exception as exc:  # noqa: BLE001 数据库层异常（扩展缺失/列缺失）回退词频
         logger.warning("ai vector search failed, fallback to token channel: %s", exc)
         return []
-
-
-def _rank_vectors(*, model: str, query_vector: list[Any], top_k: int) -> list[Any]:
-    """SQL 余弦排名本体（独立成函数便于测试注入）。"""
-    from pgvector.django import CosineDistance
-
-    from ai.models.ai import AiKnowledgeChunk
-
-    qs = (
-        AiKnowledgeChunk.objects.exclude(embedding_vector__isnull=True)
-        .filter(embedding_hash=F("content_hash"), embedding_model=model, embedding_dim=len(query_vector))
-        .annotate(distance=CosineDistance("embedding_vector", query_vector))
-        .order_by("distance", "pk")
-    )
-    return [pk for pk in qs.values_list("pk", flat=True)[: max(1, top_k)]]
 
 
 def hybrid_rank(question: str, token_ranked: list[Any], top_k: int) -> Any:

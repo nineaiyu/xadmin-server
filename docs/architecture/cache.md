@@ -17,7 +17,7 @@
 | 缓存内容     | 位置                                                   | key                   | TTL | 失效             |
 |----------|------------------------------------------------------|-----------------------|-----|----------------|
 | API 权限映射 | `packages/xadmin-common/common/core/permission.py::get_user_permission`     | `{user_pk}_{method}`  | 24h | 信号失效（见 §五）+ 登出 |
-| 字段权限集合   | `packages/xadmin-common/common/core/permission.py::get_user_field_queryset` | `{user_pk}_{menu_pk}` | 10s | TTL 短，靠过期收敛    |
+| 字段权限集合   | `packages/xadmin-common/common/core/permission_field.py::get_user_field_queryset` | `{user_pk}_{menu_pk}` | 10s | TTL 短，靠过期收敛    |
 
 规范：`make_cache(timeout, key_func)` 的 `key_func` 必须包含**所有**影响结果的输入
 维度（user pk、method、菜单等）；fail-closed 原则——权限类缓存读取异常按 403 处理
@@ -179,7 +179,7 @@ celery 结果后端的 task_id 是全局命名空间；`test-result` 回读必�
 |----|------|-----------|
 | `metadata_payload_*` | `core/modelset/metadata.py` | 300s；字段权限 / 角色菜单 / 字典 / 模块裁剪变更时整族失效 |
 | `data_permission_grants_*` / `data_permission_grants_version` | `core/filter.py` | 300s / 全局版本号；授权规则与用户/部门/菜单绑定变更即失效 |
-| `pat_scope_fallback_*` | `core/permission.py` | 60s；PAT 作用域解析降级兜底 |
+| `pat_scope_fallback_*` | `core/permission_pat.py` | 60s；PAT 作用域解析降级兜底 |
 | `api_app_quota_*` / `api_app_rate_*` / `pat_ip_rejected_*` | `core/auth/authentication.py` | 应用配额 / 速率 / 被拒 IP 缓存 |
 | `throttle_*` | `core/throttle.py` | DRF 限流计数（PAT 维度） |
 | `celery_active_worker_probe` | `core/modelset/import_export/celery_utils.py` | 工作进程存活探测短缓存 |

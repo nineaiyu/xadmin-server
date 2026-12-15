@@ -21,6 +21,7 @@ from django.utils.translation import gettext as _
 from ai.models.mcp import McpServer
 from ai.services.mcp import ai_mcp_actions as mcp_actions
 from ai.services.mcp import mcp_client as mcp
+from ai.services.mcp import schema as mcp_schema
 from ai.services.mcp.ai_mcp_actions import (
     MAX_ARGUMENTS_BYTES,
     McpActionSpec,
@@ -134,11 +135,12 @@ class TestBoundInputSchema:
         big = {"type": "object"}
         big["properties"] = {f"p{i}": {"type": "string", "description": "x" * 400} for i in range(32)}
         # 单条 description 在白名单化时已截 200 字符，32 键极限形态恰在 8KB 内；
-        # 这里调低上限以确定性地触发第一级降级（剥 description，保结构）
-        monkeypatch.setattr(mcp, "MAX_SCHEMA_BYTES", 2000)
+        # 这里调低上限以确定性地触发第一级降级（剥 description，保结构）；
+        # 上限常量随 schema 清洗位于 schema 模块（mcp_client 仅再导出），补丁打在实现模块
+        monkeypatch.setattr(mcp_schema, "MAX_SCHEMA_BYTES", 2000)
         schema, truncated = mcp.bound_input_schema(big)
         assert truncated is True
-        assert mcp._schema_bytes(schema) <= 2000
+        assert mcp_schema._schema_bytes(schema) <= 2000
         assert "description" not in json.dumps(schema)
         # 结构保留：参数名与类型仍可用于模型选参
         assert schema["properties"]["p0"] == {"type": "string"}
@@ -146,7 +148,7 @@ class TestBoundInputSchema:
     def test_oversized_schema_falls_back_to_flat(self, monkeypatch):
         big = {"type": "object"}
         big["properties"] = {f"p{i}": {"type": "string", "description": "x" * 400} for i in range(32)}
-        monkeypatch.setattr(mcp, "MAX_SCHEMA_BYTES", 300)  # 连剥 description 都装不下 → 拍平
+        monkeypatch.setattr(mcp_schema, "MAX_SCHEMA_BYTES", 300)  # 连剥 description 都装不下 → 拍平
         schema, truncated = mcp.bound_input_schema(big)
         assert truncated is True
         assert schema["type"] == "object"

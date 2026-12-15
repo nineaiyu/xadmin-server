@@ -101,6 +101,16 @@ def grant_perms(role, menu_factory, perms):
         role.menu.add(perm)
 
 
+def exhaust_quota(monkeypatch, user):
+    """把当日调用配额压到 1 次并记一条用量（配额拒绝分支的公共前置）。"""
+    from ai.services.assistant.ai_usage import invalidate_usage_cache, record_usage
+    from common.core.config import SysConfig
+
+    monkeypatch.setattr(type(SysConfig), "AI_QUOTA_USER_DAILY_CALLS", property(lambda self: 1), raising=False)
+    record_usage(user, "action")
+    invalidate_usage_cache(user)
+
+
 AI_EXECUTE_PERM = (("actionExecute:AiAssistant", "api/ai/assistant/action/(interpret(/stream)?|execute)$", "POST"),)
 CHAT_PERMS = (("ask:ChatRoom", "api/chat/ai/message$", "POST"),)
 LEAVE_CREATE_PERMS = (("create:SystemLeave", "api/approval/leaves$", "POST"),)
@@ -804,6 +814,93 @@ class TestActionInterpretStream:
         frames = _parse_sse_frames(action_client.post(self.INTERPRET_URL, {"message": "查一下"}, format="json"))
         assert frames[-1][0] == "error"
         assert "permission" in str(frames[-1][1]["detail"]).lower() or "权限" in str(frames[-1][1]["detail"])
+
+    def test_reasoning_only_error_keeps_partial(self, ai_action_settings, action_client, monkeypatch):
+        """只有思考没有可执行结果：reasoning 分片照常上屏，收尾转 error 并保留思考。
+
+        分片顺序与 done/error 收尾是流式协议的一部分：已有增量时按「部分产出保留」
+        落 assistant 消息（extra.partial），前端刷新后仍能看到模型的思考过程。
+        """
+
+        def fake_stream(self, messages, **kwargs):
+            yield {"type": "reasoning", "text": "先看目录有没有可用动作"}
+
+        monkeypatch.setattr("integrations.sdk.ai.chat.ChatCompletionsClient.chat_stream", fake_stream)
+        frames = _parse_sse_frames(action_client.post(self.INTERPRET_URL, {"message": "查一下"}, format="json"))
+        assert [event for event, __ in frames] == ["meta", "reasoning", "error"]
+        assert frames[1][1]["delta"] == "先看目录有没有可用动作"
+        assert frames[-1][1]["message"]["extra"]["partial"]
+        row = AiChatMessage.objects.get(role="assistant")
+        assert row.reasoning == "先看目录有没有可用动作"
+
+    def test_error_frame_on_quota(self, ai_action_settings, action_client, action_user, monkeypatch):
+        """配额不足：不触达 LLM，流内转 error 帧并落 system 错误消息（提问与拒绝都可回看）。"""
+        exhaust_quota(monkeypatch, action_user)
+
+        def fake_stream(self, messages, **kwargs):
+            raise AssertionError("配额不足不得触达 LLM")
+
+        monkeypatch.setattr("integrations.sdk.ai.chat.ChatCompletionsClient.chat_stream", fake_stream)
+        frames = _parse_sse_frames(action_client.post(self.INTERPRET_URL, {"message": "查用户"}, format="json"))
+        assert frames[0][0] == "meta"
+        assert frames[-1][0] == "error"
+        detail = str(frames[-1][1]["detail"]).lower()
+        assert "上限" in detail or "quota" in detail
+        assert [row.role for row in AiChatMessage.objects.order_by("id")] == ["user", "system"]
+
+
+class TestActionExecuteOutcome:
+    """执行结果语义：成功载荷（message / deduplicated / draft_id）与失败分支落库。"""
+
+    def test_success_payload_and_assistant_message(
+        self, action_client, ai_action_settings, action_user, menu_factory, flow_approver
+    ):
+        """成功：返回业务数据 + 上屏载荷（message）与幂等回执字段（draft_id / deduplicated）。"""
+        grant_perms(action_user.roles.first(), menu_factory, LEAVE_CREATE_PERMS)
+        make_leave_flow()
+        response = action_client.post(EXECUTE_URL, {"action": "leave.submit", "params": LEAVE_PARAMS}, format="json")
+        assert response.data["code"] == 1000, response.data
+        data = response.data["data"]
+        assert data["deduplicated"] is False
+        assert data["draft_id"]
+        assert data["message"]["role"] == "assistant"
+        assert data["message"]["extra"]["action_result"]
+        assert [row.role for row in AiChatMessage.objects.order_by("id")] == ["assistant"]
+
+    def test_validation_failure_persists_system_message(
+        self, action_client, ai_action_settings, action_user, menu_factory
+    ):
+        """参数重校验失败：可读 detail 透出 + 落 system 错误消息，不产生业务数据。"""
+        grant_perms(action_user.roles.first(), menu_factory, LEAVE_CREATE_PERMS)
+        bad = dict(LEAVE_PARAMS, end_date="2031-05-10")  # 结束早于开始
+        response = action_client.post(EXECUTE_URL, {"action": "leave.submit", "params": bad}, format="json")
+        assert response.data["code"] == 1001
+        assert response.data["detail"]
+        assert not Leave.objects.exists()
+        assert AiChatMessage.objects.filter(role="system", extra__error=True).exists()
+
+    def test_permission_denied_persists_system_message(self, action_client, ai_action_settings):
+        """权限不足：有 AI 执行端点权限、无 create:SystemLeave → 拒绝且落 system 错误消息。"""
+        response = action_client.post(EXECUTE_URL, {"action": "leave.submit", "params": LEAVE_PARAMS}, format="json")
+        assert response.data["code"] == 1001
+        detail = str(response.data["detail"]).lower()
+        assert "permission" in detail or "权限" in detail
+        assert not Leave.objects.exists()
+        assert AiChatMessage.objects.filter(role="system", extra__error=True).exists()
+
+    def test_execute_blocked_by_quota(
+        self, action_client, ai_action_settings, action_user, menu_factory, flow_approver, monkeypatch
+    ):
+        """配额不足 fail-closed：审批前置拒绝，不产生半执行，也不触达业务写入。"""
+        grant_perms(action_user.roles.first(), menu_factory, LEAVE_CREATE_PERMS)
+        make_leave_flow()
+        exhaust_quota(monkeypatch, action_user)
+        response = action_client.post(EXECUTE_URL, {"action": "leave.submit", "params": LEAVE_PARAMS}, format="json")
+        assert response.data["code"] == 1001
+        detail = str(response.data["detail"]).lower()
+        assert "上限" in detail or "quota" in detail
+        assert not Leave.objects.exists()
+        assert AiChatMessage.objects.filter(role="system", extra__error=True).exists()
 
 
 class TestMalformedPayload:

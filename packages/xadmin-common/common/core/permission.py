@@ -4,24 +4,41 @@
 # filename : permission
 # author : ly_13
 # date : 6/6/2023
+"""运行时接口权限：用户权限字典、权限点解析与默认权限类。
+
+热点入口（``get_user_permission`` / ``get_menu_pk`` / ``user_has_permission`` /
+``match_permission_white_url`` / ``get_user_permission_codes`` /
+``select_shared_permission`` / ``IsAuthenticated``）留在本模块；PAT scope 校验与
+字段 / 菜单授权解析已按职责拆到 ``permission_pat`` / ``permission_field``，此处经
+``__all__`` 再导出——所有 ``from common.core.permission import <name>`` 的历史导入面
+与对象身份保持不变。
+"""
+
 import re
 import uuid
 from collections import defaultdict
 from typing import Any
 
-from django.db.models import Q
 from django.utils.translation import gettext_lazy as _
 from rest_framework.exceptions import NotAuthenticated, PermissionDenied
 from rest_framework.permissions import BasePermission
 
-from common.contracts import (
-    FieldPermission,
-    Menu,
-    enforce_application_grant,
-)
+from common.contracts import Menu, enforce_application_grant
 from common.core import permission_meta
 from common.core.data_scope.menu_scope import NO_MENU_SENTINEL
 from common.core.modules import filter_menu_queryset
+from common.core.permission_field import (
+    get_user_field_queryset,
+    get_user_field_queryset_for_menus,
+    get_user_menu_queryset,
+    role_dept_q,
+)
+from common.core.permission_pat import (
+    PAT_SCOPE_FALLBACK_CACHE_SECONDS,
+    PatScopePermission,
+    check_pat_scope,
+    resolve_pat_scopes,
+)
 from common.core.url_inventory import permission_path_matches
 from common.decorators import MagicCacheData
 from common.local import get_current_request, set_current_request
@@ -30,58 +47,29 @@ from common.utils import get_logger
 
 logger = get_logger(__name__)
 
-
-def role_dept_q(user_obj: Any, role_field: str) -> tuple[Q, bool]:
-    """「角色 ∪ 部门」授权 Q（菜单与字段权限两张表的关系名不同，按 ``role_field`` 参数化）。
-
-    角色列表只取一次复用（原逐个 exists()/count() + all() 会对同一关系重复查询）。
-    返回 (Q, 是否有授权来源)。
-
-    业务侧的字段白名单解析（如数据集 ``viewer_visible_fields``）必须复用本函数，
-    不要镜像同一安全谓词——两处漂移会让「谁能看到哪些字段」出现静默差异。
-    """
-    q = Q()
-    has_role = False
-    roles = list(user_obj.roles.all())
-    if roles:
-        q |= Q(**{f"{role_field}__in": roles}) & Q(**{f"{role_field}__is_active": True})
-        has_role = True
-    if user_obj.dept:
-        q |= Q(**{f"{role_field}__deptinfo": user_obj.dept}) & Q(**{f"{role_field}__deptinfo__is_active": True})
-        has_role = True
-    return q, has_role
-
-
-def get_user_menu_queryset(user_obj: Any) -> Any:
-    q, has_role = role_dept_q(user_obj, "userrole")
-    if has_role:
-        # return get_filter_queryset(Menu.objects.filter(is_active=True).filter(q), user_obj)
-        # 菜单通过角色控制，就不用再次通过数据权限过滤了，要不然还得两个地方都得配置
-        # 功能模块裁剪：停用模块的菜单子树与权限码在此统一隐藏（未配置停用模块时零开销）
-        return filter_menu_queryset(Menu.objects.filter(is_active=True).filter(q))
-    return None
-
-
-@MagicCacheData.make_cache(timeout=10, key_func=lambda *args: f"{args[0].pk}_{args[1]}")
-def get_user_field_queryset(user_obj: Any, menu: Any) -> Any:
-    q, has_q = role_dept_q(user_obj, "role")
-    data: dict[str, set[str]] = defaultdict(set)
-    if has_q:
-        # queryset = get_filter_queryset(FieldPermission.objects.filter(q), user_obj).filter(menu=menu)
-        queryset = FieldPermission.objects.filter(q).filter(menu=menu)  # 用户查询用户权限，无需使用权限过滤
-        for parent_name, field_name in queryset.values_list("field__parent__name", "field__name").distinct():
-            data[parent_name].add(field_name)
-    return dict(data)
-
-
-def get_user_field_queryset_for_menus(user_obj: Any, menus: Any) -> Any:
-    """同端点多个权限点的字段权限并集（用户同时持有多个码时取并集）。"""
-    merged: dict[str, set[str]] = defaultdict(set)
-    for menu in menus:
-        for parent_name, field_names in get_user_field_queryset(user_obj, menu).items():
-            merged[parent_name].update(field_names)
-    return dict(merged)
-
+# 显式公开面：内核严格类型口径（no_implicit_reexport）下再导出必须经 __all__ 声明；
+# 同时固化运行时入口与历史导入面（``filter_menu_queryset`` 等经本模块转引的名字）。
+__all__ = (
+    "PAT_SCOPE_FALLBACK_CACHE_SECONDS",
+    "SHARED_PERMISSION_PRIORITY",
+    "IsAuthenticated",
+    "PatScopePermission",
+    "check_pat_scope",
+    "filter_menu_queryset",
+    "get_menu_pk",
+    "get_user_field_queryset",
+    "get_user_field_queryset_for_menus",
+    "get_user_menu_queryset",
+    "get_user_permission",
+    "get_user_permission_codes",
+    "get_user_permission_menus",
+    "match_permission_white_url",
+    "resolve_pat_scopes",
+    "role_dept_q",
+    "select_shared_permission",
+    "user_can_update_menu",
+    "user_has_permission",
+)
 
 #: 同一 (path, method) 登记多个权限码时的兜底主权限点优先级（兼容期）。
 #: 新代码应在视图声明处用 ``@shared_permissions`` 登记（注册表为唯一事实源）；
@@ -264,78 +252,6 @@ def match_permission_white_url(method: str, path: str) -> bool:
     return False
 
 
-# 双 header 兜底路径的 scope 短缓存（秒）：正常请求永不触发该路径（认证链首个成功
-# 认证器即短路），异常构造才会走到；缓存按 token 哈希取值，凭证被停用/删除后最迟
-# 一个 TTL 失效——只影响「是否继续施加 scope 限制」，不构成放行面扩大（该请求的
-# 有效凭证始终是 JWT 自身）。
-PAT_SCOPE_FALLBACK_CACHE_SECONDS = 60
-
-
-def resolve_pat_scopes(request: Any) -> Any:
-    """解析本次请求的 PAT scope 清单，非 PAT 请求返回 None。
-
-    - PAT 认证胜出：PersonalAccessTokenAuthentication 已把 scopes 挂 request.pat_scopes；
-    - JWT 胜出但同请求携带 Pat 头（双 header）：认证链在首个成功认证器处短路，
-      pat_scopes 缺失——此处从原始 Authorization 头解析凭证补校验（只取未过期且
-      启用的凭证），防绕过 scope；结果按 token 哈希短缓存（60s），避免每请求一次
-      查库，缓存故障降级直查；
-    - 凭证无效时按无 scope 处理（该请求的有效凭证是 JWT，PAT 头本身认证不过）。
-    """
-    scopes = getattr(request, "pat_scopes", None)
-    if scopes is not None:
-        return scopes
-    header = request.META.get("HTTP_AUTHORIZATION", "")
-    parts = header.split()
-    if len(parts) != 2 or parts[0].lower() != "pat":
-        return None
-    from django.apps import apps
-    from django.core.cache import cache
-    from django.utils import timezone
-
-    from common.core.auth import hash_pat_token
-
-    cache_key = f"pat_scope_fallback_{hash_pat_token(parts[1])}"
-    cached = None
-    try:
-        cached = cache.get(cache_key)
-    except Exception:  # noqa: BLE001 缓存故障降级直查
-        cached = None
-    if cached is not None:
-        scopes = cached
-    else:
-        token_model = apps.get_model("identity", "PersonalAccessToken")
-        pat = (
-            token_model.objects.filter(token_hash=hash_pat_token(parts[1]), is_active=True)
-            .only("scopes", "expired_at")
-            .first()
-        )
-        if pat is None or (pat.expired_at and pat.expired_at <= timezone.now()):
-            scopes = []
-        else:
-            scopes = pat.scopes or []
-        try:
-            cache.set(cache_key, scopes, PAT_SCOPE_FALLBACK_CACHE_SECONDS)
-        except Exception:  # noqa: BLE001 缓存故障不影响本次判定
-            pass
-    request.pat_scopes = scopes
-    return scopes
-
-
-def check_pat_scope(request: Any) -> bool:
-    """PAT scope 判定：True 放行；False 表示当前凭证不允许访问该请求。
-
-    校验口径 = 凭证 scope（空清单 = 不限，向后兼容）× 请求 path
-    （条目可带方法前缀，形如 ``GET /api/identity/user``，此时同时限定 HTTP 方法）。
-    """
-    scopes = resolve_pat_scopes(request)
-    if scopes is None:
-        return True
-    from common.core.auth import path_allowed_by_scopes
-
-    method = getattr(request, "method", None)
-    return path_allowed_by_scopes(request.path, scopes, str(method) if method else None)
-
-
 def user_can_update_menu(user: Any, url: Any) -> bool:
     """当前用户是否拥有该请求地址对应资源的更新权限（PUT / PATCH 任一命中）。
 
@@ -358,21 +274,6 @@ def user_can_update_menu(user: Any, url: Any) -> bool:
         if permission_data and get_menu_pk(permission_data, url):
             return True
     return False
-
-
-class PatScopePermission(BasePermission):
-    """PAT scope 校验权限类（保留供显式 permission_classes 清单引用）。
-
-    默认权限链已由 ``IsAuthenticated`` 统一校验（见其 has_permission 说明），本类
-    保留是为了：(1) 既有 `permission_classes = [IsAuthenticated, PatScopePermission]`
-    写法与测试继续有效；(2) `permission_classes` 被整体覆写为不含 IsAuthenticated
-    的视图（如仅登录即可访问的个人配置）仍可显式挂载。
-    """
-
-    message = _("PAT scope does not allow this path")
-
-    def has_permission(self, request: Any, view: Any) -> Any:
-        return check_pat_scope(request)
 
 
 class IsAuthenticated(BasePermission):

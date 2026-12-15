@@ -44,34 +44,51 @@ class ListAction(mixins.ListModelMixin):
     def inline_metadata(self, request: Any, data: dict[str, Any]) -> None:
         """将 search-columns / search-fields 载荷内联进列表响应。
 
-        仅在视图集混入了对应元数据 Action 时生效；单条元数据构建失败
-        只记录日志并降级省略，绝不影响列表本身。
+        两段载荷各自是独立缓存键，这里用一次 MGET 取回（单请求少一次 Redis 往返）；
+        未命中的段回落到各自的 action，`?no_cache=1` 旁路、单飞重建与失败降级语义不变。
+
+        仅在视图集混入了对应元数据 Action 时生效；单段元数据构建失败只记录日志并降级省略，
+        绝不影响列表本身。
         """
-        for action_name, key in (
-            ("search_columns", "search_columns"),
-            ("search_fields", "search_fields"),
-        ):
-            action = getattr(self, action_name, None)
-            if action is None:
-                continue
-            # 元数据必须按自身 action 名求值：get_serializer_class 以
-            # `{action}_serializer_class` 派发，list 请求下不改写会命中
-            # list_serializer_class。列表序列化器的 read_only 口径与表单不同
-            # （如角色页 menu 只读 → 表单列缺失，前端新增/编辑弹层报错），
-            # 内联载荷必须与独立元数据接口完全一致。finally 复位，
-            # 异常路径也不影响同一实例的后续调用（视图实例与请求同生命周期）。
-            original_action = getattr(self, "action", None)
-            self.action = action_name
-            try:
-                result = action(request)
-                payload = result.data.get("data")
-                if payload is not None:
-                    data[key] = payload
-            except Exception as e:  # noqa: BLE001 内联元数据构建失败按无元数据降级
-                logger.warning(f"inline metadata {action_name} failed on {self.__class__.__name__}: {e}")
-            finally:
-                if original_action is not None:
-                    self.action = original_action
+        from common.core.modelset.metadata import metadata_cache_bypass, metadata_cache_key
+        from common.core.modelset.metadata_cache import read_payloads
+
+        segments = {
+            action_name: metadata_cache_key(self, action_name, request)
+            for action_name in ("search_columns", "search_fields")
+            if getattr(self, action_name, None) is not None
+        }
+        if not segments:
+            return
+        hit = {} if metadata_cache_bypass(request) else read_payloads(segments.values())
+        for action_name, cache_key in segments.items():
+            payload = hit.get(cache_key)
+            if payload is None:
+                payload = self._evaluate_metadata_action(action_name, request)
+            if payload is not None:
+                data[action_name] = payload
+
+    def _evaluate_metadata_action(self, action_name: str, request: Any) -> Any:
+        """按 action 名求值单段元数据，返回其 ``data`` 载荷（构建失败返回 None）。
+
+        元数据必须按自身 action 名求值：get_serializer_class 以
+        `{action}_serializer_class` 派发，list 请求下不改写会命中
+        list_serializer_class。列表序列化器的 read_only 口径与表单不同
+        （如角色页 menu 只读 → 表单列缺失，前端新增/编辑弹层报错），
+        内联载荷必须与独立元数据接口完全一致。finally 复位，
+        异常路径也不影响同一实例的后续调用（视图实例与请求同生命周期）。
+        """
+        original_action = getattr(self, "action", None)
+        self.action = action_name
+        try:
+            result = getattr(self, action_name)(request)
+            return result.data.get("data")
+        except Exception as e:  # noqa: BLE001 内联元数据构建失败按无元数据降级
+            logger.warning(f"inline metadata {action_name} failed on {self.__class__.__name__}: {e}")
+            return None
+        finally:
+            if original_action is not None:
+                self.action = original_action
 
 
 class DestroyAction(mixins.DestroyModelMixin):
