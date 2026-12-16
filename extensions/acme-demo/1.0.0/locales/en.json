@@ -1,6 +1,14 @@
 {
   "acmeDemo": {
     "title": "Acme Demo Extension",
-    "subtitle": "Runtime extension sample"
+    "subtitle": "Runtime extension demo powered by the shared runtime",
+    "open": "Acme Demo",
+    "close": "Close demo panel",
+    "decrement": "Decrease counter",
+    "increment": "Increase counter",
+    "counterLabel": "Current count",
+    "notePlaceholder": "Type a note",
+    "echoPlaceholder": "No note yet",
+    "echoPrefix": "Note: "
   }
 }

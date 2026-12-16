@@ -1,6 +1,14 @@
 {
   "acmeDemo": {
     "title": "Acme 示例扩展",
-    "subtitle": "运行时扩展示例"
+    "subtitle": "共享运行时驱动的 runtime 扩展示例",
+    "open": "Acme 示例",
+    "close": "关闭示例面板",
+    "decrement": "减少计数",
+    "increment": "增加计数",
+    "counterLabel": "当前计数",
+    "notePlaceholder": "输入备注",
+    "echoPlaceholder": "暂无备注",
+    "echoPrefix": "备注："
   }
 }

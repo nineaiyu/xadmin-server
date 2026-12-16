@@ -1,4 +1,66 @@
-/* Acme Demo runtime 扩展示例样式：仅声明无害规则，不破坏页面布局 */
-[data-xadmin-runtime-ext="acme-demo"] {
-  display: none;
+/* Acme Demo runtime 扩展样式：类名均以 acme-demo 前缀命名空间隔离，颜色走宿主语义令牌 */
+.acme-demo-root {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.acme-demo-trigger {
+  flex: none;
+}
+
+.acme-demo-panel {
+  position: fixed;
+  top: 64px;
+  right: 16px;
+  z-index: 2100;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 264px;
+  padding: 12px;
+  color: var(--el-text-color-primary, #303133);
+  background: var(--el-bg-color-overlay, #fff);
+  border: 1px solid var(--el-border-color, #dcdfe6);
+  border-radius: 8px;
+  box-shadow: var(--el-box-shadow-light, 0 8px 24px rgb(0 0 0 / 12%));
+}
+
+.acme-demo-panel__header {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.acme-demo-panel__title {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.acme-demo-panel__subtitle {
+  margin: 0;
+  font-size: 12px;
+  color: var(--el-text-color-secondary, #909399);
+}
+
+.acme-demo-counter {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.acme-demo-count {
+  min-width: 24px;
+  font-weight: 600;
+  color: var(--el-color-primary, #409eff);
+  text-align: center;
+}
+
+.acme-demo-echo {
+  padding: 6px 8px;
+  font-size: 12px;
+  word-break: break-all;
+  background: var(--el-fill-color-light, #f5f7fa);
+  border-radius: 4px;
 }
