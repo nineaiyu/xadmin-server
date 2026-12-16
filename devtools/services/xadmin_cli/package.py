@@ -373,6 +373,18 @@ def run_migrate_plugin(options: dict[str, Any]) -> CliResult:
     return result
 
 
+def run_contracts(options: dict[str, Any]) -> CliResult:
+    from .contracts import run_contracts_command
+
+    return run_contracts_command(options)
+
+
+def run_seeds(options: dict[str, Any]) -> CliResult:
+    from .seeds import run_seeds_command
+
+    return run_seeds_command(options)
+
+
 _HANDLERS: dict[str, Callable[[dict[str, Any]], CliResult]] = {
     "list": run_list,
     "show": run_show,
@@ -380,6 +392,8 @@ _HANDLERS: dict[str, Callable[[dict[str, Any]], CliResult]] = {
     "adopt": run_adopt,
     "migrate-plugin": run_migrate_plugin,
     "create": run_create,
+    "contracts": run_contracts,
+    "seeds": run_seeds,
 }
 
 

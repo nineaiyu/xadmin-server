@@ -58,6 +58,9 @@ class Command(BaseCommand):
         )
 
     def handle(self, *args: Any, **options: Any) -> None:
+        self.stderr.write(
+            "[deprecated] 请改用 python manage.py xadmin <group> <action>（本命令为兼容别名，后续版本移除）"
+        )
         request = self._build_request(options)
         artifacts = build_artifacts(request)
         if options["dry_run"]:

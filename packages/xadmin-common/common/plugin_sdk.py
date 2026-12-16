@@ -41,6 +41,11 @@ from common.core.package import MANIFEST_SCHEMA_VERSION as MANIFEST_SCHEMA_VERSI
 from common.core.package import PackageManifest as PackageManifest
 from common.core.package import load_package_manifest as load_package_manifest
 from common.core.package import validate_package_manifest as validate_package_manifest
+from common.core.package.contracts import ContractEntry as ContractEntry
+from common.core.package.contracts import ContractProvider as ContractProvider
+from common.core.package.contracts import ContractRequirement as ContractRequirement
+from common.core.package.contracts import ContractResolution as ContractResolution
+from common.core.package.contracts import resolve_contracts as resolve_contracts
 from common.core.pagination import DynamicPageNumber as DynamicPageNumber
 from common.core.permission_meta import shared_permissions as shared_permissions
 from common.core.serializers import BaseModelSerializer as BaseModelSerializer
@@ -72,6 +77,10 @@ __all__ = [
     "BaseFilterSet",
     "BaseModelSerializer",
     "BaseModelSet",
+    "ContractEntry",
+    "ContractProvider",
+    "ContractRequirement",
+    "ContractResolution",
     "DbAuditModel",
     "DynamicPageNumber",
     "ModuleSpec",
@@ -82,6 +91,7 @@ __all__ = [
     "load_package_manifest",
     "register_as_period_task",
     "register_contract",
+    "resolve_contracts",
     "shared_permissions",
     "unregister_contract",
     "validate_package_manifest",

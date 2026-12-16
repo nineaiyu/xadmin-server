@@ -18,6 +18,15 @@ def run_modules(*args):
 
 
 class TestModulesCommand:
+    def test_deprecation_notice_goes_to_stderr_only(self):
+        out, err = StringIO(), StringIO()
+
+        call_command("modules", "--config", stdout=out, stderr=err)
+
+        assert "[deprecated] 请改用 python manage.py xadmin <group> <action>" in err.getvalue()
+        assert "[deprecated]" not in out.getvalue()
+        assert "MODULE_PRESET" in out.getvalue()
+
     @staticmethod
     def _total():
         from common.core.modules import all_module_specs

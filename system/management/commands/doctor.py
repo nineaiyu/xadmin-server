@@ -14,14 +14,16 @@
 6. 语言包编译（locale/*/LC_MESSAGES/*.mo 缺失或过期 → 界面回退英文）；
 7. 权限点缺口（代码路由 ↔ 库内权限点，非超管 403 的根因）；
 8. 内置种子（平台层 ``loadjson/`` + 各应用 ``seeds/``：清单/归属/引用，未注册应用告警）；
-9. 模块裁剪配置（config.yml 的 MODULE_PRESET / MODULE_ENABLE / MODULE_DISABLE 有效性，
+9. 包注册表（可发现包清单的注册表级校验：字段 / 冲突 / 依赖 / 契约 / 环；
+   实现在 utils/platform/package_doctor.py，不访问数据库）；
+10. 模块裁剪配置（config.yml 的 MODULE_PRESET / MODULE_ENABLE / MODULE_DISABLE 有效性，
    含停用模块的周期任务条目残留——重启后由启动期对账自动清理）；
-10. 安全基线三态（CSRF_REQUIRE_ORIGIN / SECURITY_HTTPS_ENABLED / CSP_MODE：默认宽松档只告警）；
-11. 前端契约镜像（contract/schema ↔ docs/schema；单仓检出自动跳过）；
-12. 前后端版本一致性（server/const.py ↔ xadmin-client/package.json；单仓检出自动跳过）。
+11. 安全基线三态（CSRF_REQUIRE_ORIGIN / SECURITY_HTTPS_ENABLED / CSP_MODE：默认宽松档只告警）；
+12. 前端契约镜像（contract/schema ↔ docs/schema；单仓检出自动跳过）；
+13. 前后端版本一致性（server/const.py ↔ xadmin-client/package.json；单仓检出自动跳过）。
 
-`--plugin <id>` 只跑第 13 项并退出：
-13. 第三方插件清单（plugin.json 可解析 / 字段与 host 兼容 / app 可导入 / 已进
+`--plugin <id>` 只跑第 14 项并退出：
+14. 第三方插件清单（plugin.json 可解析 / 字段与 host 兼容 / app 可导入 / 已进
     settings.XADMIN_APPS / 迁移已应用 / 种子目录存在 / 前端扩展就位 / 契约声明一致；
     实现在 utils/platform/plugin_doctor.py）。
 
@@ -49,6 +51,7 @@ from system.utils.platform.ops_doctor import (
     report_redis_persistence,
     report_stale_module_periodic_tasks,
 )
+from system.utils.platform.package_doctor import report_package_registry
 from system.utils.platform.report_marks import FAIL, PASS, WARN
 from system.utils.platform.security_doctor import report_security_posture
 
@@ -95,6 +98,7 @@ class Command(BaseCommand):
         if not options["skip_permissions"]:
             self._check_permissions()
         self._check_seeds()
+        report_package_registry(self._report)  # 包注册表：清单/冲突/依赖/契约/环（只读，不访问数据库）
         self._check_modules()
         report_beat_schedule(self._report)  # 周期调度存活（beat 停摆可发现）：同上
         self._check_captcha_risk()

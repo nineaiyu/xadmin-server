@@ -27,6 +27,12 @@
 推荐用 `plugin_create` 生成骨架、`plugin_install` 一步落库（见
 [plugin-15min.md](plugin-15min.md)）；复制示例插件时同样适用：
 
+> **统一 CLI 优先**：`python manage.py xadmin package create` / `xadmin package install` /
+> `xadmin package list` 与 `python manage.py xadmin module list` 是新的统一入口；旧命令
+> `plugin_create` / `plugin_install` / `plugin_list` / `modules` 保留为兼容别名（参数、退出码与
+> 输出形状不变，运行期向 stderr 输出一行 `[deprecated] ...` 提示），后续版本移除。
+
+
 ```bash
 # 1. 复制骨架（或按本文章节自建）
 cp -r examples/plugins/xadmin-demo-plugin /path/to/my-plugin

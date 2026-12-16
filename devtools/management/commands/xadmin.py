@@ -1,6 +1,6 @@
 #!/usr/bin/env python
 # -*- coding:utf-8 -*-
-"""统一插件 CLI：``xadmin package list / show / validate / adopt / migrate-plugin / create``。
+"""统一插件 CLI：``xadmin package ...`` 与 ``xadmin module list / show``。
 
 纯只读诊断、清单派生与 v2 脚手架工具，不访问数据库；``--json`` 时 stdout 只输出一个
 合法 JSON 文档，诊断与错误走 stderr。用法示例::
@@ -11,16 +11,25 @@
     python manage.py xadmin package adopt devtools --output xadmin.json
     python manage.py xadmin package migrate-plugin examples/plugins/xadmin-demo-plugin --json
     python manage.py xadmin package create my-plugin --with-demo-model --json
+    python manage.py xadmin package install path/to/my-plugin --dry-run --json
+    python manage.py xadmin package contracts --json
+    python manage.py xadmin package seeds --json
+    python manage.py xadmin module list --json
+    python manage.py xadmin module show analysis --json
 """
 
 from __future__ import annotations
 
+import io
 import json
 from typing import Any
 
+from django.core.management import call_command
 from django.core.management.base import BaseCommand
 
+from common.core.modules import PRESETS
 from devtools.services.plugins.request import DEFAULT_HOST
+from devtools.services.xadmin_cli.module import run_module_command
 from devtools.services.xadmin_cli.package import run_package_command
 
 _SOURCE_CHOICES = ("xadmin.json", "v1-legacy", "legacy-app", "builtin-legacy")
@@ -37,13 +46,17 @@ def _add_json_flag(parser: Any) -> None:
 
 
 class Command(BaseCommand):
-    help = "Unified plugin CLI: xadmin package list|show|validate|adopt|migrate-plugin|create (no database access)"
+    help = (
+        "Unified plugin CLI: xadmin package list|show|validate|adopt|migrate-plugin|create|install|contracts|seeds "
+        "(read-only commands do not access the database)"
+    )
     requires_system_checks: list[str] = []
 
     def add_arguments(self, parser: Any) -> None:
         groups = parser.add_subparsers(dest="group", required=True, metavar="<group>")
         package_parser = groups.add_parser(
-            "package", help="统一包注册表：list / show / validate / adopt / migrate-plugin / create"
+            "package",
+            help="统一包注册表：list / show / validate / adopt / migrate-plugin / create / install / contracts / seeds",
         )
         actions = package_parser.add_subparsers(dest="action", required=True, metavar="<action>")
         self._add_list_parser(actions)
@@ -52,6 +65,14 @@ class Command(BaseCommand):
         self._add_adopt_parser(actions)
         self._add_migrate_plugin_parser(actions)
         self._add_create_parser(actions)
+        self._add_install_parser(actions)
+        self._add_contracts_parser(actions)
+        self._add_seeds_parser(actions)
+
+        module_parser = groups.add_parser("module", help="功能模块读取面：list / show")
+        module_actions = module_parser.add_subparsers(dest="action", required=True, metavar="<action>")
+        self._add_module_list_parser(module_actions)
+        self._add_module_show_parser(module_actions)
 
     def _add_list_parser(self, actions: Any) -> None:
         parser = actions.add_parser("list", help="列出可发现包并校验注册表")
@@ -122,9 +143,48 @@ class Command(BaseCommand):
         parser.add_argument("--dry-run", action="store_true", help="只打印文件清单与下一步，不落盘")
         _add_json_flag(parser)
 
+    def _add_install_parser(self, actions: Any) -> None:
+        parser = actions.add_parser(
+            "install", help="安装插件（委托 plugin_install：校验 → 安装 → 注册 → 迁移 → 种子 → 自检）"
+        )
+        parser.add_argument("target", help="插件根目录 / 包目录 / 清单文件 / 已安装的 app label")
+        parser.add_argument("--no-install", action="store_true", help="跳过可编辑安装（包已装好时）")
+        parser.add_argument("--dry-run", action="store_true", help="只打印计划：不写 config / 不装包 / 不迁移 / 不写库")
+        parser.add_argument("--skip-migrate", action="store_true", help="跳过 migrate <app>")
+        parser.add_argument("--skip-seeds", action="store_true", help="跳过 load_init_json 与权限点缺口扫描")
+        parser.add_argument("--no-enable", action="store_true", help="不改 config.yml 的 XADMIN_APPS（只装包）")
+        _add_json_flag(parser)
+
+    def _add_contracts_parser(self, actions: Any) -> None:
+        parser = actions.add_parser("contracts", help="解析契约提供方/需求并做版本协商（只读）")
+        _add_json_flag(parser)
+
+    def _add_seeds_parser(self, actions: Any) -> None:
+        parser = actions.add_parser("seeds", help="对账包清单的 seeds 声明与实际种子清单（只读）")
+        _add_json_flag(parser)
+
+    def _add_module_list_parser(self, actions: Any) -> None:
+        parser = actions.add_parser("list", help="列出全部模块及当前/预演启用状态")
+        _add_json_flag(parser)
+        parser.add_argument("--preset", choices=PRESETS, default=None, help="按指定预设预演（不改变实际配置）")
+        parser.add_argument("--enable", default=None, help="额外启用的模块 id，逗号分隔（预演）")
+        parser.add_argument("--disable", default=None, help="额外停用的模块 id，逗号分隔（预演）")
+
+    def _add_module_show_parser(self, actions: Any) -> None:
+        parser = actions.add_parser("show", help="展示单个模块声明与启用状态")
+        parser.add_argument("module_id", metavar="id", help="模块 id")
+        _add_json_flag(parser)
+
     def handle(self, *args: Any, **options: Any) -> None:
+        group = str(options.get("group") or "")
         action = str(options.get("action") or "")
-        result = run_package_command(action, options)
+        if group == "package" and action == "install":
+            self._run_package_install(options)
+            return
+        if group == "module":
+            result = run_module_command(action, options)
+        else:
+            result = run_package_command(action, options)
         if options.get("json_output"):
             self.stdout.write(json.dumps(result.payload, ensure_ascii=False, indent=2))
         else:
@@ -134,3 +194,24 @@ class Command(BaseCommand):
             self.stderr.write(line)
         if result.exit_code:
             raise SystemExit(result.exit_code)
+
+    def _run_package_install(self, options: dict[str, Any]) -> None:
+        """委托 plugin_install：参数、stdout/stderr 与退出码原样透传，过滤旧命令弃用提示。"""
+
+        captured_stderr = io.StringIO()
+        call_command(
+            "plugin_install",
+            str(options["target"]),
+            stdout=self.stdout,
+            stderr=captured_stderr,
+            no_install=bool(options.get("no_install")),
+            dry_run=bool(options.get("dry_run")),
+            skip_migrate=bool(options.get("skip_migrate")),
+            skip_seeds=bool(options.get("skip_seeds")),
+            no_enable=bool(options.get("no_enable")),
+            json_output=bool(options.get("json_output")),
+        )
+        for line in captured_stderr.getvalue().splitlines():
+            if line.startswith("[deprecated] 请改用 python manage.py xadmin"):
+                continue
+            self.stderr.write(line)

@@ -203,6 +203,18 @@ def test_json_output_is_machine_readable(plugin_dir, patched):
     assert {step["step"] for step in payload["steps"]} == {"install", "enable", "migrate", "seeds", "selfcheck"}
 
 
+def test_deprecation_notice_on_stderr_and_json_stdout_pure(plugin_dir, patched):
+    out, err = io.StringIO(), io.StringIO()
+
+    call_command("plugin_install", str(plugin_dir), "--dry-run", "--json", stdout=out, stderr=err)
+
+    assert "[deprecated]" in err.getvalue()
+    assert "[deprecated]" not in out.getvalue()
+    payload = json.loads(out.getvalue())
+    assert payload["ok"] is True
+    assert payload["dry_run"] is True
+
+
 def test_seed_step_reports_permission_gaps(plugin_dir, config_file, monkeypatch):
     monkeypatch.setattr(cmd_module, "load_manifest", lambda path: _manifest())
     monkeypatch.setattr(cmd_module, "validate_manifest", lambda manifest, host: [])

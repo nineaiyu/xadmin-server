@@ -86,6 +86,9 @@ class Command(BaseCommand):
         )
 
     def handle(self, *args: Any, **options: Any) -> None:
+        self.stderr.write(
+            "[deprecated] 请改用 python manage.py xadmin <group> <action>（本命令为兼容别名，后续版本移除）"
+        )
         registered = _registered_apps()
         rows: list[dict[str, Any]] = []
         errors: list[dict[str, str]] = []

@@ -237,6 +237,26 @@ def test_existing_target_rejected_until_force(workspace):
     assert "# My Plugin" in readme.read_text(encoding="utf-8")
 
 
+def test_deprecation_notice_goes_to_stderr_only(workspace):
+    package_root, client = workspace
+    stdout, stderr = StringIO(), StringIO()
+
+    call_command(
+        "plugin_create",
+        "my-plugin",
+        "--dry-run",
+        path=str(package_root),
+        frontend_root=str(client),
+        stdout=stdout,
+        stderr=stderr,
+    )
+
+    notice = "[deprecated] 请改用 python manage.py xadmin <group> <action>（本命令为兼容别名，后续版本移除）"
+    assert stderr.getvalue().splitlines() == [notice]
+    assert "[deprecated]" not in stdout.getvalue()
+    assert "plugin_install" in stdout.getvalue()
+
+
 def test_generated_files_pass_static_gates(workspace):
     package_root, client = workspace
     _create(workspace, "--with-demo-model")

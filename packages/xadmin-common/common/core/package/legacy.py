@@ -23,6 +23,7 @@ from common.core.plugin_manifest import (
 from common.settings_contract import kernel_setting
 from common.utils import get_logger
 
+from .builtin import BUILTIN_APP_LABELS
 from .manifest import MANIFEST_FILENAME, MANIFEST_SCHEMA_VERSION
 from .models import (
     BackendDeclaration,
@@ -36,26 +37,8 @@ from .models import (
 
 logger = get_logger(__name__)
 
-#: 内置 xadmin app（17 个）；后续由各自的 ``xadmin.json`` 取代，届时移除本清单
-LEGACY_BUILTIN_APPS: tuple[str, ...] = (
-    "ai",
-    "approval",
-    "audit",
-    "captcha",
-    "dataset",
-    "demo",
-    "demo_seed",
-    "devtools",
-    "file",
-    "identity",
-    "integrations",
-    "message",
-    "mfa",
-    "notifications",
-    "settings",
-    "system",
-    "task",
-)
+#: 内置 xadmin app（17 个，来自统一内置包目录）；后续由各自的 ``xadmin.json`` 取代
+LEGACY_BUILTIN_APPS: tuple[str, ...] = BUILTIN_APP_LABELS
 
 
 def _configured_app_labels() -> list[str]:

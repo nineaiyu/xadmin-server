@@ -58,6 +58,9 @@ class Command(BaseCommand):
         )
 
     def handle(self, *args: Any, **options: Any) -> None:
+        self.stderr.write(
+            "[deprecated] 请改用 python manage.py xadmin <group> <action>（本命令为兼容别名，后续版本移除）"
+        )
         # 恢复通道：必须在任何模块解析之前执行——覆盖行非法时解析本身就会 fail-fast
         if options.get("clear_override"):
             removed = clear_override()

@@ -6,6 +6,8 @@ base.py 经 build_installed_apps / build_middleware 调用后再导出同名 set
 消费面（django 启动 / tests/settings_*.py 的 star-import）保持不变。
 """
 
+from common.core.package.builtin import BUILTIN_CORE_APP_CONFIGS, builtin_app_config
+
 from ..const import CONFIG
 
 
@@ -29,21 +31,7 @@ def build_installed_apps(xadmin_apps: list[str]) -> list[str]:
         "django.contrib.sessions",
         "django.contrib.messages",
         "django.contrib.staticfiles",
-        "identity.apps.IdentityConfig",  # 身份与认证域（Phase C 拆分批次1 自 system 迁出）
-        "file.apps.FileConfig",  # 文件域（Phase C 拆分批次2 自 system 迁出）
-        "audit.apps.AuditConfig",  # 审计域（Phase C 拆分批次3 自 system 迁出）
-        "task.apps.TaskConfig",  # 任务域（Phase C 拆分批次4 自 system 迁出）
-        "system.apps.SystemConfig",  # 系统管理（platform 面）
-        "approval.apps.ApprovalConfig",  # 审批流（3.1 拆分批次2 自 system 迁出）
-        "ai.apps.AiConfig",  # AI 平台与知识库（3.1 拆分批次3 自 system 迁出）
-        "dataset.apps.DatasetConfig",  # 数据分析与动态表单（3.1 拆分批次4 自 system 迁出）
-        "settings.apps.SettingsConfig",  # 设置相关
-        "mfa.apps.MfaConfig",  # MFA / 敏感操作二次验证
-        "notifications.apps.NotificationsConfig",  # 消息通知相关
-        "captcha.apps.CaptchaConfig",  # 图片验证码
-        "message.apps.MessageConfig",  # websocket 消息
-        "integrations.apps.IntegrationsConfig",  # 外部服务接入（IM/短信/AI 适配器，自 common/sdk 迁出）
-        "devtools.apps.DevtoolsConfig",  # 开发者工具（generate_crud 代码生成器，自 common 迁出；codegen 视图复用）
+        *BUILTIN_CORE_APP_CONFIGS,  # 核心内置 app 段（统一内置包目录，顺序见 common/core/package/builtin.py）
         "rest_framework_simplejwt",
         "rest_framework_simplejwt.token_blacklist",
         "corsheaders",
@@ -63,7 +51,7 @@ def build_installed_apps(xadmin_apps: list[str]) -> list[str]:
     # XADMIN_APPS 支持 "demo" 与 "demo.apps.DemoConfig" 两种写法：统一按点号首段判定
     xadmin_labels = {app.split(".", 1)[0] for app in xadmin_apps}
     if "demo" in xadmin_labels or CONFIG.DEBUG or CONFIG.DEBUG_DEV:
-        apps.insert(apps.index("common.apps.CommonConfig"), "demo_seed.apps.DemoSeedConfig")
+        apps.insert(apps.index("common.apps.CommonConfig"), builtin_app_config("demo_seed"))
     apps.append("django.contrib.postgres")
     if CONFIG.DEBUG or CONFIG.DEBUG_DEV:
         apps.insert(0, "daphne")  # 支持websocket

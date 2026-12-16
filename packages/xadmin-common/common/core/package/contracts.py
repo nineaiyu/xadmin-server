@@ -1,0 +1,172 @@
+#!/usr/bin/env python
+# -*- coding:utf-8 -*-
+"""契约运行时解析与版本协商：提供方、需求与选中结果（纯内存只读结构）。"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
+from packaging.version import InvalidVersion, Version
+
+from common.contracts import __all__ as CORE_CONTRACT_NAMES
+
+if TYPE_CHECKING:
+    from .registry import PackageRecord, Problem
+
+
+@dataclass(frozen=True)
+class ContractProvider:
+    """契约提供方（核心契约 package 为空串、source 为 ``core``）。"""
+
+    package: str
+    name: str
+    version: str
+    source: str = "package"
+
+
+@dataclass(frozen=True)
+class ContractRequirement:
+    """一条契约需求及其协商结果（核心契约 selected_package 为空串）。"""
+
+    package: str
+    name: str
+    version: str
+    resolved: bool
+    selected_package: str = ""
+
+
+@dataclass(frozen=True)
+class ContractEntry:
+    """单个契约名的提供方、需求与版本协商结果汇总。"""
+
+    name: str
+    source: str
+    providers: tuple[ContractProvider, ...]
+    requirements: tuple[ContractRequirement, ...]
+    selected: ContractProvider | None
+    resolved: bool
+
+
+@dataclass(frozen=True)
+class ContractResolution:
+    """一次契约解析的完整结果：条目（按 name 升序）+ 未解析问题。"""
+
+    entries: tuple[ContractEntry, ...]
+    problems: tuple[Problem, ...]
+
+
+def _major_version(version: str) -> str:
+    return version.split(".", 1)[0]
+
+
+def _version_key(version: str) -> Version:
+    try:
+        return Version(version)
+    except InvalidVersion:
+        return Version("0")
+
+
+def _core_provider(name: str) -> ContractProvider:
+    return ContractProvider(package="", name=name, version="1", source="core")
+
+
+def _sort_providers(providers: Sequence[ContractProvider]) -> list[ContractProvider]:
+    ordered = sorted(providers, key=lambda item: item.package)
+    ordered.sort(key=lambda item: _version_key(item.version), reverse=True)
+    ordered.sort(key=lambda item: 0 if item.source == "core" else 1)
+    return ordered
+
+
+def _select_provider(providers: Sequence[ContractProvider], major: str) -> ContractProvider | None:
+    candidates = [item for item in providers if _major_version(item.version) == major]
+    if not candidates:
+        return None
+    candidates.sort(key=lambda item: item.package)
+    candidates.sort(key=lambda item: _version_key(item.version), reverse=True)
+    return candidates[0]
+
+
+def _collect_providers(records: Sequence[PackageRecord]) -> dict[str, list[ContractProvider]]:
+    providers: dict[str, list[ContractProvider]] = {}
+    for record in records:
+        package_id = record.manifest.id
+        for ref in record.manifest.contracts.provides:
+            providers.setdefault(ref.name, []).append(
+                ContractProvider(package=package_id, name=ref.name, version=ref.version)
+            )
+    return providers
+
+
+def _resolve_requirements(
+    records: Sequence[PackageRecord],
+    package_providers: dict[str, list[ContractProvider]],
+) -> tuple[dict[str, list[ContractRequirement]], list[Problem]]:
+    from .registry import Problem
+
+    core_names = set(CORE_CONTRACT_NAMES)
+    requirements: dict[str, list[ContractRequirement]] = {}
+    problems: list[Problem] = []
+    for record in records:
+        manifest = record.manifest
+        for ref in manifest.contracts.requires:
+            if ref.name in core_names:
+                requirements.setdefault(ref.name, []).append(
+                    ContractRequirement(package=manifest.id, name=ref.name, version=ref.version, resolved=True)
+                )
+                continue
+            selected = _select_provider(package_providers.get(ref.name, ()), _major_version(ref.version))
+            if selected is None:
+                problems.append(
+                    Problem(
+                        code="XADM-PKG-205",
+                        message=f"contract {ref.name}@{ref.version} 未在核心契约或其他包 provides 中解析",
+                        package=manifest.id,
+                        path=record.manifest_path,
+                    )
+                )
+                requirement = ContractRequirement(
+                    package=manifest.id, name=ref.name, version=ref.version, resolved=False
+                )
+            else:
+                requirement = ContractRequirement(
+                    package=manifest.id,
+                    name=ref.name,
+                    version=ref.version,
+                    resolved=True,
+                    selected_package=selected.package,
+                )
+            requirements.setdefault(ref.name, []).append(requirement)
+    return requirements, problems
+
+
+def resolve_contracts(records: Sequence[PackageRecord]) -> ContractResolution:
+    """解析全部契约的提供方与需求并做同主版本版本协商（只读，不访问数据库）。"""
+
+    core_names = set(CORE_CONTRACT_NAMES)
+    providers_by_name = _collect_providers(records)
+    requirements_by_name, problems = _resolve_requirements(records, providers_by_name)
+    names = sorted(set(providers_by_name) | set(requirements_by_name))
+    entries: list[ContractEntry] = []
+    for name in names:
+        is_core = name in core_names
+        providers = list(providers_by_name.get(name, ()))
+        if is_core:
+            providers.append(_core_provider(name))
+        ordered_providers = tuple(_sort_providers(providers))
+        requirements = sorted(
+            requirements_by_name.get(name, ()),
+            key=lambda item: (item.package, item.version),
+        )
+        entries.append(
+            ContractEntry(
+                name=name,
+                source="core" if is_core else "package",
+                providers=ordered_providers,
+                requirements=tuple(requirements),
+                selected=ordered_providers[0] if ordered_providers else None,
+                resolved=all(item.resolved for item in requirements),
+            )
+        )
+    return ContractResolution(entries=tuple(entries), problems=tuple(problems))

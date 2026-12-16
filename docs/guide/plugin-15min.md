@@ -8,6 +8,11 @@
 > （契约注入 / 应用级扩展点 / 模块声明与六层裁剪 / 发行预设）；
 > [secondary-dev-quickref.md](secondary-dev-quickref.md) 是「场景 → 权威入口」索引；
 > [recipes.md](recipes.md) 是逐条任务处方（加字段 / 加按钮 / 审批 / AI 动作…）。
+>
+> **统一 CLI 优先**：推荐 `python manage.py xadmin package create` / `xadmin package install` /
+> `xadmin package list` 与 `python manage.py xadmin module list`；本文出现的
+> `plugin_create` / `plugin_install` / `plugin_list` / `modules` 是保留的兼容别名
+> （参数、退出码、输出形状不变，运行期向 stderr 输出一行 `[deprecated] ...` 提示，后续版本移除）。
 
 ## 一、适用对象与前置条件
 

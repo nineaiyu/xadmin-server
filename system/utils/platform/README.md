@@ -54,6 +54,7 @@
 | `captcha_doctor.py` | 验证码风险档自检口径（反代信任 / 网段兜底 / 影子期样本，纯计算） |
 | `menu.py` | 菜单 / 权限点推导（URL registry + 模型内省，无 IO） |
 | `ops_doctor.py` | 运维可靠性自检口径（Redis 持久化 / 周期调度存活） |
+| `package_doctor.py` | 包注册表自检口径（清单字段 / 冲突 / 依赖 / 契约 / 模块环，只读体检） |
 | `plugin_doctor.py` | 插件清单 / 装配 / 迁移 / 种子 / 前端扩展自检口径（只读体检） |
 | `report_marks.py` | doctor 输出状态标记常量（✅ / ⚠️ / ❌ 的唯一事实源） |
 | `rule_meta.py` | 数据权限规则文案与配置端元数据常量（无 IO；被配置端 choices 下发与预览服务共用，见下） |

@@ -109,6 +109,19 @@ def test_empty_discovery_json_reports_zero(monkeypatch):
     assert payload == {"count": 0, "plugins": [], "errors": []}
 
 
+def test_deprecation_notice_on_stderr_with_pure_json_stdout(tmp_path, monkeypatch, settings):
+    manifest_file = _write_plugin(tmp_path, "deprecated_probe")
+    _patch_discovery(monkeypatch, entries=[("deprecated_probe", lambda: manifest_file)])
+    settings.XADMIN_APPS = ["deprecated_probe"]
+
+    stdout, stderr = _run("--json")
+
+    assert "[deprecated]" in stderr
+    assert "[deprecated]" not in stdout
+    payload = json.loads(stdout)
+    assert payload["count"] == 1
+
+
 def test_bad_manifest_is_reported_and_skipped(tmp_path, monkeypatch):
     broken = _write_plugin(tmp_path, "broken_probe")
     broken.write_text("{not json", encoding="utf-8")

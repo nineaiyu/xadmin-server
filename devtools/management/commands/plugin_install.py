@@ -107,6 +107,9 @@ class Command(BaseCommand):
     # ------------------------------------------------------------------ 入口
 
     def handle(self, *args: Any, **options: Any) -> None:
+        self.stderr.write(
+            "[deprecated] 请改用 python manage.py xadmin <group> <action>（本命令为兼容别名，后续版本移除）"
+        )
         self._json_mode = bool(options["json_output"])
         self._steps: list[dict[str, str]] = []
         self._failed = False

@@ -12,7 +12,6 @@ from typing import TYPE_CHECKING
 from packaging.specifiers import InvalidSpecifier, SpecifierSet
 from packaging.version import InvalidVersion, Version
 
-from common.contracts import __all__ as CORE_CONTRACT_NAMES
 from common.core import plugin_manifest
 
 from .manifest import validate_package_manifest
@@ -172,34 +171,10 @@ def _check_module_depends(records: Sequence[PackageRecord]) -> list[Problem]:
     return problems
 
 
-def _major_version(version: str) -> str:
-    return version.split(".", 1)[0]
-
-
 def _check_contracts(records: Sequence[PackageRecord]) -> list[Problem]:
-    problems: list[Problem] = []
-    core_names = set(CORE_CONTRACT_NAMES)
-    provided: dict[str, set[str]] = {}
-    for record in records:
-        for ref in record.manifest.contracts.provides:
-            provided.setdefault(ref.name, set()).add(_major_version(ref.version))
-    for record in records:
-        manifest = record.manifest
-        for ref in manifest.contracts.requires:
-            if ref.name in core_names:
-                continue
-            majors = provided.get(ref.name)
-            if majors is not None and _major_version(ref.version) in majors:
-                continue
-            problems.append(
-                _problem(
-                    "XADM-PKG-205",
-                    f"contract {ref.name}@{ref.version} 未在核心契约或其他包 provides 中解析",
-                    package=manifest.id,
-                    path=record.manifest_path,
-                )
-            )
-    return problems
+    from .contracts import resolve_contracts
+
+    return list(resolve_contracts(records).problems)
 
 
 def _module_graph(records: Sequence[PackageRecord]) -> tuple[dict[str, PackageRecord], dict[str, list[str]]]:

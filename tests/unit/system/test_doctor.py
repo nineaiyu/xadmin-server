@@ -41,6 +41,7 @@ class TestDoctor:
             "大表容量",
             "Redis",
             "语言包",
+            "包注册表",
             "模块裁剪",
             "契约镜像",
             "版本一致",
@@ -247,6 +248,34 @@ class TestSecurityPostureCheck:
         assert "开发态（DEBUG）豁免" in output
         assert "CSRF_REQUIRE_ORIGIN 未开启" not in output
         assert "SECURITY_HTTPS_ENABLED 未开启" not in output
+
+
+class TestPackageRegistryCheck:
+    """包注册表自检：doctor 输出 0 问题 PASS；有问题时 FAIL 并点名问题码与修复入口。"""
+
+    def test_clean_registry_passes(self):
+        output = _run("doctor")
+        assert "[✅] 包注册表" in output
+        assert "失败 0" in output
+
+    def test_problems_fail_with_problem_codes(self, monkeypatch):
+        from common.core.package import Problem
+        from system.utils.platform import package_doctor
+
+        monkeypatch.setattr(
+            package_doctor,
+            "package_registry_summary",
+            lambda: (3, [Problem(code="XADM-PKG-206", message="host 不兼容", package="my_package")]),
+        )
+        out = StringIO()
+
+        with pytest.raises(SystemExit):
+            call_command("doctor", stdout=out)
+
+        output = out.getvalue()
+        assert "[❌] 包注册表" in output
+        assert "XADM-PKG-206" in output
+        assert "xadmin package validate" in output
 
 
 class TestVersionSyncCheck:
