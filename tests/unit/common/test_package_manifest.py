@@ -1,0 +1,406 @@
+# -*- coding: utf-8 -*-
+"""统一包清单（xadmin.json）加载 / 序列化 / 字段校验守护。"""
+
+import json
+
+import pytest
+
+from common.core.package import (
+    MANIFEST_FILENAME,
+    MANIFEST_SCHEMA_VERSION,
+    BackendDeclaration,
+    ContractRef,
+    ContractsDeclaration,
+    DataDeclaration,
+    FrontendDeclaration,
+    ModuleDeclaration,
+    PackageManifest,
+    PackageManifestError,
+    load_package_manifest,
+    manifest_to_dict,
+    validate_package_manifest,
+)
+
+FULL_MANIFEST = {
+    "schemaVersion": 2,
+    "id": "acme-crm",
+    "name": "Acme CRM",
+    "version": "0.1.0",
+    "kind": "third-party",
+    "description": "示例全栈插件",
+    "host": ">=5.1,<6",
+    "sdk": {"backend": ">=1,<2", "frontend": "^1"},
+    "requires": ["xadmin-core>=5.1,<6"],
+    "contracts": {
+        "provides": [{"name": "acme.crm", "version": "1"}],
+        "requires": [{"name": "Menu", "version": "1"}],
+    },
+    "modules": [
+        {
+            "id": "acme_crm",
+            "name": "CRM",
+            "level": "optional",
+            "depends": ["core_rbac"],
+            "routes": ["^/api/acme-crm/"],
+            "ws": ["^/ws/acme-crm/"],
+            "tasks": ["acme.crm.sync"],
+            "menus": ["AcmeCustomer"],
+            "permissions": ["api/acme-crm"],
+            "owner": "acme_crm",
+        }
+    ],
+    "backend": {"apps": ["acme_crm"], "settingsSchema": "backend/settings.json"},
+    "frontend": {
+        "package": "@acme/crm-ui",
+        "mode": "bundled",
+        "i18n": "acmeCrm",
+        "contributions": "frontend/contributions.json",
+        "extensions": "acme-crm",
+    },
+    "seeds": ["seeds"],
+    "data": {"retention": "keep-on-disable", "purge": "explicit"},
+}
+
+
+def _write_manifest(directory, payload, name=MANIFEST_FILENAME):
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / name).write_text(json.dumps(payload), encoding="utf-8")
+    return directory
+
+
+def _minimal(**overrides):
+    payload = {
+        "schemaVersion": 2,
+        "id": "acme-crm",
+        "name": "Acme CRM",
+        "version": "0.1.0",
+    }
+    payload.update(overrides)
+    return payload
+
+
+def _manifest(**overrides):
+    fields = {
+        "id": "acme-crm",
+        "name": "Acme CRM",
+        "version": "0.1.0",
+        "sdk_backend": ">=1,<2",
+        "backend": BackendDeclaration(apps=("acme_crm",)),
+        "frontend": FrontendDeclaration(mode="bundled", extensions="acme-crm"),
+        "data": DataDeclaration(),
+        "contracts": ContractsDeclaration(
+            provides=(ContractRef("acme.crm", "1"),),
+            requires=(ContractRef("Menu", "1"),),
+        ),
+        "modules": (ModuleDeclaration(id="acme_crm", name="CRM", depends=(), owner="acme_crm"),),
+    }
+    fields.update(overrides)
+    return PackageManifest(**fields)
+
+
+def _codes(problems):
+    return [problem.code for problem in problems]
+
+
+class TestLoadPackageManifest:
+    def test_loads_manifest_directory_and_file(self, tmp_path):
+        directory = _write_manifest(tmp_path / "acme_crm", FULL_MANIFEST)
+
+        from_dir = load_package_manifest(directory)
+        from_file = load_package_manifest(directory / MANIFEST_FILENAME)
+
+        assert from_dir == from_file
+        assert from_dir.id == "acme-crm"
+        assert from_dir.name == "Acme CRM"
+        assert from_dir.version == "0.1.0"
+        assert from_dir.kind == "third-party"
+        assert from_dir.description == "示例全栈插件"
+        assert from_dir.host == ">=5.1,<6"
+        assert (from_dir.sdk_backend, from_dir.sdk_frontend) == (">=1,<2", "^1")
+        assert from_dir.requires == ("xadmin-core>=5.1,<6",)
+        assert from_dir.contracts.provides == (ContractRef("acme.crm", "1"),)
+        assert from_dir.contracts.requires == (ContractRef("Menu", "1"),)
+        module = from_dir.modules[0]
+        assert (module.id, module.name, module.level, module.owner) == ("acme_crm", "CRM", "optional", "acme_crm")
+        assert module.depends == ("core_rbac",)
+        assert module.routes == ("^/api/acme-crm/",)
+        assert module.ws == ("^/ws/acme-crm/",)
+        assert module.tasks == ("acme.crm.sync",)
+        assert module.menus == ("AcmeCustomer",)
+        assert module.permissions == ("api/acme-crm",)
+        assert from_dir.backend == BackendDeclaration(apps=("acme_crm",), settings_schema="backend/settings.json")
+        assert from_dir.frontend == FrontendDeclaration(
+            package="@acme/crm-ui",
+            mode="bundled",
+            i18n="acmeCrm",
+            contributions="frontend/contributions.json",
+            extensions="acme-crm",
+        )
+        assert from_dir.seeds == ("seeds",)
+        assert from_dir.data == DataDeclaration()
+        assert from_dir.root == directory
+
+    def test_loads_distribution_root_with_single_nested_manifest(self, tmp_path):
+        root = tmp_path / "dist_root"
+        package_dir = _write_manifest(root / "acme_pkg", _minimal())
+        (root / "pyproject.toml").write_text("[project]\nname='acme'\n", encoding="utf-8")
+
+        manifest = load_package_manifest(root)
+
+        assert manifest.id == "acme-crm"
+        assert manifest.root == package_dir
+
+    def test_ambiguous_nested_manifests_raise_101(self, tmp_path):
+        _write_manifest(tmp_path / "first", _minimal())
+        _write_manifest(tmp_path / "second", _minimal())
+
+        with pytest.raises(PackageManifestError) as exc_info:
+            load_package_manifest(tmp_path)
+
+        assert exc_info.value.code == "XADM-PKG-101"
+
+    def test_missing_path_raises_101(self, tmp_path):
+        with pytest.raises(PackageManifestError) as exc_info:
+            load_package_manifest(tmp_path / "missing")
+
+        assert exc_info.value.code == "XADM-PKG-101"
+
+    def test_directory_without_manifest_raises_101(self, tmp_path):
+        with pytest.raises(PackageManifestError) as exc_info:
+            load_package_manifest(tmp_path)
+
+        assert exc_info.value.code == "XADM-PKG-101"
+
+    def test_broken_json_raises_101(self, tmp_path):
+        directory = tmp_path / "broken"
+        directory.mkdir()
+        (directory / MANIFEST_FILENAME).write_text("{not json", encoding="utf-8")
+
+        with pytest.raises(PackageManifestError) as exc_info:
+            load_package_manifest(directory)
+
+        assert exc_info.value.code == "XADM-PKG-101"
+
+    def test_non_object_json_raises_102(self, tmp_path):
+        directory = tmp_path / "list"
+        directory.mkdir()
+        (directory / MANIFEST_FILENAME).write_text("[]", encoding="utf-8")
+
+        with pytest.raises(PackageManifestError) as exc_info:
+            load_package_manifest(directory)
+
+        assert exc_info.value.code == "XADM-PKG-102"
+
+    @pytest.mark.parametrize("field", ["schemaVersion", "id", "name", "version"])
+    def test_missing_required_field_raises_102(self, tmp_path, field):
+        payload = _minimal()
+        payload.pop(field)
+        directory = _write_manifest(tmp_path / field, payload)
+
+        with pytest.raises(PackageManifestError) as exc_info:
+            load_package_manifest(directory)
+
+        assert exc_info.value.code == "XADM-PKG-102"
+
+    @pytest.mark.parametrize(
+        ("field", "value"),
+        [
+            ("schemaVersion", "2"),
+            ("schemaVersion", True),
+            ("id", 123),
+            ("name", ["Acme"]),
+            ("kind", 1),
+            ("sdk", []),
+            ("requires", "xadmin-core"),
+            ("requires", [1]),
+            ("modules", "acme"),
+            ("backend", {"apps": "acme_crm"}),
+            ("frontend", {"mode": 1}),
+            ("seeds", "seeds"),
+            ("data", []),
+            ("contracts", {"provides": "acme.crm"}),
+        ],
+    )
+    def test_wrong_field_types_raise_102(self, tmp_path, field, value):
+        directory = _write_manifest(tmp_path / "typed", _minimal(**{field: value}))
+
+        with pytest.raises(PackageManifestError) as exc_info:
+            load_package_manifest(directory)
+
+        assert exc_info.value.code == "XADM-PKG-102"
+
+    @pytest.mark.parametrize("version", [1, 3, "2"])
+    def test_unsupported_schema_version_raises_102(self, tmp_path, version):
+        directory = _write_manifest(tmp_path / "schema", _minimal(schemaVersion=version))
+
+        with pytest.raises(PackageManifestError) as exc_info:
+            load_package_manifest(directory)
+
+        assert exc_info.value.code == "XADM-PKG-102"
+
+    def test_unknown_top_level_field_raises_102(self, tmp_path):
+        directory = _write_manifest(tmp_path / "top", _minimal(extra="nope"))
+
+        with pytest.raises(PackageManifestError, match="未知字段") as exc_info:
+            load_package_manifest(directory)
+
+        assert exc_info.value.code == "XADM-PKG-102"
+
+    @pytest.mark.parametrize(
+        "payload",
+        [
+            _minimal(sdk={"backend": ">=1", "other": "x"}),
+            _minimal(contracts={"provides": [], "other": []}),
+            _minimal(contracts={"provides": [{"name": "acme.crm", "extra": 1}]}),
+            _minimal(modules=[{"id": "acme_crm", "other": 1}]),
+            _minimal(backend={"apps": ["acme_crm"], "other": 1}),
+            _minimal(frontend={"mode": "bundled", "other": 1}),
+            _minimal(data={"retention": "keep-on-disable", "other": 1}),
+        ],
+    )
+    def test_unknown_nested_field_raises_102(self, tmp_path, payload):
+        directory = _write_manifest(tmp_path / "nested", payload)
+
+        with pytest.raises(PackageManifestError, match="未知字段") as exc_info:
+            load_package_manifest(directory)
+
+        assert exc_info.value.code == "XADM-PKG-102"
+
+    def test_defaults_are_applied(self, tmp_path):
+        payload = _minimal(
+            modules=[{"id": "acme_core"}],
+            contracts={"provides": [{"name": "acme.core"}]},
+        )
+        directory = _write_manifest(tmp_path / "defaults", payload)
+
+        manifest = load_package_manifest(directory)
+
+        assert manifest.schema_version == MANIFEST_SCHEMA_VERSION == 2
+        assert manifest.kind == "third-party"
+        assert manifest.description == ""
+        assert manifest.host == ""
+        assert (manifest.sdk_backend, manifest.sdk_frontend) == ("", "")
+        assert manifest.requires == ()
+        assert manifest.contracts.provides == (ContractRef("acme.core", "1"),)
+        assert manifest.contracts.requires == ()
+        module = manifest.modules[0]
+        assert module.name == "acme_core"
+        assert module.level == "optional"
+        assert module.owner == ""
+        assert manifest.backend == BackendDeclaration()
+        assert manifest.frontend == FrontendDeclaration()
+        assert manifest.seeds == ()
+        assert manifest.data == DataDeclaration()
+
+
+class TestManifestToDict:
+    def test_round_trips_camel_case_without_root(self, tmp_path):
+        directory = _write_manifest(tmp_path / "acme_crm", FULL_MANIFEST)
+        manifest = load_package_manifest(directory)
+
+        data = manifest_to_dict(manifest)
+
+        assert data == FULL_MANIFEST
+        assert "root" not in data
+        assert "schema_version" not in data
+        assert data["sdk"] == {"backend": ">=1,<2", "frontend": "^1"}
+        assert data["backend"]["settingsSchema"] == "backend/settings.json"
+        assert data["contracts"]["provides"] == [{"name": "acme.crm", "version": "1"}]
+        assert data["modules"][0]["owner"] == "acme_crm"
+
+
+class TestValidatePackageManifest:
+    def test_valid_manifest_has_no_problem(self):
+        assert validate_package_manifest(_manifest(), host_version="5.1.1", sdk_backend_version="1") == []
+
+    def test_empty_version_args_skip_compatibility_checks(self):
+        manifest = _manifest(host=">=9,<10", sdk_backend=">=2,<3")
+        assert validate_package_manifest(manifest) == []
+
+    def test_bad_identity_fields_report_103(self):
+        assert "XADM-PKG-103" in _codes(validate_package_manifest(_manifest(id="Acme")))
+        assert "XADM-PKG-103" in _codes(validate_package_manifest(_manifest(version="not-a-version")))
+        assert "XADM-PKG-103" in _codes(validate_package_manifest(_manifest(kind="internal")))
+        assert "XADM-PKG-103" in _codes(
+            validate_package_manifest(_manifest(backend=BackendDeclaration(apps=("Bad-App",))))
+        )
+        assert "XADM-PKG-103" in _codes(validate_package_manifest(_manifest(host=">=5.1,<")))
+
+    def test_bad_sdk_frontend_charset_reports_103(self):
+        problems = validate_package_manifest(_manifest(sdk_frontend="latest"))
+        assert "XADM-PKG-103" in _codes(problems)
+
+    def test_host_and_sdk_mismatch_report_206(self):
+        problems = validate_package_manifest(_manifest(host=">=6,<7"), host_version="5.1.1")
+        assert "XADM-PKG-206" in _codes(problems)
+        problems = validate_package_manifest(_manifest(sdk_backend=">=2,<3"), sdk_backend_version="1")
+        assert "XADM-PKG-206" in _codes(problems)
+
+    def test_matching_host_and_sdk_report_no_206(self):
+        manifest = _manifest(host=">=5.1,<6", sdk_backend=">=1,<2")
+        problems = validate_package_manifest(manifest, host_version="5.1.1", sdk_backend_version="1")
+        assert "XADM-PKG-206" not in _codes(problems)
+
+    def test_invalid_module_declarations_report_104(self):
+        assert "XADM-PKG-104" in _codes(
+            validate_package_manifest(_manifest(modules=(ModuleDeclaration(id="Bad-Module"),)))
+        )
+        duplicate = (
+            ModuleDeclaration(id="acme_crm"),
+            ModuleDeclaration(id="acme_crm"),
+        )
+        assert "XADM-PKG-104" in _codes(validate_package_manifest(_manifest(modules=duplicate)))
+        assert "XADM-PKG-104" in _codes(
+            validate_package_manifest(_manifest(modules=(ModuleDeclaration(id="acme_crm", level="weird"),)))
+        )
+        assert "XADM-PKG-104" in _codes(
+            validate_package_manifest(_manifest(modules=(ModuleDeclaration(id="acme_crm", depends=("Bad-Dep",)),)))
+        )
+
+    @pytest.mark.parametrize(
+        "manifest",
+        [
+            _manifest(backend=BackendDeclaration(apps=("acme_crm",), settings_schema="/etc/settings.json")),
+            _manifest(backend=BackendDeclaration(apps=("acme_crm",), settings_schema="../escape.json")),
+            _manifest(frontend=FrontendDeclaration(contributions="/tmp/contrib.json")),
+            _manifest(frontend=FrontendDeclaration(extensions="../outside")),
+            _manifest(frontend=FrontendDeclaration(extensions="C:/outside")),
+            _manifest(seeds=("/abs/seeds",)),
+            _manifest(seeds=("seeds/../escape",)),
+        ],
+    )
+    def test_unsafe_paths_report_105(self, manifest):
+        assert "XADM-PKG-105" in _codes(validate_package_manifest(manifest))
+
+    def test_empty_seed_entry_reports_105(self):
+        assert "XADM-PKG-105" in _codes(validate_package_manifest(_manifest(seeds=("",))))
+
+    def test_unsafe_paths_safe_relative_accepted(self):
+        manifest = _manifest(
+            backend=BackendDeclaration(apps=("acme_crm",), settings_schema="backend/settings.json"),
+            frontend=FrontendDeclaration(extensions="acme-crm/v2"),
+            seeds=("seeds", "backend/seeds"),
+        )
+        assert validate_package_manifest(manifest) == []
+
+    @pytest.mark.parametrize(
+        "ref",
+        [
+            ContractRef(name="1bad", version="1"),
+            ContractRef(name="acme.crm", version="v1"),
+            ContractRef(name="acme.crm", version="1.x"),
+        ],
+    )
+    def test_invalid_contracts_report_106(self, ref):
+        for declaration in (
+            ContractsDeclaration(provides=(ref,)),
+            ContractsDeclaration(requires=(ref,)),
+        ):
+            assert "XADM-PKG-106" in _codes(validate_package_manifest(_manifest(contracts=declaration)))
+
+    def test_invalid_enums_and_schema_version_report_102(self):
+        assert "XADM-PKG-102" in _codes(validate_package_manifest(_manifest(schema_version=1)))
+        assert "XADM-PKG-102" in _codes(validate_package_manifest(_manifest(name="")))
+        assert "XADM-PKG-102" in _codes(validate_package_manifest(_manifest(frontend=FrontendDeclaration(mode="cdn"))))
+        assert "XADM-PKG-102" in _codes(validate_package_manifest(_manifest(data=DataDeclaration(retention="drop"))))
+        assert "XADM-PKG-102" in _codes(validate_package_manifest(_manifest(data=DataDeclaration(purge="auto"))))

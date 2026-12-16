@@ -37,6 +37,10 @@ from common.core.modules import CORE as CORE
 from common.core.modules import OPTIONAL as OPTIONAL
 from common.core.modules import STANDARD as STANDARD
 from common.core.modules import ModuleSpec as ModuleSpec
+from common.core.package import MANIFEST_SCHEMA_VERSION as MANIFEST_SCHEMA_VERSION
+from common.core.package import PackageManifest as PackageManifest
+from common.core.package import load_package_manifest as load_package_manifest
+from common.core.package import validate_package_manifest as validate_package_manifest
 from common.core.pagination import DynamicPageNumber as DynamicPageNumber
 from common.core.permission_meta import shared_permissions as shared_permissions
 from common.core.serializers import BaseModelSerializer as BaseModelSerializer
@@ -60,6 +64,7 @@ _LAZY_EXPORTS: dict[str, str] = {
 #: 稳定面清单 = 模块级再导出 + 惰性导出表（后者经 ``*`` 展开，不重复抄名字）。
 __all__ = [
     "CORE",
+    "MANIFEST_SCHEMA_VERSION",
     "OPTIONAL",
     "PLUGIN_SDK_VERSION",
     "STANDARD",
@@ -70,13 +75,16 @@ __all__ = [
     "DbAuditModel",
     "DynamicPageNumber",
     "ModuleSpec",
+    "PackageManifest",
     "SearchColumnsAction",
     "SearchFieldsAction",
     "get_logger",
+    "load_package_manifest",
     "register_as_period_task",
     "register_contract",
     "shared_permissions",
     "unregister_contract",
+    "validate_package_manifest",
     *_LAZY_EXPORTS,
 ]
 

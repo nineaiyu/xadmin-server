@@ -17,6 +17,10 @@
 | [触发制任务清单-长期.md](触发制任务清单-长期.md) | **触发制 / 重开条件 / 时间窗的唯一索引（跨窗口维护）**：开发任务类触发项、红线重开条件、供应链与安全登记、时间窗、滚动债对照；ADR 触发制状态校验的登记处 |
 | [长期任务方案-2026.10.md](长期任务方案-2026.10.md) | **长期任务方案**：已完成功能模块盘点 + 待解决问题与技术债务 + 三阶层任务（近期 / 中期 / 长期）+ 依赖链 + 优先级总表；执行仍以 `DEV-TASKS.md` 为入口，触发条件以触发制清单为权威源 |
 | [保留任务决策-2026.10.md](保留任务决策-2026.10.md) | **保留项逐项决策**：system 物理拆 app / 前端运行时远程组件 / 动态表单角色白名单 / defineListPage 剩余页面 / R3 逐页授权 / 四个示例 / 目标 Linux 安装升级——结论、根源判断、触发条件与验证清单 |
+| [架构插件化评估与演进路线-2026.12.md](架构插件化评估与演进路线-2026.12.md) | **插件化/模块化目标架构定稿与迁移路线**：统一 Package/Module/Manifest/Contract/Capability/SDK 目标蓝图（内核 + 官方包 + 第三方扩展、前端 Shell + bundled/runtime 模块、Distro 分发、统一 CLI/门禁/安全模型）、第三方开发者体验与插件适配完整方案（CLI 旅程 / 双端 SDK / SPI 适配矩阵 / 存量 app 与 v1 插件迁移 / 兼容性契约 / 发布信任 / 量化 DX 验收），现状耦合盘点与 Phase 0~4 兼容迁移路线 |
+| [插件化Phase1-技术设计-2026.12.md](插件化Phase1-技术设计-2026.12.md) | **Phase 1 首批技术设计**：统一清单 `xadmin.json` + legacy 适配 + 只读包/模块注册表 + `xadmin` CLI 基础 + 前端扩展贡献运行时与边界门禁；范围/非范围、分层、测试、风险与 T0~T4 子任务拆解 |
+| [插件化Phase1-接口协议-2026.12.md](插件化Phase1-接口协议-2026.12.md) | **Phase 1 首批接口协议**：`xadmin package list/show/validate/adopt` CLI 契约/退出码/问题码、Python SDK 签名、legacy 映射规则、前端 `defineExtension` 与扩展边界协议 |
+| [插件化Phase1-数据结构-2026.12.md](插件化Phase1-数据结构-2026.12.md) | **Phase 1 首批数据结构**：`xadmin.json` schemaVersion 2 字段表与示例、Python dataclass 模型、注册表/Problem/DTO、前端扩展贡献类型与演进规则 |
 | [原地升级立项与方案-2026.10.md](原地升级立项与方案-2026.10.md) | **存量 4.x 库「真·原地升级」方案（决策见 [ADR-094](../adr/ADR-094-inplace-upgrade-for-legacy-libraries.md)）**：结构对齐器路线、历史链兼容包、回灌降级逃生舱的对比与选型 + 执行计划与 fail-closed 口径；安装器与升级文档的权威引用 |
 | [验证码企业级增强实施细则-2026.10.md](验证码企业级增强实施细则-2026.10.md) | **验证码企业级增强完整实施细则（最新）**：票据层（签名 / 动作绑定 / 一次性 nonce / 分档 TTL / 双密钥轮换 / verify 加签）、信号层、决策层、挑战层、处置层、观测层与两横切；目标与差距判定见 [auth-flows](../architecture/auth-flows.md) 与 [运行手册](../ops/captcha-risk-runbook.md) |
 | [system四域切分映射-2026.10.md](system四域切分映射-2026.10.md) | **system app 四域切分最终映射（Phase C）**：identity / file / audit / task 四域独立成 app 的模型/视图/序列化器/路由/任务/通知/信号逐文件映射与契约面重组（原 utils / services 阶段映射已清理） |

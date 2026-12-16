@@ -39,6 +39,7 @@ class ModuleSpec:
     :param routes: 请求路径正则前缀，用于路由级 404 拦截
     :param ws_routes: WebSocket 路径正则前缀（含前导斜杠，匹配 ASGI ``scope["path"]``），
         用于 WS 通道准入拦截；未声明即不拦截（内核通道的自然形态）
+    :param owner: 归属 app label（legacy 清单派生时使用；手写可省略）
     """
 
     id: str
@@ -50,6 +51,7 @@ class ModuleSpec:
     routes: tuple[str, ...] = ()
     ws_routes: tuple[str, ...] = ()
     note: str = ""
+    owner: str = ""
 
 
 @dataclass(frozen=True)

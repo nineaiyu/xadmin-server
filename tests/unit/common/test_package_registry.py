@@ -1,0 +1,494 @@
+# -*- coding: utf-8 -*-
+"""统一包注册表守护：发现去重 / 注册态 / 依赖与契约校验 / 问题码。"""
+
+import importlib.metadata
+import json
+from types import SimpleNamespace
+
+import common.contracts as core_contracts
+from common.core.package import (
+    BackendDeclaration,
+    ContractRef,
+    ContractsDeclaration,
+    FrontendDeclaration,
+    ModuleDeclaration,
+    PackageManifest,
+    PackageRecord,
+    discover_package_records,
+    package_dict,
+    validate_package_registry,
+)
+
+BASE_MANIFEST = {
+    "schemaVersion": 2,
+    "id": "acme-app",
+    "name": "Acme App",
+    "version": "0.1.0",
+    "backend": {"apps": ["acme_app"]},
+}
+
+
+def _manifest(package_id, **overrides):
+    fields = {
+        "id": package_id,
+        "name": package_id,
+        "version": "0.1.0",
+    }
+    fields.update(overrides)
+    return PackageManifest(**fields)
+
+
+def _record(manifest, source="xadmin.json", entry="", manifest_path="", registered=True):
+    return PackageRecord(
+        manifest=manifest,
+        source=source,
+        entry=entry or manifest.id,
+        manifest_path=manifest_path,
+        registered=registered,
+    )
+
+
+def _codes(problems):
+    return [problem.code for problem in problems]
+
+
+def _app_config(label, path, name=None, verbose_name=None):
+    return SimpleNamespace(
+        label=label,
+        name=name or label,
+        path=str(path),
+        verbose_name=verbose_name if verbose_name is not None else label,
+    )
+
+
+def _write_manifest(directory, payload):
+    directory.mkdir(parents=True, exist_ok=True)
+    path = directory / "xadmin.json"
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    return path
+
+
+def _patch_app_configs(monkeypatch, *configs):
+    from django.apps import apps as django_apps
+
+    monkeypatch.setattr(django_apps, "get_app_configs", lambda: list(configs))
+
+
+def _patch_entry_points(monkeypatch, package_points=(), plugin_points=()):
+    package_eps = [SimpleNamespace(name=name, load=loader) for name, loader in package_points]
+    plugin_eps = [SimpleNamespace(name=name, load=loader) for name, loader in plugin_points]
+
+    def fake_entry_points(**kwargs):
+        group = kwargs.get("group")
+        if group == "xadmin.packages":
+            return package_eps
+        if group == "xadmin.plugins":
+            return plugin_eps
+        return []
+
+    monkeypatch.setattr(importlib.metadata, "entry_points", fake_entry_points)
+
+
+class TestValidatePackageRegistry:
+    def test_valid_registry_has_no_problems(self):
+        records = [
+            _record(_manifest("base", version="1.0.0")),
+            _record(
+                _manifest(
+                    "app",
+                    requires=("base>=1,<2",),
+                    modules=(ModuleDeclaration(id="app_core", depends=("base_core",)),),
+                    contracts=ContractsDeclaration(
+                        provides=(ContractRef("acme.widget", "1"),),
+                        requires=(ContractRef("Menu", "1"), ContractRef("acme.widget", "1")),
+                    ),
+                )
+            ),
+            _record(_manifest("base-extra", modules=(ModuleDeclaration(id="base_core"),))),
+        ]
+
+        problems = validate_package_registry(records, host_version="5.1.1", sdk_backend_version="1")
+
+        assert problems == []
+
+    def test_duplicate_package_id_reports_201(self):
+        records = [_record(_manifest("dup")), _record(_manifest("dup"), source="v1-legacy")]
+
+        problems = validate_package_registry(records, host_version="5.1.1", sdk_backend_version="1")
+
+        assert "XADM-PKG-201" in _codes(problems)
+        assert any(problem.package == "dup" for problem in problems if problem.code == "XADM-PKG-201")
+
+    def test_duplicate_module_id_reports_202(self):
+        records = [
+            _record(_manifest("first", modules=(ModuleDeclaration(id="shared"),))),
+            _record(_manifest("second", modules=(ModuleDeclaration(id="shared"),))),
+        ]
+
+        problems = validate_package_registry(records, host_version="5.1.1", sdk_backend_version="1")
+
+        assert "XADM-PKG-202" in _codes(problems)
+        assert any(problem.module == "shared" for problem in problems if problem.code == "XADM-PKG-202")
+
+    def test_missing_package_requires_reports_203(self):
+        records = [_record(_manifest("app", requires=("missing-pkg>=1,<2",)))]
+
+        problems = validate_package_registry(records, host_version="5.1.1", sdk_backend_version="1")
+
+        assert "XADM-PKG-203" in _codes(problems)
+
+    def test_package_requires_version_mismatch_reports_203(self):
+        records = [
+            _record(_manifest("base", version="1.0.0")),
+            _record(_manifest("app", requires=("base>=2,<3",))),
+        ]
+
+        problems = validate_package_registry(records, host_version="5.1.1", sdk_backend_version="1")
+
+        assert "XADM-PKG-203" in _codes(problems)
+
+    def test_package_requires_invalid_specifier_reports_203(self):
+        records = [
+            _record(_manifest("base", version="1.0.0")),
+            _record(_manifest("app", requires=("base>=2 <=",))),
+        ]
+
+        problems = validate_package_registry(records, host_version="5.1.1", sdk_backend_version="1")
+
+        assert "XADM-PKG-203" in _codes(problems)
+
+    def test_missing_module_depends_reports_204(self):
+        records = [_record(_manifest("app", modules=(ModuleDeclaration(id="app_core", depends=("ghost_mod",)),)))]
+
+        problems = validate_package_registry(records, host_version="5.1.1", sdk_backend_version="1")
+
+        assert "XADM-PKG-204" in _codes(problems)
+        assert any(problem.module == "app_core" for problem in problems if problem.code == "XADM-PKG-204")
+
+    def test_contract_requires_core_contract_resolves(self):
+        assert "Menu" in core_contracts.__all__
+        records = [_record(_manifest("app", contracts=ContractsDeclaration(requires=(ContractRef("Menu", "1"),))))]
+
+        problems = validate_package_registry(records, host_version="5.1.1", sdk_backend_version="1")
+
+        assert "XADM-PKG-205" not in _codes(problems)
+
+    def test_contract_requires_package_provides_resolves_same_major(self):
+        records = [
+            _record(
+                _manifest("provider", contracts=ContractsDeclaration(provides=(ContractRef("acme.widget", "1.2"),)))
+            ),
+            _record(_manifest("consumer", contracts=ContractsDeclaration(requires=(ContractRef("acme.widget", "1"),)))),
+        ]
+
+        problems = validate_package_registry(records, host_version="5.1.1", sdk_backend_version="1")
+
+        assert "XADM-PKG-205" not in _codes(problems)
+
+    def test_contract_requires_mismatch_or_missing_reports_205(self):
+        records = [
+            _record(_manifest("provider", contracts=ContractsDeclaration(provides=(ContractRef("acme.widget", "1"),)))),
+            _record(
+                _manifest(
+                    "consumer",
+                    contracts=ContractsDeclaration(
+                        requires=(ContractRef("acme.widget", "2"), ContractRef("acme.missing", "1"))
+                    ),
+                )
+            ),
+        ]
+
+        problems = validate_package_registry(records, host_version="5.1.1", sdk_backend_version="1")
+
+        assert _codes(problems).count("XADM-PKG-205") == 2
+
+    def test_module_dependency_cycle_reports_207(self):
+        records = [
+            _record(_manifest("first", modules=(ModuleDeclaration(id="mod_a", depends=("mod_b",)),))),
+            _record(_manifest("second", modules=(ModuleDeclaration(id="mod_b", depends=("mod_a",)),))),
+        ]
+
+        problems = validate_package_registry(records, host_version="5.1.1", sdk_backend_version="1")
+
+        cycle_problems = [problem for problem in problems if problem.code == "XADM-PKG-207"]
+        assert cycle_problems
+        assert {problem.module for problem in cycle_problems} == {"mod_a", "mod_b"}
+
+    def test_self_dependency_reports_207(self):
+        records = [_record(_manifest("app", modules=(ModuleDeclaration(id="mod_a", depends=("mod_a",)),)))]
+
+        problems = validate_package_registry(records, host_version="5.1.1", sdk_backend_version="1")
+
+        assert "XADM-PKG-207" in _codes(problems)
+
+    def test_host_and_sdk_incompatibility_reports_206(self, settings):
+        settings.VERSION = "5.1.1"
+        records = [
+            _record(_manifest("hosted", host=">=6,<7")),
+            _record(_manifest("sdk-bound", sdk_backend=">=2,<3")),
+        ]
+
+        problems = validate_package_registry(records)
+
+        incompatible = [problem for problem in problems if problem.code == "XADM-PKG-206"]
+        assert {problem.package for problem in incompatible} == {"hosted", "sdk-bound"}
+
+    def test_registry_falls_back_to_settings_version_and_sdk_constant(self, settings):
+        settings.VERSION = "6.0.0"
+        records = [
+            _record(_manifest("hosted", host=">=6,<7", sdk_backend=">=1,<2")),
+        ]
+
+        problems = validate_package_registry(records)
+
+        assert "XADM-PKG-206" not in _codes(problems)
+
+    def test_registry_explicit_versions_override_defaults(self, settings):
+        settings.VERSION = "5.1.1"
+        records = [
+            _record(_manifest("hosted", host=">=6,<7", sdk_backend=">=2,<3")),
+        ]
+
+        problems = validate_package_registry(records, host_version="6.0.0", sdk_backend_version="2")
+
+        assert "XADM-PKG-206" not in _codes(problems)
+
+
+class TestPackageDict:
+    def test_matches_cli_dto_shape(self):
+        manifest = _manifest(
+            "acme-crm",
+            name="Acme CRM",
+            version="0.1.0",
+            kind="third-party",
+            description="示例",
+            host=">=5.1,<6",
+            sdk_backend=">=1,<2",
+            sdk_frontend="^1",
+            modules=(ModuleDeclaration(id="acme_crm", name="CRM", depends=("core_rbac",), owner="acme_crm"),),
+            backend=BackendDeclaration(apps=("acme_crm",)),
+            frontend=FrontendDeclaration(
+                package="@acme/crm-ui",
+                mode="bundled",
+                i18n="acmeCrm",
+                extensions="acme-crm",
+            ),
+        )
+        record = _record(
+            manifest,
+            source="xadmin.json",
+            entry="acme_crm",
+            manifest_path="/tmp/acme_crm/xadmin.json",
+            registered=True,
+        )
+
+        data = package_dict(record)
+
+        assert data["id"] == "acme-crm"
+        assert data["sdk"] == {"backend": ">=1,<2", "frontend": "^1"}
+        assert data["apps"] == ["acme_crm"]
+        assert data["modules"] == [
+            {"id": "acme_crm", "name": "CRM", "level": "optional", "depends": ["core_rbac"], "owner": "acme_crm"}
+        ]
+        assert data["frontend"] == {
+            "mode": "bundled",
+            "package": "@acme/crm-ui",
+            "extensions": "acme-crm",
+            "i18n": "acmeCrm",
+            "contributions": "",
+        }
+        assert data["source"] == "xadmin.json"
+        assert data["entry"] == "acme_crm"
+        assert data["manifest_path"] == "/tmp/acme_crm/xadmin.json"
+        assert data["registered"] is True
+
+
+class TestDiscoverPackageRecords:
+    def test_discovers_installed_v2_manifest(self, tmp_path, monkeypatch, settings):
+        settings.XADMIN_APPS = []
+        manifest_path = _write_manifest(tmp_path / "acme_app", BASE_MANIFEST)
+        config = _app_config("acme_app", tmp_path / "acme_app")
+        _patch_app_configs(monkeypatch, config)
+        _patch_entry_points(monkeypatch)
+
+        records = discover_package_records()
+
+        assert len(records) == 1
+        record = records[0]
+        assert record.source == "xadmin.json"
+        assert record.entry == "acme_app"
+        assert record.manifest.id == "acme-app"
+        assert record.manifest_path == str(manifest_path)
+        assert record.registered is True
+
+    def test_entry_point_v2_discovered_and_reports_unregistered(self, tmp_path, monkeypatch, settings):
+        settings.XADMIN_APPS = []
+        manifest_dir = tmp_path / "remote_pkg"
+        manifest_path = _write_manifest(
+            manifest_dir,
+            {**BASE_MANIFEST, "backend": {"apps": ["remote_app"]}},
+        )
+        _patch_app_configs(monkeypatch)
+        _patch_entry_points(monkeypatch, package_points=[("remote-pkg", lambda: manifest_path)])
+
+        records = discover_package_records()
+
+        assert len(records) == 1
+        record = records[0]
+        assert record.source == "xadmin.json"
+        assert record.entry == "remote-pkg"
+        assert record.registered is False
+
+    def test_entry_point_accepts_string_and_callable(self, tmp_path, monkeypatch, settings):
+        settings.XADMIN_APPS = []
+        first = _write_manifest(tmp_path / "first", {**BASE_MANIFEST, "id": "first-pkg"})
+        second = _write_manifest(tmp_path / "second", {**BASE_MANIFEST, "id": "second-pkg"})
+        _patch_app_configs(monkeypatch)
+        _patch_entry_points(
+            monkeypatch,
+            package_points=[
+                ("first-pkg", lambda: str(first)),
+                ("second-pkg", lambda: second),
+            ],
+        )
+
+        records = discover_package_records()
+
+        assert {record.manifest.id for record in records} == {"first-pkg", "second-pkg"}
+
+    def test_bad_entry_points_are_skipped(self, tmp_path, monkeypatch, settings):
+        settings.XADMIN_APPS = []
+        valid = _write_manifest(tmp_path / "valid", {**BASE_MANIFEST, "id": "valid-pkg"})
+
+        def raise_import_error():
+            raise ImportError("no such package")
+
+        def raise_os_error():
+            raise OSError("unreadable")
+
+        _patch_app_configs(monkeypatch)
+        _patch_entry_points(
+            monkeypatch,
+            package_points=[
+                ("bad-import", raise_import_error),
+                ("bad-os", raise_os_error),
+                ("bad-value", lambda: object()),
+                ("valid-pkg", lambda: valid),
+            ],
+        )
+
+        records = discover_package_records()
+
+        assert [record.manifest.id for record in records] == ["valid-pkg"]
+
+    def test_entry_point_same_manifest_path_is_deduped(self, tmp_path, monkeypatch, settings):
+        settings.XADMIN_APPS = []
+        manifest_path = _write_manifest(tmp_path / "acme_app", BASE_MANIFEST)
+        _patch_app_configs(monkeypatch, _app_config("acme_app", tmp_path / "acme_app"))
+        _patch_entry_points(monkeypatch, package_points=[("acme-app", lambda: manifest_path)])
+
+        records = discover_package_records()
+
+        assert len(records) == 1
+        assert records[0].entry == "acme_app"
+
+    def test_discovers_v1_plugin_manifest(self, tmp_path, monkeypatch, settings):
+        settings.XADMIN_APPS = []
+        app_dir = tmp_path / "v1_app"
+        app_dir.mkdir()
+        plugin_payload = {
+            "id": "v1_plugin",
+            "name": "V1 Plugin",
+            "version": "0.1.0",
+            "apps": ["v1_app"],
+            "modules": ["v1_module"],
+        }
+        (app_dir / "plugin.json").write_text(json.dumps(plugin_payload), encoding="utf-8")
+        _patch_app_configs(monkeypatch, _app_config("v1_app", app_dir))
+        _patch_entry_points(monkeypatch)
+
+        records = discover_package_records()
+
+        assert len(records) == 1
+        record = records[0]
+        assert record.source == "v1-legacy"
+        assert record.entry == "v1_app"
+        assert record.manifest.id == "v1_plugin"
+        assert record.manifest.kind == "third-party"
+        assert record.manifest_path == str(app_dir / "plugin.json")
+        assert record.registered is True
+
+    def test_discovers_legacy_apps_and_skips_third_party(self, tmp_path, monkeypatch, settings):
+        settings.XADMIN_APPS = []
+        identity_dir = tmp_path / "identity"
+        identity_dir.mkdir()
+        _patch_app_configs(
+            monkeypatch,
+            _app_config("identity", identity_dir),
+            _app_config("rest_framework", tmp_path / "rest_framework"),
+        )
+        _patch_entry_points(monkeypatch)
+
+        records = discover_package_records()
+
+        assert len(records) == 1
+        record = records[0]
+        assert record.source == "legacy-app"
+        assert record.entry == "identity"
+        assert record.manifest.id == "identity"
+        assert record.manifest.kind == "official"
+        assert record.manifest_path == ""
+        assert record.registered is True
+
+    def test_v2_manifest_suppresses_legacy_app_and_same_dir_v1(self, tmp_path, monkeypatch, settings):
+        settings.XADMIN_APPS = []
+        app_dir = tmp_path / "identity"
+        _write_manifest(app_dir, {**BASE_MANIFEST, "id": "identity", "backend": {"apps": ["identity"]}})
+        (app_dir / "plugin.json").write_text(
+            json.dumps({"id": "Identity", "name": "Identity", "version": "0.1.0", "apps": ["identity"]}),
+            encoding="utf-8",
+        )
+        _patch_app_configs(monkeypatch, _app_config("identity", app_dir))
+        _patch_entry_points(monkeypatch)
+
+        records = discover_package_records()
+
+        assert len(records) == 1
+        assert records[0].source == "xadmin.json"
+
+    def test_xadmin_apps_uncovered_app_reports_unregistered(self, tmp_path, monkeypatch, settings):
+        settings.XADMIN_APPS = ["ghost_app"]
+        _patch_app_configs(monkeypatch)
+        _patch_entry_points(monkeypatch)
+
+        records = discover_package_records()
+
+        assert len(records) == 1
+        record = records[0]
+        assert record.source == "legacy-app"
+        assert record.entry == "ghost_app"
+        assert record.manifest_path == ""
+        assert record.registered is False
+
+    def test_xadmin_apps_installed_uncovered_app_reports_registered(self, tmp_path, monkeypatch, settings):
+        settings.XADMIN_APPS = ["acme_ext"]
+        app_dir = tmp_path / "acme_ext"
+        app_dir.mkdir()
+        _patch_app_configs(monkeypatch, _app_config("acme_ext", app_dir))
+        _patch_entry_points(monkeypatch)
+
+        records = discover_package_records()
+
+        assert [record.manifest.id for record in records] == ["acme_ext"]
+        assert records[0].source == "legacy-app"
+        assert records[0].registered is True
+
+    def test_broken_installed_v2_manifest_is_skipped(self, tmp_path, monkeypatch, settings):
+        settings.XADMIN_APPS = []
+        app_dir = tmp_path / "broken_app"
+        app_dir.mkdir()
+        (app_dir / "xadmin.json").write_text("{not json", encoding="utf-8")
+        _patch_app_configs(monkeypatch, _app_config("broken_app", app_dir))
+        _patch_entry_points(monkeypatch)
+
+        assert discover_package_records() == []

@@ -253,6 +253,124 @@ def test_doctor_without_plugin_option_degrades(plugin_dir, config_file, monkeypa
     assert "python manage.py doctor（全量自检）" in out.getvalue()
 
 
+PACKAGE_MANIFEST = {
+    "schemaVersion": 2,
+    "id": "my_package",
+    "name": "我的包",
+    "version": "1.0.0",
+    "host": ">=5.0",
+    "backend": {"apps": ["my_package"]},
+    "frontend": {"mode": "bundled", "extensions": "my-package"},
+    "contracts": {"provides": [{"name": "guarded_models", "version": "1"}]},
+    "modules": [{"id": "my_package"}],
+    "seeds": ["seeds"],
+}
+
+
+@pytest.fixture
+def package_dir(tmp_path):
+    root = tmp_path / "my-package"
+    root.mkdir()
+    (root / "xadmin.json").write_text(json.dumps(PACKAGE_MANIFEST, ensure_ascii=False), encoding="utf-8")
+    return root
+
+
+def test_v2_dry_run_plans_only(package_dir, config_file, patched):
+    before = config_file.read_text(encoding="utf-8")
+    out = io.StringIO()
+
+    call_command("plugin_install", str(package_dir), "--dry-run", stdout=out)
+
+    assert config_file.read_text(encoding="utf-8") == before, "dry-run 不得写 config"
+    assert patched == [], "dry-run 不得执行 migrate / 种子 / doctor"
+    text = out.getvalue()
+    assert "将执行" in text
+    assert "xadmin.json" in text
+    assert "doctor --plugin my_package" in text
+
+
+def test_v2_json_output_is_machine_readable(package_dir, patched):
+    out = io.StringIO()
+
+    call_command("plugin_install", str(package_dir), "--dry-run", "--json", stdout=out)
+
+    payload = json.loads(out.getvalue())
+    assert payload["plugin"] == {
+        "id": "my_package",
+        "name": "我的包",
+        "version": "1.0.0",
+        "apps": ["my_package"],
+    }
+    assert payload["dry_run"] is True
+    assert payload["ok"] is True
+    assert {step["step"] for step in payload["steps"]} == {"install", "enable", "migrate", "seeds", "selfcheck"}
+
+
+def test_v2_validation_failure_prints_codes(package_dir):
+    payload = {**PACKAGE_MANIFEST, "host": ">=9,<10"}
+    (package_dir / "xadmin.json").write_text(json.dumps(payload), encoding="utf-8")
+    out = io.StringIO()
+
+    with pytest.raises(CommandError) as exc:
+        call_command("plugin_install", str(package_dir), stdout=out)
+
+    assert "XADM-PKG-206" in str(exc.value)
+    assert "XADM-PKG-206" in out.getvalue()
+    assert "校验未通过" in str(exc.value)
+
+
+def test_v2_broken_json_reports_101(package_dir):
+    (package_dir / "xadmin.json").write_text("{not json", encoding="utf-8")
+    out = io.StringIO()
+
+    with pytest.raises(CommandError) as exc:
+        call_command("plugin_install", str(package_dir), stdout=out)
+
+    assert "XADM-PKG-101" in str(exc.value)
+    assert "XADM-PKG-101" in out.getvalue()
+
+
+def test_v2_no_enable_does_not_touch_config(package_dir, config_file, patched, monkeypatch):
+    monkeypatch.setattr(cmd_module, "register_apps", lambda *args, **kwargs: pytest.fail("--no-enable 不应写 config"))
+    before = config_file.read_text(encoding="utf-8")
+    out = io.StringIO()
+
+    call_command(
+        "plugin_install",
+        str(package_dir),
+        "--no-enable",
+        "--no-install",
+        "--skip-migrate",
+        "--skip-seeds",
+        stdout=out,
+    )
+
+    assert config_file.read_text(encoding="utf-8") == before
+    assert "--no-enable" in out.getvalue()
+
+
+def test_v2_xadmin_json_preferred_over_plugin_json(package_dir, patched):
+    legacy = {"id": "old_plugin", "name": "Old", "version": "0.1.0", "apps": ["old_plugin"]}
+    (package_dir / "plugin.json").write_text(json.dumps(legacy), encoding="utf-8")
+    out = io.StringIO()
+
+    call_command("plugin_install", str(package_dir), "--dry-run", "--json", stdout=out)
+
+    payload = json.loads(out.getvalue())
+    assert payload["plugin"]["id"] == "my_package"
+
+
+def test_v2_distribution_root_with_nested_manifest(package_dir, patched):
+    root = package_dir.parent
+    out = io.StringIO()
+
+    call_command("plugin_install", str(root), "--dry-run", "--json", stdout=out)
+
+    payload = json.loads(out.getvalue())
+    assert payload["plugin"]["id"] == "my_package"
+    assert payload["ok"] is True
+
+
 def test_register_apps_keeps_comments_and_is_idempotent(config_file):
     assert register_apps(config_file, ["my_plugin"]) == ["my_plugin"]
 

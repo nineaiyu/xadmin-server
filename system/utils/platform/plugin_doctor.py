@@ -25,6 +25,17 @@ from typing import Any
 from django.conf import settings
 
 from common.contracts import ENTRY_POINT_GROUP
+from common.core.package import (
+    MANIFEST_FILENAME as PACKAGE_MANIFEST_FILENAME,
+)
+from common.core.package import (
+    PackageManifest,
+    PackageManifestError,
+    load_package_manifest,
+    v2_manifest_path,
+    v2_to_plugin_manifest,
+    validate_package_manifest,
+)
 from common.core.plugin_manifest import (
     MANIFEST_FILENAME,
     PluginManifest,
@@ -34,13 +45,14 @@ from common.core.plugin_manifest import (
     plugin_manifest_path,
     validate_manifest,
 )
+from common.plugin_sdk import PLUGIN_SDK_VERSION
 from system.utils.platform.report_marks import FAIL, PASS, WARN
 
 
 def report_plugin(report: Any, plugin_id: str) -> None:
     """按插件 id（或 app label）逐项体检，经 ``report`` 输出 PASS/WARN/FAIL 行。"""
     target = plugin_id.strip()
-    path = plugin_manifest_path(target)
+    path = v2_manifest_path(target) or plugin_manifest_path(target)
     if path is None:
         report(
             FAIL,
@@ -48,6 +60,9 @@ def report_plugin(report: Any, plugin_id: str) -> None:
             f"未找到 {target} 的 {MANIFEST_FILENAME}（清单须与插件 apps.py 同级，且插件包可导入）",
             "在插件包根目录新增 plugin.json；若插件尚未安装，先 uv pip install <插件>",
         )
+        return
+    if path.name == PACKAGE_MANIFEST_FILENAME:
+        _report_package(report, path)
         return
     try:
         manifest = load_manifest(path)
@@ -62,6 +77,50 @@ def report_plugin(report: Any, plugin_id: str) -> None:
     _report_seeds(report, manifest)
     _report_frontend(report, manifest)
     _report_contracts(report, manifest)
+
+
+def _report_package(report: Any, path: Path) -> None:
+    """v2 ``xadmin.json`` 分支：加载校验后按同一套体检项逐项报告。"""
+
+    try:
+        package = load_package_manifest(path)
+    except PackageManifestError as exc:
+        report(
+            FAIL,
+            "插件清单",
+            f"无法解析：[{exc.code}] {exc}",
+            f"修正 {path} 的 JSON 语法与必填字段（schemaVersion / id / name / version）",
+        )
+        return
+    report(PASS, "插件清单", f"{package.name} {package.version}（{path}）")
+    _report_package_fields(report, package)
+    manifest = v2_to_plugin_manifest(package)
+    _report_apps(report, manifest)
+    _report_registration(report, manifest)
+    _report_migrations(report, manifest)
+    _report_seeds(report, manifest, package.seeds or ("seeds",))
+    _report_frontend(report, manifest)
+    _report_contracts(report, manifest)
+
+
+def _report_package_fields(report: Any, package: PackageManifest) -> None:
+    current = host_version()
+    if not current:
+        report(WARN, "插件版本", "宿主未提供 settings.VERSION：跳过 host 版本区间比对")
+    problems = validate_package_manifest(
+        package,
+        host_version=current,
+        sdk_backend_version=PLUGIN_SDK_VERSION,
+    )
+    if problems:
+        detail = "；".join(f"[{problem.code}] {problem.message}" for problem in problems)
+        report(FAIL, "插件清单字段", detail, "按提示修正 xadmin.json 后重启进程（严格模式会直接拒绝启动）")
+        return
+    report(
+        PASS,
+        "插件清单字段",
+        f"id / apps / version / host 合法（host {package.host or '未声明'}，宿主 {current or '未知'}）",
+    )
 
 
 def _report_fields(report: Any, manifest: PluginManifest) -> None:
@@ -137,25 +196,35 @@ def _report_migrations(report: Any, manifest: PluginManifest) -> None:
         report(PASS, "插件迁移", "插件未提供迁移目录（无需迁移）")
 
 
-def _report_seeds(report: Any, manifest: PluginManifest) -> None:
-    seeds = manifest.root / "seeds"
+def _report_seeds(
+    report: Any,
+    manifest: PluginManifest,
+    seed_paths: tuple[str, ...] = ("seeds",),
+) -> None:
+    paths = tuple(seed_paths) or ("seeds",)
+    seeds = manifest.root / paths[0]
     if not seeds.is_dir():
+        if paths == ("seeds",):
+            detail = "插件未提供 seeds/ 目录（其菜单与权限点不会入库，非超管看不到入口）"
+        else:
+            detail = f"未找到声明的种子目录：{'、'.join(paths)}（其菜单与权限点不会入库，非超管看不到入口）"
         report(
             WARN,
             "插件种子",
-            "插件未提供 seeds/ 目录（其菜单与权限点不会入库，非超管看不到入口）",
+            detail,
             "按应用层种子约定新增 seeds/manifest.json + menu.json + menumeta.json",
         )
         return
-    if not (seeds / "manifest.json").is_file():
+    missing = [path for path in paths if not (manifest.root / path / "manifest.json").is_file()]
+    if missing:
         report(
             WARN,
             "插件种子",
-            "seeds/ 缺少 manifest.json（装载时该层会被跳过）",
+            f"{missing[0]}/ 缺少 manifest.json（装载时该层会被跳过）",
             "补齐 seeds/manifest.json（声明 version / app / files）",
         )
         return
-    report(PASS, "插件种子", f"seeds/manifest.json 就位（{seeds}）")
+    report(PASS, "插件种子", f"{paths[0]}/manifest.json 就位（{seeds}）")
 
 
 def _report_frontend(report: Any, manifest: PluginManifest) -> None:

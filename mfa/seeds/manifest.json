@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "app": "mfa",
+  "depends": [
+    "system",
+    "identity"
+  ],
+  "url_prefixes": [
+    "api/mfa/"
+  ],
+  "config_keys": [],
+  "files": []
+}

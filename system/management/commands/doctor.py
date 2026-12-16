@@ -54,8 +54,9 @@ from system.utils.platform.security_doctor import report_security_posture
 
 DETAIL_LIMIT = 8
 # 官方示例 app：按需注册（XADMIN_APPS），未注册时其 seeds 被忽略是预期行为，
-# 不在 doctor 里报「种子写了但没生效」的告警（二开 app 仍按未注册告警）。
-OPTIONAL_UNREGISTERED_SEED_APPS = {"demo"}
+# 不在 doctor 里报「种子写了但没生效」的告警（二开 app 仍按未注册告警）；
+# demo_seed 随 demo / DEBUG 条件装配，同理豁免。
+OPTIONAL_UNREGISTERED_SEED_APPS = {"demo", "demo_seed"}
 # 探针缓存键：仅本文件使用（缓存键审计门禁按「单文件前缀」判定）
 CACHE_PROBE_KEY = "xadmin_doctor_probe"
 

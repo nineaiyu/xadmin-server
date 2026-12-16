@@ -5,8 +5,9 @@
 定位：把二开插件的手工五步（见 docs/guide/plugin-development.md 的「快速开始」）
 收敛为一条幂等命令，每步失败都给下一步该敲的命令，不吞异常：
 
-1. **校验**：读 ``plugin.json`` 并做宿主兼容校验（解析 / 校验实现由内核包
-   ``common.core.plugin_manifest`` 提供，本命令不复刻清单解析）；错误逐条打印并非零退出。
+1. **校验**：读 ``xadmin.json``（v2，``common.core.package``）或 ``plugin.json``（v1，
+   ``common.core.plugin_manifest``）并做宿主兼容校验（解析 / 校验实现由内核包提供，
+   本命令不复刻清单解析）；错误逐条打印并非零退出。
 2. **安装**：``uv pip install -e <插件根>``（无 uv 时退回 ``<python> -m pip``）；``--no-install`` 跳过。
 3. **注册**：把清单的 ``apps`` 幂等写入宿主 ``config.yml`` 的 ``XADMIN_APPS``
    （实现见 ``devtools/services/config_registration.py``）；``--no-enable`` 跳过。
@@ -36,6 +37,16 @@ from django.conf import settings
 from django.core.management import call_command
 from django.core.management.base import BaseCommand, CommandError
 
+from common.core.package import (
+    MANIFEST_FILENAME as PACKAGE_MANIFEST_FILENAME,
+)
+from common.core.package import (
+    PackageManifestError,
+    load_package_manifest,
+    v2_manifest_path,
+    v2_to_plugin_manifest,
+    validate_package_manifest,
+)
 from common.core.plugin_manifest import (
     MANIFEST_FILENAME,
     PluginManifest,
@@ -44,6 +55,7 @@ from common.core.plugin_manifest import (
     plugin_manifest_path,
     validate_manifest,
 )
+from common.plugin_sdk import PLUGIN_SDK_VERSION
 from devtools.services.config_registration import ConfigRegistrationError, register_apps
 
 CONFIG_NAMES = ("config.yml", "config.yaml")
@@ -121,6 +133,8 @@ class Command(BaseCommand):
         """解析并校验清单；校验错误逐条打印后非零退出。"""
 
         manifest_path = self._manifest_path(target)
+        if manifest_path.name == PACKAGE_MANIFEST_FILENAME:
+            return self._prepare_package_manifest(manifest_path)
         try:
             manifest = load_manifest(manifest_path)
         except (OSError, PluginManifestError) as exc:
@@ -139,27 +153,41 @@ class Command(BaseCommand):
             )
         return manifest, manifest_path
 
+    def _prepare_package_manifest(self, manifest_path: Path) -> tuple[PluginManifest, Path]:
+        """读取并校验 v2 ``xadmin.json``，再适配为现有流程消费的清单视图。"""
+
+        try:
+            package = load_package_manifest(manifest_path)
+        except PackageManifestError as exc:
+            self._say(self.style.ERROR(f"  ! [{exc.code}] {exc}"))
+            raise CommandError(
+                f"读取插件清单失败：{manifest_path}\n  原因：[{exc.code}] {exc}\n"
+                f"  下一步：修正 {PACKAGE_MANIFEST_FILENAME}（schemaVersion 2 清单）后重跑"
+            ) from exc
+        problems = validate_package_manifest(
+            package,
+            host_version=str(settings.VERSION),
+            sdk_backend_version=PLUGIN_SDK_VERSION,
+        )
+        for problem in problems:
+            self._say(self.style.ERROR(f"  ! [{problem.code}] {problem.message}"))
+        if problems:
+            codes = "、".join(sorted({problem.code for problem in problems}))
+            raise CommandError(
+                f"插件清单校验未通过（{len(problems)} 条，问题码：{codes}）：{manifest_path}\n"
+                f"  下一步：按上方逐条修正 {PACKAGE_MANIFEST_FILENAME} 后重跑本命令（--dry-run 可先预演）"
+            )
+        return v2_to_plugin_manifest(package), manifest_path
+
     def _manifest_path(self, target: str) -> Path:
         """target 是目录/清单文件则直接用，否则按已安装 app label 定位清单。"""
 
         candidate = Path(target).expanduser()
         if candidate.is_dir():
-            manifest_file = candidate / MANIFEST_FILENAME
-            if not manifest_file.is_file():
-                # 同时兼容「清单在包目录、pyproject 在插件根」的生成布局：
-                # 根目录下唯一一层子包的 plugin.json 视为该插件的清单。
-                nested = sorted(candidate.glob(f"*/{MANIFEST_FILENAME}"))
-                if len(nested) == 1:
-                    return nested[0]
-                hint = "或传入包含 plugin.json 的包目录" if len(nested) > 1 else ""
-                raise CommandError(
-                    f"目录下没有 {MANIFEST_FILENAME}：{candidate}\n"
-                    f"  下一步：传入插件根或包目录{hint}（字段见 docs/guide/plugin-development.md）"
-                )
-            return manifest_file
+            return self._manifest_path_in_dir(candidate)
         if candidate.is_file():
             return candidate
-        installed = plugin_manifest_path(target)
+        installed = v2_manifest_path(target) or plugin_manifest_path(target)
         if installed is None:
             raise CommandError(
                 f"既不是已存在的目录/文件，也不是已安装的插件 app：{target}\n"
@@ -167,6 +195,35 @@ class Command(BaseCommand):
                 "环境诊断用 python manage.py doctor --plugin <id>"
             )
         return installed
+
+    def _manifest_path_in_dir(self, candidate: Path) -> Path:
+        """目录内定位清单：``xadmin.json`` 优先（含唯一一层嵌套），其次 ``plugin.json``。"""
+
+        package_file = candidate / PACKAGE_MANIFEST_FILENAME
+        if package_file.is_file():
+            return package_file
+        nested_package = sorted(candidate.glob(f"*/{PACKAGE_MANIFEST_FILENAME}"))
+        if len(nested_package) == 1:
+            return nested_package[0]
+        manifest_file = candidate / MANIFEST_FILENAME
+        if manifest_file.is_file():
+            return manifest_file
+        # 同时兼容「清单在包目录、pyproject 在插件根」的生成布局：
+        # 根目录下唯一一层子包的 plugin.json 视为该插件的清单。
+        nested = sorted(candidate.glob(f"*/{MANIFEST_FILENAME}"))
+        if len(nested) == 1:
+            return nested[0]
+        if len(nested_package) > 1:
+            names = "、".join(item.parent.name for item in nested_package)
+            raise CommandError(
+                f"目录下存在多个 {PACKAGE_MANIFEST_FILENAME}：{candidate}（候选：{names}）\n"
+                f"  下一步：传入包含 {PACKAGE_MANIFEST_FILENAME} 的包目录"
+            )
+        hint = "或传入包含 plugin.json 的包目录" if len(nested) > 1 else ""
+        raise CommandError(
+            f"目录下没有 {MANIFEST_FILENAME}：{candidate}\n"
+            f"  下一步：传入插件根或包目录{hint}（字段见 docs/guide/plugin-development.md）"
+        )
 
     def _install_step(self, manifest: PluginManifest, manifest_path: Path, options: dict[str, Any]) -> None:
         root = self._plugin_root(manifest, manifest_path)

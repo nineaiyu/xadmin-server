@@ -318,7 +318,7 @@ KERNEL_SETTINGS: dict[str, KernelSetting] = {
         "list[str]",
         "二开 app 注册表（路由/WS/周期任务自动发现；缺省空表 = 不自动发现）",
         default=[],
-        consumers=("core/url_inventory.py",),
+        consumers=("core/package/legacy.py", "core/url_inventory.py"),
     ),
     "DB_PREFIX": KS(
         "str",

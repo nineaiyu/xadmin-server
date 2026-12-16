@@ -150,6 +150,126 @@ class TestFrontendExtension:
         assert "src/extensions/probe-ext 已就位" in output
 
 
+VALID_PACKAGE_MANIFEST = {
+    "schemaVersion": 2,
+    "id": "probe_package",
+    "name": "Probe Package",
+    "version": "0.1.0",
+    "kind": "third-party",
+    "host": ">=5.1,<6",
+    "backend": {"apps": ["probe_package"]},
+    "frontend": {"mode": "bundled", "extensions": "probe-ext"},
+    "contracts": {"provides": [{"name": "guarded_models", "version": "1"}]},
+    "modules": [{"id": "probe_package", "level": "optional"}],
+    "seeds": ["seeds"],
+}
+
+
+@pytest.fixture
+def make_package_plugin(tmp_path, monkeypatch):
+    """写一个带 v2 ``xadmin.json`` 的可导入探针插件，返回包目录。"""
+
+    def _make(package="probe_package", with_seeds=False, **overrides):
+        directory = tmp_path / package
+        directory.mkdir(parents=True, exist_ok=True)
+        (directory / "__init__.py").write_text("", encoding="utf-8")
+        payload = {**VALID_PACKAGE_MANIFEST, "id": package, "backend": {"apps": [package]}, **overrides}
+        payload = {key: value for key, value in payload.items() if value is not None}
+        (directory / "xadmin.json").write_text(json.dumps(payload), encoding="utf-8")
+        if with_seeds:
+            seeds = directory / "seeds"
+            seeds.mkdir()
+            (seeds / "manifest.json").write_text(
+                json.dumps({"version": 1, "app": package, "files": []}), encoding="utf-8"
+            )
+        monkeypatch.syspath_prepend(str(tmp_path))
+        return directory
+
+    return _make
+
+
+class TestValidPackageManifest:
+    def test_all_checks_pass(self, make_package_plugin, monkeypatch, tmp_path):
+        client = tmp_path / "client"
+        (client / "src" / "extensions" / "probe-ext").mkdir(parents=True)
+        monkeypatch.setenv("XADMIN_CLIENT_DIR", str(client))
+        make_package_plugin(package="doctor_probe_v2_ok", with_seeds=True)
+        monkeypatch.setattr(settings, "XADMIN_APPS", ["doctor_probe_v2_ok"])
+
+        class _EntryPoint:
+            name = "guarded_models"
+            value = "doctor_probe_v2_ok.providers:guarded_models"
+
+        monkeypatch.setattr("importlib.metadata.entry_points", lambda **kwargs: [_EntryPoint()])
+
+        out = StringIO()
+        call_command("doctor", "--plugin", "doctor_probe_v2_ok", stdout=out)
+        output = out.getvalue()
+
+        assert "插件自检：doctor_probe_v2_ok" in output
+        assert "Probe Package 0.1.0" in output
+        assert "已注册进 XADMIN_APPS" in output
+        assert "插件未提供迁移目录（无需迁移）" in output
+        assert "seeds/manifest.json 就位" in output
+        assert "src/extensions/probe-ext 已就位" in output
+        assert "1 个契约已提供" in output
+        assert "失败 0" in output
+
+    def test_xadmin_json_preferred_over_plugin_json(self, make_package_plugin, monkeypatch):
+        directory = make_package_plugin(package="doctor_probe_v2_priority")
+        legacy = {
+            "id": "doctor_probe_v2_priority",
+            "name": "Old Plugin",
+            "version": "0.1.0",
+            "apps": ["doctor_probe_v2_priority"],
+        }
+        (directory / "plugin.json").write_text(json.dumps(legacy), encoding="utf-8")
+        monkeypatch.setattr(settings, "XADMIN_APPS", ["doctor_probe_v2_priority"])
+
+        out = StringIO()
+        call_command("doctor", "--plugin", "doctor_probe_v2_priority", stdout=out)
+        output = out.getvalue()
+
+        assert "Probe Package 0.1.0" in output
+        assert "Old Plugin" not in output
+
+
+class TestUnregisteredPackageManifest:
+    def test_fails_with_registration_fix(self, make_package_plugin, monkeypatch):
+        make_package_plugin(package="doctor_probe_v2_unregistered")
+        monkeypatch.setattr(settings, "XADMIN_APPS", [])
+
+        output = _run_plugin_expecting_exit("doctor_probe_v2_unregistered")
+
+        assert "未写入 settings.XADMIN_APPS" in output
+        assert "config.yml" in output
+        assert "[❌]" in output
+
+
+class TestBrokenPackageManifest:
+    def test_unparsable_manifest_reports_code(self, tmp_path, monkeypatch):
+        directory = tmp_path / "doctor_probe_v2_broken"
+        directory.mkdir()
+        (directory / "__init__.py").write_text("", encoding="utf-8")
+        (directory / "xadmin.json").write_text("{not json", encoding="utf-8")
+        monkeypatch.syspath_prepend(str(tmp_path))
+        monkeypatch.setattr(settings, "XADMIN_APPS", ["doctor_probe_v2_broken"])
+
+        output = _run_plugin_expecting_exit("doctor_probe_v2_broken")
+
+        assert "无法解析" in output
+        assert "XADM-PKG-101" in output
+
+    def test_invalid_manifest_fields_report_code(self, make_package_plugin, monkeypatch):
+        make_package_plugin(package="doctor_probe_v2_host", host=">=9,<10")
+        monkeypatch.setattr(settings, "XADMIN_APPS", ["doctor_probe_v2_host"])
+
+        output = _run_plugin_expecting_exit("doctor_probe_v2_host")
+
+        assert "XADM-PKG-206" in output
+        assert "失败 0" not in output
+
+
 class TestContracts:
     def test_entry_point_and_ready_injected_contracts_both_count(self, make_plugin, monkeypatch):
         """清单的 contracts 同时覆盖两条注入路径：entry point 声明 + ready() 已生效覆盖。"""

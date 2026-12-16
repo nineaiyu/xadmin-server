@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "app": "devtools",
+  "depends": [
+    "system",
+    "identity"
+  ],
+  "url_prefixes": [],
+  "config_keys": [],
+  "files": []
+}
