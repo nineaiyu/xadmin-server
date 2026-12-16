@@ -101,6 +101,26 @@ class TestDiscover:
         assert bad["error"]
         assert any(problem["code"] == "XADM-PKG-206" for problem in summary["problems"])
 
+    def test_scaffold_distribution_nested_layout_discovery_and_reload(self, tmp_path):
+        """脚手架分发型目录（外层分发根 + 内层包目录）可被发现并触发热重载。"""
+
+        dist = tmp_path / "my-notes"
+        package_dir = write_plugin(dist, "my_notes", source=plugin_source("nested"))
+        host = RuntimePluginHost(tmp_path)
+
+        manifests = host.discover()
+        assert [item.id for item in manifests] == ["my_notes"]
+        assert host.enable("my_notes")["ok"] is True
+        host.scan_changes()
+
+        (package_dir / "plugin.py").write_text(plugin_source("nested_v2"), encoding="utf-8")
+        result = host.reload_changed()
+
+        assert result["changed"] is True
+        assert result["changed_ids"] == ["my_notes"]
+        assert result["reloaded"] == ["my_notes"]
+        assert host.status("my_notes")["state"] == "enabled"
+
 
 class TestStateAndLifecycle:
     def test_state_file_missing_or_corrupt_falls_back_to_empty(self, tmp_path):
