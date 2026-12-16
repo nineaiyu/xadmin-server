@@ -157,6 +157,26 @@ def test_registry():
   `loadRuntimeExtension` 等），既有页面继续使用 `@/sdk/plugin` 无需改动。
 - 约定与边界细节见 `xadmin-client/src/extensions/README.md`。
 
+### 插件运行时框架（DI / 扩展点 / 沙箱 / 权限 / 生命周期 / 热更新）
+
+`xadmin.sdk` / `common.plugin_sdk` 在既有后端构件与契约 / 能力 / 事件导出之外，新增生产级插件运行时框架的稳定面
+（全量签名、字段与问题码见 [plugin-api-reference.md](plugin-api-reference.md)，分层架构与流程见
+[plugin-framework.md](../architecture/plugin-framework.md)）：
+
+| 能力层 | 代表导出 / 入口 |
+| --- | --- |
+| 依赖注入 | `ServiceContainer`、`ServiceScope`、`ServiceLifetime`、`ServiceDescriptor`、`get_container` 与异常族 |
+| 扩展点与标准目录 | `get_extension_registry`、`ExtensionPointRegistry`、`ExtensionPointSpec` / `ExtensionContribution`、`STANDARD_EXTENSION_POINTS` 与 9 个标准点常量 |
+| 沙箱隔离与熔断降级 | `SandboxPolicy`、`SandboxResult`、`CircuitBreaker`、`InProcessSandbox`、`SubprocessSandbox`、`SandboxManager`、`get_sandbox_manager` |
+| 权限管控 | 14 个权限常量、`PluginSecurityContext`、`PermissionPolicy`、`security_scope`、`require_permission`、`permission_guard`、权限审计回调注册 |
+| 生命周期与热更新 | `PluginRuntimeManager`、`PluginContext`、`PluginState`、`PluginStatus`、`get_plugin_manager`、生命周期异常族、依赖求解 `resolve_plugin_order` |
+| 开发者体验 | `xadmin package create --template fullstack\|backend\|adapter\|widget`、`xadmin dev <插件目录>`、`xadmin runtime ...`、清单 `permissions` / `sandbox` 字段 |
+
+插件作者契约：`plugin.py`（可选）导出 `register(ctx)` / `on_load` / `on_enable` / `on_disable` / `on_unload` /
+`handle_hook(event, payload)`；在 `PluginContext` 的受控注册面内注册服务 / 扩展点 / 事件 / 能力，禁用或卸载时自动逆序撤销。
+完整三步上手见 [plugin-quickstart.md](plugin-quickstart.md)，运行时示例见
+`examples/plugins/xadmin-runtime-plugin/README.md`。
+
 ## 三、契约注入（`register_contract`）
 
 ### 3.1 白名单与解析序
@@ -440,6 +460,8 @@ python manage.py doctor                             # 启动自检（含权限�
 - 契约面与白名单：`packages/xadmin-common/common/contracts.py`
 - 模块声明 / 解析 / 裁剪：`packages/xadmin-common/common/core/modules/`
 - 装配链：`server/settings/apps.py`、`common/apps.py`、`server/urls.py`、`server/asgi.py`
-- 可运行样本与守卫测试：`examples/plugins/xadmin-demo-plugin`、`tests/integration/plugins/test_plugin_demo.py`
-- 相关文档：[二开速查](secondary-dev-quickref.md)、[模块化与功能裁剪](../architecture/模块化与功能裁剪.md)、
-  [内核发包与宿主接线](../architecture/kernel-package.md)
+- 可运行样本与守卫测试：`examples/plugins/xadmin-demo-plugin`、`examples/plugins/xadmin-runtime-plugin`、
+  `tests/integration/plugins/test_plugin_demo.py`
+- 相关文档：[插件三步接入指南](plugin-quickstart.md)、[插件运行时框架架构](../architecture/plugin-framework.md)、
+  [插件 API 参考](plugin-api-reference.md)、[15 分钟插件](plugin-15min.md)、[二开速查](secondary-dev-quickref.md)、
+  [模块化与功能裁剪](../architecture/模块化与功能裁剪.md)、[内核发包与宿主接线](../architecture/kernel-package.md)

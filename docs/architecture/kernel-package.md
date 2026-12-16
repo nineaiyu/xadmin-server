@@ -45,6 +45,8 @@ xadmin-server/                      # uv 工作区根 + 服务端本体（packag
   业务契约时注册提供方；
 - 内核变更影响全部宿主：提交前跑全量 pytest（而非只跑改动面）；行数/缓存键/跨 app 门禁的
   扫描路径已同步到 `packages/xadmin-common/common/`。
+- 插件运行时框架（DI 容器 / 扩展点与标准目录 / 沙箱 / 权限 / 生命周期）位于
+  `packages/xadmin-common/common/core/plugin/`，分层与流程见 [plugin-framework.md](plugin-framework.md)。
 
 ## 三、内核 settings 契约
 

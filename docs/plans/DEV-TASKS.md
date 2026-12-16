@@ -33,6 +33,7 @@
 > 2026-12-07 起各批共用验证口径（vitest / typecheck / lint / `check:*` / 行数门禁 / 构建与首屏体积预算，
 > E2E 双浏览器 + `smoke`）；各批验证行只记差异。
 
+- **2026-12-17 生产级插件运行时框架（server/client，已提交未推送）**：新增内核五层 `common/core/plugin/`（DI 容器、扩展点/9 标准点、进程内/子进程沙箱与熔断降级、权限管控、生命周期/热加载热卸载热更新/依赖求解）、清单 `permissions`/`sandbox`、`RuntimePluginHost` 与 `xadmin runtime/dev` CLI、4 类脚手架模板与运行时示例插件、前端 runtime 热重载与动态扩展点、3 篇文档与 ADR-109。验证：后端全量 pytest 退出码 0、ruff/mypy 1235 文件、21 门禁全过、package validate 18/0、容器重启健康；前端 753 文件 5230 用例 + typecheck/lint/29 门禁/build 通过；`workspace_health --tier fast` 0 fail；残余见巡检报告 §48.3。
 - **2026-12-16 插件化收尾与质量基线（server/client/installer，已提交未推送）**：完成 open-platform 阶段 2 种子与模块归属迁出
   （ownership 裸前缀修正）、前端 runtime 扩展共享运行时 import map 与可交互示例、T53 远端验证及 2 个缺陷修复（示例插件种子
   `deleted_at`、remove 墓碑与 upgrade_check/purge 衔接）、集中 SPI/Capability 与领域事件（通知渠道/AI 动作/审批渲染器）、

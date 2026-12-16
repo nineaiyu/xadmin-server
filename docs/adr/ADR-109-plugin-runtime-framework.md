@@ -1,0 +1,96 @@
+# ADR-109：生产级插件运行时框架（DI / 扩展点 / 沙箱 / 权限 / 生命周期）
+
+- 状态：**已接受**
+- 日期：2026-12-17
+- 关联：[架构插件化评估与演进路线-2026.12.md](../plans/架构插件化评估与演进路线-2026.12.md)、
+  [ADR-104](ADR-104-package-module-architecture.md)（统一包/模块架构）、
+  [ADR-105](ADR-105-unified-manifest-and-compatibility.md)（统一清单与兼容策略）、
+  [ADR-108](ADR-108-seed-declaration-and-package-data-retention.md)（数据保留语义）
+
+## 一、背景
+
+插件化 Phase 0~4 已交付统一清单、Package Runtime、契约/能力注册表、事件、离线包与安装器链路，
+但面向第三方开发者的「运行时框架」仍有五处缺口：缺少依赖注入容器、缺少多贡献扩展点模型、
+缺少进程内/子进程沙箱与熔断降级、缺少声明式权限上下文、以及缺少不重启主进程的插件生命周期
+（热加载/热卸载/热更新）。同时既有 `xadmin package` 命令覆盖安装/升级/卸载，但没有统一的
+运行时管理器与调试工具链，插件异常缺少统一的隔离与降级边界。
+
+## 二、决策
+
+### D1 内核五层核心模块（`common/core/plugin/`）
+
+| 模块 | 职责 | 关键能力 |
+| --- | --- | --- |
+| `container` | 依赖注入体系 | singleton/transient/scoped 生命周期、自动注入、循环依赖检测、`override` 热替换、scope 逆序释放 |
+| `extension_points` / `standard_points` | 扩展点定义与标准目录 | 动态 `define/register/unregister`、优先级排序、主版本兼容适配、异常隔离、`call/call_first/chain`、`core.lifecycle.hook` 等标准扩展点 |
+| `sandbox*` | 隔离与稳定性 | 进程内超时/并发闸门/熔断/fallback 降级；子进程 JSON 协议硬超时 kill 与 POSIX 资源限制；统计与健康快照 |
+| `permissions` | 权限管控体系 | `PluginSecurityContext`、`PermissionPolicy`（official 隐式全量 / third-party 按清单声明）、通配符匹配、contextvars 作用域、审计回调、`XADM-PKG-410` |
+| `dependencies` / `context` / `lifecycle` | 生命周期与运行时 | 依赖拓扑求解与循环/缺失/版本问题报告；`PluginContext` 注册作用域与自动撤销；状态机与热加载/热卸载/热更新、失败回滚 |
+
+所有能力经 `common.core.plugin`、`common.plugin_sdk`、`xadmin.sdk` 稳定面暴露；插件作者不需要
+了解内核实现路径。模块拆分遵守单文件 ≤500 行、单函数有效代码 ≤100 行的行数门禁。
+
+### D2 扩展点与依赖注入
+
+1. 依赖注入容器用于宿主与插件服务装配：支持按类型注解/参数名自动注入、显式依赖、作用域与
+   释放；插件上下文持有**插件本地** `ServiceContainer`，卸载时统一释放，避免污染全局容器。
+2. 扩展点与能力（Capability）分工：Capability 表达「单提供方 SPI」（通知渠道/AI 动作/审批渲染器），
+   扩展点表达「多贡献、可排序、可版本兼容」的挂点（生命周期钩子、搜索提供方、导出格式器、
+   认证策略、菜单提供方、HTTP 拦截器、标准 SPI 目录）。
+3. 扩展点注册要求点已定义、贡献 id 唯一、provider 可调用；主版本不匹配时仅当注册了兼容适配器
+   才允许登记，保证旧版本插件在框架升级后仍可运行。
+4. 扩展点调用默认异常隔离并返回 `ExtensionCallReport`（结果/失败/降级/跳过），支持接入沙箱执行器。
+
+### D3 沙箱、权限与稳定性
+
+1. `SandboxPolicy` 可由清单 `sandbox` 字段声明（mode/timeoutMs/maxConcurrency/circuitBreakerThreshold/
+   resetMs/memoryMb/cpuSeconds），默认 `inprocess`；需要强隔离/硬超时的插件使用 `subprocess`。
+2. 熔断器按插件键记录连续失败，达到阈值打开并返回降级结果；提供 fallback 时返回 fallback 并保留
+   降级原因；单个插件异常/超时不会向外传播到宿主主流程。
+3. 插件权限上下文采用 fail-closed：无上下文（宿主调用）放行；插件上下文按清单 `permissions` 声明
+   与信任等级判定，支持 `*`/`prefix.*` 通配；拒绝时记录日志、触发审计回调并抛出 `XADM-PKG-410`。
+4. 子进程沙箱以 JSON stdin/stdout 协议执行 `module:function`，透传 `PYTHONPATH`，超时直接 kill 并
+   回收，不遗留子进程；非 POSIX 或受限环境安静跳过资源限制。
+
+### D4 清单 schemaVersion 2 向后兼容扩展
+
+新增顶层可选字段 `permissions`（字符串数组，权限名合法且不得重复）与 `sandbox`（对象，字段严格
+白名单、正整数/非负整数校验）。默认空 `permissions` 与默认 `SandboxDeclaration` 在序列化时省略，
+保证既有 18 个官方包清单与 `manifest_to_dict` 往返结果不变；未知字段仍拒收，问题码沿用
+`XADM-PKG-102/103`。
+
+### D5 生命周期管理与热更新
+
+1. 状态机：`discovered → loaded → enabled ⇄ disabled → failed`（可重试/卸载回 `discovered`），
+   非法迁移 fail-fast 并给出当前/目标状态。
+2. 插件运行时入口约定：`plugin.py`（或清单 `backend.apps` 对应目录）可选导出 `register(ctx)`、
+   `on_load/on_enable/on_disable/on_unload` 与钩子处理函数；`PluginContext` 负责在权限作用域内
+   注册服务/扩展点/事件/能力并跟踪撤销回调，卸载/禁用时逆序清理并释放本地容器。
+3. `reload`/`update` 从磁盘重新加载新版本代码（唯一模块名避免缓存），成功保留原状态；失败时回滚
+   到旧版本可用状态或标记 failed，且不影响管理器中的其他插件。
+4. 生命周期转换向 `core.lifecycle.hook` 扩展点与 `core.plugin.lifecycle` 领域事件广播，钩子异常
+   隔离；运行时管理器提供 `health()` 与 JSON 友好状态描述，供 CLI/管理端读取。
+
+### D6 开发者体验
+
+1. 统一 CLI 增加运行时管理与本地调试命令（`xadmin dev`、运行时 status/load/enable/disable/reload
+   等），提供 `--json` 与退出码一致语义；脚手架支持模板选择（fullstack/backend/frontend/adapter/widget）
+   并生成带权限与沙箱默认声明、类型注解的插件骨架。
+2. 示例插件覆盖「运行时插件」形态（生命周期回调/扩展点/服务注册/热更新演示），与既有 CRUD 示例并存。
+3. 文档新增框架架构、API 参考与三步接入指南，纳入 `docs/README.md` 索引；前端 runtime 扩展同步提供
+   `reloadRuntimeExtension` 热更新与动态扩展点贡献（主版本兼容适配、异常隔离）。
+4. 兼容承诺：SDK 稳定面只增不删；扩展点主版本通过适配器兼容旧贡献；旧清单无需改动即可加载。
+
+## 三、后果
+
+- 内核 `common/core/plugin/` 成为插件运行时唯一实现，不新增平行注册表；后续 SPI 可逐步迁入标准扩展点
+  目录，既有 capability 注册保持兼容。
+- 宿主接入（CLI/调试/管理 API）只消费运行时管理器与稳定 SDK，不直接访问内部辅助模块。
+- 沙箱进程模式带来序列化与启动开销，默认关闭并仅用于不可信任/需硬超时的插件；进程内超时不能强杀线程，
+  已在文档与测试中明确边界。
+
+## 四、触发条件（命中后复审本 ADR）
+
+- 需要跨进程共享扩展点状态、分布式热更新或多节点插件编排时，重新评估运行时模型；
+- Python 运行时支持可强制终止的线程/隔离机制，或引入原生 WASM 沙箱时，复审沙箱实现；
+- 需要公网插件市场、插件计费或远程签名信任升级时，复审分发与信任策略。

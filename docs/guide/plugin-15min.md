@@ -6,6 +6,11 @@
 >
 > 与相关文档的分工：[plugin-development.md](plugin-development.md) 讲**为什么这么设计**
 > （契约注入 / 应用级扩展点 / 模块声明与六层裁剪 / 发行预设）；
+> [plugin-quickstart.md](plugin-quickstart.md) 是面向第三方开发者的**三步接入指南**（模板创建 → 本地调试 →
+> 安装/托管，含最小权限与沙箱声明、热更新与排障）；
+> [plugin-framework.md](../architecture/plugin-framework.md) 是**运行时框架架构**（DI 容器 / 扩展点 /
+> 沙箱隔离与熔断降级 / 权限管控 / 生命周期与热更新 / 运行时托管与 watcher）；
+> [plugin-api-reference.md](plugin-api-reference.md) 是**全量 API 与命令参考**（稳定面签名、清单字段、问题码、CLI）；
 > [secondary-dev-quickref.md](secondary-dev-quickref.md) 是「场景 → 权威入口」索引；
 > [recipes.md](recipes.md) 是逐条任务处方（加字段 / 加按钮 / 审批 / AI 动作…）。
 >
@@ -15,6 +20,13 @@
 > （schemaVersion 2）。`uv sync` 安装后的环境可直接用等价的 `xadmin ...` console script
 > （默认 `DJANGO_SETTINGS_MODULE=server.settings`，`--json` 时 stdout 只输出单个合法 JSON，
 > 退出码与 `manage.py xadmin` 一致），容器内仍用 `python manage.py xadmin ...`。
+>
+> **运行时框架新增入口（与既有主路径并行，原命令仍有效）**：
+> `xadmin package create <name> --template fullstack|backend|adapter|widget` 可选骨架模板（默认行为不变）；
+> `xadmin dev <插件目录>` 校验清单并用独立运行时管理器加载调试（`--json` 输出状态 / 扩展点 / 健康快照，
+> 不写配置不碰库）；`xadmin runtime list|status|health|enable|disable|reload|install|upgrade` 运行时插件目录托管
+> 与 `.xadminpkg` 离线包安装升级（详见 [plugin-quickstart.md](plugin-quickstart.md) 与
+> [plugin-api-reference.md](plugin-api-reference.md) §十）。清单可选声明 `permissions` 与 `sandbox` 字段。
 
 ## 一、适用对象与前置条件
 
@@ -70,7 +82,7 @@ python manage.py xadmin package create my-notes --with-demo-model
 | `--host` | 写进 `xadmin.json` 的宿主版本区间（默认 `>=5.1,<6`） |
 | `--dry-run` / `--force` | 只打印文件清单 / 覆盖已存在的同名文件 |
 
-产物 20 个文件（`--with-demo-model` + 前端页；加 `--no-frontend` 时 17 个），布局（节选）是理解后面所有命令的基础：
+产物 22 个文件（默认路径 `--with-demo-model` + 前端页；加 `--no-frontend` 时 17 个；显式 `--template fullstack` 为 23 个），布局（节选）是理解后面所有命令的基础：
 
 ```text
 plugins/my-notes/                 # ① 分发包根：有 pyproject.toml（pip 安装的目录）

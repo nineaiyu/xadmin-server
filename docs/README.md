@@ -35,8 +35,11 @@
 | 权限体系 | [architecture/permission.md](architecture/permission.md)（三层 + 应用级授权；配置与排障以本篇为准，原独立教程已清理） |
 | 菜单维护口径 | [guide/menu-maintenance.md](guide/menu-maintenance.md)：种子 path↔组件目录基本口径 / URL≠目录 例外清单（对账门禁白名单）/ 新增页面规范 |
 | 模块化与裁剪 | [architecture/模块化与功能裁剪.md](architecture/模块化与功能裁剪.md)：三级分层 / 发行预设 / 六层裁剪 / CLI 与管理页 |
-| **二开插件开发** | [guide/plugin-development.md](guide/plugin-development.md)：契约注入（`register_contract` / entry points）/ 应用级扩展点 / 模块声明与发行预设 / 验证清单（可运行样本 `examples/plugins/xadmin-demo-plugin`） |
-| **15 分钟插件（主路径）** | [guide/plugin-15min.md](guide/plugin-15min.md)：`xadmin package create` → `xadmin package install` → `generate_crud --plugin` → 前端页（`@/sdk/plugin`）→ 自检发布，含 CRUD / 审批终态回写 / AI 受限动作三个可复制模板与错误目录表 |
+| **二开插件开发** | [guide/plugin-development.md](guide/plugin-development.md)：契约注入（`register_contract` / entry points）/ 应用级扩展点 / 模块声明与发行预设 / 插件运行时框架（DI / 扩展点 / 沙箱 / 权限 / 生命周期 / 热更新）概览 / 验证清单（可运行样本 `examples/plugins/xadmin-demo-plugin` 与 `examples/plugins/xadmin-runtime-plugin`） |
+| **15 分钟插件（全流程主路径）** | [guide/plugin-15min.md](guide/plugin-15min.md)：`xadmin package create`（`--template` 可选模板）→ `xadmin dev` 本地调试 / `xadmin package install` 落库 / `xadmin runtime` 托管 → `generate_crud --plugin` → 前端页（`@/sdk/plugin`）→ 自检发布，含 CRUD / 审批终态回写 / AI 受限动作三个可复制模板与错误目录表 |
+| **插件三步接入指南** | [guide/plugin-quickstart.md](guide/plugin-quickstart.md)：面向第三方开发者的零宿主改码最短闭环——`xadmin package create --template fullstack/backend/adapter/widget` → `xadmin dev` 本地验证与热重载 → `xadmin package install` 或 `xadmin runtime install/enable` 托管启用；模板矩阵、最小权限与沙箱声明、热更新与错误码表 |
+| **插件运行时框架（架构）** | [architecture/plugin-framework.md](architecture/plugin-framework.md)：内核五层（DI 容器 / 扩展点与标准目录 / 沙箱与熔断降级 / 权限管控 / 生命周期与热更新）+ 既有 Package/Manifest/Contract/Capability/事件；发现→装载→启用→禁用→热更新回滚→卸载流程、沙箱降级语义、权限拒绝路径、运行时托管与 watcher、安全边界与兼容策略（对应 ADR-109） |
+| **插件 API 与命令参考** | [guide/plugin-api-reference.md](guide/plugin-api-reference.md)：`xadmin.sdk` / `common.plugin_sdk` 稳定面全量签名（容器 / 扩展点 / 标准点 / 沙箱 / 权限 / 依赖求解 / `PluginContext` / 生命周期管理器）、`plugin.py` 契约与生命周期载荷、清单 `permissions` / `sandbox` 字段表与问题码速查、`xadmin dev` / `xadmin runtime` / `package create --template` CLI 参考与退出码、前端 `@xadmin/sdk` 新增 API |
 | 认证扩展 | [architecture/auth-flows.md](architecture/auth-flows.md)（登录 / 注册 / 找回密码全链路、签发与处置两大收口、防枚举口径）、[architecture/mfa.md](architecture/mfa.md)（MFA / 412 协议）、[architecture/oauth-login.md](architecture/oauth-login.md)（第三方登录 / IM 扫码） |
 | 目录同步 | [architecture/ldap-readiness.md](architecture/ldap-readiness.md)、[architecture/scim.md](architecture/scim.md)、[architecture/scim-idp-readiness.md](architecture/scim-idp-readiness.md) |
 | 通知渠道 | [architecture/notification-channels.md](architecture/notification-channels.md)（新增渠道 = 新增一个文件） |
@@ -78,7 +81,7 @@
 
 | 文档 | 内容 |
 |------|------|
-| [adr/README.md](adr/README.md) | **架构决策记录索引（102 篇；ADR-050~055 为废弃草案号，不回收）**——"当时为什么这样选"；新增决策按编号顺延并登记（篇数由 `check_doc_facts.py` 按 `docs/adr/ADR-*.md` 计数守护） |
+| [adr/README.md](adr/README.md) | **架构决策记录索引（103 篇；ADR-050~055 为废弃草案号，不回收）**——"当时为什么这样选"；新增决策按编号顺延并登记（篇数由 `check_doc_facts.py` 按 `docs/adr/ADR-*.md` 计数守护） |
 | [plans/README.md](plans/README.md) | 规划与治理：活跃台账（**工作区级**开发任务总清单 / 长期任务方案 / 触发制任务清单 / 保留任务决策 / 5.0.1 发布清单 + 四域与种子映射 / 验证码实施细则 / 候选提案）；**已完成的一次性方案与审查快照已于 2026-10-27 / 2026-10-30 分批清理**（去向见 [plans/README.md](plans/README.md) 末尾） |
 | [ci-gates.md](ci-gates.md) | **CI 门禁统一清单**：全部流水线门禁与守护测试的登记处（守护语义 / 所在 workflow / 本地复跑；新增门禁必须登记） |
 | [metrics.md](metrics.md) | 基线指标看板（测试 / 体积 / 性能 KPI 基线概览）；历史履历已清理 |

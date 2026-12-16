@@ -118,3 +118,4 @@
 | [ADR-106](ADR-106-frontend-runtime-extension-security.md) | 已接受 | 前端 runtime 扩展包安全模型：同源受控 ESM 扩展包（非 Module Federation）+ import map 共享运行时；清单/版本/路径/SHA-256 校验与错误码 `XADM-EXT-xxx`；失败隔离、默认关闭开关、版本切换回滚、CSP/作用域样式与权限边界 |
 | [ADR-107](ADR-107-distro-lock-offline-package-signing.md) | 已接受 | 发行 Distro / `xadmin.lock` / 离线 `.xadminpkg` / 安装器 profile 与签名校验策略：确定性锁与清单指纹、归档布局与 Ed25519 签名、升级前预检与备份回滚原则、镜像/离线介质分发口径 |
 | [ADR-108](ADR-108-seed-declaration-and-package-data-retention.md) | 已接受 | 种子声明化与包归属对账（`XADM-SEED-001~005`）及包生命周期数据语义：disable/remove 保留数据、purge 显式备份+审计+dry-run、expand-contract 迁移约束与包降级保护 |
+| [ADR-109](ADR-109-plugin-runtime-framework.md) | 已接受 | 生产级插件运行时框架：内核五层模块（DI 容器/扩展点与标准目录/沙箱与熔断降级/权限上下文/生命周期与热加载热更新）、清单 `permissions`/`sandbox` 兼容扩展、`PluginContext` 自动撤销与失败回滚、前端 runtime 热更新/动态扩展点与本地调试工具链 |
