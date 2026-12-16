@@ -48,6 +48,21 @@ python manage.py load_init_json
 清单提供方（按真实路径去重；坏入口点告警跳过）。`python manage.py xadmin package list`
 可列出可发现包及其注册状态（加 `--json` 输出机器可读结果）。
 
+### 统一 CLI 独立入口（`xadmin`）
+
+宿主按 `uv sync` 安装依赖后，`xadmin` 是可执行的 console script（由 `xadmin-devtools` 的
+`pyproject.toml` 提供，入口模块 `packages/xadmin-devtools/devtools/services/xadmin_cli/entrypoint.py`），
+与 `python manage.py xadmin ...` **共用同一命令实现与参数解析**：
+
+- 子命令一致：`xadmin package ...` / `xadmin module ...` / `xadmin distro ...`；
+- 默认 `DJANGO_SETTINGS_MODULE=server.settings`（可用同名环境变量覆盖），设置不可加载时 fail-fast；
+- `--json` 时 stdout 只输出单个合法 JSON，诊断与错误写 stderr，退出码与管理命令一致
+  （成功 0 / 问题码非 0 / 参数用法错误 2）；
+- 容器或未安装环境继续用 `python manage.py xadmin ...`（等价）。
+
+示例：`xadmin package validate path/to/xadmin.json --json`、`xadmin module list --json`、
+`xadmin distro plan --preset core --json`。
+
 包装完必须能回答三个问题，否则不算接完：**契约有没有生效**（§三）、**路由/通道/任务有没有接线**
 （§四）、**模块开关能不能一起管住它们**（§五）。§六 给了逐条验证命令。
 
@@ -78,6 +93,69 @@ GUI 适配层 `devtools/services/codegen/gui.py` 直接实例化 CLI 命令类
 （`from devtools.management.commands._generate_crud import Command`），
 预览 / 下载产物与 CLI 落盘走同一引擎与同一套模板——GUI 是 CLI 的参数化视图，
 不存在「双入口产物漂移」的面。改动生成逻辑只改 `_generate_crud/`（唯一事实源）。
+
+## 二点七、开发者 SDK（`xadmin.sdk` / `xadmin.testing` / `@xadmin/sdk`）
+
+### 后端稳定命名空间 `xadmin.sdk`
+
+- 位置：`packages/xadmin-common/xadmin/sdk/__init__.py`，随 `xadmin-common` wheel 分发，
+  并携带 `packages/xadmin-common/xadmin/py.typed` 类型标记（PEP 561）。
+- 它是 `common.plugin_sdk` 的命名空间门面：每个导出名与 `common.plugin_sdk` 的同名对象
+  **同一引用**（`is` 判定成立，不复制实现）；按需解析，仅 `import xadmin.sdk` 不提前加载
+  Django 模型与业务域符号。
+- 旧路径 `common.plugin_sdk` 保持可用；新插件代码建议统一从 `xadmin.sdk` 导入：
+
+```python
+from xadmin.sdk import BaseModelSet, BaseModelSerializer, DbAuditModel, capability
+```
+
+### 二开测试辅助 `xadmin.testing`
+
+`packages/xadmin-common/xadmin/testing/__init__.py` 提供零数据库依赖的断言助手（复用
+`common.core.package` 的清单 / 注册表校验）：
+
+```python
+from pathlib import Path
+
+from xadmin.testing import assert_package_manifest, assert_package_registry, build_test_registry
+
+
+def test_manifest():
+    manifest = assert_package_manifest(
+        Path(__file__).parents[1] / "xadmin.json",
+        host_version="5.1.1",
+        sdk_backend_version="1",
+    )
+    assert manifest.id == "my-notes"
+
+
+def test_registry():
+    assert_package_registry(
+        [Path(__file__).parents[1] / "xadmin.json"],
+        host_version="5.1.1",
+        sdk_backend_version="1",
+    )
+```
+
+| 助手 | 行为 |
+| --- | --- |
+| `assert_package_manifest(target, host_version="", sdk_backend_version="")` | 加载并校验单个清单；失败抛带问题码（`XADM-PKG-xxx`）的 `AssertionError`，成功返回 `PackageManifest` |
+| `build_test_registry(manifests, source="test", registered=True)` | 把清单列表组装成 `PackageRecord` 注册表（不校验、不触库） |
+| `assert_package_registry(entries, host_version="", sdk_backend_version="")` | 组装并校验注册表（重复 id / 依赖缺失 / 模块环 / 契约冲突），通过返回记录列表 |
+
+版本参数留空时跳过对应版本区间比对（与内核 `validate_package_manifest` 同口径），
+不隐式读取宿主 settings。
+
+### 前端 `@xadmin/sdk`（兼容别名 `@/sdk/plugin`）
+
+- 公开说明符 `@xadmin/sdk` 与旧别名 `@/sdk/plugin` 在 Vite / Vitest / TypeScript 中均指向
+  同一门面文件 `xadmin-client/src/sdk/plugin/index.ts`（`xadmin-client/build/utils.ts` 的
+  `alias` 与 `xadmin-client/tsconfig.json` 的 `paths`），是同一模块实例、导出对象引用一致；
+- 扩展边界门禁 `xadmin-client/scripts/check-extension-boundary.mjs` 同时接受 `@xadmin/sdk`
+  与 `@/sdk/plugin`，其余导入仍禁止穿透宿主内部路径；
+- 新插件前端页面推荐从 `@xadmin/sdk` 导入（`RePlusPage` / `BaseApi` / `defineExtension` /
+  `loadRuntimeExtension` 等），既有页面继续使用 `@/sdk/plugin` 无需改动。
+- 约定与边界细节见 `xadmin-client/src/extensions/README.md`。
 
 ## 三、契约注入（`register_contract`）
 
@@ -249,6 +327,17 @@ class YourAnonymousAPIView(GenericAPIView):
 | 验证 | `uv run pytest tests/integration/demo/test_book_flow.py -q`；或前端走一遍「提交 → 审批通过 → 业务状态回写」 |
 
 跨 app 调用引擎一律函数内惰性导入（跨 app import 门禁），样板已按此组织。
+
+### 4.3 配置 Schema（settings.schema.json）
+
+插件使用宿主 `SystemConfig` / `SysConfig` 配置键时，可在清单 `backend.settingsSchema` 声明
+包根下的 `settings.schema.json`（`version: 1`，`entries` 描述 `key` / `type` / `default` /
+`enum` / `secret` / `requiresRestart` / `env` / `module`），用 `xadmin package validate` 在
+安装/升级前校验声明项与种子 `config_keys`（或内核 settings 契约）一致；`xadmin package show <id> --json`
+透出只读 `settings_schema` 摘要。运行期用 `common.core.package.get_package_setting(schema, key)`
+按 Schema 读取 typed 值并复用既有 `SysConfig` 缓存、敏感键加密/掩码链路；存量键不重命名，
+新增键按 `<package>.<module>.<key>` 命名。完整字段约束与试点（`file/settings.schema.json`）
+见 [内核包文档 §五](../architecture/kernel-package.md)。
 
 ## 五、功能模块声明与发行预设
 

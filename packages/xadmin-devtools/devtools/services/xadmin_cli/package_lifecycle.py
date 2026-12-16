@@ -8,7 +8,8 @@
   失败统一转 ``XADM-PKG-409``，成功写审计日志。
 - ``remove``：按 package id 或 app label 定位已安装包，读取配置计算 ``XADMIN_APPS`` 中待移除项；
   ``--dry-run`` 只输出计划；非 dry-run 要求 ``--confirm <package_id>`` 精确匹配（否则
-  ``XADM-PKG-407``），写回配置时仅移除匹配项并保留其它配置；不删除任何数据/模型/文件。
+  ``XADM-PKG-407``），写回配置时仅移除匹配项并保留其它配置；不删除任何数据/模型/文件，
+  并在持久化插件目录写入墓碑登记供 ``purge`` / ``upgrade_check`` 定位已卸载包。
 """
 
 from __future__ import annotations
@@ -32,6 +33,7 @@ from common.core.package import (
     validate_package_manifest,
     validate_package_registry,
 )
+from common.core.package.removed import record_removed_package
 from common.plugin_sdk import PLUGIN_SDK_VERSION
 from common.utils import get_logger
 
@@ -360,6 +362,12 @@ def _remove_lines(payload: dict[str, Any], config_path: Path) -> list[str]:
         lines.append("XADMIN_APPS 中未找到该包的 app，配置无需修改")
     lines.append(f"配置文件：{config_path}")
     lines.append("数据保留：不删除任何数据表、记录或文件（retained_data=true）")
+    package_id = payload["package_id"]
+    lines.append(f"后续显式清理数据：python manage.py xadmin package purge {package_id} --dry-run")
+    lines.append(
+        f"        确认清理：python manage.py xadmin package purge {package_id} "
+        f"--backup <备份目录> --confirm {package_id}"
+    )
     return lines
 
 
@@ -412,6 +420,14 @@ def run_package_remove_command(options: dict[str, Any]) -> CliResult:
             except ConfigError as exc:
                 problem = Problem(code="XADM-PKG-001", message=str(exc), package=manifest.id, path=str(config_path))
                 return _remove_failure(manifest.id, dry_run, problem, apps=apps, removed=removed)
+        manifest_file = record.manifest_path or str(Path(manifest.root) / MANIFEST_FILENAME)
+        record_removed_package(
+            package_id=manifest.id,
+            version=manifest.version,
+            apps=tuple(apps),
+            manifest_file=manifest_file,
+            code_root=manifest.root,
+        )
         logger.info(
             "xadmin package remove 完成：package=%s apps=%s removed_from_config=%s config=%s",
             manifest.id,

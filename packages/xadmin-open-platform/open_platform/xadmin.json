@@ -15,7 +15,73 @@
     "provides": [],
     "requires": []
   },
-  "modules": [],
+  "modules": [
+    {
+      "id": "open_platform",
+      "name": "开放平台（API 应用 + OAuth 授权码）",
+      "level": "optional",
+      "depends": [
+        "core_auth",
+        "core_log",
+        "core_open_credential",
+        "core_rbac"
+      ],
+      "menus": [
+        "IntegrationApiApp"
+      ],
+      "permissions": [],
+      "routes": [
+        "^/api/identity/api-applications",
+        "^/api/identity/open/"
+      ],
+      "ws": [],
+      "note": "个人访问令牌（PAT）属内核，不随本模块关闭",
+      "owner": "open_platform",
+      "frontend": {
+        "views": [
+          "integration/api-app/**"
+        ],
+        "api": [],
+        "i18n": [
+          "apiApp"
+        ]
+      }
+    },
+    {
+      "id": "webhook",
+      "name": "事件订阅（出站 Webhook）",
+      "level": "optional",
+      "depends": [
+        "core_config",
+        "core_notify",
+        "core_rbac"
+      ],
+      "menus": [
+        "WebhookSubscription",
+        "WebhookDelivery"
+      ],
+      "permissions": [],
+      "routes": [
+        "^/api/task/webhooks/"
+      ],
+      "ws": [],
+      "note": "",
+      "owner": "open_platform",
+      "frontend": {
+        "views": [
+          "integration/subscription/**",
+          "integration/delivery/**",
+          "integration/webhook/**"
+        ],
+        "api": [
+          "task/webhook.ts"
+        ],
+        "i18n": [
+          "webhook"
+        ]
+      }
+    }
+  ],
   "backend": {
     "apps": [
       "open_platform"
@@ -26,7 +92,13 @@
     "assembly": "core",
     "order": 45
   },
-  "frontend": {},
+  "frontend": {
+    "package": "@xadmin/open-platform-ui",
+    "mode": "bundled",
+    "i18n": "",
+    "contributions": "",
+    "extensions": ""
+  },
   "seeds": [
     "seeds"
   ],

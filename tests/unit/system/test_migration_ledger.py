@@ -121,6 +121,31 @@ class TestAgainstRealDatabase:
         # 未知链路的记录必须原样保留（拒绝写入）
         assert recorder.migration_qs.filter(app="legacy_app", name="0001_initial").exists()
 
+    def test_removed_plugin_orphan_is_consistent(self, tmp_path, monkeypatch):
+        """已卸载插件墓碑内的迁移记录不判未知链路（账本认领 no-op，升级不阻塞）。"""
+        from django.conf import settings
+
+        tombstone = tmp_path / "plugins" / ".removed" / "xadmin_demo_plugin"
+        tombstone.mkdir(parents=True)
+        (tombstone / "xadmin.json").write_text(
+            json.dumps(
+                {
+                    "schemaVersion": 2,
+                    "id": "xadmin_demo_plugin",
+                    "name": "Demo Plugin",
+                    "version": "0.1.0",
+                    "backend": {"apps": ["xadmin_demo_plugin"]},
+                }
+            ),
+            encoding="utf-8",
+        )
+        monkeypatch.setattr(settings, "PROJECT_DIR", str(tmp_path))
+        MigrationRecorder(connection).record_applied("xadmin_demo_plugin", "0001_initial")
+        ledger = collect_ledger(connection)
+        assert ledger["migrations"]["removed_plugin_orphan"] == ["xadmin_demo_plugin.0001_initial"]
+        assert ledger["migrations"]["unknown_orphan"] == []
+        assert evaluate_ledger(ledger) == "consistent"
+
     def test_released_50x_ledger_is_refused_and_untouched(self):
         """5.0.x 库的账本：认领不是它的升级路径——拒绝写入、旧记录原样保留、命令退出码 1。
 

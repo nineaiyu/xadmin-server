@@ -11,6 +11,8 @@
 
 ### 新增
 
+- 二开公开命名空间 `xadmin.sdk`（再导出 `common.plugin_sdk` 稳定面、对象恒等，附 `py.typed`）
+  与 `xadmin.testing`（清单 / 注册表校验断言助手）；随 `xadmin-common` wheel 一并分发。
 - 插件稳定 SDK 门面 `common.plugin_sdk` 与插件清单 `common.core.plugin_manifest`
   （`plugin.json` 校验 / 发现 / 启动期自检）；`common.contracts.injected_contracts()`
   提供契约注入覆盖快照；settings 契约新增 `VERSION`（插件 host 兼容性校验，缺省空串跳过比对）。

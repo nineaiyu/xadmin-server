@@ -149,7 +149,7 @@ KERNEL_SETTINGS: dict[str, KernelSetting] = {
     "PROJECT_DIR": KS(
         "str",
         "工程根目录（启动自检读取版本/配置）",
-        consumers=("startup.py", "core/package/registry.py", "core/modules/registry.py"),
+        consumers=("startup.py", "core/package/registry.py", "core/package/removed.py", "core/modules/registry.py"),
     ),
     "VERSION": KS(
         "str",

@@ -26,7 +26,7 @@ from server.settings import apps as apps_module
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 OFFICIAL_LABELS = tuple(sorted(package.id for package in load_official_packages(REPO_ROOT)))
-NO_MODULE_APPS = {"settings", "mfa", "captcha", "integrations", "demo_seed", "open_platform"}
+NO_MODULE_APPS = {"settings", "mfa", "captcha", "integrations", "demo_seed"}
 
 
 def _class_name(package_id):
@@ -101,10 +101,64 @@ class TestOfficialManifests:
             assert validate_package_manifest(package, host_version="5.1.1", sdk_backend_version="1") == []
             assert package.backend.apps == (package.id,)
             assert len(package.backend.app_configs) == len(package.backend.apps)
+            assert package.frontend.package == f"@xadmin/{package.id.replace('_', '-')}-ui"
+            assert package.frontend.mode == "bundled"
+            assert package.frontend.i18n == ""
+            assert package.frontend.contributions == ""
+            assert package.frontend.extensions == ""
             total_modules += len(package.modules)
         assert total_modules == 23
         empty = {package.id for package in packages if not package.modules}
         assert empty == NO_MODULE_APPS
+
+    def test_official_frontend_packages_and_module_claims_are_unique(self):
+        packages = load_official_packages(REPO_ROOT)
+        package_names = [package.frontend.package for package in packages]
+        assert len(package_names) == len(set(package_names)) == 18
+        namespaces: list[str] = []
+        claimed_modules = set()
+        for package in packages:
+            for module in package.modules:
+                claims = module.frontend
+                if claims.views or claims.api or claims.i18n:
+                    claimed_modules.add(module.id)
+                namespaces.extend(claims.i18n)
+        assert claimed_modules == {
+            "ai",
+            "analysis",
+            "approval",
+            "approval_flow",
+            "chat",
+            "datamask",
+            "demo",
+            "devtools",
+            "dform",
+            "ldap",
+            "open_platform",
+            "ops",
+            "task_center",
+            "webhook",
+        }
+        assert len(namespaces) == 25
+        assert len(namespaces) == len(set(namespaces))
+
+    def test_official_claims_match_client_module_manifest_when_present(self):
+        client_manifest = REPO_ROOT.parent / "xadmin-client" / "src" / "modules" / "manifest.json"
+        if not client_manifest.is_file():
+            pytest.skip("未检出 xadmin-client，跳过跨仓前端模块清单核对")
+        rows = sorted(
+            (module for package in load_official_packages(REPO_ROOT) for module in package.modules),
+            key=lambda item: item.id,
+        )
+        expected = {"schemaVersion": 1, "modules": [], "ownership": {"views": {}, "api": {}, "i18n": {}}}
+        for module in rows:
+            expected["modules"].append({"id": module.id, "level": module.level, "depends": sorted(module.depends)})
+            for kind in ("views", "api", "i18n"):
+                values = getattr(module.frontend, kind)
+                if values:
+                    expected["ownership"][kind][module.id] = list(values)
+        actual = json.loads(client_manifest.read_text(encoding="utf-8"))
+        assert actual == expected
 
     def test_backend_metadata_assembly_rules(self):
         packages = {package.id: package for package in load_official_packages(REPO_ROOT)}

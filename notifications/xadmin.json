@@ -63,7 +63,13 @@
     "assembly": "core",
     "order": 110
   },
-  "frontend": {},
+  "frontend": {
+    "package": "@xadmin/notifications-ui",
+    "mode": "bundled",
+    "i18n": "",
+    "contributions": "",
+    "extensions": ""
+  },
   "seeds": [
     "seeds"
   ],

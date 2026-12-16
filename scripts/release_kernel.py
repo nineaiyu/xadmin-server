@@ -160,7 +160,15 @@ def verify_wheel(wheel: Path, version: str) -> list[str]:
                 problems.append(f"wheel 元数据版本不是 {version}")
             if f"Name: {DIST_NAME}" not in metadata:
                 problems.append(f"wheel 元数据分发名不是 {DIST_NAME}")
-    for required in (f"{PACKAGE_NAME}/__init__.py", f"{PACKAGE_NAME}/settings_contract.py", f"{PACKAGE_NAME}/apps.py"):
+    for required in (
+        f"{PACKAGE_NAME}/__init__.py",
+        f"{PACKAGE_NAME}/settings_contract.py",
+        f"{PACKAGE_NAME}/apps.py",
+        "xadmin/__init__.py",
+        "xadmin/py.typed",
+        "xadmin/sdk/__init__.py",
+        "xadmin/testing/__init__.py",
+    ):
         if required not in names:
             problems.append(f"wheel 缺少 {required}")
     for data_dir in (f"{PACKAGE_NAME}/templates/", f"{PACKAGE_NAME}/migrations/"):

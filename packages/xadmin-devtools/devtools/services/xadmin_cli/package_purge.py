@@ -2,7 +2,8 @@
 # -*- coding:utf-8 -*-
 """``xadmin package purge / restore``：备份、确认、事务删除、恢复与审计。
 
-- ``purge``：按 package id 或 app label 定位已发现包，收集 ``manifest.backend.apps``
+- ``purge``：按 package id 或 app label 定位已发现包（未发现时回退到已卸载插件墓碑
+  ``plugins/.removed/<id>``，临时注册其模型），收集 ``manifest.backend.apps``
   对应已装配 AppConfig 的 concrete managed 模型；``--dry-run`` 只读统计各模型行数，
   不写盘不删除；非 dry-run 必须提供 ``--backup <dir>`` 与精确匹配 ``manifest.id`` 的
   ``--confirm <package_id>``（否则 ``XADM-PKG-407``），先用 ``dumpdata`` 生成 fixture
@@ -39,6 +40,7 @@ from .package_purge_output import (
     restore_lines,
     restore_payload,
 )
+from .package_purge_removed import activate_removed_models, resolve_removed_record
 
 logger = get_logger(__name__)
 
@@ -257,16 +259,7 @@ def _execute_purge(
     )
 
 
-def run_package_purge_command(options: dict[str, Any]) -> CliResult:
-    """``xadmin package purge <package_id>``：备份后事务删除包所属 app 的模型数据。"""
-
-    raw_id = str(options.get("package_id") or "").strip()
-    dry_run = bool(options.get("dry_run"))
-    record = _resolve_record(raw_id)
-    if record is None:
-        problem = Problem(code="XADM-PKG-301", message=f"未找到已安装包：{raw_id}", package=raw_id)
-        return purge_failure(package_id=raw_id, dry_run=dry_run, problem=problem)
-
+def _run_purge_for_record(record: PackageRecord, dry_run: bool, options: dict[str, Any]) -> CliResult:
     manifest = record.manifest
     installed_apps, models = _collect_installed_models(manifest.backend.apps)
     labels = [str(model._meta.label) for model in models]
@@ -316,6 +309,23 @@ def run_package_purge_command(options: dict[str, Any]) -> CliResult:
         raw_backup=raw_backup,
         options=options,
     )
+
+
+def run_package_purge_command(options: dict[str, Any]) -> CliResult:
+    """``xadmin package purge <package_id>``：备份后事务删除包所属 app 的模型数据。"""
+
+    raw_id = str(options.get("package_id") or "").strip()
+    dry_run = bool(options.get("dry_run"))
+    record = _resolve_record(raw_id)
+    tombstone = None
+    if record is None:
+        record, tombstone = resolve_removed_record(raw_id)
+    if record is None:
+        problem = Problem(code="XADM-PKG-301", message=f"未找到已安装包：{raw_id}", package=raw_id)
+        return purge_failure(package_id=raw_id, dry_run=dry_run, problem=problem)
+
+    with activate_removed_models(record, tombstone):
+        return _run_purge_for_record(record, dry_run, options)
 
 
 def _read_backup_meta(backup_file: Path) -> dict[str, Any]:

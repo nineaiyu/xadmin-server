@@ -1,0 +1,252 @@
+{
+  "version": 1,
+  "entries": [
+    {
+      "key": "FILE_UPLOAD_SIZE",
+      "type": "integer",
+      "title": "文件上传大小限制",
+      "description": "单文件上传大小上限（字节，默认 10MB），个人配置行只能收紧",
+      "default": 10485760,
+      "secret": false,
+      "requiresRestart": false,
+      "env": "FILE_UPLOAD_SIZE",
+      "module": "core_file"
+    },
+    {
+      "key": "PICTURE_UPLOAD_SIZE",
+      "type": "integer",
+      "title": "图片上传大小限制",
+      "description": "图片/头像上传大小上限（字节，默认 500KB），个人配置行只能收紧",
+      "default": 524288,
+      "secret": false,
+      "requiresRestart": false,
+      "env": "PICTURE_UPLOAD_SIZE",
+      "module": "core_file"
+    },
+    {
+      "key": "FILE_STORAGE_QUOTA_MB",
+      "type": "integer",
+      "title": "个人文件存储配额",
+      "description": "个人文件存储配额（MB，按上传人聚合校验；0 = 不限）",
+      "default": 0,
+      "secret": false,
+      "requiresRestart": false,
+      "env": "FILE_STORAGE_QUOTA_MB",
+      "module": "core_file"
+    },
+    {
+      "key": "FILE_UPLOAD_COUNT_LIMIT",
+      "type": "integer",
+      "title": "个人上传文件数量上限",
+      "description": "个人上传文件数量上限（按上传人计数校验；0 = 不限）",
+      "default": 0,
+      "secret": false,
+      "requiresRestart": false,
+      "env": "FILE_UPLOAD_COUNT_LIMIT",
+      "module": "core_file"
+    },
+    {
+      "key": "FILE_KEEP_DAYS",
+      "type": "integer",
+      "title": "正式文件保留天数",
+      "description": "正式上传文件保留天数（0 = 不清理）；仅清理非临时、无业务引用的历史文件",
+      "default": 180,
+      "secret": false,
+      "requiresRestart": false,
+      "env": "FILE_KEEP_DAYS",
+      "module": "core_file"
+    },
+    {
+      "key": "FILE_PREVIEW_TEXT_MAX_BYTES",
+      "type": "integer",
+      "title": "文本预览读取上限",
+      "description": "文本预览读取上限（字节，默认 256KB）：超出即截断并提示下载查看",
+      "default": 262144,
+      "secret": false,
+      "requiresRestart": false,
+      "env": "FILE_PREVIEW_TEXT_MAX_BYTES",
+      "module": "core_file"
+    },
+    {
+      "key": "FILE_PREVIEW_THUMB_WIDTH",
+      "type": "integer",
+      "title": "预览缩略图宽度",
+      "description": "列表缩略图宽度（像素，默认 240），按原图比例等比缩放",
+      "default": 240,
+      "secret": false,
+      "requiresRestart": false,
+      "env": "FILE_PREVIEW_THUMB_WIDTH",
+      "module": "core_file"
+    },
+    {
+      "key": "FILE_PREVIEW_IMAGE_WIDTH",
+      "type": "integer",
+      "title": "预览大图宽度",
+      "description": "抽屉大图宽度（像素，默认 1280），原图更小时不放大",
+      "default": 1280,
+      "secret": false,
+      "requiresRestart": false,
+      "env": "FILE_PREVIEW_IMAGE_WIDTH",
+      "module": "core_file"
+    },
+    {
+      "key": "FILE_PREVIEW_CACHE_KEEP_DAYS",
+      "type": "integer",
+      "title": "预览缓存保留天数",
+      "description": "缩略图等派生产物的缓存保留期（天），过期删除后按需重建",
+      "default": 7,
+      "secret": false,
+      "requiresRestart": false,
+      "env": "FILE_PREVIEW_CACHE_KEEP_DAYS",
+      "module": "core_file"
+    },
+    {
+      "key": "FILE_STORAGE_BACKEND",
+      "type": "string",
+      "title": "文件存储后端",
+      "description": "文件存储后端：local=本地磁盘 / s3=对象存储 / mirror=搬迁窗口双写",
+      "default": "local",
+      "enum": [
+        "local",
+        "s3",
+        "mirror"
+      ],
+      "secret": false,
+      "requiresRestart": false,
+      "env": "FILE_STORAGE_BACKEND",
+      "module": "core_file"
+    },
+    {
+      "key": "FILE_S3_ENDPOINT",
+      "type": "string",
+      "title": "S3 兼容端点",
+      "description": "S3 兼容对象存储端点（空 = 按区域使用默认端点）",
+      "default": "",
+      "secret": false,
+      "requiresRestart": false,
+      "env": "FILE_S3_ENDPOINT",
+      "module": "core_file"
+    },
+    {
+      "key": "FILE_S3_BUCKET",
+      "type": "string",
+      "title": "对象存储桶名",
+      "description": "对象存储桶名（backend=s3 时必填，缺省回退本地）",
+      "default": "",
+      "secret": false,
+      "requiresRestart": false,
+      "env": "FILE_S3_BUCKET",
+      "module": "core_file"
+    },
+    {
+      "key": "FILE_S3_ACCESS_KEY",
+      "type": "string",
+      "title": "对象存储 Access Key",
+      "description": "对象存储 access key（敏感值，落库经 signer 加密存储）",
+      "default": "",
+      "secret": true,
+      "requiresRestart": false,
+      "env": "FILE_S3_ACCESS_KEY",
+      "module": "core_file"
+    },
+    {
+      "key": "FILE_S3_SECRET_KEY",
+      "type": "string",
+      "title": "对象存储 Secret Key",
+      "description": "对象存储 secret key（敏感值，落库经 signer 加密存储）",
+      "default": "",
+      "secret": true,
+      "requiresRestart": false,
+      "env": "FILE_S3_SECRET_KEY",
+      "module": "core_file"
+    },
+    {
+      "key": "FILE_S3_REGION",
+      "type": "string",
+      "title": "对象存储区域",
+      "description": "对象存储区域（空 = 由 SDK / 端点决定）",
+      "default": "",
+      "secret": false,
+      "requiresRestart": false,
+      "env": "FILE_S3_REGION",
+      "module": "core_file"
+    },
+    {
+      "key": "FILE_S3_CUSTOM_DOMAIN",
+      "type": "string",
+      "title": "对象存储访问域名",
+      "description": "对象存储访问域名（CDN / 公开桶；非空时文件 URL 不签名）",
+      "default": "",
+      "secret": false,
+      "requiresRestart": false,
+      "env": "FILE_S3_CUSTOM_DOMAIN",
+      "module": "core_file"
+    },
+    {
+      "key": "FILE_S3_ADDRESSING_STYLE",
+      "type": "string",
+      "title": "S3 寻址风格",
+      "description": "S3 寻址风格（path / virtual；空 = 由 SDK 决定，MinIO 常需 path）",
+      "default": "",
+      "secret": false,
+      "requiresRestart": false,
+      "env": "FILE_S3_ADDRESSING_STYLE",
+      "module": "core_file"
+    },
+    {
+      "key": "FILE_OFFICE_PREVIEW_ENABLED",
+      "type": "boolean",
+      "title": "Office 在线预览开关",
+      "description": "Office 在线预览开关：关闭或未安装 LibreOffice 时按不支持预览降级",
+      "default": true,
+      "secret": false,
+      "requiresRestart": false,
+      "env": "FILE_OFFICE_PREVIEW_ENABLED",
+      "module": "core_file"
+    },
+    {
+      "key": "FILE_OFFICE_MAX_BYTES",
+      "type": "integer",
+      "title": "Office 预览转换大小上限",
+      "description": "Office 预览转换大小上限（字节，默认 20MB）：超过不转换",
+      "default": 20971520,
+      "secret": false,
+      "requiresRestart": false,
+      "env": "FILE_OFFICE_MAX_BYTES",
+      "module": "core_file"
+    },
+    {
+      "key": "FILE_OFFICE_CONVERT_TIMEOUT",
+      "type": "integer",
+      "title": "Office 转换超时",
+      "description": "LibreOffice 单次转换超时（秒，默认 60）：超时杀进程并降级为不可预览",
+      "default": 60,
+      "secret": false,
+      "requiresRestart": false,
+      "env": "FILE_OFFICE_CONVERT_TIMEOUT",
+      "module": "core_file"
+    },
+    {
+      "key": "FILE_OFFICE_WAIT_SECONDS",
+      "type": "integer",
+      "title": "Office 转换等待窗口",
+      "description": "请求侧等待 Office 转换产物的窗口（秒，默认 8）：未等到返回 1006 由前端重试",
+      "default": 8,
+      "secret": false,
+      "requiresRestart": false,
+      "env": "FILE_OFFICE_WAIT_SECONDS",
+      "module": "core_file"
+    },
+    {
+      "key": "FILE_OFFICE_SOFFICE_BIN",
+      "type": "string",
+      "title": "LibreOffice 可执行文件路径",
+      "description": "LibreOffice 可执行文件路径（默认空 = 自动探测 PATH 与常见安装路径）",
+      "default": "",
+      "secret": false,
+      "requiresRestart": false,
+      "env": "FILE_OFFICE_SOFFICE_BIN",
+      "module": "core_file"
+    }
+  ]
+}

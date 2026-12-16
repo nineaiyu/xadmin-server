@@ -44,7 +44,23 @@
         "^/ws/dashboard/"
       ],
       "note": "关闭后定时报表周期任务与 ws/screen、ws/dashboard 推送通道一并停止",
-      "owner": "dataset"
+      "owner": "dataset",
+      "frontend": {
+        "views": [
+          "analysis/**",
+          "dashboard/**"
+        ],
+        "api": [
+          "dataset/analysis.ts",
+          "dataset/datasets.ts"
+        ],
+        "i18n": [
+          "dashboard",
+          "dataDataset",
+          "dataScreen",
+          "dataReport"
+        ]
+      }
     },
     {
       "id": "dform",
@@ -69,7 +85,16 @@
       ],
       "ws": [],
       "note": "",
-      "owner": "dataset"
+      "owner": "dataset",
+      "frontend": {
+        "views": [
+          "form/**"
+        ],
+        "api": [
+          "dataset/dform.ts"
+        ],
+        "i18n": []
+      }
     }
   ],
   "backend": {
@@ -82,7 +107,13 @@
     "assembly": "core",
     "order": 80
   },
-  "frontend": {},
+  "frontend": {
+    "package": "@xadmin/dataset-ui",
+    "mode": "bundled",
+    "i18n": "",
+    "contributions": "",
+    "extensions": ""
+  },
   "seeds": [
     "seeds"
   ],

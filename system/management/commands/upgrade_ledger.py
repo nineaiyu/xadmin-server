@@ -71,6 +71,7 @@ class Command(BaseCommand):
         )
         self._detail("待应用", migrations["pending"])
         self._detail("4.x 游离（可认领）", migrations["legacy_orphan"])
+        self._detail("已卸载插件保留记录（不阻断升级）", migrations.get("removed_plugin_orphan", []))
         self._detail("未知游离（需人工介入）", migrations["unknown_orphan"])
         if payload["removed"]:
             self._detail("已删除的游离记录", payload["removed"])

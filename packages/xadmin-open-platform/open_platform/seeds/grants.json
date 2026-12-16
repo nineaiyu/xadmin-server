@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "roles": {
+    "admin": [
+      "IntegrationApiApp",
+      "WebhookDelivery",
+      "WebhookSubscription",
+      "batchDestroy:IntegrationApiApp",
+      "batchDestroy:WebhookSubscription",
+      "create:IntegrationApiApp",
+      "create:WebhookSubscription",
+      "destroy:IntegrationApiApp",
+      "destroy:WebhookSubscription",
+      "events:WebhookSubscription",
+      "list:IntegrationApiApp",
+      "list:WebhookDelivery",
+      "list:WebhookSubscription",
+      "listGrants:IntegrationApiApp",
+      "partialUpdate:IntegrationApiApp",
+      "partialUpdate:WebhookSubscription",
+      "regenerateSecret:IntegrationApiApp",
+      "retrieve:IntegrationApiApp",
+      "retrieve:WebhookDelivery",
+      "retrieve:WebhookSubscription",
+      "retry:WebhookDelivery",
+      "rotateSecret:WebhookSubscription",
+      "stats:IntegrationApiApp",
+      "test:WebhookSubscription",
+      "testCallback:IntegrationApiApp",
+      "updateGrants:IntegrationApiApp"
+    ]
+  }
+}

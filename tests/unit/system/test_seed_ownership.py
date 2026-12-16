@@ -17,6 +17,8 @@ from system.services.seeding import (
     analyse_ownership,
     build_plan,
     discover,
+    read_specs,
+    row_owners,
     validate_plan,
 )
 
@@ -81,6 +83,41 @@ class TestPermissionOwnership:
         assert "OWNERSHIP_PREFIX_UNCOVERED" in _codes(problems)
         assert summary.permission_total == 1
         assert summary.by_app == {}
+
+    def test_exact_endpoint_prefix_matches_without_trailing_slash(self):
+        manifests = {
+            "identity": _manifest("identity", prefixes=["api/identity/"]),
+            "open_platform": _manifest("open_platform", prefixes=["api/identity/api-applications"]),
+        }
+        rows = {
+            "system.menu": [
+                _menu("p1", PERMISSION, "list:ApiApp", path="api/identity/api-applications$"),
+                _menu("p2", PERMISSION, "retrieve:ApiApp", path="api/identity/api-applications/1$"),
+            ]
+        }
+        summary, problems = analyse_ownership(rows, manifests)
+        assert problems == []
+        assert summary.by_app["open_platform"]["menu"] == 2
+        assert "identity" not in summary.by_app
+
+    def test_prefix_requires_path_boundary(self):
+        manifests = {
+            "identity": _manifest("identity", prefixes=["api/identity/"]),
+            "open_platform": _manifest("open_platform", prefixes=["api/identity/api-applications"]),
+        }
+        rows = {
+            "system.menu": [
+                _menu(
+                    "p1",
+                    PERMISSION,
+                    "list:ApiApp",
+                    path="api/identity/api-applications-extra$",
+                ),
+            ]
+        }
+        summary, problems = analyse_ownership(rows, manifests)
+        assert problems == []
+        assert summary.by_app["identity"]["menu"] == 1
 
 
 class TestPageOwnership:
@@ -222,7 +259,7 @@ class TestConfigAndDict:
         conflicts = [problem for problem in result.problems if problem.code == "OWNERSHIP_PREFIX_CONFLICT"]
         assert len(conflicts) == 1
         assert "alpha" in conflicts[0].message and "beta" in conflicts[0].message
-        assert "api/shared/" in conflicts[0].message
+        assert "api/shared" in conflicts[0].message
         assert result.has_error()
 
     def test_distinct_prefixes_stay_clean(self):
@@ -233,6 +270,30 @@ class TestConfigAndDict:
         result = validate_plan(SeedPlan(apps=("alpha", "beta")), manifests=manifests)
         assert result.problems == ()
         assert not result.has_error()
+
+
+class TestOpenPlatformOwnership:
+    """开放平台包种子归属：菜单/元数据/字段白名单必须落在 open_platform 层。"""
+
+    def test_open_platform_rows_live_in_own_layer(self):
+        discovery = discover()
+        plan = build_plan(discovery)
+        rows_by_model, _non_empty = read_specs(plan.all_specs())
+        owners = row_owners(rows_by_model, discovery.manifests)
+        assert discovery.manifests["open_platform"].url_prefixes == (
+            "api/identity/api-applications",
+            "api/identity/open/",
+            "api/task/webhooks/",
+        )
+        for model in ("system.menu", "system.menumeta", "system.fieldpermission"):
+            expected = {pk for pk, owner in owners[model].items() if owner == "open_platform"}
+            assert expected, model
+            located: set[str] = set()
+            for spec in plan.all_specs():
+                if spec.model != model or spec.app != "open_platform":
+                    continue
+                located.update(row["pk"] for row in json.loads(spec.path.read_text(encoding="utf-8")))
+            assert located == expected, model
 
 
 class TestDictOwnership:

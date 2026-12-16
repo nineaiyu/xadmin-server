@@ -119,7 +119,7 @@ def test_list_json_real_discovery_smoke():
     assert expected_keys <= set(sample)
     assert set(sample["sdk"]) == {"backend", "frontend"}
     if sample["modules"]:
-        assert {"id", "name", "level", "depends", "owner"} <= set(sample["modules"][0])
+        assert {"id", "name", "level", "depends", "owner", "frontend"} <= set(sample["modules"][0])
 
 
 def test_list_json_kind_and_source_filters(monkeypatch):
@@ -226,7 +226,14 @@ def test_show_json_success(monkeypatch):
     assert payload["package"]["id"] == "acme-crm"
     assert payload["package"]["manifest_path"] == "/tmp/acme_crm/xadmin.json"
     assert payload["modules"] == [
-        {"id": "acme_crm", "name": "CRM", "level": "optional", "depends": [], "owner": "acme_crm"}
+        {
+            "id": "acme_crm",
+            "name": "CRM",
+            "level": "optional",
+            "depends": [],
+            "owner": "acme_crm",
+            "frontend": {"views": [], "api": [], "i18n": []},
+        }
     ]
     assert payload["problems"] == []
 
@@ -260,9 +267,45 @@ def test_show_human_summary_and_module_table(monkeypatch):
     assert code == 0
     assert "acme-crm" in stdout
     assert "0.1.0" in stdout
+    assert "前端：-（bundled）" in stdout
     assert "模块ID" in stdout
     assert "acme_crm" in stdout
     assert "CRM" in stdout
+
+
+def test_show_json_includes_settings_schema_summary(tmp_path, monkeypatch):
+    (tmp_path / "settings.schema.json").write_text(
+        json.dumps({"version": 1, "entries": [{"key": "DEMO_KEY", "type": "string", "default": "x"}]}),
+        encoding="utf-8",
+    )
+    manifest = PackageManifest(
+        id="acme-crm",
+        name="Acme CRM",
+        version="0.1.0",
+        kind="third-party",
+        backend=BackendDeclaration(apps=("acme_crm",), settings_schema="settings.schema.json"),
+        root=tmp_path,
+    )
+    record = PackageRecord(
+        manifest=manifest,
+        source="xadmin.json",
+        entry="acme_crm",
+        manifest_path=str(tmp_path / "xadmin.json"),
+    )
+    _patch_registry(monkeypatch, [record])
+
+    code, stdout, _stderr = _run("package", "show", "acme-crm", "--json")
+
+    assert code == 0
+    payload = json.loads(stdout)
+    assert payload["ok"] is True
+    assert payload["settings_schema"]["path"] == "settings.schema.json"
+    assert payload["settings_schema"]["count"] == 1
+    assert payload["settings_schema"]["entries"][0]["key"] == "DEMO_KEY"
+
+    code, stdout, _stderr = _run("package", "show", "acme-crm")
+    assert code == 0
+    assert "配置Schema：settings.schema.json（1 项）" in stdout
 
 
 # ---------------------------------------------------------------- validate
@@ -326,6 +369,45 @@ def test_validate_bad_json_missing_and_unknown_field(tmp_path):
     payload = json.loads(stdout)
     assert payload["problems"][0]["code"] == "XADM-PKG-102"
     assert "XADM-PKG-102" in stderr
+
+
+def test_validate_settings_schema_missing_invalid_and_valid(tmp_path):
+    package_dir = tmp_path / "pkg"
+    package_dir.mkdir()
+    manifest_path = _write_manifest(
+        package_dir / "xadmin.json",
+        {
+            **VALID_MANIFEST,
+            "seeds": ["seeds"],
+            "backend": {"apps": ["acme_demo"], "settingsSchema": "settings.schema.json"},
+        },
+    )
+
+    code, stdout, _stderr = _run("package", "validate", str(manifest_path), "--host", "5.1.0", "--json")
+    assert code == 1
+    assert [item["code"] for item in json.loads(stdout)["problems"]] == ["XADM-PKG-101"]
+
+    (package_dir / "settings.schema.json").write_text(
+        json.dumps({"version": 1, "entries": [{"key": "DEMO_KEY", "type": "bogus"}]}),
+        encoding="utf-8",
+    )
+    code, stdout, _stderr = _run("package", "validate", str(manifest_path), "--host", "5.1.0", "--json")
+    assert code == 1
+    assert [item["code"] for item in json.loads(stdout)["problems"]] == ["XADM-PKG-102"]
+
+    seeds_dir = package_dir / "seeds"
+    seeds_dir.mkdir()
+    (seeds_dir / "manifest.json").write_text(
+        json.dumps({"version": 1, "app": "acme_demo", "config_keys": ["DEMO_KEY"]}),
+        encoding="utf-8",
+    )
+    (package_dir / "settings.schema.json").write_text(
+        json.dumps({"version": 1, "entries": [{"key": "DEMO_KEY", "type": "string", "default": ""}]}),
+        encoding="utf-8",
+    )
+    code, stdout, _stderr = _run("package", "validate", str(manifest_path), "--host", "5.1.0", "--json")
+    assert code == 0
+    assert json.loads(stdout) == {"ok": True, "checked": 1, "problems": []}
 
 
 def test_validate_registry_reports_duplicates_and_missing_deps(monkeypatch):

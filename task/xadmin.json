@@ -50,28 +50,21 @@
       ],
       "ws": [],
       "note": "与 webhook 拆分：停用本模块不影响出站 Webhook，反之亦然",
-      "owner": "task"
-    },
-    {
-      "id": "webhook",
-      "name": "事件订阅（出站 Webhook）",
-      "level": "optional",
-      "depends": [
-        "core_config",
-        "core_notify",
-        "core_rbac"
-      ],
-      "menus": [
-        "WebhookSubscription",
-        "WebhookDelivery"
-      ],
-      "permissions": [],
-      "routes": [
-        "^/api/task/webhooks/"
-      ],
-      "ws": [],
-      "note": "",
-      "owner": "task"
+      "owner": "task",
+      "frontend": {
+        "views": [
+          "system/celery/**",
+          "system/export/**"
+        ],
+        "api": [],
+        "i18n": [
+          "systemTaskExecution",
+          "systemTaskCrontab",
+          "systemTaskInterval",
+          "systemExportRecord",
+          "systemImportRecord"
+        ]
+      }
     }
   ],
   "backend": {
@@ -84,7 +77,13 @@
     "assembly": "core",
     "order": 40
   },
-  "frontend": {},
+  "frontend": {
+    "package": "@xadmin/task-ui",
+    "mode": "bundled",
+    "i18n": "",
+    "contributions": "",
+    "extensions": ""
+  },
   "seeds": [
     "seeds"
   ],

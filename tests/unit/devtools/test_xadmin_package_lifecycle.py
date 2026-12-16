@@ -498,9 +498,54 @@ def test_remove_human_output(monkeypatch, tmp_path):
     assert "将从 XADMIN_APPS 移除" in stdout
     assert "retained_data=true" in stdout
     assert str(config) in stdout
+    assert "xadmin package purge demo --dry-run" in stdout
+    assert "--confirm demo" in stdout
 
     code, stdout, _stderr = _run("package", "remove", "demo", "--confirm", "demo", "--config", str(config))
     assert code == 0
     assert "已从 XADMIN_APPS 移除" in stdout
     assert "保留" in stdout
     assert yaml.safe_load(config.read_text(encoding="utf-8"))["XADMIN_APPS"] == ["ext_a"]
+
+
+def test_remove_writes_tombstone_for_purge_locator(monkeypatch, tmp_path):
+    """非 dry-run remove 把可定位墓碑写入持久化插件目录（purge/upgrade_check 据此识别）。"""
+
+    from django.conf import settings
+
+    from common.core.package import load_package_manifest
+    from common.core.package.removed import find_removed_package, removed_root
+
+    config = _write_config(tmp_path, "DEBUG: false\nXADMIN_APPS: [acme_demo, ext_a]\n")
+    root = _write_package(tmp_path / "acme", _manifest_payload())
+    (tmp_path / "plugins").mkdir()
+    monkeypatch.setattr(settings, "PROJECT_DIR", str(tmp_path))
+    manifest = load_package_manifest(root)
+    record = PackageRecord(
+        manifest=manifest,
+        source="xadmin.json",
+        entry="acme-demo",
+        manifest_path=str(root / "xadmin.json"),
+        registered=True,
+    )
+    monkeypatch.setattr(lifecycle, "discover_package_records", lambda: [record])
+
+    code, stdout, stderr = _run(
+        "package",
+        "remove",
+        "acme-demo",
+        "--confirm",
+        "acme-demo",
+        "--config",
+        str(config),
+        "--json",
+    )
+
+    assert code == 0, stderr
+    assert json.loads(stdout)["ok"] is True
+    tombstone = find_removed_package("acme-demo")
+    assert tombstone is not None
+    assert tombstone.apps == ("acme_demo",)
+    assert tombstone.code_root == root
+    assert (removed_root() / "acme-demo" / "xadmin.json").is_file()
+    assert (removed_root() / "acme-demo" / "tombstone.json").is_file()

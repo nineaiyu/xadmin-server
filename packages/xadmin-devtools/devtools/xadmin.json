@@ -32,7 +32,18 @@
       ],
       "ws": [],
       "note": "只裁剪页面与 HTTP 端点（含代码生成方案）；generate_crud 等 CLI 生成器不受影响",
-      "owner": "devtools"
+      "owner": "devtools",
+      "frontend": {
+        "views": [
+          "system/codegen/**"
+        ],
+        "api": [
+          "system/codegen.ts"
+        ],
+        "i18n": [
+          "codegen"
+        ]
+      }
     }
   ],
   "backend": {
@@ -45,7 +56,13 @@
     "assembly": "core",
     "order": 150
   },
-  "frontend": {},
+  "frontend": {
+    "package": "@xadmin/devtools-ui",
+    "mode": "bundled",
+    "i18n": "",
+    "contributions": "",
+    "extensions": ""
+  },
   "seeds": [
     "seeds"
   ],

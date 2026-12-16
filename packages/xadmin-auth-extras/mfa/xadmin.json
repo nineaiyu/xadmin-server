@@ -26,7 +26,13 @@
     "assembly": "core",
     "order": 100
   },
-  "frontend": {},
+  "frontend": {
+    "package": "@xadmin/mfa-ui",
+    "mode": "bundled",
+    "i18n": "",
+    "contributions": "",
+    "extensions": ""
+  },
   "seeds": [
     "seeds"
   ],

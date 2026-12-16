@@ -26,7 +26,13 @@
     "assembly": "demo-seed",
     "order": 910
   },
-  "frontend": {},
+  "frontend": {
+    "package": "@xadmin/demo-seed-ui",
+    "mode": "bundled",
+    "i18n": "",
+    "contributions": "",
+    "extensions": ""
+  },
   "seeds": [
     "seeds"
   ],

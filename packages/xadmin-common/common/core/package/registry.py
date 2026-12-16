@@ -229,6 +229,11 @@ def package_dict(record: PackageRecord) -> dict[str, Any]:
                 "level": module.level,
                 "depends": list(module.depends),
                 "owner": module.owner,
+                "frontend": {
+                    "views": list(module.frontend.views),
+                    "api": list(module.frontend.api),
+                    "i18n": list(module.frontend.i18n),
+                },
             }
             for module in manifest.modules
         ],

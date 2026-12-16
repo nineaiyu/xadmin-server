@@ -1739,68 +1739,6 @@
  },
  {
   "model": "system.fieldpermission",
-  "pk": "9be1b2f6-405c-4978-8bca-093f566b8d3c-153ec9eb-5402-5741-b8d4-32ed5efdd99f",
-  "fields": {
-   "description": null,
-   "creator": 1,
-   "modifier": 1,
-   "dept_belong": null,
-   "role": "9be1b2f6-405c-4978-8bca-093f566b8d3c",
-   "menu": "153ec9eb-5402-5741-b8d4-32ed5efdd99f",
-   "field": [
-    "acb5dde5-26ea-4404-9309-a80d55df7c00",
-    "619f1fca-6101-4094-bf3a-e7f37dcf3a6d",
-    "e3cad2f6-ae45-48e7-88dd-438c35b3c4a8",
-    "0fdd5faf-5422-47e9-a72d-3362e6863400",
-    "22794be3-8648-4649-8457-960fafd25f78",
-    "bb12d0ad-3073-4dc5-9d54-ce68a1a7c0e9",
-    "17bbe4a6-e4a2-407b-8939-81b6975d5ec2",
-    "0db721db-e808-4da4-ae32-f381398e6014",
-    "1a32dad2-34b8-490c-ab47-8c61cdfb5b34",
-    "c545a180-b6a1-4c9e-86a6-b5f1f66cb1f0",
-    "2ec43612-dcfe-4bd1-8be1-5faa0da56fbf",
-    "fd4a4cb0-5209-4876-9e04-72200baa2d99",
-    "1d07fb89-133a-4a65-b24f-38853b0ca901",
-    "30256847-f3d9-4942-9485-578a5985d96e",
-    "f1cea11e-32d5-492c-8eac-f8d10b5fc9ee",
-    "e7ce46dc-9b66-4845-9666-1b0d4de052d2",
-    "e2ad32e3-16fc-4d78-8b4b-a9ccdf2a97a6"
-   ]
-  }
- },
- {
-  "model": "system.fieldpermission",
-  "pk": "9be1b2f6-405c-4978-8bca-093f566b8d3c-5c53ec25-e8b8-53be-91b3-f37a6e2094b1",
-  "fields": {
-   "description": null,
-   "creator": 1,
-   "modifier": 1,
-   "dept_belong": null,
-   "role": "9be1b2f6-405c-4978-8bca-093f566b8d3c",
-   "menu": "5c53ec25-e8b8-53be-91b3-f37a6e2094b1",
-   "field": [
-    "acb5dde5-26ea-4404-9309-a80d55df7c00",
-    "619f1fca-6101-4094-bf3a-e7f37dcf3a6d",
-    "e3cad2f6-ae45-48e7-88dd-438c35b3c4a8",
-    "0fdd5faf-5422-47e9-a72d-3362e6863400",
-    "22794be3-8648-4649-8457-960fafd25f78",
-    "bb12d0ad-3073-4dc5-9d54-ce68a1a7c0e9",
-    "17bbe4a6-e4a2-407b-8939-81b6975d5ec2",
-    "0db721db-e808-4da4-ae32-f381398e6014",
-    "1a32dad2-34b8-490c-ab47-8c61cdfb5b34",
-    "c545a180-b6a1-4c9e-86a6-b5f1f66cb1f0",
-    "2ec43612-dcfe-4bd1-8be1-5faa0da56fbf",
-    "fd4a4cb0-5209-4876-9e04-72200baa2d99",
-    "1d07fb89-133a-4a65-b24f-38853b0ca901",
-    "30256847-f3d9-4942-9485-578a5985d96e",
-    "f1cea11e-32d5-492c-8eac-f8d10b5fc9ee",
-    "e7ce46dc-9b66-4845-9666-1b0d4de052d2",
-    "e2ad32e3-16fc-4d78-8b4b-a9ccdf2a97a6"
-   ]
-  }
- },
- {
-  "model": "system.fieldpermission",
   "pk": "9be1b2f6-405c-4978-8bca-093f566b8d3c-c7c0a171-916d-4548-9267-7e18b3df708d",
   "fields": {
    "description": null,

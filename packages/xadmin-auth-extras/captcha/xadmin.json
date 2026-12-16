@@ -26,7 +26,13 @@
     "assembly": "core",
     "order": 120
   },
-  "frontend": {},
+  "frontend": {
+    "package": "@xadmin/captcha-ui",
+    "mode": "bundled",
+    "i18n": "",
+    "contributions": "",
+    "extensions": ""
+  },
   "seeds": [
     "seeds"
   ],

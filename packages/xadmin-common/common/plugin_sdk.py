@@ -28,6 +28,21 @@ from common.celery.decorator import register_as_period_task as register_as_perio
 from common.contracts import register_contract as register_contract
 from common.contracts import unregister_contract as unregister_contract
 from common.core.approval import ApprovalRequired as ApprovalRequired
+from common.core.capability import CapabilityRecord as CapabilityRecord
+from common.core.capability import capability as capability
+from common.core.capability import get_capability as get_capability
+from common.core.capability import get_capability_record as get_capability_record
+from common.core.capability import list_capabilities as list_capabilities
+from common.core.capability import register_capability as register_capability
+from common.core.capability import reset_capabilities as reset_capabilities
+from common.core.capability import unregister_capability as unregister_capability
+from common.core.events import DomainEvent as DomainEvent
+from common.core.events import EventHandlerRegistration as EventHandlerRegistration
+from common.core.events import emit_event as emit_event
+from common.core.events import list_event_handlers as list_event_handlers
+from common.core.events import register_event_handler as register_event_handler
+from common.core.events import reset_event_handlers as reset_event_handlers
+from common.core.events import unregister_event_handler as unregister_event_handler
 from common.core.filter import BaseFilterSet as BaseFilterSet
 from common.core.models import DbAuditModel as DbAuditModel
 from common.core.modelset import BaseModelSet as BaseModelSet
@@ -77,23 +92,38 @@ __all__ = [
     "BaseFilterSet",
     "BaseModelSerializer",
     "BaseModelSet",
+    "CapabilityRecord",
     "ContractEntry",
     "ContractProvider",
     "ContractRequirement",
     "ContractResolution",
     "DbAuditModel",
+    "DomainEvent",
     "DynamicPageNumber",
+    "EventHandlerRegistration",
     "ModuleSpec",
     "PackageManifest",
     "SearchColumnsAction",
     "SearchFieldsAction",
+    "capability",
+    "emit_event",
+    "get_capability",
+    "get_capability_record",
     "get_logger",
+    "list_capabilities",
+    "list_event_handlers",
     "load_package_manifest",
     "register_as_period_task",
+    "register_capability",
     "register_contract",
+    "register_event_handler",
+    "reset_capabilities",
+    "reset_event_handlers",
     "resolve_contracts",
     "shared_permissions",
+    "unregister_capability",
     "unregister_contract",
+    "unregister_event_handler",
     "validate_package_manifest",
     *_LAZY_EXPORTS,
 ]

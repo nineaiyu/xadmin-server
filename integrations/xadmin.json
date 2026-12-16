@@ -83,7 +83,13 @@
     "assembly": "core",
     "order": 140
   },
-  "frontend": {},
+  "frontend": {
+    "package": "@xadmin/integrations-ui",
+    "mode": "bundled",
+    "i18n": "",
+    "contributions": "",
+    "extensions": ""
+  },
   "seeds": [
     "seeds"
   ],

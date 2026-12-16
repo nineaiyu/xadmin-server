@@ -39,7 +39,13 @@
     "assembly": "core",
     "order": 90
   },
-  "frontend": {},
+  "frontend": {
+    "package": "@xadmin/settings-ui",
+    "mode": "bundled",
+    "i18n": "",
+    "contributions": "",
+    "extensions": ""
+  },
   "seeds": [
     "seeds"
   ],

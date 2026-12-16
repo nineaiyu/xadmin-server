@@ -85,15 +85,17 @@ build-backend = "hatchling.build"
 [tool.hatch.version]
 path = "common/__init__.py"
 
-# wheel 只收 common 包本体（含 templates/ 与 migrations/ 等数据文件）：
-# packages 条目的末段即导入包名，故 common/ 落到 wheel 根下仍是 common/。
+# wheel 收 common 包本体（含 templates/ 与 migrations/ 等数据文件）与 xadmin 开发者命名空间
+# （xadmin.sdk / xadmin.testing 稳定门面 + py.typed）：
+# packages 条目的末段即导入包名，故 common/ 与 xadmin/ 落到 wheel 根下仍是同名包。
 [tool.hatch.build.targets.wheel]
-packages = ["common"]
+packages = ["common", "xadmin"]
 
 # sdist 只收包本体与包级文档（宿主仓其余内容不随分发）。
 [tool.hatch.build.targets.sdist]
 include = [
     "/common",
+    "/xadmin",
     "/README.md",
     "/CHANGELOG.md",
     "/pyproject.toml",

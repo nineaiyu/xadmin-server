@@ -30,7 +30,16 @@
       ],
       "ws": [],
       "note": "演示数据与「示例-自动下架书籍」周期任务条目需用 seed_demo_clean 清理；模块停用只隐藏页面、接口与菜单，不删除数据",
-      "owner": ""
+      "owner": "",
+      "frontend": {
+        "views": [
+          "demo/**"
+        ],
+        "api": [],
+        "i18n": [
+          "demoBook"
+        ]
+      }
     }
   ],
   "backend": {
@@ -43,7 +52,13 @@
     "assembly": "xadmin-apps",
     "order": 900
   },
-  "frontend": {},
+  "frontend": {
+    "package": "@xadmin/demo-ui",
+    "mode": "bundled",
+    "i18n": "",
+    "contributions": "",
+    "extensions": ""
+  },
   "seeds": [
     "seeds"
   ],

@@ -12,9 +12,10 @@ xadmin-server/                      # uv 工作区根 + 服务端本体（packag
 │                                   # dependencies 含 xadmin-common（sources: workspace + editable）
 ├── packages/
 │   └── xadmin-common/
-│       ├── pyproject.toml          # 分发元数据（hatchling；wheel 只收 common 包本体）
+│       ├── pyproject.toml          # 分发元数据（hatchling；wheel 收 common 与 xadmin 两个导入包）
 │       ├── README.md               # 分发视角说明（安装 / 接线 / 边界）
-│       └── common/                 # 框架内核源码（导入包名 = common）
+│       ├── common/                 # 框架内核源码（导入包名 = common）
+│       └── xadmin/                 # 开发者命名空间（xadmin.sdk / xadmin.testing + py.typed）
 └── （业务 app：system / identity / approval / …）
 ```
 
@@ -187,3 +188,107 @@ Django 内置键中的身份、媒体与本地化配置（密钥、用户模型�
   - 本地：`uv sync --all-groups` 后由 editable 安装提供 `common` 包（不再依赖仓库根同名目录）；
   - 文档/门禁/测试对内核路径的引用已同步（`ruff.toml` / `.coveragerc` / `scripts/check_*`）；
   - 完整的升级步骤见 [ops/deployment.md](../ops/deployment.md) §6.1「2026-10-08（框架内核独立分发包）升级注意」。
+
+## 五、包配置 Schema（settings.schema.json）
+
+包可在 `xadmin.json` 的 `backend.settingsSchema` 声明安全相对路径（如
+`"settings.schema.json"`），由包根下的 `settings.schema.json` 描述该包使用的配置键。
+**Schema 只做声明与校验，不另建配置存储**：条目通过 `key` 直接映射既有 `SystemConfig` /
+`SysConfig` 缓存、加密与掩码链路；存量配置键保持原名、不迁移。
+
+解析与校验实现位于 `packages/xadmin-common/common/core/package/settings_schema.py`，
+公开 API 经 `common.core.package` 导出。Schema 形状（`version` 固定为 `1`）：
+
+```json
+{
+  "version": 1,
+  "entries": [
+    {
+      "key": "FILE_UPLOAD_SIZE",
+      "type": "integer",
+      "title": "文件上传大小限制",
+      "description": "单文件上传大小上限（字节）",
+      "default": 10485760,
+      "enum": [10485760, 20971520],
+      "secret": false,
+      "requiresRestart": false,
+      "env": "FILE_UPLOAD_SIZE",
+      "module": "core_file"
+    }
+  ]
+}
+```
+
+字段约束：
+
+- 顶层只允许 `version` / `entries`，`entries` 为非空数组；条目只允许 `key` / `type` /
+  `title` / `description` / `default` / `enum` / `secret` / `requiresRestart` / `env` /
+  `module`，未知字段、重复 `key` 一律拒绝（`XADM-PKG-102`）。
+- `key` 支持存量键（`^[A-Z][A-Z0-9_]*$`）或新增键的点分形式
+  `<package>.<module>.<key>`；`type` 取 `string` / `integer` / `number` / `boolean` /
+  `array` / `object`。
+- `default` 必须匹配 `type`（布尔不算整数，`number` 拒绝 `NaN` / `Infinity`）；
+  `enum` 必须是非空且无重复的同类值数组，存在 `default` 时须落在 `enum` 内。
+- `secret` 表示敏感配置（运行期掩码）；`requiresRestart` 表示变更是否需重启进程；
+  `env` 为同名环境变量名（`^[A-Z][A-Z0-9_]*$`，按宿主 `Config` 的环境变量兜底口径）；
+  `module` 必须是清单 `modules` 中已声明的模块 id。
+
+清单校验接入 `validate_package_manifest` / `validate_package_registry`（启动期官方包加载、
+`xadmin package validate`、`xadmin package list` 同源）：声明了 `backend.settingsSchema` 时校验
+路径安全（`XADM-PKG-105`）、文件存在且为合法 JSON（`XADM-PKG-101`）、Schema 结构合法
+（`XADM-PKG-102`）、存量键必须出现在包 `seeds/manifest.json` 的 `config_keys` 或内核
+settings 契约中、条目 `module` 必须在清单模块内（后两者 `XADM-PKG-102`）。
+`xadmin package show <id> --json` 新增只读字段 `settings_schema`（含 `path` / `version` /
+`count` / `entries` 摘要；无声明为 `null`），人类输出同步显示「配置Schema」行。
+
+运行期读取（复用既有缓存与凭据链路）：
+
+```python
+from common.core.package import get_package_setting, load_package_settings_schema
+
+schema = load_package_settings_schema(manifest)
+limit = get_package_setting(schema, "FILE_UPLOAD_SIZE", strict=False)  # 类型/枚举收敛，坏值回落默认
+masked = get_package_setting(schema, "FILE_S3_SECRET_KEY", mask_secret=True)  # 敏感键出口掩码
+```
+
+- `get_package_setting` 默认经 `SysConfig.get_value(key, default)` 读取（享受既有缓存与
+  DB 行覆盖、敏感字段解密链路）；值不符合类型/枚举时默认告警并回落 Schema 默认值，
+  `strict=True` 抛 `SettingValueError`；`mask_secret=True` 时 `secret` 条目返回掩码
+  （命中 `SENSITIVE_SETTING_KEYS` 的键走既有 `mask_sensitive_config_value`，其余用同一
+  `MASK` 占位）。
+- `validate_setting_value(entry, value)` / `mask_setting_value(entry, value)` 供调用方单独
+  做值校验与掩码；`package_settings_schema_summary(manifest)` 返回只读元数据摘要。
+
+**试点包 `file`**：`file/xadmin.json` 声明 `backend.settingsSchema: "settings.schema.json"`，
+`file/settings.schema.json` 覆盖 `file/seeds/manifest.json` 声明的全部 22 个配置键（默认值与
+`server/conf/settings_defaults_product.py` 的 `Config.defaults` 一致；`FILE_S3_ACCESS_KEY` /
+`FILE_S3_SECRET_KEY` 标记 `secret: true` 并对应既有 `SENSITIVE_SETTING_KEYS`；这些键均经
+`SysConfig` 缓存或存储委托指纹动态生效，故 `requiresRestart` 均为 `false`；`env` 为同名
+环境变量兜底）。后续新增配置键按 `<package>.<module>.<key>` 命名，存量键不重命名、不迁移，
+Schema 直接以原键映射。守护测试见 `tests/unit/common/test_package_settings_schema.py`。
+
+## 六、前端贡献声明与前端模块清单单源
+
+官方包 `xadmin.json` 同时是前端贡献的唯一事实源，前端 `xadmin-client/src/modules/manifest.json`
+退化为由后端清单派生的构建期产物（不再手工双份维护）：
+
+- **包级 `frontend`**：官方包统一声明 `package`（`@xadmin/<包 id kebab-case>-ui`）、
+  `mode`（`bundled`）、`i18n`（兼容单命名空间第三方包，官方多模块包留空）、`contributions`
+  与 `extensions`（内置包均为空，保留字段供后续独立贡献清单/扩展包使用）。
+- **模块级 `modules[].frontend`**（可选，缺省为空）：`views` / `api` 为相对宿主 `src/views` /
+  `src/api` 的归属 glob 数组，`i18n` 为该模块独占的顶层词条命名空间数组（对应
+  `src/modules/<id>/locales/*.yaml`）。字段解析/校验在 `common/core/package/frontend.py`：
+  非法 glob 报 `XADM-PKG-105`，非法或重复命名空间报 `XADM-PKG-103`；序列化仅在非空时输出
+  `frontend` 键，未声明时保持旧清单往返兼容。
+- **派生方式**：`xadmin-client` 执行 `pnpm sync:module-manifest`（内部调用
+  `scripts/check-module-manifest.mjs --write`）读取服务端官方清单，生成
+  `src/modules/manifest.json`（`modules` 按 id 排序，`ownership.views/api/i18n` 取各模块
+  `frontend` 声明）。`pnpm check:module-manifest` 跨仓核对模块 `id`/`level`/`depends`、
+  `ownership` 归属、包级 `frontend` 字段与包名唯一性；单仓检出缺少 `xadmin-server` 时打印
+  `[skip]`。
+- **CLI 透出**：`xadmin package show <id> --json` 的模块 DTO 含只读 `frontend` 字段，人类输出
+  增加前端包名与加载模式行；`xadmin package validate --json` 校验全部官方包（0 问题）。
+- 守护测试：后端 `tests/unit/common/test_package_manifest.py` / `test_package_official.py`
+  （含与前端清单的跨仓一致性断言，缺兄弟仓跳过），前端 `build/moduleManifestGate.spec.ts`。
+- 说明：前端模块清单单源只覆盖模块声明与源码归属/i18n 命名空间归属；宿主共享菜单、路由与
+  权限点仍以后端菜单种子为真源，二者边界不变。

@@ -3,9 +3,35 @@
   "app": "open_platform",
   "depends": [
     "system",
-    "identity"
+    "identity",
+    "task"
   ],
-  "url_prefixes": [],
+  "url_prefixes": [
+    "api/identity/api-applications",
+    "api/identity/open/",
+    "api/task/webhooks/"
+  ],
   "config_keys": [],
-  "files": []
+  "dict_codes": [],
+  "files": [
+    {
+      "name": "menumeta.json",
+      "model": "system.menumeta",
+      "kind": "contract",
+      "order": 10
+    },
+    {
+      "name": "menu.json",
+      "model": "system.menu",
+      "kind": "contract",
+      "order": 20
+    },
+    {
+      "name": "fieldpermission.json",
+      "model": "system.fieldpermission",
+      "kind": "contract",
+      "order": 50
+    }
+  ],
+  "grants": "grants.json"
 }

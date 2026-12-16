@@ -1,0 +1,616 @@
+[
+ {
+  "model": "system.menu",
+  "pk": "580f45ff-1fc0-5a51-991b-7845ecd460fa",
+  "fields": {
+   "created_time": "2026-09-13T00:00:00Z",
+   "updated_time": "2026-09-13T00:00:00Z",
+   "description": null,
+   "creator": 1,
+   "modifier": 1,
+   "dept_belong": null,
+   "deleted_at": null,
+   "parent": "c3a1e308-5f08-4c08-9d08-000000000308",
+   "menu_type": 1,
+   "name": "IntegrationApiApp",
+   "rank": 1,
+   "path": "/integration/api-app/index",
+   "component": "integration/api-app/index",
+   "is_active": true,
+   "meta": "ba104e0e-dd89-53d1-822e-94eb858a507e",
+   "method": "",
+   "model": []
+  }
+ },
+ {
+  "model": "system.menu",
+  "pk": "5c53ec25-e8b8-53be-91b3-f37a6e2094b1",
+  "fields": {
+   "created_time": "2026-09-13T00:00:00Z",
+   "updated_time": "2026-09-13T00:00:00Z",
+   "description": null,
+   "creator": 1,
+   "modifier": 1,
+   "dept_belong": null,
+   "deleted_at": null,
+   "parent": "580f45ff-1fc0-5a51-991b-7845ecd460fa",
+   "menu_type": 2,
+   "name": "list:IntegrationApiApp",
+   "rank": 1,
+   "path": "api/identity/api-applications$",
+   "component": null,
+   "is_active": true,
+   "meta": "20c53d45-df68-5f2e-9bdf-c931a464d5b6",
+   "method": "GET",
+   "model": [
+    "ed2cbcdd-9646-43ad-91c0-5458ce718f00"
+   ]
+  }
+ },
+ {
+  "model": "system.menu",
+  "pk": "153ec9eb-5402-5741-b8d4-32ed5efdd99f",
+  "fields": {
+   "created_time": "2026-09-13T00:00:00Z",
+   "updated_time": "2026-09-13T00:00:00Z",
+   "description": null,
+   "creator": 1,
+   "modifier": 1,
+   "dept_belong": null,
+   "deleted_at": null,
+   "parent": "580f45ff-1fc0-5a51-991b-7845ecd460fa",
+   "menu_type": 2,
+   "name": "retrieve:IntegrationApiApp",
+   "rank": 2,
+   "path": "api/identity/api-applications/(?P<pk>[^/.]+)$",
+   "component": null,
+   "is_active": true,
+   "meta": "4b66de2b-45e0-5db0-9728-ddc708487d41",
+   "method": "GET",
+   "model": [
+    "ed2cbcdd-9646-43ad-91c0-5458ce718f00"
+   ]
+  }
+ },
+ {
+  "model": "system.menu",
+  "pk": "8bb5f65d-2d67-5308-9b34-1f03c6fa2698",
+  "fields": {
+   "created_time": "2026-09-13T00:00:00Z",
+   "updated_time": "2026-09-13T00:00:00Z",
+   "description": null,
+   "creator": 1,
+   "modifier": 1,
+   "dept_belong": null,
+   "deleted_at": null,
+   "parent": "580f45ff-1fc0-5a51-991b-7845ecd460fa",
+   "menu_type": 2,
+   "name": "create:IntegrationApiApp",
+   "rank": 3,
+   "path": "api/identity/api-applications$",
+   "component": null,
+   "is_active": true,
+   "meta": "d6342450-0d8b-5474-be5c-6ead5427127f",
+   "method": "POST",
+   "model": [
+    "ed2cbcdd-9646-43ad-91c0-5458ce718f00"
+   ]
+  }
+ },
+ {
+  "model": "system.menu",
+  "pk": "519c3748-9a7d-52fa-90ad-5e605f6b86b2",
+  "fields": {
+   "created_time": "2026-09-13T00:00:00Z",
+   "updated_time": "2026-09-13T00:00:00Z",
+   "description": null,
+   "creator": 1,
+   "modifier": 1,
+   "dept_belong": null,
+   "deleted_at": null,
+   "parent": "580f45ff-1fc0-5a51-991b-7845ecd460fa",
+   "menu_type": 2,
+   "name": "partialUpdate:IntegrationApiApp",
+   "rank": 4,
+   "path": "api/identity/api-applications/(?P<pk>[^/.]+)$",
+   "component": null,
+   "is_active": true,
+   "meta": "89379fee-0457-5c1a-ac59-a3f79ac9baee",
+   "method": "PATCH",
+   "model": [
+    "ed2cbcdd-9646-43ad-91c0-5458ce718f00"
+   ]
+  }
+ },
+ {
+  "model": "system.menu",
+  "pk": "3fd2ee8a-16c0-5710-9bd4-64acea8ff2a9",
+  "fields": {
+   "created_time": "2026-09-13T00:00:00Z",
+   "updated_time": "2026-09-13T00:00:00Z",
+   "description": null,
+   "creator": 1,
+   "modifier": 1,
+   "dept_belong": null,
+   "deleted_at": null,
+   "parent": "580f45ff-1fc0-5a51-991b-7845ecd460fa",
+   "menu_type": 2,
+   "name": "destroy:IntegrationApiApp",
+   "rank": 5,
+   "path": "api/identity/api-applications/(?P<pk>[^/.]+)$",
+   "component": null,
+   "is_active": true,
+   "meta": "e9d0ebc0-46f4-5848-a773-edbd80ac9dbf",
+   "method": "DELETE",
+   "model": []
+  }
+ },
+ {
+  "model": "system.menu",
+  "pk": "4adb1250-5bd3-5202-9dff-d3b3445bd626",
+  "fields": {
+   "created_time": "2026-09-13T00:00:00Z",
+   "updated_time": "2026-09-13T00:00:00Z",
+   "description": null,
+   "creator": 1,
+   "modifier": 1,
+   "dept_belong": null,
+   "deleted_at": null,
+   "parent": "580f45ff-1fc0-5a51-991b-7845ecd460fa",
+   "menu_type": 2,
+   "name": "regenerateSecret:IntegrationApiApp",
+   "rank": 6,
+   "path": "api/identity/api-applications/(?P<pk>[^/.]+)/regenerate-secret$",
+   "component": null,
+   "is_active": true,
+   "meta": "6aa8d819-d752-52d8-b017-8fcefc9a650b",
+   "method": "POST",
+   "model": []
+  }
+ },
+ {
+  "model": "system.menu",
+  "pk": "326ab4a2-de47-580b-bc03-d746307e1ffa",
+  "fields": {
+   "created_time": "2026-09-13T00:00:00Z",
+   "updated_time": "2026-09-13T00:00:00Z",
+   "description": null,
+   "creator": 1,
+   "modifier": 1,
+   "dept_belong": null,
+   "deleted_at": null,
+   "parent": "580f45ff-1fc0-5a51-991b-7845ecd460fa",
+   "menu_type": 2,
+   "name": "testCallback:IntegrationApiApp",
+   "rank": 7,
+   "path": "api/identity/api-applications/(?P<pk>[^/.]+)/test-callback$",
+   "component": null,
+   "is_active": true,
+   "meta": "100c0de6-ad83-56f9-87d9-ee94182ee6b3",
+   "method": "POST",
+   "model": []
+  }
+ },
+ {
+  "model": "system.menu",
+  "pk": "eefb3949-e585-48aa-bdfa-867f948aa76c",
+  "fields": {
+   "created_time": "2026-09-14T13:49:28.670Z",
+   "updated_time": "2026-09-14T13:49:28.670Z",
+   "description": null,
+   "creator": 1,
+   "modifier": 1,
+   "dept_belong": null,
+   "deleted_at": null,
+   "parent": "580f45ff-1fc0-5a51-991b-7845ecd460fa",
+   "menu_type": 2,
+   "name": "batchDestroy:IntegrationApiApp",
+   "rank": 10000,
+   "path": "api/identity/api-applications/batch-destroy$",
+   "component": null,
+   "is_active": true,
+   "meta": "cc26f678-84e5-42c8-88df-334836aa3fd5",
+   "method": "POST",
+   "model": []
+  }
+ },
+ {
+  "model": "system.menu",
+  "pk": "72083c58-b429-5316-b33f-4f719dc3c0cd",
+  "fields": {
+   "created_time": "2026-09-15T00:00:00Z",
+   "updated_time": "2026-09-15T00:00:00Z",
+   "description": null,
+   "creator": 1,
+   "modifier": 1,
+   "dept_belong": null,
+   "deleted_at": null,
+   "parent": "580f45ff-1fc0-5a51-991b-7845ecd460fa",
+   "menu_type": 2,
+   "name": "listGrants:IntegrationApiApp",
+   "rank": 8,
+   "path": "api/identity/api-applications/(?P<pk>[^/.]+)/grants$",
+   "component": null,
+   "is_active": true,
+   "meta": "09ad9098-7c02-5d41-91be-69bd1f6d22bd",
+   "method": "GET",
+   "model": []
+  }
+ },
+ {
+  "model": "system.menu",
+  "pk": "4d3984f5-0ea2-559c-8b86-fbe559caef12",
+  "fields": {
+   "created_time": "2026-09-15T00:00:00Z",
+   "updated_time": "2026-09-15T00:00:00Z",
+   "description": null,
+   "creator": 1,
+   "modifier": 1,
+   "dept_belong": null,
+   "deleted_at": null,
+   "parent": "580f45ff-1fc0-5a51-991b-7845ecd460fa",
+   "menu_type": 2,
+   "name": "updateGrants:IntegrationApiApp",
+   "rank": 9,
+   "path": "api/identity/api-applications/(?P<pk>[^/.]+)/grants$",
+   "component": null,
+   "is_active": true,
+   "meta": "9f32d635-d5e0-5092-96e1-f84a6a613f94",
+   "method": "PUT",
+   "model": []
+  }
+ },
+ {
+  "model": "system.menu",
+  "pk": "8affe71d-f948-5c98-bf30-b00fd8ec9e53",
+  "fields": {
+   "created_time": "2026-09-15T00:00:00Z",
+   "updated_time": "2026-09-15T00:00:00Z",
+   "description": null,
+   "creator": 1,
+   "modifier": 1,
+   "dept_belong": null,
+   "deleted_at": null,
+   "parent": "580f45ff-1fc0-5a51-991b-7845ecd460fa",
+   "menu_type": 2,
+   "name": "stats:IntegrationApiApp",
+   "rank": 10,
+   "path": "api/identity/api-applications/(?P<pk>[^/.]+)/stats$",
+   "component": null,
+   "is_active": true,
+   "meta": "42eb8ec3-1630-5f3f-8f15-bb1f19d71b7a",
+   "method": "GET",
+   "model": []
+  }
+ },
+ {
+  "model": "system.menu",
+  "pk": "21205d75-8558-5405-a646-b526b3fd5009",
+  "fields": {
+   "created_time": "2026-09-13T00:00:00.000Z",
+   "updated_time": "2026-09-13T00:00:00.000Z",
+   "description": null,
+   "creator": 1,
+   "modifier": 1,
+   "dept_belong": null,
+   "parent": "c3a1e308-5f08-4c08-9d08-000000000308",
+   "menu_type": 1,
+   "name": "WebhookSubscription",
+   "rank": 2,
+   "path": "/integration/subscription/index",
+   "component": "integration/subscription/index",
+   "is_active": true,
+   "meta": "4e36afbd-6a98-5498-9e6b-8506c0080f9d",
+   "method": "",
+   "model": []
+  }
+ },
+ {
+  "model": "system.menu",
+  "pk": "a7556f4a-4031-562e-8850-4bb0977f9ca3",
+  "fields": {
+   "created_time": "2026-09-13T00:00:00.000Z",
+   "updated_time": "2026-09-13T00:00:00.000Z",
+   "description": null,
+   "creator": 1,
+   "modifier": 1,
+   "dept_belong": null,
+   "parent": "c3a1e308-5f08-4c08-9d08-000000000308",
+   "menu_type": 1,
+   "name": "WebhookDelivery",
+   "rank": 3,
+   "path": "/integration/delivery/index",
+   "component": "integration/delivery/index",
+   "is_active": true,
+   "meta": "daaf4fa0-6389-584a-b2be-d85999c82c33",
+   "method": "",
+   "model": []
+  }
+ },
+ {
+  "model": "system.menu",
+  "pk": "a93ab0c5-4af2-5ead-b3b8-c8fab238590c",
+  "fields": {
+   "created_time": "2026-09-13T00:00:00Z",
+   "updated_time": "2026-09-13T00:00:00Z",
+   "description": null,
+   "creator": 1,
+   "modifier": 1,
+   "dept_belong": null,
+   "deleted_at": null,
+   "parent": "21205d75-8558-5405-a646-b526b3fd5009",
+   "menu_type": 2,
+   "name": "list:WebhookSubscription",
+   "rank": 1,
+   "path": "api/task/webhooks/subscriptions$",
+   "component": null,
+   "is_active": true,
+   "meta": "2afe8362-75b4-5be1-8430-446d76b4e36e",
+   "method": "GET",
+   "model": [
+    "d76a6bbf-c662-47a8-9c67-bc719d50c999"
+   ]
+  }
+ },
+ {
+  "model": "system.menu",
+  "pk": "c0fe2b18-691f-5b6b-a12d-c17fb3ca00a9",
+  "fields": {
+   "created_time": "2026-09-13T00:00:00Z",
+   "updated_time": "2026-09-13T00:00:00Z",
+   "description": null,
+   "creator": 1,
+   "modifier": 1,
+   "dept_belong": null,
+   "deleted_at": null,
+   "parent": "21205d75-8558-5405-a646-b526b3fd5009",
+   "menu_type": 2,
+   "name": "create:WebhookSubscription",
+   "rank": 2,
+   "path": "api/task/webhooks/subscriptions$",
+   "component": null,
+   "is_active": true,
+   "meta": "38521f4f-a7f8-550c-bbe7-92d54c183f84",
+   "method": "POST",
+   "model": [
+    "d76a6bbf-c662-47a8-9c67-bc719d50c999"
+   ]
+  }
+ },
+ {
+  "model": "system.menu",
+  "pk": "5a5a163e-2cef-5013-a4ff-0f4ed3c36a83",
+  "fields": {
+   "created_time": "2026-09-13T00:00:00Z",
+   "updated_time": "2026-09-13T00:00:00Z",
+   "description": null,
+   "creator": 1,
+   "modifier": 1,
+   "dept_belong": null,
+   "deleted_at": null,
+   "parent": "21205d75-8558-5405-a646-b526b3fd5009",
+   "menu_type": 2,
+   "name": "partialUpdate:WebhookSubscription",
+   "rank": 3,
+   "path": "api/task/webhooks/subscriptions/(?P<pk>[^/.]+)$",
+   "component": null,
+   "is_active": true,
+   "meta": "541ac850-56ee-5df1-bcb1-468d3bb4d6ee",
+   "method": "PATCH",
+   "model": [
+    "d76a6bbf-c662-47a8-9c67-bc719d50c999"
+   ]
+  }
+ },
+ {
+  "model": "system.menu",
+  "pk": "159047dd-bbc1-5f03-a112-5ef09e453b5e",
+  "fields": {
+   "created_time": "2026-09-13T00:00:00.000Z",
+   "updated_time": "2026-09-13T00:00:00.000Z",
+   "description": null,
+   "creator": 1,
+   "modifier": 1,
+   "dept_belong": null,
+   "parent": "21205d75-8558-5405-a646-b526b3fd5009",
+   "menu_type": 2,
+   "name": "destroy:WebhookSubscription",
+   "rank": 4,
+   "path": "api/task/webhooks/subscriptions/(?P<pk>[^/.]+)$",
+   "component": null,
+   "is_active": true,
+   "meta": "f25c6e1a-1780-57df-8e7a-48b70d8ad06c",
+   "method": "DELETE",
+   "model": []
+  }
+ },
+ {
+  "model": "system.menu",
+  "pk": "5167e125-6fce-50a1-80c7-dec9e1b1c530",
+  "fields": {
+   "created_time": "2026-09-13T00:00:00.000Z",
+   "updated_time": "2026-09-13T00:00:00.000Z",
+   "description": null,
+   "creator": 1,
+   "modifier": 1,
+   "dept_belong": null,
+   "parent": "21205d75-8558-5405-a646-b526b3fd5009",
+   "menu_type": 2,
+   "name": "events:WebhookSubscription",
+   "rank": 5,
+   "path": "api/task/webhooks/subscriptions/events$",
+   "component": null,
+   "is_active": true,
+   "meta": "9f331684-8ffc-565c-b463-5f125430b422",
+   "method": "GET",
+   "model": []
+  }
+ },
+ {
+  "model": "system.menu",
+  "pk": "383b3725-eb90-5270-b7f9-5ef79deec4cb",
+  "fields": {
+   "created_time": "2026-09-13T00:00:00.000Z",
+   "updated_time": "2026-09-13T00:00:00.000Z",
+   "description": null,
+   "creator": 1,
+   "modifier": 1,
+   "dept_belong": null,
+   "parent": "21205d75-8558-5405-a646-b526b3fd5009",
+   "menu_type": 2,
+   "name": "test:WebhookSubscription",
+   "rank": 6,
+   "path": "api/task/webhooks/subscriptions/(?P<pk>[^/.]+)/test$",
+   "component": null,
+   "is_active": true,
+   "meta": "cfd65ad9-0747-5d23-9cb5-974d68cc5646",
+   "method": "POST",
+   "model": []
+  }
+ },
+ {
+  "model": "system.menu",
+  "pk": "82d2325f-beed-5b0d-8897-8b5eef75be4d",
+  "fields": {
+   "created_time": "2026-09-13T00:00:00Z",
+   "updated_time": "2026-09-13T00:00:00Z",
+   "description": null,
+   "creator": 1,
+   "modifier": 1,
+   "dept_belong": null,
+   "deleted_at": null,
+   "parent": "a7556f4a-4031-562e-8850-4bb0977f9ca3",
+   "menu_type": 2,
+   "name": "list:WebhookDelivery",
+   "rank": 1,
+   "path": "api/task/webhooks/deliveries$",
+   "component": null,
+   "is_active": true,
+   "meta": "5fdea96c-ba50-5ecf-be59-0180cff4a06c",
+   "method": "GET",
+   "model": [
+    "8108f7ab-cefc-4048-849d-dcfbb821e4a9",
+    "d76a6bbf-c662-47a8-9c67-bc719d50c999"
+   ]
+  }
+ },
+ {
+  "model": "system.menu",
+  "pk": "bb3b2597-9ee4-5d88-af3f-3e7d5acfa620",
+  "fields": {
+   "created_time": "2026-09-13T00:00:00.000Z",
+   "updated_time": "2026-09-13T00:00:00.000Z",
+   "description": null,
+   "creator": 1,
+   "modifier": 1,
+   "dept_belong": null,
+   "parent": "a7556f4a-4031-562e-8850-4bb0977f9ca3",
+   "menu_type": 2,
+   "name": "retry:WebhookDelivery",
+   "rank": 2,
+   "path": "api/task/webhooks/deliveries/(?P<pk>[^/.]+)/retry$",
+   "component": null,
+   "is_active": true,
+   "meta": "4f9c9dfa-c3f5-5626-97d8-28df9dce4edd",
+   "method": "POST",
+   "model": []
+  }
+ },
+ {
+  "model": "system.menu",
+  "pk": "2dcf7e4f-bcee-48dd-93cd-803ef2daedca",
+  "fields": {
+   "created_time": "2026-09-14T13:49:28.682Z",
+   "updated_time": "2026-09-14T13:49:28.682Z",
+   "description": null,
+   "creator": 1,
+   "modifier": 1,
+   "dept_belong": null,
+   "deleted_at": null,
+   "parent": "21205d75-8558-5405-a646-b526b3fd5009",
+   "menu_type": 2,
+   "name": "batchDestroy:WebhookSubscription",
+   "rank": 10001,
+   "path": "api/task/webhooks/subscriptions/batch-destroy$",
+   "component": null,
+   "is_active": true,
+   "meta": "c3961974-e676-496e-81fe-b4214b71b607",
+   "method": "POST",
+   "model": []
+  }
+ },
+ {
+  "model": "system.menu",
+  "pk": "834ce854-3dee-4fc7-9ff1-e1ec1a3eb8d3",
+  "fields": {
+   "created_time": "2026-09-14T13:49:28.679Z",
+   "updated_time": "2026-09-14T13:49:28.679Z",
+   "description": null,
+   "creator": 1,
+   "modifier": 1,
+   "dept_belong": null,
+   "deleted_at": null,
+   "parent": "21205d75-8558-5405-a646-b526b3fd5009",
+   "menu_type": 2,
+   "name": "retrieve:WebhookSubscription",
+   "rank": 10000,
+   "path": "api/task/webhooks/subscriptions/(?P<pk>[^/.]+)$",
+   "component": null,
+   "is_active": true,
+   "meta": "5e3ca7dd-e012-4d92-8387-723e2b8c2fb6",
+   "method": "GET",
+   "model": [
+    "d76a6bbf-c662-47a8-9c67-bc719d50c999"
+   ]
+  }
+ },
+ {
+  "model": "system.menu",
+  "pk": "1722d931-ea57-4ad4-9095-163f94d14734",
+  "fields": {
+   "created_time": "2026-09-14T13:49:28.674Z",
+   "updated_time": "2026-09-14T13:49:28.674Z",
+   "description": null,
+   "creator": 1,
+   "modifier": 1,
+   "dept_belong": null,
+   "deleted_at": null,
+   "parent": "a7556f4a-4031-562e-8850-4bb0977f9ca3",
+   "menu_type": 2,
+   "name": "retrieve:WebhookDelivery",
+   "rank": 10001,
+   "path": "api/task/webhooks/deliveries/(?P<pk>[^/.]+)$",
+   "component": null,
+   "is_active": true,
+   "meta": "a54ee25a-6e36-4bd8-92b1-e040f8a3d480",
+   "method": "GET",
+   "model": [
+    "8108f7ab-cefc-4048-849d-dcfbb821e4a9",
+    "d76a6bbf-c662-47a8-9c67-bc719d50c999"
+   ]
+  }
+ },
+ {
+  "model": "system.menu",
+  "pk": "1e00d149-3f66-4186-a2fb-b7c593404c55",
+  "fields": {
+   "created_time": "2026-10-21T12:50:37.200Z",
+   "updated_time": "2026-10-21T12:50:37.200Z",
+   "description": null,
+   "creator": 1,
+   "modifier": 1,
+   "dept_belong": null,
+   "deleted_at": null,
+   "parent": "21205d75-8558-5405-a646-b526b3fd5009",
+   "menu_type": 2,
+   "name": "rotateSecret:WebhookSubscription",
+   "rank": 10000,
+   "path": "api/task/webhooks/subscriptions/(?P<pk>[^/.]+)/rotate-secret$",
+   "component": null,
+   "is_active": true,
+   "meta": "031a57e9-05ee-4d58-bef8-4ff33b8a857f",
+   "method": "POST",
+   "model": []
+  }
+ }
+]

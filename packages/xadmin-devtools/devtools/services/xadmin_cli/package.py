@@ -14,9 +14,11 @@ from common.core.package import (
     MANIFEST_FILENAME,
     PackageManifestError,
     Problem,
+    SettingsSchemaError,
     discover_package_records,
     load_package_manifest,
     package_dict,
+    package_settings_schema_summary,
     validate_package_manifest,
     validate_package_registry,
 )
@@ -84,7 +86,7 @@ def run_list(options: dict[str, Any]) -> CliResult:
     return result
 
 
-def _show_lines(dto: dict[str, Any]) -> list[str]:
+def _show_lines(dto: dict[str, Any], schema_summary: dict[str, Any] | None = None) -> list[str]:
     sdk = dto["sdk"]
     lines = [
         f"[xadmin package show] {dto['id']}",
@@ -96,9 +98,16 @@ def _show_lines(dto: dict[str, Any]) -> list[str]:
         f"清单：{dto['manifest_path'] or '-'}",
         f"宿主约束：{dto['host'] or '-'}",
         f"SDK：backend={sdk['backend'] or '-'}，frontend={sdk['frontend'] or '-'}",
+        f"前端：{dto['frontend']['package'] or '-'}（{dto['frontend']['mode']}）",
         f"APPS：{','.join(str(app) for app in dto['apps']) or '-'}",
         f"已注册：{'是' if dto['registered'] else '否'}",
     ]
+    if schema_summary is not None:
+        path = schema_summary.get("path") or "-"
+        if "error" in schema_summary:
+            lines.append(f"配置Schema：{path}（校验失败：{schema_summary['error']['code']}）")
+        else:
+            lines.append(f"配置Schema：{path}（{schema_summary.get('count', 0)} 项）")
     if dto["description"]:
         lines.append(f"描述：{dto['description']}")
     modules = dto["modules"]
@@ -119,6 +128,19 @@ def _show_lines(dto: dict[str, Any]) -> list[str]:
     return lines
 
 
+def _settings_schema_summary(record: Any) -> dict[str, Any] | None:
+    manifest = record.manifest
+    if not manifest.backend.settings_schema:
+        return None
+    try:
+        return package_settings_schema_summary(manifest)
+    except SettingsSchemaError as exc:
+        return {
+            "path": manifest.backend.settings_schema,
+            "error": {"code": exc.code, "message": str(exc)},
+        }
+
+
 def run_show(options: dict[str, Any]) -> CliResult:
     package_id = str(options.get("package_id") or "")
     record = next((item for item in discover_package_records() if item.manifest.id == package_id), None)
@@ -133,10 +155,17 @@ def run_show(options: dict[str, Any]) -> CliResult:
         result.error_lines.append(format_problem(problem))
         return result
     dto = package_dict(record)
-    payload: dict[str, Any] = {"ok": True, "package": dto, "modules": dto["modules"], "problems": []}
+    schema_summary = _settings_schema_summary(record)
+    payload: dict[str, Any] = {
+        "ok": True,
+        "package": dto,
+        "modules": dto["modules"],
+        "settings_schema": schema_summary,
+        "problems": [],
+    }
     result = CliResult(payload=payload)
     if not options.get("json_output"):
-        result.lines.extend(_show_lines(dto))
+        result.lines.extend(_show_lines(dto, schema_summary))
     return result
 
 

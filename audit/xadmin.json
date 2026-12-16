@@ -82,7 +82,18 @@
       ],
       "ws": [],
       "note": "",
-      "owner": "audit"
+      "owner": "audit",
+      "frontend": {
+        "views": [
+          "system/mask/**"
+        ],
+        "api": [
+          "system/mask.ts"
+        ],
+        "i18n": [
+          "mask"
+        ]
+      }
     }
   ],
   "backend": {
@@ -95,7 +106,13 @@
     "assembly": "core",
     "order": 30
   },
-  "frontend": {},
+  "frontend": {
+    "package": "@xadmin/audit-ui",
+    "mode": "bundled",
+    "i18n": "",
+    "contributions": "",
+    "extensions": ""
+  },
   "seeds": [
     "seeds"
   ],

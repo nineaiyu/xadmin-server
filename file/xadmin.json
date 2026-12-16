@@ -40,13 +40,20 @@
     "apps": [
       "file"
     ],
+    "settingsSchema": "settings.schema.json",
     "appConfigs": [
       "file.apps.FileConfig"
     ],
     "assembly": "core",
     "order": 20
   },
-  "frontend": {},
+  "frontend": {
+    "package": "@xadmin/file-ui",
+    "mode": "bundled",
+    "i18n": "",
+    "contributions": "",
+    "extensions": ""
+  },
   "seeds": [
     "seeds"
   ],

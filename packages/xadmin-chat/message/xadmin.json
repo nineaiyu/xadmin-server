@@ -37,7 +37,16 @@
         "^/ws/chat/"
       ],
       "note": "关闭后 REST、页面与 ws/chat 通道同步拦截",
-      "owner": "message"
+      "owner": "message",
+      "frontend": {
+        "views": [
+          "chat/**"
+        ],
+        "api": [
+          "chat/index.ts"
+        ],
+        "i18n": []
+      }
     }
   ],
   "backend": {
@@ -50,7 +59,13 @@
     "assembly": "core",
     "order": 130
   },
-  "frontend": {},
+  "frontend": {
+    "package": "@xadmin/message-ui",
+    "mode": "bundled",
+    "i18n": "",
+    "contributions": "",
+    "extensions": ""
+  },
   "seeds": [
     "seeds"
   ],

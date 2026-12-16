@@ -155,7 +155,7 @@ dev = [
 #     drf-spectacular 的 build_basic_type 可能返回 None / 运行期替换第三方方法）；
 #   - CI 在 lint.yml 独立 job 跑 `uv run --no-sync mypy`，配置即口径。
 python_version = "3.14"
-files = ["packages/xadmin-ai/ai", "packages/xadmin-approval/approval", "audit", "packages/xadmin-auth-extras/captcha", "packages/xadmin-common/common", "packages/xadmin-dataset/dataset", "packages/xadmin-demo/demo", "demo_seed", "examples", "file", "identity", "packages/xadmin-chat/message", "packages/xadmin-auth-extras/mfa", "notifications", "packages/xadmin-open-platform/open_platform", "server", "settings", "system", "task", "ops", "integrations", "packages/xadmin-devtools/devtools"]
+files = ["packages/xadmin-ai/ai", "packages/xadmin-approval/approval", "audit", "packages/xadmin-auth-extras/captcha", "packages/xadmin-common/common", "packages/xadmin-common/xadmin", "packages/xadmin-dataset/dataset", "packages/xadmin-demo/demo", "demo_seed", "examples", "file", "identity", "packages/xadmin-chat/message", "packages/xadmin-auth-extras/mfa", "notifications", "packages/xadmin-open-platform/open_platform", "server", "settings", "system", "task", "ops", "integrations", "packages/xadmin-devtools/devtools"]
 # 说明：受检面覆盖全部一级应用（含 system 四域拆分后的 identity / file / task / audit
 # 与条件注册的 demo_seed——2026-10-09 补齐，此前仅经 follow_imports=silent 间接分析）；
 # 新增业务 app 必须同步加入本清单（二开门禁：tests/unit/test_mypy_strict_pilot.py）。

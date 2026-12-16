@@ -24,6 +24,8 @@
 
 from typing import Any
 
+from common.core.package.removed import removed_package_apps
+
 # 等价链白名单：app → 该 app 在「四域切分之后、5.0 合并之前」的 4.x 链中的全部迁移名。
 # 合并链的初始迁移与它在表结构上等价，因此这些记录可被安全认领（删除）。
 #
@@ -112,7 +114,16 @@ def collect_migration_ledger(connection: Any) -> dict[str, Any]:
     known = legacy_chain_records()
     apps = owned_apps()
     legacy_orphan = sorted(f"{app}.{name}" for app, name in orphan & known)
-    unknown_orphan = sorted(f"{app}.{name}" for app, name in orphan - known)
+    unclassified = orphan - known
+    # 已卸载但保留数据的插件：app 不在当前迁移链（未装配），且墓碑存在记录。
+    # 这些记录来自受支持的 remove 保留语义，不等于旧版链游离记录；当前链内的 app 不做此归类，
+    # 避免过期墓碑掩盖真实的结构/迁移漂移。
+    chain_apps = {app for app, _ in expected}
+    removed_apps = removed_package_apps() - chain_apps
+    removed_plugin_records = {(app, name) for app, name in unclassified if app in removed_apps}
+    removed_plugin_orphan = sorted(f"{app}.{name}" for app, name in removed_plugin_records)
+    unknown_orphan = sorted(f"{app}.{name}" for app, name in unclassified if app not in removed_apps)
+    effective_orphan = orphan - removed_plugin_records
     applied_apps = {app for app, _ in applied}
     claimable = sorted(f"{app}.{name}" for app, name in pending if app in apps and app in applied_apps)
     return {
@@ -120,12 +131,13 @@ def collect_migration_ledger(connection: Any) -> dict[str, Any]:
         "pending": sorted(f"{app}.{name}" for app, name in pending),
         "claimable": claimable,
         # 兼容字段：游离记录全集（旧版消费者只看 orphan 时仍可工作）
-        "orphan": sorted(set(legacy_orphan) | set(unknown_orphan)),
+        "orphan": sorted(f"{app}.{name}" for app, name in orphan),
         "legacy_orphan": legacy_orphan,
+        "removed_plugin_orphan": removed_plugin_orphan,
         "unknown_orphan": unknown_orphan,
         # 游离记录所属 app 与当前链 app：用于区分「切分后旧链（5.0.x，可原地对齐）」
-        # 与「完全未知的第三方游离」（不可原地对齐）
-        "orphan_apps": sorted({app for app, _name in orphan}),
+        # 与「完全未知的第三方游离」（不可原地对齐）；已卸载插件墓碑记录不算游离特征
+        "orphan_apps": sorted({app for app, _name in effective_orphan}),
         "chain_apps": sorted({app for app, _name in expected}),
     }
 

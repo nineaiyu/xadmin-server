@@ -5,6 +5,7 @@ import hashlib
 import io
 import json
 import re
+import shutil
 import warnings
 from pathlib import Path
 
@@ -153,6 +154,63 @@ def test_purge_empty_plan_for_uninstalled_app(monkeypatch):
     assert payload["models"] == []
     assert payload["tables"] == []
     assert payload["row_counts"] == {}
+
+
+@pytest.mark.django_db
+def test_purge_resolves_removed_plugin_tombstone_dry_run_and_execute(monkeypatch, tmp_path):
+    """remove 后（墓碑保留源码/清单、app 未装配）仍可定位并 purge：干跑 + 备份 + 确认删除。"""
+
+    from django.conf import settings
+    from django.db import connection
+
+    from devtools.services.xadmin_cli import package_purge_removed as removed_runtime
+
+    repo = Path(__file__).resolve().parents[3]
+    source = repo / "examples" / "plugins" / "xadmin-demo-plugin" / "xadmin_demo_plugin"
+    tombstone_dir = tmp_path / "plugins" / ".removed" / "xadmin_demo_plugin"
+    shutil.copytree(source, tombstone_dir, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+    monkeypatch.setattr(settings, "PROJECT_DIR", str(tmp_path))
+    monkeypatch.setattr(purge, "discover_package_records", lambda: [])
+    record, tombstone = removed_runtime.resolve_removed_record("xadmin_demo_plugin")
+    assert record is not None and tombstone is not None
+
+    with removed_runtime.activate_removed_models(record, tombstone):
+        from xadmin_demo_plugin.models import PluginNote
+
+        with connection.schema_editor() as editor:
+            editor.create_model(PluginNote)
+        PluginNote.objects.create(title="墓中便签", content="内容")
+
+    code, stdout, stderr = _run("package", "purge", "xadmin_demo_plugin", "--dry-run", "--json")
+    assert code == 0, stderr
+    payload = json.loads(stdout)
+    assert payload["ok"] is True
+    assert payload["models"] == ["xadmin_demo_plugin.PluginNote"]
+    assert payload["tables"] == ["xadmin_demo_plugin_pluginnote"]
+    assert payload["row_counts"]["xadmin_demo_plugin.PluginNote"] == 1
+
+    backup_dir = tmp_path / "backups"
+    code, stdout, stderr = _run(
+        "package",
+        "purge",
+        "xadmin_demo_plugin",
+        "--backup",
+        str(backup_dir),
+        "--confirm",
+        "xadmin_demo_plugin",
+        "--json",
+    )
+    assert code == 0, stderr
+    payload = json.loads(stdout)
+    assert payload["ok"] is True
+    assert payload["deleted_rows"] >= 1
+    fixture = json.loads(Path(payload["backup"]).read_text(encoding="utf-8"))
+    assert any(item.get("model") == "xadmin_demo_plugin.pluginnote" for item in fixture)
+
+    with removed_runtime.activate_removed_models(record, tombstone):
+        from xadmin_demo_plugin.models import PluginNote
+
+        assert not PluginNote.objects.exists()
 
 
 @pytest.mark.django_db

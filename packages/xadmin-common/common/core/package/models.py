@@ -7,6 +7,14 @@ from pathlib import Path
 from typing import Any
 
 
+class PackageManifestError(ValueError):
+    """清单缺失 / 不可读 / 坏 JSON / 字段不合法（携带问题码 ``code``）。"""
+
+    def __init__(self, message: str, code: str = "XADM-PKG-102") -> None:
+        super().__init__(message)
+        self.code = code
+
+
 @dataclass(frozen=True)
 class ContractRef:
     """契约引用：契约名 + 主版本串。"""
@@ -24,6 +32,15 @@ class ContractsDeclaration:
 
 
 @dataclass(frozen=True)
+class ModuleFrontendDeclaration:
+    """模块的前端贡献声明：视图/接口归属 glob 与独占 i18n 命名空间。"""
+
+    views: tuple[str, ...] = ()
+    api: tuple[str, ...] = ()
+    i18n: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
 class ModuleDeclaration:
     """一个功能模块的清单声明。"""
 
@@ -38,6 +55,7 @@ class ModuleDeclaration:
     permissions: tuple[str, ...] = ()
     owner: str = ""
     note: str = ""
+    frontend: ModuleFrontendDeclaration = field(default_factory=ModuleFrontendDeclaration)
 
 
 @dataclass(frozen=True)
@@ -98,7 +116,7 @@ def _contract_ref_dict(ref: ContractRef) -> dict[str, str]:
 
 
 def _module_dict(module: ModuleDeclaration) -> dict[str, Any]:
-    return {
+    data: dict[str, Any] = {
         "id": module.id,
         "name": module.name,
         "level": module.level,
@@ -111,6 +129,13 @@ def _module_dict(module: ModuleDeclaration) -> dict[str, Any]:
         "owner": module.owner,
         "note": module.note,
     }
+    if module.frontend.views or module.frontend.api or module.frontend.i18n:
+        data["frontend"] = {
+            "views": list(module.frontend.views),
+            "api": list(module.frontend.api),
+            "i18n": list(module.frontend.i18n),
+        }
+    return data
 
 
 def manifest_to_dict(manifest: PackageManifest) -> dict[str, Any]:

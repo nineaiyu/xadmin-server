@@ -69,6 +69,10 @@ FULL_MEMBERS = [
     "common/settings_contract.py",
     "common/templates/notify/msg_task.html",
     "common/migrations/0001_initial.py",
+    "xadmin/__init__.py",
+    "xadmin/py.typed",
+    "xadmin/sdk/__init__.py",
+    "xadmin/testing/__init__.py",
 ]
 
 

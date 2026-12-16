@@ -101,7 +101,18 @@
         "^/ws/system/monitor/"
       ],
       "note": "关闭后主机心跳采集与资源告警周期任务一并停止",
-      "owner": "system"
+      "owner": "system",
+      "frontend": {
+        "views": [
+          "system/monitor/**"
+        ],
+        "api": [
+          "system/monitor.ts"
+        ],
+        "i18n": [
+          "systemMonitor"
+        ]
+      }
     },
     {
       "id": "search",
@@ -139,7 +150,13 @@
     "assembly": "core",
     "order": 50
   },
-  "frontend": {},
+  "frontend": {
+    "package": "@xadmin/system-ui",
+    "mode": "bundled",
+    "i18n": "",
+    "contributions": "",
+    "extensions": ""
+  },
   "seeds": [
     "seeds"
   ],

@@ -4,9 +4,20 @@
 
 新增渠道 = 在 ``CHANNEL_SPECS`` 加一条 + 在 ``backends/<module>.py`` 暴露模块级
 ``backend``；客户端加载、渲染方法注册、HTML 净化名单均由此派生，不再分别维护。
+
+渠道 spec 统一登记进内核能力注册表（``notifications.channel.<code>``）：
+内置渠道为内置能力，运行期 ``register_channel_spec`` 登记为运行期扩展能力。
 """
 
 from dataclasses import dataclass
+
+from common.core.capability import (
+    get_capability_record,
+    list_capabilities,
+    register_builtin_capability,
+    register_capability,
+    reset_capabilities,
+)
 
 
 @dataclass(frozen=True)
@@ -83,13 +94,30 @@ CHANNEL_SPECS = (
     ),
 )
 
-#: 运行期登记的扩展渠道 spec（register_channel_spec 写入；reset_channel_specs 清空）
-_EXTRA_CHANNEL_SPECS: list[ChannelSpec] = []
+#: 渠道 spec 在统一能力注册表中的命名前缀
+CHANNEL_CAPABILITY_PREFIX = "notifications.channel."
 
 
-def all_channel_specs() -> tuple["ChannelSpec", ...]:
+def channel_capability_name(code: str) -> str:
+    """渠道 code 对应的能力名（``notifications.channel.<code>``）。"""
+    return f"{CHANNEL_CAPABILITY_PREFIX}{code}"
+
+
+#: 内置渠道登记为内核内置能力（reset_capabilities 保留；运行期扩展为覆盖/新增）
+for _spec in CHANNEL_SPECS:
+    register_builtin_capability(
+        channel_capability_name(_spec.code),
+        _spec,
+        version="1",
+        package="notifications",
+        metadata={"kind": "notification.channel", "code": _spec.code},
+    )
+
+
+def all_channel_specs() -> tuple[ChannelSpec, ...]:
     """内置 + 运行期登记的全部渠道 spec（消费侧统一入口，勿直接遍历 CHANNEL_SPECS）。"""
-    return (*CHANNEL_SPECS, *_EXTRA_CHANNEL_SPECS)
+    records = list_capabilities(prefix=CHANNEL_CAPABILITY_PREFIX)
+    return tuple(record.provider for record in records.values() if isinstance(record.provider, ChannelSpec))
 
 
 def register_channel_spec(spec: "ChannelSpec") -> "ChannelSpec":
@@ -103,24 +131,33 @@ def register_channel_spec(spec: "ChannelSpec") -> "ChannelSpec":
 
     if spec.code not in BACKEND.values:
         raise ValueError(f"channel spec code {spec.code!r} not in BACKEND enum")
-    if spec.code in {item.code for item in all_channel_specs()}:
+    name = channel_capability_name(spec.code)
+    if get_capability_record(name) is not None:
         raise ValueError(f"channel spec code {spec.code!r} already declared")
-    _EXTRA_CHANNEL_SPECS.append(spec)
+    register_capability(
+        name,
+        spec,
+        version="1",
+        package="notifications",
+        metadata={"kind": "notification.channel", "code": spec.code},
+    )
     return spec
 
 
 def reset_channel_specs() -> None:
-    """清空运行期登记的渠道 spec（测试隔离用；内置清单不受影响）。"""
-    _EXTRA_CHANNEL_SPECS.clear()
+    """丢弃运行期登记的渠道 spec（测试隔离用；内置清单与内置能力不受影响）。"""
+    reset_capabilities(prefix=CHANNEL_CAPABILITY_PREFIX)
 
 
 SPEC_BY_CODE = {spec.code: spec for spec in CHANNEL_SPECS}
 
 __all__ = [
+    "CHANNEL_CAPABILITY_PREFIX",
     "CHANNEL_SPECS",
     "SPEC_BY_CODE",
     "ChannelSpec",
     "all_channel_specs",
+    "channel_capability_name",
     "register_channel_spec",
     "reset_channel_specs",
 ]

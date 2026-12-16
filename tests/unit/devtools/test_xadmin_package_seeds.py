@@ -3,6 +3,7 @@
 
 import io
 import json
+from pathlib import Path
 from types import SimpleNamespace
 
 from django.core.management import call_command
@@ -117,6 +118,38 @@ def test_builtin_packages_reconcile_clean_json():
         "files": 5,
         "ok": True,
     }
+
+
+# ---------------------------------------------------------------- 示例插件种子字段合法性
+
+
+def test_example_plugin_seed_fixtures_match_current_models():
+    """示例插件 seeds 的 fixture 字段必须是当前模型字段（陈旧字段会让 load_init_json 失败）。"""
+
+    from django.core.exceptions import FieldDoesNotExist
+
+    examples = Path(__file__).resolve().parents[3] / "examples"
+    fixtures = [path for path in sorted(examples.rglob("seeds/*.json")) if path.name != "manifest.json"]
+    assert fixtures, "未找到示例插件种子 fixture"
+    for path in fixtures:
+        items = json.loads(path.read_text(encoding="utf-8"))
+        assert isinstance(items, list), path
+        for item in items:
+            model = _model_for_fixture(item, path)
+            for field_name in item.get("fields", {}):
+                try:
+                    model._meta.get_field(field_name)
+                except FieldDoesNotExist as exc:
+                    raise AssertionError(f"{path}：{item['model']} 无字段 {field_name}") from exc
+
+
+def _model_for_fixture(item, path):
+    from django.apps import apps as django_apps
+
+    try:
+        return django_apps.get_model(item["model"])
+    except (KeyError, LookupError) as exc:
+        raise AssertionError(f"{path}：fixture 引用了未知模型 {item.get('model')!r}") from exc
 
 
 # ---------------------------------------------------------------- 五类问题码探针

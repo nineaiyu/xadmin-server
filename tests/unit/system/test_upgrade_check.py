@@ -37,6 +37,8 @@ def _report(
     orphan_apps=(),
     chain_apps=(),
     inplace=None,
+    unknown_orphan=None,
+    removed_plugin_orphan=(),
 ):
     report = {
         "migrations": {
@@ -44,7 +46,8 @@ def _report(
             "pending": list(pending),
             "orphan": list(orphan),
             "legacy_orphan": list(legacy_orphan),
-            "unknown_orphan": list(orphan),
+            "removed_plugin_orphan": list(removed_plugin_orphan),
+            "unknown_orphan": list(orphan) if unknown_orphan is None else list(unknown_orphan),
             "orphan_apps": list(orphan_apps),
             "chain_apps": list(chain_apps),
         },
@@ -75,6 +78,22 @@ class TestEvaluate:
     def test_legacy_orphan_is_reconcilable(self):
         report = _report(legacy_orphan=["system.0002_monitor_monitoralert"])
         assert evaluate(report) == ("legacy-chain-reconcilable", 0)
+
+    def test_removed_plugin_orphan_does_not_block(self):
+        """已卸载但保留数据的插件迁移记录不是未知游离记录（不判 legacy-chain）。"""
+        report = _report(
+            removed_plugin_orphan=["xadmin_demo_plugin.0001_initial"],
+            unknown_orphan=[],
+        )
+        assert evaluate(report) == ("up-to-date", 0)
+
+    def test_unknown_orphan_still_blocks_beside_removed_plugin(self):
+        """墓碑只豁免已卸载插件自己的记录，真正未知链路的游离记录仍阻断。"""
+        report = _report(
+            orphan=["legacy_app.0001_initial"],
+            removed_plugin_orphan=["xadmin_demo_plugin.0001_initial"],
+        )
+        assert evaluate(report) == ("legacy-chain", 1)
 
     def test_missing_table_marks_schema_drift(self):
         assert evaluate(_report(missing_tables=["dataset_dynamicform"])) == ("schema-drift", 1)
@@ -212,6 +231,25 @@ def _shorten(column: str = "otp_secret_key") -> None:
         cursor.execute(f"alter table identity_userinfo alter column {column} type varchar(64)")
 
 
+def _write_removed_tombstone(tmp_path, package_id, apps, version="0.1.0"):
+    """在临时 ``PROJECT_DIR/plugins/.removed/<id>/`` 写入最小墓碑清单。"""
+
+    tombstone = tmp_path / "plugins" / ".removed" / package_id
+    tombstone.mkdir(parents=True)
+    (tombstone / "xadmin.json").write_text(
+        json.dumps(
+            {
+                "schemaVersion": 2,
+                "id": package_id,
+                "name": package_id,
+                "version": version,
+                "backend": {"apps": list(apps)},
+            }
+        ),
+        encoding="utf-8",
+    )
+
+
 @pytest.mark.django_db
 class TestAgainstRealDatabase:
     def test_current_database_is_consistent(self):
@@ -287,6 +325,43 @@ class TestAgainstRealDatabase:
         assert "task.0003_periodictaskowner" in report["migrations"]["legacy_orphan"]
         assert report["migrations"]["unknown_orphan"] == []
         assert evaluate(report) == ("legacy-chain-reconcilable", 0)
+
+    def test_removed_plugin_record_is_not_legacy_chain(self, tmp_path, monkeypatch):
+        """已卸载插件（墓碑存在、app 未装配）的遗留迁移记录不阻断升级。"""
+        from django.conf import settings
+
+        _write_removed_tombstone(tmp_path, "xadmin_demo_plugin", ["xadmin_demo_plugin"])
+        monkeypatch.setattr(settings, "PROJECT_DIR", str(tmp_path))
+        MigrationRecorder(connection).record_applied("xadmin_demo_plugin", "0001_initial")
+        report = collect_report(connection)
+        assert report["migrations"]["removed_plugin_orphan"] == ["xadmin_demo_plugin.0001_initial"]
+        assert report["migrations"]["unknown_orphan"] == []
+        assert evaluate(report) == ("up-to-date", 0)
+
+    def test_removed_tombstone_does_not_mask_unknown_orphan(self, tmp_path, monkeypatch):
+        """墓碑存在时真正未知 app 的游离记录仍按 legacy-chain 阻断。"""
+        from django.conf import settings
+
+        _write_removed_tombstone(tmp_path, "xadmin_demo_plugin", ["xadmin_demo_plugin"])
+        monkeypatch.setattr(settings, "PROJECT_DIR", str(tmp_path))
+        recorder = MigrationRecorder(connection)
+        recorder.record_applied("xadmin_demo_plugin", "0001_initial")
+        recorder.record_applied("legacy_app", "0001_initial")
+        report = collect_report(connection)
+        assert report["migrations"]["removed_plugin_orphan"] == ["xadmin_demo_plugin.0001_initial"]
+        assert report["migrations"]["unknown_orphan"] == ["legacy_app.0001_initial"]
+        assert evaluate(report) == ("legacy-chain", 1)
+
+    def test_tombstone_of_installed_app_does_not_hide_real_orphan(self, tmp_path, monkeypatch):
+        """墓碑里的 app 若仍在当前迁移链内，其游离记录仍按未知链路处理（过期墓碑不豁免）。"""
+        from django.conf import settings
+
+        _write_removed_tombstone(tmp_path, "audit", ["audit"], version="1.0.0")
+        monkeypatch.setattr(settings, "PROJECT_DIR", str(tmp_path))
+        MigrationRecorder(connection).record_applied("audit", "0003_operationlog_trgm_indexes")
+        report = collect_report(connection)
+        assert report["migrations"]["removed_plugin_orphan"] == []
+        assert "audit.0003_operationlog_trgm_indexes" in report["migrations"]["unknown_orphan"]
 
 
 @pytest.mark.django_db

@@ -14,6 +14,7 @@ from packaging.version import InvalidVersion, Version
 
 from common.settings_contract import kernel_setting
 
+from .frontend import parse_module_frontend, validate_module_frontend
 from .models import (
     BackendDeclaration,
     ContractRef,
@@ -23,6 +24,8 @@ from .models import (
     ModuleDeclaration,
     PackageManifest,
 )
+from .models import PackageManifestError as PackageManifestError
+from .settings_schema import validate_manifest_settings_schema
 
 if TYPE_CHECKING:
     from .registry import Problem
@@ -73,19 +76,11 @@ _SDK_KEYS = frozenset({"backend", "frontend"})
 _CONTRACTS_KEYS = frozenset({"provides", "requires"})
 _CONTRACT_REF_KEYS = frozenset({"name", "version"})
 _MODULE_KEYS = frozenset(
-    {"id", "name", "level", "depends", "routes", "ws", "tasks", "menus", "permissions", "owner", "note"}
+    {"id", "name", "level", "depends", "routes", "ws", "tasks", "menus", "permissions", "owner", "note", "frontend"}
 )
 _BACKEND_KEYS = frozenset({"apps", "settingsSchema", "appConfigs", "assembly", "order"})
 _FRONTEND_KEYS = frozenset({"package", "mode", "i18n", "contributions", "extensions"})
 _DATA_KEYS = frozenset({"retention", "purge"})
-
-
-class PackageManifestError(ValueError):
-    """清单缺失 / 不可读 / 坏 JSON / 字段不合法（携带问题码 ``code``）。"""
-
-    def __init__(self, message: str, code: str = "XADM-PKG-102") -> None:
-        super().__init__(message)
-        self.code = code
 
 
 def host_version() -> str:
@@ -220,6 +215,7 @@ def _parse_module(item: Any, index: int, path: Path) -> ModuleDeclaration:
         permissions=_string_list(item, "permissions", path),
         owner=_optional_text(item, "owner", path),
         note=_optional_text(item, "note", path),
+        frontend=parse_module_frontend(item, context, path),
     )
 
 
@@ -434,6 +430,7 @@ def _check_modules(manifest: PackageManifest, add: Any) -> None:
         for dep in module.depends:
             if not _MODULE_ID_PATTERN.match(dep):
                 add("XADM-PKG-104", f"模块 {module.id} 的依赖 {dep!r} 不合法", module=module.id)
+        validate_module_frontend(module, add)
 
 
 def validate_package_manifest(
@@ -441,7 +438,7 @@ def validate_package_manifest(
     host_version: str = "",
     sdk_backend_version: str = "",
 ) -> list[Problem]:
-    """纯函数校验清单字段格式 / 模块 / 路径 / 契约 / 兼容区间（空串跳过版本比对）。"""
+    """校验清单字段格式 / 模块 / 路径 / 契约 / 兼容区间与声明的配置 Schema（空串跳过版本比对）。"""
 
     problems: list[Problem] = []
     package = manifest.id
@@ -460,6 +457,7 @@ def validate_package_manifest(
         if not _APP_LABEL_PATTERN.match(app):
             add("XADM-PKG-103", f"backend.apps 中的 {app!r} 不合法：须匹配 ^[a-z][a-z0-9_]*$")
     _check_backend_assembly(manifest, add)
+    problems.extend(validate_manifest_settings_schema(manifest))
     return problems
 
 

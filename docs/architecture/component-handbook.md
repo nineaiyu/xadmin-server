@@ -63,6 +63,8 @@
 | 选一个用户/部门/角色 | `api-search-user` 等（表单）或 `RePlusSearch`（独立选择器）或联想（大表搜索） |
 | 大表关联字段搜索 | `PkMultipleFilter` + `SuggestionsAction` + 前端自动 `SuggestSelect` |
 | 定时跑一件事 | `@register_as_period_task(interval=..., module=...)` |
+| 注册一个 SPI / 能力（通知渠道 / 审批渲染器 / AI 动作） | `common.core.capability`：`@capability("domain.cap")` / `register_capability` + `get_capability`（插件经 `common.plugin_sdk` 同源导出） |
+| 跨包异步解耦 / 监听扩展事件 | `common.core.events`：`emit_event("<package>.<event>", payload, version=...)` + `register_event_handler`（handler 失败隔离） |
 | 发一条多通道通知 | 消息类实例 `.publish(is_async=True)`（新渠道加 `backends/<name>.py`） |
 | 让业务走审批 | `approval_flow.engine.create_instance(biz_type=..., biz_id=...)` + 终态信号 |
 | 对外投递事件 | `packages/xadmin-open-platform/open_platform/services/webhook/delivery.py::emit_webhook_event`（事件先登记 `EVENT_CATALOG`） |
@@ -84,7 +86,9 @@
 | 值级加密 | `packages/xadmin-common/common/base/crypto.py::signer` | 敏感字段入库前 | webhook secret / AI api_key |
 | 新增缓存类 | `packages/xadmin-common/common/cache/storage.py::RedisCacheBase` | 键名过 `check_cache_keys.py` | — |
 | 周期任务 | `@register_as_period_task(module=...)` | module 归属可裁剪 | `system/tasks/` |
-| 通知渠道 | `notifications/backends/<name>.py`（模块级 `backend`） | 渠道枚举补 `BACKEND` | `notifications/backends/email.py` |
+| 通知渠道 | `notifications/backends/<name>.py`（模块级 `backend`） | 渠道枚举补 `BACKEND`；spec 经统一能力注册表可见（`notifications.channel.<code>`） | `notifications/backends/email.py` |
+| 统一能力 / SPI | `packages/xadmin-common/common/core/capability.py`（`@capability` / `register_capability` / `get_capability` / `list_capabilities`） | 名称 `<domain>.<capability>` 小写点分；重复 fail-fast，替换显式 `replace=True`；可选能力用 `get_capability(name, default)` 探测降级；`reset_capabilities` 只清运行期扩展 | `notifications/backends/specs.py`、`ai/services/actions/ai_registry.py`、`approval/services/approval_flow/biz.py` |
+| 领域事件 | `packages/xadmin-common/common/core/events.py`（`emit_event` / `register_event_handler` / `unregister_event_handler`） | 事件名 `<package>.<event>` 小写点分 + 数字 `version`；`priority` 大者先执行；handler 异常只记日志不阻断其他订阅方 | `tests/unit/common/test_events.py` |
 | 通知消息类型 | `@register_message` + `register_backend_msg` | 渲染映射补齐各渠道 | `notifications/notifications.py` |
 | Webhook 事件 | `EVENT_CATALOG` 登记 + `emit_webhook_event` | 事件契约守护测试 | `packages/xadmin-open-platform/open_platform/services/webhook/` |
 | 审批业务绑定 | `create_instance(biz_type, biz_id)` + 监听 `approval_instance_finished` | 终态信号在 `system/signal.py` | 请假业务 `approval/utils/leave.py` |

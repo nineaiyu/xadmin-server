@@ -16,6 +16,7 @@ from common.core.package import (
     DataDeclaration,
     FrontendDeclaration,
     ModuleDeclaration,
+    ModuleFrontendDeclaration,
     PackageManifest,
     PackageManifestError,
     load_package_manifest,
@@ -50,6 +51,11 @@ FULL_MANIFEST = {
             "permissions": ["api/acme-crm"],
             "owner": "acme_crm",
             "note": "CRM 模块说明",
+            "frontend": {
+                "views": ["acme/**", "shared/acme.vue"],
+                "api": ["acme.ts"],
+                "i18n": ["acmeCrm"],
+            },
         }
     ],
     "backend": {
@@ -138,6 +144,11 @@ class TestLoadPackageManifest:
         assert module.menus == ("AcmeCustomer",)
         assert module.permissions == ("api/acme-crm",)
         assert module.note == "CRM 模块说明"
+        assert module.frontend == ModuleFrontendDeclaration(
+            views=("acme/**", "shared/acme.vue"),
+            api=("acme.ts",),
+            i18n=("acmeCrm",),
+        )
         assert from_dir.backend == BackendDeclaration(
             apps=("acme_crm",),
             settings_schema="backend/settings.json",
@@ -269,6 +280,7 @@ class TestLoadPackageManifest:
             _minimal(contracts={"provides": [], "other": []}),
             _minimal(contracts={"provides": [{"name": "acme.crm", "extra": 1}]}),
             _minimal(modules=[{"id": "acme_crm", "other": 1}]),
+            _minimal(modules=[{"id": "acme_crm", "frontend": {"views": ["acme/**"], "other": 1}}]),
             _minimal(backend={"apps": ["acme_crm"], "other": 1}),
             _minimal(frontend={"mode": "bundled", "other": 1}),
             _minimal(data={"retention": "keep-on-disable", "other": 1}),
@@ -286,6 +298,9 @@ class TestLoadPackageManifest:
         "payload",
         [
             _minimal(modules=[{"id": "acme_crm", "note": 1}]),
+            _minimal(modules=[{"id": "acme_crm", "frontend": []}]),
+            _minimal(modules=[{"id": "acme_crm", "frontend": {"views": "acme/**"}}]),
+            _minimal(modules=[{"id": "acme_crm", "frontend": {"i18n": [1]}}]),
             _minimal(backend={"apps": ["acme_crm"], "appConfigs": "acme_crm.apps.AcmeConfig"}),
             _minimal(backend={"apps": ["acme_crm"], "appConfigs": [1]}),
             _minimal(backend={"apps": ["acme_crm"], "assembly": "bogus"}),
@@ -342,6 +357,7 @@ class TestLoadPackageManifest:
         assert module.level == "optional"
         assert module.owner == ""
         assert module.note == ""
+        assert module.frontend == ModuleFrontendDeclaration()
         assert manifest.backend == BackendDeclaration()
         assert manifest.backend.app_configs == ()
         assert manifest.backend.assembly == ASSEMBLY_MANUAL
@@ -369,6 +385,16 @@ class TestManifestToDict:
         assert data["contracts"]["provides"] == [{"name": "acme.crm", "version": "1"}]
         assert data["modules"][0]["owner"] == "acme_crm"
         assert data["modules"][0]["note"] == "CRM 模块说明"
+        assert data["modules"][0]["frontend"] == {
+            "views": ["acme/**", "shared/acme.vue"],
+            "api": ["acme.ts"],
+            "i18n": ["acmeCrm"],
+        }
+
+    def test_module_without_frontend_claims_omits_frontend_key(self):
+        manifest = _manifest()
+        data = manifest_to_dict(manifest)
+        assert "frontend" not in data["modules"][0]
 
 
 class TestValidatePackageManifest:
@@ -437,11 +463,21 @@ class TestValidatePackageManifest:
     def test_empty_seed_entry_reports_105(self):
         assert "XADM-PKG-105" in _codes(validate_package_manifest(_manifest(seeds=("",))))
 
-    def test_unsafe_paths_safe_relative_accepted(self):
+    def test_unsafe_paths_safe_relative_accepted(self, tmp_path):
+        (tmp_path / "seeds").mkdir()
+        (tmp_path / "seeds" / "manifest.json").write_text(
+            json.dumps({"version": 1, "app": "acme_crm", "config_keys": ["DEMO_KEY"]}), encoding="utf-8"
+        )
+        (tmp_path / "backend").mkdir()
+        (tmp_path / "backend" / "settings.json").write_text(
+            json.dumps({"version": 1, "entries": [{"key": "DEMO_KEY", "type": "string", "default": ""}]}),
+            encoding="utf-8",
+        )
         manifest = _manifest(
             backend=BackendDeclaration(apps=("acme_crm",), settings_schema="backend/settings.json"),
             frontend=FrontendDeclaration(extensions="acme-crm/v2"),
             seeds=("seeds", "backend/seeds"),
+            root=tmp_path,
         )
         assert validate_package_manifest(manifest) == []
 
@@ -483,6 +519,42 @@ class TestValidatePackageManifest:
             assembly=ASSEMBLY_CORE,
         )
         assert "XADM-PKG-103" in _codes(validate_package_manifest(_manifest(backend=length_mismatch)))
+
+    @pytest.mark.parametrize(
+        "frontend",
+        [
+            ModuleFrontendDeclaration(views=("/abs/views/**",)),
+            ModuleFrontendDeclaration(views=("views/../escape/**",)),
+            ModuleFrontendDeclaration(api=("api/***",)),
+            ModuleFrontendDeclaration(api=("api//dup.ts",)),
+        ],
+    )
+    def test_unsafe_module_frontend_globs_report_105(self, frontend):
+        manifest = _manifest(modules=(ModuleDeclaration(id="acme_crm", frontend=frontend),))
+        assert "XADM-PKG-105" in _codes(validate_package_manifest(manifest))
+
+    @pytest.mark.parametrize(
+        ("frontend", "message"),
+        [
+            (ModuleFrontendDeclaration(i18n=("bad-ns",)), "不合法"),
+            (ModuleFrontendDeclaration(i18n=("1ns",)), "不合法"),
+            (ModuleFrontendDeclaration(i18n=("acmeCrm", "acmeCrm")), "重复声明"),
+        ],
+    )
+    def test_invalid_module_frontend_i18n_reports_103(self, frontend, message):
+        manifest = _manifest(modules=(ModuleDeclaration(id="acme_crm", frontend=frontend),))
+        problems = validate_package_manifest(manifest)
+        assert "XADM-PKG-103" in _codes(problems)
+        assert any(message in problem.message for problem in problems)
+
+    def test_valid_module_frontend_claims_accepted(self):
+        frontend = ModuleFrontendDeclaration(
+            views=("acme/**", "shared/acme.vue"),
+            api=("acme.ts",),
+            i18n=("acmeCrm", "acmeExtra"),
+        )
+        manifest = _manifest(modules=(ModuleDeclaration(id="acme_crm", frontend=frontend),))
+        assert validate_package_manifest(manifest) == []
 
     def test_manual_assembly_allows_empty_or_unmatched_app_configs(self):
         manual_empty = BackendDeclaration(apps=("acme_crm",), assembly=ASSEMBLY_MANUAL)

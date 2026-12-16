@@ -60,7 +60,7 @@ WORKSPACE_MEMBERS = {
 KERNEL_MEMBER = "xadmin-common"
 # 各成员 wheel 须只收自身导入包（包目录名 = 导入名）
 EXPECTED_WHEEL_PACKAGES = {
-    "xadmin-common": ["common"],
+    "xadmin-common": ["common", "xadmin"],
     "xadmin-demo": ["demo"],
     "xadmin-devtools": ["devtools"],
     "xadmin-chat": ["message"],

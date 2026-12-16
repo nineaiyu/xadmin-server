@@ -10,16 +10,32 @@
 - 只读、异常隔离（渲染失败不影响实例详情本身）。
 """
 
+from collections.abc import Iterator
 from typing import Any
 
 from django.utils.translation import gettext_lazy as _
 
-from common.core.registry import Registry
+from common.core.capability import (
+    get_capability,
+    get_capability_record,
+    list_capabilities,
+    register_builtin_capability,
+    register_capability,
+    reset_capabilities,
+)
 from common.utils import get_logger
 
 logger = get_logger(__name__)
 
+#: biz 渲染器在统一能力注册表中的命名前缀（``approval.biz_renderer.<biz_type>``）
+BIZ_RENDERER_CAPABILITY_PREFIX = "approval.biz_renderer."
+
 MAX_FIELDS = 8
+
+
+def biz_renderer_capability_name(biz_type: str) -> str:
+    """biz_type 对应的统一能力名（``approval.biz_renderer.<biz_type>``）。"""
+    return f"{BIZ_RENDERER_CAPABILITY_PREFIX}{biz_type}"
 
 
 def _text(value: Any) -> str:
@@ -97,15 +113,70 @@ def _render_demo_book(instance: Any) -> dict[str, Any]:
     }
 
 
+#: 内置 biz_type 渲染器（登记为内核内置能力；运行期扩展写入覆盖层）
+_BUILTIN_RENDERERS: dict[str, Any] = {
+    "dform_submission": _render_dform_submission,
+    "leave": _render_leave,
+    "demo_book": _render_demo_book,
+}
+for _biz_type, _renderer in _BUILTIN_RENDERERS.items():
+    register_builtin_capability(
+        biz_renderer_capability_name(_biz_type),
+        _renderer,
+        version="1",
+        package="approval",
+        metadata={"kind": "approval.biz_renderer", "biz_type": _biz_type},
+    )
+
+
+class _BizRendererRegistry:
+    """``Registry`` 兼容视图：读写统一能力注册表 ``approval.biz_renderer.*``。"""
+
+    _name = "approval_biz_renderers"
+
+    def register(self, key: Any, value: Any, *, override: bool = False) -> None:
+        biz_type = str(key)
+        if not override and get_capability_record(biz_renderer_capability_name(biz_type)) is not None:
+            raise ValueError(f"registry {self._name!r}: key {key!r} already declared")
+        register_capability(
+            biz_renderer_capability_name(biz_type),
+            value,
+            version="1",
+            package="approval",
+            metadata={"kind": "approval.biz_renderer", "biz_type": biz_type},
+            replace=override,
+        )
+
+    def get(self, key: Any, default: Any = None) -> Any:
+        return get_capability(biz_renderer_capability_name(str(key)), default)
+
+    def reset(self) -> None:
+        reset_capabilities(prefix=BIZ_RENDERER_CAPABILITY_PREFIX)
+
+    def items(self) -> Any:
+        return {
+            name.removeprefix(BIZ_RENDERER_CAPABILITY_PREFIX): record.provider
+            for name, record in list_capabilities(prefix=BIZ_RENDERER_CAPABILITY_PREFIX).items()
+        }.items()
+
+    def keys(self) -> Any:
+        return [key for key, _value in self.items()]
+
+    def values(self) -> Any:
+        return [value for _key, value in self.items()]
+
+    def __iter__(self) -> Iterator[Any]:
+        return iter(self.keys())
+
+    def __len__(self) -> int:
+        return len(list_capabilities(prefix=BIZ_RENDERER_CAPABILITY_PREFIX))
+
+    def __contains__(self, key: object) -> bool:
+        return isinstance(key, str) and get_capability_record(biz_renderer_capability_name(key)) is not None
+
+
 #: biz_type → 摘要渲染器注册表（内置三类 + 运行期扩展，键冲突 fail-fast、可重置）
-RENDERERS = Registry(
-    "approval_biz_renderers",
-    {
-        "dform_submission": _render_dform_submission,
-        "leave": _render_leave,
-        "demo_book": _render_demo_book,
-    },
-)
+RENDERERS = _BizRendererRegistry()
 
 
 def register_biz_renderer(biz_type: str) -> Any:
@@ -138,7 +209,7 @@ def biz_summary(instance: Any) -> dict[str, Any] | None:
     if renderer is None:
         return _missing(biz_type)
     try:
-        # Registry.get 返回 Any；渲染协议固定返回摘要 dict（见 register_biz_renderer 注释）
+        # 渲染协议固定返回摘要 dict（见 register_biz_renderer 注释）
         summary: dict[str, Any] | None = renderer(instance)
         return summary
     except Exception:  # noqa: BLE001 渲染失败按不可达降级，不影响实例详情

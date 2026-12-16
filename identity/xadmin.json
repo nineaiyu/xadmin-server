@@ -135,29 +135,16 @@
       ],
       "ws": [],
       "note": "模块控制页面与接口可达；是否真正启用目录同步由 LDAP_AUTH_ENABLED 决定",
-      "owner": "identity"
-    },
-    {
-      "id": "open_platform",
-      "name": "开放平台（API 应用 + OAuth 授权码）",
-      "level": "optional",
-      "depends": [
-        "core_auth",
-        "core_log",
-        "core_open_credential",
-        "core_rbac"
-      ],
-      "menus": [
-        "IntegrationApiApp"
-      ],
-      "permissions": [],
-      "routes": [
-        "^/api/identity/api-applications",
-        "^/api/identity/open/"
-      ],
-      "ws": [],
-      "note": "个人访问令牌（PAT）属内核，不随本模块关闭",
-      "owner": "identity"
+      "owner": "identity",
+      "frontend": {
+        "views": [
+          "settings/ldap/**"
+        ],
+        "api": [],
+        "i18n": [
+          "settingLdap"
+        ]
+      }
     },
     {
       "id": "scim",
@@ -189,7 +176,13 @@
     "assembly": "core",
     "order": 10
   },
-  "frontend": {},
+  "frontend": {
+    "package": "@xadmin/identity-ui",
+    "mode": "bundled",
+    "i18n": "",
+    "contributions": "",
+    "extensions": ""
+  },
   "seeds": [
     "seeds"
   ],

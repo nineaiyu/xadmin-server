@@ -284,7 +284,14 @@ class TestPackageDict:
         assert data["sdk"] == {"backend": ">=1,<2", "frontend": "^1"}
         assert data["apps"] == ["acme_crm"]
         assert data["modules"] == [
-            {"id": "acme_crm", "name": "CRM", "level": "optional", "depends": ["core_rbac"], "owner": "acme_crm"}
+            {
+                "id": "acme_crm",
+                "name": "CRM",
+                "level": "optional",
+                "depends": ["core_rbac"],
+                "owner": "acme_crm",
+                "frontend": {"views": [], "api": [], "i18n": []},
+            }
         ]
         assert data["frontend"] == {
             "mode": "bundled",

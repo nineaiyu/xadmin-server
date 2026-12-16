@@ -17,7 +17,7 @@
   迁移内容已变化的漂移库）——人工排查；
 - ``legacy-chain``：存在不在当前代码链中的迁移记录（旧版链路），且结构差异**无法自动对齐**
   （游离记录来自未知 app / 存在阻断项）——不支持原地升级，按 ``docs/ops/upgrade-stock.md``
-  走「备份 + 清库重建 + 数据回灌」；
+  走「备份 + 清库重建 + 数据回灌」；已卸载但保留数据的插件墓碑记录单独归类，不属未知游离；
 - ``legacy-chain-reconcilable``：游离记录全部命中历史 4.x 白名单且表结构一致——该链名不对应
   任何已发布版本，判定仅作兼容保留；按标准流程升级（``migrate`` → ``post_upgrade``）。
 
@@ -147,7 +147,12 @@ def dsn_from_settings(connection: Any) -> str:
 def evaluate(report: dict[str, Any]) -> tuple[str, int]:
     """按报告判定升级路径与退出码（纯函数，便于单测覆盖各分支）。"""
     migrations, schema = report["migrations"], report["schema"]
-    unknown_orphan = migrations.get("unknown_orphan", migrations.get("orphan", []))
+    removed_plugin_orphan = set(migrations.get("removed_plugin_orphan") or [])
+    unknown_orphan = [
+        record
+        for record in migrations.get("unknown_orphan", migrations.get("orphan", []))
+        if record not in removed_plugin_orphan
+    ]
     legacy_orphan = migrations.get("legacy_orphan", [])
     # 四域切分前的旧库优先判定：它的表名与列集都与合并链不同，与「游离记录是否可认领」
     # 无关，必须先于未知游离判定给出结论（否则会被笼统报成 legacy-chain，误导用户以为
@@ -226,6 +231,7 @@ class Command(BaseCommand):
         self.stdout.write(self.style.MIGRATE_HEADING("[xadmin upgrade-check] 升级前体检（只读）"))
         self.stdout.write("-" * 64)
         legacy_orphan = migrations.get("legacy_orphan", [])
+        removed_plugin_orphan = migrations.get("removed_plugin_orphan", [])
         unknown_orphan = migrations.get("unknown_orphan", migrations.get("orphan", []))
         self.stdout.write(
             f"迁移记录：已应用 {migrations['applied']}，待应用 {len(migrations['pending'])}，"
@@ -233,6 +239,7 @@ class Command(BaseCommand):
         )
         self._detail("待应用", migrations["pending"])
         self._detail("4.x 游离记录（可认领）", legacy_orphan)
+        self._detail("已卸载插件保留记录（不阻断升级）", removed_plugin_orphan)
         self._detail("未知游离记录（不在当前代码链）", unknown_orphan)
         pre_split = schema.get("pre_split_tables") or []
         if pre_split:

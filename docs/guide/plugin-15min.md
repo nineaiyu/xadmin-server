@@ -12,7 +12,9 @@
 > **统一 CLI**：包管理使用 `python manage.py xadmin package create` / `xadmin package install` /
 > `xadmin package list` / `xadmin package validate`，模块管理使用
 > `python manage.py xadmin module list` / `show` / `clear-override`；清单统一为 v2 `xadmin.json`
-> （schemaVersion 2）。
+> （schemaVersion 2）。`uv sync` 安装后的环境可直接用等价的 `xadmin ...` console script
+> （默认 `DJANGO_SETTINGS_MODULE=server.settings`，`--json` 时 stdout 只输出单个合法 JSON，
+> 退出码与 `manage.py xadmin` 一致），容器内仍用 `python manage.py xadmin ...`。
 
 ## 一、适用对象与前置条件
 
@@ -171,22 +173,23 @@ python manage.py sync_menu_permissions --dry-run     # 期望「缺口 0 条」
 逐参数与产物默认值见 `python manage.py generate_crud --help`；
 字段 / 按钮 / 弹层等增量改法见 [recipes.md](recipes.md) 的 R1–R12。
 
-### 第 4 步：前端页（只用 `@/sdk/plugin` 稳定面）
+### 第 4 步：前端页（只用 `@xadmin/sdk` / `@/sdk/plugin` 稳定面）
 
 插件页落在宿主前端仓 `src/extensions/` 下的插件目录（该目录已被动态路由 glob 覆盖，**不用改前端路由文件**）。
-**优先从 `@/sdk/plugin` 导入**——它给出的是不会随重构移动的名字（`RePlusPage` / `DataTable` /
+**优先从 `@xadmin/sdk` 导入**（兼容别名 `@/sdk/plugin`，两者指向同一门面文件与同一模块实例）——
+它给出的是不会随重构移动的名字（`RePlusPage` / `DataTable` /
 `addDialog` / `addDrawer` / `BaseApi` / 契约类型）；直接引用组件内部实现路径属危险面。
 
 ```ts
 // src/extensions/<前端目录>/utils/api.ts
-import { BaseApi } from "@/sdk/plugin";
+import { BaseApi } from "@xadmin/sdk";
 
 export const noteApi = new BaseApi("/api/my_notes/note");
 ```
 
 ```tsx
 // src/extensions/<前端目录>/utils/hook.tsx
-import { defineListPage } from "@/sdk/plugin";
+import { defineListPage } from "@xadmin/sdk";
 
 import { noteApi } from "./api";
 
@@ -199,7 +202,7 @@ export function useMyNotes() {
 ```vue
 <!-- src/extensions/<前端目录>/index.vue -->
 <script lang="ts" setup>
-import { RePlusPage } from "@/sdk/plugin";
+import { RePlusPage } from "@xadmin/sdk";
 
 import { useMyNotes } from "./utils/hook";
 

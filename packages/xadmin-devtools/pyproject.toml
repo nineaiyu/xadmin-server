@@ -20,6 +20,10 @@ dependencies = [
     "pyyaml>=6,<7",
 ]
 
+# 统一 CLI 独立入口：等价 `python manage.py xadmin ...`（console script 装进宿主环境）
+[project.scripts]
+xadmin = "devtools.services.xadmin_cli.entrypoint:main"
+
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"

@@ -21,8 +21,7 @@ PAGE_MAJORITY_RATIO = 0.8
 
 
 def _normalize_prefix(prefix: str) -> str:
-    value = prefix.strip().strip("/")
-    return f"{value}/" if value else ""
+    return prefix.strip().strip("/")
 
 
 def _normalize_path(path: str) -> str:
@@ -61,7 +60,7 @@ def prefix_conflicts(manifests: dict[str, SeedManifest]) -> list[tuple[str, tupl
 def _owner_by_prefix(path: str, prefix_index: Sequence[tuple[str, str]]) -> str | None:
     normalized = _normalize_path(path)
     for prefix, app in prefix_index:
-        if normalized.startswith(prefix):
+        if normalized == prefix or normalized.startswith(f"{prefix}/"):
             return app
     return None
 

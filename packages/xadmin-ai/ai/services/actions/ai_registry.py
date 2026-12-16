@@ -32,6 +32,13 @@ from typing import Any
 from django.apps import apps as django_apps
 from django.core.exceptions import ImproperlyConfigured
 
+from common.core.capability import (
+    get_capability_record,
+    list_capabilities,
+    register_capability,
+    reset_capabilities,
+    unregister_capability,
+)
 from common.utils import get_logger
 
 logger = get_logger(__name__)
@@ -40,6 +47,8 @@ logger = get_logger(__name__)
 DISCOVERY_MODULE = "ai_declarations"
 #: 识别的声明变量（``AI_ACTIONS`` 为新约定；两个读写分桶兼容代码生成器产物）
 DECLARATION_ATTRS = ("AI_ACTIONS", "AI_READ_ACTIONS", "AI_WRITE_ACTIONS")
+#: AI 动作在统一能力注册表中的命名前缀
+AI_ACTION_CAPABILITY_PREFIX = "ai.action."
 
 
 def _declared_specs(module: Any, module_path: str) -> dict[str, Any]:
@@ -74,8 +83,30 @@ def _app_declarations(app_config: Any) -> dict[str, Any]:
     return _declared_specs(module, module_path)
 
 
-#: 运行期登记的扩展动作（register_action 写入；reset_action_specs_cache 一并清空）
-_EXTRA_ACTIONS: dict[str, Any] = {}
+def action_capability_name(key: str) -> str:
+    """AI 动作 key 对应的统一能力名（``ai.action.<key>``）。"""
+    return f"{AI_ACTION_CAPABILITY_PREFIX}{key}"
+
+
+def _register_action_capability(
+    key: str,
+    spec: Any,
+    *,
+    origin: str,
+    app_label: str = "",
+    replace: bool = False,
+) -> None:
+    metadata: dict[str, Any] = {"kind": "ai.action", "origin": origin, "key": key}
+    if app_label:
+        metadata["app"] = app_label
+    register_capability(
+        action_capability_name(key),
+        spec,
+        version="1",
+        package="ai",
+        replace=replace,
+        metadata=metadata,
+    )
 
 
 def register_action(spec: Any) -> Any:
@@ -88,35 +119,54 @@ def register_action(spec: Any) -> Any:
     key = str(getattr(spec, "key", None) or (spec.get("key") if isinstance(spec, dict) else "") or "")
     if not key:
         raise ImproperlyConfigured("AI 动作必须携带 key")
-    if key in _EXTRA_ACTIONS:
-        raise ImproperlyConfigured(f"AI 动作 key 重复：{key}（register_action）")
     # 与声明文件（ai_declarations.py）的冲突同样即时 fail-fast：静默登记会让
     # 冲突延迟到首个工具目录构建才爆（此时故障定位已远离登记点）
     for app_config in django_apps.get_app_configs():
         if key in _app_declarations(app_config):
             raise ImproperlyConfigured(f"AI 动作 key 重复：{key}（与声明文件 {app_config.name} 冲突）")
-    _EXTRA_ACTIONS[key] = spec
+    if get_capability_record(action_capability_name(key)) is not None:
+        raise ImproperlyConfigured(f"AI 动作 key 重复：{key}（register_action）")
+    _register_action_capability(key, spec, origin="runtime")
     action_specs.cache_clear()
     _invalidate_contract_cache()
     return spec
 
 
+def _sync_declared_actions() -> None:
+    """把各应用声明同步进统一能力注册表（与运行期登记合并；冲突 fail-fast）。"""
+    declared_names: set[str] = set()
+    for app_config in django_apps.get_app_configs():
+        for key, spec in _app_declarations(app_config).items():
+            name = action_capability_name(key)
+            existing = get_capability_record(name)
+            if existing is not None:
+                origin = existing.metadata.get("origin")
+                if origin == "runtime" or (
+                    origin == "declaration" and existing.metadata.get("app") != app_config.label
+                ):
+                    raise ImproperlyConfigured(f"AI 动作 key 重复：{key}")
+            _register_action_capability(
+                key, spec, origin="declaration", app_label=app_config.label, replace=existing is not None
+            )
+            declared_names.add(name)
+    # 声明热改（应用裁剪/声明删除）后清理失效声明镜像；运行期登记保留
+    for name, record in list_capabilities(prefix=AI_ACTION_CAPABILITY_PREFIX).items():
+        if record.metadata.get("origin") == "declaration" and name not in declared_names:
+            unregister_capability(name)
+
+
 @lru_cache(maxsize=1)
 def action_specs() -> dict[str, Any]:
     """全量动作注册表（各应用声明 + 运行期登记合并；key 排序保证多环境一致）。"""
+    _sync_declared_actions()
     merged: dict[str, Any] = {}
-    for source in (dict(_iter_app_declarations()), dict(_EXTRA_ACTIONS)):
-        for key, spec in source.items():
-            if key in merged:
-                raise ImproperlyConfigured(f"AI 动作 key 重复：{key}")
-            merged[key] = spec
+    for name, record in list_capabilities(prefix=AI_ACTION_CAPABILITY_PREFIX).items():
+        key = str(record.metadata.get("key") or name[len(AI_ACTION_CAPABILITY_PREFIX) :])
+        if key in merged:
+            raise ImproperlyConfigured(f"AI 动作 key 重复：{key}")
+        merged[key] = record.provider
     logger.debug("ai action registry discovered: %s actions", len(merged))
     return dict(sorted(merged.items()))
-
-
-def _iter_app_declarations() -> Any:
-    for app_config in django_apps.get_app_configs():
-        yield from _app_declarations(app_config).items()
 
 
 def _invalidate_contract_cache() -> None:
@@ -128,6 +178,6 @@ def _invalidate_contract_cache() -> None:
 
 def reset_action_specs_cache() -> None:
     """清空发现缓存与运行期登记（测试 / 声明热改后的显式重建入口）。"""
-    _EXTRA_ACTIONS.clear()
+    reset_capabilities(prefix=AI_ACTION_CAPABILITY_PREFIX)
     action_specs.cache_clear()
     _invalidate_contract_cache()
