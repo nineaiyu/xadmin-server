@@ -128,9 +128,9 @@ uv run python manage.py xadmin runtime install /tmp/my_notes-0.1.0.xadminpkg --e
 ```
 
 说明：`xadmin runtime <动作>` 在**当前 CLI 进程**内完成发现 / 校验 / 加载或热更新，并把启用意图持久化到
-`<root>/.runtime-state.json`。要让**长驻服务进程**启动时加载并持续监听变化，请在服务进程环境设置
-`XADMIN_PLUGIN_RUNTIME_WATCH=1`（Django 启动时 `sync()` + 文件轮询；pytest / `migrate` / `test` /
-`xadmin` / `load_init_json` 等命令自动跳过），或由宿主调用 `get_runtime_host().sync()`。
+`<root>/.runtime-state.json`。**长驻服务进程默认启用**启动期 `sync()` + 文件轮询（`XADMIN_PLUGIN_RUNTIME_WATCH`
+缺省开启，显式设 `0/false/no/off` 可关闭；pytest / `migrate` / `test` / `xadmin` / `load_init_json` 等命令自动跳过），
+因此服务运行中执行 `xadmin runtime enable/disable/reload/install/upgrade` 或修改 `plugins_runtime` 文件后自动热生效；也可由宿主显式调用 `get_runtime_host().sync()`。
 
 **验收命令清单**：
 
@@ -247,7 +247,7 @@ def on_unload(ctx: Any) -> None: ...
 | 本地开发 | `xadmin dev <插件目录>`（缺省监听）或 `--interval <秒>` | 文件变化（忽略 `__pycache__` / `.git` / `node_modules` / `*.pyc`）触发管理器 `reload()`，输出 `reload` 事件 |
 | 托管重载 | `xadmin runtime reload <id> --json` | 重新读取磁盘清单与 `plugin.py`；失败回滚旧版本；保留启用状态 |
 | 托管启停 | `xadmin runtime enable <id>` / `disable <id>` | 写状态文件并同步；失败回滚状态文件 |
-| 托管自动监听 | 服务进程环境设 `XADMIN_PLUGIN_RUNTIME_WATCH=1` | 启动时 `sync()` + 后台轮询（默认 1 秒）；文件变化重载、状态文件变化对账 |
+| 托管自动监听 | 默认开启（`XADMIN_PLUGIN_RUNTIME_WATCH=0` 可关闭） | 启动时 `sync()` + 后台轮询（默认 1 秒）；文件变化重载、状态文件变化对账 |
 | 离线包升级 | 改代码 / 提升 `version` → `package build --output ... --force` → `xadmin runtime upgrade <包> --json` | 覆盖落盘并保留启用状态；版本变化触发热更新、同版本重装触发热重载 |
 | 热卸载 | `xadmin runtime disable <id>`；或删除插件目录后 `sync` | 清理注册（扩展点 / 事件 / 能力 / 服务）并卸载模块；无残留 |
 | 前端 runtime 扩展 | `await reloadRuntimeExtension(id, options?)` / `unloadRuntimeExtension(id)` | 新版本完整成功后才替换旧版本；失败保留旧版本；同 id 串行执行 |
@@ -287,8 +287,8 @@ uv run python manage.py xadmin runtime upgrade /tmp/my_notes-0.2.0.xadminpkg --j
 | `runtime` 报 `XADM-PKG-203/206/207` | `requires` 依赖缺失 / host 或 SDK 区间不匹配 / 依赖成环 | 补齐依赖插件、修正 `host` / `sdk.backend`、打破环 |
 | `runtime install` 报 `XADM-PKG-409` | 目标已存在且未 `--force`，或状态文件 / 替换失败 | 升级用 `runtime upgrade`；重装加 `--force` |
 | `runtime install/upgrade` 报 `XADM-PKG-401/402/403` | 归档损坏 / 校验和或 sbom 不一致 / 签名或密钥失败 | 重建归档；核对 `--key` 公钥与签名私钥 |
-| `xadmin dev` 后插件未在长驻服务生效 | 未开启启动期同步 / 未调用宿主 `sync()`；CLI 只在当前进程加载 | 服务进程设置 `XADMIN_PLUGIN_RUNTIME_WATCH=1`，或由宿主调用 `get_runtime_host().sync()` |
-| 修改 `plugins_runtime` 文件后服务未重载 | 未开 `XADMIN_PLUGIN_RUNTIME_WATCH=1`，或改动在忽略目录（`__pycache__` 等） | 开启 watcher 或手动 `runtime reload <id>` |
+| `xadmin dev` 后插件未在长驻服务生效 | 服务进程显式关闭了 watcher（`XADMIN_PLUGIN_RUNTIME_WATCH=0`），或服务与 CLI 指向不同 `XADMIN_PLUGIN_RUNTIME_DIR` | 取消禁用并确认根目录一致，或由宿主调用 `get_runtime_host().sync()` |
+| 修改 `plugins_runtime` 文件后服务未重载 | 显式关闭 `XADMIN_PLUGIN_RUNTIME_WATCH=0`，或改动在忽略目录（`__pycache__` 等） | 开启 watcher 或手动 `runtime reload <id>` |
 | 路线 A：菜单不出现 / 接口 404 | 未重启进程或 `XADMIN_APPS` 未写入 | `xadmin package list --json` 看 `registered`；重启服务进程 |
 | 路线 A：非超管 403 | 权限点未入库 | `sync_menu_permissions --update-seed` → `load_init_json` → `--dry-run` 缺口 0 |
 | `widget` 模板报 `XADM-PKG-001` | 缺前端仓根或与 `--no-frontend` 同用 | 传 `--frontend-root` 或放到同级 `xadmin-client`；去掉 `--no-frontend` |

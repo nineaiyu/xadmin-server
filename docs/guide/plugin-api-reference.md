@@ -345,8 +345,8 @@ extensions=None, sandbox_manager=None, metadata=None)`；
 | 省略 | 既有 v2 骨架（无 `plugin.py`） | 找到前端仓根时生成扩展页 | 无 `permissions`；`sandbox` 省略（默认） |
 
 **环境变量**：`XADMIN_PLUGIN_RUNTIME_DIR`（运行时根目录，缺省 `<PROJECT_DIR>/plugins_runtime`）；
-`XADMIN_PLUGIN_RUNTIME_WATCH`（`1/true/yes/on` 开启 Django 启动期 `sync()` + 文件轮询，pytest 与 `migrate` / `test` /
-`xadmin` / `load_init_json` 等命令自动跳过，默认关闭）。
+`XADMIN_PLUGIN_RUNTIME_WATCH`（Django 启动期 `sync()` + 文件轮询，**默认开启**；显式设 `0/false/no/off` 关闭；
+pytest 与 `migrate` / `test` / `xadmin` / `load_init_json` 等命令自动跳过）。
 
 ## 十一、前端 `@xadmin/sdk` 新增 API
 

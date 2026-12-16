@@ -285,8 +285,8 @@ degraded=True` 并保留 `error` / `error_type` / `timed_out` / `circuit_open` �
   比较根目录快照（忽略 `__pycache__` / `.git` / `node_modules` / `*.pyc` / `*.pyo` / `.DS_Store` / 符号链接），
   有变化时 `reload_changed()`：`sync()` 后对已存在且变更的插件调用 `reload`；单个失败隔离。
   `stop_watcher()` 以 `Event` 及时退出并 `join`。
-- **启动期接入**：`DevtoolsConfig.ready()` 调用 `maybe_start_runtime_watch()`；仅当
-  `XADMIN_PLUGIN_RUNTIME_WATCH` 为 `1/true/yes/on`、非 pytest、非命令跳过清单（`migrate` / `test` /
+- **启动期接入**：`DevtoolsConfig.ready()` 调用 `maybe_start_runtime_watch()`；**默认开启**
+  （显式 `XADMIN_PLUGIN_RUNTIME_WATCH=0/false/no/off` 关闭）、非 pytest、非命令跳过清单（`migrate` / `test` /
   `xadmin` / `load_init_json` 等）时执行 `sync()` + `start_watcher()`，并登记 `atexit` 停止线程；
   任何启动期异常只记日志，绝不阻断宿主启动。
 
@@ -301,7 +301,7 @@ degraded=True` 并保留 `error` / `error_type` / `timed_out` / `circuit_open` �
 | 权限拒绝 | fail-closed：`XADM-PKG-410`；宿主上下文（无插件安全上下文）直接放行；`dev_mode` 不自动提权 |
 | 清单校验 | 登记、加载、热更新、归档安装前均校验清单（含 `permissions` / `sandbox`）；未知顶层/子字段仍拒收（`XADM-PKG-102`） |
 | 归档与签名 | `.xadminpkg` 安装前校验条目路径安全、sbom/校验和、清单兼容与可选 Ed25519 签名（`--key`）；解包写入临时目录后原子替换，失败不破坏旧目录 |
-| 启动期热加载默认关闭 | 未设 `XADMIN_PLUGIN_RUNTIME_WATCH` 时零副作用；watcher 为后台 daemon 线程，退出经 `atexit` 停止 |
+| 启动期热加载默认开启 | watcher 为后台 daemon 线程（默认 1s 轮询，根目录不存在时空转），退出经 `atexit` 停止；显式 `XADMIN_PLUGIN_RUNTIME_WATCH=0` 可关闭，pytest 与管理命令自动跳过 |
 | 状态文件容错 | 损坏/缺失回退空启用列表；写入失败返回 `XADM-PKG-409` 并回滚；未知 id 不删除 |
 | 前端 runtime 扩展 | 清单严格白名单、安全相对路径、同源 URL、SHA-256 校验和；热重载失败保留旧版本；同 id 加载/重载串行执行 |
 
