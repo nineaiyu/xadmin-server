@@ -27,11 +27,20 @@
 > `check_doc_size.py` 的单篇豁免随之移除；2026-10-23 ~ 2026-10-30 批次记录已于
 > 2026-12-10 滚动归档（移入工作区 `_delete/2026-12-10-dev-tasks-archive/`，可恢复），
 > 为 12-08 ~ 12-10 新批次腾出预算；2026-12-07 前端超长函数拆分批次记录已于 2026-12-14
-> 滚动归档（移入工作区 `_delete/2026-12-14-dev-tasks-archive/`，可恢复）。
+> 滚动归档（移入工作区 `_delete/2026-12-14-dev-tasks-archive/`，可恢复）；2026-12-05 两条快照记录
+> 已于 2026-12-16 滚动归档（移入工作区 `_delete/2026-12-16-dev-tasks-archive/`，可恢复）。
 >
 > 2026-12-07 起各批共用验证口径（vitest / typecheck / lint / `check:*` / 行数门禁 / 构建与首屏体积预算，
 > E2E 双浏览器 + `smoke`）；各批验证行只记差异。
 
+- **2026-12-16 插件化收尾与质量基线（server/client/installer，已提交未推送）**：完成 open-platform 阶段 2 种子与模块归属迁出
+  （ownership 裸前缀修正）、前端 runtime 扩展共享运行时 import map 与可交互示例、T53 远端验证及 2 个缺陷修复（示例插件种子
+  `deleted_at`、remove 墓碑与 upgrade_check/purge 衔接）、集中 SPI/Capability 与领域事件（通知渠道/AI 动作/审批渲染器）、
+  `file` 配置 Schema 试点、`xadmin` CLI 与 `xadmin.sdk`/`@xadmin/sdk`、模块清单单源生成。验证：后端全量 pytest 退出码 0、
+  ruff/mypy 1202 文件通过、21 项门禁全过、`package validate/seeds` 18 包 0 问题、模块 23；前端 750 文件 5179 用例 +
+  typecheck/lint/29 项门禁/build 通过；开发镜像重建后裸 exec/CLI/健康检查通过；`workspace_health --tier fast` 0 fail；
+  T52：双浏览器 matrix 905 passed（1 webkit 组合用例隔离复跑通过、2 flaky 重试通过）、visual 26/26、a11y 全档 PASS、
+  perf 通过（welcome 首次 LCP 抖动重试通过）。残余与边界见巡检报告 §47.4。
 - **2026-12-15 巡检**：pages 71/71；a11y 三档+深层交互全绿，转硬门禁。
 - **2026-12-15 优化/重构第三批**：大屏列表 733→6.2KB/20 行、数据集列表 −87.6%（裁 filters/ordering）；
   权限点列表 SQL 27→6、9 条常量重复清零；新增重复 SQL 守具；a11y 深层暗色全绿。
@@ -96,31 +105,6 @@
   修复导入弹窗多选文件时保留的那份被解析两次（表头解析与模板列表各多发一次请求）。
 - **2026-12-06 前端热点拆分（测试先行）**：`RePureTableBar`、列表页工具栏、`ImportData` 按职责拆分（契约不变）；
   补挂载级特征测试 134 例与 E2E `table-bar`；超长函数基线 47→46；修复列序重排把选择列甩到队尾的缺陷。
-- **2026-12-05 5.0.x 原地升级批次（遗留开发项收口）**：①**对齐器扩展**——补列改走 Django `add_field`
-  （字段级索引 / 外键 / 默认值回填与 `migrate` 同语义），新增「缺失迁移的减法/变更」执行（删旧列 /
-  删旧唯一约束 / 安全扩宽，两阶段处理新表）、安全加宽判定（`varchar(n)→varchar(m)`/`→text`）。
-  ②**判定**：`upgrade_check` 对「切分后旧链（5.0.x）」判 `legacy-inplace-capable`（联合
-  `orphan_apps ⊆ chain_apps` + 只读预演），安装器复用既有「探询 → 预演 → 确认 → 执行」链路。
-  ③**样本库生成器**：支持切分后 tag（自动发现 app / 模型存根 / 迁移内业务模块导出 / 三方 app 表），
-  `legacy_sample_db.py --tag v5.0.2` 可产出真实结构样本库。④**实测**：v5.0.2 样本库对齐后与全新安装
-  列 / 索引 / 约束 0 差异、数据与主键保留、`migrate` 无待应用、`post_upgrade` 通过；对齐与二次执行
-  幂等。⑤**守护**：`TestPostSplitAlignment` 3 例 + `test_upgrade_check` post-split 判定 5 例；文档
-  （ADR-103 / upgrade-stock / upgrade-5.0 / FAQ / 4x-to-5x / CHANGELOG / 文档站 / 安装器提示）口径同步。
-- **2026-12-05 依赖窗口 + 发版准备批次**：① **Django 6.0.8 → 6.0.11**——6.0.9 / 6.0.10 / 6.0.11 三个安全发布均漏升
-  （6.0.11 含 2 个 high）；发布清单「6.0 线已退出安全支持」的前提更正，ADR-004 追加复审；**`pip-audit` / OSV 对 Django 公告
-  不可见**（只登记 commit 区间、无 PyPI 版本区间），审计零漏洞不能替代人工核对官方发布说明。同批 `tornado` 6.6 → 6.6.2
-  （低危开放重定向，补丁此前只合进 main）；client `dompurify` 3.4.17 → 3.5.1、`vue-i18n` 11.4.14 → 11.4.25
-  （`pnpm audit --prod` high 0 / moderate 1，剩 `i18next` 传递依赖登记接受项）。② **Node 26 LTS 转正落地**（v26.14.0）：
-  `.nvmrc` / `Dockerfile-base` / `engines` / CI 6 处同步；**官方 Node 26 镜像不再自带 corepack**（容器实测），改
-  `npm i -g pnpm@11.25.0`；安装器 `base-images.yml` 登记 `node:26.14.0-slim`（待 `sync-base-image-mirror`）。
-  ③ **存量库升级口径**：补 ADR-103；`upgrade_check` 新增列定义漂移守护；真实 v5.0.2 库实测判定 `legacy-chain`
-  （清库重建），删孤儿记录后由缺列兜底为 `schema-drift`（两路都拦）；**5.0.x 原地升级可行性已验证**——通用对齐器可补
-  16 列 / 4 表并重写账本，剩 3 处列宽加宽、3 个 CHECK、约 6 个索引、1 个外键、2 个过时唯一对象需扩展，列为后续批次；
-  4.2.5 样本库在重建基线上原地对齐通过（14 改名 / 182 列 / 57 索引 / 22 约束，数据保全；样本 fixture 缺 admin 账本
-  导致收尾 migrate 报已存在，属生成器缺口）。④ **发版准备 5.1.0**：版本号 8 处同步、CHANGELOG `[Unreleased]` 重写。
-  ⑤ 验证：后端全量 pytest 通过（1 例 xdist 时序抖动，隔离复跑通过）；文档事实 33 条全绿；`makemigrations --check` 无漂移；
-  跨仓一致性 fast 档全绿；client 与 E2E 结果见本批收口记录。
-
 ## 一、近期待办（2026-10 ~ 2026-11）
 
 | # | 事项 | 验收 / 触发口径 |

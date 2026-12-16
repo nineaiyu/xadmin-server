@@ -141,3 +141,15 @@ xadmin-server/packages/
 | **T52 本地质量基线** | 全量双浏览器 E2E matrix（fresh 重置独立库）、visual、a11y（页级/交互/深层及暗色硬门禁）、perf 基线比对；按 `e2e/README.md` 分诊，若为本批改动回归则最小修复并补测 | 各模式结论与证据；无未登记失败；不擅自 `visual:update`/`perf:update` |
 | **T53 ubuntu-test Linux 验证** | 在 `ubuntu-test` 干净机（Ubuntu 24.04 + Docker，仅 3.4G 可用磁盘）上验证安装器端到端：生产镜像安装、容器健康与裸 exec 导入、`config profile` 预设切换、`.xadminpkg` 离线包 `verify/install/upgrade/remove`、主程序 `upgrade` 与备份/回滚指引、清理全部测试数据后恢复机器原状 | 安装/升级/包生命周期证据；清理后容器/镜像/网络/卷/目录无残留且磁盘恢复；不改动机器上既有 hive 服务数据 |
 | **T54 open-platform 抽取设计** | 针对蓝图目标包 `xadmin-open-platform`（`open_platform` / `webhook` / `oauth_server`）产出可执行抽取设计：现状文件/符号清单与耦合面、契约/SPI 导出清单、清单/种子/路由/权限归属、模型与迁移不变量边界、分阶段步骤与测试验收；登记 `docs/plans/README.md` | 文档门禁通过；明确第一阶段可安全实施的范围与不可迁模型边界 |
+
+## 8. 执行结果（2026-12-16 收尾）
+
+- **T52 质量基线**：已执行并登记巡检报告 §47.3——双浏览器 matrix 905 passed（1 个 webkit dashboard 组合用例隔离复跑通过、
+  2 个 flaky 重试通过、68 skipped）、visual 26/26、a11y 五档全 PASS、perf 通过（welcome 首次 LCP 环境抖动重试通过），
+  未修改快照/基线。
+- **T53 Linux 验证**：在 `ubuntu-test` 干净机完成安装/预设切换/离线包/升级与清理（现场恢复基线、hive 服务零影响）；
+  发现 2 个真实缺陷并已修复（示例插件种子 `deleted_at`、remove 墓碑与 `upgrade_check`/`purge` 衔接，安装器
+  `9_package.sh` 同步），缺陷修复后未再上远端复跑完整链路（见巡检报告 §47.4 边界）。
+- **T54 设计落地**：阶段 0+1（契约门面、`packages/xadmin-open-platform` 建包、开放平台与 Webhook 代码/路由/任务迁入）
+  与阶段 2（ownership 前缀修正、种子与模块声明归属迁出）已完成并通过全量测试/门禁；阶段 3（shim 清理、契约提供方切换、
+  可选 `oauth_server` 拆分）按设计后置。
