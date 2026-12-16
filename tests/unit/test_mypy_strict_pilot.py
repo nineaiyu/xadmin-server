@@ -56,6 +56,7 @@ PROMOTED_APPS = [
     "ai",
     "system",
     "identity",
+    "open_platform",
 ]
 
 

@@ -25,7 +25,7 @@ from django.utils.translation import gettext_lazy as _
 from common.base.crypto import signer
 from common.utils import get_logger
 from common.utils.outbound import validate_outbound_config_url
-from task.services.webhook.events import EVENT_CATALOG
+from open_platform.services.webhook.events import EVENT_CATALOG
 
 logger = get_logger(__name__)
 
@@ -110,7 +110,7 @@ def build_payload(event: str, data: dict[str, Any] | None = None) -> dict[str, A
 
 def dispatch_deliveries(deliveries: Any) -> None:
     """把已落库的投递交给异步任务（单条失败不阻断其余投递）。"""
-    from task.webhook_tasks import dispatch_deliver_webhook
+    from open_platform.webhook_tasks import dispatch_deliver_webhook
 
     for delivery in deliveries:
         try:
@@ -130,7 +130,7 @@ def send_test_delivery(subscription: Any) -> tuple[bool, Any]:
     """
     from django.core.exceptions import ValidationError as DjangoValidationError
 
-    from task.models.webhook import WebhookDelivery
+    from task.contracts import WebhookDelivery
 
     if not subscription.is_active:
         return False, _("Subscription is inactive, enable it before testing")
@@ -161,7 +161,7 @@ def emit_webhook_event(event: str, data: dict[str, Any]) -> int:
         if event not in EVENT_CATALOG:
             logger.warning("emit unknown webhook event: %s", event)
             return 0
-        from task.models.webhook import WebhookDelivery, WebhookSubscription
+        from task.contracts import WebhookDelivery, WebhookSubscription
 
         # events 为 JSON 列表：支持 JSON contains 的引擎把事件匹配下推 DB
         # （jsonb @> / JSON_CONTAINS），只拉命中的订阅；SQLite/Oracle 无该

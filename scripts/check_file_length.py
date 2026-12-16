@@ -43,6 +43,7 @@ SCAN_DIRS = sorted(
         "packages/xadmin-dataset/dataset",
         "packages/xadmin-ai/ai",
         "packages/xadmin-approval/approval",
+        "packages/xadmin-open-platform/open_platform",
         "packages/xadmin-auth-extras/mfa",
         "packages/xadmin-auth-extras/captcha",
         "system",

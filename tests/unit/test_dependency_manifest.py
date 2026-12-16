@@ -54,6 +54,7 @@ WORKSPACE_MEMBERS = {
     "xadmin-ai": "packages/xadmin-ai",
     "xadmin-approval": "packages/xadmin-approval",
     "xadmin-auth-extras": "packages/xadmin-auth-extras",
+    "xadmin-open-platform": "packages/xadmin-open-platform",
 }
 # 内核成员：动态版本（版本事实源在 common/__init__.py），与静态版本的官方 app 成员区分
 KERNEL_MEMBER = "xadmin-common"
@@ -67,6 +68,7 @@ EXPECTED_WHEEL_PACKAGES = {
     "xadmin-ai": ["ai"],
     "xadmin-approval": ["approval"],
     "xadmin-auth-extras": ["mfa", "captcha"],
+    "xadmin-open-platform": ["open_platform"],
 }
 
 

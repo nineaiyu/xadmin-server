@@ -8,12 +8,12 @@
 
 import pytest
 from django.utils import timezone
+from open_platform.services.webhook import encrypt_secret
 from rest_framework.test import APIClient
 
 from audit.models.log import OperationLog
 from identity.models.token import PersonalAccessToken
 from task.models.webhook import WebhookDelivery, WebhookSubscription
-from task.services.webhook import encrypt_secret
 
 pytestmark = pytest.mark.django_db
 

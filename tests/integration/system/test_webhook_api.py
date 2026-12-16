@@ -16,9 +16,7 @@ import pytest
 from django.core.exceptions import ValidationError
 from django.test import RequestFactory
 from django.utils.translation import gettext as _
-
-from task.models.webhook import WebhookDelivery, WebhookSubscription
-from task.services.webhook import (
+from open_platform.services.webhook import (
     EVENT_CATALOG,
     decrypt_secret,
     emit_webhook_event,
@@ -26,6 +24,8 @@ from task.services.webhook import (
     sign_payload,
     validate_url,
 )
+
+from task.models.webhook import WebhookDelivery, WebhookSubscription
 
 pytestmark = pytest.mark.django_db
 

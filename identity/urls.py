@@ -7,7 +7,8 @@ URL 前缀与 app 对齐：``/api/identity/...``；Menu.path 权限点、前端 
 """
 
 from django.conf import settings
-from django.urls import path, re_path
+from django.urls import re_path
+from open_platform.urls import open_urlpatterns, register_identity
 from rest_framework.routers import SimpleRouter
 
 from common.core.routers import NoDetailRouter
@@ -48,21 +49,10 @@ from identity.views.auth.reset import ResetPasswordAPIView
 from identity.views.auth.rule import PasswordRulesAPIView
 from identity.views.auth.token import RefreshTokenAPIView, TempTokenAPIView
 from identity.views.auth.verify_code import SendVerifyCodeAPIView
-from identity.views.open.open import ApiApplicationTokenAPIView, ApiApplicationViewSet
-from identity.views.open.open_oauth import (
-    OpenOAuthApproveAPIView,
-    OpenOAuthAuthorizeAPIView,
-    OpenOAuthRevokeAPIView,
-    OpenOAuthTokenAPIView,
-)
 from identity.views.search.dept import SearchDeptViewSet
 from identity.views.search.post import SearchPostViewSet
 from identity.views.search.role import SearchRoleViewSet
 from identity.views.search.user import SearchUserViewSet
-from identity.views.user.authorized_app import (
-    AuthorizedApplicationViewSet,
-    MyAuthorizedApplicationViewSet,
-)
 from identity.views.user.directory import DirectoryViewSet
 from identity.views.user.token import PersonalAccessTokenViewSet
 from identity.views.user.userinfo import UserInfoViewSet
@@ -145,8 +135,6 @@ router_url: list[str] = []
 # 个人用户信息
 no_detail_router.register("userinfo", UserInfoViewSet, basename="userinfo")
 router.register("personal-access-tokens", PersonalAccessTokenViewSet, basename="personal_access_token")
-router.register("my-authorized-applications", MyAuthorizedApplicationViewSet, basename="my_authorized_application")
-router.register("authorized-applications", AuthorizedApplicationViewSet, basename="authorized_application")
 
 # 系统组织与认证相关路由
 router.register("user", UserViewSet, basename="user")
@@ -168,16 +156,9 @@ router.register("search/role", SearchRoleViewSet, basename="SearchRole")
 router.register("search/dept", SearchDeptViewSet, basename="SearchDept")
 router.register("search/post", SearchPostViewSet, basename="SearchPost")
 
-# 开放平台应用：client-credentials 应用管理与回调测试
-router.register("api-applications", ApiApplicationViewSet, basename="api_application")
+# 开放平台：API 应用管理与已授权应用视图由 open_platform 包注册（原 path / basename 不变）
+register_identity(router)
 
 urlpatterns = no_auth_url + auth_url + router_url + router.urls + no_detail_router.urls
-# 开放平台换发端点：匿名可达（白名单），凭 client_secret 换 PAT 凭证
-urlpatterns += [path("open/token", ApiApplicationTokenAPIView.as_view())]
-# 开放平台 OAuth 授权码：authorize/approve 需登录态，token/revoke 匿名可达
-urlpatterns += [
-    path("open/oauth/authorize", OpenOAuthAuthorizeAPIView.as_view()),
-    path("open/oauth/approve", OpenOAuthApproveAPIView.as_view()),
-    path("open/oauth/token", OpenOAuthTokenAPIView.as_view()),
-    path("open/oauth/revoke", OpenOAuthRevokeAPIView.as_view()),
-]
+# 开放平台换发与 OAuth 端点：匿名可达（白名单）由视图 / 路由层决定
+urlpatterns += open_urlpatterns()

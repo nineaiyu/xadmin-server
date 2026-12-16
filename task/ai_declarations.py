@@ -96,32 +96,6 @@ AI_ACTIONS = {
         params={},
         modules=("task_center",),
     ),
-    # ---- Webhook 订阅 ----
-    "webhook.list": api_action(
-        key="webhook.list",
-        label=_("List webhook subscriptions"),
-        description=_("Outbound webhook subscriptions (target URL, subscribed events, enabled state)"),
-        method="GET",
-        path="/api/task/webhooks/subscriptions",
-        params={},
-        modules=("task_center", "webhook"),
-    ),
-    "webhook.deliveries": api_action(
-        key="webhook.deliveries",
-        label=_("List webhook deliveries"),
-        description=_("Delivery history of outbound webhooks (event, status, attempts, response code)"),
-        method="GET",
-        path="/api/task/webhooks/deliveries",
-        params={
-            "status": {
-                "type": "string",
-                "required": False,
-                "in": IN_QUERY,
-                "description": "Filter by delivery status keyword",
-            }
-        },
-        modules=("task_center", "webhook"),
-    ),
     # ---- 任务中心（跨类型统一视图 + 协作取消 + 白名单重跑） ----
     "task.unified_list": api_action(
         key="task.unified_list",

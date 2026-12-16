@@ -16,20 +16,28 @@ ai 等业务域此前直读 ``identity.models``（用户/角色的自由文本�
 from typing import TYPE_CHECKING, Any
 
 __all__ = [
+    "ApiApplication",  # noqa: F822
+    "ApiApplicationGrant",  # noqa: F822
     "DeptInfo",  # noqa: F822
     "DeptManagerAssignment",  # noqa: F822
     "FLAVOR_PRESETS",  # noqa: F822
     "FLAVOR_REQUIRED_KEYS",  # noqa: F822
     "OAuthError",  # noqa: F822
+    "OAuthRefreshToken",  # noqa: F822
+    "PersonalAccessToken",  # noqa: F822
     "Post",  # noqa: F822
     "REQUIRED_KEYS",  # noqa: F822
     "UserInfo",  # noqa: F822
     "UserRole",  # noqa: F822
+    "action_of_code",  # noqa: F822
     "build_login_capabilities",  # noqa: F822
     "clean_expired_sessions",  # noqa: F822
+    "clean_ip_allowlist",  # noqa: F822
+    "clean_scope_entries",  # noqa: F822
     "disable_expired_accounts",  # noqa: F822
     "discovery_metadata",  # noqa: F822
     "expire_stale_sessions",  # noqa: F822
+    "grant_options_for_user",  # noqa: F822
     "force_logout_user",  # noqa: F822
     "get_active_superuser_queryset",  # noqa: F822
     "get_active_user_pk_by_username",  # noqa: F822
@@ -51,9 +59,13 @@ __all__ = [
     "resolve_user",
     "rp_id_and_origin",  # noqa: F822
     "scan_account_risks",  # noqa: F822
+    "scope_display_value",  # noqa: F822
+    "scope_entry",  # noqa: F822
+    "scope_options_for_user",  # noqa: F822
     "search_user_options",  # noqa: F822
     "serialize_user_info",  # noqa: F822
     "username_map",
+    "validate_grant_payload",  # noqa: F822
     "validate_providers",  # noqa: F822
     "verify_assertion",  # noqa: F822
     "websocket_session_logout",  # noqa: F822
@@ -61,12 +73,24 @@ __all__ = [
 
 # 惰性再导出表：契约名 -> 提供方模块（身份服务面与身份工具面）
 _LAZY_EXPORTS = {
+    "ApiApplication": "identity.models.token",
+    "ApiApplicationGrant": "identity.models.token",
     "DeptInfo": "identity.models",
     "DeptManagerAssignment": "identity.models",
+    "OAuthRefreshToken": "identity.models.token",
+    "PersonalAccessToken": "identity.models.token",
     "Post": "identity.models",
     "UserInfo": "identity.models",
     "UserRole": "identity.models",
+    "action_of_code": "identity.utils.api_grant_catalog",
     "build_login_capabilities": "identity.services.auth_capabilities",
+    "clean_ip_allowlist": "identity.utils.ip_allowlist",
+    "clean_scope_entries": "identity.serializers.token",
+    "grant_options_for_user": "identity.utils.api_grant_catalog",
+    "scope_display_value": "identity.utils.pat_scope",
+    "scope_entry": "identity.utils.pat_scope",
+    "scope_options_for_user": "identity.utils.pat_scope",
+    "validate_grant_payload": "identity.utils.api_grant_catalog",
     "get_active_superuser_queryset": "identity.services",
     "get_active_user_pk_by_username": "identity.services",
     "get_superusers": "identity.services",
@@ -107,6 +131,11 @@ if TYPE_CHECKING:
     from identity.models import Post as Post  # noqa: F401
     from identity.models import UserInfo as UserInfo  # noqa: F401
     from identity.models import UserRole as UserRole  # noqa: F401
+    from identity.models.token import ApiApplication as ApiApplication  # noqa: F401
+    from identity.models.token import ApiApplicationGrant as ApiApplicationGrant  # noqa: F401
+    from identity.models.token import OAuthRefreshToken as OAuthRefreshToken  # noqa: F401
+    from identity.models.token import PersonalAccessToken as PersonalAccessToken  # noqa: F401
+    from identity.serializers.token import clean_scope_entries as clean_scope_entries  # noqa: F401
     from identity.services import get_active_superuser_queryset as get_active_superuser_queryset  # noqa: F401
     from identity.services import get_active_user_pk_by_username as get_active_user_pk_by_username  # noqa: F401
     from identity.services import get_superusers as get_superusers  # noqa: F401
@@ -123,6 +152,10 @@ if TYPE_CHECKING:
     from identity.utils.account_expiry import disable_expired_accounts as disable_expired_accounts  # noqa: F401
     from identity.utils.account_expiry import notify_expiring_accounts as notify_expiring_accounts  # noqa: F401
     from identity.utils.account_risk import scan_account_risks as scan_account_risks  # noqa: F401
+    from identity.utils.api_grant_catalog import action_of_code as action_of_code  # noqa: F401
+    from identity.utils.api_grant_catalog import grant_options_for_user as grant_options_for_user  # noqa: F401
+    from identity.utils.api_grant_catalog import validate_grant_payload as validate_grant_payload  # noqa: F401
+    from identity.utils.ip_allowlist import clean_ip_allowlist as clean_ip_allowlist  # noqa: F401
     from identity.utils.oauth import REQUIRED_KEYS as REQUIRED_KEYS  # noqa: F401
     from identity.utils.oauth import OAuthError as OAuthError  # noqa: F401
     from identity.utils.oauth import get_providers as get_providers  # noqa: F401
@@ -132,6 +165,9 @@ if TYPE_CHECKING:
     from identity.utils.oauth_flavors import FLAVOR_PRESETS as FLAVOR_PRESETS  # noqa: F401
     from identity.utils.oauth_flavors import FLAVOR_REQUIRED_KEYS as FLAVOR_REQUIRED_KEYS  # noqa: F401
     from identity.utils.oidc import discovery_metadata as discovery_metadata  # noqa: F401
+    from identity.utils.pat_scope import scope_display_value as scope_display_value  # noqa: F401
+    from identity.utils.pat_scope import scope_entry as scope_entry  # noqa: F401
+    from identity.utils.pat_scope import scope_options_for_user as scope_options_for_user  # noqa: F401
     from identity.utils.session import clean_expired_sessions as clean_expired_sessions  # noqa: F401
     from identity.utils.session import expire_stale_sessions as expire_stale_sessions  # noqa: F401
     from identity.utils.session import force_logout_user as force_logout_user  # noqa: F401

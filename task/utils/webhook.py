@@ -1,12 +1,12 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
-"""兼容 shim：出站 Webhook 实现已迁至 ``task.services.webhook``。
+"""兼容 shim：出站 Webhook 实现已迁至 ``open_platform.services.webhook``。
 
 保留本模块供二开与旧测试继续 ``from task.utils.webhook import ...``；
-新增代码请直接从 ``task.services.webhook`` 导入。
+新增代码请直接从 ``open_platform.contracts`` 导入。
 """
 
-from task.services.webhook import (
+from open_platform.contracts import (
     EVENT_CATALOG,
     MAX_ATTEMPTS,
     RETRY_BASE_SECONDS,

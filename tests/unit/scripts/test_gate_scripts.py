@@ -861,6 +861,7 @@ class TestBroadExceptions:
         module = load_gate("broad_gate_scan_face", "check_broad_exceptions")
         assert {
             "packages/xadmin-approval/approval",
+            "packages/xadmin-open-platform/open_platform",
             "packages/xadmin-dataset/dataset",
             "packages/xadmin-ai/ai",
             "task",

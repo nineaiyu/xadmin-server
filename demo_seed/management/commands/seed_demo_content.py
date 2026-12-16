@@ -366,8 +366,8 @@ class Command(BaseCommand):
         if ApiApplication.objects.filter(name=APP_NAME).exists():
             self.stdout.write("demo api application already exists, skip")
             return
-        # 延迟导入：避免模块加载期依赖视图层
-        from identity.views.open.open import build_callback_secret, build_client_credentials
+        # 延迟导入：避免模块加载期依赖开放平台实现
+        from open_platform.contracts import build_callback_secret, build_client_credentials
 
         client_id, _raw_secret, secret_hash, secret_prefix = build_client_credentials()
         _callback_raw, callback_encrypted = build_callback_secret()

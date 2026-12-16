@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""官方包清单（17 个内置 app 的 xadmin.json）与清单驱动装配守护。"""
+"""官方包清单（18 个内置 app 的 xadmin.json）与清单驱动装配守护。"""
 
 import json
 from pathlib import Path
@@ -26,7 +26,7 @@ from server.settings import apps as apps_module
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 OFFICIAL_LABELS = tuple(sorted(package.id for package in load_official_packages(REPO_ROOT)))
-NO_MODULE_APPS = {"settings", "mfa", "captcha", "integrations", "demo_seed"}
+NO_MODULE_APPS = {"settings", "mfa", "captcha", "integrations", "demo_seed", "open_platform"}
 
 
 def _class_name(package_id):
@@ -87,10 +87,10 @@ class TestOfficialManifests:
         assert payload["kind"] == "official"
         assert payload["version"] == "1.0.0"
 
-    def test_loads_17_official_packages_without_problems(self):
+    def test_loads_18_official_packages_without_problems(self):
         packages = load_official_packages(REPO_ROOT)
 
-        assert len(packages) == 17
+        assert len(packages) == 18
         assert {package.id for package in packages} == set(OFFICIAL_LABELS)
         total_modules = 0
         for package in packages:
@@ -108,7 +108,7 @@ class TestOfficialManifests:
 
     def test_backend_metadata_assembly_rules(self):
         packages = {package.id: package for package in load_official_packages(REPO_ROOT)}
-        assert len(packages) == 17
+        assert len(packages) == 18
         core_configs = []
         non_core = {}
         for package_id, package in packages.items():
@@ -118,7 +118,7 @@ class TestOfficialManifests:
                 core_configs.append((package.backend.order, package.id, package.backend.app_configs[0]))
             else:
                 non_core[package_id] = package.backend.assembly
-        assert len(core_configs) == 15
+        assert len(core_configs) == 16
         assert non_core == {"demo": ASSEMBLY_XADMIN_APPS, "demo_seed": ASSEMBLY_DEMO_SEED}
         core_configs.sort()
         assert [item[1] for item in core_configs] == [
@@ -126,6 +126,7 @@ class TestOfficialManifests:
             "file",
             "audit",
             "task",
+            "open_platform",
             "system",
             "approval",
             "ai",

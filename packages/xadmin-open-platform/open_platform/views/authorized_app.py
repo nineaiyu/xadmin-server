@@ -22,8 +22,8 @@ from common.core.modelset import ListAction
 from common.core.modelset.base import BaseViewSet
 from common.core.response import ApiResponse
 from common.swagger.utils import get_default_response_schema
-from identity.models import ApiApplication, OAuthRefreshToken, PersonalAccessToken
-from identity.serializers.authorized_app import AuthorizedApplicationSerializer
+from identity.contracts import ApiApplication, OAuthRefreshToken, PersonalAccessToken
+from open_platform.serializers.authorized_app import AuthorizedApplicationSerializer
 
 OAUTH_ACCESS_PREFIX = "oauth:"
 

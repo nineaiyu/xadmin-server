@@ -2,11 +2,11 @@
 # -*- coding: utf-8 -*-
 """出站 Webhook 服务面：事件目录（events）+ 投递/签名/重试（delivery）。
 
-对外统一从本包导入（``from task.services.webhook import emit_webhook_event``）；
-``task.utils.webhook`` 保留为兼容 shim，旧引用不破。
+对外统一从本包导入（``from open_platform.services.webhook import emit_webhook_event``）；
+``task.utils.webhook`` 与 ``task.services`` 保留兼容出口，旧引用不破。
 """
 
-from task.services.webhook.delivery import (
+from open_platform.services.webhook.delivery import (
     MAX_ATTEMPTS,
     RETRY_BASE_SECONDS,
     RETRY_MAX_SECONDS,
@@ -21,7 +21,12 @@ from task.services.webhook.delivery import (
     sign_payload,
     validate_url,
 )
-from task.services.webhook.events import EVENT_CATALOG, event_catalog_payload, get_event_label, validate_events
+from open_platform.services.webhook.events import (
+    EVENT_CATALOG,
+    event_catalog_payload,
+    get_event_label,
+    validate_events,
+)
 
 __all__ = [
     "EVENT_CATALOG",

@@ -34,9 +34,9 @@ from common.core.modelset import (
 from common.core.response import ApiResponse
 from common.swagger.utils import get_default_response_schema
 from common.utils import get_logger
-from task.models.webhook import WebhookDelivery, WebhookSubscription
-from task.serializers.webhook import WebhookDeliverySerializer, WebhookSubscriptionSerializer
-from task.services.webhook import encrypt_secret, event_catalog_payload, send_test_delivery
+from open_platform.serializers.webhook import WebhookDeliverySerializer, WebhookSubscriptionSerializer
+from open_platform.services.webhook import encrypt_secret, event_catalog_payload, send_test_delivery
+from task.contracts import WebhookDelivery, WebhookSubscription
 
 logger = get_logger(__name__)
 
@@ -125,7 +125,7 @@ class WebhookDeliveryViewSet(
         delivery = self.get_object()
         if delivery.status not in ("exhausted", "failed"):
             return ApiResponse(code=1001, detail=_("Only failed or exhausted deliveries can be retried"))
-        from task.webhook_tasks import dispatch_deliver_webhook
+        from open_platform.webhook_tasks import dispatch_deliver_webhook
 
         with transaction.atomic():
             # 行锁内复核状态（并发下可能已被其他请求或到期的旧任务改写）

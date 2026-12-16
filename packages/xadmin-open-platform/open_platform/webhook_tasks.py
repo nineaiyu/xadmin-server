@@ -25,7 +25,13 @@ from django.utils import timezone
 from common.celery.decorator import register_as_period_task
 from common.utils import get_logger
 from common.utils.outbound import pinned_request
-from task.services.webhook import MAX_ATTEMPTS, RETRY_BASE_SECONDS, RETRY_MAX_SECONDS, decrypt_secret, sign_payload
+from open_platform.services.webhook import (
+    MAX_ATTEMPTS,
+    RETRY_BASE_SECONDS,
+    RETRY_MAX_SECONDS,
+    decrypt_secret,
+    sign_payload,
+)
 
 logger = get_logger(__name__)
 
@@ -46,7 +52,7 @@ def _post(client: Any, url: Any, body: bytes, headers: dict[str, Any]) -> Any:
     白名单放行），再把连接目标固定为已校验 IP（防 DNS rebinding）；
     注入客户端路径（测试离线桩）保持原样调用，不做固定连接。
     """
-    from task.services.webhook import loopback_allowed, outbound_allowed_hosts
+    from open_platform.services.webhook import loopback_allowed, outbound_allowed_hosts
 
     merged_headers = {"Content-Type": "application/json", **headers}
     try:
@@ -79,7 +85,7 @@ def _post(client: Any, url: Any, body: bytes, headers: dict[str, Any]) -> Any:
 
 def _finish_success(delivery: Any, subscription: Any, claimed_generation: int, result_fields: dict[str, Any]) -> int:
     """成功投递收尾：条件更新（代际不匹配则作废）+ 清空历史失败。"""
-    from task.models.webhook import WebhookDelivery
+    from task.contracts import WebhookDelivery
 
     updated = WebhookDelivery.objects.filter(pk=delivery.pk, generation=claimed_generation).update(
         status="success", next_retry_at=None, **result_fields
@@ -107,7 +113,7 @@ def deliver_webhook(self: Any, delivery_id: str, generation: int | None = None) 
     派发（人工 retry / 新一轮重试）超越，静默丢弃以防重复投递；未携带
     generation 的历史消息按有效处理（滚动升级兼容）。
     """
-    from task.models.webhook import WebhookDelivery
+    from task.contracts import WebhookDelivery
     from task.notifications import WebhookFailedMessage
 
     # 领取：行锁内校验代际号并记住领取值，锁在 HTTP 投递前释放，
@@ -203,7 +209,7 @@ def dispatch_deliver_webhook(delivery_id: str, countdown: int | None = None) -> 
     投递——重置/建行与代际递增同事务落库，worker 读到的一定是已提交的
     代际号，不会把新任务误判为旧代际。
     """
-    from task.models.webhook import WebhookDelivery
+    from task.contracts import WebhookDelivery
 
     with transaction.atomic():
         locked = WebhookDelivery.objects.select_for_update().filter(pk=delivery_id).first()
@@ -256,7 +262,7 @@ def sweep_expired_webhook_retries() -> int:
     """
     from django.utils import timezone as dj_timezone
 
-    from task.models.webhook import WebhookDelivery
+    from task.contracts import WebhookDelivery
 
     due = list(
         WebhookDelivery.objects.filter(status=WebhookDelivery.Status.FAILED, next_retry_at__lte=dj_timezone.now())

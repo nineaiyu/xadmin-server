@@ -238,7 +238,7 @@ AI_ACTIONS = {
         path="/api/identity/online/force-logout",
         params={"user_pk": {"type": "user", "required": True, "in": "body", "description": "Target user pk"}},
     ),
-    # ---- 岗位 / 登录策略 / 账号巡检 / 开放平台（只读） ----
+    # ---- 岗位 / 登录策略 / 账号巡检 / 个人访问令牌（只读） ----
     "post.list": api_action(
         key="post.list",
         label=_("List positions"),
@@ -262,17 +262,6 @@ AI_ACTIONS = {
         method="GET",
         path="/api/identity/account-risks",
         params={},
-    ),
-    "api_app.list": api_action(
-        key="api_app.list",
-        label=_("List open platform applications"),
-        description=_("Open platform applications (name, client id, scopes, rate limit, enabled state)"),
-        method="GET",
-        path="/api/identity/api-applications",
-        params={
-            "name": {"type": "string", "required": False, "in": IN_QUERY, "description": "Application name keyword"}
-        },
-        modules=("open_platform",),
     ),
     "pat.list": api_action(
         key="pat.list",

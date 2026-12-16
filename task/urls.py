@@ -9,6 +9,7 @@ URL 前缀与 app 对齐：``/api/task/...``（定时任务原 ``tasks/`` 注册
 模块裁剪 ModuleSpec 的 routes 正则已同步平移。
 """
 
+from open_platform.urls import register_task
 from rest_framework.routers import SimpleRouter
 
 from task.views.admin.export import ExportRecordViewSet
@@ -20,7 +21,6 @@ from task.views.task import (
     TaskExecutionViewSet,
 )
 from task.views.task_center import SystemTaskCenterViewSet
-from task.views.webhook import WebhookDeliveryViewSet, WebhookSubscriptionViewSet
 
 app_name = "task"
 
@@ -39,8 +39,7 @@ router.register("executions", TaskExecutionViewSet, basename="task_execution")
 router.register("interval", IntervalScheduleViewSet, basename="interval_schedule")
 # 任务中心：三类记录统一列表 + 取消 / 重跑
 router.register("unified", SystemTaskCenterViewSet, basename="task_center")
-# 出站 Webhook
-router.register("webhooks/subscriptions", WebhookSubscriptionViewSet, basename="webhook-subscription")
-router.register("webhooks/deliveries", WebhookDeliveryViewSet, basename="webhook-delivery")
+# 出站 Webhook（视图实现与注册在 open_platform 包，原 path / basename 不变）
+register_task(router)
 
 urlpatterns = router.urls

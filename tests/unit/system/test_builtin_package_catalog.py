@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""官方包清单守护：17 个内置 app 的清单元数据与 INSTALLED_APPS 装配快照。"""
+"""官方包清单守护：18 个内置 app 的清单元数据与 INSTALLED_APPS 装配快照。"""
 
 from pathlib import Path
 from types import SimpleNamespace
@@ -36,6 +36,7 @@ EXPECTED_CORE_APP_CONFIGS = (
     "file.apps.FileConfig",
     "audit.apps.AuditConfig",
     "task.apps.TaskConfig",
+    "open_platform.apps.OpenPlatformConfig",
     "system.apps.SystemConfig",
     "approval.apps.ApprovalConfig",
     "ai.apps.AiConfig",
@@ -81,25 +82,25 @@ def config_stub(monkeypatch):
     return stub
 
 
-def test_official_manifest_files_cover_17_packages():
+def test_official_manifest_files_cover_18_packages():
     manifest_files = official_manifest_files(REPO_ROOT)
-    assert len(manifest_files) == 17
+    assert len(manifest_files) == 18
     assert {path.parent.name for path in manifest_files} == set(OFFICIAL_LABELS)
 
 
-def test_official_manifests_have_17_unique_apps():
-    assert len(OFFICIAL_PACKAGES) == 17
-    assert len({package.id for package in OFFICIAL_PACKAGES}) == 17
-    assert len(OFFICIAL_LABELS) == 17
+def test_official_manifests_have_18_unique_apps():
+    assert len(OFFICIAL_PACKAGES) == 18
+    assert len({package.id for package in OFFICIAL_PACKAGES}) == 18
+    assert len(OFFICIAL_LABELS) == 18
     configs = [config for package in OFFICIAL_PACKAGES for config in package.backend.app_configs]
-    assert len(configs) == len(set(configs)) == 17
+    assert len(configs) == len(set(configs)) == 18
     for package in OFFICIAL_PACKAGES:
         assert package.backend.apps == (package.id,)
         assert package.backend.app_configs == (f"{package.id}.apps.{_class_name(package.id)}Config",)
 
 
 def test_core_catalog_matches_assembly_order():
-    assert len(CORE_PACKAGES) == 15
+    assert len(CORE_PACKAGES) == 16
     assert CORE_APP_CONFIGS == EXPECTED_CORE_APP_CONFIGS
     non_core = {
         package.id: package.backend.app_configs[0]
@@ -127,7 +128,7 @@ def test_installed_apps_snapshot_without_optional_apps(config_stub):
     assert tuple(installed) == EXPECTED_INSTALLED_APPS
     assert len(installed) == len(set(installed))
     core_start = installed.index("django.contrib.staticfiles") + 1
-    assert tuple(installed[core_start : core_start + 15]) == CORE_APP_CONFIGS == EXPECTED_CORE_APP_CONFIGS
+    assert tuple(installed[core_start : core_start + 16]) == CORE_APP_CONFIGS == EXPECTED_CORE_APP_CONFIGS
 
 
 def test_xadmin_apps_appended_before_common(config_stub):
@@ -171,13 +172,13 @@ def test_debug_and_debug_dev_enable_demo_seed_and_daphne(config_stub):
 def test_official_package_registry_validates_without_problems():
     records = discover_package_records()
 
-    assert len(records) == len(OFFICIAL_LABELS) == 17
+    assert len(records) == len(OFFICIAL_LABELS) == 18
     assert set(OFFICIAL_LABELS) <= {record.manifest.id for record in records}
     assert {record.source for record in records} == {"xadmin.json"}
     assert validate_package_registry(records) == []
 
 
-def test_xadmin_package_validate_cli_reports_17_packages_ok():
+def test_xadmin_package_validate_cli_reports_18_packages_ok():
     import io
     import json
 
@@ -187,7 +188,7 @@ def test_xadmin_package_validate_cli_reports_17_packages_ok():
     call_command("xadmin", "package", "validate", "--json", stdout=out, stderr=err)
 
     payload = json.loads(out.getvalue())
-    assert payload == {"ok": True, "checked": 17, "problems": []}
+    assert payload == {"ok": True, "checked": 18, "problems": []}
 
 
 def test_package_registry_summary_uses_current_host_and_sdk(monkeypatch):

@@ -67,7 +67,7 @@
 - 用户页签：只看本人，撤销只失效当前用户的授权链；
 - 撤销只动 OAuth 授权链（refresh + 关联 access + `oauth:` PAT），**不动应用 owner
   的 client-credentials 凭证**（`name` 前缀 `app:`）；应用停用 / 过期时仍展示状态并允许撤销；
-- 端点在 `identity/views/user/authorized_app.py`：
+- 端点在 `packages/xadmin-open-platform/open_platform/views/authorized_app.py`：
   - 管理员：`GET /api/identity/authorized-applications`（`list:AuthorizedApplication`）、
     `POST /api/identity/authorized-applications/{id}/revoke`（`revoke:AuthorizedApplication`）；
   - 用户：`GET /api/identity/my-authorized-applications`、

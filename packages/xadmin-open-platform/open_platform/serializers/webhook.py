@@ -11,8 +11,8 @@ from rest_framework import serializers
 from common.core.auth.credentials import SENSITIVE_KEY_PATTERN
 from common.core.oplog_recorder import desensitize_payload
 from common.core.serializers import BaseModelSerializer
-from task.models.webhook import WebhookDelivery, WebhookSubscription
-from task.services.webhook import encrypt_secret, validate_events, validate_url
+from open_platform.services.webhook import encrypt_secret, validate_events, validate_url
+from task.contracts import WebhookDelivery, WebhookSubscription
 
 
 class WebhookSubscriptionSerializer(BaseModelSerializer):

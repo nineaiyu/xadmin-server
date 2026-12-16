@@ -168,8 +168,7 @@ class TestAuthorizeFlow:
     def test_legacy_plain_code_exchange_fails_closed(self, auth_client, superuser):
         """历史缓存中的 plain 授权码：兑换一律失败（不再按 plain 比对，fail-closed）。"""
         from django.core.cache import cache
-
-        from identity.services.open_oauth import _code_cache_key
+        from open_platform.services.open_oauth import _code_cache_key
 
         application = _create_application(auth_client)
         verifier = "legacy-plain-verifier"
@@ -246,7 +245,7 @@ class TestAuthorizationCodeBindingOrder:
         """并发换码：对手已抢先消费（原子消费返回 None）→ 本次一律 invalid_grant。"""
         application = _create_application(auth_client)
         approved = _approve(auth_client, application)
-        monkeypatch.setattr("identity.services.open_oauth.consume_authorize_code", lambda code: None)
+        monkeypatch.setattr("open_platform.services.open_oauth.consume_authorize_code", lambda code: None)
         resp = _exchange(application, approved["code"])
         assert resp.status_code == 400
         assert resp.data["data"]["error"] == "invalid_grant"
@@ -256,7 +255,7 @@ class TestAuthorizationCodeBindingOrder:
         application = _create_application(auth_client)
         approved = _approve(auth_client, application)
         monkeypatch.setattr(
-            "identity.services.open_oauth.consume_authorize_code",
+            "open_platform.services.open_oauth.consume_authorize_code",
             lambda code: {"application_pk": "tampered-app", "redirect_uri": CALLBACK, "user_pk": 1},
         )
         resp = _exchange(application, approved["code"])
@@ -267,7 +266,7 @@ class TestAuthorizationCodeBindingOrder:
         """并发单胜者：同一授权码被 8 个并发消费者争抢，只有一个拿到载荷。"""
         import threading
 
-        from identity.services.open_oauth import consume_authorize_code, issue_authorize_code
+        from open_platform.services.open_oauth import consume_authorize_code, issue_authorize_code
 
         class _StubApplication:
             pk = "144b0b32-2fd8-4a3d-9f3d-52f3a1b9a1c0"

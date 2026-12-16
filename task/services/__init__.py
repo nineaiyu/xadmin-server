@@ -44,11 +44,20 @@ __all__ = [
     "emit_webhook_event",  # noqa: F822
     "deliver_webhook",  # noqa: F822
     "EVENT_CATALOG",  # noqa: F822
+    "MAX_ATTEMPTS",  # noqa: F822
+    "RETRY_BASE_SECONDS",  # noqa: F822
+    "RETRY_MAX_SECONDS",  # noqa: F822
+    "build_payload",  # noqa: F822
     "decrypt_secret",  # noqa: F822
+    "dispatch_deliveries",  # noqa: F822
     "encrypt_secret",  # noqa: F822
+    "event_catalog_payload",  # noqa: F822
+    "get_event_label",  # noqa: F822
     "sign_payload",  # noqa: F822
     "outbound_allowed_hosts",  # noqa: F822
     "loopback_allowed",  # noqa: F822
+    "send_test_delivery",  # noqa: F822
+    "validate_events",  # noqa: F822
     "validate_url",  # noqa: F822
     # 进度契约
     "update_progress",  # noqa: F822
@@ -76,15 +85,24 @@ _LAZY_EXPORTS = {
     "WebhookDelivery": "task.models",
     "CeleryTaskRecordModel": "task.models",
     "DisplayRelatedField": "common.core.fields",  # 展示增强关联字段已下沉内核（task 侧保留再导出）
-    "emit_webhook_event": "task.services.webhook",
-    "deliver_webhook": "task.webhook_tasks",
-    "EVENT_CATALOG": "task.services.webhook",
-    "decrypt_secret": "task.services.webhook",
-    "encrypt_secret": "task.services.webhook",
-    "sign_payload": "task.services.webhook",
-    "outbound_allowed_hosts": "task.services.webhook",
-    "loopback_allowed": "task.services.webhook",
-    "validate_url": "task.services.webhook",
+    "emit_webhook_event": "open_platform.services.webhook",
+    "deliver_webhook": "open_platform.webhook_tasks",
+    "EVENT_CATALOG": "open_platform.services.webhook",
+    "MAX_ATTEMPTS": "open_platform.services.webhook",
+    "RETRY_BASE_SECONDS": "open_platform.services.webhook",
+    "RETRY_MAX_SECONDS": "open_platform.services.webhook",
+    "build_payload": "open_platform.services.webhook",
+    "decrypt_secret": "open_platform.services.webhook",
+    "dispatch_deliveries": "open_platform.services.webhook",
+    "encrypt_secret": "open_platform.services.webhook",
+    "event_catalog_payload": "open_platform.services.webhook",
+    "get_event_label": "open_platform.services.webhook",
+    "sign_payload": "open_platform.services.webhook",
+    "outbound_allowed_hosts": "open_platform.services.webhook",
+    "loopback_allowed": "open_platform.services.webhook",
+    "send_test_delivery": "open_platform.services.webhook",
+    "validate_events": "open_platform.services.webhook",
+    "validate_url": "open_platform.services.webhook",
     "update_progress": "task.utils.task_progress",
     "KIND_REPORT": "task.utils.task_progress",
     "run_async_export": "task.services._export",

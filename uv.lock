@@ -20,6 +20,7 @@ members = [
     "xadmin-dataset",
     "xadmin-demo",
     "xadmin-devtools",
+    "xadmin-open-platform",
     "xadmin-server",
 ]
 
@@ -3507,6 +3508,27 @@ requires-dist = [
 ]
 
 [[package]]
+name = "xadmin-open-platform"
+version = "1.0.0"
+source = { editable = "packages/xadmin-open-platform" }
+dependencies = [
+    { name = "celery" },
+    { name = "django" },
+    { name = "djangorestframework" },
+    { name = "drf-spectacular" },
+    { name = "xadmin-common" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "celery", specifier = ">=5.6,<6" },
+    { name = "django", specifier = ">=6.0,<7" },
+    { name = "djangorestframework", specifier = ">=3.18,<4" },
+    { name = "drf-spectacular", specifier = ">=0.30,<1" },
+    { name = "xadmin-common", editable = "packages/xadmin-common" },
+]
+
+[[package]]
 name = "xadmin-server"
 version = "0.0.0"
 source = { virtual = "." }
@@ -3579,6 +3601,7 @@ dependencies = [
     { name = "xadmin-dataset" },
     { name = "xadmin-demo" },
     { name = "xadmin-devtools" },
+    { name = "xadmin-open-platform" },
 ]
 
 [package.optional-dependencies]
@@ -3671,6 +3694,7 @@ requires-dist = [
     { name = "xadmin-dataset", editable = "packages/xadmin-dataset" },
     { name = "xadmin-demo", editable = "packages/xadmin-demo" },
     { name = "xadmin-devtools", editable = "packages/xadmin-devtools" },
+    { name = "xadmin-open-platform", editable = "packages/xadmin-open-platform" },
 ]
 provides-extras = ["storage"]
 

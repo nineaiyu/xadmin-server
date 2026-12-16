@@ -40,10 +40,13 @@ logger = get_logger(__name__)
 
 # LDAP 同步周期任务：celery autodiscover 只导入 <app>.tasks，
 # 子包任务必须在此显式引入才会注册到 django_celery_beat
+from open_platform.webhook_tasks import deliver_webhook as _deliver_webhook  # noqa: F401,E402
+from open_platform.webhook_tasks import (  # noqa: F401,E402
+    sweep_expired_webhook_retries as _sweep_expired_webhook_retries,
+)
+
 from dataset.analysis_tasks import dispatch_scheduled_reports as _dispatch_scheduled_reports  # noqa: F401,E402
 from identity.ldap.tasks import sync_ldap_directory_job as _sync_ldap_directory_job  # noqa: F401,E402
-from task.webhook_tasks import deliver_webhook as _deliver_webhook  # noqa: F401,E402
-from task.webhook_tasks import sweep_expired_webhook_retries as _sweep_expired_webhook_retries  # noqa: F401,E402
 
 
 @shared_task  # type: ignore[untyped-decorator]  # 第三方装饰器（celery / django / DRF）无类型存根：函数自身标注完整，此处不因装饰器降级

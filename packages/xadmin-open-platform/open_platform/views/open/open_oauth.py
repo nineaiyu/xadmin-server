@@ -10,7 +10,7 @@
 - ``POST /revoke``：撤销 refresh（RFC 7009 口径）并联动失效关联 access。
 
 本模块只保留请求解析、凭据校验入口、响应构造与授权审计；协议引擎
-（授权码生命周期 / PKCE / scope / 双令牌签发编排）见 ``system.services.open_oauth``。
+（授权码生命周期 / PKCE / scope / 双令牌签发编排）见 ``open_platform.services.open_oauth``。
 
 scope 参数说明：xadmin 的 scope 条目是「METHOD + 路径正则」（本身含空格），
 故本实现的 ``scope`` 参数用**逗号**分隔（省略 = 应用全部 scope；提供即必须是子集）。
@@ -28,15 +28,15 @@ from audit.contracts import OperationLog
 from common.core.response import API_SUCCESS_CODE, ApiResponse
 from common.core.throttle import OAuthClientThrottle
 from common.swagger.utils import get_default_response_schema
-from identity.services.open_oauth import (
+from identity.contracts import scope_display_value
+from open_platform.services.open_oauth import (
     exchange_authorization_code,
     issue_authorize_code,
     revoke_granted_token,
     rotate_refresh_token,
     validate_authorize_request,
 )
-from identity.utils.pat_scope import scope_display_value
-from identity.views.open.open import verify_application_credentials
+from open_platform.views.open.open import verify_application_credentials
 
 
 def oauth_error(error: str, detail: Any = None, status: int = 400) -> Any:

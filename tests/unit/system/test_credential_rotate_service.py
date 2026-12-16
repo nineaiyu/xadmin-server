@@ -16,8 +16,9 @@ pytestmark = pytest.mark.django_db
 class TestRotateModelFieldAtomicity:
     @staticmethod
     def _make_subscription(secret):
+        from open_platform.services.webhook import encrypt_secret
+
         from task.services import WebhookSubscription
-        from task.services.webhook import encrypt_secret
 
         return WebhookSubscription.objects.create(
             name=f"sub-{secret}", url="https://example.com/hook", secret=encrypt_secret(secret), events=[]

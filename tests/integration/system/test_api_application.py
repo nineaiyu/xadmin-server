@@ -161,7 +161,7 @@ class TestCredentialTiming:
     def test_missing_application_still_compares(self, monkeypatch):
         import hmac
 
-        from identity.services.open_platform import (
+        from open_platform.services.open_platform import (
             ABSENT_APPLICATION_SECRET_HASH,
             verify_application_credentials,
         )
@@ -173,7 +173,7 @@ class TestCredentialTiming:
             calls.append((left, right))
             return real_compare(left, right)
 
-        monkeypatch.setattr("identity.services.open_platform.hmac.compare_digest", spy)
+        monkeypatch.setattr("open_platform.services.open_platform.hmac.compare_digest", spy)
         application, error = verify_application_credentials("app_absent_client", "aps_wrong")
         assert application is None
         assert error is not None
@@ -181,7 +181,7 @@ class TestCredentialTiming:
         assert calls[0][0] == ABSENT_APPLICATION_SECRET_HASH
 
     def test_error_identical_for_missing_application_and_wrong_secret(self, auth_client):
-        from identity.services.open_platform import verify_application_credentials
+        from open_platform.services.open_platform import verify_application_credentials
 
         application = _create_application(auth_client)
         missing_app, missing_error = verify_application_credentials("app_absent_client", "aps_wrong")

@@ -7,7 +7,7 @@
   （`Authorization: Pat <token>`），三层权限/数据权限/审计天然生效；
 - 换发 = **轮换**：明文不可回读，故每次换发都失效旧凭证再发新凭证（避免「以为复用、其实是旧密文」）；
 - 应用停用/过期、按应用限流在 PAT 认证类内即时校验（packages/xadmin-common/common/core/auth.py）；
-- 回调测试复用 webhook 的 HMAC-SHA256 时间戳签名口径（task/utils/webhook.py）。
+- 回调测试复用 webhook 的 HMAC-SHA256 时间戳签名口径（open_platform/services/webhook/delivery.py）。
 """
 
 import time
@@ -30,27 +30,25 @@ from common.core.permission_meta import shared_list_action
 from common.core.response import ApiResponse
 from common.core.throttle import OpenClientThrottle
 from common.swagger.utils import get_default_response_schema
-from identity.models.token import ApiApplication
-from identity.serializers.token import ApiApplicationGrantSerializer, ApiApplicationSerializer
-from identity.services.open_platform import (  # noqa: F401 显式再导出：OAuth 端点仍按原路径导入
+from identity.contracts import ApiApplication, grant_options_for_user, scope_options_for_user
+from open_platform.serializers.open import ApiApplicationGrantSerializer, ApiApplicationSerializer
+from open_platform.services.open_platform import (  # noqa: F401 显式再导出：OAuth 端点按同包路径导入
     CALLBACK_PROBE_TOTAL_BUDGET_SECONDS,
     CALLBACK_TIMEOUT_SECONDS,
     CLIENT_SECRET_PREFIX,
     application_usage_stats,
     send_test_callback,
 )
-from identity.services.open_platform import (
+from open_platform.services.open_platform import (
     build_callback_secret as build_callback_secret,
 )
-from identity.services.open_platform import (
+from open_platform.services.open_platform import (
     build_client_credentials as build_client_credentials,
 )
-from identity.services.open_platform import (
+from open_platform.services.open_platform import (
     verify_application_credentials as verify_application_credentials,
 )
-from identity.services.token_issue import issue_application_token, revoke_application_tokens
-from identity.utils.api_grant import grant_options_for_user
-from identity.utils.pat_scope import scope_options_for_user
+from open_platform.services.token_issue import issue_application_token, revoke_application_tokens
 
 
 class ApiApplicationTokenAPIView(APIView):

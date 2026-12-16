@@ -143,6 +143,7 @@ SOURCE_ROOTS = (
     "file",
     "notifications",
     "integrations",
+    "packages/xadmin-open-platform/open_platform",
     "packages/xadmin-auth-extras/mfa",
     "packages/xadmin-chat/message",
     "packages/xadmin-auth-extras/captcha",

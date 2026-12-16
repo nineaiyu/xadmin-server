@@ -335,9 +335,8 @@ class TestGrantValidationScope:
 
     @staticmethod
     def _serializer(user, payload):
+        from open_platform.serializers.open import ApiApplicationGrantSerializer
         from rest_framework.test import APIRequestFactory
-
-        from identity.serializers.token import ApiApplicationGrantSerializer
 
         request = APIRequestFactory().post(APPS_URL)
         request.user = user

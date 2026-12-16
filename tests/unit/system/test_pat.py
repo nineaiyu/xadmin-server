@@ -669,10 +669,10 @@ class TestScopeAnchoring:
 
     def test_application_scopes_anchored_on_write(self, superuser):
         """开放平台应用 scope 同口径锚定（应用 scope 会作为 OAuth 访问凭证下发）。"""
+        from open_platform.views.open.open import ApiApplicationViewSet
         from rest_framework.test import APIRequestFactory, force_authenticate
 
         from identity.models.token import ApiApplication
-        from identity.views.open.open import ApiApplicationViewSet
 
         request = APIRequestFactory().post(
             "/api/identity/api-applications",

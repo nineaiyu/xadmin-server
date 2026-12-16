@@ -12,7 +12,7 @@
 5. **nonce 缺失 fail-closed**：nonce 一次性且与 state 绑定，OIDC 换码后必须以
    ``require_nonce=True`` 取身份（回调取不到即拒绝）。
 
-第三方登录（`identity/utils/oauth.py`）与开放平台授权码（`identity/services/open_oauth.py`）
+第三方登录（`identity/utils/oauth.py`）与开放平台授权码（`open_platform/services/open_oauth.py`）
 两条链路都在此处按不变量收口；各自的实现细节仍由既有单测覆盖。
 """
 
@@ -24,13 +24,7 @@ from uuid import uuid4
 
 import pytest
 from django.core.cache import cache
-from rest_framework.test import APIRequestFactory, force_authenticate
-
-from audit.models.log import UserLoginLog
-from identity.models import UserInfo
-from identity.models.oauth import UserOAuthBinding
-from identity.models.token import ApiApplication, PersonalAccessToken
-from identity.services.open_oauth import (
+from open_platform.services.open_oauth import (
     consume_authorize_code,
     exchange_authorization_code,
     issue_authorize_code,
@@ -38,6 +32,12 @@ from identity.services.open_oauth import (
     peek_authorize_code,
     rotate_refresh_token,
 )
+from rest_framework.test import APIRequestFactory, force_authenticate
+
+from audit.models.log import UserLoginLog
+from identity.models import UserInfo
+from identity.models.oauth import UserOAuthBinding
+from identity.models.token import ApiApplication, PersonalAccessToken
 from identity.utils.oauth import (
     OAUTH_STATE_COOKIE,
     consume_nonce,

@@ -9,10 +9,10 @@
 
 import pytest
 from django.utils import timezone
+from open_platform.services.webhook import MAX_ATTEMPTS, emit_webhook_event, encrypt_secret
+from open_platform.webhook_tasks import deliver_webhook, dispatch_deliver_webhook
 
 from task.models.webhook import WebhookDelivery, WebhookSubscription
-from task.services.webhook import MAX_ATTEMPTS, emit_webhook_event, encrypt_secret
-from task.webhook_tasks import deliver_webhook, dispatch_deliver_webhook
 
 pytestmark = pytest.mark.django_db
 
@@ -55,7 +55,7 @@ def post_stub(monkeypatch):
         calls.append({"delivery": headers.get("X-Xadmin-Delivery"), "event": headers.get("X-Xadmin-Event")})
         return result["code"], result["text"]
 
-    monkeypatch.setattr("task.webhook_tasks._post", fake_post)
+    monkeypatch.setattr("open_platform.webhook_tasks._post", fake_post)
     return calls, result
 
 
@@ -73,7 +73,7 @@ def dispatch_recorder(monkeypatch):
         apply_async = apply
 
     fake = _FakeTask()
-    monkeypatch.setattr("task.webhook_tasks.deliver_webhook", fake)
+    monkeypatch.setattr("open_platform.webhook_tasks.deliver_webhook", fake)
     return fake
 
 
@@ -120,8 +120,12 @@ class TestSupersededResult:
         sub = make_subscription(event="user.login_failed")
         delivery = make_delivery(sub, event="user.login_failed")
         dispatched = []
-        monkeypatch.setattr("task.webhook_tasks.dispatch_deliver_webhook", lambda *a, **kw: dispatched.append((a, kw)))
-        monkeypatch.setattr("task.webhook_tasks._post", self._bump_generation_mid_flight(delivery.pk, 500, "boom"))
+        monkeypatch.setattr(
+            "open_platform.webhook_tasks.dispatch_deliver_webhook", lambda *a, **kw: dispatched.append((a, kw))
+        )
+        monkeypatch.setattr(
+            "open_platform.webhook_tasks._post", self._bump_generation_mid_flight(delivery.pk, 500, "boom")
+        )
         deliver_webhook.apply(kwargs={"delivery_id": str(delivery.pk), "generation": 0})
         delivery.refresh_from_db()
         assert delivery.status == "pending"  # 重派方状态未被过期结果覆盖
@@ -137,7 +141,9 @@ class TestSupersededResult:
         result["code"], result["text"] = 200, "ok"
         sub = make_subscription()
         delivery = make_delivery(sub)
-        monkeypatch.setattr("task.webhook_tasks._post", self._bump_generation_mid_flight(delivery.pk, 200, "ok"))
+        monkeypatch.setattr(
+            "open_platform.webhook_tasks._post", self._bump_generation_mid_flight(delivery.pk, 200, "ok")
+        )
         deliver_webhook.apply(kwargs={"delivery_id": str(delivery.pk), "generation": 0})
         delivery.refresh_from_db()
         assert delivery.status == "pending"
@@ -277,7 +283,7 @@ class TestRetrySweep:
 
     def test_sweep_redispatches_due_failed_deliveries(self, dispatch_recorder):
         """next_retry_at 已到期的 failed 行被重派（携带递增代际号）。"""
-        from task.webhook_tasks import sweep_expired_webhook_retries
+        from open_platform.webhook_tasks import sweep_expired_webhook_retries
 
         sub = make_subscription(event="user.login_failed")
         due = self._due_failed(sub)
@@ -295,7 +301,7 @@ class TestRetrySweep:
 
     def test_sweep_ignores_non_failed_or_terminal_states(self, dispatch_recorder):
         """pending / success / exhausted（next_retry_at 恒空）一律不参与兜底。"""
-        from task.webhook_tasks import sweep_expired_webhook_retries
+        from open_platform.webhook_tasks import sweep_expired_webhook_retries
 
         sub = make_subscription(event="user.login_failed")
         make_delivery(sub, event="user.login_failed", status="pending")
@@ -308,7 +314,7 @@ class TestRetrySweep:
 
     def test_sweep_batch_limit_keeps_run_bounded(self, dispatch_recorder):
         """极端积压下单轮重派量被 SWEEP_BATCH_LIMIT 钳制（余量留待下一轮）。"""
-        from task import webhook_tasks
+        from open_platform import webhook_tasks
 
         sub = make_subscription(event="user.login_failed")
         for _ in range(webhook_tasks.SWEEP_BATCH_LIMIT + 3):
@@ -322,7 +328,7 @@ class TestRetrySweep:
         """并发窗口（兜底扫描与后续派发同期）：真实投递链路下不产生重复投递。"""
         calls, result = post_stub
         result["code"], result["text"] = 200, "ok"
-        from task.webhook_tasks import sweep_expired_webhook_retries
+        from open_platform.webhook_tasks import sweep_expired_webhook_retries
 
         sub = make_subscription(event="user.login_failed")
         due = self._due_failed(sub)

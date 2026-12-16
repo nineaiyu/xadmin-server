@@ -6,9 +6,9 @@ import logging
 from pathlib import Path
 
 import pytest
+from open_platform.services.webhook import EVENT_CATALOG, emit_webhook_event, encrypt_secret
 
 from task.models.webhook import WebhookDelivery, WebhookSubscription
-from task.services.webhook import EVENT_CATALOG, emit_webhook_event, encrypt_secret
 
 pytestmark = pytest.mark.django_db
 
@@ -150,7 +150,9 @@ class TestPayloadShell:
             secret=encrypt_secret("whs-other"),
             events=["system.backup_failure"],
         )
-        monkeypatch.setattr("task.services.webhook.delivery.connection", types.SimpleNamespace(vendor="sqlite"))
+        monkeypatch.setattr(
+            "open_platform.services.webhook.delivery.connection", types.SimpleNamespace(vendor="sqlite")
+        )
         emit_webhook_event("webhook.ping", {"subscription": "命中订阅"})
         deliveries = WebhookDelivery.objects.filter(event="webhook.ping")
         assert deliveries.count() == 1

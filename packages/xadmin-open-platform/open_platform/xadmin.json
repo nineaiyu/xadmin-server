@@ -1,0 +1,37 @@
+{
+  "schemaVersion": 2,
+  "id": "open_platform",
+  "name": "开放平台",
+  "version": "1.0.0",
+  "kind": "official",
+  "description": "开放平台（API 应用 / OAuth 授权码 / 出站 Webhook）",
+  "host": ">=5.1,<6",
+  "sdk": {
+    "backend": ">=1,<2",
+    "frontend": "^1"
+  },
+  "requires": [],
+  "contracts": {
+    "provides": [],
+    "requires": []
+  },
+  "modules": [],
+  "backend": {
+    "apps": [
+      "open_platform"
+    ],
+    "appConfigs": [
+      "open_platform.apps.OpenPlatformConfig"
+    ],
+    "assembly": "core",
+    "order": 45
+  },
+  "frontend": {},
+  "seeds": [
+    "seeds"
+  ],
+  "data": {
+    "retention": "keep-on-disable",
+    "purge": "explicit"
+  }
+}

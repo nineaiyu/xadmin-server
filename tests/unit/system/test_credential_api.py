@@ -145,15 +145,16 @@ class TestCredentialRotate:
 
 class TestModelFieldRotate:
     def _make_subscription(self, secret="old-secret"):
+        from open_platform.services.webhook import encrypt_secret
+
         from task.services import WebhookSubscription
-        from task.services.webhook import encrypt_secret
 
         return WebhookSubscription.objects.create(
             name=f"sub-{secret}", url="https://example.com/hook", secret=encrypt_secret(secret), events=[]
         )
 
     def test_rotate_model_field_regenerates_and_encrypts(self, confirmed_client):
-        from task.services.webhook import decrypt_secret
+        from open_platform.services.webhook import decrypt_secret
 
         sub = self._make_subscription("old-secret")
         body = confirmed_client.post(

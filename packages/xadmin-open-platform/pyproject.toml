@@ -1,0 +1,35 @@
+# xadmin-open-platform —— 开放平台（open_platform）独立分发包
+#
+# 定位：把开放平台能力（API 应用 / OAuth 授权码 / 出站 Webhook）以「uv 工作区成员」
+# 形态作为独立分发包维护；导入名 = app label = 清单 id = open_platform。
+# 版本静态声明，与 open_platform/xadmin.json 的 version 对齐。
+#
+# 依赖策略：只声明本包直接 import 的第三方库（实际锁定版本由 uv.lock 决定）；
+# 根项目以 workspace + editable 消费。
+[project]
+name = "xadmin-open-platform"
+version = "1.0.0"
+description = "xadmin 开放平台 app（API 应用 / OAuth 授权码 / 出站 Webhook）"
+requires-python = ">=3.14"
+dependencies = [
+    "xadmin-common",
+    "django>=6.0,<7",
+    "djangorestframework>=3.18,<4",
+    "drf-spectacular>=0.30,<1",
+    "celery>=5.6,<6",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+# wheel 只收 open_platform 包本体（含 xadmin.json 等数据文件）
+[tool.hatch.build.targets.wheel]
+packages = ["open_platform"]
+
+# sdist 只收包本体与包级元数据
+[tool.hatch.build.targets.sdist]
+include = [
+    "/open_platform",
+    "/pyproject.toml",
+]
