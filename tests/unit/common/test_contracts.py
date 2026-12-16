@@ -103,6 +103,14 @@ class TestProviderInjection:
 
         assert imported is sentinel
 
+    def test_injected_contracts_returns_snapshot_copy(self):
+        sentinel = object()
+        contracts.register_contract("Setting", sentinel)
+        snapshot = contracts.injected_contracts()
+        assert snapshot == {"Setting": sentinel}
+        snapshot.clear()  # 副本修改不影响真实注册表
+        assert contracts.Setting is sentinel
+
     def test_unregister_falls_back_to_default(self):
         from importlib import import_module
 

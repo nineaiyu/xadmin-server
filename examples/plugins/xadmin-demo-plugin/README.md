@@ -12,25 +12,28 @@
 | WebSocket 通道 | `xadmin_demo_plugin/routing.py` + `consumers.py` | `ws/plugin-demo/` 就绪回执（模块停用即 4404） |
 | 周期任务 | `xadmin_demo_plugin/tasks.py` | 每日 04:30 统计（模块停用不注册） |
 | 自有数据面 | `models.py` + `migrations/` | 插件表 `PluginNote`（宿主只跑本插件迁移） |
+| 插件身份清单 | `plugin.json` | `id` / `version` / `host` / `apps` / `frontend.extensions` / `contracts` / `modules` |
+
+后端与前端页面统一从稳定 SDK 导入（`common.plugin_sdk` / `@/sdk/plugin`），不依赖宿主内部实现路径。
 
 ## 安装与启用
 
-在宿主工程 `xadmin-server` 目录内执行：
+在宿主工程 `xadmin-server` 目录内执行一条幂等命令（可编辑安装 → 写 `XADMIN_APPS` →
+迁移 → 灌种子 → `doctor --plugin` 自检）：
 
 ```bash
-# 1. 装包（同时写入 entry point 元数据）
-pip install ./examples/plugins/xadmin-demo-plugin
-# 或开发态：uv pip install -e ./examples/plugins/xadmin-demo-plugin
+python manage.py plugin_install ./examples/plugins/xadmin-demo-plugin --dry-run   # 先预演
+python manage.py plugin_install ./examples/plugins/xadmin-demo-plugin
+```
 
-# 2. 注册进宿主（config.yml）：路由 / 模块声明 / WS 通道随之生效
-#    XADMIN_APPS:
-#      - demo
-#      - xadmin_demo_plugin
+结束按输出提示重启进程（装配与模块组合在启动期解析；celery worker/beat 同重启）。
+也可手工分步：
 
-# 3. 建插件表（插件自带迁移，与宿主迁移链解耦）
+```bash
+uv pip install -e ./examples/plugins/xadmin-demo-plugin   # 或 pip install <插件目录>
+# config.yml 的 XADMIN_APPS 追加 xadmin_demo_plugin（路由 / 模块声明 / WS 通道随之生效）
 python manage.py migrate xadmin_demo_plugin
-
-# 4. 重启进程（装配与模块组合在启动期解析；celery worker/beat 同重启）
+python manage.py load_init_json
 ```
 
 菜单与权限点：随包分发静态种子（`xadmin_demo_plugin/seeds/`，页面菜单 + 标准动作权限点），

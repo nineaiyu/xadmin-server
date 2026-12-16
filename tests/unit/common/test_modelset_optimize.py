@@ -250,6 +250,76 @@ class TestOptimizeQuerysetBehavior:
         # 标签用 Prefetch + select_related 一轮取回，预取路径名是 tagged_items
         assert _prefetch_names(result) == {"roles", "posts", "rules", "tagged_items"}
 
+    def test_tagged_prefetch_uses_to_attr(self):
+        """标签预取挂 ``to_attr``（不是默认预取缓存）。
+
+        ``GenericRelation`` 的默认预取要为每个对象重建一次关联管理器
+        （``_apply_rel_filters``）；``to_attr`` 只做一次 setattr，读侧
+        （``tags_for_instance``）输出不变。退回默认预取会让这项开销重新出现。
+        """
+        from django.db.models import Prefetch
+
+        from system.services.tags import TAGS_PREFETCH_ATTR
+
+        view = UserViewSet()
+        view.action = "list"
+        result = view.optimize_queryset(UserInfo.objects.all())
+        tagged = [
+            lookup
+            for lookup in result._prefetch_related_lookups
+            if isinstance(lookup, Prefetch) and lookup.prefetch_through == "tagged_items"
+        ]
+        assert len(tagged) == 1
+        assert tagged[0].to_attr == TAGS_PREFETCH_ATTR
+
+    def test_m2m_prefetch_uses_to_attr(self):
+        """自动推断的多对多预取挂 ``to_attr``，读取侧由 ``BaseManyRelatedField`` 对齐。
+
+        默认预取要为每个对象重建关联管理器并绑定结果；``to_attr`` 只做一次 setattr。
+        退回默认预取（字符串预取）会让这项逐对象开销重新出现。
+        """
+        from django.db.models import Prefetch
+
+        from common.core.fields_related import M2M_PREFETCH_ATTR_PREFIX
+
+        view = UserViewSet()
+        view.action = "list"
+        result = view.optimize_queryset(UserInfo.objects.all())
+        m2m = {
+            lookup.prefetch_through: lookup
+            for lookup in result._prefetch_related_lookups
+            if isinstance(lookup, Prefetch) and lookup.prefetch_through in {"roles", "posts", "rules"}
+        }
+        assert set(m2m) == {"roles", "posts", "rules"}
+        for name, lookup in m2m.items():
+            assert lookup.to_attr == M2M_PREFETCH_ATTR_PREFIX + name
+
+    def test_m2m_manager_still_usable_after_to_attr_prefetch(self, user_page):
+        """``to_attr`` 预取不伪造关联管理器：``obj.<m2m>.all()`` 仍返回同样的行。"""
+        view = UserViewSet()
+        view.action = "list"
+        user = next(iter(view.optimize_queryset(UserInfo.objects.filter(pk=user_page[0].pk))))
+        expected = {str(pk) for pk in UserInfo.objects.get(pk=user.pk).roles.values_list("pk", flat=True)}
+        assert expected
+        assert {str(pk) for pk in user.roles.values_list("pk", flat=True)} == expected
+
+    def test_explicit_nested_prefetch_skips_auto_to_attr(self):
+        """显式嵌套预取（``menu__meta``）优先：不再为同一条关系自动追加 ``to_attr`` 预取。
+
+        两批 Menu 实例互不共享缓存：嵌套预取把 meta 填在默认预取那批上，序列化读的却是
+        ``to_attr`` 那批，于是每行 × 每个菜单各查一次菜单元数据，并多一条重复关联查询。
+        """
+        from django.db.models import Prefetch
+
+        from system.models import DataPermission
+        from system.views.admin.permission import DataPermissionViewSet
+
+        view = DataPermissionViewSet()
+        view.action = "list"
+        result = view.optimize_queryset(DataPermission.objects.all())
+        assert _prefetch_names(result) == {"menu__meta"}
+        assert not [item for item in result._prefetch_related_lookups if isinstance(item, Prefetch)]
+
     def test_explicit_fields_apply_on_all_actions(self):
         view = LoginLogViewSet()
         view.action = "update"

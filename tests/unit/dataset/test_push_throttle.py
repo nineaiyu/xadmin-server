@@ -145,7 +145,10 @@ class TestLegacyFallback:
         """回退路径每次推送 3 次缓存调用（判定 + 占位 + 时间戳），不静默退化成无节流。"""
         monkeypatch.setattr(throttle, "_redis_pair", lambda: None)
         calls: list[str] = []
-        originals = {name: getattr(cache, name) for name in ("get", "add", "set")}
+        # 运行时取当前后端：模块级 cache 引用在其它用例 override_settings 后会变陈旧，
+        # 打补丁打不到 claim 内部 ``from django.core.cache import cache`` 的实际实例。
+        backend = caches["default"]
+        originals = {name: getattr(backend, name) for name in ("get", "add", "set")}
 
         def record(name):
             def wrapper(*args, **kwargs):
@@ -154,8 +157,8 @@ class TestLegacyFallback:
 
             return wrapper
 
-        for name, func in ((name, record(name)) for name in ("get", "add", "set")):
-            monkeypatch.setattr(cache, name, func)
+        for name in ("get", "add", "set"):
+            monkeypatch.setattr(backend, name, record(name))
 
         assert claim_screen_push(screen) is True
         assert calls == ["get", "add", "set"]

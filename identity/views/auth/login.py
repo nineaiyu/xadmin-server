@@ -39,6 +39,7 @@ from identity.utils.auth import (
     check_token_and_captcha,
     decrypt_submitted,
     get_username_password,
+    request_payload,
     verify_sms_email_code,
 )
 from settings.services import LoginBlockUtil
@@ -196,7 +197,7 @@ class VerifyCodeLoginAPIView(GenericAPIView):
         check_is_block(target, ipaddr)
 
         if query_key == "username":
-            password = request.data.get("password")
+            password = request_payload(request).get("password")
             if settings.SECURITY_LOGIN_ENCRYPTED_ENABLED:
                 password = decrypt_submitted(password, verify_token)
             user = authenticate(**{query_key: target}, password=password)

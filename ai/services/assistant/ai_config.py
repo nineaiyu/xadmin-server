@@ -218,6 +218,17 @@ def is_enabled() -> bool:
     return bool(settings.AI_ASSISTANT_ENABLED) and is_configured()
 
 
+def assistant_availability() -> tuple[bool, bool]:
+    """助手可用性 ``(enabled, configured)``：激活档案只解析一次。
+
+    状态端点同时回传两个标志与「动作是否可用」，逐项调用 ``is_enabled`` /
+    ``is_configured`` 会让同一条激活档案查询重复发多次；这里一次解析后内存分流，
+    语义与分别调用两个函数完全一致（enabled = 总开关 and configured）。
+    """
+    configured = is_configured()
+    return (bool(settings.AI_ASSISTANT_ENABLED) and configured, configured)
+
+
 def ai_credentials(purpose: str = PURPOSE_CHAT) -> dict[str, Any]:
     """SDK 凭据 + 采样参数全集：按用途取激活档案优先，无档案回落 Setting 通路。"""
     profile = profile_for(purpose)

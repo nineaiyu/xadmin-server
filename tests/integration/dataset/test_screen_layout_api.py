@@ -5,7 +5,8 @@
 1. `layout` 与 `dashboards` 并存——写入窗格即进入画布模式，清空 `layout` 回到轮播模式；
 2. 非法窗格（越界 / 重叠 / 未知仪表盘 / 未知类型）一律 400 且响应体带可读原因，
    不得落库半成品数据；
-3. 列表/详情返回归一化后的窗格（未声明键被丢弃，便于前端直接消费）；
+3. 详情返回归一化后的窗格（未声明键被丢弃，便于前端直接消费）；列表**不带**
+   画布载荷（`layout` / `free_layout`），设计器与投屏按详情单条取全量；
 4. 自由画布（`layout_mode=free` + `free_layout`）是并列的第二套载荷：允许重叠、
    与栅格载荷各自保留，但写入的载荷必须与模式对应（避免静默回退到另一形态）。
 """
@@ -191,7 +192,7 @@ class TestScreenThemeApi:
 
 
 class TestLayoutRead:
-    def test_list_and_detail_return_layout(self, auth_client, dashboard):
+    def test_list_omits_layout_and_detail_returns_it(self, auth_client, dashboard):
         created = auth_client.post(
             SCREEN_URL,
             {"name": "画布大屏-读", "dashboards": [], "layout": [_pane("p1", str(dashboard.pk))]},
@@ -203,7 +204,14 @@ class TestLayoutRead:
         assert detail["data"]["layout"][0]["pk"] == "p1"
 
         listed = auth_client.get(SCREEN_URL, {"name": "画布大屏-读"}).json()["data"]["results"]
-        assert listed[0]["layout"][0]["pk"] == "p1"
+        row = listed[0]
+        # 列表不带画布载荷（整屏窗格 JSON 是列表响应体主开销），详情/设计器仍取全量
+        assert "layout" not in row
+        assert "free_layout" not in row
+        # 列表列与行内按钮依赖的字段照旧下发（含派生 render_mode 与主题色回填）
+        for key in ("pk", "name", "dashboards", "render_mode", "interval", "refresh", "visibility", "theme"):
+            assert key in row, key
+        assert row["render_mode"] == "canvas-grid"
 
 
 def _free_pane(pk, pane_type="clock", x=0, y=0, w=320, h=200, **extra):

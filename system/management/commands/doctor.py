@@ -20,11 +20,17 @@
 11. 前端契约镜像（contract/schema ↔ docs/schema；单仓检出自动跳过）；
 12. 前后端版本一致性（server/const.py ↔ xadmin-client/package.json；单仓检出自动跳过）。
 
+`--plugin <id>` 只跑第 13 项并退出：
+13. 第三方插件清单（plugin.json 可解析 / 字段与 host 兼容 / app 可导入 / 已进
+    settings.XADMIN_APPS / 迁移已应用 / 种子目录存在 / 前端扩展就位 / 契约声明一致；
+    实现在 utils/platform/plugin_doctor.py）。
+
 退出码：存在失败项返回 1（可用于 CI）；仅警告返回 0。
 
 用法：
     python manage.py doctor
     python manage.py doctor --skip-permissions    # 跳过权限点扫描（大库提速）
+    python manage.py doctor --plugin <id>         # 只跑指定插件的清单 / 注册 / 迁移 / 种子 / 前端检查
 """
 
 import json
@@ -59,11 +65,21 @@ class Command(BaseCommand):
 
     def add_arguments(self, parser: Any) -> None:
         parser.add_argument("--skip-permissions", action="store_true", help="跳过权限点缺口扫描（大库提速）")
+        parser.add_argument("--plugin", default=None, help="只检查指定插件（按插件 id / app label），检查完退出")
 
     def handle(self, *args: Any, **options: Any) -> None:
         self._passed = 0
         self._warnings = 0
         self._failures = 0
+        if options.get("plugin"):
+            from system.utils.platform.plugin_doctor import report_plugin
+
+            self.stdout.write("")
+            self.stdout.write(self.style.MIGRATE_HEADING(f"[xadmin doctor] 插件自检：{options['plugin']}"))
+            self.stdout.write("-" * 64)
+            report_plugin(self._report, options["plugin"])
+            self._summary()
+            return
 
         self.stdout.write("")
         self.stdout.write(self.style.MIGRATE_HEADING("[xadmin doctor] 环境自检（只读，不会修改任何数据）"))
@@ -86,6 +102,9 @@ class Command(BaseCommand):
         self._check_frontend_contract()
         self._check_version_sync()
 
+        self._summary()
+
+    def _summary(self) -> None:
         self.stdout.write("-" * 64)
         summary = f"结果：通过 {self._passed} / 警告 {self._warnings} / 失败 {self._failures}"
         if self._failures:

@@ -102,6 +102,8 @@ dependencies = [
     # AI 异步 SDK（httpx.AsyncClient，承接 S7 流式线程饥饿根治）
     "httpx==0.28.1",
     "pgvector>=0.5.1",
+    # 插件清单校验（kernel common/core/plugin_manifest.py 直接 import packaging）
+    "packaging==26.3",
 ]
 
 [project.optional-dependencies]

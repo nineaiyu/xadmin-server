@@ -40,10 +40,11 @@ class SeedIngestMixin:
 
         def _render_menu_seed(self, ctx: dict[str, Any], parent: Any) -> str: ...
 
-    def _menu_seed_artifacts(
-        self, ctx: dict[str, Any], options: dict[str, Any], backend_root: Path
-    ) -> list[dict[str, Any]]:
+    def _menu_seed_artifacts(self, ctx: dict[str, Any], options: dict[str, Any]) -> list[dict[str, Any]]:
         """菜单/权限种子产物：落进**本应用**的 ``seeds/``，文件名与分层工具一致。
+
+        落点随产物根走：宿主 app 为 ``<app>/seeds/``，插件模式为插件包的 ``seeds/``
+        （见 ``plugin.PluginTarget``）——种子随插件分发，不写宿主 ``loadjson/``。
 
         不能再往平台层 ``loadjson/`` 塞：那会让新模块的菜单依赖共享文件，也绕过归属校验
         （一个文件只登记一个模型）。同一模型的所有生成产物合并进同一个规范文件
@@ -55,7 +56,7 @@ class SeedIngestMixin:
         """
         ctx["model_label_pk"] = self._model_label_pk(ctx["model"])
         entries = json.loads(self._render_menu_seed(ctx, options["parent"]))
-        seed_dir = backend_root / ctx["app_label"] / "seeds"
+        seed_dir = self._seed_dir(ctx, options)
         by_model: dict[str, list[Any]] = {}
         for entry in entries:
             by_model.setdefault(entry["model"], []).append(entry)
@@ -131,37 +132,48 @@ class SeedIngestMixin:
         self._grant_roles(ctx, grant_to)
 
     @staticmethod
-    def _seed_paths(ctx: dict[str, Any], options: dict[str, Any]) -> list[Path]:
+    def _seed_dir(ctx: dict[str, Any], options: dict[str, Any] | None = None) -> Path:
+        """种子目录：优先取 ctx 的产物根（插件模式指向插件包），否则回落宿主 app 目录。"""
+
+        app_dir = ctx.get("app_dir")
+        if app_dir:
+            return Path(app_dir) / "seeds"
+        output = str((options or {}).get("output") or settings.PROJECT_DIR)
+        return Path(output) / str(ctx["app_label"]) / "seeds"
+
+    @classmethod
+    def _seed_paths(cls, ctx: dict[str, Any], options: dict[str, Any]) -> list[Path]:
         """本应用种子文件（menumeta 先于 menu：meta 被菜单 OneToOne 引用）。
 
         文件名以 ``manifest.json`` 的登记为准（兼容早期按模型拆分的 ``menu_<model>.json``），
         未登记时用规范名。
         """
 
-        seed_dir = Path(options["output"] or settings.PROJECT_DIR) / ctx["app_label"] / "seeds"
+        seed_dir = cls._seed_dir(ctx, options)
         paths = [seed_dir / _seed_target_name(seed_dir, model, f"{stem}.json") for model, stem, _order in _SEED_FILES]
         found = [path for path in paths if path.is_file()]
         if not found:
             raise CommandError(f"未找到应用种子文件：{seed_dir}（先去掉 --skip-menu-seed 生成）")
         return found
 
-    @staticmethod
-    def _seed_relpath(ctx: dict[str, Any]) -> str:
-        """生成产物在仓库内的相对路径（后续步骤提示用；未落盘时给规范名）。
+    @classmethod
+    def _seed_relpath(cls, ctx: dict[str, Any]) -> str:
+        """生成产物路径（后续步骤提示用；未落盘时给规范名）。
 
-        返回**两个文件的命令行参数**（menumeta 先于 menu）：菜单行引用 meta 主键，
-        单装 ``menu.json`` 会因外键缺失失败。
+        仓库内 app 给相对路径，插件（产物在仓库外）给绝对路径；返回**两个文件的命令行
+        参数**（menumeta 先于 menu）：菜单行引用 meta 主键，单装 ``menu.json``
+        会因外键缺失失败。
         """
 
-        seed_dir = Path(settings.PROJECT_DIR) / ctx["app_label"] / "seeds"
+        seed_dir = cls._seed_dir(ctx)
         existing: list[str] = []
         for model, stem, _order in _SEED_FILES:
             name = _seed_target_name(seed_dir, model, f"{stem}.json")
             if (seed_dir / name).is_file():
-                existing.append(f"{ctx['app_label']}/seeds/{name}")
+                existing.append(_display_path(seed_dir / name))
         if existing:
             return " ".join(existing)
-        return f"{ctx['app_label']}/seeds/menumeta.json {ctx['app_label']}/seeds/menu.json"
+        return " ".join(_display_path(seed_dir / f"{stem}.json") for _model, stem, _order in _SEED_FILES)
 
     @staticmethod
     def _backfill_model_links(seed_paths: list[Path], model_pk: Any) -> None:
@@ -198,6 +210,15 @@ class SeedIngestMixin:
             for role in roles:
                 role.menu.add(*menus)
             self.stdout.write(f"--bootstrap: 已授予角色 {[role.code for role in roles]} 共 {len(menus)} 个菜单/权限点")
+
+
+def _display_path(path: Path) -> str:
+    """命令提示里的路径：仓库内给相对路径，仓库外（插件产物）给绝对路径。"""
+
+    try:
+        return str(path.relative_to(Path(settings.PROJECT_DIR)))
+    except ValueError:
+        return str(path)
 
 
 def _seed_target_name(seed_dir: Path, model: str, default: str) -> str:

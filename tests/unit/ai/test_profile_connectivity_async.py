@@ -88,7 +88,7 @@ class TestResultEndpoint:
         resp = client.get(f"/api/ai/profiles/{profile.pk}/test-result", {"task_id": "no-such-task"})
         assert resp.json()["code"] == 1001
 
-    def test_task_result_requires_owner(self, client, profile, monkeypatch):
+    def test_task_result_requires_owner(self, client, profile, monkeypatch, recwarn):
         """task_id → (档案, 提交者) 归属绑定：他人拿到 task_id 也读不到结论。"""
         from identity.models import UserInfo
 
@@ -101,9 +101,11 @@ class TestResultEndpoint:
         submitted = client.post(f"/api/ai/profiles/{profile.pk}/test", {}, format="json").json()["data"]
         assert submitted["task_id"] == "task-owner"
 
-        # 提交者本人可回读
+        # 提交者本人可回读（eager 无结果持久化：不访问结果后端，也不触发 celery 告警）
         mine = client.get(f"/api/ai/profiles/{profile.pk}/test-result", {"task_id": "task-owner"})
         assert mine.json()["code"] == 1000
+        assert mine.json()["data"]["state"] == "PENDING"
+        assert not [item for item in recwarn if "Results are not stored in backend" in str(item.message)]
 
         # 另一个超管即使能看到同一档案，也不能读走他人任务结论
         other = UserInfo.objects.create_superuser(

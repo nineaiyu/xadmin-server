@@ -112,6 +112,17 @@ class Command(AnalysisMixin, RegistrationMixin, MergeMixin, RenderMixin, BaseCom
             help="模块等级（默认 optional，随 full 预设默认开启；仅 --with-module 时使用）",
         )
         parser.add_argument("--output", default="", help="后端输出根（默认项目根）")
+        parser.add_argument(
+            "--plugin",
+            default="",
+            help="插件模式：按已安装 app 的 plugin.json 解析插件根（如 xadmin_demo_plugin），"
+            "产物写进插件包与前端 src/extensions（不写宿主 src/views）",
+        )
+        parser.add_argument(
+            "--plugin-path",
+            default="",
+            help="插件模式：直接指定插件根目录（优先于 --plugin，插件尚未安装时可用）",
+        )
         parser.add_argument("--skip-frontend", action="store_true", help="只生成后端与菜单种子")
         parser.add_argument("--skip-menu-seed", action="store_true", help="不生成菜单种子 JSON")
         parser.add_argument("--dry-run", action="store_true", help="只打印产物，不落盘")
@@ -140,6 +151,7 @@ class Command(AnalysisMixin, RegistrationMixin, MergeMixin, RenderMixin, BaseCom
     # ------------------------------------------------------------------ 入口
 
     def handle(self, *args: Any, **options: Any) -> None:
+        self._check_plugin_options(options)
         model = self._resolve_model(options["model"])
         ctx = self._build_context(model, options)
         self._apply_dict_fields(ctx, options.get("dict_field") or [])
@@ -156,6 +168,18 @@ class Command(AnalysisMixin, RegistrationMixin, MergeMixin, RenderMixin, BaseCom
             if failures and options.get("strict"):
                 raise CommandError("生成后自检未通过：" + "；".join(failures))
         self._print_next_steps(ctx, options)
+
+    @staticmethod
+    def _check_plugin_options(options: dict[str, Any]) -> None:
+        """插件模式与宿主注册互斥：插件的 app 由插件清单 / 安装流程装配，不改宿主 config.yml。"""
+
+        if not (options.get("plugin") or options.get("plugin_path")):
+            return
+        if options.get("register_app"):
+            raise CommandError(
+                "--register-app 与 --plugin/--plugin-path 互斥：插件应用由插件清单（plugin.json）"
+                "与安装流程装配进 XADMIN_APPS，不写入宿主 config.yml"
+            )
 
     def _verify_generated(self) -> list[str]:
         """生成后自检：system check + 权限缺口 + OpenAPI 漂移；返回失败项供 --strict 阻断。"""

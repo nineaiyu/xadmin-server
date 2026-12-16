@@ -30,7 +30,7 @@ from identity.services.auth_login import (
     reject_login,
 )
 from identity.services.token_issue_login import issue_session_token
-from identity.utils.auth import ValidateError
+from identity.utils.auth import ValidateError, request_payload
 from mfa.services import (
     check_user_mfa_code,
     get_login_mfa_methods,
@@ -51,7 +51,7 @@ def _get_mfa_user(request: Any) -> Any:
     却被这里按「必须有 OTP/Passkey」拒绝，密码正确也永远登不进。
     具体方式是否可用仍由 ``check_user_mfa_code`` / ``send_user_mfa_code`` 按策略校验。
     """
-    user = validate_login_mfa_token(request.data.get("mfa_token"))
+    user = validate_login_mfa_token(str(request_payload(request).get("mfa_token") or ""))
     if not user:
         raise ValidateError(_("Login verification expired, please log in again"))
     if not get_login_mfa_methods(user, request):
@@ -109,7 +109,7 @@ class LoginMFASendCodeAPIView(APIView):
     def post(self, request: Any, *args: Any, **kwargs: Any) -> Any:
         """发送登录 MFA 验证码"""
         user = _get_mfa_user(request)
-        method = request.data.get("method")
+        method = request_payload(request).get("method")
         if method not in CHALLENGE_METHODS:
             raise ValidateError(_("The verification method is unavailable"))
         ok, msg = send_user_mfa_code(user, method, request)
@@ -152,8 +152,9 @@ class LoginMFAVerifyAPIView(APIView):
     def post(self, request: Any, *args: Any, **kwargs: Any) -> Any:
         """提交登录 MFA 验证码"""
         user = _get_mfa_user(request)
-        method = request.data.get("method")
-        code = request.data.get("code")
+        payload = request_payload(request)
+        method = payload.get("method")
+        code = str(payload.get("code") or "")
         if method not in LOGIN_MFA_METHODS:
             raise ValidateError(_("The verification method is unavailable"))
 
@@ -181,7 +182,7 @@ class LoginMFAVerifyAPIView(APIView):
         )
         if mfa_response:
             return mfa_response
-        TokenTempCache.expired_cache_token(request.data.get("mfa_token"))
+        TokenTempCache.expired_cache_token(request_payload(request).get("mfa_token"))
         # 会话登记 + sid claim 绑定 + 生命周期 + 改密标记 + last_login（与账密/验证码登录同口径）
         result = issue_session_token(request, user, UserLoginLog.LoginTypeChoices.USERNAME)
         return session_token_response(request, result)

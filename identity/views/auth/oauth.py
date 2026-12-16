@@ -350,7 +350,13 @@ class OAuthUnbindAPIView(GenericAPIView):
 
     @extend_schema(request=UnbindSerializer, responses=get_default_response_schema())
     def delete(self, request: Any, pk: Any, *args: Any, **kwargs: Any) -> Any:
-        binding = UserOAuthBinding.objects.filter(pk=pk, user=request.user).first()
+        # 路由 pk 段是自由字符串：非数字直接落进 filter(pk=...) 会让 ORM 抛 ValueError（500），
+        # 畸形主键与「绑定不存在」同口径返回
+        try:
+            binding_pk = int(str(pk))
+        except (TypeError, ValueError):
+            return ApiResponse(code=1001, detail=_("The binding does not exist"))
+        binding = UserOAuthBinding.objects.filter(pk=binding_pk, user=request.user).first()
         if not binding:
             return ApiResponse(code=1001, detail=_("The binding does not exist"))
         serializer = self.UnbindSerializer(data=request.data)

@@ -23,7 +23,7 @@ from identity.models import DeptInfo, UserInfo
 from identity.services.auth_cookie import session_token_response
 from identity.services.auth_login import complete_login
 from identity.services.token_issue_login import issue_session_token
-from identity.utils.auth import decrypt_submitted, verify_sms_email_code
+from identity.utils.auth import decrypt_submitted, request_payload, verify_sms_email_code
 
 logger = get_logger(__name__)
 
@@ -74,7 +74,7 @@ class RegisterViewAPIView(GenericAPIView):
         if not settings.SECURITY_REGISTER_ACCESS_ENABLED:
             return ApiResponse(code=1001, detail=_("Registration forbidden"))
 
-        channel = request.data.get("channel", "default")
+        channel = request_payload(request).get("channel", "default")
 
         query_key, target, verify_token = verify_sms_email_code(request, RegisterBlockUtil, scenes=("register",))
         # 提交侧复核通道开关：发码后关闭邮箱/短信注册时，已发出的验证码也不能继续注册。
@@ -85,7 +85,7 @@ class RegisterViewAPIView(GenericAPIView):
         }.get(query_key)
         if channel_ready is False:
             return ApiResponse(code=1001, detail=_("Registration forbidden"))
-        password = request.data.get("password")
+        password = request_payload(request).get("password")
         if not password:
             return ApiResponse(code=1004, detail=_("Operation failed. Abnormal data"))
 

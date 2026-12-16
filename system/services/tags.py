@@ -26,6 +26,13 @@ logger = get_logger(__name__)
 #: 一次最多替换的标签数（防误传超大列表）
 MAX_TAGS_PER_OBJECT = 20
 
+#: 列表预取把打标关联挂在这个实例属性上（``Prefetch(..., to_attr=TAGS_PREFETCH_ATTR)``）。
+#: 不用默认的 ``_prefetched_objects_cache``：``GenericRelation`` 的预取要为每个对象重建一次
+#: 关联管理器（``_apply_rel_filters``，20 行实测约占该预取 Python 开销的一半），``to_attr``
+#: 只做一次 ``setattr``。读侧统一走 :func:`tags_for_instance`，两条路径输出一致；
+#: 未预取的对象仍可 ``obj.tagged_items.all()`` 直查（结果相同，只是多一次查询）。
+TAGS_PREFETCH_ATTR = "_prefetched_tags"
+
 
 def taggable_model(resource: str) -> Any:
     """资源键 → 模型类（非白名单返回 None，fail-closed）。"""
@@ -146,7 +153,14 @@ def tag_brief(tag: Any) -> dict[str, Any]:
 
 
 def tags_for_instance(obj: Any) -> list[Any]:
-    """单对象标签列表（优先走预取缓存，列表页零 N+1）。"""
+    """单对象标签列表（优先走预取结果，列表页零 N+1）。
+
+    预取结果优先读 ``TAGS_PREFETCH_ATTR``；同时兼容把打标关联预取进
+    ``_prefetched_objects_cache`` 的写法（旧调用面），两者都缺失时直查一次。
+    """
+    fetched = getattr(obj, TAGS_PREFETCH_ATTR, None)
+    if fetched is not None:
+        return [tag_brief(item.tag) for item in fetched if item.tag_id]
     prefetched = getattr(obj, "_prefetched_objects_cache", None)
     if prefetched is not None and "tagged_items" in prefetched:
         return [tag_brief(item.tag) for item in prefetched["tagged_items"] if item.tag_id]

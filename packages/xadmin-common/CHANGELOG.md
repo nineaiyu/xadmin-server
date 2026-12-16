@@ -9,6 +9,17 @@
 
 ## [Unreleased]
 
+### 新增
+
+- 插件稳定 SDK 门面 `common.plugin_sdk` 与插件清单 `common.core.plugin_manifest`
+  （`plugin.json` 校验 / 发现 / 启动期自检）；`common.contracts.injected_contracts()`
+  提供契约注入覆盖快照；settings 契约新增 `VERSION`（插件 host 兼容性校验，缺省空串跳过比对）。
+
+### 变更
+
+- 列表查询热路径优化：多对多自动预取改 `to_attr` 并补 `BaseManyRelatedField` 读取对齐；
+  软删除管理器复用查询集模板；元数据 choices 迭代不再触发多余 `COUNT`；模块覆盖判定支持同请求复用。
+
 ## [0.3.0] - 2026-12-15
 
 ### 破坏性变更（导入路径）

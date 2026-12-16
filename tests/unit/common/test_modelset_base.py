@@ -278,8 +278,16 @@ class TestRecycleBinGuard:
 class TestOptimizeQueryset:
     def test_auto_infer_on_list_action(self, view):
         qs = view.optimize_queryset(Book.objects.all())
-        # BookSerializer: admin/admin2/file 为 FK，managers/managers2 为 M2M
-        assert "managers" in qs._prefetch_related_lookups
+        # BookSerializer: admin/admin2/file 为 FK，managers/managers2 为 M2M；
+        # 自动推断的 M2M 走 to_attr 预取（省掉逐对象重建关联管理器）
+        from django.db.models import Prefetch
+
+        from common.core.fields_related import M2M_PREFETCH_ATTR_PREFIX
+
+        prefetches = [item for item in qs._prefetch_related_lookups if isinstance(item, Prefetch)]
+        managers = [item for item in prefetches if item.prefetch_through == "managers"]
+        assert len(managers) == 1
+        assert managers[0].to_attr == M2M_PREFETCH_ATTR_PREFIX + "managers"
 
     def test_auto_infer_disabled_by_action(self, view):
         view.action = "create"

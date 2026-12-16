@@ -155,6 +155,11 @@ def unregister_contract(name: str) -> None:
     globals().pop(name, None)
 
 
+def injected_contracts() -> dict[str, Any]:
+    """当前生效的契约注入覆盖快照（契约名 → 提供方对象；诊断 / 自检用，副本不可改注册表）。"""
+    return dict(_CONTRACT_OVERRIDES)
+
+
 def invalidate_contract(name: str) -> None:
     """清除白名单默认解析缓存（提供方运行期重建后调用；注入覆盖不受影响）。
 

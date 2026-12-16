@@ -24,6 +24,9 @@ logger = get_logger(__name__)
 # 内置模块索引（仅内置声明；运行期取数一律用 module_index()，它包含 app 侧声明）
 _MODULE_INDEX = {spec.id: spec for spec in MODULES}
 
+# 「未传入」哨兵：区分「调用方没给覆盖行」与「调用方已确认没有覆盖行（None）」
+_UNSET = object()
+
 
 def _as_tuple(value: Any) -> tuple[Any, ...]:
     if value is None:
@@ -166,14 +169,16 @@ def _ensure_trim_cache_invalidated(resolution: ModuleResolution) -> None:
     invalidate_trimmed_caches(resolution)
 
 
-def desired_modules() -> ModuleResolution:
+def desired_modules(override: Any = _UNSET) -> ModuleResolution:
     """待生效的模块组合（后台覆盖优先；**不缓存**，保存后立即可见）。
 
     与 ``resolve_modules()`` 的区别：后者是进程启动时解析的「当前生效」态，
     保存覆盖行不得改变它（否则等同于热更新）。
+    ``override`` 可传入调用方已读取的覆盖行（同一请求内只查一次覆盖表），
+    缺省时才自行读取。
     """
 
-    override = load_override()
+    override = load_override() if override is _UNSET else override
     if override is None:
         return preview_modules()
     return preview_modules(preset=override.preset, enable=override.enable, disable=override.disable)

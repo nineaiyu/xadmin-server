@@ -110,6 +110,35 @@ class TestScimUsers:
         assert bad_filter.status_code == 400
         assert bad_filter.json()["scimType"] == "invalidFilter"
 
+    def test_filter_by_id_matches_detail_path(self, api_client, scim_enabled):
+        """`filter=id eq "<pk>"` 与单查同口径命中：用户主键是整型，按 UUID 解析会落空页。
+
+        对端（IdP）常用 id 过滤替代单查（如批量核对成员是否仍在目录内），
+        返回空页会让它把在用账号判成「已删除」并触发误停用。
+        """
+        api_client.post(f"{SCIM_BASE}/Users", {"userName": "scim_by_id"}, format="json", **AUTH)
+        user = UserInfo.objects.get(username="scim_by_id")
+
+        listed = api_client.get(f'{SCIM_BASE}/Users?filter=id eq "{user.pk}"', **AUTH).json()
+        assert listed["totalResults"] == 1
+        assert listed["Resources"][0]["id"] == str(user.pk)
+        # 畸形主键形态仍按「无命中」返回空页（不作 400）
+        malformed = api_client.get(f'{SCIM_BASE}/Users?filter=id eq "not-a-pk"', **AUTH).json()
+        assert malformed["totalResults"] == 0
+
+    def test_create_with_password_sets_usable_password(self, api_client, scim_enabled):
+        """带 password 的建号请求正常落库：新建账号没有目录绑定，口令无需让位 LDAP。"""
+        response = api_client.post(
+            f"{SCIM_BASE}/Users",
+            {"userName": "scim_with_pwd", "password": "Test@123456"},
+            format="json",
+            **AUTH,
+        )
+        assert response.status_code == 201
+        user = UserInfo.objects.get(username="scim_with_pwd")
+        assert user.has_usable_password()
+        assert user.check_password("Test@123456")
+
     def test_soft_deleted_user_hidden_from_list_but_gettable(self, api_client, scim_enabled):
         """软删是站内生命周期终点：不出现在目录列表；单查保留（对端按 id 撤销/审计）。"""
         api_client.post(f"{SCIM_BASE}/Users", {"userName": "scim_softdel"}, format="json", **AUTH)

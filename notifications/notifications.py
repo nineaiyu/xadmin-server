@@ -1,3 +1,14 @@
+"""通知消息基类与异步发布任务（注册表、消息子类拆至同包其它模块）。
+
+门面：``SystemMessage`` / ``UserMessage`` 实现在 ``notifications.message_types``、注册表与
+后端渲染注册在 ``notifications.message_registry``、``register_message`` /
+``get_message_cls`` 在 ``notifications.registry``，均在此再导出，导入面保持不变。
+
+``publish_task`` 与 ``Message`` 必须留在本模块：celery 任务名由模块路径派生
+（``notifications.notifications.publish_task``），且 ``retry_or_log`` / ``get_users_by_pks``
+的 patch 点就在本模块。
+"""
+
 import json
 import textwrap
 from functools import cached_property
@@ -13,42 +24,29 @@ from common.celery.retry import retry_or_log
 from common.utils import get_logger
 from common.utils.display import user_label
 from common.utils.sanitize import sanitize_rich_text
-from identity.services import UserInfo, get_superusers, get_users_by_pks
-from notifications.backends import BACKEND, all_channel_specs
-from notifications.models import SystemMsgSubscription, UserMsgSubscription
+from identity.services import get_superusers, get_users_by_pks
+from notifications.backends import BACKEND
+from notifications.message_registry import (
+    BACKEND_MSG_RENDERERS,
+    html_message_backends,
+)
+from notifications.message_registry import (
+    SYSTEM_MESSAGE_REGISTRY as SYSTEM_MESSAGE_REGISTRY,
+)
+from notifications.message_registry import (
+    USER_MESSAGE_REGISTRY as USER_MESSAGE_REGISTRY,
+)
+from notifications.message_registry import (
+    register_backend_msg as register_backend_msg,
+)
+from notifications.message_registry import (
+    system_msgs as system_msgs,
+)
+from notifications.message_registry import (
+    user_msgs as user_msgs,
+)
 
 logger = get_logger(__name__)
-
-# 消息类型显式注册表（替代元类隐式收集）。
-# 消息子类用 @register_message 装饰后进入对应注册表；
-# 结构与历史版本一致：{message_type, message_type_label, category, category_label}
-SYSTEM_MESSAGE_REGISTRY: list[dict[str, Any]] = []
-USER_MESSAGE_REGISTRY: list[dict[str, Any]] = []
-# 兼容别名：既有消费方（notifications/views/notifications.py）沿用旧名
-system_msgs = SYSTEM_MESSAGE_REGISTRY
-user_msgs = USER_MESSAGE_REGISTRY
-
-# 后端消息渲染方法注册表（新增后端不再修改 Message 基类）。
-# key: BACKEND 成员；value: Message 实例上的渲染方法名；未注册的后端回退 get_common_msg
-BACKEND_MSG_RENDERERS: dict[Any, str] = {}
-
-
-# 正文按 HTML 渲染的渠道（站内信前端 v-html 展示、邮件 html_message 投递）：
-# 渲染收口处对正文做白名单净化。存量缺口：公告路径在 serializer 入库前已净化，
-# 但通知链路（含 DB 模板覆盖渲染）从未净化——模板文本与变量值（如审批标题等
-# 用户可控数据）都可能携带 <script>/on* 注入 payload，落库 MessageContent 后即成
-# 存储型 XSS。SMS/IM 渠道正文是纯文本（get_text_msg 已用 html2text 剥离标签），
-# 不做 HTML 净化（净化反而会把纯文本当片段转义）。
-def html_message_backends() -> frozenset[str]:
-    """支持 HTML 正文的渠道集合（内置 + 运行期登记，随注册动态更新）。"""
-    return frozenset(BACKEND(spec.code) for spec in all_channel_specs() if spec.html)
-
-
-def register_backend_msg(backend: Any, method_name: str) -> str:
-    """注册后端消息渲染方法（方法可挂在 Message 或任意消息子类上）。"""
-    BACKEND_MSG_RENDERERS[BACKEND(backend)] = method_name
-    return method_name
-
 
 # 异步发布的可重试故障：数据库连接抖动 / 网络超时 / broker 暂时不可用。
 # 参数错误、模板渲染异常不在其中——重试它们只会把一次失败拖成数倍耗时。
@@ -322,154 +320,27 @@ class Message:
                 continue
 
 
-class SystemMessage(Message):
-    #: 该系统消息是否允许用户在个人订阅页自选订阅（publish 时并入自选者，
-    #: 各自按勾选渠道投递）。默认关闭：仅运维类告警等明确开放的消息置 True。
-    user_subscribable = False
-
-    def _subscriber_groups(self, subscription: Any) -> dict[frozenset[str], list[Any]]:
-        """收件人按渠道集合分组：系统订阅者用订阅行渠道；自选订阅者（仅
-        user_subscribable 消息）用各自勾选渠道；两边都登记的用户渠道取并集。
-        站内信不参与分组（get_backend_msg_mapper 内恒发兜底）。
-        """
-        system_backends = frozenset(BACKEND.filter_enable_backends(subscription.receive_backends))
-        # 必须物化为 list：软删除模型的 related manager 返回 SoftDeleteQuerySet，
-        # 直接把 QuerySet 传给 celery delay 会因 JSON 序列化失败抛 EncodeError
-        system_user_ids = list(subscription.users.values_list("pk", flat=True))
-        user_backends_map: dict[Any, frozenset[str]] = {}
-        if self.user_subscribable:
-            for sub in UserMsgSubscription.objects.filter(message_type=self.get_message_type()):
-                backends = frozenset(BACKEND.filter_enable_backends(sub.receive_backends))
-                if backends:
-                    user_backends_map[sub.user_id] = backends
-        groups: dict[frozenset[str], list[Any]] = {}
-        system_id_set = set(system_user_ids)
-        for user_id in system_user_ids:
-            merged = system_backends | user_backends_map.get(user_id, frozenset())
-            groups.setdefault(merged, []).append(user_id)
-        for user_id, backends in user_backends_map.items():
-            if user_id not in system_id_set:
-                groups.setdefault(backends, []).append(user_id)
-        return groups
-
-    @classmethod
-    def get_subscription(cls) -> SystemMsgSubscription:
-        """取本消息类型的系统订阅行，缺失时自愈补建（不抛出）。
-
-        运行期缺失的成因是迁移期未跑到 / 种子未复灌；旧实现直接 ``.get()``，
-        ``DoesNotExist`` 一路冒泡打断登录、任务回调等业务调用方。补建复用
-        ``post_insert_to_db`` 初始化钩子，与 ``post_migrate`` 建出的行语义一致
-        （如补齐活跃超管收件人、默认渠道）；钩子自身失败只告警，不影响发布。
-        """
-        message_type = cls.get_message_type()
-        subscription: SystemMsgSubscription | None = SystemMsgSubscription.objects.filter(
-            message_type=message_type
-        ).first()
-        if subscription is None:
-            subscription, created = SystemMsgSubscription.objects.get_or_create(message_type=message_type)
-            if created:
-                try:
-                    cls.post_insert_to_db(subscription)
-                except Exception:  # noqa: BLE001 初始化钩子失败不阻断发布（订阅行已落库）
-                    logger.warning("init system msg subscription failed: %s", message_type, exc_info=True)
-                else:
-                    logger.info("Create MsgSubscription: type=%s", message_type)
-        return subscription
-
-    def publish(self, is_async: bool = False) -> None:
-        subscription = self.get_subscription()
-
-        # 按渠道集合分组的收件人（组数 = 渠道组合数，通常 1 组；行为与
-        # 「单一收件人集合 + 单一渠道集合」的旧实现等价，除非有自选订阅者）
-        groups = self._subscriber_groups(subscription)
-        if not any(user_ids for user_ids in groups.values()):
-            logger.warning(f"send system msg failed. No receive users found for {self}")
-            return
-        for receive_backends, receive_user_ids in groups.items():
-            if not receive_user_ids:
-                continue
-            backends_msg_mapper = self.get_backend_msg_mapper(receive_backends)
-            if is_async:
-                publish_task.delay(receive_user_ids, self._json_safe_backends_msg_mapper(backends_msg_mapper))
-            else:
-                self.send_msg(receive_user_ids, backends_msg_mapper)
-
-    @classmethod
-    def post_insert_to_db(cls, subscription: SystemMsgSubscription) -> None:
-        pass
-
-    @classmethod
-    def gen_test_msg(cls) -> Any:
-        raise NotImplementedError
-
-
-class UserMessage(Message):
-    user: UserInfo
-
-    def __init__(self, user: Any) -> None:
-        self.user = user
-
-    def publish(self, is_async: bool = False) -> None:
-        """
-        发送消息到用户配置的接收方式上
-        """
-        subscription = UserMsgSubscription.objects.filter(user=self.user, message_type=self.get_message_type()).first()
-        if subscription:
-            receive_backends = subscription.receive_backends
-            receive_backends = BACKEND.filter_enable_backends(receive_backends)
-        else:
-            receive_backends = []
-
-        backends_msg_mapper = self.get_backend_msg_mapper(receive_backends)
-        receive_user_ids = [self.user.id]
-        if is_async:
-            publish_task.delay(receive_user_ids, self._json_safe_backends_msg_mapper(backends_msg_mapper))
-        else:
-            self.send_msg(receive_user_ids, backends_msg_mapper)
-
-    @classmethod
-    def get_test_user(cls) -> Any:
-        return UserInfo.objects.all().first()
-
-    @classmethod
-    def send_test_msg(cls, user: Any = None) -> None:
-        """用户消息的测试发送：收件人默认样例用户（`get_test_user`），渠道取已启用后端。
-
-        覆盖基类「发给全部超管」的语义——用户消息（如异地登录提醒）发给超管没有意义，
-        发给一个真实用户才能验证模板与渠道是否可用；`user` 非空时按指定用户发送。
-
-        无样例的消息类型同样抛 NotImplementedError（与基类同口径，避免静默无效）。
-        """
-        msg = cls.gen_test_msg()
-        if not msg:
-            raise NotImplementedError(f"no test message sample for {cls.get_message_type()}")
-        target = user or cls.get_test_user()
-        if target is None:
-            logger.warning("send test msg failed. No user found for %s", cls.get_message_type())
-            return
-        backends_msg_mapper = msg.get_backend_msg_mapper(list(BACKEND))
-        if not backends_msg_mapper:
-            logger.warning("send test msg skipped. No enabled backend for %s", cls.get_message_type())
-            return
-        msg.send_msg([target.pk], backends_msg_mapper)
-
-    @classmethod
-    def gen_test_msg(cls) -> Any:
-        raise NotImplementedError
-
-
-# 实现拆至 notifications.registry：经模块级 __getattr__ 延迟再导出（保持调用面，避免循环导入）。
-_MOVED_EXPORTS = ("get_message_cls", "register_message")
+# 消息子类与消息类注册函数拆至独立模块：经模块级 __getattr__ 延迟再导出（保持调用面，
+# 避免 registry / message_types 反向导入本模块成环）。
+_LAZY_EXPORTS = {
+    "SystemMessage": "notifications.message_types",
+    "UserMessage": "notifications.message_types",
+    "get_message_cls": "notifications.registry",
+    "register_message": "notifications.registry",
+}
 
 if TYPE_CHECKING:
-    # 静态类型面显式再导出（运行期仍走 __getattr__ 惰性加载，避免 registry 反向导入成环）
+    # 静态类型面显式再导出（运行期走 __getattr__ 惰性加载，避免反向导入成环）
+    from notifications.message_types import SystemMessage as SystemMessage  # noqa: F401
+    from notifications.message_types import UserMessage as UserMessage  # noqa: F401
     from notifications.registry import get_message_cls as get_message_cls  # noqa: F401
     from notifications.registry import register_message as register_message  # noqa: F401
 
 
 def __getattr__(name: str) -> Any:
-    if name in _MOVED_EXPORTS:
+    module = _LAZY_EXPORTS.get(name)
+    if module is not None:
         from importlib import import_module
 
-        return getattr(import_module("notifications.registry"), name)
+        return getattr(import_module(module), name)
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

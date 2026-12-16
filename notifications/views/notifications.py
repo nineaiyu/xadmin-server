@@ -93,7 +93,8 @@ class SystemMsgSubscriptionViewSet(ListModelMixin, DetailUpdateModelSet, MsgSubs
     """系统消息订阅"""
 
     lookup_field = "message_type"
-    queryset = SystemMsgSubscription.objects.all()
+    # receivers 列序列化每个订阅的 users：不预取会按订阅条数逐行查用户
+    queryset = SystemMsgSubscription.objects.prefetch_related("users")
     serializer_class = SystemMsgSubscriptionSerializer
     list_serializer_class = SystemMsgSubscriptionByCategorySerializer
 
@@ -149,7 +150,8 @@ class UserMsgSubscriptionViewSet(ListModelMixin, DetailUpdateModelSet, MsgSubscr
     lookup_field = "message_type"
     list_serializer_class = UserMsgSubscriptionByCategorySerializer
     serializer_class = UserMsgSubscriptionSerializer
-    queryset = UserMsgSubscription.objects.all()
+    # receivers 列序列化每条订阅的 user：不 join 会按订阅条数逐行查用户
+    queryset = UserMsgSubscription.objects.select_related("user")
 
     def get_queryset(self) -> Any:
         return super().get_queryset().filter(user=self.request.user)

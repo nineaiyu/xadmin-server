@@ -11,11 +11,12 @@ from typing import TYPE_CHECKING, Any
 
 from django.core.exceptions import FieldDoesNotExist
 from django.core.exceptions import ValidationError as DjangoValidationError
-from django.db.models import QuerySet
+from django.db.models import Prefetch, QuerySet
 from rest_framework import serializers
 from rest_framework.exceptions import NotFound
 
 from common.contracts import ensure_impact_confirmed
+from common.core.fields_related import M2M_PREFETCH_ATTR_PREFIX
 from common.core.serializers import BaseModelSerializer, field_permission_enabled
 from common.utils import get_logger
 
@@ -23,6 +24,44 @@ if TYPE_CHECKING:  # 宿主 ViewSet 提供的接口（mixin 模式）
     from rest_framework.request import Request
 
 logger = get_logger(__name__)
+
+
+def _explicit_prefetch_roots(prefetch_fields: Sequence[Any]) -> set[str]:
+    """显式预取的「首段关系名」集合（``menu__meta`` → ``menu``；``Prefetch`` 取 lookup 首段）。
+
+    自动推断的 ``to_attr`` 改写按首段判重：显式声明 ``menu__meta`` 时，若再自动加一条
+    ``Prefetch("menu", to_attr=...)``，两者的关联对象是**两批不同实例**——嵌套预取把
+    ``meta`` 缓存填在默认预取的那批上，而序列化读的是 ``to_attr`` 那批，于是每行仍各查
+    一次 meta（实测 10 行 × 2 菜单 = 21 条 menumeta 查询），同时多一条重复的关联查询。
+    """
+    roots = set()
+    for item in prefetch_fields:
+        lookup = getattr(item, "prefetch_through", None) or str(item)
+        roots.add(str(lookup).split("__", 1)[0])
+    return roots
+
+
+def _m2m_to_attr_prefetch(name: str, model: Any) -> Any:
+    """自动推断的多对多预取改写成 ``to_attr`` 预取（读取侧见 ``BaseManyRelatedField``）。
+
+    Django 的默认预取要为每个对象 ``getattr(obj, 管理器)`` + ``manager.get_queryset()``
+    并把结果绑回 ``_prefetched_objects_cache``——20 行 × 3 个多对多实测约 1.6ms/请求，
+    而 ``to_attr`` 只做一次 ``setattr``。预取查询本身不变（同一张关联表、同一排序），
+    关联模型默认管理器的 queryset 与关联管理器同源（Django 的关联管理器以上述类为基类）。
+
+    无法改写时原样返回字段名（非多对多 / 字段解析失败），行为与改写前一致。
+    """
+    if model is None:
+        return name
+    try:
+        model_field = model._meta.get_field(name)
+    except FieldDoesNotExist:
+        return name
+    if not model_field.many_to_many:
+        return name
+    related = model_field.related_model._default_manager.all()
+    return Prefetch(name, queryset=related, to_attr=M2M_PREFETCH_ATTR_PREFIX + name)
+
 
 #: 预取自动推断的类级缓存：键 = (序列化器类, 字段面指纹) → (select_related, prefetch_related)。
 #: 推断要完整实例化一次序列化器（构建全部字段并绑定字典字段，列表接口实测约 2ms/次），
@@ -132,7 +171,8 @@ class BaseViewSet:
         """
         为 queryset 应用 select_related / prefetch_related，消除列表/导出序列化时的 N+1 查询：
         - 显式声明的字段在所有 action 生效；
-        - 自动推断的字段仅在 auto_prefetch_actions 中的 action 生效；
+        - 自动推断的字段仅在 auto_prefetch_actions 中的 action 生效，其中多对多改写为
+          ``to_attr`` 预取（省掉逐对象重建关联管理器，读取侧由 ``BaseManyRelatedField`` 对齐）；
         - 非 QuerySet（如自定义视图返回的列表）直接透传。
         """
         auto_enabled = self.auto_prefetch_related and getattr(self, "action", None) in self.auto_prefetch_actions
@@ -141,11 +181,19 @@ class BaseViewSet:
         ):
             return queryset
         select_fields = list(self.select_related_fields or ())
-        prefetch_fields = list(self.prefetch_related_fields or ())
+        explicit_prefetch = list(self.prefetch_related_fields or ())
+        prefetch_fields: list[Any] = list(explicit_prefetch)
         if auto_enabled:
             auto_select, auto_prefetch = self.get_serializer_related_fields()
             select_fields += [field for field in auto_select if field not in select_fields]
-            prefetch_fields += [field for field in auto_prefetch if field not in prefetch_fields]
+            model = getattr(queryset, "model", None)
+            explicit_roots = _explicit_prefetch_roots(explicit_prefetch)
+            for name in auto_prefetch:
+                # 视图显式声明优先（含 `a__b` 嵌套路径）：保留默认预取语义
+                # （关联管理器可直接复用，嵌套预取的缓存也只填在默认预取的实例上）
+                if name in explicit_roots:
+                    continue
+                prefetch_fields.append(_m2m_to_attr_prefetch(name, model))
         if select_fields:
             queryset = queryset.select_related(*select_fields)
         if prefetch_fields:

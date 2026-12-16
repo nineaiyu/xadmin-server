@@ -15,7 +15,7 @@
 - **依赖校验**：``depends`` 未满足时启动期 fail-fast。
 """
 
-from common.core.modules import OPTIONAL, ModuleSpec
+from common.plugin_sdk import OPTIONAL, ModuleSpec
 
 MODULES = (
     ModuleSpec(

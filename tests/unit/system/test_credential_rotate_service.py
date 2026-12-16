@@ -49,6 +49,54 @@ class TestRotateModelFieldAtomicity:
         assert dict(WebhookSubscription.objects.values_list("name", "secret")) == before
 
 
+class TestDisabledSystemConfig:
+    """停用行按「未配置」处理：运行期读值只认 is_active=True，停用即回退默认值。"""
+
+    @staticmethod
+    def _row(name="SCIM_TOKEN"):
+        from system.services.credential import credential_overview
+
+        return next(item for item in credential_overview()["system_configs"] if item["name"] == name)
+
+    def test_disabled_row_is_reported_as_not_configured(self):
+        SystemConfig.objects.update_or_create(key="SCIM_TOKEN", defaults={"value": "plain-token", "is_active": False})
+
+        row = self._row()
+
+        assert row["configured"] is False
+        assert row["status"] == "empty"
+        assert row["masked"] == ""
+        assert row["rotate_overdue"] is False
+
+    def test_rotate_skips_disabled_row_without_fake_audit(self):
+        from audit.services import OperationLog
+        from system.services.credential import AUDIT_MODULE
+        from system.services.credential_rotate import regenerate_system_config
+
+        SystemConfig.objects.update_or_create(key="SCIM_TOKEN", defaults={"value": "plain-token", "is_active": False})
+
+        result = regenerate_system_config("SCIM_TOKEN")
+
+        assert result["ok"] is False and result["action"] == "skip"
+        assert SystemConfig.objects.get(key="SCIM_TOKEN").value == "plain-token"
+        # 没有实际生效的轮换就不能留 rotate 审计（总览的「上次轮换时间」会凭空刷新）
+        assert not OperationLog.objects.filter(module=AUDIT_MODULE).exists()
+
+    def test_issue_activates_row_so_new_secret_takes_effect(self):
+        """首次签发必须让新密钥立即生效：只换值不激活，接口返回明文而运行期仍读默认值。"""
+
+        from system.services.credential_rotate import issue_system_config_secret
+
+        SystemConfig.objects.update_or_create(key="SCIM_TOKEN", defaults={"value": "old-token", "is_active": False})
+
+        result = issue_system_config_secret("SCIM_TOKEN")
+
+        assert result["ok"] is True and result["value"]
+        row = SystemConfig.objects.get(key="SCIM_TOKEN")
+        assert row.is_active is True
+        assert self._row()["configured"] is True
+
+
 class TestRotateModelFieldAudit:
     def test_skip_when_nothing_configured_writes_no_rotate_audit(self):
         """没有已配置行时不得记成一次轮换：总览的「上次轮换时间」会凭空刷新。"""

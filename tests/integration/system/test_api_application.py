@@ -143,6 +143,14 @@ class TestClientCredentials:
         application = _create_application(auth_client)
         assert _issue_token(application, secret="aps_wrong").status_code == 401
 
+    def test_token_rejects_non_object_body(self):
+        """非对象请求体（JSON 数组 / 标量）按「缺参数」处理（401），不得因 .get 抛 500。
+
+        换发端点匿名可达：畸形请求体是可被任意人触发的输入面。
+        """
+        assert APIClient().post(TOKEN_URL, [{"client_id": "app_x"}], format="json").status_code == 401
+        assert APIClient().post(TOKEN_URL, "garbage", format="json").status_code == 401
+
 
 class TestCredentialTiming:
     """凭据校验的常量时间口径：应用不存在也执行一次 ``compare_digest``。

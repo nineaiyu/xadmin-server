@@ -31,9 +31,11 @@ Redis 的 xdist 隔离（方案 §3.2，本迁移核心风险点）：FakeRedis 
   以 --maxprocesses 把 worker 数封顶在 15（默认 8）的库容量内（db0 兜底保留），
   共库复用分支不发生；
   conftest._clean_cache 只按前缀清理、永不 flushdb；
-- channel layer：共享 CHANNEL_LAYERS_CACHE_ID 逻辑库，按 worker 加 asgi 前缀隔离
-  （channels_redis prefix 参数）；在线用户索引键 online_users_key 同源于 prefix，
-  无需额外处理。
+- channel layer：固定落在 db0（保留库，worker 缓存库永不使用），按 worker 加 asgi
+  前缀隔离（channels_redis prefix 参数）；在线用户索引键 online_users_key 同源于
+  prefix，无需额外处理。不能沿用默认 CHANNEL_LAYERS_CACHE_ID=2：它恰好与 gw1 的
+  缓存库同库，而测试里大量 cache.clear() 会走 FLUSHDB，会把整个 channel layer 库
+  （所有 worker 的在线心跳/组状态）抹掉，导致在线统计类用例在并行满载下偶发空结果。
 
 注意：本模块不能放在 server/settings/ 包内——父包 __init__ 会强制加载 config.yml。
 端口缺省对齐 compose.test.yml（PG 55433 与 nightly/loadtest 的 55432 错开可共存；
@@ -71,6 +73,9 @@ _real_config["REDIS_PORT"] = int(os.environ.get("REDIS_PORT", "56379"))
 _real_config["REDIS_PASSWORD"] = os.environ.get("REDIS_PASSWORD", "")
 # worker 独立逻辑库：db0 兜底保留，gwN → 1 + N%15（Redis 共 16 库，循环复用由前缀兜底）
 _real_config["DEFAULT_CACHE_ID"] = 1 + (_worker_num % 15)
+# channel layer 专用 db0：默认 db2 与 gw1 的缓存库重合，测试里 cache.clear() 的
+# FLUSHDB 会清空所有 worker 的 channel layer 状态（在线统计用例偶发空结果根因）
+_real_config["CHANNEL_LAYERS_CACHE_ID"] = 0
 
 ConfigManager.load_user_config = classmethod(lambda cls, root_path=None, config_class=None: _real_config)
 

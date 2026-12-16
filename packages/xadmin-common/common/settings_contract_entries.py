@@ -147,6 +147,12 @@ KERNEL_SETTINGS: dict[str, KernelSetting] = {
         "str", "工程根目录（进程管理命令定位项目/静态资源用）", consumers=("management/commands/services/hands.py",)
     ),
     "PROJECT_DIR": KS("str", "工程根目录（启动自检读取版本/配置）", consumers=("startup.py",)),
+    "VERSION": KS(
+        "str",
+        "平台版本号（插件清单 host 兼容性校验；空 = 跳过版本区间比对并告警）",
+        default="",
+        consumers=("core/plugin_manifest.py",),
+    ),
     "DATA_DIR": KS(
         "str",
         "运行期数据目录（IP 归属地库等运行期文件）",

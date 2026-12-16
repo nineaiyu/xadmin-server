@@ -10,7 +10,8 @@ routes 正则已同步平移。
 from django.urls import path
 from rest_framework.routers import SimpleRouter
 
-from ai.views.assistant import AiAssistantSettingViewSet, AiAssistantViewSet
+from ai.views.assistant import AiAssistantViewSet
+from ai.views.assistant_settings import AiAssistantSettingViewSet
 from ai.views.knowledge import AiKnowledgeDocumentViewSet
 from ai.views.mcp import McpEndpointAPIView
 from ai.views.mcp_audit import McpCallLogViewSet

@@ -102,6 +102,26 @@ class TestSubscriptionViews:
         other = api_client.get(USER_SUB_URL)
         assert other.data["code"] == 1000
 
+    def test_system_subscription_list_prefetches_receivers(self, auth_client):
+        """receivers 按订阅逐行取 users（m2m）会在订阅条数上放大查询，必须预取。"""
+        auth_client.get(SYSTEM_SUB_URL)  # 预热：补齐缺失订阅
+        with CaptureQueriesContext(connection) as ctx:
+            resp = auth_client.get(SYSTEM_SUB_URL)
+        assert resp.status_code == 200
+        receiver_queries = [
+            item for item in ctx.captured_queries if "notifications_systemmsgsubscription_users" in item["sql"]
+        ]
+        assert len(receiver_queries) <= 1, receiver_queries
+
+    def test_user_subscription_list_selects_related_receiver(self, auth_client):
+        """receivers 取每条订阅的 user：逐行回查用户表属 N+1，必须 select_related。"""
+        auth_client.get(USER_SUB_URL)  # 预热：补齐缺失订阅
+        with CaptureQueriesContext(connection) as ctx:
+            resp = auth_client.get(USER_SUB_URL)
+        assert resp.status_code == 200
+        user_queries = [item for item in ctx.captured_queries if 'FROM "identity_userinfo"' in item["sql"]]
+        assert len(user_queries) <= 1, user_queries
+
 
 class TestSubscriptionBackends:
     """渠道清单按订阅面收敛：站点级渠道只在系统订阅页出现。"""

@@ -41,7 +41,9 @@ def regenerate_system_config(key: str, user: Any = None) -> dict[str, Any]:
     key = str(key or "").strip()
     if key not in ROTATABLE_SYSTEM_CONFIG_KEYS:
         return {"ok": False, "action": "skip", "detail": str(NOT_ROTATABLE_DETAIL)}
-    row = SystemConfig.objects.filter(key=key).first()
+    # 停用行不参与：运行时只读 is_active=True 的配置（回退默认值），给它换新密钥既不生效，
+    # 又会在审计里记成一次成功轮换、把总览的「上次轮换时间」凭空刷新
+    row = SystemConfig.objects.filter(key=key, is_active=True).first()
     if row is None or encryption_status(key, row.value) == "empty":
         return {"ok": False, "action": "skip", "detail": str(NOT_CONFIGURED_DETAIL)}
     row.value = encrypt_setting_value(key, secrets.token_urlsafe(32))
@@ -68,10 +70,15 @@ def issue_system_config_secret(key: str, user: Any = None) -> dict[str, Any]:
     cipher = encrypt_setting_value(key, raw)
     # 用 get_or_create 而不是「先查后建」：两个设置页请求并发首次启用同一密钥时，
     # 后到的一侧会撞 key 唯一约束变成 500；get_or_create 命中已有行即复用
-    row, created = SystemConfig.objects.get_or_create(key=key, defaults={"value": cipher, "creator": user})
+    # 已存在的停用行一并激活：运行期只读 is_active=True 的配置（否则回退默认值），
+    # 只换值不激活会返回「明文可用」而实际仍按未配置处理
+    row, created = SystemConfig.objects.get_or_create(
+        key=key, defaults={"value": cipher, "creator": user, "is_active": True}
+    )
     if not created:
         row.value = cipher
-        row.save(update_fields=["value", "updated_time"])
+        row.is_active = True
+        row.save(update_fields=["value", "is_active", "updated_time"])
     SysConfig.invalid_config_cache(key=key)
     detail = {"key": key, "scope": "system_config", "action": "issue", "ok": True}
     write_credential_audit(detail, user=user)

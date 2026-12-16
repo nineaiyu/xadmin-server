@@ -224,9 +224,27 @@ class SoftDeleteQuerySet(models.QuerySet):
         return rows, {self.model._meta.label: rows}
 
 
+#: 软删除默认查询集模板：(模型类, 库别名) → 已带 ``deleted_at IS NULL`` 的查询集。
+#: ``get_queryset`` 是关联管理器 / 预取 / 序列化逐行取值的高频入口（列表请求实测 60+ 次），
+#: 每次重建 ``filter(deleted_at__isnull=True)`` 都要重新编译一遍查询树；模板只在首次构建，
+#: 之后一律返回 ``.all()`` 克隆（Django ``_chain`` 会复制 query 与 where 子节点，互不影响），
+#: 生成的 SQL 与逐次重建完全一致。模板不含行数据，因此没有失效问题。
+#: 条目上限兜底：动态建模型的测试/二开会不断产生新模型类，超限整表清理即可。
+_SOFT_DELETE_QUERYSET_TEMPLATES: dict[tuple[Any, Any], "SoftDeleteQuerySet"] = {}
+_SOFT_DELETE_QUERYSET_TEMPLATE_LIMIT = 256
+
+
 class SoftDeleteManager(models.Manager):
     def get_queryset(self) -> Any:
-        return SoftDeleteQuerySet(self.model, using=self._db).filter(deleted_at__isnull=True)
+        """默认查询集：排除软删除行（复用查询集模板，见 ``_SOFT_DELETE_QUERYSET_TEMPLATES``）。"""
+        key = (self.model, self._db)
+        template = _SOFT_DELETE_QUERYSET_TEMPLATES.get(key)
+        if template is None:
+            if len(_SOFT_DELETE_QUERYSET_TEMPLATES) >= _SOFT_DELETE_QUERYSET_TEMPLATE_LIMIT:
+                _SOFT_DELETE_QUERYSET_TEMPLATES.clear()
+            template = SoftDeleteQuerySet(self.model, using=self._db).filter(deleted_at__isnull=True)
+            _SOFT_DELETE_QUERYSET_TEMPLATES[key] = template
+        return template.all()
 
 
 class SoftDeleteModel(models.Model):

@@ -121,8 +121,10 @@ def _option_label(menu: Any) -> str:
 def _iter_scope_menus(user: Any) -> Any:
     """产出 ``(method, Menu)``：该用户有权限的接口菜单（超管为全部启用权限菜单）。"""
     if user.is_superuser:
-        queryset = Menu.objects.filter(menu_type=Menu.MenuChoices.PERMISSION, is_active=True).select_related(
-            "meta", "parent", "parent__meta"
+        queryset = (
+            Menu.objects.filter(menu_type=Menu.MenuChoices.PERMISSION, is_active=True)
+            .select_related("meta", "parent", "parent__meta")
+            .prefetch_related("model")
         )
         for menu in queryset:
             method = (menu.method or "").upper()
@@ -140,7 +142,11 @@ def _iter_scope_menus(user: Any) -> Any:
         pks = [item[0] for item in permission_data.values() if item and item[0]]
         if not pks:
             continue
-        queryset = Menu.objects.filter(pk__in=pks, is_active=True).select_related("meta", "parent", "parent__meta")
+        queryset = (
+            Menu.objects.filter(pk__in=pks, is_active=True)
+            .select_related("meta", "parent", "parent__meta")
+            .prefetch_related("model")
+        )
         for menu in queryset:
             yield (menu.method or method).upper(), menu
 

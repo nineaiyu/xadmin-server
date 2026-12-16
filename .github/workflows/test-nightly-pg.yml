@@ -72,7 +72,11 @@ jobs:
         # 同 test.yml：.mo 不随仓库分发，不编译则中文文案断言回退英文必挂；
         # runner 未预装 gettext，先装
         run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq gettext
+          if ! command -v msgfmt >/dev/null 2>&1; then
+            # runner 第三方 apt 源偶发 403 会让 update 非零退出；不阻断后续安装
+            sudo apt-get update -qq || true
+            sudo apt-get install -y -qq gettext
+          fi
           uv run --no-sync python manage.py compilemessages
 
       - name: Run tests (parallel, real PostgreSQL)

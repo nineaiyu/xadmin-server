@@ -230,11 +230,29 @@ def scan_permission_gaps() -> Any:
     return scan_gaps(build_route_index(), load_permission_menus())
 
 
-def resolve_view_context(view: Any, view_route_urls: Any, perms: Any, default_parent: Any = None) -> Any:
+def mapped_parent_menus() -> dict[str, Any]:
+    """``PARENT_MENU_MAP`` 里出现的父菜单名 → 菜单行（一次查全，供缺口解析复用）。
+
+    缺口报告按视图逐个解析父菜单，逐次查库会把同一次报告放大成「缺口视图数」条
+    同形查询；映射表规模固定，预先取回即可。
+    """
+    names = {target if isinstance(target, str) else target[1] for target in PARENT_MENU_MAP.values()}
+    if not names:
+        return {}
+    rows = Menu.objects.filter(name__in=names, menu_type=Menu.MenuChoices.MENU, deleted_at__isnull=True)
+    return {menu.name: menu for menu in rows}
+
+
+def resolve_view_context(
+    view: Any, view_route_urls: Any, perms: Any, default_parent: Any = None, mapped_parents: Any = None
+) -> Any:
     """解析某视图的权限码后缀与父菜单（返回 (suffix, parent, source)）。
 
     优先复用同视图既有权限点（后缀/父菜单），保证与 UI 生成结果一致；
     无同源权限点时按 PARENT_MENU_MAP 前缀映射，最后回退 default_parent。
+
+    ``mapped_parents`` 传入 :func:`mapped_parent_menus` 的结果可省掉逐视图查库
+    （批量解析场景）；缺省保持逐次查询的原语义。
     """
     suffixes, parents = [], []
     for perm in perms:
@@ -254,7 +272,12 @@ def resolve_view_context(view: Any, view_route_urls: Any, perms: Any, default_pa
             continue
         # 兼容两种声明：字符串 = 权限码后缀与父菜单同名；元组 = (后缀, 父菜单 name)
         suffix, menu_name = target if isinstance(target, tuple) else (target, target)
-        parent = Menu.objects.filter(name=menu_name, menu_type=Menu.MenuChoices.MENU, deleted_at__isnull=True).first()
+        if mapped_parents is not None:
+            parent = mapped_parents.get(menu_name)
+        else:
+            parent = Menu.objects.filter(
+                name=menu_name, menu_type=Menu.MenuChoices.MENU, deleted_at__isnull=True
+            ).first()
         if parent:
             return suffix, parent, "prefix-map"
 

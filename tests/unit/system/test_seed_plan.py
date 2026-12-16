@@ -136,6 +136,19 @@ class TestPlanComposition:
         assert build_plan(discovery, apps=["alpha"]).samples == ()
         assert len(build_plan(discovery, apps=["alpha"], include_sample=True).samples) == 1
 
+    def test_platform_sample_declarations_are_planned(self):
+        """平台层清单的 ``sample`` 声明同样要进计划（否则被静默忽略）。
+
+        ``loadjson/manifest.json`` 与 app 层清单同构，``sample`` 是合法声明；漏读会让
+        ``--with-sample`` 装不到这批示例数据，``--check`` 也校验不到它们的结构问题。
+        """
+
+        sample = _spec(PLATFORM, "system.menu", Path("/tmp/loadjson/sample/menu.json"), kind="sample")
+        discovery = Discovery(platform=SeedManifest(app=PLATFORM, sample=(sample,)), manifests={})
+
+        assert build_plan(discovery).samples == ()
+        assert build_plan(discovery, include_sample=True).samples == (sample,)
+
 
 class TestManifestParsing:
     def test_valid_manifest(self, tmp_path):

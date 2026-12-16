@@ -87,6 +87,57 @@ class TestInstallerBaselineSource:
             assert fact["pattern"].startswith(("当前版本需 ≥", "版本门槛为", "要求当前版本 ≥"))
 
 
+class TestWebImageTagSource:
+    """xadmin-web 镜像 tag（跨仓）：安装文档写死的补丁版本必须等于 ``const:VERSION``。
+
+    该 tag 由各仓打 tag 构建产出，与代码不同批发布；文档落后一个补丁版本就意味着
+    读者按文档拉不到镜像，而这类版本串此前没有任何门禁。
+    """
+
+    IMAGE_FACT = {
+        "doc": "guide/installation-docker.md",
+        "external": True,
+        "label": "容器化安装文档 xadmin-web 镜像 tag",
+        "pattern": r"image: nineaiyu/xadmin-web:(\d+\.\d+\.\d+)",
+        "source": "const:VERSION",
+    }
+
+    def _violations(self, tmp_path, monkeypatch, body, expected):
+        guide = tmp_path / "guide"
+        guide.mkdir()
+        (guide / "installation-docker.md").write_text(body, encoding="utf-8")
+        monkeypatch.setattr(check_doc_facts, "_resolve_source", lambda source: expected)
+        return check_doc_facts.collect_violations(
+            tmp_path, [dict(self.IMAGE_FACT)], docs_root=tmp_path, client_root=tmp_path / "none"
+        )
+
+    def test_matching_tag_passes(self, tmp_path, monkeypatch):
+        body = "  xadmin-web:\n    image: nineaiyu/xadmin-web:5.1.1        # 与后端版本保持一致\n"
+        assert self._violations(tmp_path, monkeypatch, body, "5.1.1") == []
+
+    def test_stale_tag_is_reported(self, tmp_path, monkeypatch):
+        body = "  xadmin-web:\n    image: nineaiyu/xadmin-web:5.0.2        # 与后端版本保持一致\n"
+        violations = self._violations(tmp_path, monkeypatch, body, "5.1.1")
+        assert len(violations) == 1
+        assert "5.0.2" in violations[0] and "5.1.1" in violations[0]
+
+    def test_zero_hit_is_reported(self, tmp_path, monkeypatch):
+        # 零命中也算失败：文档改版（换镜像名 / 改成变量占位）不能让受保护事实静默消失
+        body = "  xadmin-web:\n    image: nineaiyu/xadmin-web:${VERSION}\n"
+        violations = self._violations(tmp_path, monkeypatch, body, "5.1.1")
+        assert len(violations) == 1
+        assert "未匹配到" in violations[0]
+
+    def test_fact_is_registered_in_rules(self):
+        # 守护规则本身必须登记在 FACTS 里，否则删掉规则后测试仍全绿
+        assert any(
+            fact.get("doc") == "guide/installation-docker.md"
+            and fact.get("source") == "const:VERSION"
+            and "xadmin-web" in fact.get("pattern", "")
+            for fact in check_doc_facts.FACTS
+        )
+
+
 class TestCheckerLogic:
     def test_mismatch_is_reported(self, tmp_path, monkeypatch):
         (tmp_path / "a.md").write_text("当前运行 Django 5.2.9", encoding="utf-8")

@@ -36,7 +36,11 @@ def build_plan(
     ordered = _topological_order(selected, discovery.manifests)
 
     files: dict[str, tuple[SeedFileSpec, ...]] = {}
-    samples: list[SeedFileSpec] = _sort([spec for spec in discovery.platform.files if spec.kind == KIND_SAMPLE])
+    # 平台层示例种子来自清单的 ``sample`` 声明（与 app 层同口径）：只读 ``files`` 会让
+    # ``loadjson/manifest.json`` 里的 ``sample`` 声明被静默忽略——``--with-sample`` 装不到，
+    # ``--check`` 也校验不到。``files`` 里声明为 sample 的历史形态同样保留。
+    platform_samples = [*discovery.platform.sample, *(s for s in discovery.platform.files if s.kind == KIND_SAMPLE)]
+    samples: list[SeedFileSpec] = _sort(platform_samples)
     grants: list[SeedFileSpec] = []
     if discovery.platform.grants is not None:
         grants.append(discovery.platform.grants)

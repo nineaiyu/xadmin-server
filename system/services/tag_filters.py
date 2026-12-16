@@ -108,6 +108,11 @@ class TaggedPrefetchMixin:
     预取用 ``Prefetch`` + ``select_related("tag")``：标签与打标关联同一轮往返取回
     （``tagged_items__tag`` 的两段式预取要两条 SQL），列表页少一次往返；关联模型
     自带 ``ordering``，标签顺序与两段式预取一致。
+
+    预取结果用 ``to_attr`` 挂到私有属性而非 ``_prefetched_objects_cache``：
+    ``GenericRelation`` 的默认预取要为每个对象重建一次关联管理器
+    （``_apply_rel_filters``），20 行列表实测是该预取的 Python 大头；``to_attr``
+    只做一次 ``setattr``，读侧（``tags_for_instance``）输出完全一致。
     """
 
     #: 需要标签数据的 action（与 BaseViewSet.auto_prefetch_actions 同口径）
@@ -117,13 +122,18 @@ class TaggedPrefetchMixin:
         from django.db.models import Prefetch, QuerySet
 
         from system.models.tag import TaggedItem
+        from system.services.tags import TAGS_PREFETCH_ATTR
 
         queryset = super().optimize_queryset(queryset)  # type: ignore[misc]  # 宿主 mixin 未声明同名优化钩子
         if not isinstance(queryset, QuerySet):
             return queryset
         if getattr(self, "action", None) in self.tagged_prefetch_actions:
             return queryset.prefetch_related(
-                Prefetch("tagged_items", queryset=TaggedItem.objects.select_related("tag"))
+                Prefetch(
+                    "tagged_items",
+                    queryset=TaggedItem.objects.select_related("tag"),
+                    to_attr=TAGS_PREFETCH_ATTR,
+                )
             )
         return queryset
 

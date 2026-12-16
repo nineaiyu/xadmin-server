@@ -59,18 +59,23 @@ def _paged_result(queryset: Any, values_fields: Any, order_by: Any, limit: Any, 
 
 
 def alert_counts() -> Any:
-    """告警计数（面板角标）：未恢复数 / 24h 新增与恢复数。"""
+    """告警计数（面板角标）：未恢复数 / 24h 新增与恢复数。
+
+    三个指标由一条条件聚合（``Count(filter=...)``）产出：逐指标各一条 COUNT 属
+    固定次数的重复 SQL，合并后与指标数无关；时间窗口口径（24h）不变。
+    """
+    from django.db.models import Count, Q
+
     from system.models import MonitorAlert
 
     now = timezone.now()
     day_ago = now - datetime.timedelta(hours=24)
-    return {
-        "firing": MonitorAlert.objects.filter(status=MonitorAlert.Status.FIRING).count(),
-        "total_24h": MonitorAlert.objects.filter(last_time__gte=day_ago).count(),
-        "resolved_24h": MonitorAlert.objects.filter(
-            status=MonitorAlert.Status.RESOLVED, resolved_time__gte=day_ago
-        ).count(),
-    }
+    counts = MonitorAlert.objects.aggregate(
+        firing=Count("pk", filter=Q(status=MonitorAlert.Status.FIRING)),
+        total_24h=Count("pk", filter=Q(last_time__gte=day_ago)),
+        resolved_24h=Count("pk", filter=Q(status=MonitorAlert.Status.RESOLVED, resolved_time__gte=day_ago)),
+    )
+    return counts
 
 
 def collect_alerts(

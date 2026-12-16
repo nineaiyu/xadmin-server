@@ -17,7 +17,7 @@ from django.utils.translation import gettext
 from rest_framework import serializers
 
 from dataset.models.dataset import Dashboard, Dataset, Screen
-from dataset.serializers.screen import ScreenSerializer
+from dataset.serializers.screen import ScreenListSerializer, ScreenSerializer
 
 pytestmark = pytest.mark.django_db
 
@@ -204,3 +204,36 @@ class TestLayoutModeConsistency:
             "layout_mode": "grid",
             "free_layout": {},
         }
+
+
+class TestListPayloadTrim:
+    """列表载荷裁剪：列表不带画布载荷，详情/写路径仍为全量。
+
+    画布载荷（``layout`` / ``free_layout``）是整屏窗格 JSON，随行回传是列表
+    响应体的主开销，而列表列与行内按钮都不读它；设计器与投屏按详情单条取全量。
+    """
+
+    def test_list_serializer_omits_canvas_payloads(self):
+        fields = ScreenSerializer().fields
+        assert "layout" in fields and "free_layout" in fields
+
+        list_fields = ScreenListSerializer().fields
+        assert "layout" not in list_fields
+        assert "free_layout" not in list_fields
+
+    def test_list_serializer_keeps_table_and_form_fields(self):
+        table_fields = ScreenSerializer.Meta.table_fields
+        list_fields = ScreenListSerializer().fields
+        missing = [name for name in table_fields if name not in list_fields]
+        # 主题色与归属标记由元数据编辑弹窗整行回填 / 行内按钮显隐使用
+        missing += [name for name in ("pk", "theme_color") if name not in list_fields]
+        assert not missing, missing
+
+    def test_list_and_detail_render_same_row_values(self):
+        screen = Screen(name="列表行", dashboards=[], interval=20, refresh=60, theme="light", theme_color="#aabbcc")
+        list_row = ScreenListSerializer(instance=screen).data
+        detail_row = ScreenSerializer(instance=screen).data
+        assert list_row["name"] == detail_row["name"]
+        assert list_row["theme_color"] == detail_row["theme_color"]
+        # 派生字段在列表侧按布局内部计算，不依赖下发的载荷
+        assert list_row["render_mode"] == detail_row["render_mode"]

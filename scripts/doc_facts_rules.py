@@ -176,6 +176,15 @@ FACTS = [
         "pattern": r"python >=(\d+\.\d+)",
         "source": "workflow:python",
     },
+    # 方式 A 的 web 镜像 tag 是「随版本发布的产物」：写死过期补丁号会让读者拉不到镜像
+    # （该 tag 由各仓 tag 构建产出，不与代码同批发布就只有旧版本）。必须跟随发布版本。
+    {
+        "doc": "guide/installation-docker.md",
+        "external": True,
+        "label": "容器化安装文档 xadmin-web 镜像 tag",
+        "pattern": r"image: nineaiyu/xadmin-web:(\d+\.\d+\.\d+)",
+        "source": "const:VERSION",
+    },
     # —— 跨仓：客户端仓库（xadmin-client）中的"当前状态"事实 ——
     {
         "doc": "README.md",

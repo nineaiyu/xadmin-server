@@ -31,7 +31,11 @@ from common.swagger.utils import get_default_response_schema
 from common.utils import parse_bool
 from dataset.models.dataset import Dashboard, Dataset
 from dataset.models.visibility import visible_queryset
-from dataset.serializers.dataset import DashboardSerializer, DatasetSerializer
+from dataset.serializers.dataset import (
+    DashboardSerializer,
+    DatasetListSerializer,
+    DatasetSerializer,
+)
 from dataset.utils.dataset import aggregate_dataset, designer_meta_payload, execute_dataset, validate_filters
 
 
@@ -48,6 +52,9 @@ class DatasetViewSet(RelationCountMixin, BaseModelSet, ImpactPreviewAction, Data
 
     queryset = Dataset.objects.all()
     serializer_class = DatasetSerializer
+    # 列表走轻量序列化器：filters / ordering 是编辑弹窗专用的定义细节，
+    # 列表页与执行预览都不读（弹窗按 retrieve 取详情回填，见 DatasetListSerializer）
+    list_serializer_class = DatasetListSerializer
     ordering = ["-created_time"]
     filterset_class = DatasetFilter
     # 定义类资源不做行级数据权限过滤（可见性语义 = 创建者/共享，见 get_queryset）；

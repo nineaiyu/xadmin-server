@@ -54,9 +54,7 @@ class DifferentCityLoginMessage(UserMessage):
 
     @classmethod
     def gen_test_msg(cls) -> Any:
-        from identity.models import UserInfo
-
-        user = UserInfo.objects.first()
+        user = cls.get_test_user()
         ip = "8.8.8.8"
         city = "洛杉矶"
         return cls(user, ip, city)
@@ -101,9 +99,7 @@ class AbnormalLoginMessage(UserMessage):
 
     @classmethod
     def gen_test_msg(cls) -> Any:
-        from identity.models import UserInfo
-
-        user = UserInfo.objects.first()
+        user = cls.get_test_user()
         return cls(
             user,
             ["ip", "device"],

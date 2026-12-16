@@ -35,6 +35,7 @@
 | `docs-build.yml`（xadmin-docs） | VitePress build | 对外站点构建：**页级**死链与构建错误（vitepress 不校验 `#fragment`，锚点级由下一行守护） | `xadmin-docs` 全站 markdown | `cd ../xadmin-docs && pnpm docs:build` |
 | `docs-build.yml`（xadmin-docs） | Site links & references | 站点内链接**锚点级**可达性（对构建产物的 `id=` 核对，slug 以产物为准）+ 正文反引号里的跨仓路径引用（`docs/` `ops/` 服务端、`scripts/` 安装器） | `scripts/check_docs_site_links.py` | `cd ../xadmin-docs && pnpm docs:build && python ../xadmin-server/scripts/check_docs_site_links.py` |
 | `docs-build.yml`（xadmin-docs） | Doc facts / Site nav | 跨仓"当前事实"防漂移（含安装器 `scripts/7_upgrade.sh` 的升级基线 `required_version`）+ 站点导航覆盖（防孤儿页面） | `scripts/check_doc_facts.py` · `scripts/check_docs_site_nav.py` | `python scripts/check_doc_facts.py` · `python scripts/check_docs_site_nav.py` |
+| —（**本地 / 夜间**档，需真库，不进 CI 快档） | 列表端点重复 SQL | 无参 GET 端点在超管身份下按「字面量归一后同一 SQL 重复次数 ≥2」定位 N+1：框架语句（SAVEPOINT / 事务控制 / `SET` / advisory lock）排除，探测失败（非 200 / 异常）单列不计入，`--baseline` 登记已知豁免；命中即退出码 1。基线格式为「端点 + 允许次数」（`{"endpoint": "...", "max_repeat": N, "reason": "...", "sql_hint": 可选子串}`，按端点命中、`sql_hint` 收窄、超过 `max_repeat` 仍报） | `scripts/check_query_counts.py` + 守护测试 `tests/unit/common/test_query_count_guard.py` | `python scripts/check_query_counts.py --max-endpoints 40 --baseline scripts/query_count_baseline.json`（宿主无直连开发库时：`DJANGO_SETTINGS_MODULE=tests.settings_real uv run python scripts/check_query_counts.py --prepare-db --seed --create-user --max-endpoints 40 --baseline scripts/query_count_baseline.json`） |
 
 ## 随 pytest 全量进 CI 的守护测试（专项产出的结构性回归点）
 

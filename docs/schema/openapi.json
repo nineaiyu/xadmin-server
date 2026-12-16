@@ -1843,6 +1843,7 @@
           "deleted_at": {
             "format": "date-time",
             "nullable": true,
+            "readOnly": true,
             "title": "删除时间",
             "type": "string"
           },
@@ -2010,6 +2011,7 @@
           "admin2",
           "author",
           "created_time",
+          "deleted_at",
           "isbn",
           "managers",
           "name",
@@ -2569,7 +2571,7 @@
             "items": {
               "$ref": "#/components/schemas/CaptchaRiskPolicyDecision"
             },
-            "title": "Decision ranges",
+            "title": "决策区间",
             "type": "array"
           },
           "enabled": {
@@ -2584,13 +2586,14 @@
             "items": {
               "$ref": "#/components/schemas/CaptchaRiskPolicyRule"
             },
-            "title": "Active rules",
+            "title": "生效规则",
             "type": "array"
           },
           "thresholds": {
             "additionalProperties": {
               "type": "integer"
             },
+            "title": "阈值",
             "type": "object"
           }
         },
@@ -2611,9 +2614,11 @@
             "type": "string"
           },
           "max_score": {
+            "title": "最高分",
             "type": "integer"
           },
           "min_score": {
+            "title": "最低分",
             "type": "integer"
           }
         },
@@ -2659,7 +2664,7 @@
             "items": {
               "type": "string"
             },
-            "title": "Hit rule codes",
+            "title": "命中规则编码",
             "type": "array"
           },
           "score": {
@@ -2682,6 +2687,7 @@
             "items": {
               "type": "string"
             },
+            "title": "原因",
             "type": "array"
           },
           "score": {
@@ -4185,6 +4191,118 @@
           "pk",
           "report_count",
           "updated_time"
+        ],
+        "type": "object"
+      },
+      "DatasetList": {
+        "description": "数据集列表轻量序列化器\n\n``filters`` / ``ordering`` 只服务编辑弹窗的定义回填（过滤条件数组与排序串），\n列表页渲染与执行预览都不读它们：编辑弹窗改为按 ``retrieve`` 取详情回填，\n详情 / 写入路径仍走 ``DatasetSerializer``（与大屏列表的拆分同口径）。\n\n``columns`` / ``config`` / ``row_limit`` / ``numeric_columns`` 保留在列表下发\n——执行预览的分组字段候选、看板卡片表单的折线日期判据与报表趋势模板都直读\n列表行，裁掉会让这些页面回填不到时间字段；``report_count`` 是列表列本身。",
+        "properties": {
+          "bound_model": {
+            "description": "白名单模型的 label_lower，如 system.userinfo",
+            "readOnly": true,
+            "title": "绑定模型",
+            "type": "string"
+          },
+          "columns": {
+            "description": "白名单内的字段名列表",
+            "readOnly": true,
+            "title": "数据列"
+          },
+          "config": {
+            "description": "{\"date_field\": ...}，趋势聚合用时间字段",
+            "readOnly": true,
+            "title": "配置"
+          },
+          "created_time": {
+            "format": "date-time",
+            "nullable": true,
+            "readOnly": true,
+            "title": "创建时间",
+            "type": "string"
+          },
+          "description": {
+            "readOnly": true,
+            "title": "描述",
+            "type": "string"
+          },
+          "field_permission_mode": {
+            "description": "strict = 未配置字段权限的角色看不到列；inherit = 不额外裁剪",
+            "properties": {
+              "label": {
+                "type": "string"
+              },
+              "value": {
+                "type": "string"
+              }
+            },
+            "readOnly": true,
+            "title": "字段权限模式",
+            "type": "object"
+          },
+          "name": {
+            "readOnly": true,
+            "title": "名称",
+            "type": "string"
+          },
+          "numeric_columns": {
+            "items": {},
+            "readOnly": true,
+            "title": "数值列",
+            "type": "array"
+          },
+          "pk": {
+            "format": "uuid",
+            "readOnly": true,
+            "title": "主键ID",
+            "type": "string"
+          },
+          "report_count": {
+            "readOnly": true,
+            "title": "报表数量",
+            "type": "integer"
+          },
+          "row_limit": {
+            "description": "硬上限 5000",
+            "readOnly": true,
+            "title": "行数上限",
+            "type": "integer"
+          },
+          "updated_time": {
+            "format": "date-time",
+            "nullable": true,
+            "readOnly": true,
+            "title": "更新时间",
+            "type": "string"
+          },
+          "visibility": {
+            "description": null,
+            "properties": {
+              "label": {
+                "type": "string"
+              },
+              "value": {
+                "type": "string"
+              }
+            },
+            "readOnly": true,
+            "title": "可见性",
+            "type": "object"
+          }
+        },
+        "required": [
+          "bound_model",
+          "columns",
+          "config",
+          "created_time",
+          "description",
+          "field_permission_mode",
+          "name",
+          "numeric_columns",
+          "pk",
+          "report_count",
+          "row_limit",
+          "updated_time",
+          "visibility"
         ],
         "type": "object"
       },
@@ -6776,6 +6894,7 @@
         "type": "object"
       },
       "NoticeMessage": {
+        "description": "收发人数 / 已读人数：整页一次聚合，非整页退回逐对象查询。",
         "properties": {
           "created_time": {
             "format": "date-time",
@@ -7866,7 +7985,7 @@
         },
         "type": "object"
       },
-      "PaginatedDatasetList": {
+      "PaginatedDatasetListList": {
         "properties": {
           "code": {
             "type": "number"
@@ -7875,7 +7994,7 @@
             "properties": {
               "results": {
                 "items": {
-                  "$ref": "#/components/schemas/Dataset"
+                  "$ref": "#/components/schemas/DatasetList"
                 },
                 "type": "array"
               },
@@ -8528,7 +8647,7 @@
         },
         "type": "object"
       },
-      "PaginatedScreenList": {
+      "PaginatedScreenListList": {
         "properties": {
           "code": {
             "type": "number"
@@ -8537,7 +8656,7 @@
             "properties": {
               "results": {
                 "items": {
-                  "$ref": "#/components/schemas/Screen"
+                  "$ref": "#/components/schemas/ScreenList"
                 },
                 "type": "array"
               },
@@ -10099,6 +10218,7 @@
           "deleted_at": {
             "format": "date-time",
             "nullable": true,
+            "readOnly": true,
             "title": "删除时间",
             "type": "string"
           },
@@ -12041,6 +12161,7 @@
         "type": "object"
       },
       "PatchedNoticeMessage": {
+        "description": "收发人数 / 已读人数：整页一次聚合，非整页退回逐对象查询。",
         "properties": {
           "created_time": {
             "format": "date-time",
@@ -16004,6 +16125,98 @@
         },
         "required": [
           "command"
+        ],
+        "type": "object"
+      },
+      "ScreenList": {
+        "description": "大屏列表轻量序列化器\n\n列表页只渲染名称 / 形态 / 轮播清单 / 主题等列，``layout`` 与 ``free_layout``\n是整屏窗格载荷（数十至上百窗格），随行回传是列表响应体的主开销，而列定义与\n行内按钮都不读它：设计器与投屏页按 ``retrieve`` 单条取全量载荷（与动态表单\n列表的拆分同口径）。\n\n``render_mode`` 由服务端按布局内部计算，仍在列表下发；``theme_color`` 保留\n——元数据编辑弹窗以整行回填表单，缺列会在保存时把既有主题色清空。\n写路径与单条详情仍走 ``ScreenSerializer``，行为不变。",
+        "properties": {
+          "dashboards": {
+            "description": "仪表盘 pk 有序列表",
+            "readOnly": true,
+            "title": "仪表盘"
+          },
+          "interval": {
+            "description": "每个仪表盘停留秒数",
+            "readOnly": true,
+            "title": "执行间隔",
+            "type": "integer"
+          },
+          "name": {
+            "readOnly": true,
+            "title": "名称",
+            "type": "string"
+          },
+          "pk": {
+            "format": "uuid",
+            "readOnly": true,
+            "title": "主键ID",
+            "type": "string"
+          },
+          "refresh": {
+            "description": "数据刷新秒数",
+            "readOnly": true,
+            "title": "刷新间隔",
+            "type": "integer"
+          },
+          "render_mode": {
+            "readOnly": true,
+            "title": "渲染模式",
+            "type": "string"
+          },
+          "theme": {
+            "description": "投屏主题：深色 / 浅色 / 跟随站点",
+            "properties": {
+              "label": {
+                "type": "string"
+              },
+              "value": {
+                "type": "string"
+              }
+            },
+            "readOnly": true,
+            "title": "主题",
+            "type": "object"
+          },
+          "theme_color": {
+            "description": "大屏主题色（hex，如 #006be6）：空 = 跟随站点主色",
+            "readOnly": true,
+            "title": "主题色",
+            "type": "string"
+          },
+          "updated_time": {
+            "format": "date-time",
+            "nullable": true,
+            "readOnly": true,
+            "title": "更新时间",
+            "type": "string"
+          },
+          "visibility": {
+            "description": null,
+            "properties": {
+              "label": {
+                "type": "string"
+              },
+              "value": {
+                "type": "string"
+              }
+            },
+            "readOnly": true,
+            "title": "可见性",
+            "type": "object"
+          }
+        },
+        "required": [
+          "dashboards",
+          "interval",
+          "name",
+          "pk",
+          "refresh",
+          "render_mode",
+          "theme",
+          "theme_color",
+          "updated_time",
+          "visibility"
         ],
         "type": "object"
       },
@@ -20140,7 +20353,7 @@
     },
     "/api/ai/assistant/source": {
       "get": {
-        "description": "引用原文\n\n按知识块路径与序号返回引用块全文（消息出处点击溯源）\n\n出处载荷只携带 path/chunk_index（消息契约不变），点击时按需回查；\n块已随文档删除/重建更新时返回可读提示。",
+        "description": "引用原文\n\n按知识块路径与序号返回引用块全文（消息出处点击溯源）\n\n出处载荷只携带 path/chunk_index（消息契约不变），点击时按需回查；\n可见域与检索同一口径（``_visible_documents``）：他人私有上传与已停用\n文档不得按路径直读；块已随文档删除/重建更新时返回可读提示。",
         "operationId": "api_ai_assistant_source_retrieve",
         "responses": {
           "200": {
@@ -20391,7 +20604,7 @@
             "in": "query",
             "name": "pk",
             "schema": {
-              "type": "number"
+              "type": "string"
             }
           },
           {
@@ -21644,7 +21857,7 @@
             "in": "query",
             "name": "pk",
             "schema": {
-              "type": "integer"
+              "type": "string"
             }
           },
           {
@@ -22212,7 +22425,7 @@
             "in": "query",
             "name": "pk",
             "schema": {
-              "type": "number"
+              "type": "string"
             }
           },
           {
@@ -22996,7 +23209,7 @@
             "in": "query",
             "name": "pk",
             "schema": {
-              "type": "number"
+              "type": "string"
             }
           },
           {
@@ -23992,7 +24205,7 @@
             "in": "query",
             "name": "pk",
             "schema": {
-              "type": "number"
+              "type": "string"
             }
           },
           {
@@ -24792,7 +25005,7 @@
             "in": "query",
             "name": "pk",
             "schema": {
-              "type": "number"
+              "type": "string"
             }
           },
           {
@@ -25825,7 +26038,7 @@
             "in": "query",
             "name": "pk",
             "schema": {
-              "type": "number"
+              "type": "string"
             }
           },
           {
@@ -28425,7 +28638,7 @@
             "in": "query",
             "name": "pk",
             "schema": {
-              "type": "number"
+              "type": "string"
             }
           },
           {
@@ -29351,7 +29564,7 @@
             "in": "query",
             "name": "pk",
             "schema": {
-              "type": "number"
+              "type": "string"
             }
           },
           {
@@ -30429,7 +30642,7 @@
             "in": "query",
             "name": "pk",
             "schema": {
-              "type": "number"
+              "type": "string"
             }
           },
           {
@@ -31437,7 +31650,7 @@
             "in": "query",
             "name": "pk",
             "schema": {
-              "type": "integer"
+              "type": "string"
             }
           },
           {
@@ -32068,7 +32281,7 @@
             "in": "query",
             "name": "pk",
             "schema": {
-              "type": "integer"
+              "type": "string"
             }
           },
           {
@@ -32671,7 +32884,7 @@
             "in": "query",
             "name": "pk",
             "schema": {
-              "type": "number"
+              "type": "string"
             }
           },
           {
@@ -33901,7 +34114,7 @@
             "in": "query",
             "name": "pk",
             "schema": {
-              "type": "integer"
+              "type": "string"
             }
           },
           {
@@ -36688,7 +36901,7 @@
             "in": "query",
             "name": "pk",
             "schema": {
-              "type": "number"
+              "type": "string"
             }
           },
           {
@@ -36740,7 +36953,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PaginatedDatasetList"
+                  "$ref": "#/components/schemas/PaginatedDatasetListList"
                 }
               }
             },
@@ -37714,7 +37927,7 @@
             "in": "query",
             "name": "pk",
             "schema": {
-              "type": "number"
+              "type": "string"
             }
           },
           {
@@ -38863,7 +39076,7 @@
             "in": "query",
             "name": "pk",
             "schema": {
-              "type": "number"
+              "type": "string"
             }
           },
           {
@@ -39840,7 +40053,7 @@
             "in": "query",
             "name": "pk",
             "schema": {
-              "type": "number"
+              "type": "string"
             }
           },
           {
@@ -40473,7 +40686,7 @@
             "in": "query",
             "name": "pk",
             "schema": {
-              "type": "number"
+              "type": "string"
             }
           },
           {
@@ -42097,7 +42310,7 @@
             "in": "query",
             "name": "pk",
             "schema": {
-              "type": "number"
+              "type": "string"
             }
           },
           {
@@ -42919,7 +43132,7 @@
             "in": "query",
             "name": "pk",
             "schema": {
-              "type": "number"
+              "type": "string"
             }
           },
           {
@@ -42971,7 +43184,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PaginatedScreenList"
+                  "$ref": "#/components/schemas/PaginatedScreenListList"
                 }
               }
             },
@@ -44037,7 +44250,7 @@
             "in": "query",
             "name": "pk",
             "schema": {
-              "type": "integer"
+              "type": "string"
             }
           },
           {
@@ -45534,7 +45747,7 @@
             "in": "query",
             "name": "pk",
             "schema": {
-              "type": "integer"
+              "type": "string"
             }
           },
           {
@@ -47223,7 +47436,7 @@
             "in": "query",
             "name": "pk",
             "schema": {
-              "type": "number"
+              "type": "string"
             }
           },
           {
@@ -48042,7 +48255,7 @@
             "in": "query",
             "name": "pk",
             "schema": {
-              "type": "integer"
+              "type": "string"
             }
           },
           {
@@ -52220,7 +52433,7 @@
             "in": "query",
             "name": "pk",
             "schema": {
-              "type": "integer"
+              "type": "string"
             }
           },
           {
@@ -52689,7 +52902,7 @@
             "in": "query",
             "name": "pk",
             "schema": {
-              "type": "number"
+              "type": "string"
             }
           },
           {
@@ -54452,7 +54665,7 @@
             "in": "query",
             "name": "pk",
             "schema": {
-              "type": "number"
+              "type": "string"
             }
           },
           {
@@ -56721,7 +56934,7 @@
             "in": "query",
             "name": "pk",
             "schema": {
-              "type": "number"
+              "type": "string"
             }
           },
           {
@@ -58213,7 +58426,7 @@
             "in": "query",
             "name": "pk",
             "schema": {
-              "type": "number"
+              "type": "string"
             }
           },
           {
@@ -60272,7 +60485,7 @@
             "in": "query",
             "name": "pk",
             "schema": {
-              "type": "number"
+              "type": "string"
             }
           },
           {
@@ -60619,7 +60832,7 @@
             "in": "query",
             "name": "pk",
             "schema": {
-              "type": "number"
+              "type": "string"
             }
           },
           {
@@ -60996,7 +61209,7 @@
             "in": "query",
             "name": "pk",
             "schema": {
-              "type": "integer"
+              "type": "string"
             }
           },
           {
@@ -61380,7 +61593,7 @@
             "in": "query",
             "name": "pk",
             "schema": {
-              "type": "integer"
+              "type": "string"
             }
           },
           {
@@ -64951,7 +65164,7 @@
     },
     "/api/mfa/otp/confirm": {
       "post": {
-        "description": "确认绑定\n\n校验动态码后写入密钥，并自动开启登录 MFA\n\n绑定的落库动作同样要求密码二次确认：仅持有会话不足以接管登录因子。\n绑定成功同时生成一批恢复码（``data.recovery_codes``，明文仅此一次展示）。\n候选密钥未入库（check_code 依赖入库密钥），此处直接 verify_code；\n同码重放绑定确认会被「已绑定」前置拦截，无重放收益。",
+        "description": "确认绑定\n\n校验动态码后写入密钥，并自动开启登录 MFA\n\n绑定的落库动作同样要求密码二次确认：仅持有会话不足以接管登录因子。\n绑定成功同时生成一批恢复码（``data.recovery_codes``，明文仅此一次展示）。\n候选密钥未入库（check_code 依赖入库密钥），此处直接 verify_code；\n但同样占用「同码一次」：确认成功后该动态码不可再用于登录/重新开启，\n验码失败自动释放占位，不影响重试（``test`` 端点保持豁免，见其说明）。",
         "operationId": "api_mfa_otp_confirm_create",
         "requestBody": {
           "content": {
@@ -65946,7 +66159,7 @@
             "in": "query",
             "name": "pk",
             "schema": {
-              "type": "integer"
+              "type": "string"
             }
           },
           {
@@ -67004,7 +67217,7 @@
             "in": "query",
             "name": "pk",
             "schema": {
-              "type": "integer"
+              "type": "string"
             }
           },
           {
@@ -68328,7 +68541,7 @@
             "in": "query",
             "name": "pk",
             "schema": {
-              "type": "integer"
+              "type": "string"
             }
           },
           {
@@ -68407,7 +68620,7 @@
     },
     "/api/notifications/user-read-messages/all-read": {
       "patch": {
-        "description": "私信全部标记为已读\n\n只处理当前筛选结果；公告族不持久化已读，不在此列。",
+        "description": "私信全部标记为已读\n\n只处理当前筛选结果；公告族不持久化已读，不在此列。\n作用域与列表可见域同一口径：本列表对管理员展示全部接收记录，若一律按\n本人过滤，「全部已读」在管理页点了等于没点。因此超管作用于列表可见行，\n其余用户仍只回写自己——权限码被授予普通角色时，行级数据范围不等于\n「可代他人标记已读」的写授权。",
         "operationId": "api_notifications_user_read_messages_all_read_partial_update",
         "responses": {
           "200": {
@@ -70694,7 +70907,7 @@
             "in": "query",
             "name": "pk",
             "schema": {
-              "type": "number"
+              "type": "string"
             }
           },
           {
@@ -83639,7 +83852,7 @@
             "in": "query",
             "name": "pk",
             "schema": {
-              "type": "number"
+              "type": "string"
             }
           },
           {
@@ -87883,7 +88096,7 @@
             "in": "query",
             "name": "pk",
             "schema": {
-              "type": "number"
+              "type": "string"
             }
           },
           {
@@ -88475,7 +88688,7 @@
             "in": "query",
             "name": "pk",
             "schema": {
-              "type": "number"
+              "type": "string"
             }
           },
           {
@@ -88822,7 +89035,7 @@
             "in": "query",
             "name": "pk",
             "schema": {
-              "type": "number"
+              "type": "string"
             }
           },
           {
@@ -90947,7 +91160,7 @@
             "in": "query",
             "name": "pk",
             "schema": {
-              "type": "number"
+              "type": "string"
             }
           },
           {
@@ -91595,7 +91808,7 @@
             "in": "query",
             "name": "pk",
             "schema": {
-              "type": "number"
+              "type": "string"
             }
           },
           {
@@ -92288,7 +92501,7 @@
             "in": "query",
             "name": "pk",
             "schema": {
-              "type": "number"
+              "type": "string"
             }
           },
           {
@@ -94865,7 +95078,7 @@
             "in": "query",
             "name": "pk",
             "schema": {
-              "type": "number"
+              "type": "string"
             }
           },
           {
@@ -95360,7 +95573,7 @@
             "in": "query",
             "name": "pk",
             "schema": {
-              "type": "number"
+              "type": "string"
             }
           },
           {

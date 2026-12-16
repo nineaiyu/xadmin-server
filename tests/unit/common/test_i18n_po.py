@@ -17,6 +17,8 @@ CAPTCHA_SOURCES = (
     Path(__file__).resolve().parents[3] / "captcha/serializers.py",
     Path(__file__).resolve().parents[3] / "captcha/models.py",
     Path(__file__).resolve().parents[3] / "settings/serializers/security_captcha.py",
+    Path(__file__).resolve().parents[3] / "settings/serializers/security_captcha_interactive.py",
+    Path(__file__).resolve().parents[3] / "settings/serializers/security_captcha_risk.py",
 )
 
 EMPTY = ("", '""')

@@ -19,12 +19,21 @@ from ai.services.actions.ai_api_actions import IN_QUERY, api_action
 
 
 def available_forms(user: Any) -> list[Any]:
-    """可提交的动态表单（启用中且非模板，按创建时间倒序取前 N 个）。"""
-    from dataset.contracts import DynamicForm
+    """可提交的动态表单（启用中且非模板，按创建时间倒序取前 N 个）。
 
-    return list(
-        DynamicForm.objects.filter(is_active=True, is_template=False).order_by("-created_time")[:MAX_CATALOG_FORMS]
-    )
+    同一请求内被「可用性判定」与「目录附加信息」各取一次（同一条查询重复发），
+    故按请求复用解析结果；无请求上下文（Celery / 命令 / 直调）不缓存，行为不变。
+    """
+    from dataset.contracts import DynamicForm
+    from dataset.utils.memo import request_memo
+
+    def _load() -> list[Any]:
+        return list(
+            DynamicForm.objects.filter(is_active=True, is_template=False).order_by("-created_time")[:MAX_CATALOG_FORMS]
+        )
+
+    forms: list[Any] = request_memo("ai_dform_available_forms", _load)
+    return forms
 
 
 def form_fields(form: Any) -> list[Any]:

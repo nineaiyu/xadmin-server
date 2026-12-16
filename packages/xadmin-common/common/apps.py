@@ -38,6 +38,13 @@ class CommonConfig(AppConfig):
 
         load_contract_entry_points()
 
+        # 插件清单校验：第三方插件 ``plugin.json`` 的字段 / host 兼容 / 契约声明自检。
+        # 位于修复命令早退之后（doctor 才能诊断坏插件，而不是启动即崩）；非严格模式
+        # 只记录告警（坏插件不阻断宿主），XADMIN_PLUGIN_STRICT=1 时 fail-fast。
+        from .core.plugin_manifest import validate_installed_plugins
+
+        validate_installed_plugins()
+
         # 功能模块裁剪：校验部署基线（未知模块/内核被关/依赖未满足 → 启动期 fail-fast）。
         # 后台覆盖层（DB 单行）的解析与受裁剪影响的缓存清理推迟到首次实际使用：
         # 此处访问数据库会建立指向「尚未创建的测试库」的连接，破坏测试库创建。

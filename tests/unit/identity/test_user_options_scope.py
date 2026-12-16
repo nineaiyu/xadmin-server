@@ -43,3 +43,20 @@ class TestSearchUserOptions:
         results = search_user_options(keyword="cap_user")
         assert len(results) == 20
         assert set(results[0].keys()) == {"pk", "username", "nickname"}
+
+
+class TestApiGrantOptionsQueries:
+    def test_grant_options_prefetches_model_labels(self, superuser):
+        """授权目录的菜单→模型标签关系必须预取：逐菜单 ``model.all()`` 会把
+        700+ 个权限菜单放大成 700+ 条 ``system_modellabelfield`` 查询。"""
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        from identity.utils.api_grant import grant_options_for_user
+
+        with CaptureQueriesContext(connection) as ctx:
+            data = grant_options_for_user(superuser)
+
+        assert data["models"]
+        label_queries = [item for item in ctx.captured_queries if "system_modellabelfield" in item["sql"]]
+        assert len(label_queries) <= 5, label_queries

@@ -672,3 +672,55 @@ class TestBatchDestroyCreatorGuard:
 
         assert resp.status_code == 200
         assert Dashboard.objects.filter(pk=dashboard.pk).exists()
+
+
+class TestDatasetListPayloadSplit:
+    """列表载荷裁剪：filters / ordering 只服务编辑弹窗，列表与预览都不读。
+
+    弹窗改为按 pk 取详情回填（列表行不含定义明细），详情 / 写入仍走完整序列化器；
+    预览与看板 / 报表直读的 columns / config / numeric_columns 必须留在列表里。
+    """
+
+    @pytest.fixture
+    def defined_dataset(self, dataset):
+        dataset.filters = [{"field": "is_active", "op": "exact", "value": True}]
+        dataset.ordering = "-username"
+        dataset.config = {"date_field": "created_time"}
+        dataset.save()
+        return dataset
+
+    @staticmethod
+    def _row(auth_client, pk):
+        body = auth_client.get(DATASET_URL).json()
+        assert body["code"] == 1000
+        rows = [item for item in body["data"]["results"] if str(item["pk"]) == str(pk)]
+        assert rows, "列表未返回刚创建的数据集"
+        return rows[0]
+
+    @staticmethod
+    def _detail(auth_client, pk):
+        body = auth_client.get(f"{DATASET_URL}/{pk}").json()
+        assert body["code"] == 1000
+        return body["data"]
+
+    def test_list_drops_definition_details(self, auth_client, defined_dataset):
+        row = self._row(auth_client, defined_dataset.pk)
+        assert "filters" not in row, "列表不裁 filters 会让列表响应被条件数组撑大"
+        assert "ordering" not in row
+
+    def test_list_keeps_list_and_preview_fields(self, auth_client, defined_dataset):
+        """列表列 + 执行预览（分组首列 / 数值列）+ 看板折线判据（config）都依赖这些字段。"""
+        row = self._row(auth_client, defined_dataset.pk)
+        assert row["columns"] == ["username", "nickname", "email"]
+        assert row["bound_model"] == "identity.userinfo"
+        assert row["row_limit"] == 1000
+        assert row["config"] == {"date_field": "created_time"}
+        assert "numeric_columns" in row
+        assert row["report_count"] == 0
+
+    def test_retrieve_keeps_definition_details(self, auth_client, defined_dataset):
+        detail = self._detail(auth_client, defined_dataset.pk)
+        assert detail["filters"] == [{"field": "is_active", "op": "exact", "value": True}]
+        assert detail["ordering"] == "-username"
+        assert detail["columns"] == ["username", "nickname", "email"]
+        assert detail["config"] == {"date_field": "created_time"}

@@ -15,9 +15,7 @@
 
 from django_filters import rest_framework as filters
 
-from common.core.filter import BaseFilterSet
-from common.core.modelset import BaseModelSet
-from common.core.pagination import DynamicPageNumber
+from common.plugin_sdk import BaseFilterSet, BaseModelSet, DynamicPageNumber
 from xadmin_demo_plugin.models import PluginNote
 from xadmin_demo_plugin.serializers import PluginNoteSerializer
 

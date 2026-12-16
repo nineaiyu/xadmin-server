@@ -6,15 +6,20 @@
 2. 超上限时只返回前 N 条并带出 choices_truncated 标记；
 3. 上限可通过系统配置 SEARCH_CHOICES_MAX_COUNT 调整；
 4. 显式 cutoff 时沿用调用方行为，不做二次截断；
-5. 配置读取失败时的降级行为。
+5. 配置读取失败时的降级行为；
+6. search-fields 的截断候选集不再为「预分配列表容量」多查一次 COUNT。
 """
 
+from types import SimpleNamespace
+
 import pytest
+from django import forms
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 
 from common.core.config import SysConfig
 from common.core.fields import BasePrimaryKeyRelatedField, get_search_choices_max_count
+from common.core.modelset.metadata import _bounded_search_choices
 from identity.models import UserInfo
 
 pytestmark = pytest.mark.django_db
@@ -116,3 +121,38 @@ class TestChoicesMaxCount:
         monkeypatch.setattr(fields_mod, "_CHOICES_MAX_CACHE", {"value": None, "expires": 0.0})
         assert fields_mod.get_search_choices_max_count() == fields_mod.get_search_choices_max_count()
         assert fields_mod._CHOICES_MAX_CACHE["value"] == 200
+
+
+class TestSearchFieldsChoicesQueryCount:
+    """search-fields 的关联候选集只取行、不为「预分配容量」多发一次 COUNT。
+
+    ``list(iterator)`` 在取迭代器前读 ``__len__`` 预分配容量，而关联字段的 choices
+    迭代器（ModelChoiceIterator）把 ``__len__`` 实现成 ``queryset.count()``：候选集
+    已按上限切片（LIMIT max+1），截断判定只看实际取回的行数，这条 COUNT 是每个带
+    可选关联的过滤字段一次白给的数据库往返（列表页首开 / 元数据接口实测 6 SQL→4 SQL）。
+    """
+
+    def _choices_of_model_field(self):
+        field = forms.ModelChoiceField(queryset=UserInfo.objects.all(), required=False)
+        value = SimpleNamespace(field=field, field_name="owner_id")
+        return _bounded_search_choices(value, field.widget, 200, None)
+
+    def test_truncated_candidates_evaluated_without_count(self, many_users):
+        with CaptureQueriesContext(connection) as ctx:
+            choices, truncated = self._choices_of_model_field()
+
+        # 行为不变：仍截断在上限、仍只多取 1 行用于判定截断、空标签仍被剔除
+        assert len(choices) == 200
+        assert truncated is True
+        assert [choice[1] for choice in choices]  # 每项都带标签
+        assert len({str(choice[0]) for choice in choices}) == 200  # 无重复行
+        assert any("LIMIT 201" in query["sql"] for query in ctx.captured_queries)
+        # 冗余消除：候选集求值不再触发 COUNT
+        assert not [query["sql"] for query in ctx.captured_queries if "COUNT(" in query["sql"].upper()]
+
+    def test_choices_values_match_related_rows(self, many_users):
+        """显式迭代与 ``list(...)`` 的内容一致（值仍是关联主键，标签仍是展示串）。"""
+        choices, _truncated = self._choices_of_model_field()
+        field = forms.ModelChoiceField(queryset=UserInfo.objects.all(), required=False)
+        expected = [(obj.pk, field.label_from_instance(obj)) for obj in UserInfo.objects.all()[:201]][:200]
+        assert choices == expected

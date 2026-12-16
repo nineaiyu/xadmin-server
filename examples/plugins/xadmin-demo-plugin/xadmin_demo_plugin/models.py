@@ -8,13 +8,13 @@
   审计字段、软删除、回收站等能力与业务 app 同源；
 - 迁移文件放在插件包内（``xadmin_demo_plugin/migrations/``），由插件维护者自行演进，
   与宿主迁移链解耦（宿主只执行 ``manage.py migrate xadmin_demo_plugin``）；
-- 跨 app 外键请引用内核提供的抽象（``common.core.models``）或经 ``<app>.services``
+- 跨 app 外键请引用内核提供的抽象（``common.plugin_sdk``）或经 ``<app>.services``
   契约层，避免插件与宿主业务 app 的模块级耦合。
 """
 
 from django.db import models
 
-from common.core.models import DbAuditModel
+from common.plugin_sdk import DbAuditModel
 
 
 class PluginNote(DbAuditModel):

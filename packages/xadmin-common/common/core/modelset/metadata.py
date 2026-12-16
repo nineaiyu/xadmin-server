@@ -150,7 +150,11 @@ def _bounded_search_choices(value: Any, widget: Any, max_choices: int, request: 
             choices_source = limited_field.widget
         except (TypeError, ValueError):
             choices_source = widget
-    choices = list(getattr(choices_source, "choices", []))
+    # 逐项迭代而非 ``list(...)``：``list()`` 取迭代器前会读 ``__len__`` 预分配容量，
+    # 而关联字段的 choices 迭代器（ModelChoiceIterator）把 ``__len__`` 实现成
+    # ``queryset.count()``——候选集上方已按上限切片（LIMIT max+1），截断判定只看
+    # 实际取回的行数，这条 COUNT 纯属白给：每个带可选关联的过滤字段多一次数据库往返。
+    choices = [choice for choice in getattr(choices_source, "choices", [])]
     if choices and choices[0][0] == "":
         choices.pop(0)
     if max_choices and len(choices) > max_choices:

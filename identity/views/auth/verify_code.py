@@ -26,7 +26,13 @@ from common.utils import get_logger, random_string
 from common.utils.request import get_request_ip
 from common.utils.verify_code import SendAndVerifyCodeUtil, TokenTempCache
 from identity.models import UserInfo
-from identity.utils.auth import ValidateError, check_is_block, check_token_and_captcha, decrypt_submitted
+from identity.utils.auth import (
+    ValidateError,
+    check_is_block,
+    check_token_and_captcha,
+    decrypt_submitted,
+    request_payload,
+)
 from settings.services import (
     LoginIpBlockUtil,
     SendVerifyCodeBlockUtil,
@@ -104,7 +110,7 @@ def check_register_config(request: Any, form_type: Any, query_key: Any, target: 
 
     返回 ``(username, extra, should_send)``；注册链路始终发送验证码。
     """
-    extra = request.data.get("extra", {})
+    extra = request_payload(request).get("extra", {})
     if form_type == "sms":
         detail = _("Phone already exist")
     elif form_type == "email":
@@ -125,7 +131,7 @@ def check_reset_config(request: Any, form_type: Any, query_key: Any, target: Any
     后续验证码校验必然失败——攻击者无法据此判断账号是否存在；
     注册场景（check_register_config）保留明确文案。
     """
-    extra = request.data.get("extra", {})
+    extra = request_payload(request).get("extra", {})
     user = UserInfo.objects.filter(is_active=True, **{query_key: target}).first()
     if not user:
         return "", extra, False
@@ -151,7 +157,7 @@ def check_bind_email_config(request: Any, form_type: Any, query_key: Any, target
     匿名发码接口不得成为「邮箱/手机 → 用户名/昵称/头像」的枚举面；绑定确认所需的
     冲突提示由登录态 bind 接口在提交时返回，发码阶段不需要知道目标归属。
     """
-    return "", request.data.get("extra", {}), True
+    return "", request_payload(request).get("extra", {}), True
 
 
 def get_bind_phone_config(request: Any) -> Any:
@@ -322,8 +328,9 @@ class SendVerifyCodeAPIView(GenericAPIView):
         if not config.get("access"):
             return ApiResponse(code=1001, detail=_("Forbidden send verification code"))
 
-        form_type = request.data.get("form_type")
-        target = request.data.get("target")
+        payload = request_payload(request)
+        form_type = payload.get("form_type")
+        target = payload.get("target")
 
         # 表单类型仅限有真实投递通道者（phone/email）：username 类型无投递通道，
         # 不再提供——账号密码登录由 /api/identity/login/basic 承载

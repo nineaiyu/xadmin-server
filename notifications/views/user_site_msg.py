@@ -24,7 +24,7 @@ from common.core.response import ApiResponse
 from common.swagger.utils import get_default_response_schema
 from common.utils import get_logger
 from notifications.models import MessageContent, MessageUserRead
-from notifications.serializers.message import UserNoticeSerializer
+from notifications.serializers.message import UserNoticeSerializer, build_user_read_map
 
 logger = get_logger(__name__)
 
@@ -193,21 +193,27 @@ class UserSiteMessageViewSet(OnlyListModelSet, CacheListResponseMixin):
         has_filters = bool(set(request.query_params) - UNREAD_IRRELEVANT_PARAMS)
         notice_queryset = self.filter_queryset(self.get_queryset()).filter(get_user_unread_q2(request.user))
         announce_queryset = self.filter_queryset(self.get_queryset()).filter(get_user_unread_q1(request.user))
+        # 两档各自只是一页（10 条）：先把待序列化的行取出来，已读映射一次算好后两档共享，
+        # 否则每个序列化器实例按自己的页各查一次已读行（同一条查询重复发）
+        notice_items = list(notice_queryset[:10])
+        announce_items = list(announce_queryset[:10])
+        context = {
+            "request": request,
+            f"_user_read_map_{request.user.pk}": build_user_read_map(request.user, [*notice_items, *announce_items]),
+        }
         results = [
             {
                 "key": "1",
                 "name": "layout.notice",
                 # 传 list 使 serializer.instance 为列表，get_page_instances 才能拿到整页做批量查询
-                "list": self.serializer_class(list(notice_queryset[:10]), many=True, context={"request": request}).data,
+                "list": self.serializer_class(notice_items, many=True, context=context).data,
                 # 角标口径：无筛选时用短缓存合计（与 list 的未读总数同源），带筛选按条件实时统计
                 "total": notice_queryset.count() if has_filters else summary["notice"],
             },
             {
                 "key": "2",
                 "name": "layout.announcement",
-                "list": self.serializer_class(
-                    list(announce_queryset[:10]), many=True, context={"request": request}
-                ).data,
+                "list": self.serializer_class(announce_items, many=True, context=context).data,
                 "total": announce_queryset.count() if has_filters else summary["announce"],
             },
         ]

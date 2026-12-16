@@ -54,7 +54,7 @@ class FrontendArtifactsMixin:
                     "（以下内容可手工复制）",
                 }
             ]
-        view_dir = client_root / "src" / "views" / ctx["frontend_dir"]
+        view_dir = client_root / "src" / ctx.get("frontend_folder", "views") / ctx["frontend_dir"]
         return [
             {
                 "label": "前端页面",
@@ -118,7 +118,13 @@ class FrontendArtifactsMixin:
             bool(options.get("bootstrap")) and not options.get("dry_run") and not options.get("skip_menu_seed")
         )
         steps: list[str] = []
-        if ctx["app_label"] in (getattr(settings, "XADMIN_APPS", None) or []):
+        plugin = ctx.get("plugin")
+        if plugin is not None:
+            steps.append(
+                f"插件装配：插件包 {plugin.app_dir.name} 由插件清单（{plugin.root.name}/plugin.json）"
+                "与安装流程装配进 XADMIN_APPS，无需 --register-app（改后需重启进程）"
+            )
+        elif ctx["app_label"] in (getattr(settings, "XADMIN_APPS", None) or []):
             pass  # 本就注册（或本进程已加载新配置），无需提示
         elif ctx.get("app_registered"):
             steps.append(
@@ -141,6 +147,11 @@ class FrontendArtifactsMixin:
                 )
         if not bootstrapped:
             steps.append(f"菜单与授权：菜单管理里挂到目标目录；角色管理勾选 *:{ctx['component']} 权限点")
+        if plugin is not None:
+            steps.append(
+                f"前端页面：产物在 src/{ctx['frontend_folder']}/{ctx['frontend_dir']}"
+                "（pnpm check:menu-components 校验菜单种子与页面是否接线）"
+            )
         steps.append("自检：python manage.py doctor（权限点缺口 / 依赖 / 契约一次看全）")
         if not options["with_module"]:
             steps.append("（可选）声明为可裁剪模块：重跑本命令加 --with-module，或 manage.py generate_module")

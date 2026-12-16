@@ -28,7 +28,7 @@ class XadminDemoPluginConfig(AppConfig):
 
     def ready(self) -> None:
         """把插件模型的引用保护并入内核「删除影响面守卫」契约。"""
-        from common.contracts import register_contract
+        from common.plugin_sdk import register_contract
         from xadmin_demo_plugin.providers import guarded_models
 
         register_contract("guarded_models", guarded_models)

@@ -97,12 +97,15 @@ class ModuleApplySerializer(serializers.Serializer):
 
 
 def build_payload() -> dict[str, Any]:
-    """管理页数据：生效态 + 待生效态 + 差异 + 部署基线。"""
+    """管理页数据：生效态 + 待生效态 + 差异 + 部署基线。
+
+    覆盖行只读一次并透传给待生效态解析（同一请求内重复读覆盖表属固定次数的重复 SQL）。
+    """
 
     effective = resolve_modules()
-    desired = desired_modules()
-    diff = module_diff(effective, desired)
     override = load_override()
+    desired = desired_modules(override)
+    diff = module_diff(effective, desired)
     baseline_preset, baseline_enable, baseline_disable = deployment_config()
     report = modules_report(effective)
     # 各预设的模块数：按预设纯口径计算（忽略当前的显式增删），供前端展示选择项；

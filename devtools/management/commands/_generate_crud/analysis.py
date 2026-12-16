@@ -12,6 +12,7 @@ from django.core.management.base import CommandError
 
 from .field_plan import FieldPlanMixin
 from .frontend_artifacts import FrontendArtifactsMixin
+from .plugin import resolve_plugin
 from .seed_ingest import SeedIngestMixin
 
 #: 非关联字段可选的专用字段类（渲染能力随字段类下发，见 common/core/fields.py）。
@@ -70,9 +71,19 @@ class AnalysisMixin(FrontendArtifactsMixin, FieldPlanMixin, SeedIngestMixin):
         router_path = model_snake.replace("_", "-")
         ordering = self._parse_ordering(options)
         client_root = Path(options["frontend_root"]) if options["frontend_root"] else self._default_client_root()
+        plugin = resolve_plugin(options, app_label)
+        # 插件模式：后端产物进插件包，前端页面进 src/extensions/<frontend>/<model>（菜单 component 带 extensions 前缀）
+        frontend_folder = "views" if plugin is None else "extensions"
+        frontend_dir = options["frontend_dir"] or (
+            f"{app_label}/{model_snake}" if plugin is None else f"{plugin.frontend}/{model_snake}"
+        )
+        backend_root = Path(plugin.root) if plugin is not None else Path(options["output"] or settings.PROJECT_DIR)
+        page_component = f"{frontend_dir}/index" if frontend_folder == "views" else f"extensions/{frontend_dir}/index"
         ctx = {
             "model": model,
             "app_label": app_label,
+            "app_dir": Path(plugin.app_dir) if plugin is not None else backend_root / app_label,
+            "backend_root": backend_root,
             "model_name": model.__name__,
             "model_snake": model_snake,
             "verbose_name": str(model._meta.verbose_name),
@@ -80,7 +91,9 @@ class AnalysisMixin(FrontendArtifactsMixin, FieldPlanMixin, SeedIngestMixin):
             "component": component,
             "router_path": router_path,
             "url_prefix": options["url_prefix"] or f"api/{app_label}/{router_path}",
-            "frontend_dir": options["frontend_dir"] or f"{app_label}/{model_snake}",
+            "frontend_dir": frontend_dir,
+            "frontend_folder": frontend_folder,
+            "frontend_component": page_component,
             "locale_name": component[:1].lower() + component[1:],
             "basename": router_path,
             "with_import_export": options["with_import_export"],
@@ -89,6 +102,8 @@ class AnalysisMixin(FrontendArtifactsMixin, FieldPlanMixin, SeedIngestMixin):
             # 只有确实会写前端词条时才把菜单标题落 key；--skip-frontend 或找不到前端仓库时保留中文标题
             "use_locale_title": not options["skip_frontend"] and client_root is not None,
         }
+        if plugin is not None:
+            ctx["plugin"] = plugin
         ctx.update(self._field_plan(model))
         return ctx
 
@@ -260,8 +275,8 @@ class AnalysisMixin(FrontendArtifactsMixin, FieldPlanMixin, SeedIngestMixin):
         return artifacts
 
     def _collect_artifacts(self, ctx: dict[str, Any], options: dict[str, Any]) -> list[dict[str, Any]]:
-        backend_root = Path(options["output"] or settings.PROJECT_DIR)
-        app_dir = backend_root / ctx["app_label"]
+        backend_root = Path(ctx["backend_root"])
+        app_dir = Path(ctx["app_dir"])
         artifacts = self._core_artifacts(ctx, app_dir)
 
         artifacts.extend(self._optional_backend_artifacts(ctx, options, app_dir, backend_root))
@@ -273,7 +288,7 @@ class AnalysisMixin(FrontendArtifactsMixin, FieldPlanMixin, SeedIngestMixin):
             artifacts.append(self._module_artifact(ctx, options))
 
         if not options["skip_menu_seed"]:
-            artifacts.extend(self._menu_seed_artifacts(ctx, options, backend_root))
+            artifacts.extend(self._menu_seed_artifacts(ctx, options))
         return artifacts
 
     def _module_artifact(self, ctx: dict[str, Any], options: dict[str, Any]) -> dict[str, Any]:
@@ -304,7 +319,7 @@ class AnalysisMixin(FrontendArtifactsMixin, FieldPlanMixin, SeedIngestMixin):
         routes = () if derive_route_prefixes(ctx["app_label"]) else (f"^/api/{ctx['app_label']}/",)
         return {
             "label": "模块声明",
-            "path": Path(options["output"] or settings.PROJECT_DIR) / ctx["app_label"] / "modules.py",
+            "path": Path(ctx["app_dir"]) / "modules.py",
             "content": render_modules_source(
                 app_title=app_config.verbose_name or app_config.name,
                 module_id=module_id,

@@ -87,6 +87,55 @@ class TestTagging:
         assert object_tags(UserInfo, user.pk)[0] == {"pk": str(tag.pk), "name": "合同", "color": "#409EFF"}
         assert tags_for_instance(user) == object_tags(UserInfo, user.pk)
 
+    def test_prefetch_read_path_matches_direct_query(self, superuser):
+        """列表预取（``to_attr``）与直查同源：字段、顺序、空标签一致，且读完不再查库。
+
+        预取结果挂在 ``TAGS_PREFETCH_ATTR`` 上：打标关联默认排 ``-created_time``
+        （后打的在前），两条读路径必须给出同一顺序与同一字段面；未打标的对象给空列表。
+        """
+        from datetime import timedelta
+
+        from django.db import connection
+        from django.db.models import Prefetch
+        from django.test.utils import CaptureQueriesContext
+        from django.utils import timezone
+
+        from system.models.tag import TaggedItem
+        from system.services.tags import TAGS_PREFETCH_ATTR
+
+        user = UserInfo.objects.create(username="tag-demo-prefetch", nickname="预取用户")
+        empty_user = UserInfo.objects.create(username="tag-demo-prefetch-empty", nickname="无标签")
+        earlier = Tag.objects.create(name="先打")
+        later = Tag.objects.create(name="后打", color="#67C23A")
+        set_object_tags(UserInfo, user.pk, [earlier.pk, later.pk], superuser)
+        # bulk_create 的 created_time 可能落在同一微秒（排序不确定），显式拉开先后
+        TaggedItem.objects.filter(object_id=str(user.pk), tag=earlier).update(
+            created_time=timezone.now() - timedelta(hours=1)
+        )
+
+        def _prefetched(*pks):
+            return UserInfo.objects.prefetch_related(
+                Prefetch(
+                    "tagged_items",
+                    queryset=TaggedItem.objects.select_related("tag"),
+                    to_attr=TAGS_PREFETCH_ATTR,
+                )
+            ).filter(pk__in=pks)
+
+        prefetched = {item.pk: item for item in _prefetched(user.pk, empty_user.pk)}
+        expected = [
+            {"pk": str(later.pk), "name": "后打", "color": "#67C23A"},
+            {"pk": str(earlier.pk), "name": "先打", "color": ""},
+        ]
+        assert tags_for_instance(prefetched[user.pk]) == expected
+        assert tags_for_instance(prefetched[user.pk]) == tags_for_instance(UserInfo.objects.get(pk=user.pk))
+        assert tags_for_instance(prefetched[empty_user.pk]) == []
+        with CaptureQueriesContext(connection) as ctx:
+            assert tags_for_instance(prefetched[user.pk]) == expected
+        assert len(ctx.captured_queries) == 0, "预取后读标签不得再查库"
+        # 预取不影响关联管理器本身：直查仍返回同样的行（不是伪造的私有缓存）
+        assert prefetched[user.pk].tagged_items.count() == 2
+
     def test_empty_pk_rejected(self):
         with pytest.raises(DjangoValidationError):
             set_object_tags(UserInfo, "", [])

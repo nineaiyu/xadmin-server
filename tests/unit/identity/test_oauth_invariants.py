@@ -208,6 +208,18 @@ class TestBindingMismatchDoesNotBurnCode:
         assert UserOAuthBinding.objects.get().user_id == superuser.pk
 
 
+class TestUnbindMalformedPk:
+    """解绑接口的主键来自自由路径段：畸形值必须是可读的「不存在」，不能 500。"""
+
+    def test_malformed_binding_pk_is_reported_as_missing(self, superuser):
+        from identity.views.auth.oauth import OAuthUnbindAPIView
+
+        request = APIRequestFactory().delete("/api/identity/auth/oauth/bindings/not-a-pk")
+        force_authenticate(request, user=superuser)
+        response = OAuthUnbindAPIView.as_view()(request, pk="not-a-pk")
+        assert response.data["code"] == 1001
+
+
 class TestSoftDeletedAccountFailClosed:
     """回收站（软删）账号：软删不重置启用位，判定必须显式看 deleted_at。"""
 

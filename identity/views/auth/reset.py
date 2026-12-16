@@ -19,7 +19,7 @@ from common.swagger.utils import get_default_response_schema
 from common.utils.verify_code import TokenTempCache
 from identity.models import UserInfo
 from identity.models.ldap import LdapUserBinding
-from identity.utils.auth import decrypt_submitted, verify_sms_email_code
+from identity.utils.auth import decrypt_submitted, request_payload, verify_sms_email_code
 from settings.services import (
     ResetBlockUtil,
     check_history_password,
@@ -60,7 +60,7 @@ class ResetPasswordAPIView(GenericAPIView):
         }.get(query_key)
         if channel_enabled is False:
             return ApiResponse(code=1001, detail=_("Reset password forbidden"))
-        password = request.data.get("password")
+        password = request_payload(request).get("password")
         if not password:
             return ApiResponse(code=1004, detail=_("Operation failed. Abnormal data"))
 

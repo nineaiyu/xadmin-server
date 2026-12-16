@@ -98,9 +98,10 @@ class ApprovalFlowMessage(UserMessage):
     @classmethod
     def gen_test_msg(cls) -> Any:
         from approval.models import ApprovalFlow, ApprovalInstance
-        from identity.services import UserInfo
 
-        user = UserInfo.objects.first()
+        # 取样例收件人走 UserMessage.get_test_user（请求内复用）：模板列表会为每个
+        # 消息类型各构造一条样例，逐次直查用户表会把同一条查询放大成「类型数」条
+        user = cls.get_test_user()
         instance = ApprovalInstance(flow=ApprovalFlow(name="Test", code="test"), flow_name="Test", title="Test")
         return cls(user, "submitted", instance)
 
@@ -147,8 +148,8 @@ class ApprovalRequestMessage(UserMessage):
     @classmethod
     def gen_test_msg(cls) -> Any:
         from approval.models import ApprovalRequest
-        from identity.models import UserInfo
 
-        user = UserInfo.objects.first()
+        # 同 ApprovalInstanceMessage：样例收件人走请求内复用的 get_test_user
+        user = cls.get_test_user()
         approval = ApprovalRequest(module="User", method="DELETE", path="/api/identity/user/1", creator=user)
         return cls(user, "submitted", approval)

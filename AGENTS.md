@@ -142,6 +142,7 @@ python scripts/check_task_acks.py
 python scripts/check_captcha_coverage.py && python scripts/check_captcha_legacy.py
 python scripts/check_captcha_assets.py
 python scripts/check_tutorial_mirror.py                # 教程命令/参数与代码一致（example 四篇）
+python scripts/check_query_counts.py --max-endpoints 40 --baseline scripts/query_count_baseline.json  # 重复 SQL（本地/夜间，需真库，不进 CI 快档；基线按「端点 + 允许次数 max_repeat」登记，超过仍判红，所以随行数增长的必须修；宿主无直连库加 --prepare-db --seed --create-user）
 python manage.py makemigrations --check --dry-run      # 迁移漂移（纯本地门禁，CI 不跑）
 python manage.py load_init_json --check                # 种子 0 error
 python scripts/check_doc_facts.py && python scripts/check_doc_index.py && python scripts/check_doc_paths.py

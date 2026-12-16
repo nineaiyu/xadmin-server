@@ -15,6 +15,7 @@ from django.db.models import Model
 from django.db.models.fields.files import FieldFile
 from django.utils.translation import gettext_lazy as _
 from rest_framework import serializers
+from rest_framework.relations import MANY_RELATION_KWARGS
 from rest_framework.request import Request
 
 from common.core.filter import get_filter_queryset
@@ -22,6 +23,11 @@ from common.core.mask import apply_related_output_mask
 from common.fields.utils import get_file_absolute_uri
 from common.local import get_current_request
 from common.settings_contract import kernel_required_setting
+
+#: 多对多预取结果的实例属性前缀：``Prefetch(字段名, to_attr=M2M_PREFETCH_ATTR_PREFIX + 字段名)``。
+#: 预取声明在 ``BaseViewSet.optimize_queryset``，读取在 :class:`BaseManyRelatedField`，
+#: 两侧共用本常量。
+M2M_PREFETCH_ATTR_PREFIX = "_prefetched_"
 
 
 def attr_get(obj: Any, attr: Any, sp: str = ".") -> Any:
@@ -64,6 +70,26 @@ def get_search_choices_max_count(default: int = 200, ttl: int = 60) -> Any:
         return default  # 读取异常不缓存，下一次请求自动重试
 
 
+class BaseManyRelatedField(serializers.ManyRelatedField):
+    """多值关联字段：优先读取 ``to_attr`` 预取结果。
+
+    ``BaseViewSet.optimize_queryset`` 把自动推断的多对多预取从「默认预取」改成
+    ``to_attr``：默认预取要为每个对象重建一次关联管理器并绑定结果（20 行 × 3 个
+    多对多实测约 1.6ms/请求），``to_attr`` 只做一次 setattr。这里补上对应读取——
+    命中则直接用预取列表；未命中（未预取 / 显式声明走默认预取）完全走 DRF 原实现。
+    """
+
+    def get_attribute(self, instance: Any) -> Any:
+        # 与 DRF 一致：未落库的对象没有任何关联
+        if getattr(instance, "pk", None) is not None:
+            source = self.source or self.field_name
+            if source and "." not in source:
+                prefetched = getattr(instance, M2M_PREFETCH_ATTR_PREFIX + source, None)
+                if prefetched is not None:
+                    return prefetched
+        return super().get_attribute(instance)
+
+
 class BasePrimaryKeyRelatedField(serializers.RelatedField):
     """
     Base class for primary key related fields.
@@ -97,6 +123,15 @@ class BasePrimaryKeyRelatedField(serializers.RelatedField):
 
     def use_pk_only_optimization(self) -> bool:
         return False
+
+    @classmethod
+    def many_init(cls, *args: Any, **kwargs: Any) -> Any:
+        """``many=True`` 时改用带预取读取钩子的多值字段（参数拆分与 DRF 一致）。"""
+        list_kwargs = {"child_relation": cls(*args, **kwargs)}
+        for key in kwargs:
+            if key in MANY_RELATION_KWARGS:
+                list_kwargs[key] = kwargs[key]
+        return BaseManyRelatedField(**list_kwargs)
 
     def __add_request(self) -> None:
         if not self.request:

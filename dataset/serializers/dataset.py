@@ -134,6 +134,37 @@ class DatasetSerializer(BaseModelSerializer):
         return attrs
 
 
+class DatasetListSerializer(DatasetSerializer):
+    """数据集列表轻量序列化器
+
+    ``filters`` / ``ordering`` 只服务编辑弹窗的定义回填（过滤条件数组与排序串），
+    列表页渲染与执行预览都不读它们：编辑弹窗改为按 ``retrieve`` 取详情回填，
+    详情 / 写入路径仍走 ``DatasetSerializer``（与大屏列表的拆分同口径）。
+
+    ``columns`` / ``config`` / ``row_limit`` / ``numeric_columns`` 保留在列表下发
+    ——执行预览的分组字段候选、看板卡片表单的折线日期判据与报表趋势模板都直读
+    列表行，裁掉会让这些页面回填不到时间字段；``report_count`` 是列表列本身。
+    """
+
+    class Meta(DatasetSerializer.Meta):
+        fields = [
+            "pk",
+            "name",
+            "description",
+            "bound_model",
+            "columns",
+            "row_limit",
+            "config",
+            "visibility",
+            "field_permission_mode",
+            "numeric_columns",
+            "report_count",
+            "created_time",
+            "updated_time",
+        ]
+        read_only_fields = fields
+
+
 class DashboardSerializer(BaseModelSerializer):
     # 同 DatasetSerializer：定义类资源豁免字段权限；非创建者写守卫 1003 → 下发 is_owner
     ignore_field_permission = True

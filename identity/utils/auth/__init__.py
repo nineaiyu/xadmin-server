@@ -18,6 +18,7 @@ from identity.utils.auth.captcha import (
     check_token_and_captcha,
     decrypt_submitted,
     get_username_password,
+    request_payload,
 )
 from identity.utils.auth.lifetime import get_token_lifetime
 from identity.utils.auth.login_log import (
@@ -34,6 +35,7 @@ __all__ = [
     "check_token_and_captcha",
     "check_tmp_token",
     "get_username_password",
+    "request_payload",
     "check_is_block",
     "save_login_log",
     "verify_sms_email_code",

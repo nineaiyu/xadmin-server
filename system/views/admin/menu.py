@@ -190,8 +190,9 @@ class MenuViewSet(
     def _serialize_gap_items(self, gaps: Any, routes: Any, perms: Any) -> Any:
         """正向缺口：代码有路由、库内无权限点。
 
-        ``resolve_view_context`` 逐视图解析一次后缀与父菜单（同源权限点优先），
-        避免逐条缺口查库；缺口仅在补权限前出现，正常库为空。
+        ``resolve_view_context`` 逐视图解析一次后缀与父菜单（同源权限点优先）；
+        前缀映射的父菜单一次取全，避免逐条缺口查库。缺口仅在补权限前出现，
+        正常库为空。
         """
         by_view: dict[str, list[Any]] = {}
         for route, method, gap_action in gaps:
@@ -199,10 +200,13 @@ class MenuViewSet(
         view_urls: dict[str, set[Any]] = {}
         for route in routes:
             view_urls.setdefault(route.view, set()).add(route.url)
+        mapped_parents = sync.mapped_parent_menus()
 
         items = []
         for view, entries in by_view.items():
-            suffix, parent, _source = sync.resolve_view_context(view, view_urls.get(view, set()), perms)
+            suffix, parent, _source = sync.resolve_view_context(
+                view, view_urls.get(view, set()), perms, mapped_parents=mapped_parents
+            )
             for route, method, gap_action in entries:
                 items.append(
                     {

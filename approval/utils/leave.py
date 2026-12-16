@@ -247,14 +247,19 @@ def pending_leave_tasks_for(user: Any) -> Any:
 
 
 def leave_stats(user: Any, days: int = 30) -> dict[str, Any]:
-    """我的请假统计（近 N 天）：提交数 / 审批中 / 已通过 / 已驳回。"""
+    """我的请假统计（近 N 天）：提交数 / 审批中 / 已通过 / 已驳回。
+
+    四个指标走一条条件聚合（``Count(filter=...)``）：逐指标各发一条 COUNT 属
+    固定次数的重复 SQL，合并后统计成本与指标数无关。
+    """
+    from django.db.models import Count, Q
+
     Leave = _models()
     since = timezone.now() - datetime.timedelta(days=days)
-    queryset = Leave.objects.filter(creator=user, created_time__gte=since)
-    return {
-        "days": days,
-        "submitted": queryset.count(),
-        "pending": queryset.filter(status=Leave.Status.PENDING).count(),
-        "approved": queryset.filter(status=Leave.Status.APPROVED).count(),
-        "rejected": queryset.filter(status=Leave.Status.REJECTED).count(),
-    }
+    counts = Leave.objects.filter(creator=user, created_time__gte=since).aggregate(
+        submitted=Count("pk"),
+        pending=Count("pk", filter=Q(status=Leave.Status.PENDING)),
+        approved=Count("pk", filter=Q(status=Leave.Status.APPROVED)),
+        rejected=Count("pk", filter=Q(status=Leave.Status.REJECTED)),
+    )
+    return {"days": days, **counts}

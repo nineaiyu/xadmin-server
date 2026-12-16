@@ -67,9 +67,11 @@ class DataPermissionViewSet(BaseModelSet, ImportExportDataAction, RecycleBinActi
         if self.action in ("list", "export_data"):
             # 列表页展示生效范围与分配对象统计：注解计数避免逐行 count()；
             # 多个关系注解会相互放大，统一 distinct=True 纠正
+            # 聚合注解会清掉模型 Meta.ordering（分页器会告 UnorderedObjectListWarning），
+            # 故显式补回排序：与 Meta 一致的时间倒序 + 主键兜底，保证翻页稳定
             queryset = queryset.annotate(
                 scope_menu_count=Count("menu", distinct=True),
                 scope_user_count=Count("userinfo", distinct=True, filter=Q(userinfo__deleted_at__isnull=True)),
                 scope_dept_count=Count("deptinfo", distinct=True),
-            )
+            ).order_by("-created_time", "-pk")
         return queryset

@@ -138,6 +138,28 @@ def _run_ws_middleware(path: str):
     return sent, inner_paths
 
 
+class TestPluginManifest:
+    """示例分发包的 ``plugin.json`` 与包元数据一致（plugin_install / doctor 的共同输入）。"""
+
+    def test_example_manifest_matches_package(self):
+        from django.conf import settings
+
+        from common.core.plugin_manifest import load_manifest, validate_manifest
+
+        manifest = load_manifest(PLUGIN_DIR)
+        assert manifest.id == PLUGIN_PACKAGE
+        assert manifest.apps == (PLUGIN_PACKAGE,)
+        assert manifest.frontend == {"extensions": "demo-plugin"}
+        assert manifest.modules == (MODULE_ID,)
+        assert manifest.version == "0.1.0"
+        assert validate_manifest(manifest, str(settings.VERSION)) == []
+
+    def test_manifest_discoverable_by_app_label(self):
+        from common.core.plugin_manifest import plugin_manifest_path
+
+        assert plugin_manifest_path(PLUGIN_PACKAGE) == PLUGIN_DIR / PLUGIN_PACKAGE / "plugin.json"
+
+
 class TestEntryPointChannel:
     """通道一：entry point 声明 → common.ready() 装配 → 契约面解析到插件实现。"""
 

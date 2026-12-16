@@ -233,10 +233,10 @@ class UsersView(ScimView):
         if attribute == "userName":
             queryset = queryset.filter(username=value)
         elif attribute == "id":
-            import uuid as _uuid
-
+            # 用户主键是整型（AUTH_USER_MODEL 用 BigAutoField），按 UUID 解析会把
+            # 合法主键判成畸形并落空页——对端按 id 回查会误判「用户不存在」
             try:
-                queryset = queryset.filter(pk=_uuid.UUID(str(value)))
+                queryset = queryset.filter(pk=int(str(value)))
             except (TypeError, ValueError):
                 # 非合法主键形态按「无命中」返回空页（对端按 id 过滤属常规行为，不作 400）
                 queryset = queryset.none()

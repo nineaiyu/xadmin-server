@@ -5,7 +5,7 @@
 import datetime
 from typing import Any
 
-from django.db.models import Q
+from django.db.models import Count, Q
 from django.utils import timezone
 
 from .constants import FLOW_PENDING_COUNT_CACHE_SECONDS, FLOW_STATS_WINDOW_DAYS, _models, return_count_reset_enabled
@@ -118,16 +118,23 @@ def node_progress_for(instance: Any, node: Any = None, tasks: Any = None) -> dic
 
 
 def instance_stats(user: Any, days: int = FLOW_STATS_WINDOW_DAYS) -> dict[str, Any]:
-    """流程审批统计（近 N 天）：我提交 / 我通过 / 我驳回 / 我的待办。"""
+    """流程审批统计（近 N 天）：我提交 / 我通过 / 我驳回 / 我的待办。
+
+    「我通过 / 我驳回」由一条条件聚合（``Count(filter=...)``）产出，替代逐状态各一条 COUNT。
+    """
     ApprovalInstance, ApprovalNodeTask = _models().Instance, _models().Task
 
     since = timezone.now() - datetime.timedelta(days=days)
     window = ApprovalInstance.objects.filter(created_time__gte=since)
     acted = ApprovalNodeTask.objects.filter(acted_at__gte=since, actor=user)
+    acted_counts = acted.aggregate(
+        approved=Count("pk", filter=Q(status=ApprovalNodeTask.Status.APPROVED)),
+        rejected=Count("pk", filter=Q(status=ApprovalNodeTask.Status.REJECTED)),
+    )
     return {
         "days": days,
         "submitted": window.filter(creator=user).count(),
-        "approved": acted.filter(status=ApprovalNodeTask.Status.APPROVED).count(),
-        "rejected": acted.filter(status=ApprovalNodeTask.Status.REJECTED).count(),
+        "approved": acted_counts["approved"],
+        "rejected": acted_counts["rejected"],
         "pending": pending_count_for(user),
     }

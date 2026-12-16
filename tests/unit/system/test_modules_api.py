@@ -5,6 +5,8 @@ import contextlib
 import threading
 
 import pytest
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from django.utils.translation import gettext as _
 from django_redis import get_redis_connection
 
@@ -117,6 +119,41 @@ class TestSystemModuleWriteApi:
     def test_normal_user_cannot_reset(self, api_client, normal_user):
         api_client.force_authenticate(user=normal_user)
         assert api_client.post("/api/system/modules/reset", {}, format="json").status_code == 403
+
+
+class TestSystemModuleListQueries:
+    """覆盖行读取次数：生效态与待生效态共用同一次读取（同一请求内不重复查覆盖表）。"""
+
+    @staticmethod
+    def _override_sql(ctx):
+        return [q["sql"] for q in ctx.captured_queries if 'FROM "system_moduleoverride"' in q["sql"]]
+
+    def test_override_row_read_once_with_override(self, auth_client, module_override):
+        module_override(preset="standard")
+        assert auth_client.get("/api/system/modules").status_code == 200
+
+        with CaptureQueriesContext(connection) as ctx:
+            resp = auth_client.get("/api/system/modules")
+
+        assert resp.status_code == 200
+        assert len(self._override_sql(ctx)) == 1, self._override_sql(ctx)
+        data = resp.json()["data"]
+        assert data["override_active"] is True
+        assert data["desired"]["preset"] == "standard"
+
+    def test_override_row_read_once_without_override(self, auth_client):
+        """无覆盖行时同样只读一次；待生效态回退部署基线（语义不变）。"""
+        assert auth_client.get("/api/system/modules").status_code == 200
+
+        with CaptureQueriesContext(connection) as ctx:
+            resp = auth_client.get("/api/system/modules")
+
+        assert resp.status_code == 200
+        assert len(self._override_sql(ctx)) == 1, self._override_sql(ctx)
+        data = resp.json()["data"]
+        assert data["override_active"] is False
+        assert data["desired"]["preset"] == data["preset"]
+        assert data["pending"] is False
 
 
 class TestSystemModuleWriteConcurrency:

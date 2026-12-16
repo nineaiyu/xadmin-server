@@ -33,7 +33,7 @@ from common.swagger.utils import get_default_response_schema
 from common.utils import get_logger
 from identity.serializers.user import PASSWORD_DECRYPT_FAILED_MESSAGE
 from identity.utils import user_invite
-from identity.utils.auth.captcha import require_human
+from identity.utils.auth.captcha import request_payload, require_human
 
 logger = get_logger(__name__)
 
@@ -107,8 +107,9 @@ class InviteAcceptAPIView(GenericAPIView):
         responses=get_default_response_schema(),
     )
     def post(self, request: Any, *args: Any, **kwargs: Any) -> Any:
-        token = str(request.data.get("token") or "").strip()
-        password = str(request.data.get("password") or "")
+        payload = request_payload(request)
+        token = str(payload.get("token") or "").strip()
+        password = str(payload.get("password") or "")
         # 服务端人机校验：失败直接 400（ValidateError），不进入令牌解析与密码校验
         require_human(request, "invite", CAPTCHA_ACTION_INVITE_ACCEPT, need=True)
         user, state = user_invite.resolve_invite_token(token)

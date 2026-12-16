@@ -198,31 +198,37 @@ def write_credential_audit(detail: dict[str, Any], user: Any = None) -> None:
 
 def credential_overview() -> dict[str, Any]:
     """凭据聚合清单（只读）：不返回任何密文或明文值，只给状态与可运维动作。"""
-    plaintext = sorted(set(plaintext_sensitive_keys()) | {f"Setting:{name}" for name in plaintext_setting_names()})
+    # 明文 Setting 巡检结论同时用于「告警面」与「Setting 行标记」，只算一次
+    # （每次巡检都是一遍全表扫描，重复调用会让总览多出一次同形态查询）
+    plaintext_names = plaintext_setting_names()
+    plaintext = sorted(set(plaintext_sensitive_keys()) | {f"Setting:{name}" for name in plaintext_names})
     # 轮换时间单次批量回溯（system_config 与 model_field 两侧可轮换键合并成一次审计查询）
     rotation = _last_rotated_times(
         [key for key in SENSITIVE_SETTING_KEYS if key in ROTATABLE_SYSTEM_CONFIG_KEYS]
         + [name for name, meta, _model in _resolved_model_credentials() if meta.get("rotatable")]
     )
     return {
-        "settings": _setting_rows(),
+        "settings": _setting_rows(plaintext_names),
         "system_configs": _system_config_rows(rotation),
         "model_fields": _model_credential_rows(rotation),
         "plaintext": plaintext,
     }
 
 
-def _setting_rows() -> list[Any]:
+def _setting_rows(plaintext_names: Any = None) -> list[Any]:
     """Setting 凭据行：加密项 + 名字命中敏感模式的**明文行**（后者标红提示）。
 
     Setting 体系的敏感键均为外部签发，只能去对应设置页替换；明文行（历史遗留 /
     直改库）可由 ``rotate_credential`` 命令就地加密修复，故一并列在总览里。
+
+    ``plaintext_names`` 由调用方传入已算好的巡检结论（总览两处共用一份）。
     """
     from django.db.models import Q
 
     from settings.models import Setting
 
-    plaintext_names = plaintext_setting_names()
+    if plaintext_names is None:
+        plaintext_names = plaintext_setting_names()
     queryset = Setting.objects.filter(Q(encrypted=True) | Q(name__in=plaintext_names)).order_by("category", "name")
     rows = []
     for row in queryset:
@@ -263,10 +269,16 @@ def _resolved_model_credentials() -> list[tuple[str, dict[str, Any], Any]]:
 
 
 def _system_config_rows(rotation: dict[str, Any]) -> list[Any]:
-    """SystemConfig 敏感键：区分「自生成可轮换」与「外部签发只能替换」。"""
+    """SystemConfig 敏感键：区分「自生成可轮换」与「外部签发只能替换」。
+
+    只认 ``is_active=True`` 的行：运行时读值（``SysConfig.get_value_from_db``）就是这样
+    过滤的，停用行的值不生效、后端回退默认——总览若照旧报「已配置/超期未轮换」，
+    管理员会以为凭据在生效，实际调用侧拿到的是空默认值。
+    """
+
     from system.models import SystemConfig
 
-    configs = SystemConfig.objects.filter(key__in=SENSITIVE_SETTING_KEYS).in_bulk(field_name="key")
+    configs = SystemConfig.objects.filter(key__in=SENSITIVE_SETTING_KEYS, is_active=True).in_bulk(field_name="key")
     rows = []
     for key, fields in SENSITIVE_SETTING_KEYS.items():
         row = configs.get(key)

@@ -24,6 +24,7 @@ from common.swagger.utils import get_default_response_schema
 from common.utils.request import get_request_ip
 from identity.models import LoginAccessPolicy, UserInfo
 from identity.serializers.security import LoginAccessPolicySerializer
+from identity.utils.auth import request_payload
 from identity.utils.login_policy import preview_login_policy
 
 
@@ -58,7 +59,8 @@ class LoginAccessPolicyViewSet(BaseModelSet):
     @action(methods=["post"], detail=False, url_path="preview")  # type: ignore[untyped-decorator]  # 第三方装饰器（celery / django / DRF）无类型存根：函数自身标注完整，此处不因装饰器降级
     def preview(self, request: Any, *args: Any, **kwargs: Any) -> Any:
         """登录策略命中预演"""
-        username = str(request.data.get("username") or "").strip()
+        payload = request_payload(request)
+        username = str(payload.get("username") or "").strip()
         user = None
         if username:
             user = UserInfo.objects.filter(username=username).first()
@@ -66,7 +68,7 @@ class LoginAccessPolicyViewSet(BaseModelSet):
                 try:
                     user = UserInfo.objects.filter(pk=username).first()
                 except (ValueError, ValidationError):
-                    # pk 为 UUID：非法字符串按查无此用户处理（而非 500）
+                    # pk 为整型（BigAutoField）：非法字符串按查无此用户处理（而非 500）
                     user = None
             if user is None:
                 # 静默回退到当前用户会让管理员把别人的预演结果当成目标用户的，
@@ -74,9 +76,9 @@ class LoginAccessPolicyViewSet(BaseModelSet):
                 return ApiResponse(code=1004, detail=_("Sample user not found: {}").format(username))
         if user is None:
             user = request.user
-        ip = str(request.data.get("ip") or "").strip() or get_request_ip(request)
+        ip = str(payload.get("ip") or "").strip() or get_request_ip(request)
         when = timezone.localtime()
-        raw_when = str(request.data.get("when") or "").strip()
+        raw_when = str(payload.get("when") or "").strip()
         if raw_when:
             try:
                 parsed = datetime.fromisoformat(raw_when)

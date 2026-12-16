@@ -34,6 +34,7 @@ TUTORIAL_DOCS = (
     "docs/guide/first-module-30min.md",
     "docs/guide/recipes.md",
     "docs/guide/plugin-development.md",
+    "docs/guide/plugin-15min.md",
     "docs/architecture/component-handbook.md",
     "docs/architecture/framework-cookbook.md",
     "docs/architecture/方案选型与对比.md",
@@ -87,6 +88,9 @@ TOOL_PARAMS = {
     "--append",
     "--print-major",
     "--check",
+    "--plugin-dry-run",
+    "--help",
+    "--version",
 }
 
 # 只匹配仓库根下的 demo/ 路径：`tests/integration/demo/...` 是测试目录，不是 app 路径

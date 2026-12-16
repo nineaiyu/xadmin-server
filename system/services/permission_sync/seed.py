@@ -59,7 +59,7 @@ def write_field_seed_layers(manifests: Any = None, apps: Any = None) -> Any:
         grouped: dict[str, list[dict[str, Any]]] = {}
         for entry in entries:
             grouped.setdefault(owners.get(str(entry["pk"]), PLATFORM), []).append(entry)
-        _drop_drifted_copies(base, model, grouped, manifests)
+        _drop_drifted_copies(base, model, grouped, manifests, selected=selected)
         for app, rows in sorted(grouped.items()):
             if selected is not None and app not in selected:
                 continue
@@ -82,12 +82,22 @@ def write_field_seed_layers(manifests: Any = None, apps: Any = None) -> Any:
     return written
 
 
-def _drop_drifted_copies(base: Path, model: str, grouped: dict[str, list[dict[str, Any]]], manifests: Any) -> None:
+def _drop_drifted_copies(
+    base: Path,
+    model: str,
+    grouped: dict[str, list[dict[str, Any]]],
+    manifests: Any,
+    *,
+    selected: set[str] | None = None,
+) -> None:
     """按目标归属收敛：同一主键只允许留在归属层，旧层副本先校验后删除。
 
     先在单个事务内逐层核对「本层确有该主键、且目标归属不是本层」，再整文件重写
     （``merge=False`` 的权威写入：只保留本层其它行）。归属漂移（A → B）时若不清旧层，
     装载顺序会决定谁生效——同主键跨层只有覆盖，没有告警之外的保障。
+
+    ``selected`` 限定本次回写的层（``--app``）：归属层不在回写范围内时**不得**删除旧层
+    副本——删了却不会写到新落点，这批行就从仓库种子里消失了。
     """
 
     from django.db import transaction
@@ -95,6 +105,8 @@ def _drop_drifted_copies(base: Path, model: str, grouped: dict[str, list[dict[st
     from system.services.seeding import PLATFORM, drop_layer_rows
 
     targets = {str(row["pk"]): app for app, rows in grouped.items() for row in rows}
+    if selected is not None:
+        targets = {pk: owner for pk, owner in targets.items() if owner in selected}
     if not targets:
         return
     with transaction.atomic():

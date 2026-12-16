@@ -49,12 +49,16 @@ def layer(settings):
 
     layer = get_channel_layer()
     original_prefix = None
+    original_layer_expire = layer.layer_expire
     original_layers_key = msg_utils.ONLINE_LAYERS_CACHE_KEY
     original_info_key = msg_utils.ONLINE_INFO_CACHE_KEY
     suffix = uuid.uuid4().hex[:8]
     if not _is_memory_layer(layer):
         original_prefix = layer.prefix
         layer.prefix = f"{original_prefix}_stats_{suffix}"
+    # 心跳存活窗口从 30s 放宽到 1h：xdist 满载时同一用例的两次调用可能间隔数十秒，
+    # 真实窗口会把注入的 channel 当成过期心跳清掉，失败点落在快照断言上误导为缓存回归。
+    layer.layer_expire = 3600
     msg_utils.ONLINE_LAYERS_CACHE_KEY = f"{original_layers_key}_{suffix}"
     msg_utils.ONLINE_INFO_CACHE_KEY = f"{original_info_key}_{suffix}"
     reset_layer_state(layer)
@@ -66,6 +70,7 @@ def layer(settings):
         cache.delete(msg_utils.ONLINE_INFO_CACHE_KEY)
         msg_utils.ONLINE_LAYERS_CACHE_KEY = original_layers_key
         msg_utils.ONLINE_INFO_CACHE_KEY = original_info_key
+        layer.layer_expire = original_layer_expire
         if original_prefix is not None:
             layer.prefix = original_prefix
 
@@ -83,7 +88,7 @@ class TestOnlineReverseIndex:
 
         _beat(layer, 1, "c1")
         _beat(layer, 2, "c2")
-        inject_online_user(layer, 3, at=time.time() - 999)  # 超过 30s 未心跳，视为离线
+        inject_online_user(layer, 3, at=time.time() - layer.layer_expire - 1)  # 超过心跳窗口，视为离线
 
         assert sorted(get_online_users()) == [1, 2]
 

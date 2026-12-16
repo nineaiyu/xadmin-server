@@ -63,6 +63,7 @@ dependencies = [
     "six>=1.17,<2",
     "unicodecsv>=0.14,<0.15",
     "user-agents>=2.2,<3",
+    "packaging>=26,<27",
 ]
 
 [project.optional-dependencies]

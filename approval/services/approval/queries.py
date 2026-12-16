@@ -77,9 +77,11 @@ def approval_stats(user: Any, days: int = APPROVAL_STATS_WINDOW_DAYS) -> dict[st
     不计入「我通过」（终态审批人才代表最终放行/驳回该操作）。
     平均审批时长只统计**通过**的单（``approved_at`` 在驳回时也会落值作处理时点，
     直接用它会把驳回/失败单计入审批耗时，与「平均审批时长」语义不符）。
+    三个计数由一条条件聚合（``Count(filter=...)``）产出，替代逐指标各一条 COUNT。
     """
     import datetime
 
+    from django.db.models import Count, Q
     from django.utils import timezone
 
     from approval.models.approval import ApprovalRequest
@@ -93,11 +95,16 @@ def approval_stats(user: Any, days: int = APPROVAL_STATS_WINDOW_DAYS) -> dict[st
         ).values_list("created_time", "approved_at")
         if created_time and approved_at
     ]
+    counts = window.aggregate(
+        submitted=Count("pk", filter=Q(creator=user)),
+        approved=Count("pk", filter=Q(approver=user, status=ApprovalRequest.Status.APPROVED)),
+        rejected=Count("pk", filter=Q(approver=user, status=ApprovalRequest.Status.REJECTED)),
+    )
     return {
         "days": days,
-        "submitted": window.filter(creator=user).count(),
-        "approved": window.filter(approver=user, status=ApprovalRequest.Status.APPROVED).count(),
-        "rejected": window.filter(approver=user, status=ApprovalRequest.Status.REJECTED).count(),
+        "submitted": counts["submitted"],
+        "approved": counts["approved"],
+        "rejected": counts["rejected"],
         "avg_approval_seconds": round(sum(durations) / len(durations)) if durations else None,
         "pending": pending_count_for(user),
     }

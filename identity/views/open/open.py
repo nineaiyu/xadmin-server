@@ -74,8 +74,11 @@ class ApiApplicationTokenAPIView(APIView):
 
     def post(self, request: Any, *args: Any, **kwargs: Any) -> Any:
         """校验应用凭据并轮换签发凭证（旧凭证即时失效）。"""
-        client_id = str(request.data.get("client_id") or "").strip()
-        client_secret = str(request.data.get("client_secret") or "").strip()
+        # 匿名可达端点：非对象请求体（JSON 数组 / 标量）按「缺参数」处理（401），
+        # 不能让 .get 抛 AttributeError 变成 500（同 open_oauth 的 token/revoke 口径）
+        data = request.data if isinstance(request.data, dict) else {}
+        client_id = str(data.get("client_id") or "").strip()
+        client_secret = str(data.get("client_secret") or "").strip()
         if not client_id or not client_secret:
             return self._unauthorized()
         application, error = verify_application_credentials(client_id, client_secret)

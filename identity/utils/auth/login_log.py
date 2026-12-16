@@ -22,7 +22,7 @@ from common.utils.verify_code import CodeError, CodeExpired, SendAndVerifyCodeUt
 from identity.models import UserInfo
 from identity.notifications import DifferentCityLoginMessage
 from identity.utils.auth.block import check_is_block
-from identity.utils.auth.captcha import ValidateError
+from identity.utils.auth.captcha import ValidateError, request_payload
 from settings.services import LoginIpBlockUtil
 
 
@@ -52,8 +52,9 @@ def save_login_log(
 
 
 def verify_sms_email_code(request: Any, block_utils: Any, scenes: tuple[str, ...] | None = None) -> Any:
-    verify_token = request.data.get("verify_token")
-    verify_code = request.data.get("verify_code")
+    payload = request_payload(request)
+    verify_token = payload.get("verify_token")
+    verify_code = payload.get("verify_code")
     ipaddr = get_request_ip(request)
     ip_block = LoginIpBlockUtil(ipaddr)
 

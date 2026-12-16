@@ -20,6 +20,7 @@ from common.cache.storage import BlackAccessTokenCache, SessionTokenRevokedCache
 from common.core.response import ApiResponse
 from common.swagger.utils import get_default_response_schema
 from identity.services.auth_cookie import clear_auth_cookies, refresh_token_from_cookie
+from identity.utils.auth import request_payload
 from mfa.cache import UserConfirmStateCache
 
 
@@ -64,7 +65,7 @@ class LogoutAPIView(GenericAPIView):
         # refresh 拉黑双读：body 优先（Header 模式），缺失回落 X-Refresh-Token Cookie
         # （HttpOnly Cookie 模式下 refresh 只在 Cookie 里，登出必须同样拉黑，
         # 否则 Cookie 会话登出后仍可续期）。已失效/已黑名单不阻断本地登出。
-        refresh_raw: Any = request.data.get("refresh") or refresh_token_from_cookie(request)
+        refresh_raw: Any = request_payload(request).get("refresh") or refresh_token_from_cookie(request)
         if refresh_raw:
             try:
                 RefreshToken(refresh_raw).blacklist()

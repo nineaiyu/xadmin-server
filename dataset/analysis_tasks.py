@@ -1,196 +1,87 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
-"""定时报表任务：调度分发 + 执行渲染 + 多渠道路送达（邮件 + IM）。
+"""定时报表调度任务：分发扫描 + 执行渲染 + 多渠道送达（邮件 + IM）。
 
-- 分发器每分钟跑一次派发三档报表（send_time 精确到分钟）与 cron 报表；
-  到期判定 = 「最近一次应当执行的时刻」晚于「上次执行时刻（首次执行前取建单时刻）」，
-  因此 beat 延迟 / worker 停机 / 任务积压时会在恢复后补跑漏掉的期次；执行与分发解耦
-  （长渲染不阻塞扫描）；
+- 分发器每分钟跑一次派发三档报表（send_time 精确到分钟）与 cron 报表；到期判定 /
+  派发占位 / 预创建下载中心记录在 :mod:`dataset.services.report_dispatch`（本模块按
+  ``__all__`` 原样再导出，既有 import 路径不变）；
 - 执行以**创建者**权限上下文运行数据集（menu 上下文为空 ⇒ 仅未绑菜单的全局
-  授权生效，fail-closed 语义不变）；
-- 产物复用下载中心：派发方预创建 ExportRecord（pk == celery task_id 契约），
-  xlsx 渲染后经 task 域统一导出服务落 UploadFile 并挂 record（MIME/进度/取消
-  协议与异步导出同源，见 task.services._export）；
-- 投递按 `notify_channels` 逐渠道独立执行（空 = 仅邮件）：邮件携带附件，IM 为
-  文本消息（报表名/行数/下载中心提示，收件人取 `im_recipients` 用户主键并按各
-  渠道 OAuth 绑定可达性过滤）；任一渠道失败仅记 error 与交付状态，不回滚产物。
+  授权生效，fail-closed 语义不变）；产物复用下载中心：派发方预创建 ExportRecord
+  （pk == celery task_id 契约），xlsx 渲染后经 task 域统一导出服务落 UploadFile 并挂
+  record（MIME/进度/取消协议与异步导出同源，见 task.services._export）；
+- 投递按 `notify_channels` 逐渠道独立执行（空 = 仅邮件）：邮件携带附件，IM 为文本消息；
+  任一渠道失败仅记 error 与交付状态，不回滚产物；渲染与投递实现见
+  :mod:`dataset.report_render`；
+- 大屏 / 仪表盘周期推送（``push_screen_data`` / ``push_dashboard_data``）的扫描判定在
+  :mod:`dataset.services.screen_push`，本模块只保留 beat 任务入口。
 
-大屏数据推送（``push_screen_data``）：beat 每 15s 扫描大屏，仅向「有在线
-展示端且距上次推送超过其 refresh 周期（钳 10s）」的屏投递无载荷触发事件
-（``screen.data_trigger``）；真正的数据聚合在各展示连接内以浏览者自身权限执行
-（dataset/screen_data.py），服务端不做跨用户广播数据。
+celery 任务入口一律留在本模块：celery 任务名与 beat 周期任务注册名都是
+``dataset.analysis_tasks.<函数名>``，把任务函数搬走会改动库里已注册的调度名。
 """
 
-from datetime import datetime, timedelta
 from typing import Any
 
-from asgiref.sync import async_to_sync
 from celery import shared_task
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 
 from common.celery.decorator import register_as_period_task
 from common.utils import get_logger
-from dataset.report_render import (  # noqa: F401  (渲染/投递拆至 report_render，此处再导出保持调用面)
+from dataset.report_render import (
     REPORT_SCAN_FIELDS,
     _deliver_email,
     _deliver_im,
     _render_workbook,
     report_notify_channels,
 )
+from dataset.services.report_dispatch import (
+    REPORT_DISPATCH_CLAIM_TTL,
+    _dispatch_report,
+    _last_cron_hit,
+    _parse_send_time,
+    _precreate_record,
+    _three_tier_due_at,
+    claim_report_dispatch,
+    last_due_at,
+    release_report_dispatch,
+    report_dispatch_claim_key,
+    report_due,
+)
+from dataset.services.screen_push import (
+    _group_has_viewers,
+    scan_and_push_dashboards,
+    scan_and_push_screens,
+)
 
 logger = get_logger(__name__)
 
-
-def report_due(report: Any, now: Any = None) -> bool:
-    """到期判定：cron_expression 优先；否则 frequency × send_time(× weekday)。now 仅供测试注入。
-
-    判定口径是「最近一次应当执行的时刻」晚于「上次执行时刻（首次执行前取建单时刻）」，
-    而不是「当前分钟正好等于 send_time」——后者在 beat 延迟 / worker 停机 / 任务积压时
-    错过命中分钟就整期漏发（daily 要再等一天），且要求分钟必须精确相等。
-    """
-    now = now or timezone.localtime()
-    due_at = last_due_at(report, now)
-    if due_at is None:
-        return False
-    reference = getattr(report, "last_run_at", None) or getattr(report, "created_time", None)
-    if reference is None:
-        # 无参考点（未落库的裸对象）：视为到期，交由调用方判定
-        return True
-    within_window: bool = reference < due_at
-    return within_window
-
-
-def last_due_at(report: Any, now: Any = None) -> Any:
-    """最近一次「应当执行」的时刻（无则 None）：cron 取上一个命中时刻，三档取到期点。"""
-    now = now or timezone.localtime()
-    expression = (getattr(report, "cron_expression", "") or "").strip()
-    if expression:
-        return _last_cron_hit(expression, now)
-    return _three_tier_due_at(report, now)
-
-
-def _last_cron_hit(expression: str, now: Any = None) -> Any:
-    """cron 表达式在 now 之前（含当分钟）的最近命中时刻：非法表达式返回 None（fail-closed）。"""
-    from croniter import croniter
-
-    expression = (expression or "").strip()
-    if not croniter.is_valid(expression):
-        return None
-    now = now or timezone.localtime()
-    moment = now.replace(second=0, microsecond=0)
-    if croniter.match(expression, moment):
-        return moment
-    return croniter(expression, moment).get_prev(datetime)
-
-
-def _parse_send_time(value: str) -> Any:
-    """HH:MM → (hour, minute)：格式异常返回 None（fail-closed，不误发）。"""
-    try:
-        raw_hour, raw_minute = str(value or "").split(":", 1)
-        hour, minute = int(raw_hour), int(raw_minute)
-    except (TypeError, ValueError):
-        return None
-    if not (0 <= hour <= 23 and 0 <= minute <= 59):
-        return None
-    return hour, minute
-
-
-def _three_tier_due_at(report: Any, now: Any = None) -> Any:
-    """daily / weekly / monthly 的最近一次到期时刻（send_time 非法返回 None）。"""
-    now = now or timezone.localtime()
-    parsed = _parse_send_time(getattr(report, "send_time", ""))
-    if parsed is None:
-        return None
-    now = now.replace(second=0, microsecond=0)
-    today_at = now.replace(hour=parsed[0], minute=parsed[1])
-    frequency = str(getattr(report, "frequency", "") or "")
-    if frequency == "daily":
-        return today_at if today_at <= now else today_at - timedelta(days=1)
-    if frequency == "weekly":
-        weekday = int(getattr(report, "weekday", 0) or 0)
-        candidate = today_at - timedelta(days=(now.weekday() - weekday) % 7)
-        if candidate > now:
-            candidate -= timedelta(days=7)
-        return candidate
-    if frequency == "monthly":
-        # month_day（1~28，序列化器保证范围）：取「最近一次已过的每月 month_day 时刻」；
-        # 钳到 28 后任意月份的 replace(day=month_day) 都合法，无月末歧义
-        month_day = min(max(int(getattr(report, "month_day", 1) or 1), 1), 28)
-        first_of_month = today_at.replace(day=1)
-        candidate = first_of_month.replace(day=month_day)
-        if candidate <= now:
-            return candidate
-        return (first_of_month - timedelta(days=1)).replace(day=month_day)
-    return None
-
-
-def _precreate_record(report: Any, creator: Any = None) -> str:
-    """预创建 ExportRecord（下载中心条目），pk 即派发的 celery task_id。
-
-    params 记 ``report_id``：任务中心「重跑」按记录即可重放同一报表。
-    ``creator`` 缺省为报表创建者；手动重跑由操作者传入，避免他人重跑产生的
-    记录出现在原作者下载中心。
-    """
-    from task.services import ExportRecord
-
-    record = ExportRecord.objects.create(
-        name=f"{report.name}-{timezone.localtime():%Y%m%d%H%M%S}",
-        module="Report",
-        file_format="xlsx",
-        params={"report_id": str(report.pk)},
-        creator=creator or report.creator,
-    )
-    return str(record.pk)
-
-
-#: 派发占位 TTL（秒）：覆盖单次渲染的硬超时（CELERY_TASK_TIME_LIMIT = 30 分钟）加余量。
-#: 任务结束（成功 / 失败 / 取消）即时释放；worker 崩溃或消息丢失时靠 TTL 自愈。
-REPORT_DISPATCH_CLAIM_TTL = 30 * 60 + 120
-
-
-def report_dispatch_claim_key(report_pk: Any) -> str:
-    """定时报表派发占位键：同一报表同一时刻只允许一个派发者。"""
-    return f"report_schedule_dispatch_claim_{report_pk}"
-
-
-def claim_report_dispatch(report_pk: Any) -> bool:
-    """原子占位一次派发：``cache.add`` 单命令语义，并发扫描只有一个赢者。
-
-    beat 每分钟扫描，而 ``last_run_at`` 只有任务完成后才推进——worker 停机 / 积压后
-    恢复的瞬间，多条积压扫描会并发看到同一期次（实测 3 条并发扫描产生 3 份相同报表）。
-    占位把「判定到期 + 派发」收敛为一次原子操作，落选者直接跳过本轮。
-    """
-    from django.core.cache import cache
-
-    return bool(cache.add(report_dispatch_claim_key(report_pk), "1", REPORT_DISPATCH_CLAIM_TTL))
-
-
-def release_report_dispatch(report_pk: Any) -> None:
-    """释放派发占位（任务终态调用；未持有时为空操作）。"""
-    from django.core.cache import cache
-
-    cache.delete(report_dispatch_claim_key(report_pk))
-
-
-def _dispatch_report(report: Any) -> bool:
-    """派发单个报表：先占位再预创建记录；broker 拒收时回滚占位与记录，避免吞掉下一期。"""
-    from task.services import ExportRecord
-
-    if not claim_report_dispatch(report.pk):
-        return False
-    task_id = None
-    try:
-        task_id = _precreate_record(report)
-        run_scheduled_report.apply_async(kwargs={"report_id": str(report.pk), "dispatch_claim": True}, task_id=task_id)
-    except Exception as exc:  # noqa: BLE001 派发失败须落失败态并释放抢占后才抛出
-        if task_id:
-            ExportRecord.objects.filter(pk=task_id).update(
-                status=ExportRecord.Status.FAILURE, error=str(exc)[:2000], updated_time=timezone.now()
-            )
-        release_report_dispatch(report.pk)
-        raise
-    return True
+# 公开面：本模块定义的任务入口 + 从拆分模块原样再导出的兼容名（既有 import 路径不变）。
+# 下划线开头的名字是历史私有名（任务中心 / 测试直接取用），一并登记以保持显式再导出。
+__all__ = [
+    "REPORT_DISPATCH_CLAIM_TTL",
+    "REPORT_SCAN_FIELDS",
+    "_deliver_email",
+    "_deliver_im",
+    "_dispatch_report",
+    "_group_has_viewers",
+    "_last_cron_hit",
+    "_parse_send_time",
+    "_precreate_record",
+    "_render_workbook",
+    "_three_tier_due_at",
+    "claim_report_dispatch",
+    "dispatch_cron_reports",
+    "dispatch_scheduled_reports",
+    "last_due_at",
+    "push_dashboard_data",
+    "push_screen_data",
+    "release_report_dispatch",
+    "report_dispatch_claim_key",
+    "report_due",
+    "report_notify_channels",
+    "run_scheduled_report",
+    "schedule_report_run",
+]
 
 
 @shared_task  # type: ignore[untyped-decorator]  # 第三方装饰器（celery / django / DRF）无类型存根：函数自身标注完整，此处不因装饰器降级
@@ -395,57 +286,15 @@ def schedule_report_run(report_id: str) -> Any:
     return task_id
 
 
-def _group_has_viewers(layer: Any, group: Any) -> bool:
-    """组内是否有在线展示连接（get_layers 为自定义 channel layer 扩展）。
-
-    层未提供 get_layers（极简内存层）时保守视为在线：宁可多触发一次空推送，
-    也不让观众在节流窗口内收不到数据。
-    """
-    getter = getattr(layer, "get_layers", None)
-    if getter is None:
-        return True
-    return bool(async_to_sync(getter)(group))
-
-
 @shared_task  # type: ignore[untyped-decorator]  # 第三方装饰器（celery / django / DRF）无类型存根：函数自身标注完整，此处不因装饰器降级
 @register_as_period_task(interval=15, description="大屏在线展示端周期数据推送", module="analysis")  # type: ignore[untyped-decorator]  # 第三方装饰器（celery / django / DRF）无类型存根：函数自身标注完整，此处不因装饰器降级
 def push_screen_data() -> Any:
     """扫描大屏：向「有在线展示端且已到 refresh 周期」的屏投递数据触发事件。
 
-    beat 只做「谁该刷」的节流判定（逐屏一次 Redis 往返完成判定 / 占位 / 时间戳，
-    见 ws_screen.claim_screen_push），不做任何数据集查询；离屏（组内无连接）不触发
-    也不占位，观众上线后能尽快收到首帧。屏数量小（模板级资源），MVP 全表扫描足够。
+    节流判定与扫描实现见 :func:`dataset.services.screen_push.scan_and_push_screens`；
+    本函数只是 beat 入口（任务名即调度名，不随实现模块迁移而改变）。
     """
-    from channels.layers import get_channel_layer
-
-    from dataset.models.dataset import Screen
-    from dataset.ws_screen import (
-        broadcast_screen_data_trigger,
-        claim_screen_push,
-        screen_group_name,
-    )
-
-    layer = get_channel_layer()
-    if layer is None:
-        return 0
-    pushed = 0
-    # 只取节流判定所需列：layout/free_layout 等大 JSON 不随扫描整批载入
-    for screen in Screen.objects.only("pk", "refresh").iterator():
-        try:
-            # 先查在线（一次 Redis 往返）：离屏不占位不落键，观众上线后尽快收到首帧
-            if not _group_has_viewers(layer, screen_group_name(screen.pk)):
-                continue
-            # 单次 Redis 往返完成「节流判定 + 占位 + 时间戳」：并发扫描只有一个赢者，
-            # 落选者既不广播也不推进时间戳
-            if not claim_screen_push(screen):
-                continue
-            broadcast_screen_data_trigger(screen.pk)
-            pushed += 1
-        except Exception:  # noqa: BLE001 单屏失败不中断扫描（与报表分发同口径）
-            logger.warning("screen data push trigger failed: %s", screen.pk, exc_info=True)
-    if pushed:
-        logger.info("triggered screen data push for %s screen(s)", pushed)
-    return pushed
+    return scan_and_push_screens()
 
 
 @shared_task  # type: ignore[untyped-decorator]  # 第三方装饰器（celery / django / DRF）无类型存根：函数自身标注完整，此处不因装饰器降级
@@ -453,36 +302,7 @@ def push_screen_data() -> Any:
 def push_dashboard_data() -> Any:
     """扫描仪表盘：向「有在线观察端且已过节流窗口」的盘投递数据触发事件。
 
-    与大屏同款分工：beat 只做「谁该刷」的节流判定（逐盘一次 Redis 往返完成判定 /
-    占位 / 时间戳，见 ws_dashboard.claim_dashboard_push），不做任何数据集查询；离盘
-    （组内无连接）不触发也不占位，观察者上线后能尽快收到首帧（连接即自推首帧，
-    不依赖本轮触发）。
+    节流判定与扫描实现见 :func:`dataset.services.screen_push.scan_and_push_dashboards`；
+    本函数只是 beat 入口（任务名即调度名，不随实现模块迁移而改变）。
     """
-    from channels.layers import get_channel_layer
-
-    from dataset.models.dataset import Dashboard
-    from dataset.ws_dashboard import (
-        broadcast_dashboard_data_trigger,
-        claim_dashboard_push,
-        dashboard_group_name,
-    )
-
-    layer = get_channel_layer()
-    if layer is None:
-        return 0
-    pushed = 0
-    for dashboard in Dashboard.objects.only("pk").iterator():
-        try:
-            # 先查在线（一次 Redis 往返）：离盘不占位不落键，观察者上线后尽快收到首帧
-            if not _group_has_viewers(layer, dashboard_group_name(dashboard.pk)):
-                continue
-            # 单次 Redis 往返完成「节流判定 + 占位 + 时间戳」：并发扫描只有一个赢者
-            if not claim_dashboard_push(dashboard.pk):
-                continue
-            broadcast_dashboard_data_trigger(dashboard.pk)
-            pushed += 1
-        except Exception:  # noqa: BLE001 单盘失败不中断扫描（与大屏/报表分发同口径）
-            logger.warning("dashboard data push trigger failed: %s", dashboard.pk, exc_info=True)
-    if pushed:
-        logger.info("triggered dashboard data push for %s dashboard(s)", pushed)
-    return pushed
+    return scan_and_push_dashboards()

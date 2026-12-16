@@ -10,8 +10,7 @@
 worker 队列或走 ``TaskExecution`` 进度链路（见 task app 的统一任务中心口径）。
 """
 
-from common.celery.decorator import register_as_period_task
-from common.utils import get_logger
+from common.plugin_sdk import get_logger, register_as_period_task
 
 logger = get_logger(__name__)
 

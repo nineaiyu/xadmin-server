@@ -28,6 +28,16 @@ class ValidateError(APIException):
     status_code = 400
 
 
+def request_payload(request: Any) -> dict[str, Any]:
+    """认证端点请求体归一：非对象 JSON（数组 / 标量）按空对象处理。
+
+    登录 / 注册 / 重置 / 发码等端点多为匿名可达且不走统一序列化器，DRF 解析后的
+    ``request.data`` 可能是 list / str；直接 ``.get`` 会抛 AttributeError 变成 500。
+    """
+    data = getattr(request, "data", None) if request is not None else None
+    return data if isinstance(data, dict) else {}
+
+
 def check_captcha(
     need: Any,
     captcha_ticket: Any = None,
@@ -64,7 +74,7 @@ def require_human(request: Any, scene: str, action: str, need: Any = True, accou
         )
         if disposal.cooldown_remaining(dims):
             raise ValidateError(_("Captcha validation failed. Please try again"))
-    data = getattr(request, "data", {}) if request is not None else {}
+    data = request_payload(request)
     return check_captcha(
         True,
         data.get("captcha_ticket"),
@@ -89,7 +99,7 @@ def check_token_and_captcha(
     action: str = "",
 ) -> Any:
     client_id = get_request_ident(request)
-    token = request.data.get("token")
+    token = request_payload(request).get("token")
 
     check_tmp_token(token_enable, token, client_id, success_once)
     require_human(request, scene, action, need=captcha_enable)
@@ -111,12 +121,13 @@ def decrypt_submitted(value: Any, key: Any) -> str:
         raise ValidateError(DECRYPT_FAILED_MESSAGE) from exc
     if not plain:
         raise ValidateError(DECRYPT_FAILED_MESSAGE)
-    return plain
+    return str(plain)
 
 
 def get_username_password(need: Any, request: Any, token: Any) -> Any:
-    username = request.data.get("username")
-    password = request.data.get("password")
+    data = request_payload(request)
+    username = data.get("username")
+    password = data.get("password")
     if need:
         username = decrypt_submitted(username, token)
         password = decrypt_submitted(password, token)

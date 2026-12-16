@@ -5,6 +5,8 @@
 > [`examples/plugins/xadmin-demo-plugin`](../../examples/plugins/xadmin-demo-plugin/README.md)（本仓库内，含守卫测试）。
 >
 > 与相关文档的分工：
+> [15 分钟插件](plugin-15min.md) 是**照着敲的主路径**（`plugin_create` → `plugin_install` →
+> `generate_crud --plugin` → 前端页 → 自检发布，含错误目录表），先走通再回来看本文；
 > [二开速查](secondary-dev-quickref.md) 是场景 → 权威入口的索引页；
 > [模块化与功能裁剪](../architecture/模块化与功能裁剪.md) 讲内核侧机制；
 > 本文只讲「插件作者要做什么、边界在哪、怎么验证」。
@@ -22,24 +24,29 @@
 
 ## 二、快速开始（以示例插件为模板）
 
+推荐用 `plugin_create` 生成骨架、`plugin_install` 一步落库（见
+[plugin-15min.md](plugin-15min.md)）；复制示例插件时同样适用：
+
 ```bash
 # 1. 复制骨架（或按本文章节自建）
 cp -r examples/plugins/xadmin-demo-plugin /path/to/my-plugin
 
-# 2. 装包（写入 entry point 元数据；开发态用 -e 可实时改）
-pip install /path/to/my-plugin
+# 2. 一步安装：可编辑安装 + 写 XADMIN_APPS + 迁移 + 种子 + doctor 自检（幂等）
+python manage.py plugin_install /path/to/my-plugin
+# 预演：加 --dry-run 只打印计划；手工分步：uv pip install -e <插件根> →
+# config.yml 的 XADMIN_APPS 追加 <app> → migrate <app> → load_init_json
 
-# 3. 注册进宿主 config.yml：路由 / 模块声明 / WS 通道随之生效
-#    XADMIN_APPS:
-#      - demo
-#      - my_plugin
+# 3. 重启进程（路由 / 模块声明 / WS 通道在装配期解析后生效）
+docker restart xadmin-server xadmin-celery-worker xadmin-celery-heavy
 
-# 4. 建插件自有表（插件自带迁移，与宿主迁移链解耦）
-python manage.py migrate my_plugin
-
-# 5. 菜单与权限点按宿主既有流程入库（种子或后台配置），重启进程
+# 4. 新增 action 后回写权限点种子并复灌（未入库的权限点 = 非超管恒 403）
 python manage.py sync_menu_permissions --update-seed
+python manage.py load_init_json
 ```
+
+插件清单发现同时覆盖已安装 app 与 `[project.entry-points."xadmin.plugins"]` 清单提供方
+（按真实路径去重；坏入口点告警跳过）。`python manage.py plugin_list` 可列出可发现插件及其
+注册状态（加 `--json` 输出机器可读结果）。
 
 包装完必须能回答三个问题，否则不算接完：**契约有没有生效**（§三）、**路由/通道/任务有没有接线**
 （§四）、**模块开关能不能一起管住它们**（§五）。§六 给了逐条验证命令。

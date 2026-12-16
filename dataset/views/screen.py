@@ -21,6 +21,7 @@ from dataset.models.screen import Screen, ScreenClipboard, ScreenTemplate
 from dataset.serializers.screen import (
     ScreenClipboardSerializer,
     ScreenCommandSerializer,
+    ScreenListSerializer,
     ScreenSerializer,
     ScreenTemplateSerializer,
     ScreenTemplateVersionSerializer,
@@ -65,6 +66,9 @@ class ScreenViewSet(DatasetQueryThrottleMixin, BaseAnalysisViewSet, ImpactPrevie
 
     queryset = Screen.objects.all()
     serializer_class = ScreenSerializer
+    # 列表走轻量序列化器：画布载荷（layout / free_layout）不进列表响应，
+    # 设计器 / 投屏按 retrieve 单条取全量（见 ScreenListSerializer 说明）
+    list_serializer_class = ScreenListSerializer
     dataset_query_actions = ("command",)
     filterset_class = ScreenFilter
 

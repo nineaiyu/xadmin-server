@@ -20,7 +20,7 @@ from common.swagger.utils import get_default_response_schema
 from common.utils.request import get_request_ident
 from common.utils.token import make_token_cache
 from identity.services.auth_cookie import refresh_token_from_cookie, session_token_response
-from identity.utils.auth import get_token_lifetime
+from identity.utils.auth import get_token_lifetime, request_payload
 
 
 class TempTokenAPIView(GenericAPIView):
@@ -54,7 +54,8 @@ class RefreshTokenAPIView(TokenRefreshView):
 
     def _merge_cookie_refresh(self, request: Any) -> None:
         """body 无 refresh 且 Cookie 有值时并入请求体（Cookie 通道先过 CSRF）。"""
-        if request.data.get("refresh"):
+        payload = request_payload(request)
+        if payload.get("refresh"):
             return
         cookie_refresh = refresh_token_from_cookie(request)
         if not cookie_refresh:
@@ -62,7 +63,7 @@ class RefreshTokenAPIView(TokenRefreshView):
         from common.core.auth.authentication import enforce_cookie_csrf
 
         enforce_cookie_csrf(request)
-        request._full_data = {**request.data, "refresh": cookie_refresh}
+        request._full_data = {**payload, "refresh": cookie_refresh}
 
     def post(self, request: Any, *args: Any, **kwargs: Any) -> Any:
         self._merge_cookie_refresh(request)

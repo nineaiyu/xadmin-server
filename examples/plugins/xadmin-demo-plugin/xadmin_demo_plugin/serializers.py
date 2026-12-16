@@ -7,7 +7,7 @@
 照抄 ``demo/serializers/book.py`` 即可。
 """
 
-from common.core.serializers import BaseModelSerializer
+from common.plugin_sdk import BaseModelSerializer
 from xadmin_demo_plugin.models import PluginNote
 
 

@@ -15,6 +15,7 @@ DatabaseScheduler 在 --max-interval（启动参数默认 60s）内感知生效�
 from typing import Any
 
 from django.utils.translation import gettext_lazy as _
+from django_celery_beat.models import PeriodicTask
 from django_filters import rest_framework as filters
 from drf_spectacular.plumbing import build_basic_type
 from drf_spectacular.types import OpenApiTypes
@@ -37,6 +38,13 @@ from task.views.admin.record_base import RecordStatsMixin
 
 class TaskExecutionFilter(filters.FilterSet):
     """执行历史过滤：任务名模糊 + 状态/关联任务/触发人精确 + 记录类型 + 时间范围。"""
+
+    # 周期任务候选：choices 逐行取 `str(PeriodicTask)`，标签会顺着四条调度外键
+    # （crontab / interval / solar / clocked）各查一次——不预取就变成「行数 × 外键数」条
+    # SQL（search-fields 元数据实测数十条）。预取只影响标签取值，筛选语义不变。
+    periodic_task = filters.ModelChoiceFilter(
+        queryset=PeriodicTask.objects.select_related("crontab", "interval", "solar", "clocked"),
+    )
 
     # 记录类型：按产物表（导出/导入）是否存在同 pk 记录判定（与列表注解同源）
     # 声明在前 → 搜索区首个字段，收起态即可见（最常用的一维筛选）

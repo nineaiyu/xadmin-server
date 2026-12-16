@@ -276,6 +276,34 @@ class TestFieldSeedDrift:
         identity_rows = _rows(tmp_path / "identity" / "seeds" / "modellabelfield.json")
         assert str(moved.pk) in {row["pk"] for row in identity_rows}
 
+    def test_scoped_writeback_does_not_drop_rows_of_unwritten_layers(self, settings, tmp_path):
+        """``--app`` 限定时只回写指定层：归属层不在范围内就不能删旧层副本。
+
+        删除是为了「同一主键只留在归属层」，但归属层本次不写盘时删掉旧副本等于把这批行
+        从仓库种子里直接抹掉（既不在旧层、也不在新层）。
+        """
+
+        from system.models import ModelLabelField
+        from system.services.permission_sync.seed import write_field_seed_layers
+
+        settings.PROJECT_DIR = str(tmp_path)
+        field_type = ModelLabelField.FieldChoices.ROLE
+        root = ModelLabelField.objects.create(name="identity.scopedmodel", label="限定回写模型", field_type=field_type)
+        stale = [
+            {
+                "model": "system.modellabelfield",
+                "pk": str(root.pk),
+                "fields": {"name": "identity.scopedmodel", "parent": None},
+            }
+        ]
+        _write(tmp_path / "dataset" / "seeds" / "modellabelfield.json", stale)
+
+        write_field_seed_layers(apps=["dataset"])
+
+        # 归属层 identity 未在回写范围内：旧层副本必须原样保留，不能被「收敛」掉
+        assert _rows(tmp_path / "dataset" / "seeds" / "modellabelfield.json") == stale
+        assert not (tmp_path / "identity" / "seeds" / "modellabelfield.json").exists()
+
 
 def _command():
     from system.management.commands.sync_menu_permissions import Command

@@ -4,6 +4,7 @@
 
 from typing import Any
 
+from django.conf import settings
 from django.core.cache import cache
 from django.utils.translation import gettext_lazy as _
 from django_filters import rest_framework as filters
@@ -221,6 +222,12 @@ class AiProfileViewSet(
         if not _test_task_owned_by(task_id, profile, request.user):
             # 不区分「不存在」与「不属于你」：避免把 task_id 当成存在性探针
             return ApiResponse(code=1001, detail=_("Task result not found"))
+        if getattr(settings, "CELERY_TASK_ALWAYS_EAGER", False) and not getattr(
+            settings, "CELERY_TASK_STORE_EAGER_RESULT", False
+        ):
+            # eager 且未开启结果持久化时结果后端永远读不到结论：直接按 PENDING 返回，
+            # 避免访问 AsyncResult 触发 celery「结果未存储」的 RuntimeWarning
+            return ApiResponse(data={"task_id": task_id, "state": "PENDING"})
         result = AsyncResult(task_id)
         state = result.state
         data: dict[str, Any] = {"task_id": task_id, "state": state}

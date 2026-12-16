@@ -10,6 +10,8 @@
 **语句数不回升**（批量写退化回逐行写时立即失败）。
 """
 
+from collections import deque
+
 import pytest
 from django.core.management import call_command
 from django.db import IntegrityError, connection
@@ -215,8 +217,15 @@ class TestSeedLoadM2MBudget:
         assert expected_fields <= actual_fields
 
     def test_m2m_writes_are_batched(self, seed_creator_user):
-        with CaptureQueriesContext(connection) as ctx:
-            call_command("load_init_json", verbosity=0)
+        # 完整种子装载超过 Django 6 查询日志默认容量（9000）：滚动截断会丢弃早期写语句
+        # 并触发 UserWarning，这里临时扩容并完整统计整段装载的查询。
+        original_log = connection.queries_log
+        connection.queries_log = deque(maxlen=50000)
+        try:
+            with CaptureQueriesContext(connection) as ctx:
+                call_command("load_init_json", verbosity=0)
+        finally:
+            connection.queries_log = original_log
 
         # 只统计写语句：读语句里含字段权限审计的 prefetch（数量随内置角色/授权面增长，
         # 如审计员角色纳入只读审计面后多出几条），与「批量写退化回逐行写」无关

@@ -4,6 +4,8 @@
 import json
 
 import pytest
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from rest_framework.test import APIClient
 
 from system.models import SystemConfig
@@ -11,6 +13,22 @@ from system.models import SystemConfig
 pytestmark = pytest.mark.django_db
 
 URL = "/api/system/credentials"
+
+
+class TestOverviewQueryCount:
+    def test_setting_plaintext_scan_runs_once(self, auth_client):
+        """明文 Setting 巡检只查一次：总览的告警面与 Setting 行标记共用同一结论。"""
+        assert auth_client.get(f"{URL}/overview").status_code == 200
+
+        with CaptureQueriesContext(connection) as ctx:
+            resp = auth_client.get(f"{URL}/overview")
+        assert resp.status_code == 200
+        scans = [
+            q["sql"]
+            for q in ctx.captured_queries
+            if 'FROM "settings_setting"' in q["sql"] and 'NOT "settings_setting"."encrypted"' in q["sql"]
+        ]
+        assert len(scans) <= 1, f"明文 Setting 巡检重复执行 {len(scans)} 次：{[sql[:90] for sql in scans]}"
 
 
 class TestCredentialOverview:
