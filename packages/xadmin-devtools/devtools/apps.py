@@ -8,7 +8,7 @@ class DevtoolsConfig(AppConfig):
     name = "devtools"
 
     def ready(self) -> None:
-        """按需接入运行时插件热加载（仅 XADMIN_PLUGIN_RUNTIME_WATCH=1 且非 pytest / 管理命令时启用）。"""
+        """接入运行时插件热加载（默认开启；显式 XADMIN_PLUGIN_RUNTIME_WATCH=0 关闭；pytest/管理命令跳过）。"""
 
         from devtools.services.plugin_runtime_startup import maybe_start_runtime_watch
 

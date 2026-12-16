@@ -1,13 +1,13 @@
 #!/usr/bin/env python
 # -*- coding:utf-8 -*-
-"""运行时插件宿主单例与 Django 启动接入（``XADMIN_PLUGIN_RUNTIME_WATCH=1``）.
+"""运行时插件宿主单例与 Django 启动接入（``XADMIN_PLUGIN_RUNTIME_WATCH``）.
 
-默认关闭（零副作用、测试不受影响）：
+默认开启热加载托管（显式设置 ``XADMIN_PLUGIN_RUNTIME_WATCH=0/false/no/off`` 可关闭）：
 
-- 仅环境变量 ``XADMIN_PLUGIN_RUNTIME_WATCH`` 为真值时启动；
+- 服务进程启动时先 ``sync()`` 再 ``start_watcher()``，插件目录变化与状态文件变化
+  自动热加载/热卸载/热更新，无需重启主进程；
 - pytest 进程与常见管理命令（migrate / test / xadmin / load_init_json 等）自动跳过；
-- 启动时先 ``sync()`` 再 ``start_watcher()``，并登记 ``atexit`` 停止线程；
-- 任何启动期异常只记录日志，绝不阻断宿主启动。
+- 登记 ``atexit`` 停止线程；任何启动期异常只记录日志，绝不阻断宿主启动。
 """
 
 from __future__ import annotations
@@ -89,9 +89,12 @@ def reset_runtime_host() -> None:
 
 
 def watch_enabled() -> bool:
-    """是否开启启动期运行时插件文件轮询（``XADMIN_PLUGIN_RUNTIME_WATCH=1``）。"""
+    """是否开启启动期运行时插件文件轮询（默认开启；显式设 0/false 等非真值时关闭）。"""
 
-    return os.environ.get(WATCH_ENV, "").strip().lower() in TRUE_VALUES
+    raw = os.environ.get(WATCH_ENV)
+    if raw is None or not raw.strip():
+        return True
+    return raw.strip().lower() in TRUE_VALUES
 
 
 def _running_under_pytest() -> bool:

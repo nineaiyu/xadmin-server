@@ -494,9 +494,24 @@ class TestStartupAndSingleton:
         reset_runtime_host()
         assert get_runtime_host(tmp_path) is not host
 
-    def test_maybe_start_runtime_watch_disabled_by_default(self, tmp_path, monkeypatch):
+    def test_maybe_start_runtime_watch_enabled_by_default(self, tmp_path, monkeypatch):
         monkeypatch.delenv("XADMIN_PLUGIN_RUNTIME_WATCH", raising=False)
         monkeypatch.setenv("XADMIN_PLUGIN_RUNTIME_DIR", str(tmp_path))
+        monkeypatch.setattr(plugin_runtime_startup, "_running_under_pytest", lambda: False)
+        host = None
+        try:
+            host = maybe_start_runtime_watch(["manage.py", "runserver"])
+            assert host is not None
+            assert host.is_watching() is True
+        finally:
+            reset_runtime_host()
+        if host is not None:
+            assert host.is_watching() is False
+
+    def test_maybe_start_runtime_watch_explicit_disable(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("XADMIN_PLUGIN_RUNTIME_WATCH", "0")
+        monkeypatch.setenv("XADMIN_PLUGIN_RUNTIME_DIR", str(tmp_path))
+        monkeypatch.setattr(plugin_runtime_startup, "_running_under_pytest", lambda: False)
         assert maybe_start_runtime_watch(["manage.py", "runserver"]) is None
         assert plugin_runtime_startup._HOST is None
 
