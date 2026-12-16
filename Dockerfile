@@ -1,4 +1,4 @@
-FROM nineaiyu/xadmin-server-base:20261211_012905 AS stage-build
+FROM nineaiyu/xadmin-server-base:20261216_024250 AS stage-build
 ARG VERSION
 
 WORKDIR /data/xadmin-server
