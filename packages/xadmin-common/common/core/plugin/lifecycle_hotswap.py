@@ -1,0 +1,221 @@
+#!/usr/bin/env python
+# -*- coding:utf-8 -*-
+"""插件热重载 / 热更新实现（由运行时管理器委托调用）.
+
+热更新采用「先暂存新版本、再切换」策略：新清单校验与新模块导入在旧版本仍运行时完成，
+任一前置步骤失败都不触碰旧版本；切换阶段（旧版本回调 / 清理、新版本装配）若失败，则
+清理新产物并用内存中保留的旧模块对象重新装配旧版本（``_rollback``），回滚也失败才
+把状态降级为 ``failed``。整个过程只影响目标插件，其他插件不受影响。
+"""
+
+from __future__ import annotations
+
+import types
+from collections.abc import Mapping
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+from common.core.package import PackageManifest, load_package_manifest
+from common.core.plugin.lifecycle_errors import (
+    PluginLoadError,
+    PluginState,
+    error_message,
+)
+from common.core.plugin.lifecycle_loader import restore_plugin_module, unload_plugin_module
+from common.core.plugin.lifecycle_models import (
+    PluginDescriptor,
+    PluginRecord,
+    PluginStatus,
+    apply_descriptor_status,
+    copy_status,
+)
+
+if TYPE_CHECKING:
+    from common.core.plugin.lifecycle_runtime import PluginRuntimeManager
+
+
+def _descriptor_from_disk(manager: PluginRuntimeManager, descriptor: PluginDescriptor) -> PluginDescriptor:
+    manifest = load_package_manifest(descriptor.path)
+    if manifest.id != descriptor.package_id:
+        raise PluginLoadError(
+            descriptor.package_id,
+            f"清单 id 与已注册包不一致：{manifest.id}",
+            stage="resolve",
+        )
+    manager._validate_manifest(manifest)  # noqa: SLF001 热更新复用管理器清单校验
+    root = manager._manifest_root_for(manifest, descriptor.path)  # noqa: SLF001 热更新保留原目录兜底
+    return PluginDescriptor(
+        package_id=manifest.id,
+        version=manifest.version,
+        path=root,
+        manifest=manifest,
+        module=descriptor.module,
+        metadata=descriptor.metadata,
+    )
+
+
+def reload_plugin(manager: PluginRuntimeManager, package_id: str) -> PluginStatus:
+    """重新读取磁盘清单与 ``plugin.py``，成功后保留原状态，失败保留 / 回滚旧版本。"""
+    with manager._lock:  # noqa: SLF001 与注册表操作共用可重入锁
+        record = manager._require(package_id)  # noqa: SLF001 管理器内部记录查询
+        old_state = record.status.state
+        try:
+            descriptor = _descriptor_from_disk(manager, record.descriptor)
+        except Exception as exc:  # noqa: BLE001 清单重读失败保留旧版本并记录错误
+            message = error_message(exc)
+            record.status.last_error = message
+            manager._notify(record, "reload", old_state, error=message)  # noqa: SLF001 生命周期观测入口
+            raise PluginLoadError(package_id, message, stage="reload") from exc
+        return _hot_swap(manager, record, descriptor, action="reload")
+
+
+def update_plugin(
+    manager: PluginRuntimeManager,
+    package_id: str,
+    new_source: PackageManifest | str | Path,
+    *,
+    module: str = "",
+    metadata: Mapping[str, Any] | None = None,
+) -> PluginStatus:
+    """热更新到新版本 / 新目录：校验新清单后切换，失败回滚旧目录 / 旧版本与状态。"""
+    with manager._lock:  # noqa: SLF001 与注册表操作共用可重入锁
+        record = manager._require(package_id)  # noqa: SLF001 管理器内部记录查询
+        old_state = record.status.state
+        old_descriptor = record.descriptor
+        try:
+            manifest, fallback = manager._load_manifest(new_source)  # noqa: SLF001 复用清单加载
+            if manifest.id != package_id:
+                raise PluginLoadError(
+                    package_id,
+                    f"热更新不允许更改 package id：{manifest.id}",
+                    stage="update",
+                )
+            manager._validate_manifest(manifest)  # noqa: SLF001 热更新复用清单校验
+            descriptor = PluginDescriptor(
+                package_id=package_id,
+                version=manifest.version,
+                path=manager._manifest_root_for(manifest, fallback),  # noqa: SLF001 新目录兜底
+                manifest=manifest,
+                module=module or old_descriptor.module,
+                metadata=dict(metadata) if metadata is not None else dict(old_descriptor.metadata),
+            )
+        except Exception as exc:  # noqa: BLE001 新版本清单校验失败保留旧版本并记录错误
+            message = error_message(exc)
+            record.status.last_error = message
+            manager._notify(record, "update", old_state, error=message)  # noqa: SLF001 生命周期观测入口
+            raise PluginLoadError(package_id, message, stage="update") from exc
+        return _hot_swap(manager, record, descriptor, action="update")
+
+
+def _hot_swap(
+    manager: PluginRuntimeManager,
+    record: PluginRecord,
+    descriptor: PluginDescriptor,
+    *,
+    action: str,
+) -> PluginStatus:
+    package_id = record.descriptor.package_id
+    old_state = record.status.state
+    if old_state is PluginState.DISCOVERED:
+        record.descriptor = descriptor
+        apply_descriptor_status(record.status, descriptor)
+        record.status.last_error = ""
+        manager._notify(record, action, PluginState.DISCOVERED)  # noqa: SLF001 生命周期观测入口
+        return copy_status(record.status)
+    if old_state is PluginState.FAILED:
+        record.descriptor = descriptor
+        apply_descriptor_status(record.status, descriptor)
+        return manager.load(package_id)
+    old_descriptor = record.descriptor
+    old_module = record.module
+    old_module_name = record.status.module_name
+    old_module_file = record.module_file
+    require_module = old_module is not None or old_module_file is not None
+    try:
+        new_module, new_module_file = manager._stage_module(descriptor, require_module=require_module)  # noqa: SLF001
+    except Exception as exc:  # noqa: BLE001 新版本模块导入失败保留旧版本运行态
+        message = error_message(exc)
+        record.status.last_error = message
+        manager._notify(record, action, old_state, error=message)  # noqa: SLF001 生命周期观测入口
+        raise PluginLoadError(package_id, message, stage=action) from exc
+    manager._teardown(record, call_disable=old_state is PluginState.ENABLED, run_callbacks=True)  # noqa: SLF001
+    try:
+        context = manager._create_context(descriptor)  # noqa: SLF001 创建新版本上下文
+        record.context = context
+        record.module = new_module
+        record.module_file = new_module_file
+        manager._run_callback(context, new_module, "on_load")  # noqa: SLF001 新版本加载回调
+        if old_state is PluginState.ENABLED:
+            manager._run_callback(context, new_module, "register")  # noqa: SLF001 新版本装配回调
+            manager._run_callback(context, new_module, "on_enable")  # noqa: SLF001 新版本启用回调
+    except Exception as exc:  # noqa: BLE001 新版本装配失败清理并回滚旧版本
+        message = f"{action} 装配失败：{error_message(exc)}"
+        restore_error = _rollback(
+            manager, record, old_descriptor, old_module, old_module_name, old_module_file, old_state
+        )
+        if restore_error:
+            message = f"{message}；旧版本回滚失败：{restore_error}"
+            manager._mark_failed(record, message)  # noqa: SLF001 回滚失败降级 failed
+        else:
+            record.status.last_error = message
+            manager._notify(record, action, old_state, error=message)  # noqa: SLF001 生命周期观测入口
+        raise PluginLoadError(package_id, message, stage=action) from exc
+    record.descriptor = descriptor
+    apply_descriptor_status(record.status, descriptor)
+    record.status.state = old_state
+    record.status.module_name = new_module.__name__ if new_module is not None else ""
+    record.status.module_path = str(new_module_file) if new_module_file is not None else ""
+    record.status.loaded_at = manager.now()  # noqa: SLF001 统一时间戳口径
+    record.status.last_error = ""
+    record.status.restart_count += 1
+    manager._notify(record, action, old_state)  # noqa: SLF001 生命周期观测入口
+    return copy_status(record.status)
+
+
+def _rollback(
+    manager: PluginRuntimeManager,
+    record: PluginRecord,
+    descriptor: PluginDescriptor,
+    module: types.ModuleType | None,
+    module_name: str,
+    module_file: Path | None,
+    state: PluginState,
+) -> str:
+    """清理失败的新产物并重新装配旧版本；成功返回空串，失败返回错误描述。"""
+    if record.context is not None:
+        record.context.cleanup()
+    current_module = record.module
+    if current_module is not None and current_module is not module:
+        unload_plugin_module(current_module.__name__)
+    record.context = None
+    record.module = None
+    record.module_file = None
+    try:
+        if module is not None and module_name:
+            restore_plugin_module(module)
+        context = manager._create_context(descriptor)  # noqa: SLF001 旧版本上下文重建
+        record.context = context
+        record.module = module
+        record.module_file = module_file
+        manager._run_callback(context, module, "on_load")  # noqa: SLF001 旧版本加载回调
+        if state is PluginState.ENABLED:
+            manager._run_callback(context, module, "register")  # noqa: SLF001 旧版本装配回调
+            manager._run_callback(context, module, "on_enable")  # noqa: SLF001 旧版本启用回调
+    except Exception as exc:  # noqa: BLE001 旧版本回滚失败降级记录错误
+        if record.context is not None:
+            record.context.cleanup()
+        if module is not None and module_name:
+            unload_plugin_module(module_name)
+        record.context = None
+        record.module = None
+        record.module_file = None
+        record.descriptor = descriptor
+        apply_descriptor_status(record.status, descriptor)
+        return error_message(exc)
+    record.descriptor = descriptor
+    apply_descriptor_status(record.status, descriptor)
+    record.status.state = state
+    record.status.module_name = module_name
+    record.status.module_path = str(module_file) if module_file is not None else ""
+    record.status.loaded_at = manager.now()  # noqa: SLF001 统一时间戳口径
+    return ""

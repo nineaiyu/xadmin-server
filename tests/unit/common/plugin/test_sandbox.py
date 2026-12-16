@@ -1,0 +1,558 @@
+# -*- coding: utf-8 -*-
+"""插件沙箱守护：策略校验、熔断器、进程内 / 子进程沙箱与降级语义。"""
+
+import os
+import threading
+import time
+
+import pytest
+
+from common.core.plugin.sandbox import (
+    STAT_KEYS,
+    CircuitBreaker,
+    InProcessSandbox,
+    SandboxError,
+    SandboxManager,
+    SandboxPolicy,
+    SandboxResult,
+    SubprocessSandbox,
+    get_sandbox_manager,
+    reset_sandbox_manager,
+)
+
+TARGET_MODULE = "tests.unit.common.plugin._sandbox_targets"
+
+
+def _target(name):
+    return f"{TARGET_MODULE}:{name}"
+
+
+class FakeClock:
+    """可推进的假时钟（秒）。"""
+
+    def __init__(self, start=1000.0):
+        self.now = start
+
+    def __call__(self):
+        return self.now
+
+    def advance(self, seconds):
+        self.now += seconds
+
+
+@pytest.fixture(autouse=True)
+def _reset_manager():
+    reset_sandbox_manager()
+    yield
+    reset_sandbox_manager()
+
+
+@pytest.fixture
+def inprocess_factory():
+    created = []
+
+    def _factory(policy=None, clock=None):
+        sandbox = InProcessSandbox(policy, clock=clock)
+        created.append(sandbox)
+        return sandbox
+
+    yield _factory
+    for sandbox in created:
+        sandbox.shutdown(wait=False)
+
+
+class TestSandboxPolicy:
+    def test_defaults(self):
+        policy = SandboxPolicy()
+        assert policy.mode == "inprocess"
+        assert policy.timeout_ms == 5000
+        assert policy.max_concurrency == 4
+        assert policy.circuit_breaker_threshold == 5
+        assert policy.reset_ms == 30000
+        assert (policy.memory_mb, policy.cpu_seconds) == (0, 0)
+
+    def test_from_mapping_accepts_camel_and_snake_case(self):
+        camel = SandboxPolicy.from_mapping({"mode": "subprocess", "timeoutMs": 100, "maxConcurrency": 2})
+        snake = SandboxPolicy.from_mapping({"mode": "subprocess", "timeout_ms": 100, "max_concurrency": 2})
+        assert camel == snake
+        assert camel.mode == "subprocess"
+        assert camel.timeout_ms == 100
+        assert camel.max_concurrency == 2
+
+    def test_from_mapping_rejects_unknown_key_and_non_mapping(self):
+        with pytest.raises(ValueError, match="未知字段"):
+            SandboxPolicy.from_mapping({"timeoutMs": 100, "bogus": 1})
+        with pytest.raises(ValueError, match="映射"):
+            SandboxPolicy.from_mapping([])
+
+    @pytest.mark.parametrize(
+        ("field", "value"),
+        [
+            ("mode", "thread"),
+            ("mode", 1),
+            ("timeout_ms", 0),
+            ("timeout_ms", -1),
+            ("timeout_ms", "100"),
+            ("timeout_ms", True),
+            ("max_concurrency", 0),
+            ("circuit_breaker_threshold", 0),
+            ("reset_ms", 0),
+            ("memory_mb", -1),
+            ("cpu_seconds", -1),
+            ("cpu_seconds", False),
+        ],
+    )
+    def test_invalid_values_raise_value_error(self, field, value):
+        with pytest.raises(ValueError):
+            SandboxPolicy(**{field: value})
+
+    def test_zero_resource_limits_allowed(self):
+        policy = SandboxPolicy(memory_mb=0, cpu_seconds=0)
+        assert (policy.memory_mb, policy.cpu_seconds) == (0, 0)
+        assert SandboxPolicy(memory_mb=64, cpu_seconds=1).memory_mb == 64
+
+    def test_from_mapping_accepts_manifest_sandbox_declaration(self):
+        from common.core.package import SandboxDeclaration
+
+        declaration = SandboxDeclaration(
+            mode="subprocess",
+            timeout_ms=800,
+            max_concurrency=2,
+            circuit_breaker_threshold=3,
+            reset_ms=1500,
+            memory_mb=128,
+            cpu_seconds=2,
+        )
+        policy = SandboxPolicy.from_mapping(declaration.to_dict())
+        assert policy == SandboxPolicy(
+            mode="subprocess",
+            timeout_ms=800,
+            max_concurrency=2,
+            circuit_breaker_threshold=3,
+            reset_ms=1500,
+            memory_mb=128,
+            cpu_seconds=2,
+        )
+        assert SandboxPolicy.from_mapping(SandboxDeclaration().to_dict()) == SandboxPolicy()
+
+
+class TestCircuitBreaker:
+    def test_invalid_arguments(self):
+        with pytest.raises(ValueError):
+            CircuitBreaker(threshold=0)
+        with pytest.raises(ValueError):
+            CircuitBreaker(reset_ms=0)
+        with pytest.raises(ValueError):
+            CircuitBreaker(threshold=True)
+
+    def test_opens_after_threshold_and_allows_probe_after_reset(self):
+        clock = FakeClock()
+        breaker = CircuitBreaker(threshold=2, reset_ms=1000, clock=clock)
+        assert breaker.state("k") == "closed"
+        assert breaker.allow("k") is True
+
+        breaker.record_failure("k")
+        assert breaker.state("k") == "closed"
+        assert breaker.allow("k") is True
+
+        breaker.record_failure("k")
+        assert breaker.state("k") == "open"
+        assert breaker.allow("k") is False
+
+        clock.advance(1.0)
+        assert breaker.state("k") == "half_open"
+        assert breaker.allow("k") is True
+        # 试探期间其余调用仍被拒绝（只放行一次）
+        assert breaker.allow("k") is False
+
+        breaker.record_success("k")
+        assert breaker.state("k") == "closed"
+        assert breaker.allow("k") is True
+        assert breaker.snapshot()["k"]["failures"] == 0
+
+    def test_half_open_failure_reopens_immediately(self):
+        clock = FakeClock()
+        breaker = CircuitBreaker(threshold=1, reset_ms=500, clock=clock)
+        breaker.record_failure("k")
+        assert breaker.allow("k") is False
+
+        clock.advance(0.5)
+        assert breaker.allow("k") is True
+        breaker.record_failure("k")
+        assert breaker.state("k") == "open"
+        assert breaker.allow("k") is False
+
+    def test_keys_are_isolated(self):
+        breaker = CircuitBreaker(threshold=1, reset_ms=1000, clock=FakeClock())
+        breaker.record_failure("a")
+        assert breaker.allow("a") is False
+        assert breaker.allow("b") is True
+        assert breaker.state("b") == "closed"
+
+    def test_snapshot_and_reset(self):
+        breaker = CircuitBreaker(threshold=1, reset_ms=1000, clock=FakeClock())
+        breaker.record_failure("a")
+        breaker.record_failure("b")
+        snapshot = breaker.snapshot()
+        assert set(snapshot) == {"a", "b"}
+        assert snapshot["a"]["state"] == "open"
+        assert snapshot["a"]["failures"] == 1
+        assert snapshot["a"]["opened_at"] == 1000.0
+
+        breaker.reset("a")
+        assert set(breaker.snapshot()) == {"b"}
+        assert breaker.state("a") == "closed"
+        breaker.reset()
+        assert breaker.snapshot() == {}
+
+
+class TestInProcessSandbox:
+    def test_success_result_and_stats(self, inprocess_factory):
+        sandbox = inprocess_factory()
+
+        result = sandbox.execute(lambda left, right=1: left + right, 2, right=3, key="demo")
+
+        assert result == SandboxResult(ok=True, value=5, elapsed_ms=result.elapsed_ms, runner="inprocess")
+        assert result.elapsed_ms >= 0
+        assert sandbox.stats("demo") == {
+            "executed": 1,
+            "succeeded": 1,
+            "failed": 0,
+            "timed_out": 0,
+            "circuit_open": 0,
+            "busy": 0,
+            "degraded": 0,
+        }
+        assert set(sandbox.stats()) == set(STAT_KEYS)
+
+    def test_exception_returns_failure_result(self, inprocess_factory):
+        sandbox = inprocess_factory()
+
+        def boom():
+            raise ValueError("bad input")
+
+        result = sandbox.execute(boom, key="demo")
+
+        assert result.ok is False
+        assert result.value is None
+        assert "ValueError: bad input" in result.error
+        assert result.error_type == "ValueError"
+        assert (result.timed_out, result.degraded, result.circuit_open) == (False, False, False)
+        assert sandbox.stats("demo")["failed"] == 1
+        assert sandbox.stats("demo")["succeeded"] == 0
+
+    def test_fallback_on_exception(self, inprocess_factory):
+        sandbox = inprocess_factory()
+
+        def boom():
+            raise RuntimeError("kaput")
+
+        result = sandbox.execute(boom, key="demo", fallback="cached")
+
+        assert result.ok is True
+        assert result.value == "cached"
+        assert result.degraded is True
+        assert result.error_type == "RuntimeError"
+        assert "kaput" in result.error
+        assert sandbox.stats("demo")["failed"] == 1
+        assert sandbox.stats("demo")["degraded"] == 1
+
+    def test_timeout_returns_without_blocking_caller(self, inprocess_factory):
+        sandbox = inprocess_factory()
+        policy = SandboxPolicy(timeout_ms=80)
+        started = time.perf_counter()
+
+        result = sandbox.execute(time.sleep, 0.5, policy=policy, key="demo")
+
+        elapsed = time.perf_counter() - started
+        assert result.ok is False
+        assert result.timed_out is True
+        assert result.error_type == "TimeoutError"
+        assert result.degraded is False
+        assert elapsed < 0.4
+        assert sandbox.stats("demo")["timed_out"] == 1
+
+    def test_timeout_with_fallback(self, inprocess_factory):
+        sandbox = inprocess_factory()
+        policy = SandboxPolicy(timeout_ms=50)
+
+        result = sandbox.execute(time.sleep, 0.4, policy=policy, key="demo", fallback="stale")
+
+        assert result.ok is True
+        assert result.value == "stale"
+        assert result.degraded is True
+        assert result.timed_out is True
+
+    def test_circuit_opens_and_skips_fn(self, inprocess_factory):
+        clock = FakeClock()
+        policy = SandboxPolicy(circuit_breaker_threshold=2, reset_ms=500, timeout_ms=1000)
+        sandbox = inprocess_factory(policy=policy, clock=clock)
+        calls = []
+
+        def boom():
+            calls.append(1)
+            raise RuntimeError("fail")
+
+        assert sandbox.execute(boom, key="plugin").ok is False
+        assert sandbox.execute(boom, key="plugin").ok is False
+        assert sandbox.breaker.state("plugin") == "open"
+
+        refused = sandbox.execute(boom, key="plugin")
+        assert len(calls) == 2
+        assert refused.ok is False
+        assert refused.circuit_open is True
+        assert refused.degraded is True
+        assert refused.error_type == "CircuitOpen"
+        assert sandbox.stats("plugin")["circuit_open"] == 1
+
+        degraded = sandbox.execute(boom, key="plugin", fallback="fallback")
+        assert degraded.ok is True
+        assert degraded.value == "fallback"
+        assert degraded.degraded is True
+        assert degraded.circuit_open is True
+
+        # 冷却期后放行一次试探，成功即关闭熔断
+        clock.advance(0.5)
+        assert sandbox.breaker.state("plugin") == "half_open"
+        recovered = sandbox.execute(lambda: "ok", key="plugin")
+        assert recovered.ok is True
+        assert recovered.value == "ok"
+        assert sandbox.breaker.state("plugin") == "closed"
+
+    def test_busy_when_concurrency_limit_reached(self, inprocess_factory):
+        sandbox = inprocess_factory()
+        policy = SandboxPolicy(max_concurrency=1, timeout_ms=2000)
+        entered = threading.Event()
+        release = threading.Event()
+
+        def blocker():
+            entered.set()
+            release.wait(2)
+            return "done"
+
+        results = []
+
+        def run_first():
+            results.append(sandbox.execute(blocker, policy=policy, key="demo"))
+
+        worker = threading.Thread(target=run_first)
+        worker.start()
+        try:
+            assert entered.wait(2)
+            busy = sandbox.execute(lambda: "second", policy=policy, key="demo")
+            assert busy.ok is False
+            assert busy.degraded is True
+            assert busy.error_type == "ConcurrencyLimit"
+            assert sandbox.stats("demo")["busy"] == 1
+        finally:
+            release.set()
+            worker.join(2)
+        assert results[0].ok is True
+        assert results[0].value == "done"
+        assert sandbox.execute(lambda: "third", policy=policy, key="demo").value == "third"
+
+    def test_stats_reset_by_key_and_all(self, inprocess_factory):
+        sandbox = inprocess_factory()
+
+        sandbox.execute(lambda: 1, key="a")
+        sandbox.execute(lambda: 1, key="b")
+        assert sandbox.stats()["succeeded"] == 2
+        assert sandbox.stats("a")["succeeded"] == 1
+        assert sandbox.stats("missing")["executed"] == 0
+
+        sandbox.breaker.record_failure("a")
+        sandbox.reset("a")
+        assert sandbox.stats("a")["succeeded"] == 0
+        assert sandbox.breaker.state("a") == "closed"
+        assert sandbox.stats("b")["succeeded"] == 1
+
+        sandbox.reset()
+        assert sandbox.stats()["executed"] == 0
+
+    def test_executor_restarts_after_shutdown(self, inprocess_factory):
+        sandbox = inprocess_factory()
+        assert sandbox.execute(lambda: 1).value == 1
+        sandbox.shutdown(wait=True)
+        assert sandbox.execute(lambda: 2).value == 2
+
+
+class TestSubprocessSandbox:
+    def test_json_round_trip_and_no_payload(self):
+        sandbox = SubprocessSandbox()
+
+        echoed = sandbox.execute(_target("echo"), {"name": "中文", "items": [1, 2]}, key="demo")
+        assert echoed.ok is True
+        assert echoed.value == {"name": "中文", "items": [1, 2]}
+        assert echoed.runner == "subprocess"
+        assert echoed.elapsed_ms >= 0
+
+        no_payload = sandbox.execute(_target("no_payload"), key="demo")
+        assert no_payload.ok is True
+        assert no_payload.value == "no-args"
+
+        added = sandbox.execute(_target("add_one"), 41, key="demo")
+        assert added.value == {"value": 42}
+        assert sandbox.stats("demo")["succeeded"] == 3
+        assert sandbox.stats("demo")["failed"] == 0
+
+    def test_class_method_target(self):
+        sandbox = SubprocessSandbox()
+        result = sandbox.execute(_target("Calculator.double"), 21, key="demo")
+        assert result.ok is True
+        assert result.value == 42
+
+    def test_non_json_return_value_is_stringified(self):
+        sandbox = SubprocessSandbox()
+        result = sandbox.execute(_target("non_json"), None, key="demo")
+        assert result.ok is True
+        assert isinstance(result.value, str)
+        assert "object object at" in result.value
+
+    def test_extra_env_is_forwarded(self):
+        sandbox = SubprocessSandbox()
+        result = sandbox.execute(
+            _target("env_value"),
+            "XADMIN_SANDBOX_TEST_ENV",
+            key="demo",
+            extra_env={"XADMIN_SANDBOX_TEST_ENV": "hello"},
+        )
+        assert result.ok is True
+        assert result.value == "hello"
+
+    def test_target_exception_returns_failure_result(self):
+        sandbox = SubprocessSandbox()
+        result = sandbox.execute(_target("always_fail"), "x", key="demo")
+        assert result.ok is False
+        assert result.error_type == "ValueError"
+        assert "boom: x" in result.error
+        assert result.degraded is False
+        assert sandbox.stats("demo")["failed"] == 1
+
+    def test_fallback_on_target_failure(self):
+        sandbox = SubprocessSandbox()
+        result = sandbox.execute(_target("always_fail"), "x", key="demo", fallback="safe")
+        assert result.ok is True
+        assert result.value == "safe"
+        assert result.degraded is True
+        assert result.error_type == "ValueError"
+
+    def test_timeout_kills_subprocess_and_leaves_no_child(self):
+        psutil = pytest.importorskip("psutil")
+        sandbox = SubprocessSandbox()
+        policy = SandboxPolicy(timeout_ms=250)
+        started = time.perf_counter()
+
+        result = sandbox.execute(_target("slow"), None, policy=policy, key="demo")
+
+        elapsed = time.perf_counter() - started
+        assert result.ok is False
+        assert result.timed_out is True
+        assert result.error_type == "TimeoutError"
+        assert elapsed < 3.0
+        assert sandbox.stats("demo")["timed_out"] == 1
+        leftovers = [
+            child
+            for child in psutil.Process(os.getpid()).children(recursive=True)
+            if "sandbox_worker" in " ".join(child.cmdline())
+        ]
+        assert leftovers == []
+
+    def test_crash_reports_protocol_failure(self):
+        sandbox = SubprocessSandbox()
+        result = sandbox.execute(_target("crash"), None, key="demo")
+        assert result.ok is False
+        assert result.error_type == "SubprocessProtocolError"
+        assert "returncode=3" in result.error
+        assert result.degraded is False
+
+    def test_circuit_breaker_blocks_subsequent_calls(self):
+        policy = SandboxPolicy(circuit_breaker_threshold=1, reset_ms=1000, timeout_ms=3000)
+        sandbox = SubprocessSandbox(policy=policy, clock=FakeClock())
+
+        first = sandbox.execute(_target("always_fail"), None, key="demo")
+        assert first.ok is False
+        assert sandbox.breaker.state("demo") == "open"
+
+        started = time.perf_counter()
+        second = sandbox.execute(_target("echo"), "never", key="demo")
+        assert second.ok is False
+        assert second.circuit_open is True
+        assert second.degraded is True
+        assert time.perf_counter() - started < 0.5
+        assert sandbox.stats("demo")["circuit_open"] == 1
+
+        with_fallback = sandbox.execute(_target("echo"), "never", key="demo", fallback="fb")
+        assert with_fallback.value == "fb"
+        assert with_fallback.circuit_open is True
+
+    @pytest.mark.parametrize("target", ["", "nocolon", "mod:", ":func", "bad module:func", "mod:bad attr"])
+    def test_invalid_target_raises_sandbox_error(self, target):
+        sandbox = SubprocessSandbox()
+        with pytest.raises(SandboxError):
+            sandbox.execute(target, None)
+
+    def test_non_json_payload_raises_sandbox_error(self):
+        sandbox = SubprocessSandbox()
+        with pytest.raises(SandboxError, match="JSON"):
+            sandbox.execute(_target("echo"), object())
+
+
+class TestSandboxManager:
+    def test_execute_and_health_snapshot(self):
+        policy = SandboxPolicy(circuit_breaker_threshold=2, reset_ms=1000)
+        manager = SandboxManager(policy)
+        try:
+            result = manager.execute("plugin.a", lambda value: value * 2, 21)
+            assert result.ok is True
+            assert result.value == 42
+
+            sub = manager.execute_subprocess("plugin.b", _target("echo"), {"ok": True})
+            assert sub.ok is True
+            assert sub.value == {"ok": True}
+
+            snapshot = manager.health_snapshot()
+            assert snapshot["policy"]["timeout_ms"] == policy.timeout_ms
+            assert snapshot["inprocess"]["succeeded"] == 1
+            assert snapshot["subprocess"]["succeeded"] == 1
+            assert snapshot["circuits"]["plugin.a"]["state"] == "closed"
+        finally:
+            manager.shutdown(wait=False)
+
+    def test_breaker_is_shared_across_runners_by_plugin_id(self):
+        policy = SandboxPolicy(circuit_breaker_threshold=1, reset_ms=1000)
+        manager = SandboxManager(policy)
+        try:
+            failed = manager.execute_subprocess("plugin.shared", _target("always_fail"), None)
+            assert failed.ok is False
+            assert manager.breaker.state("plugin.shared") == "open"
+
+            blocked = manager.execute("plugin.shared", lambda: "never")
+            assert blocked.ok is False
+            assert blocked.circuit_open is True
+
+            manager.reset("plugin.shared")
+            assert manager.execute("plugin.shared", lambda: "again").value == "again"
+        finally:
+            manager.shutdown(wait=False)
+
+    def test_reset_all_clears_stats_and_circuits(self):
+        manager = SandboxManager()
+        try:
+            manager.execute("plugin.a", lambda: 1)
+            manager.breaker.record_failure("plugin.a")
+            manager.reset()
+            snapshot = manager.health_snapshot()
+            assert snapshot["circuits"] == {}
+            assert snapshot["inprocess"]["executed"] == 0
+        finally:
+            manager.shutdown(wait=False)
+
+    def test_module_singleton_and_reset(self):
+        first = get_sandbox_manager()
+        assert get_sandbox_manager() is first
+        assert get_sandbox_manager(SandboxPolicy(timeout_ms=10)) is first
+        reset_sandbox_manager()
+        second = get_sandbox_manager(SandboxPolicy(timeout_ms=10))
+        assert second is not first
+        assert second.policy.timeout_ms == 10
+        reset_sandbox_manager()

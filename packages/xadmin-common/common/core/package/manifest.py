@@ -25,6 +25,7 @@ from .models import (
     PackageManifest,
 )
 from .models import PackageManifestError as PackageManifestError
+from .security import check_permissions, check_sandbox, parse_permissions, parse_sandbox
 from .settings_schema import validate_manifest_settings_schema
 
 if TYPE_CHECKING:
@@ -70,6 +71,8 @@ _TOP_LEVEL_KEYS = frozenset(
         "frontend",
         "seeds",
         "data",
+        "permissions",
+        "sandbox",
     }
 )
 _SDK_KEYS = frozenset({"backend", "frontend"})
@@ -321,6 +324,8 @@ def _parse_manifest(file: Path, data: dict[str, Any]) -> PackageManifest:
         frontend=_parse_frontend(data, file),
         seeds=_string_list(data, "seeds", file),
         data=_parse_data(data, file),
+        permissions=parse_permissions(data, file),
+        sandbox=parse_sandbox(data, file),
         root=file.parent,
     )
 
@@ -449,6 +454,8 @@ def validate_package_manifest(
     if manifest.schema_version != MANIFEST_SCHEMA_VERSION:
         add("XADM-PKG-102", f"schemaVersion={manifest.schema_version} 不受支持（仅支持 {MANIFEST_SCHEMA_VERSION}）")
     _check_identity(manifest, add)
+    check_permissions(manifest, add)
+    check_sandbox(manifest, add)
     _check_versions(manifest, host_version, sdk_backend_version, add)
     _check_paths(manifest, add)
     _check_contracts(manifest, add)

@@ -19,6 +19,7 @@ from common.core.package import (
     ModuleFrontendDeclaration,
     PackageManifest,
     PackageManifestError,
+    SandboxDeclaration,
     load_package_manifest,
     manifest_to_dict,
     validate_package_manifest,
@@ -566,3 +567,206 @@ class TestValidatePackageManifest:
             order=10,
         )
         assert validate_package_manifest(_manifest(backend=official)) == []
+
+
+class TestPermissionsAndSandboxDeclaration:
+    def test_loads_permissions_and_full_sandbox_and_round_trips(self, tmp_path):
+        sandbox = {
+            "mode": "subprocess",
+            "timeoutMs": 800,
+            "maxConcurrency": 2,
+            "circuitBreakerThreshold": 3,
+            "resetMs": 1500,
+            "memoryMb": 128,
+            "cpuSeconds": 2,
+        }
+        payload = dict(FULL_MANIFEST)
+        payload["permissions"] = ["event.publish", "event.*", "data.read"]
+        payload["sandbox"] = sandbox
+        manifest = load_package_manifest(_write_manifest(tmp_path / "ext", payload))
+
+        assert manifest.permissions == ("event.publish", "event.*", "data.read")
+        assert manifest.sandbox == SandboxDeclaration(
+            mode="subprocess",
+            timeout_ms=800,
+            max_concurrency=2,
+            circuit_breaker_threshold=3,
+            reset_ms=1500,
+            memory_mb=128,
+            cpu_seconds=2,
+        )
+        assert manifest.sandbox.is_default is False
+        assert manifest_to_dict(manifest) == payload
+
+    def test_minimal_extensions_serialize_to_sparse_keys(self, tmp_path):
+        payload = _minimal(
+            permissions=["event.publish"],
+            sandbox={"timeoutMs": 250, "memoryMb": 32},
+        )
+        manifest = load_package_manifest(_write_manifest(tmp_path / "min_ext", payload))
+        data = manifest_to_dict(manifest)
+
+        assert data["permissions"] == ["event.publish"]
+        assert data["sandbox"] == {"timeoutMs": 250, "memoryMb": 32}
+        reloaded = load_package_manifest(_write_manifest(tmp_path / "min_ext", data))
+        assert reloaded == manifest
+
+    def test_defaults_omit_extensions_and_reload_unchanged(self, tmp_path):
+        directory = _write_manifest(tmp_path / "plain", _minimal())
+        manifest = load_package_manifest(directory)
+
+        assert manifest.permissions == ()
+        assert manifest.sandbox == SandboxDeclaration()
+        assert manifest.sandbox.is_default is True
+        data = manifest_to_dict(manifest)
+        assert "permissions" not in data
+        assert "sandbox" not in data
+        assert SandboxDeclaration().to_dict() == {}
+        reloaded = load_package_manifest(_write_manifest(tmp_path / "plain", data))
+        assert reloaded == manifest
+
+    def test_sparse_and_partial_sandbox_round_trips(self, tmp_path):
+        sparse = _minimal(sandbox={"mode": "subprocess"})
+        manifest = load_package_manifest(_write_manifest(tmp_path / "sparse", sparse))
+        assert manifest.sandbox == SandboxDeclaration(mode="subprocess")
+        assert manifest.sandbox.to_dict() == {"mode": "subprocess"}
+        data = manifest_to_dict(manifest)
+        assert data["sandbox"] == {"mode": "subprocess"}
+        assert load_package_manifest(_write_manifest(tmp_path / "sparse", data)) == manifest
+
+        partial = _minimal(sandbox={"timeoutMs": 250, "memoryMb": 32})
+        manifest = load_package_manifest(_write_manifest(tmp_path / "partial", partial))
+        assert manifest.sandbox == SandboxDeclaration(timeout_ms=250, memory_mb=32)
+        data = manifest_to_dict(manifest)
+        assert data["sandbox"] == {"timeoutMs": 250, "memoryMb": 32}
+        assert load_package_manifest(_write_manifest(tmp_path / "partial", data)) == manifest
+
+    def test_boundary_sandbox_values_accepted(self, tmp_path):
+        payload = _minimal(
+            sandbox={
+                "timeoutMs": 1,
+                "maxConcurrency": 1,
+                "circuitBreakerThreshold": 1,
+                "resetMs": 1,
+                "memoryMb": 0,
+                "cpuSeconds": 0,
+            }
+        )
+        manifest = load_package_manifest(_write_manifest(tmp_path / "boundary", payload))
+        assert manifest.sandbox.timeout_ms == 1
+        assert manifest.sandbox.is_default is False
+        assert manifest_to_dict(manifest)["sandbox"] == {
+            "timeoutMs": 1,
+            "maxConcurrency": 1,
+            "circuitBreakerThreshold": 1,
+            "resetMs": 1,
+        }
+
+    @pytest.mark.parametrize(
+        "permissions",
+        ["event.publish", {"event.publish": True}, [1], [None], 7],
+    )
+    def test_wrong_permission_types_raise_102(self, tmp_path, permissions):
+        directory = _write_manifest(tmp_path / "bad_perms", _minimal(permissions=permissions))
+
+        with pytest.raises(PackageManifestError) as exc_info:
+            load_package_manifest(directory)
+
+        assert exc_info.value.code == "XADM-PKG-102"
+
+    @pytest.mark.parametrize(
+        "permissions",
+        [
+            ["event"],
+            ["Event.Publish"],
+            ["event.*.x"],
+            [""],
+            ["event .publish"],
+            ["event.publish", "event.publish"],
+            ["data.read", " data.read "],
+            ["*", "*"],
+        ],
+    )
+    def test_invalid_or_duplicate_permissions_raise_103(self, tmp_path, permissions):
+        directory = _write_manifest(tmp_path / "bad_perms", _minimal(permissions=permissions))
+
+        with pytest.raises(PackageManifestError) as exc_info:
+            load_package_manifest(directory)
+
+        assert exc_info.value.code == "XADM-PKG-103"
+
+    @pytest.mark.parametrize(
+        "sandbox",
+        [
+            [],
+            "inprocess",
+            {"mode": "thread"},
+            {"mode": "Subprocess"},
+            {"mode": 1},
+            {"timeoutMs": 0},
+            {"timeoutMs": -5},
+            {"timeoutMs": "100"},
+            {"timeoutMs": True},
+            {"maxConcurrency": 0},
+            {"circuitBreakerThreshold": 0},
+            {"resetMs": 0},
+            {"memoryMb": -1},
+            {"memoryMb": "16"},
+            {"memoryMb": False},
+            {"cpuSeconds": -1},
+            {"cpuSeconds": 1.5},
+            {"unknownKey": 1},
+        ],
+    )
+    def test_invalid_sandbox_raises_102(self, tmp_path, sandbox):
+        directory = _write_manifest(tmp_path / "bad_sandbox", _minimal(sandbox=sandbox))
+
+        with pytest.raises(PackageManifestError) as exc_info:
+            load_package_manifest(directory)
+
+        assert exc_info.value.code == "XADM-PKG-102"
+
+    def test_validate_reports_invalid_permissions(self):
+        assert validate_package_manifest(_manifest(permissions=("event.*", "data.read"))) == []
+        invalid = _manifest(permissions=("event.publish", "event"))
+        assert "XADM-PKG-103" in _codes(validate_package_manifest(invalid))
+        duplicate = _manifest(permissions=("event.publish", "event.publish"))
+        assert "XADM-PKG-103" in _codes(validate_package_manifest(duplicate))
+
+    def test_validate_reports_invalid_sandbox(self):
+        valid = _manifest(sandbox=SandboxDeclaration(mode="subprocess", timeout_ms=100))
+        assert validate_package_manifest(valid) == []
+        bad_mode = _manifest(sandbox=SandboxDeclaration(mode="thread"))
+        assert "XADM-PKG-102" in _codes(validate_package_manifest(bad_mode))
+        for bad in (
+            SandboxDeclaration(timeout_ms=0),
+            SandboxDeclaration(max_concurrency=0),
+            SandboxDeclaration(circuit_breaker_threshold=0),
+            SandboxDeclaration(reset_ms=0),
+            SandboxDeclaration(memory_mb=-1),
+            SandboxDeclaration(cpu_seconds=-1),
+        ):
+            assert "XADM-PKG-102" in _codes(validate_package_manifest(_manifest(sandbox=bad))), bad
+        assert "XADM-PKG-102" in _codes(
+            validate_package_manifest(_manifest(sandbox=SandboxDeclaration(max_concurrency=True)))
+        )
+
+    def test_manifest_to_dict_without_extensions_keeps_existing_shape(self):
+        data = manifest_to_dict(_manifest())
+        assert set(data) == {
+            "schemaVersion",
+            "id",
+            "name",
+            "version",
+            "kind",
+            "description",
+            "host",
+            "sdk",
+            "requires",
+            "contracts",
+            "modules",
+            "backend",
+            "frontend",
+            "seeds",
+            "data",
+        }

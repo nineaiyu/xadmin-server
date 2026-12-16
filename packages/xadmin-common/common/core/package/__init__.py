@@ -38,6 +38,8 @@ from .models import (
     ModuleDeclaration,
     ModuleFrontendDeclaration,
     PackageManifest,
+    SandboxDeclaration,
+    is_valid_permission_name,
     manifest_to_dict,
 )
 from .registry import (
@@ -93,6 +95,7 @@ __all__ = [
     "PackageRecord",
     "PackageSettingsSchema",
     "Problem",
+    "SandboxDeclaration",
     "SettingSchemaEntry",
     "SettingValueError",
     "SettingsSchemaError",
@@ -101,6 +104,7 @@ __all__ = [
     "discover_package_records",
     "get_package_setting",
     "host_version",
+    "is_valid_permission_name",
     "load_official_packages",
     "load_package_manifest",
     "load_package_settings_schema",

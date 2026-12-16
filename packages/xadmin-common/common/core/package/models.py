@@ -2,9 +2,31 @@
 # -*- coding:utf-8 -*-
 """统一包清单（``xadmin.json`` schemaVersion 2）的数据模型与序列化。"""
 
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+
+#: 插件权限名：小写点分至少两段，支持通配 ``*`` 与 ``prefix.*``
+PERMISSION_NAME_PATTERN = re.compile(
+    r"^(?:\*|[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)+|[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*\.\*)$"
+)
+#: 沙箱声明字段到清单 camelCase 键的映射（顺序即序列化顺序）
+SANDBOX_FIELD_KEYS: tuple[tuple[str, str], ...] = (
+    ("mode", "mode"),
+    ("timeoutMs", "timeout_ms"),
+    ("maxConcurrency", "max_concurrency"),
+    ("circuitBreakerThreshold", "circuit_breaker_threshold"),
+    ("resetMs", "reset_ms"),
+    ("memoryMb", "memory_mb"),
+    ("cpuSeconds", "cpu_seconds"),
+)
+
+
+def is_valid_permission_name(value: Any) -> bool:
+    """权限名是否合法（小写点分至少两段 / ``*`` / ``prefix.*``）。"""
+
+    return isinstance(value, str) and bool(PERMISSION_NAME_PATTERN.match(value))
 
 
 class PackageManifestError(ValueError):
@@ -89,6 +111,36 @@ class DataDeclaration:
 
 
 @dataclass(frozen=True)
+class SandboxDeclaration:
+    """沙箱声明：执行模式、超时、并发上限、熔断参数与资源限制（0 表示不设）。"""
+
+    mode: str = "inprocess"
+    timeout_ms: int = 5000
+    max_concurrency: int = 4
+    circuit_breaker_threshold: int = 5
+    reset_ms: int = 30000
+    memory_mb: int = 0
+    cpu_seconds: int = 0
+
+    @property
+    def is_default(self) -> bool:
+        """是否全部字段均为默认值（默认声明在序列化时整体省略）。"""
+
+        return self == SandboxDeclaration()
+
+    def to_dict(self) -> dict[str, Any]:
+        """序列化为 camelCase 字典，只输出与默认值不同的字段（稀疏规范形式，与解析往返一致）。"""
+
+        defaults = SandboxDeclaration()
+        data: dict[str, Any] = {}
+        for key, field_name in SANDBOX_FIELD_KEYS:
+            value = getattr(self, field_name)
+            if value != getattr(defaults, field_name):
+                data[key] = value
+        return data
+
+
+@dataclass(frozen=True)
 class PackageManifest:
     """统一包清单（``root`` = 清单所在目录，非 JSON 字段）。"""
 
@@ -108,6 +160,8 @@ class PackageManifest:
     frontend: FrontendDeclaration = field(default_factory=FrontendDeclaration)
     seeds: tuple[str, ...] = ()
     data: DataDeclaration = field(default_factory=DataDeclaration)
+    permissions: tuple[str, ...] = ()
+    sandbox: SandboxDeclaration = field(default_factory=SandboxDeclaration)
     root: Path = field(default_factory=Path)
 
 
@@ -139,9 +193,13 @@ def _module_dict(module: ModuleDeclaration) -> dict[str, Any]:
 
 
 def manifest_to_dict(manifest: PackageManifest) -> dict[str, Any]:
-    """序列化清单为 ``xadmin.json`` 形状的 camelCase 字典（不含 ``root``）。"""
+    """序列化清单为 ``xadmin.json`` 形状的 camelCase 字典（不含 ``root``）。
 
-    return {
+    ``permissions`` / ``sandbox`` 为可选扩展：仅在非空 / 非默认时输出，保证既有清单
+    与默认声明的序列化结果完全不变（往返一致）。
+    """
+
+    data: dict[str, Any] = {
         "schemaVersion": manifest.schema_version,
         "id": manifest.id,
         "name": manifest.name,
@@ -176,3 +234,8 @@ def manifest_to_dict(manifest: PackageManifest) -> dict[str, Any]:
             "purge": manifest.data.purge,
         },
     }
+    if manifest.permissions:
+        data["permissions"] = list(manifest.permissions)
+    if not manifest.sandbox.is_default:
+        data["sandbox"] = manifest.sandbox.to_dict()
+    return data

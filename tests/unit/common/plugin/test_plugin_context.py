@@ -1,0 +1,463 @@
+# -*- coding: utf-8 -*-
+"""插件上下文（common.core.plugin.context）单元测试：权限、注册面、清理与沙箱执行。"""
+
+import time
+from pathlib import Path
+
+import pytest
+
+from common.core.capability import (
+    get_capability,
+    get_capability_record,
+    register_capability,
+    reset_capabilities,
+    unregister_capability,
+)
+from common.core.events import list_event_handlers, reset_event_handlers, unregister_event_handler
+from common.core.package import PackageManifest, SandboxDeclaration
+from common.core.plugin.container import ServiceContainer, ServiceNotRegisteredError, reset_container
+from common.core.plugin.context import PluginContext, create_plugin_context, sandbox_policy_from_manifest
+from common.core.plugin.extension_points import ExtensionPointRegistry, get_extension_registry, reset_extension_points
+from common.core.plugin.permissions import (
+    CAPABILITY_REGISTER,
+    EVENT_PUBLISH,
+    EVENT_SUBSCRIBE,
+    EXTENSION_REGISTER,
+    SANDBOX_SPAWN,
+    SERVICE_REGISTER,
+    PermissionPolicy,
+    PluginPermissionError,
+    PluginSecurityContext,
+    current_security_context,
+    register_permission_audit_hook,
+    reset_permission_audit_hooks,
+    security_scope,
+)
+from common.core.plugin.sandbox import SandboxPolicy, reset_sandbox_manager
+from common.core.plugin.standard_points import LIFECYCLE_HOOK_POINT
+
+TARGET_MODULE = "tests.unit.common.plugin._sandbox_targets"
+
+
+@pytest.fixture(autouse=True)
+def _clean_global_state():
+    reset_container()
+    reset_extension_points()
+    reset_event_handlers()
+    reset_capabilities()
+    reset_permission_audit_hooks()
+    reset_sandbox_manager()
+    yield
+    reset_container()
+    reset_extension_points()
+    reset_event_handlers()
+    reset_capabilities()
+    reset_permission_audit_hooks()
+    reset_sandbox_manager()
+
+
+def _manifest(
+    package_id="acme_crm",
+    *,
+    permissions=(),
+    sandbox=None,
+    kind="third-party",
+    root=None,
+):
+    return PackageManifest(
+        id=package_id,
+        name="Acme CRM",
+        version="1.0.0",
+        kind=kind,
+        permissions=tuple(permissions),
+        sandbox=sandbox or SandboxDeclaration(),
+        root=root or Path(),
+    )
+
+
+ALL_PERMISSIONS = (
+    SERVICE_REGISTER,
+    EXTENSION_REGISTER,
+    EVENT_SUBSCRIBE,
+    EVENT_PUBLISH,
+    CAPABILITY_REGISTER,
+    SANDBOX_SPAWN,
+)
+
+
+class TestContextFactory:
+    def test_factory_resolves_policy_and_sandbox_policy(self, tmp_path):
+        declaration = SandboxDeclaration(
+            mode="subprocess",
+            timeout_ms=800,
+            max_concurrency=2,
+            circuit_breaker_threshold=3,
+            reset_ms=1500,
+            memory_mb=64,
+            cpu_seconds=1,
+        )
+        manifest = _manifest(permissions=("event.publish",), sandbox=declaration, root=tmp_path)
+        host = ServiceContainer()
+        registry = ExtensionPointRegistry()
+        policy = PermissionPolicy(trusted_permissions=("data.read",))
+        context = create_plugin_context(
+            manifest,
+            host_container=host,
+            policy=policy,
+            registry=registry,
+            metadata={"origin": "test"},
+        )
+        assert isinstance(context, PluginContext)
+        assert context.package_id == "acme_crm"
+        assert context.version == "1.0.0"
+        assert context.manifest is manifest
+        assert context.root == tmp_path
+        assert context.host_container is host
+        assert context.extensions is registry
+        assert context.metadata == {"origin": "test"}
+        assert context.security_context.permissions == frozenset({"event.publish", "data.read"})
+        assert context.security_context.metadata["trusted_permissions"] == ["data.read"]
+        assert context.sandbox_policy == SandboxPolicy(
+            mode="subprocess",
+            timeout_ms=800,
+            max_concurrency=2,
+            circuit_breaker_threshold=3,
+            reset_ms=1500,
+            memory_mb=64,
+            cpu_seconds=1,
+        )
+
+    def test_sandbox_policy_from_manifest_variants(self):
+        assert sandbox_policy_from_manifest(_manifest()) == SandboxPolicy()
+        mapping_manifest = PackageManifest(
+            id="demo",
+            name="Demo",
+            version="1.0.0",
+            sandbox={"mode": "inprocess", "timeoutMs": 123},
+        )
+        assert sandbox_policy_from_manifest(mapping_manifest).timeout_ms == 123
+
+    def test_official_manifest_gets_wildcard_permissions(self):
+        context = create_plugin_context(_manifest(kind="official"))
+        assert context.security_context.permissions == frozenset({"*"})
+        context.provide_service("svc", lambda: "ok")
+        assert context.resolve_service("svc") == "ok"
+        context.cleanup()
+
+
+class TestPermissionEnforcement:
+    def test_registration_methods_require_declared_permissions(self):
+        context = create_plugin_context(_manifest())
+        calls = [
+            lambda: context.provide_service("svc", lambda: 1),
+            lambda: context.register_extension(LIFECYCLE_HOOK_POINT, "acme.bad", lambda payload: None),
+            lambda: context.define_extension_point("acme.ctx.point"),
+            lambda: context.on_event("acme.ctx.event", lambda event: None),
+            lambda: context.provide_capability("acme.ctx.cap", lambda: 1),
+            lambda: context.emit_event("acme.ctx.event", {"value": 1}),
+            lambda: context.register_lifecycle_hook(lambda payload: None),
+            lambda: context.execute_remote(f"{TARGET_MODULE}:echo", {"a": 1}),
+        ]
+        denied: list[str] = []
+        register_permission_audit_hook(lambda ctx, permission: denied.append(permission))
+        for call in calls:
+            with pytest.raises(PluginPermissionError) as exc_info:
+                call()
+            assert exc_info.value.code == "XADM-PKG-410"
+            assert exc_info.value.package_id == "acme_crm"
+        assert denied == [
+            SERVICE_REGISTER,
+            EXTENSION_REGISTER,
+            EXTENSION_REGISTER,
+            EVENT_SUBSCRIBE,
+            CAPABILITY_REGISTER,
+            EVENT_PUBLISH,
+            EXTENSION_REGISTER,
+            SANDBOX_SPAWN,
+        ]
+        assert not context.container.has("svc")
+        assert get_extension_registry().list_contributions(LIFECYCLE_HOOK_POINT) == []
+        assert get_extension_registry().get("acme.ctx.point") is None
+        assert list_event_handlers("acme.ctx.event") == ()
+        assert get_capability("acme.ctx.cap") is None
+
+    def test_nested_security_scope_is_restored_after_success_and_failure(self):
+        outer = PluginSecurityContext(package_id="outer", permissions=frozenset({"data.read"}))
+        denied = create_plugin_context(_manifest("acme_crm"))
+        allowed = create_plugin_context(_manifest("acme_other", permissions=(SERVICE_REGISTER,)))
+        with security_scope(outer):
+            with pytest.raises(PluginPermissionError):
+                denied.provide_service("svc", lambda: 1)
+            assert current_security_context() is outer
+            allowed.provide_service("svc", lambda: 2)
+            assert current_security_context() is outer
+        assert current_security_context() is None
+        assert allowed.resolve_service("svc") == 2
+
+
+class TestRegistrationAndCleanup:
+    def test_full_registration_cleanup_and_stats(self):
+        host = ServiceContainer()
+        host.register("host.svc", lambda: "host")
+        host.register("shared", lambda: "host-shared")
+        context = create_plugin_context(_manifest(permissions=ALL_PERMISSIONS), host_container=host)
+        context.define_extension_point("acme.ctx.hook", category="test", description="ctx point", metadata={"k": 1})
+        contribution = context.register_extension(
+            "acme.ctx.hook",
+            "acme.ctx.contrib",
+            lambda value=None: value,
+            priority=4,
+            metadata={"m": 1},
+        )
+        assert contribution.package == "acme_crm"
+        assert contribution.priority == 4
+        assert context.extensions.get("acme.ctx.hook", "acme.ctx.contrib") is contribution
+
+        context.provide_service("greeter", lambda: "hi")
+        context.provide_service("shared", lambda: "local-shared")
+        assert context.resolve_service("greeter") == "hi"
+        assert context.resolve_service("shared") == "local-shared"
+        assert context.resolve_service("host.svc") == "host"
+        assert context.resolve_service("missing", "fallback") == "fallback"
+        with pytest.raises(ServiceNotRegisteredError):
+            context.resolve_service("missing")
+
+        received = []
+        context.on_event("acme.ctx.event", received.append, priority=2)
+        delivered = context.emit_event("acme.ctx.event", {"value": 42})
+        assert delivered == 1
+        event = received[0]
+        assert event.name == "acme.ctx.event"
+        assert event.payload == {"value": 42}
+        assert event.source == "acme_crm"
+        assert event.version == "1"
+
+        provider = lambda: "capability"  # noqa: E731
+        assert context.provide_capability("acme.ctx.cap", provider) is provider
+        record = get_capability_record("acme.ctx.cap")
+        assert record is not None
+        assert record.provider is provider
+        assert record.package == "acme_crm"
+
+        hook_payloads = []
+        hook_id = context.register_lifecycle_hook(lambda payload: hook_payloads.append(payload), priority=1)
+        second_id = context.register_lifecycle_hook(lambda payload: hook_payloads.append(payload))
+        assert hook_id != second_id
+        assert hook_id.startswith("acme_crm.lifecycle")
+        context.extensions.call(
+            LIFECYCLE_HOOK_POINT,
+            {"hook": "enable", "package_id": "acme_crm", "version": "1.0.0", "state": "enabled"},
+        )
+        assert len(hook_payloads) == 2
+
+        assert context.registered == {
+            "services": 2,
+            "extensions": 1,
+            "extension_points": 1,
+            "events": 1,
+            "capabilities": 1,
+            "lifecycle_hooks": 2,
+        }
+
+        assert context.cleanup() == []
+        assert not context.container.has("greeter")
+        assert not context.container.has("shared")
+        assert context.extensions.get("acme.ctx.hook") is None
+        assert context.extensions.get("acme.ctx.hook", "acme.ctx.contrib") is None
+        assert list_event_handlers("acme.ctx.event") == ()
+        assert get_capability("acme.ctx.cap") is None
+        assert get_capability_record("acme.ctx.cap") is None
+        assert all(item.package != "acme_crm" for item in context.extensions.list_contributions(LIFECYCLE_HOOK_POINT))
+        assert context.cleanup() == []
+
+    def test_scoped_service_disposed_on_scope_exit(self):
+        disposed = []
+        context = create_plugin_context(_manifest(permissions=(SERVICE_REGISTER,)))
+        context.provide_service("scoped", object, lifetime="scoped", dispose=disposed.append)
+        with context.scope() as scope:
+            first = scope.resolve("scoped")
+            assert scope.resolve("scoped") is first
+        assert disposed == [first]
+        second = context.container.resolve("scoped")
+        assert second is not first
+
+    def test_service_dependencies_are_injected(self):
+        context = create_plugin_context(_manifest(permissions=(SERVICE_REGISTER,)))
+        context.provide_service("number", lambda: 2)
+        context.provide_service("plus_one", lambda value: value + 1, dependencies=("number",))
+        assert context.resolve_service("plus_one") == 3
+
+    def test_with_statement_cleans_up(self):
+        context = create_plugin_context(_manifest(permissions=(CAPABILITY_REGISTER,)))
+        with context as entered:
+            assert entered is context
+            context.provide_capability("acme.ctx.ctxcap", lambda: 1)
+            assert get_capability("acme.ctx.ctxcap") is not None
+        assert get_capability("acme.ctx.ctxcap") is None
+
+    def test_cleanup_is_idempotent_when_externally_unregistered(self):
+        registry = get_extension_registry()
+        registry.define("acme.ctx.custom", category="test")
+        context = create_plugin_context(_manifest(permissions=ALL_PERMISSIONS))
+        handler = lambda event: None  # noqa: E731
+        context.provide_service("svc", lambda: 1)
+        context.register_extension("acme.ctx.custom", "acme.ctx.cid", lambda: "x")
+        context.on_event("acme.ctx.event", handler)
+        context.provide_capability("acme.ctx.cap", lambda: 1)
+
+        registry.unregister("acme.ctx.custom", "acme.ctx.cid")
+        unregister_event_handler("acme.ctx.event", handler)
+        unregister_capability("acme.ctx.cap")
+        context.container.clear()
+
+        assert context.cleanup() == []
+        assert context.cleanup() == []
+        assert registry.get("acme.ctx.custom", "acme.ctx.cid") is None
+        assert registry.get("acme.ctx.custom") is not None
+        registry.reset_point("acme.ctx.custom")
+
+    def test_replaced_capability_is_restored_on_cleanup(self):
+        base = lambda: "base"  # noqa: E731
+        register_capability("acme.ctx.cap", base, version="2", package="host_pkg", metadata={"origin": "host"})
+        context = create_plugin_context(_manifest(permissions=(CAPABILITY_REGISTER,)))
+        replacement = lambda: "plugin"  # noqa: E731
+        context.provide_capability("acme.ctx.cap", replacement, replace=True)
+        assert get_capability("acme.ctx.cap") is replacement
+        assert context.cleanup() == []
+        restored = get_capability_record("acme.ctx.cap")
+        assert restored is not None
+        assert restored.provider is base
+        assert restored.version == "2"
+        assert restored.package == "host_pkg"
+        assert restored.metadata == {"origin": "host"}
+        context.cleanup()
+        assert get_capability("acme.ctx.cap") is base
+
+    def test_duplicate_capability_without_replace_keeps_existing(self):
+        base = lambda: "base"  # noqa: E731
+        register_capability("acme.ctx.cap", base)
+        context = create_plugin_context(_manifest(permissions=(CAPABILITY_REGISTER,)))
+        with pytest.raises(ValueError, match="already registered"):
+            context.provide_capability("acme.ctx.cap", lambda: "other")
+        assert get_capability("acme.ctx.cap") is base
+        assert context.cleanup() == []
+        assert get_capability("acme.ctx.cap") is base
+
+    def test_defining_point_restores_previous_definition(self):
+        registry = get_extension_registry()
+        original = registry.define(
+            "acme.ctx.sharedh",
+            version="1",
+            category="original",
+            description="original desc",
+            metadata={"origin": True},
+        )
+        context = create_plugin_context(_manifest(permissions=(EXTENSION_REGISTER,)))
+        context.define_extension_point(
+            "acme.ctx.sharedh",
+            version="1",
+            category="overridden",
+            description="new desc",
+            metadata={"new": True},
+            replace=True,
+        )
+        assert registry.get("acme.ctx.sharedh").category == "overridden"
+        context.cleanup()
+        restored = registry.get("acme.ctx.sharedh")
+        assert restored == original
+
+    def test_register_lifecycle_hook_on_custom_registry_defines_point(self):
+        registry = ExtensionPointRegistry()
+        context = create_plugin_context(_manifest(permissions=(EXTENSION_REGISTER,)), registry=registry)
+        hook_id = context.register_lifecycle_hook(lambda payload: payload)
+        assert registry.get(LIFECYCLE_HOOK_POINT) is not None
+        assert registry.get(LIFECYCLE_HOOK_POINT, hook_id) is not None
+        context.cleanup()
+        assert registry.get(LIFECYCLE_HOOK_POINT, hook_id) is None
+
+
+class TestSandboxExecution:
+    def test_execute_success_context_and_exception(self):
+        manifest = _manifest(
+            permissions=("data.read",),
+            sandbox=SandboxDeclaration(timeout_ms=300, max_concurrency=2, circuit_breaker_threshold=2, reset_ms=1000),
+        )
+        context = create_plugin_context(manifest)
+
+        def guarded(value):
+            from common.core.plugin.permissions import require_permission
+
+            assert current_security_context() is context.security_context
+            require_permission("data.read")
+            return value * 2
+
+        result = context.execute(guarded, 21, key="ok")
+        assert result.ok is True
+        assert result.value == 42
+        assert result.runner == "inprocess"
+        assert current_security_context() is None
+
+        denied = context.execute(lambda: _require_missing_permission(), key="denied")
+        assert denied.ok is False
+        assert denied.error_type == "PluginPermissionError"
+        assert "data.write" in denied.error
+
+        failed = context.execute(_raise_value_error, key="failed")
+        assert failed.ok is False
+        assert failed.error_type == "ValueError"
+        assert "boom" in failed.error
+        assert failed.degraded is False
+
+        fallback = context.execute(_raise_value_error, fallback="safe", key="fallback")
+        assert fallback.ok is True
+        assert fallback.value == "safe"
+        assert fallback.degraded is True
+        assert fallback.error_type == "ValueError"
+
+    def test_execute_timeout_and_circuit_breaker(self):
+        manifest = _manifest(sandbox=SandboxDeclaration(timeout_ms=80, circuit_breaker_threshold=2, reset_ms=1000))
+        context = create_plugin_context(manifest)
+        started = time.perf_counter()
+        timed_out = context.execute(time.sleep, 0.4, key="slow")
+        assert time.perf_counter() - started < 0.35
+        assert timed_out.ok is False
+        assert timed_out.timed_out is True
+        assert timed_out.error_type == "TimeoutError"
+
+        assert context.execute(_raise_runtime_error, key="circuit").ok is False
+        assert context.execute(_raise_runtime_error, key="circuit").ok is False
+        blocked = context.execute(lambda: "never", key="circuit")
+        assert blocked.ok is False
+        assert blocked.circuit_open is True
+        assert blocked.degraded is True
+        degraded = context.execute(lambda: "never", key="circuit", fallback="cached")
+        assert degraded.ok is True
+        assert degraded.value == "cached"
+        assert degraded.circuit_open is True
+
+    def test_execute_remote_subprocess(self):
+        context = create_plugin_context(_manifest(permissions=(SANDBOX_SPAWN,)))
+        result = context.execute_remote(f"{TARGET_MODULE}:add_one", 41)
+        assert result.ok is True
+        assert result.value == {"value": 42}
+        assert result.runner == "subprocess"
+
+    def test_execute_remote_denied_without_permission(self):
+        context = create_plugin_context(_manifest())
+        with pytest.raises(PluginPermissionError):
+            context.execute_remote(f"{TARGET_MODULE}:echo", {"a": 1})
+
+
+def _require_missing_permission():
+    from common.core.plugin.permissions import require_permission
+
+    require_permission("data.write")
+    return "never"
+
+
+def _raise_value_error():
+    raise ValueError("boom")
+
+
+def _raise_runtime_error():
+    raise RuntimeError("boom")

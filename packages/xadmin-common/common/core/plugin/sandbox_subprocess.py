@@ -1,0 +1,250 @@
+#!/usr/bin/env python
+# -*- coding:utf-8 -*-
+"""子进程沙箱：经 ``sandbox_worker.py`` 做真进程隔离与硬超时（公共入口见 ``sandbox.py``）。"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+from collections.abc import Callable, Mapping
+from pathlib import Path
+from typing import Any
+
+from .sandbox_core import (
+    _MISSING,
+    CircuitBreaker,
+    SandboxError,
+    SandboxPolicy,
+    SandboxResult,
+    _ConcurrencyGate,
+    _elapsed_ms,
+    _failure_result,
+    _record_stats,
+    _Stats,
+)
+
+#: 子进程目标：``module.path:Attr`` / ``module.path:Class.method``
+_TARGET_PATTERN = re.compile(
+    r"^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*:[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*$"
+)
+_WORKER_SCRIPT = Path(__file__).with_name("sandbox_worker.py")
+
+
+def _validate_target(target: str) -> str:
+    if not isinstance(target, str) or not _TARGET_PATTERN.match(target):
+        raise SandboxError(f"非法子进程目标：{target!r}（应形如 module.path:function）")
+    return target
+
+
+def _encode_request(target: str, payload: Any, policy: SandboxPolicy) -> bytes:
+    try:
+        return json.dumps(
+            {
+                "target": target,
+                "payload": payload,
+                "memoryMb": policy.memory_mb,
+                "cpuSeconds": policy.cpu_seconds,
+            },
+            ensure_ascii=False,
+        ).encode("utf-8")
+    except (TypeError, ValueError) as exc:
+        raise SandboxError(f"子进程沙箱 payload 必须可 JSON 序列化：{exc}") from exc
+
+
+def _worker_env(extra_env: Mapping[str, str] | None) -> dict[str, str]:
+    env = os.environ.copy()
+    paths: list[str] = []
+    for entry in [*sys.path, *env.get("PYTHONPATH", "").split(os.pathsep)]:
+        if entry and entry not in paths:
+            paths.append(entry)
+    env["PYTHONPATH"] = os.pathsep.join(paths)
+    env["PYTHONIOENCODING"] = "utf-8"
+    if extra_env:
+        env.update({str(name): str(value) for name, value in extra_env.items()})
+    return env
+
+
+class SubprocessSandbox:
+    """子进程沙箱：经 ``sandbox_worker.py`` 以 stdin/stdout JSON 协议隔离执行目标函数。
+
+    调用约定：``target`` 形如 ``"module.path:function"``（支持 ``module:Class.method``，
+    worker 无参构造后取绑定方法）；``payload`` 为 JSON 值，作为唯一位置参数传入
+    （``payload is None`` 时不传参）。目标返回值须 JSON 可序列化，否则按
+    ``str(value)`` 返回。``extra_env`` 覆盖 / 追加子进程环境变量（默认继承当前环境，
+    并把宿主 ``sys.path`` 并入 ``PYTHONPATH`` 以便导入插件模块）。
+
+    超时立即 ``kill`` 子进程并回收；资源限制由 worker 按策略施加（非 POSIX 静默跳过）；
+    降级语义见 ``common.core.plugin.sandbox`` 模块 docstring。
+    """
+
+    def __init__(
+        self,
+        policy: SandboxPolicy | None = None,
+        *,
+        breaker: CircuitBreaker | None = None,
+        clock: Callable[[], float] | None = None,
+    ) -> None:
+        self._policy = policy or SandboxPolicy()
+        self._breaker = breaker or CircuitBreaker(
+            threshold=self._policy.circuit_breaker_threshold,
+            reset_ms=self._policy.reset_ms,
+            clock=clock,
+        )
+        self._stats = _Stats()
+        self._gate = _ConcurrencyGate()
+
+    @property
+    def policy(self) -> SandboxPolicy:
+        return self._policy
+
+    @property
+    def breaker(self) -> CircuitBreaker:
+        return self._breaker
+
+    def execute(
+        self,
+        target: str,
+        payload: Any = None,
+        *,
+        policy: SandboxPolicy | None = None,
+        key: str = "",
+        fallback: Any = _MISSING,
+        extra_env: Mapping[str, str] | None = None,
+    ) -> SandboxResult:
+        """在子进程中执行 ``target``；失败 / 超时 / 熔断 / 忙碌统一返回 :class:`SandboxResult`。"""
+
+        start = time.perf_counter()
+        effective = policy or self._policy
+        normalized = _validate_target(target)
+        request = _encode_request(normalized, payload, effective)
+        self._stats.incr(key, "executed")
+        if not self._breaker.allow(key):
+            return self._finish(
+                key,
+                _failure_result(
+                    error=f"熔断器已打开：key={key!r}",
+                    error_type="CircuitOpen",
+                    elapsed_ms=_elapsed_ms(start),
+                    runner="subprocess",
+                    fallback=fallback,
+                    circuit_open=True,
+                ),
+            )
+        semaphore = self._gate.acquire(effective.max_concurrency)
+        if semaphore is None:
+            return self._finish(
+                key,
+                _failure_result(
+                    error=f"并发已满：max_concurrency={effective.max_concurrency}",
+                    error_type="ConcurrencyLimit",
+                    elapsed_ms=_elapsed_ms(start),
+                    runner="subprocess",
+                    fallback=fallback,
+                    busy=True,
+                ),
+                busy=True,
+            )
+        try:
+            result = self._run_worker(request, effective, key, start, fallback, extra_env)
+        finally:
+            semaphore.release()
+        return self._finish(key, result)
+
+    def _run_worker(
+        self,
+        request: bytes,
+        policy: SandboxPolicy,
+        key: str,
+        start: float,
+        fallback: Any,
+        extra_env: Mapping[str, str] | None,
+    ) -> SandboxResult:
+        proc = subprocess.Popen(
+            [sys.executable, str(_WORKER_SCRIPT)],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            env=_worker_env(extra_env),
+        )
+        try:
+            try:
+                stdout, stderr = proc.communicate(input=request, timeout=policy.timeout_ms / 1000.0)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                try:
+                    proc.communicate(timeout=2)
+                except subprocess.TimeoutExpired:  # pragma: no cover - kill 后不应再超时
+                    proc.wait()
+                self._breaker.record_failure(key)
+                return _failure_result(
+                    error=f"执行超时：超过 {policy.timeout_ms} ms",
+                    error_type="TimeoutError",
+                    elapsed_ms=_elapsed_ms(start),
+                    runner="subprocess",
+                    fallback=fallback,
+                    timed_out=True,
+                )
+            return self._parse_output(stdout, stderr, proc.returncode, key, start, fallback)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
+
+    def _parse_output(
+        self,
+        stdout: bytes,
+        stderr: bytes,
+        returncode: int,
+        key: str,
+        start: float,
+        fallback: Any,
+    ) -> SandboxResult:
+        elapsed = _elapsed_ms(start)
+        try:
+            response = json.loads(stdout.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            response = None
+        if returncode == 0 and isinstance(response, dict) and isinstance(response.get("ok"), bool):
+            if response["ok"]:
+                self._breaker.record_success(key)
+                return SandboxResult(ok=True, value=response.get("value"), elapsed_ms=elapsed, runner="subprocess")
+            self._breaker.record_failure(key)
+            return _failure_result(
+                error=str(response.get("error") or "子进程目标执行失败"),
+                error_type=str(response.get("errorType") or "SandboxWorkerError"),
+                elapsed_ms=elapsed,
+                runner="subprocess",
+                fallback=fallback,
+            )
+        self._breaker.record_failure(key)
+        stderr_text = stderr.decode("utf-8", errors="replace").strip()
+        if stderr_text:
+            error = f"子进程异常退出（returncode={returncode}）：{stderr_text[-500:]}"
+        else:
+            error = f"子进程输出非法 JSON（returncode={returncode}）"
+        return _failure_result(
+            error=error,
+            error_type="SubprocessProtocolError",
+            elapsed_ms=elapsed,
+            runner="subprocess",
+            fallback=fallback,
+        )
+
+    def _finish(self, key: str, result: SandboxResult, *, busy: bool = False) -> SandboxResult:
+        _record_stats(self._stats, key, result, busy=busy)
+        return result
+
+    def stats(self, key: str | None = None) -> dict[str, int]:
+        """执行统计快照（``key`` 为空返回聚合值）。"""
+
+        return self._stats.snapshot(key)
+
+    def reset(self, key: str | None = None) -> None:
+        """清空统计与熔断状态（指定 ``key`` 只清该键）。"""
+
+        self._stats.reset(key)
+        self._breaker.reset(key)
