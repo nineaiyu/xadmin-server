@@ -1,0 +1,521 @@
+# -*- coding: utf-8 -*-
+"""运行时插件托管宿主（RuntimePluginHost）单测：发现 / 启停 / 热重载 / 安装升级 / 轮询."""
+
+from __future__ import annotations
+
+import json
+import threading
+import time
+
+import pytest
+
+from common.core.capability import get_capability, get_capability_record
+from common.core.events import list_event_handlers
+from common.core.package import load_package_manifest
+from common.core.plugin.lifecycle import PluginState
+from common.core.plugin.permissions import PermissionPolicy
+from devtools.services import plugin_runtime_startup
+from devtools.services.plugin_runtime_host import (
+    RuntimePluginHost,
+    get_runtime_host,
+    maybe_start_runtime_watch,
+    reset_runtime_host,
+)
+from devtools.services.plugin_runtime_store import read_state, state_file, write_state
+from tests.unit.devtools._plugin_runtime_helpers import (
+    build_plugin_archive,
+    clean_runtime_globals,  # noqa: F401 自动清理插件进程级单例
+    events_for,
+    plugin_source,
+    write_plugin,
+)
+
+CAPABILITY = "acme.runtime.value"
+
+
+def _wait_until(predicate, timeout: float = 3.0, interval: float = 0.02):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if predicate():
+            return True
+        time.sleep(interval)
+    return predicate()
+
+
+class TestDiscover:
+    def test_dependency_order_and_invalid_manifest_isolation(self, tmp_path):
+        write_plugin(tmp_path, "plugin_b", version="1.2.0", source=plugin_source("b"))
+        write_plugin(
+            tmp_path,
+            "plugin_a",
+            dirname="zeta_dir",
+            source=plugin_source("a"),
+            requires=("plugin_b>=1",),
+        )
+        write_plugin(tmp_path, "plugin_c", source=plugin_source("c"))
+        bad = tmp_path / "broken"
+        bad.mkdir()
+        (bad / "xadmin.json").write_text("{not json", encoding="utf-8")
+
+        host = RuntimePluginHost(tmp_path)
+        manifests = host.discover()
+
+        ids = [item.id for item in manifests]
+        assert ids.index("plugin_b") < ids.index("plugin_a")
+        assert set(ids) == {"plugin_a", "plugin_b", "plugin_c"}
+        assert "broken" not in ids
+        assert any(problem.code == "XADM-PKG-101" for problem in host.errors)
+        assert host.order.index("plugin_b") < host.order.index("plugin_a")
+        plugins = host.list_plugins()
+        invalid = next(item for item in plugins if item["id"] == "broken")
+        assert invalid["available"] is False
+        assert invalid["state"] == "invalid"
+        assert "XADM-PKG-101" in invalid["error"]
+
+    def test_missing_dependency_and_cycle_report_problems_without_crashing(self, tmp_path):
+        write_plugin(tmp_path, "needs_ghost", source=plugin_source(), requires=("ghost>=1",))
+        write_plugin(tmp_path, "cycle_x", source=plugin_source(), requires=("cycle_y",))
+        write_plugin(tmp_path, "cycle_y", source=plugin_source(), requires=("cycle_x",))
+
+        host = RuntimePluginHost(tmp_path)
+        host.discover()
+
+        codes = {problem.code for problem in host.problems}
+        assert "XADM-PKG-203" in codes
+        assert "XADM-PKG-207" in codes
+        assert "cycle_x" not in host.order and "cycle_y" not in host.order
+        assert host.status("needs_ghost")["available"] is True
+
+    def test_incompatible_host_does_not_break_other_plugins(self, tmp_path):
+        write_plugin(tmp_path, "too_new", source=plugin_source(), host=">=9,<10")
+        write_plugin(tmp_path, "good", source=plugin_source("ok"))
+        write_state(tmp_path, ["too_new", "good"])
+
+        host = RuntimePluginHost(tmp_path)
+        summary = host.sync()
+
+        assert summary["ok"] is False
+        good = next(item for item in summary["plugins"] if item["id"] == "good")
+        bad = next(item for item in summary["plugins"] if item["id"] == "too_new")
+        assert good["state"] == "enabled" and not good["error"]
+        assert bad["error"]
+        assert any(problem["code"] == "XADM-PKG-206" for problem in summary["problems"])
+
+
+class TestStateAndLifecycle:
+    def test_state_file_missing_or_corrupt_falls_back_to_empty(self, tmp_path):
+        write_plugin(tmp_path, "acme_p", source=plugin_source())
+        assert read_state(tmp_path / "absent") == {"enabled": []}
+        state_file(tmp_path).write_text("{broken", encoding="utf-8")
+        assert read_state(tmp_path) == {"enabled": []}
+        state_file(tmp_path).write_text(json.dumps({"enabled": "bad"}), encoding="utf-8")
+        assert read_state(tmp_path) == {"enabled": []}
+        state_file(tmp_path).write_text(json.dumps({"enabled": ["acme_p", "acme_p", 1]}), encoding="utf-8")
+        assert read_state(tmp_path) == {"enabled": ["acme_p"]}
+
+    def test_unknown_enabled_ids_are_preserved(self, tmp_path):
+        write_plugin(tmp_path, "acme_p", source=plugin_source())
+        write_state(tmp_path, ["ghost_plugin"])
+
+        host = RuntimePluginHost(tmp_path)
+        assert host.enable("acme_p")["ok"] is True
+        assert read_state(tmp_path)["enabled"] == ["ghost_plugin", "acme_p"]
+
+        assert host.disable("acme_p")["ok"] is True
+        assert read_state(tmp_path)["enabled"] == ["ghost_plugin"]
+        assert not any(item["id"] == "ghost_plugin" for item in host.list_plugins())
+
+    def test_enable_disable_persists_state_and_releases_registrations(self, tmp_path):
+        write_plugin(
+            tmp_path,
+            "acme_p",
+            source=plugin_source("v1", capability=CAPABILITY, search=True, subscribe=True),
+        )
+        host = RuntimePluginHost(tmp_path)
+
+        summary = host.sync()
+        plugin = next(item for item in summary["plugins"] if item["id"] == "acme_p")
+        assert plugin["state"] == "discovered"
+        assert plugin["enabled"] is False
+        assert events_for("acme_p") == []
+
+        enabled = host.enable("acme_p")
+        assert enabled["ok"] is True
+        assert enabled["plugin"]["state"] == "enabled"
+        assert enabled["plugin"]["enabled"] is True
+        assert read_state(tmp_path)["enabled"] == ["acme_p"]
+        assert "register" in events_for("acme_p") and "on_enable" in events_for("acme_p")
+        assert get_capability(CAPABILITY)() == "v1"
+        assert get_capability_record(CAPABILITY).package == "acme_p"
+        assert len(list_event_handlers("core.plugin.lifecycle")) == 1
+        report = host.manager.extension_registry.call("core.search.provider", "hi")
+        assert report.results == ([{"value": "v1:hi"}],)
+
+        status = host.status("acme_p")
+        assert status["ok"] is True
+        assert status["enabled"] is True
+        assert status["service_count"] >= 1
+        assert status["extensions"][0]["contribution_id"] == "acme_p.search"
+        assert status["state"] == "enabled"
+
+        disabled = host.disable("acme_p")
+        assert disabled["ok"] is True
+        assert disabled["plugin"]["enabled"] is False
+        assert read_state(tmp_path)["enabled"] == []
+        assert get_capability(CAPABILITY) is None
+        assert list_event_handlers("core.plugin.lifecycle") == ()
+        assert host.manager.get("acme_p").state is PluginState.DISCOVERED
+        assert "on_disable" in events_for("acme_p") and "on_unload" in events_for("acme_p")
+
+    def test_enable_unknown_plugin_returns_301_and_keeps_state(self, tmp_path):
+        host = RuntimePluginHost(tmp_path)
+        result = host.enable("ghost")
+        assert result["ok"] is False
+        assert result["problems"][0]["code"] == "XADM-PKG-301"
+        assert not state_file(tmp_path).exists()
+
+    def test_enable_failure_rolls_back_state_file(self, tmp_path):
+        write_plugin(tmp_path, "bad_p", source=plugin_source(raise_in="register"))
+        host = RuntimePluginHost(tmp_path)
+
+        result = host.enable("bad_p")
+
+        assert result["ok"] is False
+        assert result["error"]
+        assert result["plugin"]["enabled"] is False
+        assert read_state(tmp_path)["enabled"] == []
+        assert host.manager.get("bad_p").state is not PluginState.ENABLED
+
+    def test_sync_failure_isolated_between_plugins(self, tmp_path):
+        write_plugin(tmp_path, "bad_p", source=plugin_source(raise_in="on_enable"))
+        write_plugin(tmp_path, "good_p", source=plugin_source("ok"))
+        write_state(tmp_path, ["bad_p", "good_p"])
+        host = RuntimePluginHost(tmp_path)
+
+        summary = host.sync()
+
+        assert summary["ok"] is False
+        by_id = {item["id"]: item for item in summary["plugins"]}
+        assert by_id["good_p"]["state"] == "enabled" and not by_id["good_p"]["error"]
+        assert by_id["bad_p"]["enabled"] is False and by_id["bad_p"]["error"]
+        assert host.manager.get("good_p").state is PluginState.ENABLED
+
+    def test_dependency_problem_blocks_enable(self, tmp_path):
+        write_plugin(tmp_path, "needs_ghost", source=plugin_source(), requires=("ghost>=1",))
+        host = RuntimePluginHost(tmp_path)
+
+        result = host.enable("needs_ghost")
+
+        assert result["ok"] is False
+        assert result["problems"][0]["code"] == "XADM-PKG-203"
+        assert read_state(tmp_path)["enabled"] == []
+
+    def test_health_and_status_missing(self, tmp_path):
+        write_plugin(tmp_path, "acme_p", source=plugin_source())
+        host = RuntimePluginHost(tmp_path)
+        host.sync()
+        health = host.health()
+        assert health["root"] == str(tmp_path)
+        assert health["counts"]["total"] == 1
+        assert health["watching"] is False
+        assert "manager" in health
+        missing = host.status("ghost")
+        assert missing["ok"] is False
+        assert missing["problems"][0]["code"] == "XADM-PKG-301"
+
+    def test_custom_permission_policy_is_injected(self, tmp_path):
+        write_plugin(
+            tmp_path,
+            "acme_p",
+            source=plugin_source(capability=CAPABILITY),
+            permissions=(),
+        )
+        host = RuntimePluginHost(
+            tmp_path,
+            policy=PermissionPolicy(trusted_permissions=("service.register", "capability.register")),
+        )
+        result = host.enable("acme_p")
+        assert result["ok"] is True
+        assert get_capability(CAPABILITY)() == "v1"
+
+
+class TestReload:
+    def test_reload_picks_up_new_plugin_code_and_keeps_enabled(self, tmp_path):
+        plugin_dir = write_plugin(tmp_path, "acme_p", source=plugin_source("v1", search=True))
+        host = RuntimePluginHost(tmp_path)
+        assert host.enable("acme_p")["ok"] is True
+
+        (plugin_dir / "plugin.py").write_text(plugin_source("v2", search=True), encoding="utf-8")
+        result = host.reload("acme_p")
+
+        assert result["ok"] is True
+        assert result["state"] == "enabled"
+        assert read_state(tmp_path)["enabled"] == ["acme_p"]
+        report = host.manager.extension_registry.call("core.search.provider", "q")
+        assert report.results == ([{"value": "v2:q"}],)
+        assert host.manager.get("acme_p").state is PluginState.ENABLED
+
+    def test_reload_unregistered_plugin_adds_descriptor_only_when_disabled(self, tmp_path):
+        plugin_dir = write_plugin(tmp_path, "acme_p", source=plugin_source("v1", search=True))
+        host = RuntimePluginHost(tmp_path)
+        assert host.reload("acme_p")["ok"] is True
+        assert host.manager.get("acme_p").state is PluginState.DISCOVERED
+
+        (plugin_dir / "plugin.py").write_text(plugin_source("v2", search=True), encoding="utf-8")
+        assert host.reload("acme_p")["ok"] is True
+        assert host.manager.get("acme_p").state is PluginState.DISCOVERED
+        assert host.enable("acme_p")["ok"] is True
+        report = host.manager.extension_registry.call("core.search.provider", "q")
+        assert report.results == ([{"value": "v2:q"}],)
+
+    def test_reload_failure_returns_problem_and_keeps_old_state(self, tmp_path):
+        plugin_dir = write_plugin(tmp_path, "acme_p", source=plugin_source("v1", search=True))
+        host = RuntimePluginHost(tmp_path)
+        assert host.enable("acme_p")["ok"] is True
+
+        (plugin_dir / "plugin.py").write_text(plugin_source(raise_in="register"), encoding="utf-8")
+        result = host.reload("acme_p")
+
+        assert result["ok"] is False
+        assert result["problems"]
+        assert host.manager.get("acme_p").state is PluginState.ENABLED
+        report = host.manager.extension_registry.call("core.search.provider", "q")
+        assert report.results == ([{"value": "v1:q"}],)
+
+    def test_reload_unknown_returns_301(self, tmp_path):
+        host = RuntimePluginHost(tmp_path)
+        result = host.reload("ghost")
+        assert result["ok"] is False
+        assert result["problems"][0]["code"] == "XADM-PKG-301"
+
+
+class TestArchiveInstall:
+    def test_install_enable_conflict_and_upgrade(self, tmp_path):
+        staging = tmp_path / "staging"
+        v1 = write_plugin(
+            staging,
+            "acme_pkg",
+            version="0.1.0",
+            source=plugin_source("v1", search=True),
+        )
+        archive_v1 = build_plugin_archive(v1, tmp_path / "archives" / "acme_pkg-0.1.0.xadminpkg")
+        runtime_root = tmp_path / "runtime"
+        host = RuntimePluginHost(runtime_root)
+
+        installed = host.install_archive(archive_v1, enable=True)
+        assert installed["ok"] is True, installed
+        assert installed["package_id"] == "acme_pkg"
+        assert installed["enabled"] is True
+        target = runtime_root / "acme_pkg"
+        assert (target / "xadmin.json").is_file()
+        assert (target / "plugin.py").is_file()
+        assert not (target / "manifest.json").exists()
+        manifest = load_package_manifest(target)
+        assert manifest.id == "acme_pkg" and manifest.version == "0.1.0"
+        assert read_state(runtime_root)["enabled"] == ["acme_pkg"]
+        report = host.manager.extension_registry.call("core.search.provider", "x")
+        assert report.results == ([{"value": "v1:x"}],)
+
+        conflict = host.install_archive(archive_v1)
+        assert conflict["ok"] is False
+        assert conflict["problems"][0]["code"] == "XADM-PKG-409"
+
+        overwritten = host.install_archive(archive_v1, overwrite=True)
+        assert overwritten["ok"] is True
+
+        # v2 升级：保留启用状态并热更新到新版本
+        v2 = write_plugin(staging, "acme_pkg_v2", version="0.2.0", source=plugin_source("v2", search=True))
+        (v2 / "xadmin.json").write_text(
+            (v2 / "xadmin.json").read_text(encoding="utf-8").replace('"acme_pkg_v2"', '"acme_pkg"'),
+            encoding="utf-8",
+        )
+        archive_v2 = build_plugin_archive(v2, tmp_path / "archives" / "acme_pkg-0.2.0.xadminpkg")
+        upgraded = host.upgrade_archive(archive_v2)
+        assert upgraded["ok"] is True, upgraded
+        assert upgraded["version"] == "0.2.0"
+        assert upgraded["enabled"] is True
+        assert read_state(runtime_root)["enabled"] == ["acme_pkg"]
+        assert host.manager.get("acme_pkg").version == "0.2.0"
+        report = host.manager.extension_registry.call("core.search.provider", "x")
+        assert report.results == ([{"value": "v2:x"}],)
+
+        # 同版本替换源码也要 reload 生效
+        (v2 / "plugin.py").write_text(plugin_source("v3", search=True), encoding="utf-8")
+        same_version = build_plugin_archive(v2, tmp_path / "archives" / "acme_pkg-0.2.0-same.xadminpkg")
+        assert host.upgrade_archive(same_version)["ok"] is True
+        report = host.manager.extension_registry.call("core.search.provider", "x")
+        assert report.results == ([{"value": "v3:x"}],)
+
+    def test_install_missing_or_corrupt_archive_returns_problem_code(self, tmp_path):
+        host = RuntimePluginHost(tmp_path / "runtime")
+        missing = host.install_archive(tmp_path / "absent.xadminpkg")
+        assert missing["ok"] is False
+        assert missing["problems"][0]["code"] == "XADM-PKG-401"
+        corrupt = tmp_path / "corrupt.xadminpkg"
+        corrupt.write_bytes(b"not a zip")
+        result = host.install_archive(corrupt)
+        assert result["ok"] is False
+        assert result["problems"][0]["code"] == "XADM-PKG-401"
+
+    def test_install_archive_with_signature_requires_key(self, tmp_path):
+        cryptography = pytest.importorskip("cryptography")
+        del cryptography
+        from cryptography.hazmat.primitives import serialization
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+        private_key = Ed25519PrivateKey.generate()
+        key_path = tmp_path / "private.key"
+        key_path.write_bytes(
+            private_key.private_bytes(
+                encoding=serialization.Encoding.Raw,
+                format=serialization.PrivateFormat.Raw,
+                encryption_algorithm=serialization.NoEncryption(),
+            )
+        )
+        public_key = private_key.public_key().public_bytes(
+            encoding=serialization.Encoding.Raw, format=serialization.PublicFormat.Raw
+        )
+        public_path = tmp_path / "public.key"
+        public_path.write_bytes(public_key)
+        staging = write_plugin(tmp_path / "staging", "signed_p", source=plugin_source("signed"))
+        archive = build_plugin_archive(staging, tmp_path / "signed.xadminpkg", sign_key=key_path)
+        host = RuntimePluginHost(tmp_path / "runtime")
+
+        no_key = host.install_archive(archive)
+        assert no_key["ok"] is False
+        assert no_key["problems"][0]["code"] == "XADM-PKG-403"
+        with_key = host.install_archive(archive, key_path=public_path)
+        assert with_key["ok"] is True
+
+
+class TestWatcher:
+    def test_scan_changes_and_reload_changed_hot_reloads_modified_plugin(self, tmp_path):
+        plugin_dir = write_plugin(tmp_path, "acme_p", source=plugin_source("v1", search=True))
+        write_state(tmp_path, ["acme_p"])
+        host = RuntimePluginHost(tmp_path)
+        host.sync()
+        host.scan_changes()  # 建立基线
+        assert host.scan_changes()["changed"] is False
+
+        (plugin_dir / "plugin.py").write_text(plugin_source("v2", search=True), encoding="utf-8")
+        changes = host.scan_changes()
+        assert changes["changed"] is True
+        assert changes["changed_ids"] == ["acme_p"]
+        assert changes["modified"] == ["acme_p"]
+
+        result = host.reload_changed()
+        assert result["changed"] is True
+        assert result["reloaded"] == ["acme_p"]
+        report = host.manager.extension_registry.call("core.search.provider", "q")
+        assert report.results == ([{"value": "v2:q"}],)
+        assert host.manager.get("acme_p").state is PluginState.ENABLED
+        assert host.reload_changed()["changed"] is False
+
+    def test_reload_changed_handles_state_file_add_remove_plugin(self, tmp_path):
+        first = write_plugin(tmp_path, "first_p", source=plugin_source("v1", search=True))
+        second = write_plugin(tmp_path, "second_p", source=plugin_source("v2"))
+        write_state(tmp_path, ["first_p"])
+        host = RuntimePluginHost(tmp_path)
+        host.sync()
+        host.scan_changes()
+
+        write_state(tmp_path, ["first_p", "second_p"])
+        added = host.reload_changed()
+        assert added["changed"] is True
+        assert added["diff"]["state_changed"] is True
+        assert host.manager.get("first_p").state is PluginState.ENABLED
+        assert host.manager.get("second_p").state is PluginState.ENABLED
+
+        removed_dir = tmp_path.parent / f"{tmp_path.name}-removed-first"
+        first.rename(removed_dir)
+        removed = host.reload_changed()
+        assert removed["changed"] is True
+        assert "first_p" in removed["removed_ids"]
+        assert host.manager.get("first_p") is None
+        assert read_state(tmp_path)["enabled"] == ["first_p", "second_p"]
+        assert second.is_dir()
+
+    def test_watcher_thread_reloads_and_stops_cleanly(self, tmp_path):
+        plugin_dir = write_plugin(tmp_path, "acme_p", source=plugin_source("v1", search=True))
+        write_state(tmp_path, ["acme_p"])
+        host = RuntimePluginHost(tmp_path)
+        host.sync()
+        try:
+            assert host.start_watcher(interval=0.02) is True
+            assert host.start_watcher(interval=0.02) is False
+            assert host.is_watching() is True
+            (plugin_dir / "plugin.py").write_text(plugin_source("v2", search=True), encoding="utf-8")
+            assert _wait_until(lambda: host.manager.get("acme_p").restart_count >= 1)
+            report = host.manager.extension_registry.call("core.search.provider", "q")
+            assert report.results == ([{"value": "v2:q"}],)
+        finally:
+            assert host.stop_watcher() is True
+            assert host.stop_watcher() is False
+        assert host.is_watching() is False
+        assert not any(
+            thread.name == "xadmin-plugin-runtime-watcher" and thread.is_alive() for thread in threading.enumerate()
+        )
+
+    def test_watcher_invalid_interval_raises(self, tmp_path):
+        host = RuntimePluginHost(tmp_path)
+        with pytest.raises(ValueError):
+            host.start_watcher(interval=0)
+
+
+class TestStartupAndSingleton:
+    def test_get_runtime_host_uses_env_root_and_resets(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("XADMIN_PLUGIN_RUNTIME_DIR", str(tmp_path))
+        host = get_runtime_host()
+        assert host.root == tmp_path.resolve()
+        assert get_runtime_host() is host
+        other = tmp_path / "other"
+        assert get_runtime_host(other).root == other.resolve()
+        assert get_runtime_host(other) is not host
+        reset_runtime_host()
+        assert get_runtime_host(tmp_path) is not host
+
+    def test_maybe_start_runtime_watch_disabled_by_default(self, tmp_path, monkeypatch):
+        monkeypatch.delenv("XADMIN_PLUGIN_RUNTIME_WATCH", raising=False)
+        monkeypatch.setenv("XADMIN_PLUGIN_RUNTIME_DIR", str(tmp_path))
+        assert maybe_start_runtime_watch(["manage.py", "runserver"]) is None
+        assert plugin_runtime_startup._HOST is None
+
+    def test_maybe_start_runtime_watch_starts_sync_and_watcher(self, tmp_path, monkeypatch):
+        write_plugin(tmp_path, "acme_p", source=plugin_source("v1"))
+        write_state(tmp_path, ["acme_p"])
+        monkeypatch.setenv("XADMIN_PLUGIN_RUNTIME_WATCH", "1")
+        monkeypatch.setenv("XADMIN_PLUGIN_RUNTIME_DIR", str(tmp_path))
+        monkeypatch.setattr(plugin_runtime_startup, "_running_under_pytest", lambda: False)
+        host = None
+        try:
+            host = maybe_start_runtime_watch(["manage.py", "runserver"])
+            assert host is not None
+            assert host.is_watching() is True
+            assert host.manager.get("acme_p").state is PluginState.ENABLED
+        finally:
+            reset_runtime_host()
+        if host is not None:
+            assert host.is_watching() is False
+
+    @pytest.mark.parametrize(
+        "argv",
+        [
+            ["manage.py", "migrate"],
+            ["manage.py", "load_init_json"],
+            ["manage.py", "xadmin", "package", "list"],
+            ["xadmin", "runtime", "list"],
+            ["pytest", "tests"],
+        ],
+    )
+    def test_maybe_start_runtime_watch_skips_management_commands(self, tmp_path, monkeypatch, argv):
+        monkeypatch.setenv("XADMIN_PLUGIN_RUNTIME_WATCH", "true")
+        monkeypatch.setenv("XADMIN_PLUGIN_RUNTIME_DIR", str(tmp_path))
+        monkeypatch.setattr(plugin_runtime_startup, "_running_under_pytest", lambda: False)
+        assert maybe_start_runtime_watch(argv) is None
+        assert plugin_runtime_startup._HOST is None
+
+    def test_maybe_start_runtime_watch_skips_under_pytest(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("XADMIN_PLUGIN_RUNTIME_WATCH", "1")
+        monkeypatch.setenv("XADMIN_PLUGIN_RUNTIME_DIR", str(tmp_path))
+        assert maybe_start_runtime_watch(["manage.py", "runserver"]) is None
+        assert plugin_runtime_startup._HOST is None

@@ -406,3 +406,234 @@ def test_generated_plugin_uses_stable_sdk_surface(workspace):
         content = (package / name).read_text(encoding="utf-8")
         assert "from common.plugin_sdk import" in content, name
         assert "from common.core" not in content, name
+
+
+# ---------------------------------------------------------------- 模板（fullstack / backend / adapter / widget）
+
+DEFAULT_SANDBOX = {"mode": "inprocess", "timeoutMs": 5000, "maxConcurrency": 4}
+RUNTIME_PERMISSIONS = ["service.register", "extension.register", "event.subscribe"]
+ADAPTER_PERMISSIONS = ["capability.register", "extension.register"]
+
+
+def _assert_valid_manifest(package_root: Path):
+    loaded = load_package_manifest(package_root)
+    problems = validate_package_manifest(
+        loaded,
+        host_version=str(settings.VERSION),
+        sdk_backend_version=PLUGIN_SDK_VERSION,
+    )
+    assert problems == []
+    return loaded
+
+
+def test_default_template_keeps_legacy_manifest_without_runtime_fields(workspace):
+    package_root, _client = workspace
+    _create(workspace)
+    package = package_root / "my_plugin"
+    manifest = _load_json(package / "xadmin.json")
+    assert "permissions" not in manifest
+    assert "sandbox" not in manifest
+    assert not (package / "plugin.py").exists()
+
+
+def test_template_backend_generates_runtime_entry_and_manifest_security(workspace):
+    package_root, client = workspace
+    _create(workspace, "--template", "backend")
+    package = package_root / "my_plugin"
+
+    assert (package / "plugin.py").is_file()
+    source = (package / "plugin.py").read_text(encoding="utf-8")
+    for name in (
+        "def register(ctx: Any)",
+        "def on_load(ctx: Any)",
+        "def on_enable(ctx: Any)",
+        "def on_disable(ctx: Any)",
+        "def on_unload(ctx: Any)",
+        "core.search.provider",
+        "provide_service",
+    ):
+        assert name in source, name
+    manifest = _load_json(package / "xadmin.json")
+    assert manifest["permissions"] == RUNTIME_PERMISSIONS
+    assert manifest["sandbox"] == DEFAULT_SANDBOX
+    assert manifest["frontend"]["extensions"] == ""
+    assert manifest["sdk"]["frontend"] == ""
+    assert not (client / "src" / "extensions" / "my-plugin").exists()
+    assert not (package / "migrations" / "0001_initial.py").exists()
+    _assert_valid_manifest(package_root)
+    _assert_python_compiles(package_root)
+    _assert_ruff_clean(package_root)
+
+
+def test_template_backend_missing_frontend_root_does_not_warn(tmp_path):
+    package_root = tmp_path / "plugins" / "my-plugin"
+    code, stdout, stderr = _run(
+        "package",
+        "create",
+        "my-plugin",
+        "--template",
+        "backend",
+        "--path",
+        str(package_root),
+        "--frontend-root",
+        str(tmp_path / "absent-client"),
+        "--json",
+    )
+    assert code == 0, stderr
+    payload = json.loads(stdout)
+    assert payload["ok"] is True
+    assert "未找到前端仓库根" not in stderr
+    assert (package_root / "my_plugin" / "plugin.py").is_file()
+    _assert_valid_manifest(package_root)
+
+
+def test_template_fullstack_generates_frontend_runtime_and_demo_model(workspace):
+    package_root, client = workspace
+    _create(workspace, "--template", "fullstack", "--with-demo-model")
+    package = package_root / "my_plugin"
+    page_dir = client / "src" / "extensions" / "my-plugin"
+
+    assert (page_dir / "index.vue").is_file()
+    assert (page_dir / "locales" / "zh-CN.yaml").is_file()
+    assert (page_dir / "locales" / "en.yaml").is_file()
+    assert (package / "plugin.py").is_file()
+    assert (package / "migrations" / "0001_initial.py").is_file()
+    manifest = _load_json(package / "xadmin.json")
+    assert manifest["permissions"] == RUNTIME_PERMISSIONS
+    assert manifest["sandbox"] == DEFAULT_SANDBOX
+    assert manifest["frontend"]["extensions"] == "my-plugin"
+    assert manifest["sdk"]["frontend"] == "^1"
+    menus = _load_json(package / "seeds" / "menu.json")
+    assert [item["fields"]["name"] for item in menus][0] == "MyPlugin"
+    assert "list:MyPlugin" in [item["fields"]["name"] for item in menus]
+    _assert_valid_manifest(package_root)
+    _assert_python_compiles(package_root)
+    _assert_ruff_clean(package_root)
+
+
+def test_template_fullstack_missing_frontend_degrades_with_warning(tmp_path):
+    package_root = tmp_path / "plugins" / "my-plugin"
+    code, stdout, stderr = _run(
+        "package",
+        "create",
+        "my-plugin",
+        "--template",
+        "fullstack",
+        "--path",
+        str(package_root),
+        "--frontend-root",
+        str(tmp_path / "absent-client"),
+        "--json",
+    )
+    assert code == 0, stderr
+    payload = json.loads(stdout)
+    assert payload["ok"] is True
+    assert payload["manifest"]["frontend"]["extensions"] == ""
+    assert payload["manifest"]["sandbox"] == DEFAULT_SANDBOX
+    assert "未找到前端仓库根" in stderr
+    assert (package_root / "my_plugin" / "plugin.py").is_file()
+
+
+def test_template_adapter_generates_adapter_without_router_or_model(workspace):
+    package_root, client = workspace
+    _create(workspace, "--template", "adapter")
+    package = package_root / "my_plugin"
+
+    assert (package / "adapter.py").is_file()
+    assert (package / "apps.py").is_file()
+    assert not (package / "plugin.py").exists()
+    assert not (package / "models.py").exists()
+    assert not (package / "views.py").exists()
+    assert not (package / "urls.py").exists()
+    assert not (client / "src" / "extensions" / "my-plugin").exists()
+    adapter = (package / "adapter.py").read_text(encoding="utf-8")
+    assert "register_capability" in adapter
+    assert "def register_adapter() -> Any" in adapter
+    assert "register_adapter()" in (package / "apps.py").read_text(encoding="utf-8")
+    manifest = _load_json(package / "xadmin.json")
+    assert manifest["permissions"] == ADAPTER_PERMISSIONS
+    assert manifest["sandbox"] == DEFAULT_SANDBOX
+    assert manifest["frontend"]["extensions"] == ""
+    assert manifest["modules"] == []
+    assert manifest["seeds"] == []
+    _assert_valid_manifest(package_root)
+    _assert_python_compiles(package_root)
+    _assert_ruff_clean(package_root)
+
+
+def test_template_widget_generates_frontend_extension_and_manifest_package(workspace):
+    package_root, client = workspace
+    _create(workspace, "--template", "widget")
+    package = package_root / "my_plugin"
+    page_dir = client / "src" / "extensions" / "my-plugin"
+
+    for name in ("index.ts", "Widget.vue", "style.css", "README.md"):
+        assert (page_dir / name).is_file(), name
+    index_ts = (page_dir / "index.ts").read_text(encoding="utf-8")
+    assert "defineExtension" in index_ts and 'id: "my-plugin"' in index_ts
+    assert "registerExtension" in index_ts and "shellSlots" in index_ts
+    component = (page_dir / "Widget.vue").read_text(encoding="utf-8")
+    assert 'name: "MyPluginWidget"' in component
+    assert 'transformI18n("myPlugin.title")' in component
+    zh_data = yaml.safe_load((page_dir / "locales" / "zh-CN.yaml").read_text(encoding="utf-8"))
+    en_data = yaml.safe_load((page_dir / "locales" / "en.yaml").read_text(encoding="utf-8"))
+    assert zh_data == en_data == {"myPlugin": {"title": "My Plugin"}}
+    assert (package / "__init__.py").is_file()
+    assert not (package / "apps.py").exists()
+    manifest = _load_json(package / "xadmin.json")
+    assert manifest["permissions"] == ["extension.register"]
+    assert manifest["sandbox"] == DEFAULT_SANDBOX
+    assert manifest["frontend"]["extensions"] == "my-plugin"
+    assert manifest["backend"]["apps"] == []
+    assert manifest["modules"] == []
+    assert manifest["seeds"] == []
+    _assert_valid_manifest(package_root)
+    _assert_python_compiles(package_root)
+    _assert_ruff_clean(package_root)
+
+
+def test_template_widget_requires_frontend_root_json_and_human(tmp_path):
+    package_root = tmp_path / "plugins" / "my-widget"
+    args = (
+        "package",
+        "create",
+        "my-widget",
+        "--template",
+        "widget",
+        "--path",
+        str(package_root),
+        "--frontend-root",
+        str(tmp_path / "absent-client"),
+    )
+    code, stdout, stderr = _run(*args, "--json")
+    assert code == 1
+    payload = json.loads(stdout)
+    assert payload["ok"] is False
+    assert payload["problems"][0]["code"] == "XADM-PKG-001"
+    assert "widget 模板需要前端仓库根" in payload["problems"][0]["message"]
+    assert "XADM-PKG-001" in stderr
+    assert not package_root.exists()
+
+    with pytest.raises(CommandError, match="widget 模板需要前端仓库根"):
+        call_command("xadmin", *args, stdout=io.StringIO(), stderr=io.StringIO())
+
+
+def test_template_widget_rejects_no_frontend_with_existing_root(workspace):
+    package_root, _client = workspace
+    code, stdout, stderr = _run(
+        "package",
+        "create",
+        "my-plugin",
+        "--template",
+        "widget",
+        "--no-frontend",
+        "--path",
+        str(package_root),
+        "--json",
+    )
+    assert code == 1
+    payload = json.loads(stdout)
+    assert payload["ok"] is False
+    assert payload["problems"][0]["code"] == "XADM-PKG-001"
+    assert "XADM-PKG-001" in stderr
+    assert not package_root.exists()

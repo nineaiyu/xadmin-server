@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 2,
+  "id": "xadmin_runtime_plugin",
+  "name": "Xadmin Runtime Plugin",
+  "version": "0.1.0",
+  "kind": "third-party",
+  "description": "xadmin 运行时插件示例：服务注册 / 搜索扩展点贡献 / 生命周期事件订阅 / 热重载演示",
+  "host": ">=5.1,<6",
+  "sdk": {
+    "backend": ">=1,<2"
+  },
+  "requires": [],
+  "permissions": [
+    "service.register",
+    "extension.register",
+    "event.subscribe"
+  ],
+  "sandbox": {
+    "mode": "inprocess",
+    "timeoutMs": 5000,
+    "maxConcurrency": 4
+  },
+  "backend": {
+    "apps": []
+  }
+}

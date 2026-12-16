@@ -35,6 +35,7 @@ def template_context(request: ScaffoldRequest) -> dict[str, str]:
         "module_id": names.package,
         "note_prefix": names.note_prefix,
         "host": request.host,
+        "template": request.template,
     }
 
 

@@ -29,6 +29,13 @@
     python manage.py xadmin distro plan --preset core --json
     python manage.py xadmin distro build --output xadmin.lock --preset full --json
     python manage.py xadmin distro verify xadmin.lock --json
+    python manage.py xadmin runtime list --dir /tmp/plugins_runtime --json
+    python manage.py xadmin runtime status acme_demo --dir /tmp/plugins_runtime --json
+    python manage.py xadmin runtime enable acme_demo --dir /tmp/plugins_runtime --json
+    python manage.py xadmin runtime install /tmp/acme_demo-0.1.0.xadminpkg --enable --json
+    python manage.py xadmin runtime upgrade /tmp/acme_demo-0.2.0.xadminpkg --json
+    python manage.py xadmin dev /path/to/plugin --once --json
+    python manage.py xadmin dev /path/to/plugin --once
 """
 
 from __future__ import annotations
@@ -40,10 +47,12 @@ from django.core.management.base import BaseCommand
 
 from common.core.modules import PRESETS
 from devtools.services.plugins.request import DEFAULT_HOST
+from devtools.services.xadmin_cli.dev import register_dev_parser, run_dev_command
 from devtools.services.xadmin_cli.distro import run_distro_command
 from devtools.services.xadmin_cli.module import run_module_command
 from devtools.services.xadmin_cli.package import run_package_command
 from devtools.services.xadmin_cli.package_install import run_package_install_command
+from devtools.services.xadmin_cli.runtime_cli import register_runtime_parsers, run_runtime_command
 
 _SOURCE_CHOICES = ("xadmin.json",)
 _KIND_CHOICES = ("official", "third-party")
@@ -62,7 +71,9 @@ class Command(BaseCommand):
     help = (
         "Unified plugin CLI: xadmin package "
         "list|show|validate|create|install|contracts|seeds|build|verify|upgrade|remove|purge|restore, "
-        "xadmin module list|show|clear-override, xadmin distro plan|build|verify"
+        "xadmin module list|show|clear-override, xadmin distro plan|build|verify, "
+        "xadmin runtime list|status|health|enable|disable|reload|install|upgrade, "
+        "xadmin dev <plugin_dir>"
     )
     requires_system_checks: list[str] = []
 
@@ -101,6 +112,9 @@ class Command(BaseCommand):
         self._add_distro_plan_parser(distro_actions)
         self._add_distro_build_parser(distro_actions)
         self._add_distro_verify_parser(distro_actions)
+
+        register_runtime_parsers(groups, _add_json_flag)
+        register_dev_parser(groups, _add_json_flag)
 
     def _add_list_parser(self, actions: Any) -> None:
         parser = actions.add_parser("list", help="列出可发现包并校验注册表")
@@ -141,6 +155,16 @@ class Command(BaseCommand):
             help="前端仓根（优先级：本旗标 > XADMIN_CLIENT_DIR 环境变量 > 同级 xadmin-client；缺失降级只生成后端）",
         )
         parser.add_argument("--no-frontend", action="store_true", help="不生成前端扩展页与 locales")
+        parser.add_argument(
+            "--template",
+            choices=("fullstack", "backend", "adapter", "widget"),
+            default=None,
+            help=(
+                "骨架模板：fullstack（后端+前端扩展页）/ backend（仅后端 + plugin.py 运行时入口）/ "
+                "adapter（后端适配器 + adapter.py 示例）/ widget（前端 defineExtension 扩展，需前端仓根）；"
+                "省略保持现有默认行为"
+            ),
+        )
         parser.add_argument(
             "--with-demo-model",
             action="store_true",
@@ -281,10 +305,17 @@ class Command(BaseCommand):
         if group == "package" and action == "install":
             self._run_package_install(options)
             return
+        if group == "dev":
+            exit_code = run_dev_command(options, stdout=self.stdout, stderr=self.stderr)
+            if exit_code:
+                raise SystemExit(exit_code)
+            return
         if group == "module":
             result = run_module_command(action, options)
         elif group == "distro":
             result = run_distro_command(action, options)
+        elif group == "runtime":
+            result = run_runtime_command(action, options)
         else:
             result = run_package_command(action, options)
         if options.get("json_output"):

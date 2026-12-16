@@ -61,7 +61,7 @@ class PluginNames:
 
 @dataclass(frozen=True)
 class ScaffoldRequest:
-    """一次脚手架请求：命名 + 落盘位置 + 生成开关。"""
+    """一次脚手架请求：命名 + 落盘位置 + 生成开关 + 模板。"""
 
     names: PluginNames
     package_root: Path
@@ -69,6 +69,8 @@ class ScaffoldRequest:
     host: str = DEFAULT_HOST
     with_frontend: bool = True
     with_demo_model: bool = False
+    #: 骨架模板（fullstack / backend / adapter / widget）；空串 = 既有默认行为
+    template: str = ""
 
 
 @dataclass(frozen=True)

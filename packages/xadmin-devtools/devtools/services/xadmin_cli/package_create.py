@@ -9,11 +9,12 @@ from typing import Any
 
 from django.core.management.base import CommandError
 
-from common.core.package import PackageManifest, Problem, manifest_to_dict
+from common.core.package import PackageManifest, Problem
 from devtools.services.plugins.package_scaffold import (
     build_package_manifest,
     check_manifest,
     manifest_path,
+    manifest_payload,
     package_artifacts,
     verify_written_manifest,
 )
@@ -41,16 +42,20 @@ WARNING_MISSING_FRONTEND = (
 
 
 def _payload(
+    request: ScaffoldRequest | None,
     package_id: str,
     manifest: PackageManifest | None,
     files: list[str],
     problems: list[Problem],
 ) -> dict[str, Any]:
+    manifest_data: dict[str, Any] | None = None
+    if manifest is not None:
+        manifest_data = manifest_payload(request, manifest) if request is not None else None
     return {
         "ok": not problems,
         "package_id": package_id,
         "files": files,
-        "manifest": manifest_to_dict(manifest) if manifest is not None else None,
+        "manifest": manifest_data,
         "problems": [problem_to_dict(problem) for problem in problems],
     }
 
@@ -61,6 +66,7 @@ def _failure(
     files: list[str],
     problems: list[Problem],
     warning: str | None = None,
+    request: ScaffoldRequest | None = None,
 ) -> CliResult:
     """JSON 失败结果：stdout 仅输出 JSON，问题与告警走 stderr。"""
 
@@ -68,29 +74,45 @@ def _failure(
     if warning:
         error_lines.insert(0, warning)
     return CliResult(
-        payload=_payload(package_id, manifest, files, problems),
+        payload=_payload(request, package_id, manifest, files, problems),
         error_lines=error_lines,
         exit_code=1,
     )
 
 
+def _resolve_template_frontend(options: dict[str, Any], template: str) -> tuple[Path | None, bool, str | None]:
+    """按模板解析前端仓根与告警：backend/adapter 强制无前端；widget 缺失即报错。"""
+
+    if template in ("backend", "adapter"):
+        return None, False, None
+    if template == "widget":
+        if options.get("no_frontend"):
+            raise ScaffoldError("widget 模板需要前端仓库根，不能与 --no-frontend 同时使用")
+        root = resolve_frontend_root(str(options.get("frontend_root") or ""))
+        if root is None:
+            raise ScaffoldError("widget 模板需要前端仓库根（--frontend-root / XADMIN_CLIENT_DIR / 同级 xadmin-client）")
+        return root, True, None
+    if options.get("no_frontend"):
+        return None, False, None
+    root = resolve_frontend_root(str(options.get("frontend_root") or ""))
+    if root is None:
+        return None, False, WARNING_MISSING_FRONTEND
+    return root, True, None
+
+
 def _build_request(options: dict[str, Any], names: PluginNames) -> tuple[ScaffoldRequest, str | None]:
     raw_path = str(options.get("path") or "")
     package_root = Path(raw_path).expanduser().resolve() if raw_path else default_package_root(names)
-    warning: str | None = None
-    if options.get("no_frontend"):
-        frontend_root = None
-    else:
-        frontend_root = resolve_frontend_root(str(options.get("frontend_root") or ""))
-        if frontend_root is None:
-            warning = WARNING_MISSING_FRONTEND
+    template = str(options.get("template") or "")
+    frontend_root, with_frontend, warning = _resolve_template_frontend(options, template)
     request = ScaffoldRequest(
         names=names,
         package_root=package_root,
         frontend_root=frontend_root,
         host=str(options.get("host") or DEFAULT_HOST),
-        with_frontend=frontend_root is not None,
+        with_frontend=with_frontend,
         with_demo_model=bool(options.get("with_demo_model")),
+        template=template,
     )
     return request, warning
 
@@ -105,6 +127,8 @@ def _plan_lines(request: ScaffoldRequest, artifacts: list[Artifact], manifest_fi
         f"  前端页：{page_dir if page_dir is not None else '不生成（--no-frontend 或未找到前端仓根）'}",
         f"  产物 {len(artifacts)} 个文件：",
     ]
+    if request.template:
+        lines.insert(1, f"  模板：{request.template}")
     lines.extend(f"    - {artifact.path}" for artifact in artifacts)
     return lines
 
@@ -117,6 +141,11 @@ def _next_steps_lines(request: ScaffoldRequest) -> list[str]:
         "  2. python manage.py load_init_json",
         "  3. cd xadmin-client && pnpm dev",
     ]
+    if request.template:
+        lines.append(
+            f"  另：python manage.py xadmin dev {request.package_root} --once；"
+            f"或 python manage.py xadmin runtime enable {names.package}"
+        )
     extra = f"首次还需：config.yml 的 XADMIN_APPS 追加 {names.package} 并重启进程"
     if request.with_demo_model:
         extra += f"；建表 python manage.py migrate {names.package}"
@@ -144,7 +173,7 @@ def _finish_dry_run(
     problems = check_manifest(manifest, target)
     files = [str(artifact.path) for artifact in artifacts]
     result = CliResult(
-        payload=_payload(manifest.id, manifest, files, problems),
+        payload=_payload(request, manifest.id, manifest, files, problems),
         exit_code=0 if not problems else 1,
     )
     result.error_lines.extend(problems_to_error_lines(problems))
@@ -167,7 +196,7 @@ def _finish_write(
     json_output: bool,
 ) -> CliResult:
     result = CliResult(
-        payload=_payload(manifest.id, manifest, written_files, problems),
+        payload=_payload(request, manifest.id, manifest, written_files, problems),
         exit_code=0 if not problems else 1,
     )
     result.error_lines.extend(problems_to_error_lines(problems))
@@ -199,12 +228,12 @@ def run_create(options: dict[str, Any]) -> CliResult:
     json_output = bool(options.get("json_output"))
     try:
         names = parse_names(str(options.get("name") or ""))
+        request, warning = _build_request(options, names)
     except ScaffoldError as exc:
         if json_output:
             problem = Problem(code="XADM-PKG-001", message=str(exc))
             return _failure("", None, [], [problem])
         raise CommandError(str(exc)) from exc
-    request, warning = _build_request(options, names)
     artifacts = package_artifacts(request)
     manifest = build_package_manifest(request)
 
@@ -215,7 +244,7 @@ def run_create(options: dict[str, Any]) -> CliResult:
     if occupied and not options.get("force"):
         problem = _occupied_problem(request, occupied)
         if json_output:
-            return _failure(manifest.id, manifest, [], [problem], warning)
+            return _failure(manifest.id, manifest, [], [problem], warning, request)
         raise CommandError(problem.message)
     try:
         written = write_artifacts(artifacts)
@@ -227,9 +256,9 @@ def run_create(options: dict[str, Any]) -> CliResult:
             path=str(request.package_root),
         )
         if json_output:
-            return _failure(manifest.id, manifest, [], [problem], warning)
+            return _failure(manifest.id, manifest, [], [problem], warning, request)
         result = CliResult(
-            payload=_payload(manifest.id, manifest, [], [problem]),
+            payload=_payload(request, manifest.id, manifest, [], [problem]),
             error_lines=problems_to_error_lines([problem]),
             exit_code=1,
         )
