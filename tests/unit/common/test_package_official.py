@@ -1,0 +1,384 @@
+# -*- coding: utf-8 -*-
+"""官方包清单（17 个内置 app 的 xadmin.json）与清单驱动装配守护。"""
+
+import json
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+from django.core.exceptions import ImproperlyConfigured
+
+from common import contracts as core_contracts
+from common.core.modules import all_module_specs, official_module_specs, reset_module_state
+from common.core.package import (
+    ASSEMBLY_CORE,
+    ASSEMBLY_DEMO_SEED,
+    ASSEMBLY_MANUAL,
+    ASSEMBLY_XADMIN_APPS,
+    BackendDeclaration,
+    PackageManifest,
+    PackageManifestError,
+    assemble_installed_apps,
+    load_official_packages,
+    validate_package_manifest,
+)
+from server.settings import apps as apps_module
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
+OFFICIAL_LABELS = tuple(sorted(package.id for package in load_official_packages(REPO_ROOT)))
+NO_MODULE_APPS = {"settings", "mfa", "captcha", "integrations", "demo_seed"}
+
+
+def _class_name(package_id):
+    return "".join(part.capitalize() for part in package_id.split("_"))
+
+
+def _package(package_id, assembly, *, order=0, app_configs=None):
+    default = f"{package_id}.apps.{_class_name(package_id)}Config"
+    configs = tuple(app_configs) if app_configs is not None else (default,)
+    return PackageManifest(
+        id=package_id,
+        name=package_id,
+        version="1.0.0",
+        kind="official",
+        backend=BackendDeclaration(
+            apps=(package_id,),
+            app_configs=configs,
+            assembly=assembly,
+            order=order,
+        ),
+    )
+
+
+def _write_manifest(directory, payload):
+    directory.mkdir(parents=True, exist_ok=True)
+    path = directory / "xadmin.json"
+    path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    return path
+
+
+def _mini_payload(package_id, *, assembly="core", app_configs=None, order=10):
+    configs = list(app_configs) if app_configs is not None else [f"{package_id}.apps.{_class_name(package_id)}Config"]
+    return {
+        "schemaVersion": 2,
+        "id": package_id,
+        "name": package_id,
+        "version": "1.0.0",
+        "kind": "official",
+        "backend": {
+            "apps": [package_id],
+            "appConfigs": configs,
+            "assembly": assembly,
+            "order": order,
+        },
+    }
+
+
+class TestOfficialManifests:
+    @pytest.mark.parametrize("label", OFFICIAL_LABELS)
+    def test_each_official_app_ships_manifest(self, label):
+        packages = {package.id: package for package in load_official_packages(REPO_ROOT)}
+        package = packages[label]
+        path = package.root / "xadmin.json"
+        assert path.is_file(), f"官方 app 缺少清单：{path}"
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        assert payload["schemaVersion"] == 2
+        assert payload["id"] == label
+        assert payload["kind"] == "official"
+        assert payload["version"] == "1.0.0"
+
+    def test_loads_17_official_packages_without_problems(self):
+        packages = load_official_packages(REPO_ROOT)
+
+        assert len(packages) == 17
+        assert {package.id for package in packages} == set(OFFICIAL_LABELS)
+        total_modules = 0
+        for package in packages:
+            assert package.kind == "official"
+            assert package.version == "1.0.0"
+            assert package.host == ">=5.1,<6"
+            assert (package.sdk_backend, package.sdk_frontend) == (">=1,<2", "^1")
+            assert validate_package_manifest(package, host_version="5.1.1", sdk_backend_version="1") == []
+            assert package.backend.apps == (package.id,)
+            assert len(package.backend.app_configs) == len(package.backend.apps)
+            total_modules += len(package.modules)
+        assert total_modules == 23
+        empty = {package.id for package in packages if not package.modules}
+        assert empty == NO_MODULE_APPS
+
+    def test_backend_metadata_assembly_rules(self):
+        packages = {package.id: package for package in load_official_packages(REPO_ROOT)}
+        assert len(packages) == 17
+        core_configs = []
+        non_core = {}
+        for package_id, package in packages.items():
+            assert package.backend.apps == (package.id,), package_id
+            assert package.backend.app_configs == (f"{package.id}.apps.{_class_name(package.id)}Config",), package_id
+            if package.backend.assembly == ASSEMBLY_CORE:
+                core_configs.append((package.backend.order, package.id, package.backend.app_configs[0]))
+            else:
+                non_core[package_id] = package.backend.assembly
+        assert len(core_configs) == 15
+        assert non_core == {"demo": ASSEMBLY_XADMIN_APPS, "demo_seed": ASSEMBLY_DEMO_SEED}
+        core_configs.sort()
+        assert [item[1] for item in core_configs] == [
+            "identity",
+            "file",
+            "audit",
+            "task",
+            "system",
+            "approval",
+            "ai",
+            "dataset",
+            "settings",
+            "mfa",
+            "notifications",
+            "captcha",
+            "message",
+            "integrations",
+            "devtools",
+        ]
+
+    def test_seeds_declared_only_when_seed_manifest_exists(self):
+        for package in load_official_packages(REPO_ROOT):
+            has_seeds = (package.root / "seeds" / "manifest.json").is_file()
+            assert package.seeds == (("seeds",) if has_seeds else ()), package.id
+
+    def test_contract_provides_match_provider_module_ownership(self):
+        expected: dict[str, set[str]] = {}
+        for name, (module_path, _reason) in core_contracts._CONTRACT_PROVIDERS.items():
+            expected.setdefault(module_path.split(".", 1)[0], set()).add(name)
+        for package in load_official_packages(REPO_ROOT):
+            names = {ref.name for ref in package.contracts.provides}
+            assert names == expected.get(package.id, set()), package.id
+            assert all(ref.version == "1" for ref in package.contracts.provides)
+
+
+class TestModuleManifestSource:
+    def test_official_module_specs_follow_manifest_order_and_fields(self):
+        reset_module_state()
+        try:
+            specs = official_module_specs()
+            packages = sorted(
+                load_official_packages(REPO_ROOT),
+                key=lambda item: (item.backend.order, item.id),
+            )
+            expected_ids = [module.id for package in packages for module in package.modules]
+            assert [spec.id for spec in specs] == expected_ids
+            assert len(specs) == len(set(expected_ids)) == 23
+            by_id = {spec.id: spec for spec in specs}
+            demo = by_id["demo"]
+            assert demo.label == "官方示例（图书管理）"
+            assert demo.level == "optional"
+            assert demo.menus == ("DemoBook",)
+            assert demo.routes == ("^/api/demo/",)
+            assert demo.note.startswith("演示数据与「示例-自动下架书籍」")
+        finally:
+            reset_module_state()
+
+    def test_official_module_specs_fall_back_to_project_scan_or_empty(self, tmp_path, monkeypatch, settings):
+        from django.apps import apps as django_apps
+
+        monkeypatch.setattr(django_apps, "get_app_configs", lambda: [])
+        settings.PROJECT_DIR = str(tmp_path)
+        reset_module_state()
+        try:
+            assert official_module_specs() == ()
+        finally:
+            reset_module_state()
+
+        settings.PROJECT_DIR = str(REPO_ROOT)
+        reset_module_state()
+        try:
+            assert len(official_module_specs()) == 23
+        finally:
+            reset_module_state()
+
+    def test_all_module_specs_uses_manifest_without_duplicates(self):
+        reset_module_state()
+        try:
+            specs = all_module_specs()
+            ids = [spec.id for spec in specs]
+            assert len(ids) == len(set(ids)) == 23
+            assert "demo" in ids
+        finally:
+            reset_module_state()
+
+    def test_third_party_v2_manifest_modules_are_loaded(self, tmp_path, monkeypatch):
+        from django.apps import apps as django_apps
+
+        app_dir = tmp_path / "acme_ext"
+        _write_manifest(
+            app_dir,
+            {
+                "schemaVersion": 2,
+                "id": "acme-ext",
+                "name": "Acme Ext",
+                "version": "0.1.0",
+                "kind": "third-party",
+                "backend": {
+                    "apps": ["acme_ext"],
+                    "appConfigs": ["acme_ext.apps.AcmeExtConfig"],
+                    "assembly": "manual",
+                },
+                "modules": [
+                    {
+                        "id": "acme_mod",
+                        "name": "扩展模块",
+                        "level": "optional",
+                        "routes": ["^/api/acme/"],
+                        "owner": "acme_ext",
+                        "note": "扩展说明",
+                    }
+                ],
+            },
+        )
+
+        class _AppConfig:
+            name = "acme_ext"
+            label = "acme_ext"
+            path = str(app_dir)
+
+        monkeypatch.setattr(django_apps, "get_app_configs", lambda: [_AppConfig()])
+        reset_module_state()
+        try:
+            specs = {spec.id: spec for spec in all_module_specs()}
+        finally:
+            reset_module_state()
+
+        module = specs["acme_mod"]
+        assert module.label == "扩展模块"
+        assert module.routes == ("^/api/acme/",)
+        assert module.owner == "acme_ext"
+        assert module.note == "扩展说明"
+
+
+class TestAssemblyRules:
+    def test_core_packages_sorted_by_order_then_id(self):
+        packages = [
+            _package("late", ASSEMBLY_CORE, order=30),
+            _package("beta", ASSEMBLY_CORE, order=10),
+            _package("alpha", ASSEMBLY_CORE, order=10),
+            _package("demo", ASSEMBLY_XADMIN_APPS, order=1),
+            _package("legacy", ASSEMBLY_MANUAL, order=0),
+        ]
+
+        result = assemble_installed_apps(packages, [])
+
+        assert result.core_app_configs == (
+            "alpha.apps.AlphaConfig",
+            "beta.apps.BetaConfig",
+            "late.apps.LateConfig",
+        )
+        assert result.xadmin_app_configs == ()
+        assert result.demo_seed_app_configs == ()
+
+    def test_xadmin_apps_replaces_official_label_and_passes_third_party(self):
+        packages = [_package("demo", ASSEMBLY_XADMIN_APPS, order=900)]
+
+        result = assemble_installed_apps(
+            packages,
+            ["demo", "my_ext", "demo.apps.DemoConfig"],
+            debug=False,
+            debug_dev=False,
+        )
+
+        assert result.xadmin_app_configs == (
+            "demo.apps.DemoConfig",
+            "my_ext",
+            "demo.apps.DemoConfig",
+        )
+
+    @pytest.mark.parametrize(
+        ("xadmin_apps", "debug", "debug_dev"),
+        [
+            (["demo"], False, False),
+            (["demo.apps.DemoConfig"], False, False),
+            ([], True, False),
+            ([], False, True),
+            (["demo"], True, True),
+        ],
+    )
+    def test_demo_seed_condition_enabled(self, xadmin_apps, debug, debug_dev):
+        packages = [
+            _package("demo", ASSEMBLY_XADMIN_APPS, order=900),
+            _package("demo_seed", ASSEMBLY_DEMO_SEED, order=910),
+        ]
+
+        result = assemble_installed_apps(packages, xadmin_apps, debug=debug, debug_dev=debug_dev)
+
+        assert result.demo_seed_app_configs == ("demo_seed.apps.DemoSeedConfig",)
+
+    def test_demo_seed_condition_disabled(self):
+        packages = [
+            _package("demo", ASSEMBLY_XADMIN_APPS, order=900),
+            _package("demo_seed", ASSEMBLY_DEMO_SEED, order=910),
+        ]
+
+        result = assemble_installed_apps(packages, ["my_ext"], debug=False, debug_dev=False)
+
+        assert result.demo_seed_app_configs == ()
+
+    def test_package_without_app_configs_fails_fast(self):
+        packages = [_package("broken", ASSEMBLY_CORE, app_configs=())]
+
+        with pytest.raises(PackageManifestError) as exc_info:
+            assemble_installed_apps(packages, [])
+
+        assert exc_info.value.code == "XADM-PKG-103"
+
+
+class TestOfficialManifestLoading:
+    def test_missing_manifests_raise_101(self, tmp_path):
+        with pytest.raises(PackageManifestError) as exc_info:
+            load_official_packages(tmp_path)
+
+        assert exc_info.value.code == "XADM-PKG-101"
+
+    def test_tampered_manifest_fails_with_path_and_code(self, tmp_path):
+        path = _write_manifest(tmp_path / "demo", _mini_payload("demo", assembly="bogus"))
+
+        with pytest.raises(PackageManifestError) as exc_info:
+            load_official_packages(tmp_path)
+
+        assert exc_info.value.code == "XADM-PKG-102"
+        assert str(path) in str(exc_info.value)
+
+    def test_missing_app_configs_fails_with_103(self, tmp_path):
+        path = _write_manifest(
+            tmp_path / "broken",
+            _mini_payload("broken", assembly=ASSEMBLY_CORE, app_configs=[]),
+        )
+
+        with pytest.raises(PackageManifestError) as exc_info:
+            load_official_packages(tmp_path)
+
+        assert exc_info.value.code == "XADM-PKG-103"
+        assert str(path) in str(exc_info.value)
+
+    def test_build_installed_apps_fail_fast_on_broken_project_dir(self, tmp_path, monkeypatch):
+        path = _write_manifest(tmp_path / "demo", _mini_payload("demo", assembly="bogus"))
+        monkeypatch.setattr(apps_module, "PROJECT_DIR", str(tmp_path))
+
+        with pytest.raises(ImproperlyConfigured) as exc_info:
+            apps_module.build_installed_apps([])
+
+        message = str(exc_info.value)
+        assert "XADM-PKG-102" in message
+        assert str(path) in message
+
+    def test_build_installed_apps_matches_assembly_snapshot(self, monkeypatch):
+        stub = SimpleNamespace(DEBUG=False, DEBUG_DEV=False)
+        monkeypatch.setattr(apps_module, "CONFIG", stub)
+        packages = load_official_packages(REPO_ROOT)
+
+        for xadmin_apps in ([], ["demo"], ["my_ext"]):
+            installed = apps_module.build_installed_apps(xadmin_apps)
+            assembly = assemble_installed_apps(packages, xadmin_apps, debug=False, debug_dev=False)
+            core_start = installed.index("django.contrib.staticfiles") + 1
+            assert tuple(installed[core_start : core_start + len(assembly.core_app_configs)]) == (
+                assembly.core_app_configs
+            )
+            xadmin_at = installed.index("common.apps.CommonConfig")
+            expected_tail = (*assembly.xadmin_app_configs, *assembly.demo_seed_app_configs)
+            assert tuple(installed[xadmin_at - len(expected_tail) : xadmin_at]) == expected_tail

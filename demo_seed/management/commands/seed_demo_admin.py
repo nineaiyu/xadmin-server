@@ -44,9 +44,8 @@ from demo_seed.permissions import (
     demo_menu_ids,
 )
 from identity.models import DeptInfo, UserInfo, UserRole
+from system.contracts import fill_field_permissions, read_model_rows
 from system.models import FieldPermission, Menu
-from system.services.permission_sync import fill_field_permissions
-from system.services.seeding import read_model_rows
 
 logger = get_logger(__name__)
 

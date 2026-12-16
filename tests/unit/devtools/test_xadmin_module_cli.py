@@ -3,6 +3,7 @@
 
 import io
 import json
+import re
 
 import pytest
 from django.core.management import call_command
@@ -68,7 +69,7 @@ def test_list_json_default_fields(module_config):
     assert analysis["source"] == "builtin"
 
     demo = next(item for item in payload["modules"] if item["id"] == "demo")
-    assert demo["source"] == "app"
+    assert demo["source"] == "builtin"
 
 
 def test_list_json_preview_preset_and_overrides(module_config):
@@ -181,20 +182,22 @@ def test_show_unknown_json_and_human(module_config):
     assert "XADM-MOD-001" in stderr
 
 
-def test_show_human_summary_and_app_source(module_config):
+def test_show_human_summary_and_builtin_source(module_config):
     module_config(preset="full")
     code, stdout, _stderr = _run("module", "show", "demo")
 
     assert code == 0
     assert "demo" in stdout
     assert "官方示例（图书管理）" in stdout
-    assert "来源：app" in stdout
+    assert "来源：builtin" in stdout
     assert "状态：启用" in stdout
     assert "依赖：" in stdout
     assert "菜单：DemoBook" in stdout
 
 
 def test_source_app_with_injected_module_spec(monkeypatch):
+    """非官方清单来源（第三方 app 声明）的模块仍标记为 app。"""
+
     custom = ModuleSpec(
         id="custom_ext",
         label="外部扩展模块",
@@ -236,3 +239,213 @@ def test_usage_errors_raise_command_error():
         call_command("xadmin", "module", "show", stdout=io.StringIO(), stderr=io.StringIO())
     with pytest.raises(CommandError):
         call_command("xadmin", "module", "list", "--preset", "bogus", stdout=io.StringIO(), stderr=io.StringIO())
+
+
+def test_list_human_reports_disabled_modules(module_config):
+    from common.core.modules import CORE, STANDARD, all_module_specs
+
+    module_config(preset="full")
+    total = len(all_module_specs())
+    non_optional = sum(1 for spec in all_module_specs() if spec.level in (CORE, STANDARD))
+    code, stdout, _stderr = _run("module", "list", "--preset", "standard")
+
+    assert code == 0
+    assert "预演" in stdout
+    assert f"已启用 {non_optional} / {total} 个模块" in stdout
+    assert (
+        "停用：ai, analysis, approval_flow, chat, demo, devtools, dform, open_platform, scim, search, webhook" in stdout
+    )
+
+
+def test_list_config_snippet_with_overrides(module_config):
+    module_config(preset="full")
+    code, stdout, _stderr = _run("module", "list", "--preset", "core", "--enable", "chat", "--config")
+
+    assert code == 0
+    assert "MODULE_PRESET: core" in stdout
+    assert "MODULE_ENABLE:\n  - chat" in stdout
+    assert "ID" not in stdout  # --config 只输出片段
+
+
+def test_list_config_snippet_lists_disabled_override(module_config):
+    module_config(preset="full")
+    code, stdout, _stderr = _run("module", "list", "--preset", "full", "--disable", "chat", "--config")
+
+    assert code == 0
+    assert "MODULE_DISABLE:\n  - chat" in stdout
+    assert "MODULE_ENABLE" not in stdout
+
+
+def test_list_disable_argument_accepts_comma_separated(module_config):
+    module_config(preset="full")
+    code, stdout, _stderr = _run("module", "list", "--disable", "chat,analysis", "--config")
+
+    assert code == 0
+    assert "MODULE_DISABLE:\n  - analysis\n  - chat" in stdout
+
+
+def test_list_illegal_combinations_exit_one(module_config):
+    module_config(preset="full")
+    code, stdout, stderr = _run("module", "list", "--disable", "core_rbac", "--json")
+
+    assert code == 1
+    assert json.loads(stdout)["problems"][0]["code"] == "XADM-MOD-001"
+    assert "内核模块不可关闭" in stderr
+
+    code, stdout, stderr = _run("module", "list", "--disable", "not-exist", "--json")
+    assert code == 1
+    assert "未知模块" in json.loads(stdout)["problems"][0]["message"]
+
+
+def test_list_preview_does_not_change_runtime_state(module_config):
+    from common.core.modules import resolve_modules
+
+    module_config(preset="full")
+    _run("module", "list", "--preset", "core")
+    assert resolve_modules().is_full
+
+
+@pytest.mark.django_db
+class TestModuleOverride:
+    """后台覆盖告警与恢复通道（覆盖行引用已移除模块导致解析失败时的唯一出口）。"""
+
+    def test_clear_override_removes_row_and_supports_json(self):
+        from common.core.modules import override_active, reset_module_state, save_override
+
+        save_override(preset="standard")
+        reset_module_state()
+        assert override_active() is True
+
+        code, stdout, _stderr = _run("module", "clear-override")
+        assert code == 0
+        assert "已清除后台覆盖行 1 行" in stdout
+        assert override_active() is False
+
+        save_override(preset="standard")
+        reset_module_state()
+        code, stdout, _stderr = _run("module", "clear-override", "--json")
+        assert code == 0
+        assert json.loads(stdout) == {"ok": True, "removed": 1, "problems": []}
+        reset_module_state()
+
+    def test_clear_override_works_with_unresolvable_override(self):
+        from django.core.exceptions import ImproperlyConfigured
+
+        from common.core.modules import reset_module_state, resolve_modules, save_override
+
+        save_override(preset="standard", disable=["removed-module"])
+        reset_module_state()
+        with pytest.raises(ImproperlyConfigured, match="未知模块"):
+            resolve_modules()
+
+        code, stdout, _stderr = _run("module", "clear-override")
+
+        assert code == 0
+        assert "已清除后台覆盖行 1 行" in stdout
+        reset_module_state()
+        assert resolve_modules().preset == "full"
+
+    def test_list_and_show_warn_when_override_active(self):
+        from common.core.modules import clear_override, reset_module_state, save_override
+
+        save_override(preset="standard")
+        try:
+            code, _stdout, stderr = _run("module", "list")
+            code_show, _stdout_show, stderr_show = _run("module", "show", "chat")
+            code_config, _stdout_config, stderr_config = _run("module", "list", "--config")
+        finally:
+            clear_override()
+            reset_module_state()
+
+        assert code == code_show == code_config == 0
+        assert "后台覆盖行" in stderr
+        assert "xadmin module clear-override" in stderr
+        assert "后台覆盖行" in stderr_show
+        assert "后台覆盖行" in stderr_config
+
+    def test_warning_silent_without_override(self, module_config):
+        from common.core.modules import clear_override, reset_module_state
+
+        clear_override()
+        reset_module_state()
+        module_config(preset="full")
+        _code, _stdout, stderr = _run("module", "list")
+        assert "后台覆盖行" not in stderr
+
+
+@pytest.mark.django_db
+class TestModuleImpact:
+    """``xadmin module list --impact``：在某组合下、针对当前库的影响面（只读）。"""
+
+    def test_full_reports_no_hidden(self, module_config):
+        module_config(preset="full")
+        code, stdout, _stderr = _run("module", "list", "--impact")
+
+        assert code == 0
+        assert "影响面：全量启用，无菜单/权限点被隐藏" in stdout
+
+    def test_reports_hidden_scope_and_role_impact(self, module_config, menu_factory, role, normal_user):
+        from system.models import Menu
+
+        module_config(preset="full")
+        directory = menu_factory("integration", menu_type=Menu.MenuChoices.DIRECTORY, path="/integration")
+        chat_page = menu_factory("Chat", menu_type=Menu.MenuChoices.MENU, path="/chat/index", parent=directory)
+        chat_perm = menu_factory("list:Chat", path="api/chat/room$", method="GET", parent=chat_page)
+        role.menu.add(directory, chat_page, chat_perm)
+
+        code, stdout, _stderr = _run("module", "list", "--preset", "standard", "--impact")
+
+        assert code == 0
+        assert re.search(r"chat\s+可选\s+1\s+1\s+1\s+1", stdout)
+        assert "将隐藏：目录 1 / 页面 1 / 权限点 1" in stdout
+        assert "仍可见：页面 0 / 权限点 0" in stdout
+        assert re.search(r"普通用户\s+3\s+/\s*3\s*/\s*1", stdout)
+
+    def test_impact_json_shape(self, module_config):
+        module_config(preset="full")
+        code, stdout, _stderr = _run("module", "list", "--preset", "standard", "--impact", "--json")
+
+        assert code == 0
+        payload = json.loads(stdout)
+        assert payload["ok"] is True
+        assert {"total", "hidden", "modules", "roles", "tables"} <= set(payload["impact"])
+        assert "config" not in payload
+
+    def test_impact_matches_runtime_filter(self, menu_factory, module_config):
+        """预演口径必须与运行期过滤一致（否则"预演说隐藏 A、实际隐藏 B"）。"""
+
+        from common.core.modules import preview_modules
+        from common.core.permission import filter_menu_queryset
+        from system.models import Menu
+        from system.services.module_impact import module_impact
+
+        directory = menu_factory("integration", menu_type=Menu.MenuChoices.DIRECTORY, path="/integration")
+        menu_factory("Chat", menu_type=Menu.MenuChoices.MENU, path="/chat/index", parent=directory)
+        menu_factory("list:Chat", path="api/chat/room$", method="GET", parent=directory)
+
+        module_config(preset="standard")
+        visible = set(filter_menu_queryset(Menu.objects.all()).values_list("pk", flat=True))
+        runtime_hidden = [row for row in Menu.objects.all() if row.pk not in visible]
+
+        impact = module_impact(preview_modules(preset="standard"))
+        assert impact["hidden"]["pages"] == sum(1 for row in runtime_hidden if row.menu_type == Menu.MenuChoices.MENU)
+        assert impact["hidden"]["permissions"] == sum(
+            1 for row in runtime_hidden if row.menu_type == Menu.MenuChoices.PERMISSION
+        )
+        assert impact["hidden"]["directories"] == sum(
+            1 for row in runtime_hidden if row.menu_type == Menu.MenuChoices.DIRECTORY
+        )
+
+    def test_impact_is_read_only(self, module_config, menu_factory):
+        from common.core.modules import resolve_modules
+        from system.models import Menu
+
+        menu = menu_factory("Chat", menu_type=Menu.MenuChoices.MENU, path="/chat/index")
+
+        module_config(preset="full")
+        code, _stdout, _stderr = _run("module", "list", "--preset", "standard", "--impact")
+        assert code == 0
+
+        menu.refresh_from_db()
+        assert menu.is_active
+        assert resolve_modules().is_full

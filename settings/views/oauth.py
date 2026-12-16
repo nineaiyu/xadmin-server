@@ -12,16 +12,17 @@ from rest_framework.decorators import action
 from common.core.config import SysConfig
 from common.core.response import ApiResponse
 from common.swagger.utils import get_default_response_schema
-from identity.utils.oauth import (
+from identity.contracts import (
+    FLAVOR_PRESETS,
+    FLAVOR_REQUIRED_KEYS,
     REQUIRED_KEYS,
     OAuthError,
+    discovery_metadata,
     get_providers,
     mask_providers,
     probe_authorize_endpoint,
     validate_providers,
 )
-from identity.utils.oauth_flavors import FLAVOR_PRESETS, FLAVOR_REQUIRED_KEYS
-from identity.utils.oidc import discovery_metadata
 from settings.serializers.oauth import OAuthProviderSettingSerializer
 from settings.views.system_config import SystemConfigSettingViewSet
 

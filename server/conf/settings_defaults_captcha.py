@@ -80,7 +80,7 @@ CAPTCHA_CONFIG = {
     "CAPTCHA_ROTATE_SIZE": (240, 240),
     # simplified = 内置 GB2312 一级字库（3755 常用字）；ascii = 字母数字
     "CAPTCHA_CLICK_CHARSET": "simplified",
-    # 背景图库：builtin = 读 captcha/resources/backgrounds/manifest.json（空则程序化）；
+    # 背景图库：builtin = 读 packages/xadmin-auth-extras/captcha/resources/backgrounds/manifest.json（空则程序化）；
     # procedural = 强制程序化；自定义只读目录用 CAPTCHA_ASSET_DIR
     "CAPTCHA_BACKGROUND_PACK": "builtin",
     "CAPTCHA_ASSET_DIR": "",

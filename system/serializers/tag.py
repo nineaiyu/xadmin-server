@@ -12,7 +12,7 @@ from common.core.fields import ColorField
 from common.core.response.validation import trim_required
 from common.core.serializers import BaseModelSerializer
 from system.models.tag import TAGGABLE_MODELS, Tag
-from task.services import DisplayRelatedField
+from task.contracts import DisplayRelatedField
 
 #: 标签颜色白名单（Element Plus 语义色 + 自定义十六进制，前端渲染 tag 用）
 COLOR_PATTERN = r"^#[0-9a-fA-F]{6}$"

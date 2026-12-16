@@ -1,0 +1,93 @@
+{
+  "schemaVersion": 2,
+  "id": "dataset",
+  "name": "数据分析与动态表单",
+  "version": "1.0.0",
+  "kind": "official",
+  "description": "数据分析与动态表单（数据集/仪表盘/大屏/报表/表单采集）",
+  "host": ">=5.1,<6",
+  "sdk": {
+    "backend": ">=1,<2",
+    "frontend": "^1"
+  },
+  "requires": [],
+  "contracts": {
+    "provides": [],
+    "requires": []
+  },
+  "modules": [
+    {
+      "id": "analysis",
+      "name": "数据分析（数据集/仪表盘/报表/大屏）",
+      "level": "optional",
+      "depends": [
+        "core_file",
+        "core_notify",
+        "core_rbac",
+        "task_center"
+      ],
+      "menus": [
+        "DataDashboard",
+        "DataDataset",
+        "DataReport",
+        "DataScreen"
+      ],
+      "permissions": [],
+      "routes": [
+        "^/api/dataset/datasets",
+        "^/api/dataset/dashboards",
+        "^/api/dataset/screens",
+        "^/api/dataset/reports"
+      ],
+      "ws": [
+        "^/ws/screen/",
+        "^/ws/dashboard/"
+      ],
+      "note": "关闭后定时报表周期任务与 ws/screen、ws/dashboard 推送通道一并停止",
+      "owner": "dataset"
+    },
+    {
+      "id": "dform",
+      "name": "表单采集（设计器 / 我的填报 / 表单数据）",
+      "level": "optional",
+      "depends": [
+        "approval",
+        "approval_flow",
+        "core_file",
+        "core_rbac"
+      ],
+      "menus": [
+        "FormDesigner",
+        "FormMySubmission",
+        "FormData"
+      ],
+      "permissions": [],
+      "routes": [
+        "^/api/dataset/dynamic-forms",
+        "^/api/dataset/dynamic-form-submissions",
+        "^/api/dataset/form-data"
+      ],
+      "ws": [],
+      "note": "",
+      "owner": "dataset"
+    }
+  ],
+  "backend": {
+    "apps": [
+      "dataset"
+    ],
+    "appConfigs": [
+      "dataset.apps.DatasetConfig"
+    ],
+    "assembly": "core",
+    "order": 80
+  },
+  "frontend": {},
+  "seeds": [
+    "seeds"
+  ],
+  "data": {
+    "retention": "keep-on-disable",
+    "purge": "explicit"
+  }
+}

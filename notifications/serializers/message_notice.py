@@ -22,8 +22,8 @@ from rest_framework.exceptions import ValidationError
 from common.core.fields import DictChoiceField
 from common.core.filter import get_filter_queryset
 from common.core.serializers import BaseModelSerializer
-from file.services import UploadFile
-from identity.services import UserInfo
+from file.contracts import UploadFile
+from identity.contracts import UserInfo
 from notifications.models import MessageContent
 from notifications.serializers.message_counts import NoticeCountMixin
 

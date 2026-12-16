@@ -13,8 +13,14 @@ from typing import Any
 
 from django.utils.translation import gettext_lazy as _
 
-from ai.services.actions.ai_action_types import ActionSpec, always_available, never_requires_approval
-from ai.services.actions.ai_api_actions import IN_QUERY, api_action, requires_approval_high_risk
+from ai.contracts import (
+    IN_QUERY,
+    ActionSpec,
+    always_available,
+    api_action,
+    never_requires_approval,
+    requires_approval_high_risk,
+)
 from common.core.response import API_SUCCESS_CODE
 from common.utils import get_logger
 

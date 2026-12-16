@@ -1,0 +1,50 @@
+{
+  "schemaVersion": 2,
+  "id": "settings",
+  "name": "系统设置",
+  "version": "1.0.0",
+  "kind": "official",
+  "description": "系统设置模型与设置项管理",
+  "host": ">=5.1,<6",
+  "sdk": {
+    "backend": ">=1,<2",
+    "frontend": "^1"
+  },
+  "requires": [],
+  "contracts": {
+    "provides": [
+      {
+        "name": "Setting",
+        "version": "1"
+      },
+      {
+        "name": "LoginBlockUtil",
+        "version": "1"
+      },
+      {
+        "name": "LoginIpBlockUtil",
+        "version": "1"
+      }
+    ],
+    "requires": []
+  },
+  "modules": [],
+  "backend": {
+    "apps": [
+      "settings"
+    ],
+    "appConfigs": [
+      "settings.apps.SettingsConfig"
+    ],
+    "assembly": "core",
+    "order": 90
+  },
+  "frontend": {},
+  "seeds": [
+    "seeds"
+  ],
+  "data": {
+    "retention": "keep-on-disable",
+    "purge": "explicit"
+  }
+}

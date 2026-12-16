@@ -1,0 +1,54 @@
+{
+  "schemaVersion": 2,
+  "id": "demo",
+  "name": "官方示例",
+  "version": "1.0.0",
+  "kind": "official",
+  "description": "官方示例：图书管理（审批流/二次确认/回收站/变更历史）",
+  "host": ">=5.1,<6",
+  "sdk": {
+    "backend": ">=1,<2",
+    "frontend": "^1"
+  },
+  "requires": [],
+  "contracts": {
+    "provides": [],
+    "requires": []
+  },
+  "modules": [
+    {
+      "id": "demo",
+      "name": "官方示例（图书管理）",
+      "level": "optional",
+      "depends": [],
+      "menus": [
+        "DemoBook"
+      ],
+      "permissions": [],
+      "routes": [
+        "^/api/demo/"
+      ],
+      "ws": [],
+      "note": "演示数据与「示例-自动下架书籍」周期任务条目需用 seed_demo_clean 清理；模块停用只隐藏页面、接口与菜单，不删除数据",
+      "owner": ""
+    }
+  ],
+  "backend": {
+    "apps": [
+      "demo"
+    ],
+    "appConfigs": [
+      "demo.apps.DemoConfig"
+    ],
+    "assembly": "xadmin-apps",
+    "order": 900
+  },
+  "frontend": {},
+  "seeds": [
+    "seeds"
+  ],
+  "data": {
+    "retention": "keep-on-disable",
+    "purge": "explicit"
+  }
+}

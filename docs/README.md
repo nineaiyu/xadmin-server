@@ -36,7 +36,7 @@
 | 菜单维护口径 | [guide/menu-maintenance.md](guide/menu-maintenance.md)：种子 path↔组件目录基本口径 / URL≠目录 例外清单（对账门禁白名单）/ 新增页面规范 |
 | 模块化与裁剪 | [architecture/模块化与功能裁剪.md](architecture/模块化与功能裁剪.md)：三级分层 / 发行预设 / 六层裁剪 / CLI 与管理页 |
 | **二开插件开发** | [guide/plugin-development.md](guide/plugin-development.md)：契约注入（`register_contract` / entry points）/ 应用级扩展点 / 模块声明与发行预设 / 验证清单（可运行样本 `examples/plugins/xadmin-demo-plugin`） |
-| **15 分钟插件（主路径）** | [guide/plugin-15min.md](guide/plugin-15min.md)：`plugin_create` → `plugin_install` → `generate_crud --plugin` → 前端页（`@/sdk/plugin`）→ 自检发布，含 CRUD / 审批终态回写 / AI 受限动作三个可复制模板与错误目录表 |
+| **15 分钟插件（主路径）** | [guide/plugin-15min.md](guide/plugin-15min.md)：`xadmin package create` → `xadmin package install` → `generate_crud --plugin` → 前端页（`@/sdk/plugin`）→ 自检发布，含 CRUD / 审批终态回写 / AI 受限动作三个可复制模板与错误目录表 |
 | 认证扩展 | [architecture/auth-flows.md](architecture/auth-flows.md)（登录 / 注册 / 找回密码全链路、签发与处置两大收口、防枚举口径）、[architecture/mfa.md](architecture/mfa.md)（MFA / 412 协议）、[architecture/oauth-login.md](architecture/oauth-login.md)（第三方登录 / IM 扫码） |
 | 目录同步 | [architecture/ldap-readiness.md](architecture/ldap-readiness.md)、[architecture/scim.md](architecture/scim.md)、[architecture/scim-idp-readiness.md](architecture/scim-idp-readiness.md) |
 | 通知渠道 | [architecture/notification-channels.md](architecture/notification-channels.md)（新增渠道 = 新增一个文件） |
@@ -78,7 +78,7 @@
 
 | 文档 | 内容 |
 |------|------|
-| [adr/README.md](adr/README.md) | **架构决策记录索引（97 篇；ADR-050~055 为废弃草案号，不回收）**——"当时为什么这样选"；新增决策按编号顺延并登记（篇数由 `check_doc_facts.py` 按 `docs/adr/ADR-*.md` 计数守护） |
+| [adr/README.md](adr/README.md) | **架构决策记录索引（102 篇；ADR-050~055 为废弃草案号，不回收）**——"当时为什么这样选"；新增决策按编号顺延并登记（篇数由 `check_doc_facts.py` 按 `docs/adr/ADR-*.md` 计数守护） |
 | [plans/README.md](plans/README.md) | 规划与治理：活跃台账（**工作区级**开发任务总清单 / 长期任务方案 / 触发制任务清单 / 保留任务决策 / 5.0.1 发布清单 + 四域与种子映射 / 验证码实施细则 / 候选提案）；**已完成的一次性方案与审查快照已于 2026-10-27 / 2026-10-30 分批清理**（去向见 [plans/README.md](plans/README.md) 末尾） |
 | [ci-gates.md](ci-gates.md) | **CI 门禁统一清单**：全部流水线门禁与守护测试的登记处（守护语义 / 所在 workflow / 本地复跑；新增门禁必须登记） |
 | [metrics.md](metrics.md) | 基线指标看板（测试 / 体积 / 性能 KPI 基线概览）；历史履历已清理 |

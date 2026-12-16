@@ -11,7 +11,7 @@ app 侧模块声明里的 ``routes`` 与真实路由（``{app}/config.py`` 的 `
 
 边界：只推导 HTTP 路由。WebSocket 通道（``ws_routes``）保持显式声明——WS 准入是
 「声明即拦截」的 fail-closed 语义，不按 ``routing.py`` 自动放宽；内置模块的
-``routes`` 也在 ``common/core/modules/registry.py::MODULES`` 显式声明（其路由挂在
+``routes`` 在各官方 app 的 ``xadmin.json`` 模块声明中显式声明（其路由挂在
 ``server/urls.py``，没有 app 侧 config.py 可推导）。
 """
 

@@ -1,0 +1,106 @@
+{
+  "schemaVersion": 2,
+  "id": "audit",
+  "name": "审计",
+  "version": "1.0.0",
+  "kind": "official",
+  "description": "操作日志、登录日志与数据脱敏",
+  "host": ">=5.1,<6",
+  "sdk": {
+    "backend": ">=1,<2",
+    "frontend": "^1"
+  },
+  "requires": [],
+  "contracts": {
+    "provides": [
+      {
+        "name": "OperationLog",
+        "version": "1"
+      },
+      {
+        "name": "maybe_alert_sensitive_operation",
+        "version": "1"
+      },
+      {
+        "name": "apply_mask",
+        "version": "1"
+      },
+      {
+        "name": "get_mask_rules",
+        "version": "1"
+      },
+      {
+        "name": "record_original_channel_access",
+        "version": "1"
+      },
+      {
+        "name": "ensure_impact_confirmed",
+        "version": "1"
+      },
+      {
+        "name": "impact_for_many",
+        "version": "1"
+      },
+      {
+        "name": "guarded_models",
+        "version": "1"
+      }
+    ],
+    "requires": []
+  },
+  "modules": [
+    {
+      "id": "core_log",
+      "name": "审计与在线（操作日志/登录日志/在线用户）",
+      "level": "core",
+      "depends": [
+        "core_auth",
+        "core_notify",
+        "core_rbac"
+      ],
+      "menus": [],
+      "permissions": [],
+      "routes": [],
+      "ws": [],
+      "note": "",
+      "owner": "audit"
+    },
+    {
+      "id": "datamask",
+      "name": "数据脱敏",
+      "level": "standard",
+      "depends": [
+        "core_log",
+        "core_rbac"
+      ],
+      "menus": [
+        "SystemDataMaskRule"
+      ],
+      "permissions": [],
+      "routes": [
+        "^/api/audit/mask-rules"
+      ],
+      "ws": [],
+      "note": "",
+      "owner": "audit"
+    }
+  ],
+  "backend": {
+    "apps": [
+      "audit"
+    ],
+    "appConfigs": [
+      "audit.apps.AuditConfig"
+    ],
+    "assembly": "core",
+    "order": 30
+  },
+  "frontend": {},
+  "seeds": [
+    "seeds"
+  ],
+  "data": {
+    "retention": "keep-on-disable",
+    "purge": "explicit"
+  }
+}

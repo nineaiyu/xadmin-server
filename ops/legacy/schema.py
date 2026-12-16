@@ -32,7 +32,7 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
-from system.services.migration_ledger import PRE_SPLIT_TABLES
+from system.contracts import PRE_SPLIT_TABLES
 
 CATALOG_VERSION = 1
 

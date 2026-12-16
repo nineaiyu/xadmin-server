@@ -1,0 +1,42 @@
+# xadmin-ai —— AI 平台与知识库（ai）独立分发包
+#
+# 定位：把官方 app ai 以「uv 工作区成员」形态作为独立分发包维护；
+# 导入名保持 `ai`（包目录名 = 导入名，分发名 xadmin-ai）。
+# 版本静态声明，与 ai/xadmin.json 的 version 对齐。
+#
+# 依赖策略：只声明本 app 直接 import 的第三方库（实际锁定版本由 uv.lock 决定）；
+# 根项目以 workspace + editable 消费。
+[project]
+name = "xadmin-ai"
+version = "1.0.0"
+description = "xadmin AI 平台 app（助手/知识库/用量账本/MCP）"
+requires-python = ">=3.14"
+dependencies = [
+    "xadmin-common",
+    "django>=6.0,<7",
+    "djangorestframework>=3.18,<4",
+    "drf-spectacular>=0.30,<1",
+    "django-filter>=26,<27",
+    "celery>=5.6,<6",
+    "asgiref>=3.12,<4",
+    "pgvector>=0.5.1,<1",
+    "requests>=2.34,<3",
+    "pypdf>=6.18,<7",
+    "python-docx>=1.2,<2",
+    "openpyxl>=3.1,<4",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+# wheel 只收 ai 包本体（含 seeds/、xadmin.json 等数据文件）
+[tool.hatch.build.targets.wheel]
+packages = ["ai"]
+
+# sdist 只收包本体与包级元数据
+[tool.hatch.build.targets.sdist]
+include = [
+    "/ai",
+    "/pyproject.toml",
+]

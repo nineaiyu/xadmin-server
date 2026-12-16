@@ -18,7 +18,7 @@ from common.core.filter import get_filter_queryset
 from common.core.modelset import RelationCountMixin
 from common.core.response import ApiResponse
 from common.swagger.utils import get_default_response_schema
-from identity.services import UserRole
+from identity.contracts import UserRole
 from system.models import DataPermission, SystemConfig
 from system.services.permission_preview import (
     get_dept_preview,

@@ -1,0 +1,264 @@
+#!/usr/bin/env python
+# -*- coding:utf-8 -*-
+"""统一包 CLI 动作实现：list / show / validate（只读，不访问数据库）。"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+from django.conf import settings
+
+from common.core.package import (
+    MANIFEST_FILENAME,
+    PackageManifestError,
+    Problem,
+    discover_package_records,
+    load_package_manifest,
+    package_dict,
+    validate_package_manifest,
+    validate_package_registry,
+)
+from common.plugin_sdk import PLUGIN_SDK_VERSION
+
+from .output import CliResult, format_problem, format_table, problem_to_dict, problems_to_error_lines
+from .package_create import run_create
+
+
+def _resolve_host(options: dict[str, Any]) -> str:
+    host = options.get("host")
+    if host:
+        return str(host)
+    return str(getattr(settings, "VERSION", "") or "").strip()
+
+
+def _not_found_problem(target: str, label: str = "package") -> Problem:
+    return Problem(code="XADM-PKG-301", message=f"未找到 {label}：{target}", package=target)
+
+
+def _package_table(packages: list[dict[str, Any]]) -> str:
+    columns = ("ID", "名称", "版本", "类型", "来源", "APPS", "模块数", "已注册")
+    rows = [
+        (
+            str(item["id"]),
+            str(item["name"]),
+            str(item["version"]),
+            str(item["kind"]),
+            str(item["source"]),
+            ",".join(str(app) for app in item["apps"]) or "-",
+            str(len(item["modules"])),
+            "是" if item["registered"] else "否",
+        )
+        for item in packages
+    ]
+    return format_table(columns, rows)
+
+
+def run_list(options: dict[str, Any]) -> CliResult:
+    records = discover_package_records()
+    problems = validate_package_registry(records, host_version=_resolve_host(options))
+    kind = options.get("kind")
+    source = options.get("source")
+    selected = [
+        record
+        for record in records
+        if (not kind or record.manifest.kind == kind) and (not source or record.source == source)
+    ]
+    packages = [package_dict(record) for record in selected]
+    payload = {
+        "ok": not problems,
+        "count": len(packages),
+        "packages": packages,
+        "problems": [problem_to_dict(problem) for problem in problems],
+    }
+    result = CliResult(payload=payload, exit_code=0 if not problems else 1)
+    result.error_lines.extend(problems_to_error_lines(problems))
+    if options.get("json_output"):
+        return result
+    if packages:
+        result.lines.append(f"[xadmin package list] 发现 {len(packages)} 个包")
+        result.lines.append(_package_table(packages))
+    else:
+        result.lines.append("未发现包（请检查已安装 app 的 xadmin.json 清单或 xadmin.packages entry point）")
+    return result
+
+
+def _show_lines(dto: dict[str, Any]) -> list[str]:
+    sdk = dto["sdk"]
+    lines = [
+        f"[xadmin package show] {dto['id']}",
+        f"名称：{dto['name']}",
+        f"版本：{dto['version']}",
+        f"类型：{dto['kind']}",
+        f"来源：{dto['source']}",
+        f"入口：{dto['entry'] or '-'}",
+        f"清单：{dto['manifest_path'] or '-'}",
+        f"宿主约束：{dto['host'] or '-'}",
+        f"SDK：backend={sdk['backend'] or '-'}，frontend={sdk['frontend'] or '-'}",
+        f"APPS：{','.join(str(app) for app in dto['apps']) or '-'}",
+        f"已注册：{'是' if dto['registered'] else '否'}",
+    ]
+    if dto["description"]:
+        lines.append(f"描述：{dto['description']}")
+    modules = dto["modules"]
+    if not modules:
+        lines.append("模块：（无）")
+        return lines
+    rows = [
+        (
+            str(module["id"]),
+            str(module["name"]),
+            str(module["level"]),
+            ",".join(str(dep) for dep in module["depends"]) or "-",
+            str(module["owner"] or "-"),
+        )
+        for module in modules
+    ]
+    lines.append(format_table(("模块ID", "名称", "等级", "依赖", "归属"), rows))
+    return lines
+
+
+def run_show(options: dict[str, Any]) -> CliResult:
+    package_id = str(options.get("package_id") or "")
+    record = next((item for item in discover_package_records() if item.manifest.id == package_id), None)
+    if record is None:
+        problem = _not_found_problem(package_id)
+        missing_payload: dict[str, Any] = {
+            "ok": False,
+            "package": None,
+            "problems": [problem_to_dict(problem)],
+        }
+        result = CliResult(payload=missing_payload, exit_code=1)
+        result.error_lines.append(format_problem(problem))
+        return result
+    dto = package_dict(record)
+    payload: dict[str, Any] = {"ok": True, "package": dto, "modules": dto["modules"], "problems": []}
+    result = CliResult(payload=payload)
+    if not options.get("json_output"):
+        result.lines.extend(_show_lines(dto))
+    return result
+
+
+def _validate_single_path(raw_path: str, host: str) -> tuple[list[Problem], int]:
+    try:
+        manifest = load_package_manifest(raw_path)
+    except PackageManifestError as exc:
+        return [Problem(code=exc.code, message=str(exc), path=raw_path)], 1
+    manifest_file = str(Path(manifest.root) / MANIFEST_FILENAME)
+    problems = validate_package_manifest(manifest, host_version=host, sdk_backend_version=PLUGIN_SDK_VERSION)
+    mapped = [
+        Problem(
+            code=problem.code,
+            message=problem.message,
+            package=problem.package,
+            module=problem.module,
+            path=problem.path or manifest_file,
+        )
+        for problem in problems
+    ]
+    return mapped, 1
+
+
+def run_validate(options: dict[str, Any]) -> CliResult:
+    host = _resolve_host(options)
+    raw_path = options.get("path")
+    if raw_path:
+        problems, checked = _validate_single_path(str(raw_path), host)
+        target_label = str(raw_path)
+    else:
+        records = discover_package_records()
+        problems = validate_package_registry(records, host_version=host)
+        checked = len(records)
+        target_label = "注册表"
+    payload = {
+        "ok": not problems,
+        "checked": checked,
+        "problems": [problem_to_dict(problem) for problem in problems],
+    }
+    result = CliResult(payload=payload, exit_code=0 if not problems else 1)
+    result.error_lines.extend(problems_to_error_lines(problems))
+    if not options.get("json_output"):
+        status = "通过" if not problems else "失败"
+        result.lines.append(
+            f"[xadmin package validate] {target_label}：校验 {checked} 个，问题 {len(problems)} 个（{status}）"
+        )
+    return result
+
+
+def run_contracts(options: dict[str, Any]) -> CliResult:
+    from .contracts import run_contracts_command
+
+    return run_contracts_command(options)
+
+
+def run_seeds(options: dict[str, Any]) -> CliResult:
+    from .seeds import run_seeds_command
+
+    return run_seeds_command(options)
+
+
+def run_build(options: dict[str, Any]) -> CliResult:
+    from .package_build import run_package_build_command
+
+    return run_package_build_command(options)
+
+
+def run_verify(options: dict[str, Any]) -> CliResult:
+    from .package_build import run_package_verify_command
+
+    return run_package_verify_command(options)
+
+
+def run_upgrade(options: dict[str, Any]) -> CliResult:
+    from .package_lifecycle import run_package_upgrade_command
+
+    return run_package_upgrade_command(options)
+
+
+def run_remove(options: dict[str, Any]) -> CliResult:
+    from .package_lifecycle import run_package_remove_command
+
+    return run_package_remove_command(options)
+
+
+def run_purge(options: dict[str, Any]) -> CliResult:
+    from .package_purge import run_package_purge_command
+
+    return run_package_purge_command(options)
+
+
+def run_restore(options: dict[str, Any]) -> CliResult:
+    from .package_purge import run_package_restore_command
+
+    return run_package_restore_command(options)
+
+
+_HANDLERS: dict[str, Callable[[dict[str, Any]], CliResult]] = {
+    "list": run_list,
+    "show": run_show,
+    "validate": run_validate,
+    "create": run_create,
+    "contracts": run_contracts,
+    "seeds": run_seeds,
+    "build": run_build,
+    "verify": run_verify,
+    "upgrade": run_upgrade,
+    "remove": run_remove,
+    "purge": run_purge,
+    "restore": run_restore,
+}
+
+
+def run_package_command(action: str, options: dict[str, Any]) -> CliResult:
+    """按 action 分发 package 子命令并返回统一结果对象。"""
+
+    handler = _HANDLERS.get(action)
+    if handler is None:
+        problem = Problem(code="XADM-PKG-001", message=f"未知子命令：{action}")
+        return CliResult(
+            payload={"ok": False, "problems": [problem_to_dict(problem)]},
+            error_lines=[format_problem(problem)],
+            exit_code=2,
+        )
+    return handler(options)

@@ -13,8 +13,8 @@ from common.celery.routing import celery_task_route
 from ..const import CONFIG, VERSION
 from .base import CACHES, CELERY_BROKER_CACHE_ID, REDIS_HOST, REDIS_PASSWORD, REDIS_PORT, SECRET_KEY
 
-# 平台版本号暴露为 Django setting：插件清单的 host 兼容性校验由内核读取
-# （common/core/plugin_manifest.py 经 settings 契约访问器消费）；事实源仍是 server/const.py。
+# 平台版本号暴露为 Django setting：包清单的 host 兼容性校验由内核读取
+# （common/core/package/manifest.py 经 settings 契约访问器消费）；事实源仍是 server/const.py。
 VERSION = VERSION
 
 REST_FRAMEWORK = {

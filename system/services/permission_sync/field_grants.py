@@ -12,7 +12,7 @@ from typing import Any
 from django.db import transaction
 
 from common.utils import get_logger
-from identity.services import UserRole
+from identity.contracts import UserRole
 from system.models import Menu, ModelLabelField
 
 from .binding import _role_bindings_by_menu, model_field_nodes

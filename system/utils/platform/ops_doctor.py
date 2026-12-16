@@ -98,7 +98,7 @@ def report_stale_module_periodic_tasks(report: Any, detail_limit: int) -> None:
 
     from common.celery.decorator import get_register_period_tasks
     from common.core.modules import resolve_modules
-    from task.services.periodic import ensure_tasks_registered
+    from task.contracts import ensure_tasks_registered
 
     try:
         from django_celery_beat.models import PeriodicTask

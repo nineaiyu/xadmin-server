@@ -24,7 +24,7 @@ from typing import Any
 from django.utils import timezone
 from rest_framework_simplejwt.tokens import RefreshToken
 
-from audit.services import UserLoginLog
+from audit.contracts import UserLoginLog
 from common.utils import get_logger
 from identity.utils.auth import get_token_lifetime
 from identity.utils.session import bind_session_claim, register_user_session

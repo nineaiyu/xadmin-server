@@ -11,7 +11,7 @@
         --with-seeds --sync
 
 生成 ``{app}/modules.py``（模块级 ``MODULES`` 声明），随 app 安装自动纳入
-``python manage.py modules`` 清单与 config.yml 裁剪体系，无需改动本项目源码。
+``python manage.py xadmin module list`` 清单与 config.yml 裁剪体系，无需改动本项目源码。
 只写目标 app 自己的文件，不修改 core 的任何代码。
 
 ``--with-seeds`` 一并生成种子四件套骨架（manifest/menu/menumeta/空字段容器）
@@ -30,7 +30,7 @@ from django.apps import apps
 from django.core.management import call_command
 from django.core.management.base import BaseCommand, CommandError
 
-from common.core.modules import CORE, MODULES, module_id_conflict, render_modules_source
+from common.core.modules import CORE, all_module_specs, module_id_conflict, render_modules_source
 from system.services.module_scaffold import render_seed_skeleton
 
 
@@ -75,7 +75,7 @@ class Command(BaseCommand):
             raise CommandError("--with-seeds/--sync 需要至少一个 --menu（页面根骨架与权限点父菜单都由它承载）")
 
         # 声明了菜单根时提示：菜单 name 必须是种子/库中真实存在的，否则裁剪不生效
-        known_menus = {name for spec in MODULES for name in spec.menus}
+        known_menus = {name for spec in all_module_specs() for name in spec.menus}
         unknown_menus = [name for name in options["menu"] if name not in known_menus]
 
         target = os.path.join(app_config.path, "modules.py")
@@ -119,7 +119,7 @@ class Command(BaseCommand):
         self.stdout.write("  1) 业务代码：models / serializers / views（可用 devtools 代码生成）")
         if not options["with_seeds"]:
             self.stdout.write("  2) 种子：<app>/seeds/ 登记 menu/manifest（或改用 --with-seeds 自动生成骨架）")
-        self.stdout.write(f"  3) 验证：python manage.py modules  # 清单中应出现 {module_id}")
+        self.stdout.write(f"  3) 验证：python manage.py xadmin module list  # 清单中应出现 {module_id}")
         self.stdout.write("  4) 裁剪：config.yml 配 MODULE_PRESET / MODULE_DISABLE，重启生效")
         self.stdout.write("  5) 参考：docs/architecture/模块化与功能裁剪.md §七/§九")
 

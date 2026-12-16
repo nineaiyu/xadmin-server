@@ -265,7 +265,19 @@ def _filename(model: str) -> str:
 def _layer_file(base: Path, app: str, filename: str) -> Path:
     if app == PLATFORM:
         return base / "loadjson" / filename
-    return base / app / "seeds" / filename
+    return _app_dir(base, app) / "seeds" / filename
+
+
+def _app_dir(base: Path, app: str) -> Path:
+    """应用层目录：已注册 app 按其源码相对路径映射到 ``base``（工作区成员在 packages/ 内）。"""
+    from django.apps import apps as django_apps
+
+    try:
+        config = django_apps.get_app_config(app)
+        relative = Path(config.path).resolve().relative_to(Path(settings.PROJECT_DIR).resolve())
+    except (LookupError, ValueError):
+        return base / app
+    return base / relative
 
 
 def sync_manifest(

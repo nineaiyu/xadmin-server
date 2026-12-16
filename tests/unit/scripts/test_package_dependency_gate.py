@@ -98,6 +98,11 @@ class TestDependencyScan:
         write(tmp_path, "gamma/mod.py", "from beta.services import a\n")
         assert gate.scan() == {}
 
+    def test_workspace_member_app_scanned_by_package_path(self, gate, tmp_path):
+        write(tmp_path, "packages/xadmin-gamma/gamma/apps.py", "")
+        write(tmp_path, "packages/xadmin-gamma/gamma/views.py", "from beta.services import a\n")
+        assert gate.scan() == {("packages/xadmin-gamma/gamma/views.py", "beta.services"): 1}
+
 
 class TestDependencyGate:
     def test_new_violation_fails_with_location(self, gate, tmp_path, capsys):
@@ -232,3 +237,15 @@ class TestBaselineUpdate:
 
         assert gate.main(["--update-baseline"]) == 1
         assert "基线更新失败" in capsys.readouterr().out
+
+
+class TestRepositoryBaselineIsEmpty:
+    """真实仓库基线已归零：扫描面无跨 app services/utils/sdk 顶层依赖。"""
+
+    def test_baseline_entries_empty(self):
+        gate = load_gate("package_dependency_gate_repo_baseline", "check_package_dependencies")
+        assert gate.load_baseline() == {}
+
+    def test_repo_scan_is_empty(self):
+        gate = load_gate("package_dependency_gate_repo_scan", "check_package_dependencies")
+        assert gate.scan() == {}

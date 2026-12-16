@@ -16,7 +16,7 @@ from django.utils.translation import gettext_lazy as _
 from common.utils.request import get_browser, get_request_ip
 from common.utils.timezone import local_now_display
 from identity.services import get_active_superuser_queryset
-from notifications.services import BACKEND, SystemMessage, SystemMsgSubscription, UserMessage, register_message
+from notifications.contracts import BACKEND, SystemMessage, SystemMsgSubscription, UserMessage, register_message
 
 __all__ = [
     "DifferentCityLoginMessage",

@@ -143,7 +143,7 @@ def _sms_channel_reason(scenario_switch_key: str) -> str | None:
 def _login_capabilities() -> dict[str, Any]:
     """登录页能力清单（惰性 import:identity 侧大量 import settings.services,
     模块级互引会成环;函数级惰性 import 是跨 app 门禁的官方逃生门）。"""
-    from identity.services.auth_capabilities import build_login_capabilities
+    from identity.contracts import build_login_capabilities
 
     return build_login_capabilities()
 

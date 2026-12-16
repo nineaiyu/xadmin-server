@@ -48,11 +48,32 @@ class BaselineError(Exception):
     """基线文件缺失 / 不可读 / 格式非法时的可读错误。"""
 
 
+def discover_app_dirs(root: Path | None = None) -> dict[str, Path]:
+    """按目录约定发现一级 Django 应用：app label → 应用目录。
+
+    兼容根目录内置 app 与 ``packages/xadmin-<dist>/<app>/`` 工作区成员。
+    """
+
+    base = REPO_ROOT if root is None else Path(root)
+    if not base.is_dir():
+        return {}
+    mapping: dict[str, Path] = {}
+    for path in base.iterdir():
+        if path.is_dir() and (path / "apps.py").is_file():
+            mapping.setdefault(path.name, path)
+    for path in sorted(base.glob("packages/*/*")):
+        # 内核包（packages/xadmin-common/common）属框架层，不在业务 app 依赖门禁扫描面内
+        if path.parent.name == "xadmin-common":
+            continue
+        if path.is_dir() and (path / "apps.py").is_file():
+            mapping.setdefault(path.name, path)
+    return mapping
+
+
 def discover_apps(root: Path | None = None) -> set[str]:
     """按目录约定发现一级 Django 应用（含 apps.py 的仓库根目录）。"""
 
-    base = REPO_ROOT if root is None else Path(root)
-    return {path.name for path in base.iterdir() if path.is_dir() and (path / "apps.py").is_file()}
+    return set(discover_app_dirs(root))
 
 
 def _iter_top_level_imports(node: ast.AST) -> Iterator[ast.Import | ast.ImportFrom]:
@@ -108,10 +129,11 @@ def scan(root: Path | None = None) -> dict[tuple[str, str], int]:
     """扫描全部一级 app，返回 {(相对路径, 目标模块): 计数}。"""
 
     base = REPO_ROOT if root is None else Path(root)
-    apps = discover_apps(base)
+    dirs = discover_app_dirs(base)
+    apps = set(dirs)
     result: dict[tuple[str, str], int] = {}
     for app in sorted(apps):
-        app_dir = base / app
+        app_dir = dirs[app]
         if not app_dir.is_dir():
             continue
         for path in sorted(app_dir.rglob("*.py")):

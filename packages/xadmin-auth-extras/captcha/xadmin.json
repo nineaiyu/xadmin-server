@@ -1,0 +1,37 @@
+{
+  "schemaVersion": 2,
+  "id": "captcha",
+  "name": "验证码",
+  "version": "1.0.0",
+  "kind": "official",
+  "description": "图形与行为验证码签发、校验与观测",
+  "host": ">=5.1,<6",
+  "sdk": {
+    "backend": ">=1,<2",
+    "frontend": "^1"
+  },
+  "requires": [],
+  "contracts": {
+    "provides": [],
+    "requires": []
+  },
+  "modules": [],
+  "backend": {
+    "apps": [
+      "captcha"
+    ],
+    "appConfigs": [
+      "captcha.apps.CaptchaConfig"
+    ],
+    "assembly": "core",
+    "order": 120
+  },
+  "frontend": {},
+  "seeds": [
+    "seeds"
+  ],
+  "data": {
+    "retention": "keep-on-disable",
+    "purge": "explicit"
+  }
+}

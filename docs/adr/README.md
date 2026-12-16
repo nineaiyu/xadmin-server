@@ -113,3 +113,8 @@
 | [ADR-101](ADR-101-auth-cookie-dual-mode.md) | 已交付 | 登录态 token 承载双模式（取代 ADR-099）：AUTH_COOKIE_HTTPONLY 开关化 HttpOnly Cookie + 响应体剥离，X-Auth-Mode 标记判定，分阶段上线/回滚 |
 | [ADR-102](ADR-102-media-visibility-contract.md) | 已接受 | 媒体可见性契约：模型图片站内公开（原图与缩略图不做记录级数据权限），敏感图片禁用 ProcessedImageField |
 | [ADR-103](ADR-103-migration-baseline-rebuild-and-upgrade-paths.md) | 已接受 | 迁移基线同名重写后的存量库升级口径（归并既有决策）：5.0.0 ~ 5.0.2 库**当前**清库重建 + 回灌（有数据损失面）、切分前 4.x 库按 `legacy-inplace-capable` 原地升级、账本认领退居兼容 no-op；`upgrade_check` 新增定长 varchar 列定义漂移检查 |
+| [ADR-104](ADR-104-package-module-architecture.md) | 已接受 | 目标包/模块架构与统一 Package 规范：Kernel + Package/Module/Manifest/Contract/Capability/Distro 同一模型；跨包只走契约/SPI/事件；不改存量身份（app_label/表/URL/权限码/任务名）；Phase 0~4 分期与 legacy 仅过渡 |
+| [ADR-105](ADR-105-unified-manifest-and-compatibility.md) | 已接受 | 统一清单 `xadmin.json`（schemaVersion 2）与兼容策略：`modules[].note`/`backend.{appConfigs,assembly,order}` 扩展、宿主/包/SDK/契约三套版本语义、fail-fast 校验点与 `XADM-PKG-xxx` 问题码、发现与模块来源规则 |
+| [ADR-106](ADR-106-frontend-runtime-extension-security.md) | 已接受 | 前端 runtime 扩展包安全模型：同源受控 ESM 扩展包（非 Module Federation）+ import map 共享运行时；清单/版本/路径/SHA-256 校验与错误码 `XADM-EXT-xxx`；失败隔离、默认关闭开关、版本切换回滚、CSP/作用域样式与权限边界 |
+| [ADR-107](ADR-107-distro-lock-offline-package-signing.md) | 已接受 | 发行 Distro / `xadmin.lock` / 离线 `.xadminpkg` / 安装器 profile 与签名校验策略：确定性锁与清单指纹、归档布局与 Ed25519 签名、升级前预检与备份回滚原则、镜像/离线介质分发口径 |
+| [ADR-108](ADR-108-seed-declaration-and-package-data-retention.md) | 已接受 | 种子声明化与包归属对账（`XADM-SEED-001~005`）及包生命周期数据语义：disable/remove 保留数据、purge 显式备份+审计+dry-run、expand-contract 迁移约束与包降级保护 |

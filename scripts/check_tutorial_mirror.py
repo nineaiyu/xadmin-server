@@ -93,9 +93,32 @@ TOOL_PARAMS = {
     "--version",
 }
 
-# 只匹配仓库根下的 demo/ 路径：`tests/integration/demo/...` 是测试目录，不是 app 路径
-DEMO_SERVER_RE = re.compile(r"(?<![\w/.-])(demo/[a-zA-Z0-9_/]+\.py)\b")
+# 只匹配仓库根下的 app 路径：`tests/integration/demo/...` 是测试目录，不是 app 路径
+APP_SERVER_RE = re.compile(
+    r"(?<![\w/.-])((?:demo|devtools|message|dataset|ai|approval|mfa|captcha)/[a-zA-Z0-9_/]+\.py)\b"
+)
 DEMO_CLIENT_RE = re.compile(r"(?<![\w/.-])(src/views/demo/[a-zA-Z0-9_/]*)")
+# 官方 app 已迁出为 workspace 成员：文档仍按旧顶层路径引用，落盘校验时按别名映射到新路径
+APP_PATH_ALIASES = {
+    "demo/": "packages/xadmin-demo/demo/",
+    "devtools/": "packages/xadmin-devtools/devtools/",
+    "message/": "packages/xadmin-chat/message/",
+    "dataset/": "packages/xadmin-dataset/dataset/",
+    "ai/": "packages/xadmin-ai/ai/",
+    "approval/": "packages/xadmin-approval/approval/",
+    "mfa/": "packages/xadmin-auth-extras/mfa/",
+    "captcha/": "packages/xadmin-auth-extras/captcha/",
+}
+
+
+def _resolve_app_alias(candidate: str) -> str | None:
+    """旧顶层 app 路径 → workspace 包内新路径；无匹配返回 None。"""
+    for old, new in APP_PATH_ALIASES.items():
+        if candidate.startswith(old):
+            return new + candidate[len(old) :]
+    return None
+
+
 MANAGE_CMD_RE = re.compile(r"manage\.py\s+([a-z_][a-z0-9_]*)")
 PARAM_RE = re.compile(r"(?<![\w-])(--[a-z][a-z0-9-]*)")
 
@@ -162,11 +185,12 @@ def collect_violations(root: Path = REPO_ROOT, client_root: Path | None = None, 
         if not path.is_file():
             continue
         text = path.read_text(encoding="utf-8")
-        # 1) demo 路径
-        for pattern in (DEMO_SERVER_RE, DEMO_CLIENT_RE):
+        # 1) 官方 app 路径
+        for pattern in (APP_SERVER_RE, DEMO_CLIENT_RE):
             for matched in pattern.finditer(text):
                 candidate = matched.group(1)
-                if (root / candidate).exists():
+                alias = _resolve_app_alias(candidate)
+                if (root / candidate).exists() or (alias is not None and (root / alias).exists()):
                     continue
                 is_client_path = candidate.startswith("src/")
                 if is_client_path and client_exists and (client / candidate).exists():

@@ -1,0 +1,163 @@
+#!/usr/bin/env python
+# -*- coding:utf-8 -*-
+"""``xadmin package build / verify`` 实现：离线包归档、摘要输出与退出码。"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+from common.core.package import (
+    MANIFEST_FILENAME,
+    PackageManifestError,
+    Problem,
+    load_package_manifest,
+    validate_package_manifest,
+)
+
+from .output import CliResult, problem_to_dict, problems_to_error_lines
+from .package_archive import ArchiveVerifyResult, build_archive, verify_archive
+
+
+def _build_payload(
+    *,
+    ok: bool,
+    package_id: str = "",
+    version: str = "",
+    output: str | None = None,
+    files: int = 0,
+    checksum: str = "",
+    signature: str = "none",
+    problems: list[Problem] | None = None,
+) -> dict[str, Any]:
+    return {
+        "ok": ok,
+        "package_id": package_id,
+        "version": version,
+        "output": output,
+        "files": files,
+        "checksum": checksum,
+        "signature": signature,
+        "problems": [problem_to_dict(problem) for problem in (problems or [])],
+    }
+
+
+def _build_failure(problems: list[Problem], package_id: str = "", version: str = "") -> CliResult:
+    payload = _build_payload(ok=False, package_id=package_id, version=version, problems=problems)
+    return CliResult(payload=payload, error_lines=problems_to_error_lines(problems), exit_code=1)
+
+
+def _manifest_problems(manifest: Any) -> list[Problem]:
+    manifest_file = str(Path(manifest.root) / MANIFEST_FILENAME)
+    return [
+        Problem(
+            code=item.code,
+            message=item.message,
+            package=item.package or manifest.id,
+            module=item.module,
+            path=item.path or manifest_file,
+        )
+        for item in validate_package_manifest(manifest)
+    ]
+
+
+def run_package_build_command(options: dict[str, Any]) -> CliResult:
+    """``xadmin package build <package_dir> --output <file>``：构建确定性归档。"""
+
+    raw_path = str(options.get("package_dir") or "")
+    output = str(options.get("output") or "")
+    if not output:
+        return _build_failure([Problem(code="XADM-PKG-001", message="缺少 --output 输出路径", path=raw_path)])
+    try:
+        manifest = load_package_manifest(raw_path)
+    except PackageManifestError as exc:
+        return _build_failure([Problem(code=exc.code, message=str(exc), path=raw_path)])
+    validation = _manifest_problems(manifest)
+    if validation:
+        return _build_failure(validation, manifest.id, manifest.version)
+    target = Path(output)
+    if target.exists() and not bool(options.get("force")):
+        problem = Problem(
+            code="XADM-PKG-404",
+            message=f"输出路径已存在：{target}（使用 --force 覆盖）",
+            package=manifest.id,
+            path=str(target),
+        )
+        return _build_failure([problem], manifest.id, manifest.version)
+    sign_raw = options.get("sign_key")
+    sign_key = Path(str(sign_raw)) if sign_raw else None
+    archive, problems = build_archive(manifest, sign_key=sign_key)
+    if problems or archive is None:
+        return _build_failure(problems, manifest.id, manifest.version)
+    try:
+        target.write_bytes(archive.data)
+    except OSError as exc:
+        problem = Problem(
+            code="XADM-PKG-001",
+            message=f"写入归档失败：{exc}",
+            package=manifest.id,
+            path=str(target),
+        )
+        return _build_failure([problem], manifest.id, manifest.version)
+    payload = _build_payload(
+        ok=True,
+        package_id=manifest.id,
+        version=manifest.version,
+        output=str(target),
+        files=archive.files,
+        checksum=archive.checksum,
+        signature=archive.signature,
+    )
+    result = CliResult(payload=payload)
+    if not options.get("json_output"):
+        result.lines.extend(
+            [
+                "[xadmin package build] 已生成离线包",
+                f"  包：{manifest.id} {manifest.version}",
+                f"  文件数：{archive.files}",
+                f"  签名：{archive.signature}",
+                f"  校验和：{archive.checksum}",
+                f"  输出：{target}",
+            ]
+        )
+    return result
+
+
+def _verify_payload(verified: ArchiveVerifyResult) -> dict[str, Any]:
+    return {
+        "ok": not verified.problems,
+        "package_id": verified.package_id,
+        "version": verified.version,
+        "files": verified.files,
+        "checksums_ok": verified.checksums_ok,
+        "signature": verified.signature,
+        "signature_ok": verified.signature_ok,
+        "problems": [problem_to_dict(problem) for problem in verified.problems],
+    }
+
+
+def run_package_verify_command(options: dict[str, Any]) -> CliResult:
+    """``xadmin package verify <file> [--key <pubkey>]``：校验归档完整性与签名。"""
+
+    raw_path = str(options.get("file") or "")
+    key_raw = options.get("key")
+    key_path = Path(str(key_raw)) if key_raw else None
+    verified = verify_archive(Path(raw_path), key_path=key_path)
+    ok = not verified.problems
+    result = CliResult(payload=_verify_payload(verified), exit_code=0 if ok else 1)
+    result.error_lines.extend(problems_to_error_lines(verified.problems))
+    if not options.get("json_output") and ok:
+        if verified.signature == "none":
+            signature_text = "无"
+        else:
+            signature_text = f"ed25519（{'通过' if verified.signature_ok else '失败'}）"
+        result.lines.extend(
+            [
+                f"[xadmin package verify] {raw_path}：通过",
+                f"  包：{verified.package_id} {verified.version}",
+                f"  文件数：{verified.files}",
+                f"  校验和：{'一致' if verified.checksums_ok else '不一致'}",
+                f"  签名：{signature_text}",
+            ]
+        )
+    return result

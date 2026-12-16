@@ -1,0 +1,36 @@
+# xadmin-demo —— 官方示例（demo）独立分发包
+#
+# 定位：把官方 app demo 以「uv 工作区成员」形态作为独立分发包维护；
+# 导入名保持 `demo`（包目录名 = 导入名，分发名 xadmin-demo）。
+# 版本静态声明，与 demo/xadmin.json 的 version 对齐。
+#
+# 依赖策略：只声明本 app 直接 import 的第三方库（实际锁定版本由 uv.lock 决定）；
+# 根项目以 workspace + editable 消费。
+[project]
+name = "xadmin-demo"
+version = "1.0.0"
+description = "xadmin 官方示例 app（图书管理示例）"
+requires-python = ">=3.14"
+dependencies = [
+    "xadmin-common",
+    "django>=6.0,<7",
+    "djangorestframework>=3.18,<4",
+    "django-filter>=26,<27",
+    "pilkit>=3,<4",
+    "celery>=5.6,<6",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+# wheel 只收 demo 包本体（含 seeds/、xadmin.json 等数据文件）
+[tool.hatch.build.targets.wheel]
+packages = ["demo"]
+
+# sdist 只收包本体与包级元数据
+[tool.hatch.build.targets.sdist]
+include = [
+    "/demo",
+    "/pyproject.toml",
+]

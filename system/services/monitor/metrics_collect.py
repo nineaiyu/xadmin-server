@@ -220,7 +220,7 @@ def collect_task_health(days: int | None = None) -> Any:
     """
     from django.db.models import Count, Q
 
-    from task.services import TaskExecution
+    from task.contracts import TaskExecution
 
     if days is None:
         days = TASK_HEALTH_WINDOW_DAYS

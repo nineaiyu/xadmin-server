@@ -103,7 +103,7 @@ def sync_builtin_roles() -> int:
     不存在 → 新建。字段无变化时跳过落库（避免每次 migrate 触发 post_save 信号噪声）。
     """
     from identity.models import UserRole
-    from system.services import Menu
+    from system.contracts import Menu
 
     changed = 0
     for spec in BUILTIN_ROLES:
@@ -177,7 +177,7 @@ def _with_active_ancestors(menus: list[Any]) -> list[Any]:
     父链穿过停用节点继续向上，避免在停用目录处断链。
     """
 
-    from system.services import Menu
+    from system.contracts import Menu
 
     parent_by_id = dict(Menu.objects.filter(deleted_at__isnull=True).values_list("id", "parent_id"))
     active_ids = set(Menu.objects.filter(deleted_at__isnull=True, is_active=True).values_list("id", flat=True))
@@ -201,7 +201,7 @@ def _fill_builtin_role_fields(role: Any, code: Any) -> int:
     手工分配的内置职能角色无法静态列举白名单，缺口会让成员打开页面整块空白。
     只补缺口（管理员在角色页收敛字段后不回写）。返回 1 表示有变更，0 表示已就绪。
     """
-    from system.services.permission_sync import fill_field_permissions
+    from system.contracts import fill_field_permissions
 
     if not role.menu.exists():
         return 0
@@ -221,7 +221,7 @@ def _ensure_role_fields(role: Any, model_names: Any) -> None:
     目录与页面不承载字段面：给它们建白名单行既无消费方，也会让「白名单行数
     = 已授权权限点数」的守护口径失真。
     """
-    from system.services import FieldPermission, Menu, ModelLabelField
+    from system.contracts import FieldPermission, Menu, ModelLabelField
 
     all_fields = []
     for name in model_names:

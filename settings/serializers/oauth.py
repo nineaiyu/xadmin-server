@@ -10,7 +10,7 @@ from typing import Any
 
 from rest_framework import serializers
 
-from identity.utils.oauth import validate_providers
+from identity.contracts import validate_providers
 
 
 class OAuthProviderSettingSerializer(serializers.Serializer):

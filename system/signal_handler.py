@@ -41,7 +41,7 @@ M2M_CHANGED_ACTIONS = ("post_add", "post_remove", "post_clear")
 @receiver([post_save, pre_delete], sender=Menu)  # type: ignore[untyped-decorator]  # 第三方装饰器（celery / django / DRF）无类型存根：函数自身标注完整，此处不因装饰器降级
 def clean_cache_handler(sender: Any, instance: Any, **kwargs: Any) -> None:
     from common.core.modelset.metadata import invalidate_metadata_payload_cache
-    from identity.services import invalidate_menu_user_caches
+    from identity.contracts import invalidate_menu_user_caches
 
     invalidate_menu_user_caches([instance])
     invalidate_metadata_payload_cache()
@@ -62,7 +62,7 @@ def clean_menu_meta_cache_handler(sender: Any, instance: Any, **kwargs: Any) -> 
     except Exception:  # noqa: BLE001 Meta 未绑定菜单 / 菜单已删除
         menu = None
     if menu is not None:
-        from identity.services import invalidate_menu_user_caches
+        from identity.contracts import invalidate_menu_user_caches
 
         invalidate_menu_user_caches([menu])
         logger.info(f"invalid menu meta cache {instance}")

@@ -1,6 +1,6 @@
 #!/usr/bin/env python
 # -*- coding:utf-8 -*-
-"""统一包注册表：清单发现（v2 / v1 legacy / 内置 app）与注册表级校验入口。"""
+"""统一包注册表：清单发现（已安装 app / entry point / 官方包补全）与注册表级校验入口。"""
 
 from __future__ import annotations
 
@@ -10,9 +10,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from common.settings_contract import kernel_required_setting
 from common.utils import get_logger
 
-from .legacy import iter_legacy_v1_manifests, legacy_builtin_manifests
+from .assembly import official_manifest_files
 from .manifest import (
     MANIFEST_FILENAME,
     PACKAGE_ENTRY_POINT_GROUP,
@@ -161,42 +162,35 @@ def _discover_entry_point_v2(
         covered_apps.update(manifest.backend.apps)
 
 
-def _discover_v1(
+def _discover_official_packages(
     installed: set[str],
     records: list[PackageRecord],
     seen_paths: set[Path],
     seen_dirs: set[Path],
     covered_apps: set[str],
 ) -> None:
-    for label, path, manifest in iter_legacy_v1_manifests():
+    """补全官方包清单（根目录与 ``packages/*/*`` 工作区成员；未装配的 registered=False）。"""
+
+    project_dir = Path(str(kernel_required_setting("PROJECT_DIR")))
+    for path in official_manifest_files(project_dir):
         resolved = path.resolve()
         if resolved in seen_paths or resolved.parent in seen_dirs:
             continue
+        manifest = _try_load(path)
+        if manifest is None:
+            continue
         app_labels = set(manifest.backend.apps)
-        if app_labels & covered_apps:
+        if manifest.id in covered_apps or app_labels & covered_apps:
             continue
         seen_paths.add(resolved)
         seen_dirs.add(resolved.parent)
-        covered_apps.update(app_labels)
-        records.append(_record(manifest, "v1-legacy", label, str(path), installed))
-
-
-def _discover_legacy_apps(
-    configs: Sequence[Any],
-    installed: set[str],
-    records: list[PackageRecord],
-    covered_apps: set[str],
-) -> None:
-    for manifest in legacy_builtin_manifests(configs):
-        if manifest.id in covered_apps or any(app in covered_apps for app in manifest.backend.apps):
-            continue
-        covered_apps.update(manifest.backend.apps)
         covered_apps.add(manifest.id)
-        records.append(_record(manifest, "legacy-app", manifest.id, "", installed))
+        covered_apps.update(app_labels)
+        records.append(_record(manifest, "xadmin.json", manifest.id, str(path), installed))
 
 
 def discover_package_records() -> list[PackageRecord]:
-    """发现全部可发现的包记录：v2 清单 + v1 legacy + 内置/已注册 legacy app。"""
+    """发现全部可发现的包记录：v2 ``xadmin.json`` 清单（已安装 app / entry point / 官方包补全）。"""
 
     from django.apps import apps as django_apps
 
@@ -208,8 +202,7 @@ def discover_package_records() -> list[PackageRecord]:
     covered_apps: set[str] = set()
     _discover_installed_v2(configs, installed, records, seen_paths, seen_dirs, covered_apps)
     _discover_entry_point_v2(installed, records, seen_paths, seen_dirs, covered_apps)
-    _discover_v1(installed, records, seen_paths, seen_dirs, covered_apps)
-    _discover_legacy_apps(configs, installed, records, covered_apps)
+    _discover_official_packages(installed, records, seen_paths, seen_dirs, covered_apps)
     return records
 
 

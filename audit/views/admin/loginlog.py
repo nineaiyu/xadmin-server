@@ -22,7 +22,7 @@ from common.core.modelset import OnlyExportDataAction, OnlyListModelSet
 from common.core.pagination import KeysetPageNumber
 from common.core.response import ApiResponse
 from common.swagger.utils import get_default_response_schema
-from identity.utils.session import force_logout_user
+from identity.contracts import force_logout_user
 
 
 class LoginLogFilter(BaseFilterSet):

@@ -130,7 +130,7 @@ class TestTaskNormalizesFailure:
             def chat(self, messages):
                 raise AiSdkError("dial tcp: connection refused")
 
-        monkeypatch.setattr("integrations.sdk.ai.chat.ChatCompletionsClient", _Failing)
+        monkeypatch.setattr("common.contracts.ChatCompletionsClient", _Failing)
 
         result = test_ai_profile_task.apply(args=[str(profile.pk)]).get()
 
@@ -151,7 +151,7 @@ class TestTaskNormalizesFailure:
             def chat(self, messages):
                 raise RuntimeError("internal traceback leak")
 
-        monkeypatch.setattr("integrations.sdk.ai.chat.ChatCompletionsClient", _Broken)
+        monkeypatch.setattr("common.contracts.ChatCompletionsClient", _Broken)
         result = test_ai_profile_task.apply(args=[str(profile.pk)]).get()
 
         assert result["ok"] is False

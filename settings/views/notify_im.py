@@ -19,12 +19,9 @@ from django.utils.translation import gettext_lazy as _
 from rest_framework.exceptions import ValidationError
 from rest_framework.request import Request
 
+from common.contracts import DingTalkClient, FeishuClient, ImSdkError, WeComClient
 from common.core.response import ApiResponse
 from common.utils import get_logger
-from integrations.sdk.im.base import ImSdkError
-from integrations.sdk.im.dingtalk import DingTalkClient
-from integrations.sdk.im.feishu import FeishuClient
-from integrations.sdk.im.wecom import WeComClient
 from settings.serializers.notify_im import (
     DingTalkSettingSerializer,
     FeiShuSettingSerializer,

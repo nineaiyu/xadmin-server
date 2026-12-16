@@ -12,7 +12,14 @@ resolution-markers = [
 
 [manifest]
 members = [
+    "xadmin-ai",
+    "xadmin-approval",
+    "xadmin-auth-extras",
+    "xadmin-chat",
     "xadmin-common",
+    "xadmin-dataset",
+    "xadmin-demo",
+    "xadmin-devtools",
     "xadmin-server",
 ]
 
@@ -3226,6 +3233,116 @@ wheels = [
 ]
 
 [[package]]
+name = "xadmin-ai"
+version = "1.0.0"
+source = { editable = "packages/xadmin-ai" }
+dependencies = [
+    { name = "asgiref" },
+    { name = "celery" },
+    { name = "django" },
+    { name = "django-filter" },
+    { name = "djangorestframework" },
+    { name = "drf-spectacular" },
+    { name = "openpyxl" },
+    { name = "pgvector" },
+    { name = "pypdf" },
+    { name = "python-docx" },
+    { name = "requests" },
+    { name = "xadmin-common" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "asgiref", specifier = ">=3.12,<4" },
+    { name = "celery", specifier = ">=5.6,<6" },
+    { name = "django", specifier = ">=6.0,<7" },
+    { name = "django-filter", specifier = ">=26,<27" },
+    { name = "djangorestframework", specifier = ">=3.18,<4" },
+    { name = "drf-spectacular", specifier = ">=0.30,<1" },
+    { name = "openpyxl", specifier = ">=3.1,<4" },
+    { name = "pgvector", specifier = ">=0.5.1,<1" },
+    { name = "pypdf", specifier = ">=6.18,<7" },
+    { name = "python-docx", specifier = ">=1.2,<2" },
+    { name = "requests", specifier = ">=2.34,<3" },
+    { name = "xadmin-common", editable = "packages/xadmin-common" },
+]
+
+[[package]]
+name = "xadmin-approval"
+version = "1.0.0"
+source = { editable = "packages/xadmin-approval" }
+dependencies = [
+    { name = "celery" },
+    { name = "django" },
+    { name = "django-filter" },
+    { name = "djangorestframework" },
+    { name = "drf-spectacular" },
+    { name = "xadmin-common" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "celery", specifier = ">=5.6,<6" },
+    { name = "django", specifier = ">=6.0,<7" },
+    { name = "django-filter", specifier = ">=26,<27" },
+    { name = "djangorestframework", specifier = ">=3.18,<4" },
+    { name = "drf-spectacular", specifier = ">=0.30,<1" },
+    { name = "xadmin-common", editable = "packages/xadmin-common" },
+]
+
+[[package]]
+name = "xadmin-auth-extras"
+version = "1.0.0"
+source = { editable = "packages/xadmin-auth-extras" }
+dependencies = [
+    { name = "celery" },
+    { name = "django" },
+    { name = "django-filter" },
+    { name = "djangorestframework" },
+    { name = "drf-spectacular" },
+    { name = "pillow" },
+    { name = "pyotp" },
+    { name = "xadmin-common" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "celery", specifier = ">=5.6,<6" },
+    { name = "django", specifier = ">=6.0,<7" },
+    { name = "django-filter", specifier = ">=26,<27" },
+    { name = "djangorestframework", specifier = ">=3.18,<4" },
+    { name = "drf-spectacular", specifier = ">=0.30,<1" },
+    { name = "pillow", specifier = ">=13,<14" },
+    { name = "pyotp", specifier = ">=2.12,<3" },
+    { name = "xadmin-common", editable = "packages/xadmin-common" },
+]
+
+[[package]]
+name = "xadmin-chat"
+version = "1.0.0"
+source = { editable = "packages/xadmin-chat" }
+dependencies = [
+    { name = "asgiref" },
+    { name = "celery" },
+    { name = "channels" },
+    { name = "django" },
+    { name = "djangorestframework" },
+    { name = "drf-spectacular" },
+    { name = "xadmin-common" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "asgiref", specifier = ">=3.12,<4" },
+    { name = "celery", specifier = ">=5.6,<6" },
+    { name = "channels", specifier = ">=4.3,<5" },
+    { name = "django", specifier = ">=6.0,<7" },
+    { name = "djangorestframework", specifier = ">=3.18,<4" },
+    { name = "drf-spectacular", specifier = ">=0.30,<1" },
+    { name = "xadmin-common", editable = "packages/xadmin-common" },
+]
+
+[[package]]
 name = "xadmin-common"
 source = { editable = "packages/xadmin-common" }
 dependencies = [
@@ -3315,6 +3432,81 @@ requires-dist = [
 provides-extras = ["storage"]
 
 [[package]]
+name = "xadmin-dataset"
+version = "1.0.0"
+source = { editable = "packages/xadmin-dataset" }
+dependencies = [
+    { name = "asgiref" },
+    { name = "celery" },
+    { name = "channels" },
+    { name = "croniter" },
+    { name = "django" },
+    { name = "django-filter" },
+    { name = "djangorestframework" },
+    { name = "drf-spectacular" },
+    { name = "xadmin-common" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "asgiref", specifier = ">=3.12,<4" },
+    { name = "celery", specifier = ">=5.6,<6" },
+    { name = "channels", specifier = ">=4.3,<5" },
+    { name = "croniter", specifier = ">=6,<7" },
+    { name = "django", specifier = ">=6.0,<7" },
+    { name = "django-filter", specifier = ">=26,<27" },
+    { name = "djangorestframework", specifier = ">=3.18,<4" },
+    { name = "drf-spectacular", specifier = ">=0.30,<1" },
+    { name = "xadmin-common", editable = "packages/xadmin-common" },
+]
+
+[[package]]
+name = "xadmin-demo"
+version = "1.0.0"
+source = { editable = "packages/xadmin-demo" }
+dependencies = [
+    { name = "celery" },
+    { name = "django" },
+    { name = "django-filter" },
+    { name = "djangorestframework" },
+    { name = "pilkit" },
+    { name = "xadmin-common" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "celery", specifier = ">=5.6,<6" },
+    { name = "django", specifier = ">=6.0,<7" },
+    { name = "django-filter", specifier = ">=26,<27" },
+    { name = "djangorestframework", specifier = ">=3.18,<4" },
+    { name = "pilkit", specifier = ">=3,<4" },
+    { name = "xadmin-common", editable = "packages/xadmin-common" },
+]
+
+[[package]]
+name = "xadmin-devtools"
+version = "1.0.0"
+source = { editable = "packages/xadmin-devtools" }
+dependencies = [
+    { name = "cryptography" },
+    { name = "django" },
+    { name = "djangorestframework" },
+    { name = "drf-spectacular" },
+    { name = "pyyaml" },
+    { name = "xadmin-common" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "cryptography", specifier = ">=50,<51" },
+    { name = "django", specifier = ">=6.0,<7" },
+    { name = "djangorestframework", specifier = ">=3.18,<4" },
+    { name = "drf-spectacular", specifier = ">=0.30,<1" },
+    { name = "pyyaml", specifier = ">=6,<7" },
+    { name = "xadmin-common", editable = "packages/xadmin-common" },
+]
+
+[[package]]
 name = "xadmin-server"
 version = "0.0.0"
 source = { virtual = "." }
@@ -3379,7 +3571,14 @@ dependencies = [
     { name = "uvicorn" },
     { name = "uvicorn-worker" },
     { name = "websockets" },
+    { name = "xadmin-ai" },
+    { name = "xadmin-approval" },
+    { name = "xadmin-auth-extras" },
+    { name = "xadmin-chat" },
     { name = "xadmin-common" },
+    { name = "xadmin-dataset" },
+    { name = "xadmin-demo" },
+    { name = "xadmin-devtools" },
 ]
 
 [package.optional-dependencies]
@@ -3464,7 +3663,14 @@ requires-dist = [
     { name = "uvicorn", specifier = "==0.52.4" },
     { name = "uvicorn-worker", specifier = "==0.4.0" },
     { name = "websockets", specifier = "==17.4" },
+    { name = "xadmin-ai", editable = "packages/xadmin-ai" },
+    { name = "xadmin-approval", editable = "packages/xadmin-approval" },
+    { name = "xadmin-auth-extras", editable = "packages/xadmin-auth-extras" },
+    { name = "xadmin-chat", editable = "packages/xadmin-chat" },
     { name = "xadmin-common", editable = "packages/xadmin-common" },
+    { name = "xadmin-dataset", editable = "packages/xadmin-dataset" },
+    { name = "xadmin-demo", editable = "packages/xadmin-demo" },
+    { name = "xadmin-devtools", editable = "packages/xadmin-devtools" },
 ]
 provides-extras = ["storage"]
 

@@ -18,7 +18,7 @@ from common.core.fields import DictChoiceField, LabeledChoiceField
 from common.core.oplog_recorder import _log_field_limit, desensitize_payload
 from common.core.serializers import BaseModelSerializer
 from common.utils import get_logger
-from message.services import get_online_users_layers
+from message.contracts import get_online_users_layers
 
 logger = get_logger(__name__)
 

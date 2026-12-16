@@ -1,0 +1,303 @@
+#!/usr/bin/env python
+# -*- coding:utf-8 -*-
+"""统一插件 CLI：``xadmin package ...``、``xadmin module ...`` 与 ``xadmin distro ...``。
+
+清单派生与 v2 脚手架工具默认只读；``module clear-override`` 与 ``package install``
+的写库/写配置步骤仅按动作语义执行。``--json`` 时 stdout 只输出一个合法 JSON 文档，
+诊断与错误走 stderr。用法示例::
+
+    python manage.py xadmin package list --json
+    python manage.py xadmin package show identity --json
+    python manage.py xadmin package validate path/to/xadmin.json --host 5.1.1 --json
+    python manage.py xadmin package create my-plugin --with-demo-model --json
+    python manage.py xadmin package install path/to/my-plugin --dry-run --json
+    python manage.py xadmin package contracts --json
+    python manage.py xadmin package seeds --json
+    python manage.py xadmin package build path/to/package --output demo.xadminpkg --json
+    python manage.py xadmin package verify demo.xadminpkg --key pubkey.ed25519 --json
+    python manage.py xadmin package upgrade path/to/package --dry-run --json
+    python manage.py xadmin package remove demo --dry-run --json
+    python manage.py xadmin package remove demo --confirm demo --config config.yml --json
+    python manage.py xadmin package purge demo --dry-run --json
+    python manage.py xadmin package purge demo --backup /tmp/backups --confirm demo --json
+    python manage.py xadmin package restore /tmp/backups/demo-20261216T101500Z.json --json
+    python manage.py xadmin module list --json
+    python manage.py xadmin module list --config
+    python manage.py xadmin module list --preset standard --impact --json
+    python manage.py xadmin module show analysis --json
+    python manage.py xadmin module clear-override --json
+    python manage.py xadmin distro plan --preset core --json
+    python manage.py xadmin distro build --output xadmin.lock --preset full --json
+    python manage.py xadmin distro verify xadmin.lock --json
+"""
+
+from __future__ import annotations
+
+import json
+from typing import Any
+
+from django.core.management.base import BaseCommand
+
+from common.core.modules import PRESETS
+from devtools.services.plugins.request import DEFAULT_HOST
+from devtools.services.xadmin_cli.distro import run_distro_command
+from devtools.services.xadmin_cli.module import run_module_command
+from devtools.services.xadmin_cli.package import run_package_command
+from devtools.services.xadmin_cli.package_install import run_package_install_command
+
+_SOURCE_CHOICES = ("xadmin.json",)
+_KIND_CHOICES = ("official", "third-party")
+
+
+def _add_json_flag(parser: Any) -> None:
+    parser.add_argument(
+        "--json",
+        action="store_true",
+        dest="json_output",
+        help="以 JSON 输出（stdout 只含一个合法 JSON 文档）",
+    )
+
+
+class Command(BaseCommand):
+    help = (
+        "Unified plugin CLI: xadmin package "
+        "list|show|validate|create|install|contracts|seeds|build|verify|upgrade|remove|purge|restore, "
+        "xadmin module list|show|clear-override, xadmin distro plan|build|verify"
+    )
+    requires_system_checks: list[str] = []
+
+    def add_arguments(self, parser: Any) -> None:
+        groups = parser.add_subparsers(dest="group", required=True, metavar="<group>")
+        package_parser = groups.add_parser(
+            "package",
+            help=(
+                "统一包注册表：list / show / validate / create / install / "
+                "contracts / seeds / build / verify / upgrade / remove / purge / restore"
+            ),
+        )
+        actions = package_parser.add_subparsers(dest="action", required=True, metavar="<action>")
+        self._add_list_parser(actions)
+        self._add_show_parser(actions)
+        self._add_validate_parser(actions)
+        self._add_create_parser(actions)
+        self._add_install_parser(actions)
+        self._add_contracts_parser(actions)
+        self._add_seeds_parser(actions)
+        self._add_build_parser(actions)
+        self._add_verify_parser(actions)
+        self._add_upgrade_parser(actions)
+        self._add_remove_parser(actions)
+        self._add_purge_parser(actions)
+        self._add_restore_parser(actions)
+
+        module_parser = groups.add_parser("module", help="功能模块：list / show / clear-override")
+        module_actions = module_parser.add_subparsers(dest="action", required=True, metavar="<action>")
+        self._add_module_list_parser(module_actions)
+        self._add_module_show_parser(module_actions)
+        self._add_module_clear_override_parser(module_actions)
+
+        distro_parser = groups.add_parser("distro", help="Distro 锁：plan / build / verify")
+        distro_actions = distro_parser.add_subparsers(dest="action", required=True, metavar="<action>")
+        self._add_distro_plan_parser(distro_actions)
+        self._add_distro_build_parser(distro_actions)
+        self._add_distro_verify_parser(distro_actions)
+
+    def _add_list_parser(self, actions: Any) -> None:
+        parser = actions.add_parser("list", help="列出可发现包并校验注册表")
+        _add_json_flag(parser)
+        parser.add_argument(
+            "--kind", choices=_KIND_CHOICES, default=None, help="按包类型过滤（official / third-party）"
+        )
+        parser.add_argument(
+            "--source",
+            choices=_SOURCE_CHOICES,
+            default=None,
+            help="按发现来源过滤（当前仅 xadmin.json 清单）",
+        )
+        parser.add_argument("--all", action="store_true", dest="all_packages", help="包含全部可发现包（默认行为）")
+
+    def _add_show_parser(self, actions: Any) -> None:
+        parser = actions.add_parser("show", help="按 package id 展示清单摘要与模块")
+        parser.add_argument("package_id", metavar="id", help="package id")
+        _add_json_flag(parser)
+
+    def _add_validate_parser(self, actions: Any) -> None:
+        parser = actions.add_parser("validate", help="校验单个 xadmin.json 或整个注册表")
+        parser.add_argument("path", nargs="?", default=None, help="清单文件 / 包目录 / 分发根（省略则校验注册表）")
+        parser.add_argument("--host", default=None, help="覆盖宿主版本（默认 settings.VERSION）")
+        _add_json_flag(parser)
+
+    def _add_create_parser(self, actions: Any) -> None:
+        parser = actions.add_parser("create", help="生成 v2 xadmin.json 插件骨架并自检")
+        parser.add_argument(
+            "name",
+            metavar="name",
+            help="插件名（my-plugin / my_plugin 皆可）：统一转包 id my_plugin、组件 MyPlugin、前端目录 my-plugin",
+        )
+        parser.add_argument("--path", default="", help="后端包输出根（默认 <宿主工程>/plugins/<dir>）")
+        parser.add_argument(
+            "--frontend-root",
+            default="",
+            help="前端仓根（优先级：本旗标 > XADMIN_CLIENT_DIR 环境变量 > 同级 xadmin-client；缺失降级只生成后端）",
+        )
+        parser.add_argument("--no-frontend", action="store_true", help="不生成前端扩展页与 locales")
+        parser.add_argument(
+            "--with-demo-model",
+            action="store_true",
+            help="生成 PluginNote 示例模型与 CRUD（含 0001_initial 迁移与 5 个标准动作权限点）",
+        )
+        parser.add_argument(
+            "--host",
+            default=DEFAULT_HOST,
+            help=f"写入 xadmin.json 的宿主版本要求（默认 {DEFAULT_HOST}）",
+        )
+        parser.add_argument(
+            "--force", action="store_true", help="覆盖已存在且非空的目标目录（只覆盖本次生成的同名文件）"
+        )
+        parser.add_argument("--dry-run", action="store_true", help="只打印文件清单与下一步，不落盘")
+        _add_json_flag(parser)
+
+    def _add_install_parser(self, actions: Any) -> None:
+        parser = actions.add_parser("install", help="安装插件（校验 → 安装 → 注册 → 迁移 → 种子 → 自检）")
+        parser.add_argument("target", help="插件根目录 / 包目录 / 清单文件 / 已安装的 app label")
+        parser.add_argument("--no-install", action="store_true", help="跳过可编辑安装（包已装好时）")
+        parser.add_argument("--dry-run", action="store_true", help="只打印计划：不写 config / 不装包 / 不迁移 / 不写库")
+        parser.add_argument("--skip-migrate", action="store_true", help="跳过 migrate <app>")
+        parser.add_argument("--skip-seeds", action="store_true", help="跳过 load_init_json 与权限点缺口扫描")
+        parser.add_argument("--no-enable", action="store_true", help="不改 config.yml 的 XADMIN_APPS（只装包）")
+        _add_json_flag(parser)
+
+    def _add_contracts_parser(self, actions: Any) -> None:
+        parser = actions.add_parser("contracts", help="解析契约提供方/需求并做版本协商（只读）")
+        _add_json_flag(parser)
+
+    def _add_seeds_parser(self, actions: Any) -> None:
+        parser = actions.add_parser("seeds", help="对账包清单的 seeds 声明与实际种子清单（只读）")
+        _add_json_flag(parser)
+
+    def _add_build_parser(self, actions: Any) -> None:
+        parser = actions.add_parser("build", help="构建确定性 .xadminpkg 离线包（可选 Ed25519 签名）")
+        parser.add_argument("package_dir", help="含 xadmin.json 的包目录 / 清单文件 / 分发根")
+        parser.add_argument("--output", required=True, help="输出的 .xadminpkg 归档路径")
+        parser.add_argument("--force", action="store_true", help="覆盖已存在的输出文件")
+        parser.add_argument(
+            "--sign-key", default=None, dest="sign_key", help="Ed25519 私钥文件（32 字节 raw 或 PEM PKCS8）"
+        )
+        _add_json_flag(parser)
+
+    def _add_verify_parser(self, actions: Any) -> None:
+        parser = actions.add_parser("verify", help="校验 .xadminpkg 归档完整性与可选 Ed25519 签名")
+        parser.add_argument("file", metavar="file", help=".xadminpkg 归档路径")
+        parser.add_argument("--key", default=None, help="Ed25519 公钥文件（32 字节 raw 或 PEM SubjectPublicKeyInfo）")
+        _add_json_flag(parser)
+
+    def _add_upgrade_parser(self, actions: Any) -> None:
+        parser = actions.add_parser("upgrade", help="升级已安装包：校验清单/依赖并计划或执行 migrate 与种子")
+        parser.add_argument("target", help="包目录 / xadmin.json 路径")
+        parser.add_argument("--dry-run", action="store_true", help="只输出升级计划：不执行命令、不写库、不写盘")
+        parser.add_argument("--skip-migrate", action="store_true", help="跳过 migrate <apps>")
+        parser.add_argument("--skip-seeds", action="store_true", help="跳过 load_init_json 种子装载")
+        _add_json_flag(parser)
+
+    def _add_remove_parser(self, actions: Any) -> None:
+        parser = actions.add_parser(
+            "remove", help="卸载已安装包：从 XADMIN_APPS 移除并保留数据（非 dry-run 需 --confirm <package_id>）"
+        )
+        parser.add_argument("package_id", metavar="package_id", help="package id 或 app label")
+        parser.add_argument("--dry-run", action="store_true", help="只输出计划：不改配置")
+        parser.add_argument("--confirm", default=None, help="危险操作确认：必须与 package id 完全一致")
+        parser.add_argument("--config", default=None, help="配置文件路径（默认 config.yml / config.yaml 发现规则）")
+        _add_json_flag(parser)
+
+    def _add_purge_parser(self, actions: Any) -> None:
+        parser = actions.add_parser(
+            "purge",
+            help="备份并删除包所属 app 的模型数据（非 dry-run 需 --backup 目录与 --confirm <package_id>）",
+        )
+        parser.add_argument("package_id", metavar="package_id", help="package id 或 app label")
+        parser.add_argument("--dry-run", action="store_true", help="只输出计划：只读统计模型行数，不写盘不删除")
+        parser.add_argument("--backup", default=None, help="备份输出目录（不存在时创建）")
+        parser.add_argument("--confirm", default=None, help="危险操作确认：必须与 package id 完全一致")
+        _add_json_flag(parser)
+
+    def _add_restore_parser(self, actions: Any) -> None:
+        parser = actions.add_parser("restore", help="从 purge 备份 fixture 事务化恢复数据")
+        parser.add_argument("backup_file", metavar="backup_file", help="purge 生成的 fixture JSON 文件路径")
+        _add_json_flag(parser)
+
+    def _add_distro_common_options(self, parser: Any) -> None:
+        parser.add_argument(
+            "--preset",
+            choices=PRESETS,
+            default="full",
+            help="发行预设（默认 full；不读取数据库覆盖）",
+        )
+        parser.add_argument("--enable", default=None, help="额外启用的模块 id，逗号/空白分隔")
+        parser.add_argument("--disable", default=None, help="额外停用的模块 id，逗号/空白分隔")
+        parser.add_argument("--host", default=None, help="覆盖宿主版本（默认当前宿主版本）")
+        _add_json_flag(parser)
+
+    def _add_distro_plan_parser(self, actions: Any) -> None:
+        parser = actions.add_parser("plan", help="解析模块组合并生成锁计划（不写盘）")
+        self._add_distro_common_options(parser)
+
+    def _add_distro_build_parser(self, actions: Any) -> None:
+        parser = actions.add_parser("build", help="生成并写出 xadmin.lock")
+        self._add_distro_common_options(parser)
+        parser.add_argument("--output", required=True, help="输出的 xadmin.lock 路径")
+        parser.add_argument("--force", action="store_true", help="覆盖已存在的锁文件")
+
+    def _add_distro_verify_parser(self, actions: Any) -> None:
+        parser = actions.add_parser("verify", help="按锁内配置重算并对比包集合/指纹/模块集合")
+        parser.add_argument("lock_path", help="xadmin.lock 文件路径")
+        _add_json_flag(parser)
+
+    def _add_module_list_parser(self, actions: Any) -> None:
+        parser = actions.add_parser("list", help="列出全部模块及当前/预演启用状态")
+        _add_json_flag(parser)
+        parser.add_argument("--preset", choices=PRESETS, default=None, help="按指定预设预演（不改变实际配置）")
+        parser.add_argument("--enable", default=None, help="额外启用的模块 id，逗号分隔（预演）")
+        parser.add_argument("--disable", default=None, help="额外停用的模块 id，逗号分隔（预演）")
+        parser.add_argument("--config", action="store_true", help="只输出可粘贴到 config.yml 的配置片段")
+        parser.add_argument(
+            "--impact", action="store_true", help="展示该组合在当前库上的影响面（只读：隐藏的页面/权限点、受影响角色）"
+        )
+
+    def _add_module_show_parser(self, actions: Any) -> None:
+        parser = actions.add_parser("show", help="展示单个模块声明与启用状态")
+        parser.add_argument("module_id", metavar="id", help="模块 id")
+        _add_json_flag(parser)
+
+    def _add_module_clear_override_parser(self, actions: Any) -> None:
+        parser = actions.add_parser(
+            "clear-override",
+            help="删除管理页写入的后台覆盖行（覆盖引用已移除模块导致解析失败时的恢复通道）",
+        )
+        _add_json_flag(parser)
+
+    def handle(self, *args: Any, **options: Any) -> None:
+        group = str(options.get("group") or "")
+        action = str(options.get("action") or "")
+        if group == "package" and action == "install":
+            self._run_package_install(options)
+            return
+        if group == "module":
+            result = run_module_command(action, options)
+        elif group == "distro":
+            result = run_distro_command(action, options)
+        else:
+            result = run_package_command(action, options)
+        if options.get("json_output"):
+            self.stdout.write(json.dumps(result.payload, ensure_ascii=False, indent=2))
+        else:
+            for line in result.lines:
+                self.stdout.write(line)
+        for line in result.error_lines:
+            self.stderr.write(line)
+        if result.exit_code:
+            raise SystemExit(result.exit_code)
+
+    def _run_package_install(self, options: dict[str, Any]) -> None:
+        exit_code = run_package_install_command(options, stdout=self.stdout, stderr=self.stderr, style=self.style)
+        if exit_code:
+            raise SystemExit(exit_code)

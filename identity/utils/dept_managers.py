@@ -71,7 +71,7 @@ def ensure_manager_role() -> Any:
 
 def ensure_preset_rules() -> Any:
     """幂等维护两条预置规则（内容漂移就地校正，不重复落库）。"""
-    from system.services import DataPermission
+    from system.contracts import DataPermission
 
     result = []
     for spec in DEPT_MANAGER_RULE_SPECS:

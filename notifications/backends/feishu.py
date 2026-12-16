@@ -10,8 +10,8 @@ from typing import Any
 
 from django.conf import settings
 
+from common.contracts import FeishuClient
 from common.utils import get_logger
-from integrations.sdk.im import feishu as feishu_sdk
 
 from .im_base import ImBindingBackend
 
@@ -43,7 +43,7 @@ class FeiShu(ImBindingBackend):
         accounts, __, __ = self.get_accounts(users)
         if not accounts:
             return
-        client = feishu_sdk.FeishuClient(self.get_credentials())
+        client = FeishuClient(self.get_credentials())
         content = f"{subject}\n{message}" if subject else message
         return client.send_text([account for account, __user in accounts], content)
 

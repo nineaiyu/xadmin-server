@@ -422,7 +422,7 @@ class Command(BaseCommand):
         内，不回写；运行时模块自建的权限点（demo/插件）不在菜单种子里，
         其白名单由模块自身的种子命令维护。
         """
-        from identity.services import UserRole
+        from identity.contracts import UserRole
 
         seed_role_pks = {row["pk"] for row in read_model_rows("identity.userrole")}
         menu_rows = read_model_rows("system.menu")

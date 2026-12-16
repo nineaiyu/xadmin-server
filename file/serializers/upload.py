@@ -18,7 +18,7 @@ from common.fields.utils import get_file_absolute_uri
 from common.utils import get_logger
 from file.models import UploadFile
 from file.utils.preview import preview_kind
-from system.services import TaggedObjectSerializerMixin
+from system.contracts import TaggedObjectSerializerMixin
 
 logger = get_logger(__name__)
 

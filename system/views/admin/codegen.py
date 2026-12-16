@@ -20,7 +20,7 @@ from rest_framework.decorators import action
 from common.core.response import ApiResponse
 from common.swagger.utils import get_default_response_schema
 from common.utils import get_logger
-from devtools.services.codegen import gui as codegen_gui
+from devtools.contracts import gui as codegen_gui
 
 logger = get_logger(__name__)
 
@@ -189,8 +189,8 @@ class SystemCodeGenViewSet(viewsets.ViewSet):
         自然语言描述 → CodegenFieldOverride[] 草案 + 告警 + 摘要；AI 产物过
         人审（前端逐项采纳），不直写代码
         """
-        from devtools.services.codegen import ai_draft as codegen_ai_draft
-        from integrations.sdk.ai.chat import AiSdkError
+        from common.contracts import AiSdkError
+        from devtools.contracts import ai_draft as codegen_ai_draft
 
         label = str((request.data or {}).get("model") or "")
         description = str((request.data or {}).get("description") or "").strip()

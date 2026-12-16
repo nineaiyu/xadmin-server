@@ -23,9 +23,8 @@ from common.core.data_scope.menu_scope import (
 )
 from common.core.filter import get_filter_queryset
 from common.utils import get_logger
-from identity.services import DeptInfo, UserInfo
-from system.models import DataPermission, Menu, ModelLabelField
-from system.services import ModeTypeAbstract
+from identity.contracts import DeptInfo, UserInfo
+from system.models import DataPermission, Menu, ModelLabelField, ModeTypeAbstract
 
 from .constants import TRIAL_SAMPLE_LIMIT
 from .queries import _visible_menu_or_error

@@ -18,7 +18,7 @@ from django.db.models import Count, Q
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
-from identity.services import UserInfo
+from identity.contracts import UserInfo
 from notifications.models import MessageContent, MessageUserRead
 
 

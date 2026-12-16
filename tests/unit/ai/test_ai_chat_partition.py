@@ -124,7 +124,9 @@ FACADE_MAX_LINES = 200
 
 
 def _path_of(module_name: str) -> Path:
-    return REPO_ROOT.joinpath(*module_name.split(".")).with_suffix(".py")
+    module = importlib.import_module(module_name)
+    assert module.__file__ is not None, module_name
+    return Path(module.__file__)
 
 
 def _parse(path: Path) -> ast.Module:

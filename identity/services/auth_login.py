@@ -19,7 +19,7 @@ from typing import Any
 from django.conf import settings
 from django.utils.translation import gettext_lazy as _
 
-from audit.services import UserLoginLog
+from audit.contracts import UserLoginLog
 from common.core.response import ApiResponse
 from common.utils import get_logger
 from common.utils.ip import get_ip_city
@@ -27,8 +27,8 @@ from common.utils.request import get_browser, get_os, get_request_ip
 from identity.models import UserInfo
 from identity.utils.account_expiry import ACCOUNT_EXPIRED_MESSAGE, is_account_expired
 from identity.utils.auth import ValidateError, check_different_city_login_if_need, save_login_log
-from mfa.services import generate_login_mfa_token, get_login_mfa_methods, is_login_mfa_required
-from settings.services import (
+from mfa.contracts import generate_login_mfa_token, get_login_mfa_methods, is_login_mfa_required
+from settings.contracts import (
     PASSWORD_EXPIRED_MESSAGE,
     LoginBlockUtil,
     LoginIpBlockUtil,
@@ -55,7 +55,7 @@ def login_failed(request: Any, username: Any) -> None:
 
     captcha_signals.record_account_fail(str(username or ""))
     # 出站 Webhook：登录失败事件
-    from task.services import emit_webhook_event
+    from task.contracts import emit_webhook_event
 
     emit_webhook_event("user.login_failed", {"username": username, "ip": get_request_ip(request)})
     login_block_util.incr_failed_count()
@@ -96,7 +96,7 @@ def login_success(
         return
     request.user = user_obj
     # 出站 Webhook：登录成功事件（emit 全程吞异常）
-    from task.services import emit_webhook_event
+    from task.contracts import emit_webhook_event
 
     emit_webhook_event("user.login_succeeded", {"username": user_obj.username, "ip": ipaddr})
     check_different_city_login_if_need(user_obj, ipaddr)

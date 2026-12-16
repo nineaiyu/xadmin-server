@@ -2,9 +2,9 @@
 # -*- coding:utf-8 -*-
 """包注册表自检条目（doctor 消费；口径与 plugin_doctor / ops_doctor 同构）。
 
-对当前进程可发现的全部包记录（已安装 app 的 ``xadmin.json``、入口点、v1 legacy 与
-内置 legacy app）做注册表级校验：清单字段合法性、package / 模块 id 冲突、包依赖与
-模块依赖解析、契约提供方解析、模块依赖环。只读清单与 app 配置，不访问数据库。
+对当前进程可发现的全部包记录（已安装 app 的 ``xadmin.json``、入口点与官方包清单）做
+注册表级校验：清单字段合法性、package / 模块 id 冲突、包依赖与模块依赖解析、契约提供方
+解析、模块依赖环。只读清单与 app 配置，不访问数据库。
 
 0 问题输出 PASS；有问题输出 FAIL 并列出问题码与逐条明细入口（``xadmin package validate``）。
 """
@@ -36,5 +36,5 @@ def report_package_registry(report: Any) -> None:
         FAIL,
         "包注册表",
         f"{count} 个包发现 {len(problems)} 个问题（问题码：{codes}）",
-        "python manage.py xadmin package validate 查看逐条明细并修正对应清单（xadmin.json / plugin.json）",
+        "python manage.py xadmin package validate 查看逐条明细并修正对应 xadmin.json 清单",
     )

@@ -7,7 +7,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 from captcha.rendering import getsize, render_challenge
 
-FONT_PATH = str(Path(__file__).resolve().parents[3] / "captcha/fonts/Vera.ttf")
+FONT_PATH = str(Path(__file__).resolve().parents[3] / "packages/xadmin-auth-extras/captcha/fonts/Vera.ttf")
 
 
 def _font(size: int = 26) -> ImageFont.FreeTypeFont:

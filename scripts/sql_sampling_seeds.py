@@ -91,10 +91,10 @@ def _seed_system_core(admin, covered: dict) -> list:
 
 def _seed_system_extended(users, admin, covered: dict) -> None:
     """任务执行记录 / 个人访问令牌 / 数据权限 / 登录日志。"""
-    from audit.services import UserLoginLog
+    from audit.contracts import UserLoginLog
     from identity.models import PersonalAccessToken
     from system.models import DataPermission
-    from task.services import TaskExecution
+    from task.contracts import TaskExecution
 
     try:
         TaskExecution.objects.bulk_create(
@@ -171,8 +171,8 @@ def _seed_dataset(users, admin, covered: dict) -> None:
 def _seed_approval(users, admin, covered: dict) -> None:
     """流程 + 实例 + 请假单 + 操作审批（ApprovalRequest）+ 审批规则。"""
     try:
+        from approval.contracts import create_instance
         from approval.models.approval import ApprovalFlow, ApprovalFlowNode
-        from approval.services.approval_flow import create_instance
 
         flows = []
         for i in range(45):

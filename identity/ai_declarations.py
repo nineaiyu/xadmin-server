@@ -9,7 +9,7 @@
 
 from django.utils.translation import gettext_lazy as _
 
-from ai.services.actions.ai_api_actions import IN_QUERY, api_action, requires_approval_high_risk
+from ai.contracts import IN_QUERY, api_action, requires_approval_high_risk
 
 AI_ACTIONS = {
     # ---- 用户 ----

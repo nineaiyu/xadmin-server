@@ -16,7 +16,7 @@ from rest_framework.decorators import action
 from rest_framework.exceptions import ValidationError
 from rest_framework.parsers import MultiPartParser
 
-from audit.services import OperationLog
+from audit.contracts import OperationLog
 from common.core.modelset import ChoicesAction, DetailUpdateModelSet, UploadFileAction
 from common.core.permission import IsAuthenticated
 from common.core.response import ApiResponse
@@ -36,7 +36,7 @@ from identity.utils.auth import verify_sms_email_code
 from mfa.cache import UserConfirmStateCache
 from mfa.confirm import UserConfirmation
 from mfa.const import ConfirmType
-from settings.services import ResetBlockUtil
+from settings.contracts import ResetBlockUtil
 
 logger = get_logger(__name__)
 

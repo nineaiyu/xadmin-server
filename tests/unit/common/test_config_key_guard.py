@@ -13,7 +13,7 @@ from pathlib import Path
 from tests.unit.common.test_config_defaults_single_source import ALL_SYSCONFIG_KEYS
 
 HELPER_NAMES = {"get_personal_config_data", "get_personal_int_config", "batch_user_config"}
-SCAN_ROOTS = ["common", "system", "message", "notifications"]
+SCAN_ROOTS = ["common", "system", "packages/xadmin-chat/message", "notifications"]
 SKIP_DIRS = {"__pycache__", "migrations"}
 
 

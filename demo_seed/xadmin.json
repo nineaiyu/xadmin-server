@@ -1,0 +1,37 @@
+{
+  "schemaVersion": 2,
+  "id": "demo_seed",
+  "name": "演示种子",
+  "version": "1.0.0",
+  "kind": "official",
+  "description": "演示数据管理命令（seed_demo_* 家族）",
+  "host": ">=5.1,<6",
+  "sdk": {
+    "backend": ">=1,<2",
+    "frontend": "^1"
+  },
+  "requires": [],
+  "contracts": {
+    "provides": [],
+    "requires": []
+  },
+  "modules": [],
+  "backend": {
+    "apps": [
+      "demo_seed"
+    ],
+    "appConfigs": [
+      "demo_seed.apps.DemoSeedConfig"
+    ],
+    "assembly": "demo-seed",
+    "order": 910
+  },
+  "frontend": {},
+  "seeds": [
+    "seeds"
+  ],
+  "data": {
+    "retention": "keep-on-disable",
+    "purge": "explicit"
+  }
+}

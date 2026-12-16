@@ -98,7 +98,7 @@ class TestPluginSdkNoImplementationCopy:
 
     def test_no_kernel_private_names_exported(self):
         """内核私有名（下划线开头 / 拆分前的实现类）不进稳定面。"""
-        private = {"_CONTRACT_PROVIDERS", "_MODULE_INDEX", "_PRESET_LEVELS", "MODULES", "module_index"}
+        private = {"_CONTRACT_PROVIDERS", "_PRESET_LEVELS", "MODULES", "module_index"}
         assert private.isdisjoint(plugin_sdk.__all__)
         assert [name for name in plugin_sdk.__all__ if re.match(r"^_[a-z]", name)] == []
 

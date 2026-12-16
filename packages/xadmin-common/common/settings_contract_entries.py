@@ -146,12 +146,16 @@ KERNEL_SETTINGS: dict[str, KernelSetting] = {
     "BASE_DIR": KS(
         "str", "工程根目录（进程管理命令定位项目/静态资源用）", consumers=("management/commands/services/hands.py",)
     ),
-    "PROJECT_DIR": KS("str", "工程根目录（启动自检读取版本/配置）", consumers=("startup.py",)),
+    "PROJECT_DIR": KS(
+        "str",
+        "工程根目录（启动自检读取版本/配置）",
+        consumers=("startup.py", "core/package/registry.py", "core/modules/registry.py"),
+    ),
     "VERSION": KS(
         "str",
-        "平台版本号（插件清单 host 兼容性校验；空 = 跳过版本区间比对并告警）",
+        "平台版本号（包清单 host 兼容性校验；空 = 跳过版本区间比对并告警）",
         default="",
-        consumers=("core/plugin_manifest.py",),
+        consumers=("core/package/manifest.py",),
     ),
     "DATA_DIR": KS(
         "str",
@@ -318,7 +322,7 @@ KERNEL_SETTINGS: dict[str, KernelSetting] = {
         "list[str]",
         "二开 app 注册表（路由/WS/周期任务自动发现；缺省空表 = 不自动发现）",
         default=[],
-        consumers=("core/package/legacy.py", "core/url_inventory.py"),
+        consumers=("core/url_inventory.py",),
     ),
     "DB_PREFIX": KS(
         "str",

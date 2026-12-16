@@ -24,7 +24,7 @@ from typing import Any
 from common.core.auth import split_scope_entry
 from common.core.permission import get_user_permission
 from common.utils import get_logger
-from system.services import Menu
+from system.contracts import Menu
 
 logger = get_logger(__name__)
 

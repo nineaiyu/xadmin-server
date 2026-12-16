@@ -23,7 +23,7 @@
 13. 前后端版本一致性（server/const.py ↔ xadmin-client/package.json；单仓检出自动跳过）。
 
 `--plugin <id>` 只跑第 14 项并退出：
-14. 第三方插件清单（plugin.json 可解析 / 字段与 host 兼容 / app 可导入 / 已进
+14. 第三方插件清单（xadmin.json 可解析 / 字段与 host 兼容 / app 可导入 / 已进
     settings.XADMIN_APPS / 迁移已应用 / 种子目录存在 / 前端扩展就位 / 契约声明一致；
     实现在 utils/platform/plugin_doctor.py）。
 
@@ -311,6 +311,7 @@ class Command(BaseCommand):
         ignored: list[str] = []
         try:
             candidates = sorted(path for path in root.iterdir() if path.is_dir())
+            candidates.extend(path for path in sorted(root.glob("packages/*/*")) if path.is_dir())
         except OSError:
             return ignored
         for candidate in candidates:
@@ -340,7 +341,7 @@ class Command(BaseCommand):
                     WARN,
                     "模块裁剪",
                     f"{detail}；存在后台覆盖行（当前生效组合来自覆盖行，非 config.yml 基线）",
-                    "python manage.py modules --clear-override（清理覆盖，回到 config.yml 基线）",
+                    "python manage.py xadmin module clear-override（清理覆盖，回到 config.yml 基线）",
                 )
             else:
                 self._report(PASS, "模块裁剪", detail)
@@ -397,8 +398,7 @@ class Command(BaseCommand):
         """
         from django.urls import Resolver404, resolve
 
-        from ai.services.actions.ai_api_params import PATH_PLACEHOLDER, build_action_url
-        from ai.services.actions.ai_registry import action_specs
+        from ai.contracts import PATH_PLACEHOLDER, action_specs, build_action_url
 
         checked, broken = 0, []
         try:

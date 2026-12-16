@@ -21,15 +21,15 @@ from django.db import models
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 
-from audit.services import auto_clean_operation_log
+from audit.contracts import auto_clean_operation_log
 from common.celery.decorator import register_as_period_task
 from common.utils import get_logger
-from file.services import (
+from file.contracts import (
     auto_clean_preview_cache,
     auto_clean_tmp_file,
     auto_clean_upload_file,
 )
-from task.services import (
+from task.contracts import (
     auto_clean_black_token,
     clean_export_records,
     clean_import_records,
@@ -63,7 +63,7 @@ def auto_clean_black_token_job() -> None:
 @register_as_period_task(crontab="0 8 * * *")  # type: ignore[untyped-decorator]  # 第三方装饰器（celery / django / DRF）无类型存根：函数自身标注完整，此处不因装饰器降级
 def account_expiry_job() -> Any:
     """账号有效期维护：到期前 N 天提醒（站内信 + 邮件），到期自动停用。"""
-    from identity.utils.account_expiry import disable_expired_accounts, notify_expiring_accounts
+    from identity.contracts import disable_expired_accounts, notify_expiring_accounts
 
     notified = notify_expiring_accounts()
     disabled = disable_expired_accounts()
@@ -119,7 +119,7 @@ def auto_expire_user_session_job() -> Any:
     WS 会话不在此列：其在线判定由 channel 存活决定，优雅断开由 WS logout
     钩子标记，异常残留由 auto_clean_user_session_job 按保留期回收。
     """
-    from identity.utils.session import expire_stale_sessions
+    from identity.contracts import expire_stale_sessions
 
     count = expire_stale_sessions()
     if count:
@@ -131,7 +131,7 @@ def auto_expire_user_session_job() -> Any:
 @register_as_period_task(crontab="12 3 * * *")  # type: ignore[untyped-decorator]  # 第三方装饰器（celery / django / DRF）无类型存根：函数自身标注完整，此处不因装饰器降级
 def auto_clean_user_session_job() -> Any:
     """删除超过保留期的会话记录（USER_SESSION_RETENTION_DAYS，默认 30 天）。"""
-    from identity.utils.session import clean_expired_sessions
+    from identity.contracts import clean_expired_sessions
 
     removed = clean_expired_sessions()
     if removed:
@@ -143,7 +143,7 @@ def auto_clean_user_session_job() -> Any:
 @register_as_period_task(crontab="6 3 * * *")  # type: ignore[untyped-decorator]  # 第三方装饰器（celery / django / DRF）无类型存根：函数自身标注完整，此处不因装饰器降级
 def auto_clean_upload_sessions_job() -> Any:
     """清理过期分片上传会话（分片文件 + 会话行；断点续传「传到一半放弃」的兜底）。"""
-    from file.services import auto_clean_upload_sessions
+    from file.contracts import auto_clean_upload_sessions
 
     return auto_clean_upload_sessions(clean_day=1)
 
@@ -172,8 +172,8 @@ def convert_office_preview_task(upload_pk: Any) -> Any:
     """
     from django.core.cache import cache
 
+    from file.contracts import convert_office_to_pdf
     from file.models import UploadFile
-    from file.utils.preview import convert_office_to_pdf
 
     try:
         upload = UploadFile.all_objects.filter(pk=upload_pk).first()
@@ -195,7 +195,7 @@ def async_export_data_task(self: Any, record_id: Any, view_path: Any, query_para
     TaskExecution 由 after_task_publish/prerun/postrun 信号自动记账，
     因此执行历史页与增量日志零成本复用。实现体见 ``task.services._export``。
     """
-    from task.services import run_async_export
+    from task.contracts import run_async_export
 
     return run_async_export(record_id, view_path, query_params, user_pk)
 
@@ -204,7 +204,7 @@ def async_export_data_task(self: Any, record_id: Any, view_path: Any, query_para
 @register_as_period_task(crontab="23 4 * * *")  # type: ignore[untyped-decorator]  # 第三方装饰器（celery / django / DRF）无类型存根：函数自身标注完整，此处不因装饰器降级
 def scan_account_risk_job() -> Any:
     """账号安全风险巡检：弱项巡检一次，产出/刷新待处置风险清单。"""
-    from identity.utils.account_risk import scan_account_risks
+    from identity.contracts import scan_account_risks
 
     return scan_account_risks()
 
@@ -213,7 +213,7 @@ def scan_account_risk_job() -> Any:
 @register_as_period_task(crontab="12 3 * * *")  # type: ignore[untyped-decorator]  # 第三方装饰器（celery / django / DRF）无类型存根：函数自身标注完整，此处不因装饰器降级
 def auto_clean_file_access_log_job() -> Any:
     """清理超过保留期的文件访问日志（FILE_ACCESS_LOG_KEEP_DAYS，0 = 不清理）。"""
-    from file.utils.file_audit import clean_expired_file_access_logs
+    from file.contracts import clean_expired_file_access_logs
 
     return clean_expired_file_access_logs()
 
@@ -231,8 +231,8 @@ def demo_account_selfheal_job() -> Any:
     from django.apps import apps as django_apps
     from django.core.management import call_command
 
-    from identity.services import UserInfo
-    from settings.utils.security import LoginBlockUtil, MFABlockUtils
+    from identity.contracts import UserInfo
+    from settings.contracts import LoginBlockUtil, MFABlockUtils
 
     if not django_apps.is_installed("demo_seed"):
         # 演示种子 app 未注册（生产裁剪）却仍被调度：无处自愈，直接跳过
@@ -264,6 +264,6 @@ def async_import_data_task(self: Any, record_id: Any, view_path: Any, user_pk: A
       threadlocal 请求注入保证 creator 信号正常赋值。
     实现体见 ``task.services._import``。
     """
-    from task.services import run_async_import
+    from task.contracts import run_async_import
 
     return run_async_import(record_id, view_path, user_pk)

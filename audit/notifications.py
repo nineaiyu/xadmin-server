@@ -11,8 +11,8 @@ from django.template.loader import render_to_string
 from django.utils.translation import gettext_lazy as _
 
 from common.utils.timezone import local_now_display
-from identity.services import get_active_superuser_queryset
-from notifications.services import BACKEND, SystemMessage, SystemMsgSubscription, register_message
+from identity.contracts import get_active_superuser_queryset
+from notifications.contracts import BACKEND, SystemMessage, SystemMsgSubscription, register_message
 
 
 @register_message

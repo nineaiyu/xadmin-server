@@ -51,7 +51,7 @@ from file.utils.upload_store import (
 )
 from file.views.admin.file_access import FileAccessActionMixin, inline_file_response
 from file.views.admin.file_chunk import ChunkUploadActionMixin
-from system.services.tag_filters import TagChoiceFilter, TagFilterBackend, TagFilterMixin, TaggedPrefetchMixin
+from system.contracts import TagChoiceFilter, TagFilterBackend, TagFilterMixin, TaggedPrefetchMixin
 
 logger = get_logger(__name__)
 

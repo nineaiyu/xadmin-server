@@ -14,8 +14,15 @@
 契约面白名单与解析序见 ``packages/xadmin-common/common/contracts.py``；
 模块声明与六层裁剪见 ``packages/xadmin-common/common/core/modules/``；
 插件稳定导入面见 ``common.plugin_sdk``（后端）与 ``@/sdk/plugin``（前端）；
-插件身份声明见同目录 ``plugin.json``，安装与验证步骤见本目录 ``README.md``
-与 ``docs/guide/plugin-development.md``。
+插件身份声明见同目录 ``xadmin.json``（schemaVersion 2），安装与验证步骤见本目录
+``README.md`` 与 ``docs/guide/plugin-development.md``。
 """
 
+from pathlib import Path
+
 __version__ = "0.1.0"
+
+
+def package_manifest() -> Path:
+    """返回包内统一包清单 ``xadmin.json`` 的路径。"""
+    return Path(__file__).with_name("xadmin.json")

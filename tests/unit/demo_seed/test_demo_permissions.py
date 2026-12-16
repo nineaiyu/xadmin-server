@@ -31,7 +31,13 @@ def _grant_files() -> list[Path]:
     # 平台层 loadjson/grants.json 同样是授权声明：只查应用层时，平台层可以给演示
     # 角色塞进 allow-list 之外的入口（历史缺陷：接口文档 / Flower 监控 frame 页
     # 授予演示角色却没有对应权限点，点开 iframe 恒 403）
-    return sorted([*SERVER_ROOT.glob("*/seeds/grants.json"), LOADJSON / "grants.json"])
+    return sorted(
+        [
+            *SERVER_ROOT.glob("*/seeds/grants.json"),
+            *SERVER_ROOT.glob("packages/*/*/seeds/grants.json"),
+            LOADJSON / "grants.json",
+        ]
+    )
 
 
 def test_allow_list_has_no_destructive_entries():
@@ -63,7 +69,11 @@ def test_allow_listed_menus_exist_in_seed_files():
     """除动态创建的 DemoBook 外，allow-list 菜单名必须能在种子菜单中找到。"""
 
     names: set[str] = set()
-    for path in [*SERVER_ROOT.glob("*/seeds/menu.json"), LOADJSON / "menu.json"]:
+    for path in [
+        *SERVER_ROOT.glob("*/seeds/menu.json"),
+        *SERVER_ROOT.glob("packages/*/*/seeds/menu.json"),
+        LOADJSON / "menu.json",
+    ]:
         if not path.is_file():
             continue
         for row in json.loads(path.read_text(encoding="utf-8")):
@@ -208,7 +218,11 @@ def test_data_permission_rule_tables_reference_real_models():
 
 def _seed_menu_pks() -> set[str]:
     pks = set()
-    for path in [*SERVER_ROOT.glob("*/seeds/menu.json"), *LOADJSON.glob("menu*.json")]:
+    for path in [
+        *SERVER_ROOT.glob("*/seeds/menu.json"),
+        *SERVER_ROOT.glob("packages/*/*/seeds/menu.json"),
+        *LOADJSON.glob("menu*.json"),
+    ]:
         for row in json.loads(path.read_text(encoding="utf-8")):
             if row.get("model") == "system.menu":
                 pks.add(row["pk"])

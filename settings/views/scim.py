@@ -13,7 +13,7 @@ from common.core.response import ApiResponse
 from common.swagger.utils import get_default_response_schema
 from settings.serializers.scim import RATE_LIMIT_RE, ScimSettingSerializer
 from settings.views.system_config import SystemConfigSettingViewSet
-from system.services.credential_rotate import issue_system_config_secret
+from system.contracts import issue_system_config_secret
 
 SCIM_SYNC_STATUS_LIMIT = 20
 SCIM_ENDPOINT = "/api/scim/v2"
@@ -96,7 +96,7 @@ class ScimSettingViewSet(SystemConfigSettingViewSet):
 
         最近的 IdP 写入审计（OperationLog.auth_type=scim），不含请求体。
         """
-        from audit.services import OperationLog
+        from audit.contracts import OperationLog
 
         queryset = OperationLog.objects.filter(auth_type=OperationLog.AuthType.SCIM).order_by("-created_time")
         total = queryset.count()

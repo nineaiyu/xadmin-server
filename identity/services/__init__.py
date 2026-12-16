@@ -165,7 +165,7 @@ def get_users_by_perms(perms: Any) -> Any:
     from django.db.models import Q
 
     from identity.models import UserInfo
-    from system.services import Menu
+    from system.contracts import Menu
 
     if not perms:
         return UserInfo.objects.none()

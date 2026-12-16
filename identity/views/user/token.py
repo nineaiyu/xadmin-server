@@ -138,7 +138,7 @@ class PersonalAccessTokenViewSet(BaseModelSet):
         只按 token_pk 过滤：凭证与日志归属同一属主，且 token_pk 唯一定位凭证；
         token_pk 为空的历史行（升级前写入）天然不计入任一凭证。
         """
-        from audit.services import OperationLog
+        from audit.contracts import OperationLog
 
         queryset = OperationLog.objects.filter(token_pk=token.pk)
         params = request.query_params

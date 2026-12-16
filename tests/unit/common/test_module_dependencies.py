@@ -8,21 +8,21 @@
 import pytest
 from django.core.exceptions import ImproperlyConfigured
 
-from common.core.modules import MODULES, PRESETS, all_module_specs, preview_modules
+from common.core.modules import PRESETS, all_module_specs, official_module_specs, preview_modules
 
 
 def _depends_graph() -> dict[str, tuple[str, ...]]:
-    return {spec.id: tuple(spec.depends) for spec in MODULES}
+    return {spec.id: tuple(spec.depends) for spec in official_module_specs()}
 
 
 class TestDependencyDeclaration:
     def test_ids_unique(self):
-        ids = [spec.id for spec in MODULES]
+        ids = [spec.id for spec in official_module_specs()]
         assert len(ids) == len(set(ids))
 
     def test_depends_targets_exist(self):
-        ids = {spec.id for spec in MODULES}
-        for spec in MODULES:
+        ids = {spec.id for spec in official_module_specs()}
+        for spec in official_module_specs():
             assert set(spec.depends) <= ids, f"{spec.id} 依赖了未声明的模块：{sorted(set(spec.depends) - ids)}"
 
     def test_dependency_graph_is_acyclic(self):
@@ -44,9 +44,11 @@ class TestDependencyDeclaration:
             visit(module_id)
 
     def test_all_builtin_specs_have_owner_and_tuple_depends(self):
-        assert len(MODULES) == 22
-        for spec in MODULES:
-            assert spec.owner, f"{spec.id} 缺少 owner"
+        specs = official_module_specs()
+        assert len(specs) == 23
+        for spec in specs:
+            if spec.id != "demo":  # 官方示例模块的 owner 留空（演示模块随 demo 包装配）
+                assert spec.owner, f"{spec.id} 缺少 owner"
             assert isinstance(spec.depends, tuple), f"{spec.id} 的 depends 必须是 tuple"
             assert spec.id not in spec.depends, f"{spec.id} 不得依赖自身"
 

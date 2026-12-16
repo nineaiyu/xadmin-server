@@ -95,7 +95,7 @@ class LoginAccessPolicyViewSet(BaseModelSet):
         # 供前端提示「require_mfa 不会真的拦住此用户」；探测失败置 None（未知，
         # 前端不提示），不影响预演主体结果。
         try:
-            from mfa.services import get_login_mfa_methods
+            from mfa.contracts import get_login_mfa_methods
 
             result["mfa_usable"] = bool(get_login_mfa_methods(user))
         except Exception:  # noqa: BLE001

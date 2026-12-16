@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 2,
+  "id": "xadmin_demo_plugin",
+  "name": "Xadmin Demo Plugin",
+  "version": "0.1.0",
+  "kind": "third-party",
+  "description": "xadmin 二开插件示例：契约注入 + 功能模块声明 + 独立路由 / WS / 周期任务",
+  "host": ">=5.1,<6",
+  "sdk": {
+    "backend": ">=1,<2",
+    "frontend": "^1"
+  },
+  "requires": [],
+  "contracts": {
+    "provides": [
+      {"name": "get_active_superuser_queryset", "version": "1"},
+      {"name": "guarded_models", "version": "1"}
+    ],
+    "requires": []
+  },
+  "modules": [
+    {
+      "id": "demo_plugin",
+      "name": "示例二开插件",
+      "level": "optional",
+      "routes": ["^/api/plugin-demo/"],
+      "ws": ["^/ws/plugin-demo/"],
+      "menus": ["PluginNote"],
+      "owner": "xadmin_demo_plugin",
+      "note": "示例二开插件：契约注入 / 独立路由 / WS 通道 / 周期任务（模块裁剪六层全覆盖）"
+    }
+  ],
+  "backend": {
+    "apps": ["xadmin_demo_plugin"],
+    "appConfigs": ["xadmin_demo_plugin.apps.XadminDemoPluginConfig"],
+    "assembly": "manual"
+  },
+  "frontend": {
+    "mode": "bundled",
+    "extensions": "demo-plugin"
+  },
+  "seeds": ["seeds"],
+  "data": {
+    "retention": "keep-on-disable",
+    "purge": "explicit"
+  }
+}

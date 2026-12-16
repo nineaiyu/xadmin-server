@@ -238,7 +238,7 @@ def clean_xxx_job(): ...
 ### R19 让模块可裁剪
 
 1. `python manage.py generate_module crm --app crm --level optional --route ^/api/crm/` 生成 `crm/modules.py`（`ModuleSpec` 声明：menus / permissions / routes / ws_routes / depends）；
-2. `python manage.py modules` 验证清单与依赖闭包；
+2. `python manage.py xadmin module list` 验证清单与依赖闭包；
 3. 使用方在 `config.yml` 用 `MODULE_PRESET` / `MODULE_ENABLE` / `MODULE_DISABLE` 控制；
 4. 注意：模块 id 冲突会降级为提示；`depends` 声明依赖后自动闭包。
 

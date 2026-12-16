@@ -22,7 +22,7 @@ from rest_framework import serializers
 from rest_framework.generics import GenericAPIView
 from rest_framework.permissions import AllowAny
 
-from audit.services import UserLoginLog
+from audit.contracts import UserLoginLog
 from common.core.permission import IsAuthenticated
 from common.core.response import ApiResponse
 from common.core.throttle import LoginThrottle

@@ -30,18 +30,40 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
 
+def discover_app_dirs() -> dict[str, str]:
+    """按目录约定自动发现 Django 应用：app label → 相对仓库根的目录。
+
+    兼容两种布局：根目录内置 app（``<app>/apps.py``）与 uv workspace 成员
+    分发包（``packages/xadmin-<dist>/<app>/apps.py``，目录名即导入名/app label）。
+    """
+    if not REPO_ROOT.is_dir():
+        return {}
+    candidates = [p for p in REPO_ROOT.iterdir() if p.is_dir() and (p / "apps.py").is_file()]
+    # 内核包（packages/xadmin-common/common）由框架层方向规则单独治理，不作为业务 app 纳入
+    candidates += [
+        p
+        for p in sorted(REPO_ROOT.glob("packages/*/*"))
+        if p.parent.name != "xadmin-common" and p.is_dir() and (p / "apps.py").is_file()
+    ]
+    mapping: dict[str, str] = {}
+    for path in candidates:
+        mapping.setdefault(path.name, path.relative_to(REPO_ROOT).as_posix())
+    return mapping
+
+
 def discover_apps() -> set[str]:
-    """按目录约定自动发现一级 Django 应用（含 apps.py 的仓库根目录）。
+    """按目录约定自动发现一级 Django 应用（含 apps.py 的仓库根目录与 workspace 成员）。
 
     历史 APPS 集合硬编码——新增业务 app 时门禁对新代码静默失明，且二开者
     不得不修改本门禁脚本才能纳管自己的 app。改为 apps.py 目录约定后，
     新 app 自动纳入扫描与契约保护（三方库不在仓库根，天然不误收）。
     """
-    return {p.name for p in REPO_ROOT.iterdir() if p.is_dir() and (p / "apps.py").is_file()}
+    return set(discover_app_dirs())
 
 
-APPS = discover_apps()
-SCAN_DIRS = sorted(APPS) + ["ops", "server"]
+APP_DIRS = discover_app_dirs()
+APPS = set(APP_DIRS)
+SCAN_DIRS = sorted(APP_DIRS.values()) + ["ops", "server"]
 
 # 模块级顶层 import 才算耦合（函数内惰性 import 是官方许可的逃生门）
 SMELL_PATTERN = re.compile(
@@ -52,7 +74,7 @@ SMELL_PATTERN = re.compile(
 
 # 合法保留清单：path -> 原因
 ALLOWLIST = {
-    "demo/models.py": "FK 跨 app model 引用（规划允许保留）",
+    "packages/xadmin-demo/demo/models.py": "FK 跨 app model 引用（规划允许保留）",
     # 管理命令（合法保留）：跨 app 模块级 import 仅存在于命令入口，
     # 非运行期业务链路（Phase C 四域切分后 system 命令直连 identity 等域模型）
     "system/management/commands/dump_init_json.py": "管理命令（合法保留）",
@@ -105,6 +127,7 @@ CONTRACT_SEAMS = {
         "ai.contracts": "框架层业务消费唯一显式契约出口：AI 动作声明注册表",
         "settings.services": "框架层业务消费唯一显式契约出口：Setting 启动自检 + 文档站登录锁定",
         "file.services": "框架层业务消费唯一显式契约出口：回收站物理清除的文件 DELETE 审计",
+        "integrations.contracts": "框架层业务消费唯一显式契约出口：外部服务适配器 SPI（AI / 短信 / IM SDK 同源再导出）",
     },
 }
 
@@ -236,18 +259,18 @@ def scan_common_to_server() -> list[tuple[str, int, str]]:
 
 def scan() -> list[tuple[str, int, str]]:
     violations = []
-    for path in REPO_ROOT.iterdir():
-        if path.name not in SCAN_DIRS or not path.is_dir():
+    for dirname in SCAN_DIRS:
+        app_dir = REPO_ROOT / dirname
+        # 只有含 apps.py 的 app 目录参与扫描（ops/server 等非 app 目录跳过）
+        if not app_dir.is_dir() or not (app_dir / "apps.py").is_file():
             continue
-        for py in path.rglob("*.py"):
+        src_app = app_dir.name
+        if src_app not in APPS:
+            continue
+        for py in app_dir.rglob("*.py"):
             rel = relative_module(py)
             parts = rel.split("/")
-            # src_app 取相对路径首段——不能用 py.parts[0]：iterdir 产出绝对路径，
-            # 其首段恒为 "/"，会让本扫描整体空转（2026-09-26 批次3 修复的存量缺陷）
             if any(seg in {"migrations", "tests", "__pycache__", ".venv", "node_modules"} for seg in parts):
-                continue
-            src_app = parts[0]
-            if src_app not in APPS:
                 continue
             text = py.read_text(encoding="utf-8", errors="ignore")
             for m in SMELL_PATTERN.finditer(text):

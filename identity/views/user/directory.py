@@ -22,7 +22,7 @@ from common.core.pagination import DynamicPageNumber
 from common.settings_contract import kernel_required_setting
 from identity.models import DeptInfo, UserInfo
 from identity.serializers.directory import DirectorySerializer
-from system.services.tag_filters import TagChoiceFilter, TagFilterBackend, TagFilterMixin
+from system.contracts import TagChoiceFilter, TagFilterBackend, TagFilterMixin
 
 
 def _contact_search_fields(request: Any) -> set[str]:

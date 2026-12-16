@@ -10,7 +10,7 @@ from rest_framework.exceptions import ValidationError
 from audit.models.mask import DataMaskRule
 from audit.utils.mask import custom_pattern_error
 from common.core.serializers import BaseModelSerializer
-from system.services.modelfield import model_field_known
+from system.contracts import model_field_known
 
 
 class DataMaskRuleSerializer(BaseModelSerializer):

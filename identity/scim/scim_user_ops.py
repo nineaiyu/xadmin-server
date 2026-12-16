@@ -107,7 +107,7 @@ def create_user(payload: dict[str, Any]) -> Any:
     password = payload.get("password")
     if password:
         # 与本地建号同口径：IdP 传入的口令同样受强度规则与泄露库约束。
-        from settings.services import check_leak_password, check_password_rules
+        from settings.contracts import check_leak_password, check_password_rules
 
         plain = str(password)
         if not check_password_rules(plain):
@@ -122,7 +122,7 @@ def create_user(payload: dict[str, Any]) -> Any:
     user.save()
     if password:
         # 与建号链路统一：留存首条密码历史，防止立即改回初始密码
-        from settings.utils.password import record_password_hash
+        from settings.contracts import record_password_hash
 
         record_password_hash(user, user.password)
 
@@ -249,7 +249,7 @@ def write_audit(
 
     刻意不记录请求体（可能含 password / 敏感属性）；审计失败不影响业务响应。
     """
-    from audit.services import OperationLog
+    from audit.contracts import OperationLog
     from common.utils.request import get_request_ip
 
     try:

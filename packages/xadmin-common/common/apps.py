@@ -19,11 +19,9 @@ class CommonConfig(AppConfig):
         from . import tasks  # noqa
         from .signals import django_ready
 
-        # modules 命令自身会做模块配置校验，且提供 --clear-override 恢复通道：
-        # 若在此处先行 fail-fast，覆盖行引用已移除模块时将无法执行恢复命令。
-        # doctor 同理：它是诊断入口，非法模块配置必须由它「报出 + 给修复命令」，
+        # 诊断 / 修复类命令早退：模块配置校验与包清单自检由各自命令按需执行，
         # 在 setup 阶段抛 ImproperlyConfigured 会让 doctor 直接跑不起来（只剩裸 traceback）。
-        excludes = ["migrate", "compilemessages", "makemigrations", "stop", "modules", "doctor"]
+        excludes = ["migrate", "compilemessages", "makemigrations", "stop", "doctor"]
         for i in excludes:
             if i in sys.argv:
                 return
@@ -38,12 +36,12 @@ class CommonConfig(AppConfig):
 
         load_contract_entry_points()
 
-        # 插件清单校验：第三方插件 ``plugin.json`` 的字段 / host 兼容 / 契约声明自检。
-        # 位于修复命令早退之后（doctor 才能诊断坏插件，而不是启动即崩）；非严格模式
+        # 包清单校验：已安装 app / 入口点 v2 ``xadmin.json`` 的字段 / host 兼容 / 契约声明自检。
+        # 位于诊断命令早退之后（doctor 才能诊断坏插件，而不是启动即崩）；非严格模式
         # 只记录告警（坏插件不阻断宿主），XADMIN_PLUGIN_STRICT=1 时 fail-fast。
-        from .core.plugin_manifest import validate_installed_plugins
+        from .core.package import validate_installed_packages
 
-        validate_installed_plugins()
+        validate_installed_packages()
 
         # 功能模块裁剪：校验部署基线（未知模块/内核被关/依赖未满足 → 启动期 fail-fast）。
         # 后台覆盖层（DB 单行）的解析与受裁剪影响的缓存清理推迟到首次实际使用：

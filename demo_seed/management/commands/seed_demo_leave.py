@@ -25,10 +25,10 @@ from typing import Any
 from django.core.management.base import BaseCommand
 from django.utils import timezone
 
+from approval.contracts import submit_leave
 from approval.models import ApprovalInstance, ApprovalNodeTask, Leave
-from approval.utils.leave import submit_leave
 from demo_seed.management.commands._seed_demo_flows_data import DEMO_PASSWORD
-from identity.services import DeptInfo, UserInfo
+from identity.contracts import DeptInfo, UserInfo
 
 # 固定 pk 段（与 loadjson 的 5eed 段、seed_demo_flows 的 6eed0001~0003 段区分）
 LEAVE_PKS = [f"6eed0004-0000-4000-8000-00000000000{i}" for i in range(1, 5)]
@@ -189,7 +189,7 @@ class Command(BaseCommand):
 
     def _drive(self, leave: Leave, approver: UserInfo, action: str, baseline: datetime.datetime) -> None:
         """按剧本推进（真实引擎）：approve / reject / pending（停首节点待办）。"""
-        from approval.services.approval_flow import approve_task, reject_task
+        from approval.contracts import approve_task, reject_task
 
         task = ApprovalNodeTask.objects.filter(
             instance_id=leave.instance_id, status=ApprovalNodeTask.Status.PENDING, assignee=approver

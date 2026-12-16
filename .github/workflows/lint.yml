@@ -170,6 +170,10 @@ jobs:
         # 防台账编号回潮：ADR 决策编号与任务编号只允许出现在提交信息与 docs/ 台账本体
         run: python scripts/check_ledger_ids.py
 
+      - name: Check legacy mechanisms
+        # Phase 4 旧机制残留：已删内核模块 / 旧命令文件 / 旧清单文件 / 旧命令引用不得复活
+        run: python scripts/check_legacy_mechanisms.py
+
       - name: Check menu title docstrings
         # 菜单显示名取自 docstring 首行：首行超 24 字会撑破菜单树与授权选择器
         run: python scripts/check_menu_titles.py

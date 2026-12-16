@@ -33,7 +33,7 @@ from identity.utils.auth import (
     decrypt_submitted,
     request_payload,
 )
-from settings.services import (
+from settings.contracts import (
     LoginIpBlockUtil,
     SendVerifyCodeBlockUtil,
     email_service_ready,

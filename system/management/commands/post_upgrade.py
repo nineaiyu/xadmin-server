@@ -166,7 +166,7 @@ class Command(BaseCommand):
         归组，旧库结构对齐路径不执行该操作，故升级收尾兜底；归组本身幂等，失败不阻断。
         """
         try:
-            from ai.services.assistant.ai_chat import backfill_legacy_conversations
+            from ai.contracts import backfill_legacy_conversations
 
             grouped = backfill_legacy_conversations()
         except Exception as exc:  # noqa: BLE001 归组失败不阻断升级收尾

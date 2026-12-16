@@ -31,7 +31,7 @@ from common.core.pagination import DynamicPageNumber
 from common.core.response import ApiResponse
 from common.core.url_inventory import get_all_url_dict
 from common.swagger.utils import get_default_response_schema
-from identity.services import invalidate_menu_user_caches
+from identity.contracts import invalidate_menu_user_caches
 from system.models import Menu
 from system.serializers.menu import MenuSerializer
 from system.services import permission_sync as sync

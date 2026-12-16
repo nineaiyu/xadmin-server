@@ -1,0 +1,150 @@
+{
+  "schemaVersion": 2,
+  "id": "system",
+  "name": "系统平台",
+  "version": "1.0.0",
+  "kind": "official",
+  "description": "平台域：系统配置、菜单权限、字典、监控与全局搜索",
+  "host": ">=5.1,<6",
+  "sdk": {
+    "backend": ">=1,<2",
+    "frontend": "^1"
+  },
+  "requires": [],
+  "contracts": {
+    "provides": [
+      {
+        "name": "SystemConfig",
+        "version": "1"
+      },
+      {
+        "name": "UserPersonalConfig",
+        "version": "1"
+      },
+      {
+        "name": "Menu",
+        "version": "1"
+      },
+      {
+        "name": "FieldPermission",
+        "version": "1"
+      },
+      {
+        "name": "DataPermission",
+        "version": "1"
+      },
+      {
+        "name": "ModelLabelField",
+        "version": "1"
+      },
+      {
+        "name": "ModeTypeAbstract",
+        "version": "1"
+      },
+      {
+        "name": "Monitor",
+        "version": "1"
+      },
+      {
+        "name": "MonitorAlert",
+        "version": "1"
+      },
+      {
+        "name": "MonitorSerializer",
+        "version": "1"
+      },
+      {
+        "name": "sync_model_field",
+        "version": "1"
+      },
+      {
+        "name": "scan_permission_gaps",
+        "version": "1"
+      }
+    ],
+    "requires": []
+  },
+  "modules": [
+    {
+      "id": "core_config",
+      "name": "系统配置（站点/安全/消息/水印/个人配置）",
+      "level": "core",
+      "depends": [
+        "core_rbac"
+      ],
+      "menus": [],
+      "permissions": [],
+      "routes": [],
+      "ws": [],
+      "note": "",
+      "owner": "system"
+    },
+    {
+      "id": "ops",
+      "name": "运维监控（主机监控/定时任务/Flower）",
+      "level": "standard",
+      "depends": [
+        "core_config",
+        "core_log",
+        "task_center"
+      ],
+      "menus": [
+        "SystemMonitor",
+        "celery"
+      ],
+      "permissions": [],
+      "routes": [
+        "^/api/system/monitor",
+        "^/api/flower/"
+      ],
+      "ws": [
+        "^/ws/system/monitor/"
+      ],
+      "note": "关闭后主机心跳采集与资源告警周期任务一并停止",
+      "owner": "system"
+    },
+    {
+      "id": "search",
+      "name": "全局搜索",
+      "level": "optional",
+      "depends": [
+        "approval",
+        "approval_flow",
+        "core_file",
+        "core_log",
+        "core_rbac"
+      ],
+      "menus": [
+        "SearchData"
+      ],
+      "permissions": [
+        "api/system/global-search"
+      ],
+      "routes": [
+        "^/api/system/global-search",
+        "^/api/system/search/"
+      ],
+      "ws": [],
+      "note": "",
+      "owner": "system"
+    }
+  ],
+  "backend": {
+    "apps": [
+      "system"
+    ],
+    "appConfigs": [
+      "system.apps.SystemConfig"
+    ],
+    "assembly": "core",
+    "order": 50
+  },
+  "frontend": {},
+  "seeds": [
+    "seeds"
+  ],
+  "data": {
+    "retention": "keep-on-disable",
+    "purge": "explicit"
+  }
+}

@@ -37,7 +37,7 @@ def _is_private_ip(ip: Any) -> Any:
 
 def _detect_new_dimensions(user: Any, ip: Any, city: Any, browser: Any, system: Any) -> Any:
     """返回本次登录相对基线窗口历史首次出现的维度清单（空列表 = 无异常）。"""
-    from audit.services import UserLoginLog
+    from audit.contracts import UserLoginLog
 
     days = int(getattr(settings, "SECURITY_LOGIN_BASELINE_DAYS", 30))
     since = timezone.now() - datetime.timedelta(days=days)

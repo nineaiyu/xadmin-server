@@ -34,23 +34,23 @@ ROOT = Path(__file__).resolve().parent.parent
 # --strict 永远发现不了未登记键（新增域必须同步登记进来）。
 SCAN_DIRS = (
     "packages/xadmin-common/common",
+    "packages/xadmin-demo/demo",
+    "packages/xadmin-devtools/devtools",
+    "packages/xadmin-chat/message",
+    "packages/xadmin-dataset/dataset",
+    "packages/xadmin-ai/ai",
+    "packages/xadmin-approval/approval",
+    "packages/xadmin-auth-extras/mfa",
+    "packages/xadmin-auth-extras/captcha",
     "system",
     "settings",
-    "captcha",
-    "ai",
-    "dataset",
-    "message",
     "identity",
     "file",
     "task",
     "audit",
-    "approval",
     "notifications",
-    "devtools",
-    "mfa",
     "server",
     "integrations",
-    "demo",
 )
 IGNORE_PARTS = ("/tests/", "/migrations/")
 

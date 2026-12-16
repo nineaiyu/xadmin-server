@@ -59,9 +59,14 @@ def test_contracts_json_real_discovery_smoke():
     payload = json.loads(stdout)
     assert set(payload) == {"ok", "count", "contracts", "problems"}
     assert payload["count"] == len(payload["contracts"])
-    assert isinstance(payload["ok"], bool)
-    assert code == (0 if payload["ok"] else 1)
-    assert isinstance(payload["problems"], list)
+    assert payload["ok"] is True
+    assert payload["problems"] == []
+    assert payload["count"] > 0
+    assert code == 0
+    entries = {entry["name"]: entry for entry in payload["contracts"]}
+    assert entries["Menu"]["source"] == "core"
+    assert {item["package"] for item in entries["UserInfo"]["providers"]} == {"", "identity"}
+    assert {item["package"] for item in entries["DingTalkClient"]["providers"]} == {"", "integrations"}
 
 
 def test_contracts_json_shape(monkeypatch):

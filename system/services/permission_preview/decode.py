@@ -7,9 +7,8 @@ import json
 from typing import Any
 
 from common.utils import get_logger
-from identity.services import DeptInfo, UserInfo, UserRole
-from system.models import DataPermission, Menu
-from system.services import ModeTypeAbstract
+from identity.contracts import DeptInfo, UserInfo, UserRole
+from system.models import DataPermission, Menu, ModeTypeAbstract
 from system.utils.platform.rule_meta import MATCH_TEXTS, MODE_AND_TEXT, MODE_OR_TEXT, RULE_TYPE_TEXTS
 
 from .constants import PREVIEW_VALUE_NAME_LIMIT, PREVIEW_VALUE_TEXT_LIMIT

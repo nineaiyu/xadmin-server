@@ -9,10 +9,10 @@
 > [secondary-dev-quickref.md](secondary-dev-quickref.md) 是「场景 → 权威入口」索引；
 > [recipes.md](recipes.md) 是逐条任务处方（加字段 / 加按钮 / 审批 / AI 动作…）。
 >
-> **统一 CLI 优先**：推荐 `python manage.py xadmin package create` / `xadmin package install` /
-> `xadmin package list` 与 `python manage.py xadmin module list`；本文出现的
-> `plugin_create` / `plugin_install` / `plugin_list` / `modules` 是保留的兼容别名
-> （参数、退出码、输出形状不变，运行期向 stderr 输出一行 `[deprecated] ...` 提示，后续版本移除）。
+> **统一 CLI**：包管理使用 `python manage.py xadmin package create` / `xadmin package install` /
+> `xadmin package list` / `xadmin package validate`，模块管理使用
+> `python manage.py xadmin module list` / `show` / `clear-override`；清单统一为 v2 `xadmin.json`
+> （schemaVersion 2）。
 
 ## 一、适用对象与前置条件
 
@@ -21,7 +21,7 @@
 
 | 依赖 | 要求 | 自检命令 |
 | --- | --- | --- |
-| 宿主版本 | 5.1.1（事实源 `server/const.py` 的 `VERSION`）；`plugin.json` 的 `host` 默认 `>=5.1,<6` | `python manage.py plugin_install <dir> --dry-run`（输出回显「宿主：5.1.1」） |
+| 宿主版本 | 5.1.1（事实源 `server/const.py` 的 `VERSION`）；`xadmin.json` 的 `host` 默认 `>=5.1,<6` | `python manage.py xadmin package install <dir> --dry-run`（输出回显「宿主：5.1.1」） |
 | Python / 依赖 | Python 3.14 + `uv`（唯一依赖入口） | `uv --version` |
 | Node / pnpm | Node ≥ 26、pnpm ≥ 11（前端仓 `engines` 硬约束） | `node -v && pnpm -v` |
 | Docker | Docker Desktop 或 docker compose v2（开发栈 nginx :8896） | `docker compose version` |
@@ -30,14 +30,14 @@
 **不需要**做的事（插件路径已经把接口暴露面收好了）：不改宿主 `server/urls.py`、不在
 `src/views/` 下建页面、不改宿主 `loadjson/`、不注册契约也能跑。
 
-先记住插件的**四个身份**（`plugin_create` 一次归一，之后三处引用必须一致）：
+先记住插件的**四个身份**（`xadmin package create` 一次归一，之后三处引用必须一致）：
 
 | 身份 | 形态 | 出现在哪 |
 | --- | --- | --- |
-| 插件 id / 包名 | `my_notes`（`^[a-z][a-z0-9_]*$`，Django app label） | `plugin.json` 的 `id` / `apps`、`XADMIN_APPS`、`manage.py migrate <id>` |
+| 插件 id / 包名 | `my_notes`（`^[a-z][a-z0-9_]*$`，Django app label） | `xadmin.json` 的 `id` / `backend.apps`、`XADMIN_APPS`、`manage.py migrate <id>` |
 | 组件名 | `MyNotes` | 前端 `defineOptions({ name })`、菜单种子 `name`、权限点后缀（`list:MyNotes`） |
 | 前端目录 | `my-notes` | `src/extensions/` 下的 `my-notes/`、菜单种子 `component` |
-| 清单 | `plugin.json` | 与 `apps.py` 同级（插件包目录内） |
+| 清单 | `xadmin.json`（schemaVersion 2） | 与 `apps.py` 同级（插件包目录内） |
 
 ## 二、5 步主路径
 
@@ -53,10 +53,10 @@ bash ops/dev_up.sh --hot
 重启 celery」并进这一步（见第 2 步末尾）；`--plugin-dry-run` 只打印将执行的命令，不碰容器、
 不写配置。
 
-### 第 1 步：`plugin_create` 生成骨架（约 30 秒）
+### 第 1 步：`xadmin package create` 生成骨架（约 30 秒）
 
 ```bash
-python manage.py plugin_create my-notes --with-demo-model
+python manage.py xadmin package create my-notes --with-demo-model
 ```
 
 | 常用参数 | 作用 |
@@ -65,17 +65,17 @@ python manage.py plugin_create my-notes --with-demo-model
 | `--no-frontend` | 只生成后端包（无前端仓 / 后端先行时） |
 | `--path` | 后端包输出根（默认 `<宿主工程>/plugins/<前端目录>`） |
 | `--frontend-root` | 前端仓根（优先级：本旗标 > `XADMIN_CLIENT_DIR` > 同级 `xadmin-client`） |
-| `--host` | 写进 `plugin.json` 的宿主版本区间（默认 `>=5.1,<6`） |
+| `--host` | 写进 `xadmin.json` 的宿主版本区间（默认 `>=5.1,<6`） |
 | `--dry-run` / `--force` | 只打印文件清单 / 覆盖已存在的同名文件 |
 
 产物 20 个文件（`--with-demo-model` + 前端页；加 `--no-frontend` 时 17 个），布局（节选）是理解后面所有命令的基础：
 
 ```text
 plugins/my-notes/                 # ① 分发包根：有 pyproject.toml（pip 安装的目录）
-├── pyproject.toml                #    [project.entry-points."xadmin.plugins"] my_notes = "my_notes:plugin_manifest"
+├── pyproject.toml                #    [project.entry-points."xadmin.packages"] my_notes = "my_notes:package_manifest"
 ├── README.md
-└── my_notes/                     # ② 插件包目录：plugin.json 与 apps.py 同级
-    ├── plugin.json               #    清单：id / name / version / host / apps / frontend.extensions / contracts / modules / requires
+└── my_notes/                     # ② 插件包目录：xadmin.json 与 apps.py 同级
+    ├── xadmin.json               #    v2 清单：schemaVersion / id / name / version / kind / host / sdk / backend / frontend / contracts / modules / seeds
     ├── apps.py  config.py  modules.py
     ├── models.py  serializers.py  views.py  urls.py
     ├── migrations/0001_initial.py
@@ -86,26 +86,26 @@ plugins/my-notes/                 # ① 分发包根：有 pyproject.toml（pip 
 前端三件同时写到 `src/extensions/` 下的 `my-notes/`（`index.vue` + `utils/api.ts` + `utils/hook.tsx`），
 `XADMIN_APPS` 里出现插件 app 后 `load_init_json` 才会收集这份种子——未装插件不残留菜单。
 
-### 第 2 步：装包 + `plugin_install` 落库（约 2 分钟）
+### 第 2 步：装包 + `xadmin package install` 落库（约 2 分钟）
 
 ```bash
 # ① 先预演（不写 config / 不装包 / 不迁移 / 不写库）
-python manage.py plugin_install plugins/my-notes --dry-run
+python manage.py xadmin package install plugins/my-notes --dry-run
 
 # ② 正式执行（自动可编辑安装 + 注册 + 迁移 + 种子 + doctor）
-python manage.py plugin_install plugins/my-notes
+python manage.py xadmin package install plugins/my-notes
 ```
 
-**目录布局说明**：`plugin.json` 写在**插件包目录**（与 `apps.py` 同级，`doctor --plugin` /
+**目录布局说明**：`xadmin.json` 写在**插件包目录**（与 `apps.py` 同级，`doctor --plugin` /
 `generate_crud --plugin` 都按这个位置找清单），而 `pyproject.toml` 在**分发包根**。
-`plugin_install <插件根>` 会自动向下找到唯一一层 `*/plugin.json`，并用含 `pyproject.toml`
+`xadmin package install <插件根>` 会自动向下找到唯一一层 `*/xadmin.json`，并用含 `pyproject.toml`
 的工程根做可编辑安装；也可以直接传包目录或已安装的 app label。
 
-`plugin_install` 是一条**幂等**的六步收口（每步失败都打印下一步该敲的命令，不吞异常）：
+`xadmin package install` 是一条**幂等**的六步收口（每步失败都打印下一步该敲的命令，不吞异常）：
 
 | 步骤 | 动作 | 跳过开关 |
 | --- | --- | --- |
-| 校验 | 读 `plugin.json` 并按宿主版本校验（id / apps / version / host / contracts / frontend.extensions） | — |
+| 校验 | 读 `xadmin.json`（schemaVersion 2）并按宿主 / SDK 版本校验（id / backend.apps / version / host / sdk / contracts / frontend.extensions） | — |
 | 安装 | `uv pip install -e <插件根>`（无 uv 退回 pip） | `--no-install` |
 | 注册 | 把 `apps` 幂等写入 `config.yml` 的 `XADMIN_APPS` | `--no-enable` |
 | 迁移 | 逐个 `migrate <app>` | `--skip-migrate` |
@@ -115,8 +115,9 @@ python manage.py plugin_install plugins/my-notes
 其它常用开关：`--dry-run`（只打印计划）、`--json`（机器可读，stdout 只有 JSON）。
 命令末尾会打印**重启命令**与**回滚指引**，照抄即可。
 
-装完可用 `python manage.py plugin_list` 查看所有可发现插件（已安装 app + `xadmin.plugins` 入口点）
-及其是否已注册进 `XADMIN_APPS`、前端扩展与清单路径；加 `--json` 输出机器可读清单。
+装完可用 `python manage.py xadmin package list` 查看所有可发现包（已安装 app 的 `xadmin.json` +
+`xadmin.packages` 入口点）及其是否已注册进 `XADMIN_APPS`、前端扩展与清单路径；加 `--json`
+输出机器可读清单。
 
 **一键路径**（等价，适合日常重建环境）：`dev_up.sh` 支持把上面两步并进起栈流程——
 
@@ -125,11 +126,11 @@ bash ops/dev_up.sh --plugin-dry-run --plugin plugins/my-notes   # 先看它要�
 bash ops/dev_up.sh --hot --plugin plugins/my-notes              # 起栈 + 4 个容器各装一次可编辑 + 落库 + 重启 celery
 ```
 
-入参是**插件根**（脚本兼容 `<根>/plugin.json` 与 `<根>/<包>/plugin.json` 两种清单位置），
+入参是**插件根**（脚本兼容 `<根>/xadmin.json` 与 `<根>/<包>/xadmin.json` 两种清单位置），
 支持仓内与仓外路径（仓外目录会生成临时 compose override 读写 bind mount 到
 `/data/xadmin-plugins/`，退出后自动清理，完整步骤见第七节）；可重复写多个 `--plugin`。
-脚本内同一条入参先做容器内可编辑安装，再跑 `plugin_install <入参> --no-install`；清单在包目录、
-`pyproject.toml` 在插件根时，`plugin_install` 会自动向下定位清单并用插件根做可编辑安装，无需额外手工步骤。
+脚本内同一条入参先做容器内可编辑安装，再跑 `xadmin package install <入参> --no-install`；清单在包目录、
+`pyproject.toml` 在插件根时，`xadmin package install` 会自动向下定位清单并用插件根做可编辑安装，无需额外手工步骤。
 
 ### 第 3 步：`generate_crud --plugin` 生成自有模型的 CRUD（约 2 分钟）
 
@@ -227,7 +228,7 @@ const { api, auth, tableRef } = useMyNotes();
 
 ```bash
 uv run pytest plugins/my-notes/tests -q           # 骨架自带冒烟（清单 / 种子 / 结构）
-python manage.py plugin_list                      # 列出可发现插件与注册状态（--json 机器可读）
+python manage.py xadmin package list                      # 列出可发现插件与注册状态（--json 机器可读）
 python manage.py doctor --plugin my_notes         # 插件自检（检查项见本节下文）
 python manage.py sync_menu_permissions --dry-run  # 期望「缺口 0 条」
 
@@ -247,8 +248,8 @@ app 可导入 / 已进 `XADMIN_APPS` / 迁移已应用 / 种子就位 / 前端�
 就是 §二 的 1 → 3 → 4 步。最小可复制链路：
 
 ```bash
-python manage.py plugin_create my-notes --with-demo-model
-python manage.py plugin_install plugins/my-notes
+python manage.py xadmin package create my-notes --with-demo-model
+python manage.py xadmin package install plugins/my-notes
 # 先按第 3 步在 my_notes/models.py 里加自己的模型，再让生成器补四件套：
 python manage.py generate_crud my_notes.MyNote --plugin my_notes
 ```
@@ -384,20 +385,20 @@ docker restart xadmin-server xadmin-celery-worker xadmin-celery-heavy xadmin-cel
 
 | 现象 | 原因 | 修复 |
 | --- | --- | --- |
-| `目录下没有 plugin.json：<dir>` | target 目录既没有清单，也没有唯一一层 `*/plugin.json` | 传插件根（推荐）或包目录；确认 `plugin_create` 产物完整 |
-| `does not appear to be a Python project, as neither pyproject.toml nor setup.py are present` | 手工执行了 `uv pip install -e <包目录>`（`pyproject.toml` 在插件根） | 直接跑 `python manage.py plugin_install <插件根>`，命令会自动选工程根安装 |
-| dev_up.sh：`插件路径不存在或不是插件根` | `--plugin` 传入了不存在的路径或普通文件（非 `plugin.json`） | 传插件根目录或 `plugin.json`；骨架可用 `python manage.py plugin_create <name>` 生成 |
-| dev_up.sh：`插件目录缺少 plugin.json` | 入参指向的目录内没有清单（清单须与 `apps.py` 同级） | 用 `plugin_create` 重新生成骨架，或把 `--plugin` 指向含清单的目录 |
-| `插件清单校验未通过（N 条）` + `id ... 不合法：须匹配 ^[a-z][a-z0-9_]*$` / `apps 不能为空` / `version ... 不是合法的 PEP 440 版本号` | 清单字段形态不对（id 与 app label 同形态；版本形如 `0.1.0`） | 按提示改 `plugin.json` 后重跑（`--dry-run` 先预演） |
-| `host 约束 >=5.1,<6 不包含当前宿主版本 5.1.1` | 插件声明的宿主区间与运行的宿主版本不符 | 改 `plugin.json` 的 `host`，或换宿主版本（`--host` 可改生成值） |
-| `contracts 中的 'Xxx' 未在 common.contracts 声明（契约面不因插件扩大）` | 清单里登记了内核未声明的契约名 | 删除该条，或先在内核 `packages/xadmin-common/common/contracts.py` 的白名单登记（见 [plugin-development.md](plugin-development.md) §三） |
+| `目录下没有 xadmin.json：<dir>` | target 目录既没有清单，也没有唯一一层 `*/xadmin.json` | 传插件根（推荐）或包目录；确认 `xadmin package create` 产物完整 |
+| `does not appear to be a Python project, as neither pyproject.toml nor setup.py are present` | 手工执行了 `uv pip install -e <包目录>`（`pyproject.toml` 在插件根） | 直接跑 `python manage.py xadmin package install <插件根>`，命令会自动选工程根安装 |
+| dev_up.sh：`插件路径不存在或不是插件根` | `--plugin` 传入了不存在的路径或普通文件（非 `xadmin.json`） | 传插件根目录或 `xadmin.json`；骨架可用 `python manage.py xadmin package create <name>` 生成 |
+| dev_up.sh：`插件目录缺少 xadmin.json` | 入参指向的目录内没有清单（清单须与 `apps.py` 同级） | 用 `xadmin package create` 重新生成骨架，或把 `--plugin` 指向含清单的目录 |
+| `包清单校验未通过（N 条，问题码：XADM-PKG-xxx）` / `XADM-PKG-102` / `XADM-PKG-103` | 清单字段形态不对（缺 schemaVersion / id 形态不符 / 版本非法等） | 按问题码与提示改 `xadmin.json` 后重跑（`--dry-run` 先预演） |
+| `host 约束 >=5.1,<6 不包含当前版本 5.1.1`（`XADM-PKG-206`） | 插件声明的宿主区间与运行的宿主版本不符 | 改 `xadmin.json` 的 `host`，或换宿主版本（`--host` 可改生成值） |
+| `XADM-PKG-106` / `contracts.provides` 契约名非法 | 清单里登记了格式非法的契约名，或提供方与声明不一致 | 按契约名格式（`^[A-Za-z][A-Za-z0-9_.-]*$`）修正，并与 entry point / `ready()` 注入对齐（见 [plugin-development.md](plugin-development.md) §三） |
 | `frontend.extensions` 报「不允许包含 '..'」/「必须是相对路径」 | 清单把前端扩展指到了 `src/extensions/` 之外 | 改成 `"my-notes"` 这样的相对目录名 |
-| doctor：`未写入 settings.XADMIN_APPS：<app>（路由 / WS / 周期任务 / 种子会被静默忽略）` | 插件没注册（或只 `pip install` 没登记） | `config.yml` 的 `XADMIN_APPS` 追加 `<app>`（`plugin_install` 会自动写），然后重启进程 |
-| doctor：`app 无法导入：<app>` | 包没装好 / 清单的 `apps` 与包名不一致 | `uv pip install -e <插件根>`；核对 `plugin.json` 的 `apps` |
+| doctor：`未写入 settings.XADMIN_APPS：<app>（路由 / WS / 周期任务 / 种子会被静默忽略）` | 插件没注册（或只 `pip install` 没登记） | `config.yml` 的 `XADMIN_APPS` 追加 `<app>`（`xadmin package install` 会自动写），然后重启进程 |
+| doctor：`app 无法导入：<app>` | 包没装好 / 清单的 `backend.apps` 与包名不一致 | `uv pip install -e <插件根>`；核对 `xadmin.json` 的 `backend.apps` |
 | doctor：`迁移未应用：<app>（插件自有表不存在，接口会 500）` | 忘了建表 | `python manage.py migrate <app>` |
 | doctor：`插件未提供 seeds/ 目录` / `seeds/ 缺少 manifest.json` | 静态种子三件套缺失，菜单与权限点不入库 | 补 `seeds/manifest.json` + `menu.json` + `menumeta.json`，再 `load_init_json` |
 | 接口 403（非超管），超管正常 | 权限点没入库（**新增 action 只写代码不算完**） | `python manage.py sync_menu_permissions --update-seed` → `python manage.py load_init_json` → `sync_menu_permissions --dry-run` 确认缺口 0 |
-| `未找到模型 my_notes.MyNote（模型需已注册在 INSTALLED_APPS）` | `generate_crud` 时插件还没进 `XADMIN_APPS` / 进程未读到新配置 | 先完成 `plugin_install` + 重启；或改用 `--plugin-path <插件根>` |
+| `未找到模型 my_notes.MyNote（模型需已注册在 INSTALLED_APPS）` | `generate_crud` 时插件还没进 `XADMIN_APPS` / 进程未读到新配置 | 先完成 `xadmin package install` + 重启；或改用 `--plugin-path <插件根>` |
 | 页面白屏 / 菜单点了没反应（前端断链） | `defineOptions({ name })`、菜单种子 `component`、权限点后缀三者不一致 | `pnpm check:menu-components` 定位；让组件名 / `component` 统一到 `extensions/my-notes/index` 这一套 |
 | 菜单出现但列表空、单元格空白 | ViewSet 没混入 `SearchFieldsAction` / `SearchColumnsAction` 或序列化器缺 `table_fields` | 按 [plugin-development.md](plugin-development.md) 与元数据协议补声明 |
 | 停用模块后接口 / WS 仍可用 | `modules.py` 未声明 `routes` / `ws_routes`（WS 是「声明即拦截」） | 补声明后重启进程（见 [模块化与功能裁剪](../architecture/模块化与功能裁剪.md)） |
@@ -407,9 +408,9 @@ docker restart xadmin-server xadmin-celery-worker xadmin-celery-heavy xadmin-cel
 
 插件是独立分发包，发版只看这五项：
 
-1. **版本号三处对齐**：`plugin.json` 的 `version` ↔ `pyproject.toml` 的 `version`（`--host` 区间
+1. **版本号三处对齐**：`xadmin.json` 的 `version` ↔ `pyproject.toml` 的 `version`（`--host` 区间
    同步复核）；不再兼容的宿主版本用 `host` 表达上限，而不是在正文写「仅支持 X」。装完后
-   `python manage.py plugin_install <dir> --dry-run` 第一行会回显 `插件 id + 版本`。
+   `python manage.py xadmin package install <dir> --dry-run` 第一行会回显 `插件 id + 版本`。
 2. **迁移**：`python manage.py makemigrations <id>` 生成新迁移（**已发布的迁移不改**），
    然后 `python manage.py migrate <id>`；迁移依赖写到宿主**已发布**的迁移上。
 3. **种子**：`python manage.py sync_menu_permissions --update-seed` 回写 → `load_init_json --check`
@@ -438,14 +439,14 @@ docker restart xadmin-server xadmin-celery-worker xadmin-celery-heavy xadmin-cel
 - Docker Desktop（macOS）需把 `$HOME` 纳入文件共享（默认已包含；若用 `/tmp`，注意 macOS 下
   实际路径是 `/private/tmp`，挂载源以脚本 `pwd -P` 解析结果为准）。
 - 前端页仍落在宿主仓库 `xadmin-client/src/extensions/<前端目录>/`（动态路由只扫宿主 `src/`），
-  仓外仅指**后端插件包目录**；如暂不需要前端页，给 `plugin_create` 加 `--no-frontend`。
+  仓外仅指**后端插件包目录**；如暂不需要前端页，给 `xadmin package create` 加 `--no-frontend`。
 - 确认插件目录不在 `xadmin-server` 仓库内（不能是仓库子目录，否则按仓内插件处理）。
 
 ### 2. 生成仓外插件骨架
 
 ```bash
 PLUGIN_DIR="$HOME/xadmin-ext-notes"
-uv run python manage.py plugin_create ext-notes --with-demo-model --path "$PLUGIN_DIR"
+uv run python manage.py xadmin package create ext-notes --with-demo-model --path "$PLUGIN_DIR"
 ls "$PLUGIN_DIR"                                  # pyproject.toml / README.md / ext_notes/
 ls ../xadmin-client/src/extensions/ext-notes      # index.vue / utils/{api.ts,hook.tsx}
 ```
@@ -471,7 +472,7 @@ bash ops/dev_up.sh --plugin-dry-run --plugin "$PLUGIN_DIR" --backend-only
 ### 4. 真实安装
 
 ```bash
-# 起栈（若已起则复用/按需重建）+ 4 容器可编辑安装 + plugin_install 落库 + 重启 celery
+# 起栈（若已起则复用/按需重建）+ 4 容器可编辑安装 + xadmin package install 落库 + 重启 celery
 bash ops/dev_up.sh --plugin "$PLUGIN_DIR" --backend-only --hot
 
 # 让 config.yml 的 XADMIN_APPS 生效（--hot 只自动重载 .py，配置变更需重启进程）
@@ -483,7 +484,7 @@ docker restart xadmin-server
 `cd ../xadmin-client && pnpm dev`。
 
 关键输出应包含：`docker compose -f docker-compose.yml -f ... up -d`、4 个容器各一次
-`可编辑安装`、`[plugin_install] ext_notes 0.1.0` / `宿主：5.1.1` / 各步骤 `done`，
+`可编辑安装`、`[xadmin package install] ext_notes 0.1.0` / `宿主：5.1.1` / 各步骤 `done`，
 以及 `[dev-up] 已重启 xadmin-celery-worker xadmin-celery-heavy xadmin-celery-beat`。
 `dev_up.sh` 退出后临时 override 文件自动清理（容器挂载在 `up -d` 时已生效）。
 
@@ -500,8 +501,8 @@ docker exec xadmin-server python -c "import ext_notes; print(ext_notes.__file__)
 # 期望：/data/xadmin-plugins/1-ext_notes/ext_notes/__init__.py
 
 # ③ 清单发现 + 注册状态（人类可读与 JSON 都可看）
-docker exec xadmin-server python manage.py plugin_list
-docker exec xadmin-server python manage.py plugin_list --json
+docker exec xadmin-server python manage.py xadmin package list
+docker exec xadmin-server python manage.py xadmin package list --json
 
 # ④ 插件自检（清单 / host / app 可导入 / 已注册 / 迁移 / 种子 / 前端 / 契约）
 docker exec xadmin-server python manage.py doctor --plugin ext_notes
@@ -511,7 +512,7 @@ docker exec xadmin-server python manage.py showmigrations ext_notes     # 期望
 docker exec xadmin-server python manage.py sync_menu_permissions --dry-run  # 期望「缺口 0 条」
 
 # ⑥ 模块声明进入清单（optional，full 预设默认开启）
-docker exec xadmin-server python manage.py modules | grep ext_notes
+docker exec xadmin-server python manage.py xadmin module list | grep ext_notes
 ```
 
 ### 6. 功能验收（接口 / 菜单 / 页面）
@@ -555,7 +556,7 @@ mv ../xadmin-client/src/extensions/ext-notes ../_delete/ext-notes-$(date +%Y%m%d
   删除 `ExtNotes` 菜单（含子权限点），确需清表再：
   `docker exec xadmin-server python manage.py migrate ext_notes zero`（不可逆，先备份数据）。
 - 临时插件目录 `$PLUGIN_DIR` 确认无需保留后自行删除。
-- 验收清理完成：`plugin_list` 不再列出该插件、`doctor --plugin ext_notes` 报未找到清单、服务健康正常。
+- 验收清理完成：`xadmin package list` 不再列出该插件、`doctor --plugin ext_notes` 报未找到清单、服务健康正常。
 
 ### 8. 排障速查
 
@@ -563,8 +564,8 @@ mv ../xadmin-client/src/extensions/ext-notes ../_delete/ext-notes-$(date +%Y%m%d
 | --- | --- |
 | dry-run 没打印 mount 计划 / 仍报「必须在仓库内」 | 脚本为旧版本或路径实际解析后在仓库内；确认在 `xadmin-server` 目录用最新 `ops/dev_up.sh`，并用 `pwd -P` 核对 $PLUGIN_DIR |
 | 容器内看不到挂载 / 空目录 | Docker Desktop 文件共享范围不含该目录（换到 `$HOME` 下）；或 `docker compose up -d` 被不带 `-f` 的命令重建过（重跑 `dev_up.sh --plugin`） |
-| `plugin_install` 的「安装」步骤失败 | 容器网络 / uv 下载失败：可先手工在容器内 `uv pip install -e <容器路径>` 排查，或设 `XADMIN_PLUGIN_INSTALL_CMD` 覆盖安装命令后重跑 |
-| 菜单不出现 / 接口 404 | 未重启 `xadmin-server`（`XADMIN_APPS` 是启动期配置）；核对 `plugin_list --json` 的 `registered=true`、`doctor --plugin ext_notes` 与 `load_init_json` |
+| `xadmin package install` 的「安装」步骤失败 | 容器网络 / uv 下载失败：可先手工在容器内 `uv pip install -e <容器路径>` 排查，或设 `XADMIN_PLUGIN_INSTALL_CMD` 覆盖安装命令后重跑 |
+| 菜单不出现 / 接口 404 | 未重启 `xadmin-server`（`XADMIN_APPS` 是启动期配置）；核对 `xadmin package list --json` 的 `registered=true`、`doctor --plugin ext_notes` 与 `load_init_json` |
 | 非超管 403 / 看不到菜单 | 权限点未授权：`sync_menu_permissions --dry-run` 确认缺口 0，再到角色管理授权对应菜单 / 动作（超管默认全量可见） |
 | 前端页白屏或点击无反应 | 检查 `src/extensions/ext-notes/index.vue` 的 `defineOptions({ name: "ExtNotes" })` 与菜单种子 `name` 一致；运行 `pnpm check:menu-components` |
 | 多插件时容器路径变了 | 仓外挂载目标含序号（`/data/xadmin-plugins/<序号>-<id>`），调整 `--plugin` 顺序后需重跑 `dev_up.sh` 重建可编辑安装 |
@@ -573,10 +574,11 @@ mv ../xadmin-client/src/extensions/ext-notes ../_delete/ext-notes-$(date +%Y%m%d
 
 - 机制与边界（契约注入 / 扩展点 / 六层裁剪 / 发行预设）：[plugin-development.md](plugin-development.md)
 - 场景索引：[secondary-dev-quickref.md](secondary-dev-quickref.md)；任务处方：[recipes.md](recipes.md)
-- 可运行样本：`examples/plugins/xadmin-demo-plugin`（含 `plugin.json`、守卫测试，可直接
-  `python manage.py plugin_install examples/plugins/xadmin-demo-plugin --dry-run` 预演）与前端的
+- 可运行样本：`examples/plugins/xadmin-demo-plugin`（含 `xadmin.json`、守卫测试，可直接
+  `python manage.py xadmin package install examples/plugins/xadmin-demo-plugin --dry-run` 预演）与前端的
   `src/extensions/demo-plugin`（统一使用 `common.plugin_sdk` / `@/sdk/plugin` 稳定面）
-- 清单校验 / 发现 / 启动期自检：`packages/xadmin-common/common/core/plugin_manifest.py`
-  （发现与启动期自检同时消费已安装 app 的 `plugin.json` 与 `[project.entry-points."xadmin.plugins"]`
-  清单提供方，按真实路径去重，坏入口点告警跳过；`plugin_list` 据此列出可发现插件）；
+- 清单校验 / 发现 / 启动期自检：`packages/xadmin-common/common/core/package/manifest.py` 与
+  `packages/xadmin-common/common/core/package/startup.py`（发现与启动期自检同时消费已安装 app 的
+  `xadmin.json` 与 `[project.entry-points."xadmin.packages"]` 清单提供方，按真实路径去重，
+  坏入口点告警跳过；`xadmin package list` 据此列出可发现包）；
   插件自检条目：`system/utils/platform/plugin_doctor.py`

@@ -21,7 +21,7 @@ from common.core.auth import hash_pat_token
 from common.core.response import API_SUCCESS_CODE
 from common.utils import get_logger
 from identity.models.token import ApiApplication, PersonalAccessToken
-from task.services import decrypt_secret, encrypt_secret, loopback_allowed, sign_payload
+from task.contracts import decrypt_secret, encrypt_secret, loopback_allowed, sign_payload
 
 logger = get_logger(__name__)
 
@@ -102,7 +102,7 @@ def send_test_callback(
     try:
         if client is None:
             from common.utils.outbound import pinned_request
-            from task.services import outbound_allowed_hosts
+            from task.contracts import outbound_allowed_hosts
 
             response = pinned_request(
                 "POST",
@@ -138,7 +138,7 @@ def application_usage_stats(application: ApiApplication, days: int) -> dict[str,
     from django.db.models import Avg, Count, Q
     from django.db.models.functions import TruncDate
 
-    from audit.services import OperationLog
+    from audit.contracts import OperationLog
 
     since = timezone.now() - timedelta(days=days)
     token_pks = list(PersonalAccessToken.objects.filter(api_application=application).values_list("pk", flat=True))

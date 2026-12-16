@@ -2,7 +2,7 @@
 # -*- coding:utf-8 -*-
 """生成内置验证码背景图库（自绘，无第三方许可）。
 
-产物：``captcha/resources/backgrounds/photo/*.webp`` + ``manifest.json``。
+产物：``packages/xadmin-auth-extras/captcha/resources/backgrounds/photo/*.webp`` + ``manifest.json``。
 
 设计目标：每张图都有多图层结构（天空/远山/水面/城市/植物/分形纹理），避免
 “单层渐变 + 两个圆”这种低熵底图；同时保持中低对比度，避免压过点选文字/拼块。
@@ -18,7 +18,7 @@ from pathlib import Path
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageOps
 
 ROOT = Path(__file__).resolve().parent.parent
-PACK_DIR = ROOT / "captcha" / "resources" / "backgrounds"
+PACK_DIR = ROOT / "packages" / "xadmin-auth-extras" / "captcha" / "resources" / "backgrounds"
 PHOTO_DIR = PACK_DIR / "photo"
 WIDTH, HEIGHT = 640, 360
 SEED = 20261027

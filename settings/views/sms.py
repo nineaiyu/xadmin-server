@@ -4,7 +4,6 @@
 # filename : sms
 # author : ly_13
 # date : 8/6/2024
-import importlib
 from typing import Any
 
 from django.conf import settings
@@ -17,10 +16,11 @@ from rest_framework.exceptions import APIException, ValidationError
 from rest_framework.request import Request
 
 from common.base.crypto import get_choices_dict
+from common.contracts import SMS_BACKENDS as BACKENDS
+from common.contracts import load_sms_provider
 from common.core.response import ApiResponse
 from common.swagger.utils import get_default_response_schema
 from common.utils import get_logger
-from integrations.sdk.sms.endpoint import BACKENDS
 from settings.models import Setting
 from settings.serializers.sms import AlibabaSMSSettingSerializer, BaseSMSSettingSerializer, SMSSettingSerializer
 from settings.services import build_setting_effective
@@ -137,8 +137,8 @@ class SmsConfigViewSet(BaseSettingViewSet):
 
         try:
             init_params, send_sms_params = self.get_params_by_backend(self.category, serializer.validated_data)
-            m = importlib.import_module(f"integrations.sdk.sms.{self.category}", __package__)
-            client = m.client(**init_params)
+            provider = load_sms_provider(self.category)
+            client = provider.client(**init_params)
             client.send_sms(phone_numbers=[test_phone], **send_sms_params)
         except APIException as e:
             # 供应商侧拒绝（模板/签名/配额）：回显可读原因，业务码 1001（参数校验失败）

@@ -3,15 +3,15 @@
 """插件自检条目（doctor --plugin 消费；口径与 security_doctor / ops_doctor 同构）。
 
 第三方插件的「装上了却不生效」有多条独立断点，逐条体检而不是只看清单：
-1. 清单（``plugin.json``）：可解析、字段合法、``host`` 兼容当前宿主版本、
-   ``contracts`` 都是内核已声明的契约名、``frontend.extensions`` 是安全相对路径；
-2. 应用可导入：``apps`` 声明的包真的能 import（install 失败 / 名字写错的典型现场）；
+1. 清单（``xadmin.json``，schemaVersion 2）：可解析、字段合法、``host`` 兼容当前宿主版本、
+   ``sdk.backend`` 兼容后端 SDK、``contracts`` 合法、``frontend.extensions`` 是安全相对路径；
+2. 应用可导入：``backend.apps`` 声明的包真的能 import（install 失败 / 名字写错的典型现场）；
 3. 注册：app 已写入 ``settings.XADMIN_APPS``——否则路由 / WS / 周期任务 / 种子
    全部静默忽略（表现为「代码在、页面没有」）；
 4. 迁移：插件自有表是否已 ``migrate``（未应用时接口 500，而不是 403）；
 5. 种子：``seeds/manifest.json`` 是否就位（缺了菜单与权限点不入库，非超管恒 403）；
 6. 前端：``src/extensions/<path>`` 是否存在（单仓检出 / 未检出前端仓只提示不失败）；
-7. 契约：清单 ``contracts`` 与 entry point 声明一致（防「清单写了、宿主拿不到」）。
+7. 契约：清单 ``contracts.provides`` 与 entry point / ready 注入声明一致。
 
 严重度口径：清单 / 注册 / 迁移 / 可导入为失败项（插件不可用），种子 / 前端 /
 契约差异为告警项（插件仍可用，只是缺配套）。
@@ -26,24 +26,13 @@ from django.conf import settings
 
 from common.contracts import ENTRY_POINT_GROUP
 from common.core.package import (
-    MANIFEST_FILENAME as PACKAGE_MANIFEST_FILENAME,
-)
-from common.core.package import (
+    MANIFEST_FILENAME,
     PackageManifest,
     PackageManifestError,
+    host_version,
     load_package_manifest,
     v2_manifest_path,
-    v2_to_plugin_manifest,
     validate_package_manifest,
-)
-from common.core.plugin_manifest import (
-    MANIFEST_FILENAME,
-    PluginManifest,
-    PluginManifestError,
-    host_version,
-    load_manifest,
-    plugin_manifest_path,
-    validate_manifest,
 )
 from common.plugin_sdk import PLUGIN_SDK_VERSION
 from system.utils.platform.report_marks import FAIL, PASS, WARN
@@ -52,36 +41,15 @@ from system.utils.platform.report_marks import FAIL, PASS, WARN
 def report_plugin(report: Any, plugin_id: str) -> None:
     """按插件 id（或 app label）逐项体检，经 ``report`` 输出 PASS/WARN/FAIL 行。"""
     target = plugin_id.strip()
-    path = v2_manifest_path(target) or plugin_manifest_path(target)
+    path = v2_manifest_path(target)
     if path is None:
         report(
             FAIL,
             "插件清单",
             f"未找到 {target} 的 {MANIFEST_FILENAME}（清单须与插件 apps.py 同级，且插件包可导入）",
-            "在插件包根目录新增 plugin.json；若插件尚未安装，先 uv pip install <插件>",
+            f"在插件包根目录新增 {MANIFEST_FILENAME}；若插件尚未安装，先 uv pip install <插件>",
         )
         return
-    if path.name == PACKAGE_MANIFEST_FILENAME:
-        _report_package(report, path)
-        return
-    try:
-        manifest = load_manifest(path)
-    except PluginManifestError as exc:
-        report(FAIL, "插件清单", f"无法解析：{exc}", f"修正 {path} 的 JSON 语法与必填字段（id / name / version）")
-        return
-    report(PASS, "插件清单", f"{manifest.name} {manifest.version}（{path}）")
-    _report_fields(report, manifest)
-    _report_apps(report, manifest)
-    _report_registration(report, manifest)
-    _report_migrations(report, manifest)
-    _report_seeds(report, manifest)
-    _report_frontend(report, manifest)
-    _report_contracts(report, manifest)
-
-
-def _report_package(report: Any, path: Path) -> None:
-    """v2 ``xadmin.json`` 分支：加载校验后按同一套体检项逐项报告。"""
-
     try:
         package = load_package_manifest(path)
     except PackageManifestError as exc:
@@ -93,17 +61,16 @@ def _report_package(report: Any, path: Path) -> None:
         )
         return
     report(PASS, "插件清单", f"{package.name} {package.version}（{path}）")
-    _report_package_fields(report, package)
-    manifest = v2_to_plugin_manifest(package)
-    _report_apps(report, manifest)
-    _report_registration(report, manifest)
-    _report_migrations(report, manifest)
-    _report_seeds(report, manifest, package.seeds or ("seeds",))
-    _report_frontend(report, manifest)
-    _report_contracts(report, manifest)
+    _report_fields(report, package)
+    _report_apps(report, package)
+    _report_registration(report, package)
+    _report_migrations(report, package)
+    _report_seeds(report, package)
+    _report_frontend(report, package)
+    _report_contracts(report, package)
 
 
-def _report_package_fields(report: Any, package: PackageManifest) -> None:
+def _report_fields(report: Any, package: PackageManifest) -> None:
     current = host_version()
     if not current:
         report(WARN, "插件版本", "宿主未提供 settings.VERSION：跳过 host 版本区间比对")
@@ -123,37 +90,27 @@ def _report_package_fields(report: Any, package: PackageManifest) -> None:
     )
 
 
-def _report_fields(report: Any, manifest: PluginManifest) -> None:
-    current = host_version()
-    if not current:
-        report(WARN, "插件版本", "宿主未提供 settings.VERSION：跳过 host 版本区间比对")
-    problems = validate_manifest(manifest, current)
-    if problems:
-        report(FAIL, "插件清单字段", "；".join(problems), "按提示修正 plugin.json 后重启进程（严格模式会直接拒绝启动）")
-        return
-    report(
-        PASS,
-        "插件清单字段",
-        f"id / apps / version / host 合法（host {manifest.host or '未声明'}，宿主 {current or '未知'}）",
-    )
-
-
-def _report_apps(report: Any, manifest: PluginManifest) -> None:
-    missing = [app for app in manifest.apps if not _importable(app)]
+def _report_apps(report: Any, package: PackageManifest) -> None:
+    apps = tuple(package.backend.apps)
+    missing = [app for app in apps if not _importable(app)]
     if missing:
         report(
             FAIL,
             "插件应用",
             f"app 无法导入：{'、'.join(missing)}",
-            "确认插件已安装（uv pip install <插件>）且 plugin.json 的 apps 与包名一致",
+            "确认插件已安装（uv pip install <插件>）且 xadmin.json 的 backend.apps 与包名一致",
         )
         return
-    report(PASS, "插件应用", f"{len(manifest.apps)} 个 app 可导入（{'、'.join(manifest.apps)}）")
+    report(PASS, "插件应用", f"{len(apps)} 个 app 可导入（{'、'.join(apps)}）")
 
 
-def _report_registration(report: Any, manifest: PluginManifest) -> None:
+def _report_registration(report: Any, package: PackageManifest) -> None:
+    apps = tuple(package.backend.apps)
     registered = {str(item).split(".", 1)[0] for item in (getattr(settings, "XADMIN_APPS", None) or [])}
-    missing = [app for app in manifest.apps if app.split(".", 1)[0] not in registered]
+    from django.apps import apps as django_apps
+
+    registered.update(str(getattr(config, "label", "") or "") for config in django_apps.get_app_configs())
+    missing = [app for app in apps if app.split(".", 1)[0] not in registered]
     if missing:
         report(
             FAIL,
@@ -162,10 +119,10 @@ def _report_registration(report: Any, manifest: PluginManifest) -> None:
             f"config.yml 的 XADMIN_APPS 追加 {' '.join(missing)}，然后重启进程",
         )
         return
-    report(PASS, "插件注册", f"已注册进 XADMIN_APPS（{'、'.join(manifest.apps)}）")
+    report(PASS, "插件注册", f"已注册进 XADMIN_APPS / INSTALLED_APPS（{'、'.join(apps)}）")
 
 
-def _report_migrations(report: Any, manifest: PluginManifest) -> None:
+def _report_migrations(report: Any, package: PackageManifest) -> None:
     try:
         from django.db import connection
         from django.db.migrations.recorder import MigrationRecorder
@@ -176,7 +133,7 @@ def _report_migrations(report: Any, manifest: PluginManifest) -> None:
         return
     checked: list[str] = []
     unapplied: list[str] = []
-    for app in manifest.apps:
+    for app in package.backend.apps:
         directory = _module_dir(app)
         if directory is None or not (directory / "migrations").is_dir():
             continue
@@ -196,13 +153,9 @@ def _report_migrations(report: Any, manifest: PluginManifest) -> None:
         report(PASS, "插件迁移", "插件未提供迁移目录（无需迁移）")
 
 
-def _report_seeds(
-    report: Any,
-    manifest: PluginManifest,
-    seed_paths: tuple[str, ...] = ("seeds",),
-) -> None:
-    paths = tuple(seed_paths) or ("seeds",)
-    seeds = manifest.root / paths[0]
+def _report_seeds(report: Any, package: PackageManifest) -> None:
+    paths = tuple(package.seeds) or ("seeds",)
+    seeds = package.root / paths[0]
     if not seeds.is_dir():
         if paths == ("seeds",):
             detail = "插件未提供 seeds/ 目录（其菜单与权限点不会入库，非超管看不到入口）"
@@ -215,7 +168,7 @@ def _report_seeds(
             "按应用层种子约定新增 seeds/manifest.json + menu.json + menumeta.json",
         )
         return
-    missing = [path for path in paths if not (manifest.root / path / "manifest.json").is_file()]
+    missing = [path for path in paths if not (package.root / path / "manifest.json").is_file()]
     if missing:
         report(
             WARN,
@@ -227,8 +180,8 @@ def _report_seeds(
     report(PASS, "插件种子", f"{paths[0]}/manifest.json 就位（{seeds}）")
 
 
-def _report_frontend(report: Any, manifest: PluginManifest) -> None:
-    extensions = manifest.frontend.get("extensions")
+def _report_frontend(report: Any, package: PackageManifest) -> None:
+    extensions = package.frontend.extensions
     if not extensions:
         report(PASS, "插件前端", "未声明前端扩展（跳过）")
         return
@@ -253,9 +206,9 @@ def _report_frontend(report: Any, manifest: PluginManifest) -> None:
         )
 
 
-def _report_contracts(report: Any, manifest: PluginManifest) -> None:
-    declared = set(manifest.contracts)
-    exposed = _exposed_contracts(manifest)
+def _report_contracts(report: Any, package: PackageManifest) -> None:
+    declared = {ref.name for ref in package.contracts.provides}
+    exposed = _exposed_contracts(package)
     if not declared and not exposed:
         report(PASS, "插件契约", "未声明契约提供方（跳过）")
         return
@@ -274,7 +227,7 @@ def _report_contracts(report: Any, manifest: PluginManifest) -> None:
         "插件契约",
         "；".join(details),
         f'pyproject.toml 的 [project.entry-points."{ENTRY_POINT_GROUP}"]、AppConfig.ready() 注入'
-        "与 plugin.json 的 contracts 保持一致",
+        "与 xadmin.json 的 contracts.provides 保持一致",
     )
 
 
@@ -314,7 +267,7 @@ def _client_dir() -> Path | None:
     return None
 
 
-def _exposed_contracts(manifest: PluginManifest) -> set[str]:
+def _exposed_contracts(package: PackageManifest) -> set[str]:
     """该插件已提供的契约名：entry point 声明 + 当前进程 ``AppConfig.ready()`` 注入覆盖。
 
     两条注入路径按契约拆分（同一契约不可双路径），只看 entry point 会把 ready() 注入
@@ -322,9 +275,9 @@ def _exposed_contracts(manifest: PluginManifest) -> set[str]:
     """
     from importlib.metadata import entry_points
 
-    from common.contracts import injected_contracts
+    from common.contracts import _CONTRACT_PROVIDERS, injected_contracts
 
-    app_labels = tuple(manifest.apps)
+    app_labels = tuple(package.backend.apps)
     if not app_labels:
         return set()
     prefixes = tuple(f"{app}." for app in app_labels)
@@ -333,6 +286,9 @@ def _exposed_contracts(manifest: PluginManifest) -> set[str]:
         for point in entry_points(group=ENTRY_POINT_GROUP)
         if str(getattr(point, "value", "")).startswith(prefixes)
     }
+    for name, (provider_module, _reason) in _CONTRACT_PROVIDERS.items():
+        if provider_module in app_labels or provider_module.startswith(prefixes):
+            exposed.add(name)
     for name, provider in injected_contracts().items():
         module = getattr(provider, "__module__", "") or ""
         if module in app_labels or module.startswith(prefixes):

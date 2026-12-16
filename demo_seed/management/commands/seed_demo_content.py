@@ -32,8 +32,8 @@ from django.core.files.base import ContentFile
 from django.core.management.base import BaseCommand
 from django.utils import timezone
 
+from ai.contracts import remove_chunks, upsert_upload_document
 from ai.models.ai import AiKnowledgeDocument
-from ai.services.assistant.ai import remove_chunks, upsert_upload_document
 from approval.models.approval import ApprovalDelegation
 from file.models.upload import UploadFile
 from identity.models import UserInfo
@@ -41,7 +41,7 @@ from identity.models.token import ApiApplication
 from message import chat as chat_service
 from message.models import ChatMessage
 from notifications.models import MessageContent
-from task.services import WebhookDelivery, WebhookSubscription, encrypt_secret
+from task.contracts import WebhookDelivery, WebhookSubscription, encrypt_secret
 
 # ---- 幂等 / 清理标识（演示数据统一带可识别的固定标识） ----
 NOTICE_TITLE_PREFIX = "演示："

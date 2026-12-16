@@ -7,7 +7,7 @@ from typing import Any
 from django.conf import settings
 from rest_framework.exceptions import ValidationError
 
-from identity.services import UserInfo
+from identity.contracts import UserInfo
 from system.models import FieldPermission, Menu, ModelLabelField
 
 from .labels import _model_label

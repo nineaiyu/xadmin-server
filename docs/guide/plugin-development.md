@@ -5,8 +5,8 @@
 > [`examples/plugins/xadmin-demo-plugin`](../../examples/plugins/xadmin-demo-plugin/README.md)（本仓库内，含守卫测试）。
 >
 > 与相关文档的分工：
-> [15 分钟插件](plugin-15min.md) 是**照着敲的主路径**（`plugin_create` → `plugin_install` →
-> `generate_crud --plugin` → 前端页 → 自检发布，含错误目录表），先走通再回来看本文；
+> [15 分钟插件](plugin-15min.md) 是**照着敲的主路径**（`xadmin package create` →
+> `xadmin package install` → `generate_crud --plugin` → 前端页 → 自检发布，含错误目录表），先走通再回来看本文；
 > [二开速查](secondary-dev-quickref.md) 是场景 → 权威入口的索引页；
 > [模块化与功能裁剪](../architecture/模块化与功能裁剪.md) 讲内核侧机制；
 > 本文只讲「插件作者要做什么、边界在哪、怎么验证」。
@@ -24,21 +24,15 @@
 
 ## 二、快速开始（以示例插件为模板）
 
-推荐用 `plugin_create` 生成骨架、`plugin_install` 一步落库（见
+推荐用 `xadmin package create` 生成 v2 骨架、`xadmin package install` 一步落库（见
 [plugin-15min.md](plugin-15min.md)）；复制示例插件时同样适用：
-
-> **统一 CLI 优先**：`python manage.py xadmin package create` / `xadmin package install` /
-> `xadmin package list` 与 `python manage.py xadmin module list` 是新的统一入口；旧命令
-> `plugin_create` / `plugin_install` / `plugin_list` / `modules` 保留为兼容别名（参数、退出码与
-> 输出形状不变，运行期向 stderr 输出一行 `[deprecated] ...` 提示），后续版本移除。
-
 
 ```bash
 # 1. 复制骨架（或按本文章节自建）
 cp -r examples/plugins/xadmin-demo-plugin /path/to/my-plugin
 
 # 2. 一步安装：可编辑安装 + 写 XADMIN_APPS + 迁移 + 种子 + doctor 自检（幂等）
-python manage.py plugin_install /path/to/my-plugin
+python manage.py xadmin package install /path/to/my-plugin
 # 预演：加 --dry-run 只打印计划；手工分步：uv pip install -e <插件根> →
 # config.yml 的 XADMIN_APPS 追加 <app> → migrate <app> → load_init_json
 
@@ -50,9 +44,9 @@ python manage.py sync_menu_permissions --update-seed
 python manage.py load_init_json
 ```
 
-插件清单发现同时覆盖已安装 app 与 `[project.entry-points."xadmin.plugins"]` 清单提供方
-（按真实路径去重；坏入口点告警跳过）。`python manage.py plugin_list` 可列出可发现插件及其
-注册状态（加 `--json` 输出机器可读结果）。
+包清单发现同时覆盖已安装 app 的 `xadmin.json` 与 `[project.entry-points."xadmin.packages"]`
+清单提供方（按真实路径去重；坏入口点告警跳过）。`python manage.py xadmin package list`
+可列出可发现包及其注册状态（加 `--json` 输出机器可读结果）。
 
 包装完必须能回答三个问题，否则不算接完：**契约有没有生效**（§三）、**路由/通道/任务有没有接线**
 （§四）、**模块开关能不能一起管住它们**（§五）。§六 给了逐条验证命令。
@@ -284,7 +278,8 @@ MODULES = (
 | `full` | `core` + `standard` + `optional` | 全功能版（**插件通常声明 `optional`**） |
 
 `MODULE_ENABLE` / `MODULE_DISABLE` 在预设之上做显式覆盖；
-`config.yml` 片段可由 `python manage.py modules --config` 生成，模块清单用 `python manage.py modules` 核对。
+`config.yml` 片段可由 `python manage.py xadmin module list --config` 生成，模块清单用
+`python manage.py xadmin module list` 核对。
 
 ### 5.2 停用即六层裁剪（声明齐全时自动生效）
 
@@ -306,7 +301,7 @@ MODULES = (
 python -c "import django;django.setup();import common.contracts as c;print(c.get_active_superuser_queryset.__module__)"
 
 # ② 模块声明是否进清单（等级 / 依赖 / 是否启用）
-python manage.py modules
+python manage.py xadmin module list
 
 # ③ 路由是否接上（前缀 + 视图类）
 python -c "import django;django.setup();from django.urls import resolve;print(resolve('/api/my-plugin/note').func.cls.__name__)"

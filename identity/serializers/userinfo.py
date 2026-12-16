@@ -23,7 +23,7 @@ from identity.serializers.user import (
     PASSWORD_DECRYPT_FAILED_MESSAGE,
     ensure_local_password_changeable,
 )
-from settings.services import (
+from settings.contracts import (
     check_history_password,
     check_leak_password,
     check_password_rules,

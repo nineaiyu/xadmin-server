@@ -46,7 +46,7 @@ from identity.utils.api_grant_catalog import (
     validate_grant_payload as validate_grant_payload,  # noqa: F401 显式再导出（PEP 484 语义）
 )
 from identity.utils.api_grant_scope import grant_field_allowlist, grant_row_filter, match_grants
-from system.services import Menu
+from system.contracts import Menu
 
 logger = get_logger(__name__)
 

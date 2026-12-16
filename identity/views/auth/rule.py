@@ -13,7 +13,7 @@ from rest_framework.generics import GenericAPIView
 
 from common.core.response import ApiResponse
 from common.swagger.utils import get_default_response_schema
-from settings.services import get_password_check_rules
+from settings.contracts import get_password_check_rules
 
 
 class PasswordRulesAPIView(GenericAPIView):

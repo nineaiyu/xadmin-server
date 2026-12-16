@@ -16,7 +16,7 @@ from rest_framework.generics import GenericAPIView
 from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
 from rest_framework_simplejwt.views import TokenObtainPairView
 
-from audit.services import UserLoginLog
+from audit.contracts import UserLoginLog
 from captcha.const import CAPTCHA_ACTION_LOGIN
 from common.core.response import ApiResponse
 from common.core.throttle import LoginThrottle
@@ -42,7 +42,7 @@ from identity.utils.auth import (
     request_payload,
     verify_sms_email_code,
 )
-from settings.services import LoginBlockUtil
+from settings.contracts import LoginBlockUtil
 
 logger = get_logger(__name__)
 

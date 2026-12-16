@@ -33,8 +33,9 @@
 - 先例：`demo` app（官方示例，四件套 + 审批 / 二次确认演示，随框架同步演进）；
   演示数据与菜单注入命令族在 `demo_seed/management/commands/`（`seed_demo_all` 编排，
   DEBUG 或启用 demo 时注册）。
-- **不走宿主仓的写法（插件 / 独立分发）**：`plugin_create` 生成骨架 → `plugin_install` 落库
-  → `plugin_list` 查看可发现插件与注册状态（`--json` 机器可读）→ `generate_crud --plugin`
+- **不走宿主仓的写法（插件 / 独立分发）**：`xadmin package create` 生成 v2 骨架 →
+  `xadmin package install` 落库 → `xadmin package list` 查看可发现包与注册状态（`--json`
+  机器可读）→ `generate_crud --plugin`
   生成 CRUD → 前端页放 `src/extensions/<插件>/`（`@/sdk/plugin`）；
   主路径与错误目录见 [plugin-15min.md](plugin-15min.md)，机制见
   [plugin-development.md](plugin-development.md)。

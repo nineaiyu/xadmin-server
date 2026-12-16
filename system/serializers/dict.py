@@ -17,7 +17,7 @@ from common.core.fields import ColorField
 from common.core.serializers import BaseModelSerializer
 from system.models.dict import DataDict
 from system.utils.platform.dict import dict_usage
-from task.services import DisplayRelatedField
+from task.contracts import DisplayRelatedField
 
 
 class DataDictSerializer(BaseModelSerializer):

@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """功能裁剪预演：在真实库上计算某个模块组合的影响面（只读）。
 
-「切换预设前先评估影响」与 ``manage.py modules --impact`` 共用。原则：
+「切换预设前先评估影响」与 ``manage.py xadmin module list --impact`` 共用。原则：
 
 - **只读**：不修改配置、不写库、不重启，仅按给定 resolution 复算一遍裁剪口径；
 - **同口径**：隐藏范围与运行期、种子导入共用 ``compute_hidden_menu_pks``，
@@ -101,7 +101,7 @@ def module_impact(resolution: Any = None) -> dict[str, Any]:
 
     from django.contrib.auth import get_user_model
 
-    from identity.services import UserRole
+    from identity.contracts import UserRole
     from system.models import Menu
 
     resolution = resolution or resolve_modules()

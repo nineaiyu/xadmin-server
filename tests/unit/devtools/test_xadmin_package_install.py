@@ -1,15 +1,19 @@
 # -*- coding: utf-8 -*-
-"""``xadmin package install`` 委托 plugin_install：参数映射、输出/退出码透传与旧命令兼容。"""
+"""``xadmin package install`` 单测：清单校验、步骤开关、输出形状、退出码与配置注册。
+
+不依赖真 pip / 真库：安装执行器、``call_command``、配置定位均按需替换。
+"""
 
 import io
 import json
 
 import pytest
+import yaml
 from django.core.management import call_command
 from django.core.management.base import CommandError
 
-from devtools.management.commands import plugin_install as plugin_install_module
-from devtools.management.commands import xadmin as xadmin_command
+from devtools.services.config_registration import register_apps
+from devtools.services.xadmin_cli import package_install as install_module
 
 PACKAGE_MANIFEST = {
     "schemaVersion": 2,
@@ -32,8 +36,9 @@ def _run(*args):
         call_command("xadmin", *args, stdout=out, stderr=err)
     except SystemExit as exc:
         code = exc.code if isinstance(exc.code, int) else 1
-    except CommandError:
+    except CommandError as exc:
         code = 1
+        err.write(str(exc))
     return code, out.getvalue(), err.getvalue()
 
 
@@ -48,62 +53,33 @@ def package_dir(tmp_path):
 @pytest.fixture
 def config_file(tmp_path):
     path = tmp_path / "config.yml"
-    path.write_text("XADMIN_APPS:\n  - demo\nDEBUG: false\n", encoding="utf-8")
+    path.write_text("# 宿主配置\nXADMIN_APPS:\n  - demo  # 保留注释\nDEBUG: false\n", encoding="utf-8")
     return path
 
 
-def test_install_forwards_target_and_all_flags(monkeypatch):
-    captured = {}
+@pytest.fixture
+def patched(monkeypatch, config_file):
+    """默认全绿的配置定位 / call_command 替身（各用例按需改写其中一个）。"""
 
-    def fake_call_command(name, *args, **kwargs):
-        captured["name"] = name
-        captured["args"] = args
-        captured["kwargs"] = kwargs
-        kwargs["stdout"].write("inner-stdout")
-        kwargs["stderr"].write("inner-stderr")
-
-    monkeypatch.setattr(xadmin_command, "call_command", fake_call_command)
-    out, err = io.StringIO(), io.StringIO()
-
-    call_command(
-        "xadmin",
-        "package",
-        "install",
-        "/tmp/my-plugin",
-        "--no-install",
-        "--dry-run",
-        "--skip-migrate",
-        "--skip-seeds",
-        "--no-enable",
-        "--json",
-        stdout=out,
-        stderr=err,
-    )
-
-    assert captured["name"] == "plugin_install"
-    assert captured["args"] == ("/tmp/my-plugin",)
-    kwargs = captured["kwargs"]
-    for key in ("no_install", "dry_run", "skip_migrate", "skip_seeds", "no_enable", "json_output"):
-        assert kwargs[key] is True, key
-    assert out.getvalue() == "inner-stdout\n"
-    assert err.getvalue() == "inner-stderr\n"
+    monkeypatch.setattr(install_module, "find_config", lambda: config_file)
+    calls: list[tuple] = []
+    monkeypatch.setattr(install_module, "call_command", lambda *args, **kwargs: calls.append(args))
+    return calls
 
 
-def test_install_forwards_defaults_as_false(monkeypatch):
-    captured = {}
-    monkeypatch.setattr(xadmin_command, "call_command", lambda name, *args, **kwargs: captured.update(kwargs=kwargs))
-
-    call_command("xadmin", "package", "install", "my_plugin", stdout=io.StringIO(), stderr=io.StringIO())
-
-    kwargs = captured["kwargs"]
-    for key in ("no_install", "dry_run", "skip_migrate", "skip_seeds", "no_enable", "json_output"):
-        assert kwargs[key] is False, key
-
-
-def test_install_passthrough_on_dry_run_json(package_dir, config_file, monkeypatch):
-    monkeypatch.setattr(plugin_install_module, "_find_config", lambda: config_file)
+def test_dry_run_plans_only(package_dir, config_file, patched):
     before = config_file.read_text(encoding="utf-8")
+    code, stdout, _stderr = _run("package", "install", str(package_dir), "--dry-run")
 
+    assert code == 0
+    assert config_file.read_text(encoding="utf-8") == before, "dry-run 不得写 config"
+    assert patched == [], "dry-run 不得执行 migrate / 种子 / doctor"
+    assert "将执行" in stdout
+    assert "xadmin.json" in stdout
+    assert "doctor --plugin my_package" in stdout
+
+
+def test_dry_run_json_is_machine_readable(package_dir, patched):
     code, stdout, stderr = _run("package", "install", str(package_dir), "--dry-run", "--json")
 
     assert code == 0
@@ -117,49 +93,171 @@ def test_install_passthrough_on_dry_run_json(package_dir, config_file, monkeypat
     assert payload["dry_run"] is True
     assert payload["ok"] is True
     assert {step["step"] for step in payload["steps"]} == {"install", "enable", "migrate", "seeds", "selfcheck"}
-    assert config_file.read_text(encoding="utf-8") == before, "dry-run 不得写 config"
     assert stdout.strip().startswith("{") and stdout.strip().endswith("}")
-    assert "[plugin_install]" in stderr
-    assert "[deprecated]" not in stderr, "统一入口委托旧命令时不应转发旧命令弃用提示"
+    assert "[xadmin package install]" in stderr
 
 
-def test_install_failure_returns_exit_code_one(package_dir, config_file, monkeypatch):
-    broken = {**PACKAGE_MANIFEST, "host": ">=9,<10"}
-    (package_dir / "xadmin.json").write_text(json.dumps(broken, ensure_ascii=False), encoding="utf-8")
-    monkeypatch.setattr(plugin_install_module, "_find_config", lambda: config_file)
-
-    code, _stdout, _stderr = _run("package", "install", str(package_dir), "--dry-run", "--json")
+def test_unreadable_manifest_reports_101(package_dir):
+    (package_dir / "xadmin.json").write_text("{not json", encoding="utf-8")
+    code, _stdout, stderr = _run("package", "install", str(package_dir))
 
     assert code == 1
+    assert "XADM-PKG-101" in stderr
 
 
-def test_install_system_exit_propagates(monkeypatch):
-    def fake_call_command(*args, **kwargs):
-        raise SystemExit(1)
+def test_missing_manifest_in_dir_fails(package_dir):
+    (package_dir / "xadmin.json").unlink()
+    code, _stdout, stderr = _run("package", "install", str(package_dir))
 
-    monkeypatch.setattr(xadmin_command, "call_command", fake_call_command)
-
-    with pytest.raises(SystemExit) as exc:
-        call_command(
-            "xadmin",
-            "package",
-            "install",
-            "my_plugin",
-            stdout=io.StringIO(),
-            stderr=io.StringIO(),
-        )
-
-    assert exc.value.code == 1
+    assert code == 1
+    assert "xadmin.json" in stderr
+    assert "下一步" in stderr
 
 
-def test_legacy_plugin_install_still_available(package_dir, config_file, monkeypatch):
-    monkeypatch.setattr(plugin_install_module, "_find_config", lambda: config_file)
-    out, err = io.StringIO(), io.StringIO()
+def test_host_version_mismatch_blocks(package_dir):
+    broken = {**PACKAGE_MANIFEST, "host": ">=9,<10"}
+    (package_dir / "xadmin.json").write_text(json.dumps(broken, ensure_ascii=False), encoding="utf-8")
+    code, _stdout, stderr = _run("package", "install", str(package_dir))
 
-    call_command("plugin_install", str(package_dir), "--dry-run", "--json", stdout=out, stderr=err)
+    assert code == 1
+    assert "XADM-PKG-206" in stderr
+    assert "校验未通过" in stderr
 
-    payload = json.loads(out.getvalue())
+
+def test_unknown_target_fails(monkeypatch):
+    monkeypatch.setattr(install_module, "v2_manifest_path", lambda label: None)
+    code, _stdout, stderr = _run("package", "install", "not_installed_plugin")
+
+    assert code == 1
+    assert "doctor" in stderr
+
+
+def test_missing_config_gives_next_step(package_dir, monkeypatch):
+    monkeypatch.setattr(install_module, "find_config", lambda: None)
+    code, _stdout, stderr = _run(
+        "package", "install", str(package_dir), "--no-install", "--skip-migrate", "--skip-seeds"
+    )
+
+    assert code == 1
+    assert "config_example.yml" in stderr
+
+
+def test_no_enable_does_not_touch_config(package_dir, config_file, patched, monkeypatch):
+    monkeypatch.setattr(
+        install_module, "register_apps", lambda *args, **kwargs: pytest.fail("--no-enable 不应写 config")
+    )
+    before = config_file.read_text(encoding="utf-8")
+    code, stdout, _stderr = _run(
+        "package",
+        "install",
+        str(package_dir),
+        "--no-enable",
+        "--no-install",
+        "--skip-migrate",
+        "--skip-seeds",
+    )
+
+    assert code == 0
+    assert config_file.read_text(encoding="utf-8") == before
+    assert "--no-enable" in stdout
+
+
+def test_already_registered_is_skipped(package_dir, tmp_path, monkeypatch):
+    config = tmp_path / "config.yml"
+    config.write_text("XADMIN_APPS:\n  - my_package\n", encoding="utf-8")
+    monkeypatch.setattr(install_module, "find_config", lambda: config)
+    monkeypatch.setattr(install_module, "call_command", lambda *args, **kwargs: None)
+    before = config.read_text(encoding="utf-8")
+    code, stdout, _stderr = _run(
+        "package", "install", str(package_dir), "--no-install", "--skip-migrate", "--skip-seeds"
+    )
+
+    assert code == 0
+    assert config.read_text(encoding="utf-8") == before
+    assert "已在" in stdout
+
+
+def test_enable_writes_new_app(package_dir, config_file, patched):
+    code, stdout, _stderr = _run(
+        "package", "install", str(package_dir), "--no-install", "--skip-migrate", "--skip-seeds"
+    )
+
+    assert code == 0
+    parsed = yaml.safe_load(config_file.read_text(encoding="utf-8"))
+    assert sorted(parsed["XADMIN_APPS"]) == ["demo", "my_package"]
+    assert "+my_package" in stdout
+    assert "# 保留注释" in config_file.read_text(encoding="utf-8")
+
+
+def test_seed_step_reports_permission_gaps(package_dir, config_file, monkeypatch):
+    monkeypatch.setattr(install_module, "find_config", lambda: config_file)
+
+    def fake_call(name, *args, **kwargs):
+        if name == "sync_menu_permissions":
+            kwargs["stdout"].write("[权限] 扫描路由 10 条 / 权限点 3 个；缺口 2 条 → 计划新增 2 个（无法归属 0）")
+
+    monkeypatch.setattr(install_module, "call_command", fake_call)
+    code, stdout, _stderr = _run("package", "install", str(package_dir), "--no-install", "--skip-migrate")
+
+    assert code == 0
+    assert "权限点仍有 2 条缺口" in stdout
+    assert "sync_menu_permissions --update-seed" in stdout
+
+
+def test_doctor_without_plugin_option_degrades(package_dir, config_file, monkeypatch):
+    monkeypatch.setattr(install_module, "find_config", lambda: config_file)
+    monkeypatch.setattr(install_module, "register_apps", lambda *args, **kwargs: [])
+
+    def broken_doctor(name, *args, **kwargs):
+        if name == "doctor":
+            raise TypeError("Unknown option(s) for doctor command: --plugin")
+
+    monkeypatch.setattr(install_module, "call_command", broken_doctor)
+    code, stdout, _stderr = _run(
+        "package", "install", str(package_dir), "--no-install", "--skip-migrate", "--skip-seeds"
+    )
+
+    assert code == 0
+    assert "未支持 --plugin" in stdout
+    assert "python manage.py doctor（全量自检）" in stdout
+
+
+def test_install_failure_raises_command_error(package_dir, config_file, patched, monkeypatch):
+    monkeypatch.setattr(install_module, "_run_install", lambda cmd: (2, "boom"))
+    code, _stdout, stderr = _run("package", "install", str(package_dir), "--skip-migrate", "--skip-seeds")
+
+    assert code == 1
+    assert "安装失败" in stderr
+
+
+def test_distribution_root_with_nested_manifest(package_dir, patched):
+    code, stdout, _stderr = _run("package", "install", str(package_dir.parent), "--dry-run", "--json")
+
+    assert code == 0
+    payload = json.loads(stdout)
     assert payload["plugin"]["id"] == "my_package"
     assert payload["ok"] is True
-    assert "[deprecated]" in err.getvalue()
-    assert "[deprecated]" not in out.getvalue()
+
+
+def test_register_apps_keeps_comments_and_is_idempotent(config_file):
+    assert register_apps(config_file, ["my_plugin"]) == ["my_plugin"]
+
+    text = config_file.read_text(encoding="utf-8")
+    assert "# 保留注释" in text, "文本级编辑必须保留原注释"
+    assert sorted(yaml.safe_load(text)["XADMIN_APPS"]) == ["demo", "my_plugin"]
+    assert register_apps(config_file, ["my_plugin"]) == []
+    assert config_file.read_text(encoding="utf-8") == text
+
+
+def test_register_apps_handles_inline_and_missing_key(tmp_path):
+    inline = tmp_path / "inline.yml"
+    inline.write_text("XADMIN_APPS: [demo]  # 注释\n", encoding="utf-8")
+    assert register_apps(inline, ["p1", "p2"]) == ["p1", "p2"]
+    inline_text = inline.read_text(encoding="utf-8")
+    assert yaml.safe_load(inline_text)["XADMIN_APPS"] == ["demo", "p1", "p2"]
+    assert "# 注释" in inline_text
+
+    fresh = tmp_path / "fresh.yml"
+    fresh.write_text("DEBUG: false\n", encoding="utf-8")
+    assert register_apps(fresh, ["p1"]) == ["p1"]
+    assert yaml.safe_load(fresh.read_text(encoding="utf-8"))["XADMIN_APPS"] == ["p1"]

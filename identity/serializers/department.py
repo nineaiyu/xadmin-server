@@ -16,7 +16,7 @@ from common.core.filter import assert_within_data_scope, get_filter_queryset
 from common.core.serializers import BaseModelSerializer
 from common.utils import get_logger
 from identity.models import DeptInfo, UserInfo, UserRole
-from system.services import DataPermission
+from system.contracts import DataPermission
 
 logger = get_logger(__name__)
 

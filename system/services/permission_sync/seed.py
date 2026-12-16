@@ -30,7 +30,7 @@ def write_field_seed_layers(manifests: Any = None, apps: Any = None) -> Any:
     """
     from django.conf import settings
 
-    from identity.services import UserRole
+    from identity.contracts import UserRole
     from system.models import FieldPermission, ModelLabelField
     from system.services.seeding import (
         PLATFORM,

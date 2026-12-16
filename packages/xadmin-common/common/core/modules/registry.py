@@ -7,22 +7,26 @@ import re
 import sys
 from functools import lru_cache
 from importlib import import_module
+from pathlib import Path
 from typing import Any
 
 from django.core.exceptions import ImproperlyConfigured
 
-from common.settings_contract import kernel_setting
+from common.core.package.assembly import load_official_packages, official_manifest_files
+from common.core.package.manifest import (
+    MANIFEST_FILENAME,
+    PackageManifestError,
+    load_package_manifest,
+)
+from common.core.package.models import ModuleDeclaration, PackageManifest
+from common.settings_contract import kernel_required_setting, kernel_setting
 from common.utils import get_logger
 
-from .catalog import MODULES as MODULES  # noqa: F401 再导出：模块清单事实源见该模块
 from .override import load_override
 from .routes import _apply_derived_routes
 from .specs import _PRESET_LEVELS, CORE, DEFAULT_PRESET, PRESETS, ModuleResolution, ModuleSpec
 
 logger = get_logger(__name__)
-
-# 内置模块索引（仅内置声明；运行期取数一律用 module_index()，它包含 app 侧声明）
-_MODULE_INDEX = {spec.id: spec for spec in MODULES}
 
 # 「未传入」哨兵：区分「调用方没给覆盖行」与「调用方已确认没有覆盖行（None）」
 _UNSET = object()
@@ -66,21 +70,119 @@ def validate_deployment_config() -> ModuleResolution:
     return _resolve(*_baseline())
 
 
+def _declaration_to_spec(declaration: ModuleDeclaration) -> ModuleSpec:
+    """清单模块声明 → ``ModuleSpec``（``name→label``、``ws→ws_routes``，余同名字段）。"""
+
+    return ModuleSpec(
+        id=declaration.id,
+        label=declaration.name or declaration.id,
+        level=declaration.level or "optional",
+        depends=tuple(declaration.depends),
+        menus=tuple(declaration.menus),
+        permissions=tuple(declaration.permissions),
+        routes=tuple(declaration.routes),
+        ws_routes=tuple(declaration.ws),
+        note=declaration.note,
+        owner=declaration.owner,
+    )
+
+
 @lru_cache(maxsize=1)
-def discovered_modules() -> tuple[Any, ...]:
-    """各已安装 app 通过 ``{app}/modules.py`` 声明的模块（第三方功能模块扩展点）。
+def official_package_manifests() -> tuple[PackageManifest, ...]:
+    """官方包清单（根目录与 ``packages/*/*`` 工作区成员；无清单时返回空）。"""
 
-    与 ``XADMIN_APPS`` → ``{app}/config.py``（路由注册）对称的二开契约：
-    app 侧提供模块级 ``MODULES`` 元组（``ModuleSpec``），随 app 安装自动纳入清单，
-    无需改动本项目源码。导入失败只告警跳过（扩展点故障不应拖垮内核启动）。
+    project_dir = Path(str(kernel_required_setting("PROJECT_DIR")))
+    if not official_manifest_files(project_dir):
+        return ()
+    try:
+        return load_official_packages(project_dir)
+    except PackageManifestError as exc:
+        raise ImproperlyConfigured(f"官方包清单非法（{exc.code}）：{exc}") from exc
 
-    声明未写 ``routes`` 时按 app 的 ``config.py::URLPATTERNS`` 推导（见 ``routes`` 模块）。
+
+@lru_cache(maxsize=1)
+def official_module_specs() -> tuple[ModuleSpec, ...]:
+    """官方模块清单（来自已装官方 app 的 ``xadmin.json``，按装配 ``order`` 排序）。
+
+    以已安装 app 的清单目录为准（与 ``discovered_modules`` 同源，避免运行期可变
+    ``settings.PROJECT_DIR`` 污染）；无已装官方清单时回落 ``PROJECT_DIR`` 官方清单扫描，
+    仍无清单返回空元组。
     """
 
     from django.apps import apps as django_apps
 
+    manifests: list[PackageManifest] = []
+    seen: set[Path] = set()
+    for app_config in django_apps.get_app_configs():
+        directory = _config_path(app_config)
+        if directory is None:
+            continue
+        manifest_file = directory / MANIFEST_FILENAME
+        if not manifest_file.is_file():
+            continue
+        resolved = manifest_file.resolve()
+        if resolved in seen:
+            continue
+        seen.add(resolved)
+        manifest = _load_app_manifest(manifest_file)
+        if manifest is None or manifest.kind != "official":
+            continue
+        manifests.append(manifest)
+    if not manifests:
+        manifests = list(official_package_manifests())
+    if not manifests:
+        return ()
+    ordered = sorted(manifests, key=lambda manifest: (manifest.backend.order, manifest.id))
+    specs: list[ModuleSpec] = []
+    for manifest in ordered:
+        specs.extend(_declaration_to_spec(declaration) for declaration in manifest.modules)
+    return tuple(specs)
+
+
+def _config_path(config: Any) -> Path | None:
+    value = getattr(config, "path", None)
+    return Path(str(value)) if value else None
+
+
+def _load_app_manifest(path: Path) -> PackageManifest | None:
+    try:
+        return load_package_manifest(path)
+    except PackageManifestError as exc:
+        logger.warning("app 包清单 %s 加载失败，已跳过：%s", path, exc)
+        return None
+
+
+@lru_cache(maxsize=1)
+def discovered_modules() -> tuple[Any, ...]:
+    """已安装 app 声明的第三方模块（清单优先，``{app}/modules.py`` 保留兼容）。
+
+    - 已装 app 目录带 ``xadmin.json`` 且不是官方清单 → 取清单 ``modules``；
+      官方 app 的模块已由 :func:`official_module_specs` 从已装官方 app 的
+      ``xadmin.json`` 载入，此处去重跳过；
+    - 无 ``xadmin.json`` 的已装 app → 扫描 ``{app}/modules.py`` 的 ``MODULES`` 元组
+      （与 ``XADMIN_APPS`` → ``{app}/config.py`` 路由注册对称的二开契约）。
+      声明未写 ``routes`` 时按 app 的 ``config.py::URLPATTERNS`` 推导。
+    """
+
+    from django.apps import apps as django_apps
+
+    official_paths = {
+        (Path(str(package.root)) / MANIFEST_FILENAME).resolve()
+        for package in official_package_manifests()
+        if package.root != Path()
+    }
     discovered: list[ModuleSpec] = []
     for app_config in django_apps.get_app_configs():
+        app_path = _config_path(app_config)
+        manifest_file = app_path / MANIFEST_FILENAME if app_path is not None else None
+        if manifest_file is not None and manifest_file.is_file():
+            if manifest_file.resolve() in official_paths:
+                continue
+            manifest = _load_app_manifest(manifest_file)
+            if manifest is None or manifest.kind == "official":
+                continue
+            discovered.extend(_declaration_to_spec(declaration) for declaration in manifest.modules if declaration.id)
+            continue
         module_path = f"{app_config.name}.modules"
         try:
             module = import_module(module_path)
@@ -99,9 +201,9 @@ def discovered_modules() -> tuple[Any, ...]:
 
 @lru_cache(maxsize=1)
 def all_module_specs() -> tuple[Any, ...]:
-    """内置模块 + 第三方 app 声明的模块（模块清单的唯一取数口）。"""
+    """官方清单模块 + 第三方 app 声明的模块（模块清单的唯一取数口）。"""
 
-    return MODULES + discovered_modules()
+    return official_module_specs() + discovered_modules()
 
 
 @lru_cache(maxsize=1)
@@ -262,6 +364,8 @@ def reset_module_state() -> None:
         "all_module_specs",
         "module_index",
         "discovered_modules",
+        "official_package_manifests",
+        "official_module_specs",
     )
     for module in (sys.modules[__name__], gate):
         for name in names:

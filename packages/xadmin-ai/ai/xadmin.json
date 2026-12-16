@@ -1,0 +1,67 @@
+{
+  "schemaVersion": 2,
+  "id": "ai",
+  "name": "AI 平台与知识库",
+  "version": "1.0.0",
+  "kind": "official",
+  "description": "AI 助手、知识库、用量账本与 MCP 接入",
+  "host": ">=5.1,<6",
+  "sdk": {
+    "backend": ">=1,<2",
+    "frontend": "^1"
+  },
+  "requires": [],
+  "contracts": {
+    "provides": [
+      {
+        "name": "API_ACTION_SPECS",
+        "version": "1"
+      }
+    ],
+    "requires": []
+  },
+  "modules": [
+    {
+      "id": "ai",
+      "name": "AI 助手与知识库",
+      "level": "optional",
+      "depends": [
+        "approval",
+        "core_config",
+        "core_log",
+        "core_rbac"
+      ],
+      "menus": [
+        "AiAssistant",
+        "AiAssistantConfig",
+        "AiKnowledge",
+        "AiMcpServers"
+      ],
+      "permissions": [],
+      "routes": [
+        "^/api/ai/"
+      ],
+      "ws": [],
+      "note": "聊天室内的 AI 助手属于 chat 模块，不受本开关影响",
+      "owner": "ai"
+    }
+  ],
+  "backend": {
+    "apps": [
+      "ai"
+    ],
+    "appConfigs": [
+      "ai.apps.AiConfig"
+    ],
+    "assembly": "core",
+    "order": 70
+  },
+  "frontend": {},
+  "seeds": [
+    "seeds"
+  ],
+  "data": {
+    "retention": "keep-on-disable",
+    "purge": "explicit"
+  }
+}

@@ -1,0 +1,56 @@
+{
+  "schemaVersion": 2,
+  "id": "devtools",
+  "name": "开发者工具",
+  "version": "1.0.0",
+  "kind": "official",
+  "description": "开发者工具（代码生成器）",
+  "host": ">=5.1,<6",
+  "sdk": {
+    "backend": ">=1,<2",
+    "frontend": "^1"
+  },
+  "requires": [],
+  "contracts": {
+    "provides": [],
+    "requires": []
+  },
+  "modules": [
+    {
+      "id": "devtools",
+      "name": "代码生成（开发者工具）",
+      "level": "optional",
+      "depends": [
+        "core_rbac"
+      ],
+      "menus": [
+        "SystemCodeGen"
+      ],
+      "permissions": [],
+      "routes": [
+        "^/api/system/codegen"
+      ],
+      "ws": [],
+      "note": "只裁剪页面与 HTTP 端点（含代码生成方案）；generate_crud 等 CLI 生成器不受影响",
+      "owner": "devtools"
+    }
+  ],
+  "backend": {
+    "apps": [
+      "devtools"
+    ],
+    "appConfigs": [
+      "devtools.apps.DevtoolsConfig"
+    ],
+    "assembly": "core",
+    "order": 150
+  },
+  "frontend": {},
+  "seeds": [
+    "seeds"
+  ],
+  "data": {
+    "retention": "keep-on-disable",
+    "purge": "explicit"
+  }
+}

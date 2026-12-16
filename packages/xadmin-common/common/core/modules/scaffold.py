@@ -8,7 +8,7 @@
 - ``manage.py generate_crud --with-module``（生成 CRUD 时顺带声明）。
 
 生成物是普通仓库代码：写入后随 app 安装自动纳入模块清单
-（``python manage.py modules``），等级决定各发行预设下是否默认开启。
+（``python manage.py xadmin module list``），等级决定各发行预设下是否默认开启。
 """
 
 import json
@@ -20,7 +20,7 @@ _TEMPLATE = '''#!/usr/bin/env python
 # -*- coding:utf-8 -*-
 """{app_title} 的功能模块声明。
 
-随 app 安装自动纳入模块清单（`python manage.py modules`）；等级决定各发行预设下
+随 app 安装自动纳入模块清单（`python manage.py xadmin module list`）；等级决定各发行预设下
 是否默认开启：core（不可裁）/ standard（默认开）/ optional（按需开）。
 
 路由前缀未写 `routes` 时按本 app 的 `config.py::URLPATTERNS` 自动推导

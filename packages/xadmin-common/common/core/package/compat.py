@@ -1,43 +1,14 @@
 #!/usr/bin/env python
 # -*- coding:utf-8 -*-
-"""v2 清单兼容辅助：v2 → v1 视图适配与按 app label / package id 定位清单。"""
+"""v2 清单定位辅助：按 app label / package id / entry point 定位 ``xadmin.json``。"""
 
 from __future__ import annotations
 
 import os
 from importlib.util import find_spec
 from pathlib import Path
-from typing import Any
-
-from common.core.plugin_manifest import MANIFEST_FILENAME as LEGACY_MANIFEST_FILENAME
-from common.core.plugin_manifest import (
-    PluginManifest,
-    plugin_manifest_path,
-)
 
 from .manifest import MANIFEST_FILENAME, PACKAGE_ENTRY_POINT_GROUP
-from .models import PackageManifest
-
-
-def v2_to_plugin_manifest(package: PackageManifest) -> PluginManifest:
-    """把 v2 ``xadmin.json`` 适配为现有 ``plugin_install`` / ``doctor`` 消费的 v1 视图。"""
-
-    frontend: dict[str, Any] = {}
-    if package.frontend.extensions:
-        frontend["extensions"] = package.frontend.extensions
-    return PluginManifest(
-        id=package.id,
-        name=package.name,
-        version=package.version,
-        description=package.description,
-        host=package.host,
-        apps=tuple(package.backend.apps),
-        frontend=frontend,
-        contracts=tuple(ref.name for ref in package.contracts.provides),
-        modules=tuple(module.id for module in package.modules),
-        requires=tuple(package.requires),
-        root=package.root,
-    )
 
 
 def _package_dir(app_label: str) -> Path | None:
@@ -118,17 +89,3 @@ def v2_manifest_path(identifier: str) -> Path | None:
     if by_id is not None:
         return by_id
     return None
-
-
-def locate_plugin_manifest(identifier: str) -> Path | None:
-    """定位插件清单：v2 ``xadmin.json`` 优先，其次 v1 ``plugin.json``（含入口点回退）。"""
-
-    directory = _package_dir(identifier)
-    if directory is not None:
-        package = directory / MANIFEST_FILENAME
-        if package.is_file():
-            return package
-        legacy = directory / LEGACY_MANIFEST_FILENAME
-        if legacy.is_file():
-            return legacy
-    return v2_manifest_path(identifier) or plugin_manifest_path(identifier)

@@ -12,8 +12,7 @@ from typing import TYPE_CHECKING
 from packaging.specifiers import InvalidSpecifier, SpecifierSet
 from packaging.version import InvalidVersion, Version
 
-from common.core import plugin_manifest
-
+from .manifest import host_version as package_host_version
 from .manifest import validate_package_manifest
 from .models import PackageManifest
 
@@ -38,7 +37,7 @@ def _sdk_backend_version() -> str:
 def _check_manifest_fields(
     records: Sequence[PackageRecord], host_version: str, sdk_backend_version: str
 ) -> list[Problem]:
-    host = host_version or plugin_manifest.host_version()
+    host = host_version or package_host_version()
     sdk = sdk_backend_version or _sdk_backend_version()
     problems: list[Problem] = []
     for record in records:

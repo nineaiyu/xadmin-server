@@ -11,7 +11,7 @@ import pytest
 from django.core.management import call_command
 from django.core.management.base import CommandError
 
-from common.core.modules import _MODULE_INDEX, ModuleSeedFilter
+from common.core.modules import ModuleSeedFilter, module_index
 
 
 def run_module_remove(*args):
@@ -26,10 +26,13 @@ def scratch_project(tmp_path, settings):
 
     source_root = Path(settings.PROJECT_DIR)
     shutil.copytree(source_root / "loadjson", tmp_path / "loadjson")
-    for app_dir in sorted(source_root.iterdir()):
+    app_dirs = [path for path in sorted(source_root.iterdir()) if path.is_dir()]
+    # 工作区成员包（packages/xadmin-<dist>/<app>/seeds/）按相同相对路径复制
+    app_dirs.extend(path for path in sorted(source_root.glob("packages/*/*")) if path.is_dir())
+    for app_dir in app_dirs:
         seeds = app_dir / "seeds"
         if (seeds / "manifest.json").is_file():
-            shutil.copytree(seeds, tmp_path / app_dir.name / "seeds")
+            shutil.copytree(seeds, tmp_path / app_dir.relative_to(source_root) / "seeds")
     settings.PROJECT_DIR = str(tmp_path)
     return str(tmp_path / "loadjson")
 
@@ -105,15 +108,16 @@ class TestModuleRemoveFrontendScan:
         assert ".venv" not in output
         # 关键接线点必须出现在清单里（人工据此删除）
         assert "server/urls.py" in output
-        assert "message/urls.py" in output
+        assert "packages/xadmin-chat/message/urls.py" in output
 
 
 class TestModuleRemoveApply:
     def test_apply_rewrites_seed_and_archives_original(self, scratch_project):
         # 聊天室菜单归属 message 应用：种子已按 app 拆分，裁剪目标在应用层
         project = Path(scratch_project).parent
-        menu_path = project / "message" / "seeds" / "menu.json"
-        meta_path = project / "message" / "seeds" / "menumeta.json"
+        seed_dir = project / "packages" / "xadmin-chat" / "message" / "seeds"
+        menu_path = seed_dir / "menu.json"
+        meta_path = seed_dir / "menumeta.json"
         original_menus = _load(menu_path)
         original_metas = _load(meta_path)
 
@@ -132,7 +136,7 @@ class TestModuleRemoveApply:
         archive_root = os.path.join(os.path.dirname(os.path.dirname(scratch_project.rstrip("/"))), "_delete")
         archives = [name for name in os.listdir(archive_root) if name.startswith("module-chat-")]
         assert archives, "缺少归档目录"
-        archived = os.path.join(archive_root, archives[0], "message", "seeds", "menu.json")
+        archived = os.path.join(archive_root, archives[0], "packages", "xadmin-chat", "message", "seeds", "menu.json")
         assert _load(archived) == original_menus
         assert "已改写" in output
 
@@ -149,7 +153,7 @@ class TestModuleRemoveApply:
 
         run_module_remove("remove", "chat", "--apply")
         menus = _load(os.path.join(scratch_project, "menu.json"))
-        spec = _MODULE_INDEX["chat"]
+        spec = module_index()["chat"]
         seed_filter = ModuleSeedFilter([spec])
         hidden = seed_filter.compute_hidden(menus)
         assert "Chat" not in {row["fields"]["name"] for row in menus}

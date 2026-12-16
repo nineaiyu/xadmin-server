@@ -17,7 +17,7 @@ from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiRequest, extend_schema
 from rest_framework.views import APIView
 
-from audit.services import UserLoginLog
+from audit.contracts import UserLoginLog
 from common.core.response import ApiResponse
 from common.core.throttle import LoginThrottle
 from common.swagger.utils import get_default_response_schema
@@ -31,7 +31,7 @@ from identity.services.auth_login import (
 )
 from identity.services.token_issue_login import issue_session_token
 from identity.utils.auth import ValidateError, request_payload
-from mfa.services import (
+from mfa.contracts import (
     check_user_mfa_code,
     get_login_mfa_methods,
     send_user_mfa_code,

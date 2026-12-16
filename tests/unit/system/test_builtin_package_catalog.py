@@ -1,18 +1,35 @@
 # -*- coding: utf-8 -*-
-"""内置包目录守护：统一内置 app 清单与 INSTALLED_APPS 装配快照。"""
+"""官方包清单守护：17 个内置 app 的清单元数据与 INSTALLED_APPS 装配快照。"""
 
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
 from common.core.package import (
-    BUILTIN_APP_LABELS,
-    BUILTIN_APP_SPECS,
-    BUILTIN_CORE_APP_CONFIGS,
-    LEGACY_BUILTIN_APPS,
-    builtin_app_config,
+    ASSEMBLY_CORE,
+    ASSEMBLY_DEMO_SEED,
+    ASSEMBLY_XADMIN_APPS,
+    discover_package_records,
+    load_official_packages,
+    official_manifest_files,
+    validate_package_registry,
 )
 from server.settings import apps as apps_module
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
+OFFICIAL_PACKAGES = load_official_packages(REPO_ROOT)
+OFFICIAL_LABELS = tuple(sorted(package.id for package in OFFICIAL_PACKAGES))
+CORE_PACKAGES = sorted(
+    (package for package in OFFICIAL_PACKAGES if package.backend.assembly == ASSEMBLY_CORE),
+    key=lambda package: (package.backend.order, package.id),
+)
+CORE_APP_CONFIGS = tuple(config for package in CORE_PACKAGES for config in package.backend.app_configs)
+
+
+def _class_name(package_id):
+    return "".join(part.capitalize() for part in package_id.split("_"))
+
 
 EXPECTED_CORE_APP_CONFIGS = (
     "identity.apps.IdentityConfig",
@@ -64,29 +81,44 @@ def config_stub(monkeypatch):
     return stub
 
 
-def test_builtin_catalog_has_17_unique_specs():
-    assert len(BUILTIN_APP_SPECS) == 17
-    assert len({spec.label for spec in BUILTIN_APP_SPECS}) == 17
-    assert len({spec.app_config for spec in BUILTIN_APP_SPECS}) == 17
-    assert BUILTIN_APP_LABELS == LEGACY_BUILTIN_APPS
-    assert len(BUILTIN_APP_LABELS) == 17
-    assert set(BUILTIN_APP_LABELS) == {spec.label for spec in BUILTIN_APP_SPECS}
-    for spec in BUILTIN_APP_SPECS:
-        assert spec.app_config.startswith(f"{spec.label}.apps."), spec
+def test_official_manifest_files_cover_17_packages():
+    manifest_files = official_manifest_files(REPO_ROOT)
+    assert len(manifest_files) == 17
+    assert {path.parent.name for path in manifest_files} == set(OFFICIAL_LABELS)
+
+
+def test_official_manifests_have_17_unique_apps():
+    assert len(OFFICIAL_PACKAGES) == 17
+    assert len({package.id for package in OFFICIAL_PACKAGES}) == 17
+    assert len(OFFICIAL_LABELS) == 17
+    configs = [config for package in OFFICIAL_PACKAGES for config in package.backend.app_configs]
+    assert len(configs) == len(set(configs)) == 17
+    for package in OFFICIAL_PACKAGES:
+        assert package.backend.apps == (package.id,)
+        assert package.backend.app_configs == (f"{package.id}.apps.{_class_name(package.id)}Config",)
 
 
 def test_core_catalog_matches_assembly_order():
-    core_specs = [spec for spec in BUILTIN_APP_SPECS if spec.core_assembly]
-    assert len(core_specs) == 15
-    assert BUILTIN_CORE_APP_CONFIGS == EXPECTED_CORE_APP_CONFIGS
-    non_core = {spec.label: spec.app_config for spec in BUILTIN_APP_SPECS if not spec.core_assembly}
+    assert len(CORE_PACKAGES) == 15
+    assert CORE_APP_CONFIGS == EXPECTED_CORE_APP_CONFIGS
+    non_core = {
+        package.id: package.backend.app_configs[0]
+        for package in OFFICIAL_PACKAGES
+        if package.backend.assembly != ASSEMBLY_CORE
+    }
     assert non_core == {
         "demo": "demo.apps.DemoConfig",
         "demo_seed": "demo_seed.apps.DemoSeedConfig",
     }
-    assert builtin_app_config("demo_seed") == "demo_seed.apps.DemoSeedConfig"
-    with pytest.raises(KeyError):
-        builtin_app_config("ghost_app")
+    assemblies = {
+        package.id: package.backend.assembly
+        for package in OFFICIAL_PACKAGES
+        if package.backend.assembly != ASSEMBLY_CORE
+    }
+    assert assemblies == {
+        "demo": ASSEMBLY_XADMIN_APPS,
+        "demo_seed": ASSEMBLY_DEMO_SEED,
+    }
 
 
 def test_installed_apps_snapshot_without_optional_apps(config_stub):
@@ -95,7 +127,7 @@ def test_installed_apps_snapshot_without_optional_apps(config_stub):
     assert tuple(installed) == EXPECTED_INSTALLED_APPS
     assert len(installed) == len(set(installed))
     core_start = installed.index("django.contrib.staticfiles") + 1
-    assert tuple(installed[core_start : core_start + 15]) == BUILTIN_CORE_APP_CONFIGS
+    assert tuple(installed[core_start : core_start + 15]) == CORE_APP_CONFIGS == EXPECTED_CORE_APP_CONFIGS
 
 
 def test_xadmin_apps_appended_before_common(config_stub):
@@ -116,7 +148,8 @@ def test_demo_seed_registered_for_demo_app_without_debug(config_stub, xadmin_app
 
     assert installed.index("demo_seed.apps.DemoSeedConfig") == installed.index("common.apps.CommonConfig") - 1
     assert installed[0] != "daphne"
-    assert xadmin_apps[0] in installed
+    assert "demo.apps.DemoConfig" in installed
+    assert installed.index("demo.apps.DemoConfig") == installed.index("demo_seed.apps.DemoSeedConfig") - 1
 
 
 def test_debug_and_debug_dev_enable_demo_seed_and_daphne(config_stub):
@@ -135,13 +168,12 @@ def test_debug_and_debug_dev_enable_demo_seed_and_daphne(config_stub):
     assert "demo_seed.apps.DemoSeedConfig" in debug_dev_installed
 
 
-def test_builtin_package_registry_validates_without_problems():
-    from common.core.package import discover_package_records, validate_package_registry
-
+def test_official_package_registry_validates_without_problems():
     records = discover_package_records()
 
-    assert len(records) == len(BUILTIN_APP_SPECS) == 17
-    assert {spec.label for spec in BUILTIN_APP_SPECS} <= {record.manifest.id for record in records}
+    assert len(records) == len(OFFICIAL_LABELS) == 17
+    assert set(OFFICIAL_LABELS) <= {record.manifest.id for record in records}
+    assert {record.source for record in records} == {"xadmin.json"}
     assert validate_package_registry(records) == []
 
 

@@ -14,10 +14,9 @@ from typing import TYPE_CHECKING
 from django.db import transaction
 from django.utils import timezone
 
+from approval.contracts import apply_definition, approve_task, create_instance, reject_task
 from approval.models import ApprovalInstance, ApprovalNodeTask, ApprovalRequest
-from approval.services.approval_flow import approve_task, create_instance, reject_task
-from approval.services.approval_flow.versioning import apply_definition
-from identity.services import DeptInfo, UserInfo
+from identity.contracts import DeptInfo, UserInfo
 
 # 内置示例流程 code（approval/seeds/approvalflow.json）
 FLOW_CODES = ("demo_leave", "demo_expense")
@@ -370,8 +369,8 @@ class DemoDataMixin:
         self.stdout.write(f"demo approval requests created: {len(rows) - len(existing)}")
 
     def _create_demo_submissions(self, applier: UserInfo) -> None:
+        from dataset.contracts import validate_submission_data
         from dataset.models import DynamicForm, DynamicFormSubmission
-        from dataset.utils.dform import validate_submission_data
 
         # 逐条按固定 pk 判定：中断 / 手工删除后重跑只补缺失的那几条，不整体跳过
         existing = {

@@ -15,7 +15,7 @@ from typing import Any
 from django.conf import settings
 from django.utils.translation import gettext_lazy as _
 
-from audit.services import UserLoginLog
+from audit.contracts import UserLoginLog
 from common.utils.ip import get_ip_city
 from common.utils.request import get_browser, get_os, get_request_ip, get_user_agent
 from common.utils.verify_code import CodeError, CodeExpired, SendAndVerifyCodeUtil, TokenTempCache
@@ -23,7 +23,7 @@ from identity.models import UserInfo
 from identity.notifications import DifferentCityLoginMessage
 from identity.utils.auth.block import check_is_block
 from identity.utils.auth.captcha import ValidateError, request_payload
-from settings.services import LoginIpBlockUtil
+from settings.contracts import LoginIpBlockUtil
 
 
 def save_login_log(

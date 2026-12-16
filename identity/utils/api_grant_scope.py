@@ -71,7 +71,7 @@ def grant_row_filter(matched: Any, model: Any, user: Any) -> Any:
                 rules.append(item)
     if not rules:
         return None
-    from system.services import ModeTypeAbstract
+    from system.contracts import ModeTypeAbstract
 
     dp = SimpleNamespace(rules=rules, mode_type=ModeTypeAbstract.ModeChoices.OR)
     result = compile_grant(dp, model, user)

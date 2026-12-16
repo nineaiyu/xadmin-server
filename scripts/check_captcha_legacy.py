@@ -15,7 +15,7 @@ CLIENT_ROOT = ROOT.parent / "xadmin-client"
 
 # 只扫运行时代码：tests / migrations / docs / 脚本自身不参与（负向断言与历史迁移合法）
 SCAN_TARGETS = (
-    ROOT / "captcha",
+    ROOT / "packages" / "xadmin-auth-extras" / "captcha",
     ROOT / "identity",
     ROOT / "settings",
     ROOT / "server",
@@ -38,10 +38,10 @@ FORBIDDEN = (
 
 # 仅文档字符串说明历史 / 生成契约 / 负向测试允许出现
 ALLOWLIST = {
-    "captcha/backends/image.py",
-    "captcha/rendering.py",
-    "captcha/migrations/0001_initial.py",
-    "captcha/migrations/0004_delete_captchastore.py",
+    "packages/xadmin-auth-extras/captcha/backends/image.py",
+    "packages/xadmin-auth-extras/captcha/rendering.py",
+    "packages/xadmin-auth-extras/captcha/migrations/0001_initial.py",
+    "packages/xadmin-auth-extras/captcha/migrations/0004_delete_captchastore.py",
     "settings/migrations/0002_captcha_unified_settings.py",
     "tests",
 }

@@ -63,7 +63,7 @@ def _check(
 
 
 def _impact_userrole(obj: Any) -> list[ImpactCheck]:
-    from identity.services import UserInfo
+    from identity.contracts import UserInfo
 
     users = UserInfo.objects.filter(roles=obj, is_active=True)
     return [
@@ -85,7 +85,7 @@ def _impact_userrole(obj: Any) -> list[ImpactCheck]:
 
 
 def _impact_deptinfo(obj: Any) -> list[ImpactCheck]:
-    from identity.services import DeptInfo, UserInfo
+    from identity.contracts import DeptInfo, UserInfo
 
     children = DeptInfo.objects.filter(parent=obj)
     users = UserInfo.objects.filter(dept=obj)
@@ -237,8 +237,8 @@ def _impact_dashboard(obj: Any) -> list[ImpactCheck]:
 
 
 def _impact_menu(obj: Any) -> list[ImpactCheck]:
-    from identity.services import UserRole
-    from system.services import Menu
+    from identity.contracts import UserRole
+    from system.contracts import Menu
 
     children = Menu.objects.filter(parent=obj)
     roles = UserRole.objects.filter(menu=obj)
@@ -265,8 +265,8 @@ def _impact_menu(obj: Any) -> list[ImpactCheck]:
 
 def _impact_datapermission(obj: Any) -> list[ImpactCheck]:
     """数据权限规则：绑定的用户 / 部门 / 菜单范围。"""
+    from identity.contracts import UserInfo
     from identity.models.department import DeptInfo
-    from identity.services import UserInfo
 
     users = UserInfo.objects.filter(rules=obj, is_active=True)
     depts = DeptInfo.objects.filter(rules=obj, is_active=True)

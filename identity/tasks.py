@@ -21,7 +21,7 @@ def scan_account_risks_task(self: Any, operator_pk: Any = None, lock_token: str 
     from identity.models import UserInfo
     from identity.utils.account_risk import scan_account_risks
     from identity.utils.account_risk_scan import error_cache_key, result_cache_key
-    from task.utils.task_progress import KIND_TASK, update_progress
+    from task.contracts import KIND_TASK, update_progress
 
     task_id = str(getattr(self.request, "id", "") or "")
     operator = UserInfo.objects.filter(pk=operator_pk).first() if operator_pk else None

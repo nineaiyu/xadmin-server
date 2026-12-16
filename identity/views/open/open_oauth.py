@@ -24,7 +24,7 @@ from rest_framework.permissions import AllowAny
 from rest_framework.throttling import AnonRateThrottle
 from rest_framework.views import APIView
 
-from audit.services import OperationLog
+from audit.contracts import OperationLog
 from common.core.response import API_SUCCESS_CODE, ApiResponse
 from common.core.throttle import OAuthClientThrottle
 from common.swagger.utils import get_default_response_schema

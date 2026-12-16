@@ -277,7 +277,7 @@ python scripts/check_cache_keys.py --strict            # 动了缓存才需要
 python manage.py doctor                               # 0 失败
 python manage.py load_init_json --check
 python manage.py sync_menu_permissions --dry-run
-python manage.py modules                              # 模块清单自检
+python manage.py xadmin module list                   # 模块清单自检
 uv run pytest <相关用例> -q
 python scripts/check_tutorial_mirror.py               # 动了 demo / 教程才需要
 ```

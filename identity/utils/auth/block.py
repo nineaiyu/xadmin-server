@@ -10,7 +10,7 @@ from django.conf import settings
 from django.utils.translation import gettext_lazy as _
 
 from identity.utils.auth.captcha import ValidateError
-from settings.services import LoginBlockUtil, LoginIpBlockUtil
+from settings.contracts import LoginBlockUtil, LoginIpBlockUtil
 
 
 def check_is_block(

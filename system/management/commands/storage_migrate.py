@@ -21,7 +21,7 @@ from typing import Any
 
 from django.core.management.base import BaseCommand
 
-from file.utils import storage_migrate as util
+from file.contracts import storage_migrate as util
 
 
 class Command(BaseCommand):

@@ -1,0 +1,37 @@
+{
+  "schemaVersion": 2,
+  "id": "mfa",
+  "name": "多因子认证",
+  "version": "1.0.0",
+  "kind": "official",
+  "description": "多因子认证与 OTP 恢复码",
+  "host": ">=5.1,<6",
+  "sdk": {
+    "backend": ">=1,<2",
+    "frontend": "^1"
+  },
+  "requires": [],
+  "contracts": {
+    "provides": [],
+    "requires": []
+  },
+  "modules": [],
+  "backend": {
+    "apps": [
+      "mfa"
+    ],
+    "appConfigs": [
+      "mfa.apps.MfaConfig"
+    ],
+    "assembly": "core",
+    "order": 100
+  },
+  "frontend": {},
+  "seeds": [
+    "seeds"
+  ],
+  "data": {
+    "retention": "keep-on-disable",
+    "purge": "explicit"
+  }
+}

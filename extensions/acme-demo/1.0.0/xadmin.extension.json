@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "id": "acme-demo",
+  "name": "Acme Demo",
+  "version": "1.0.0",
+  "host": ">=5.1,<6",
+  "sdk": "^1",
+  "entry": "entry.js",
+  "styles": [
+    "style.css"
+  ],
+  "locales": {
+    "zh-CN": "locales/zh-CN.json",
+    "en": "locales/en.json"
+  },
+  "files": {
+    "entry.js": "d473e0b7345e46d5694f8322d042a421f1b10c54997863f43ccb17c451c5f115",
+    "style.css": "6adc9154fc90eb9650f16471865f527564125352635e7fdb603ed6a2b2fb64fb",
+    "locales/zh-CN.json": "870d2e5fafa5c5fa86ebe048dc094a448282d41e66e0398b925ec0e0b8c3f33c",
+    "locales/en.json": "e25342b8e2dbf1009fbabf47db0d124a3a5c9d1e40a98de0288fe262843cd3ac"
+  },
+  "signature": {
+    "algorithm": "ed25519",
+    "keyId": "acme-demo",
+    "value": "cU53nFDF/8n4328Rw04UaO+1PGFvFjHCOB5XJXbvZGXczbNNGBUz1ff0sQOBEH/pbUry/j4h6kvZrWdrkFK6Dg=="
+  }
+}

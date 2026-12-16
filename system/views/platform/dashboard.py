@@ -16,11 +16,11 @@ from drf_spectacular.utils import extend_schema
 from rest_framework.decorators import action
 from rest_framework.viewsets import GenericViewSet
 
-from audit.services import LoginLogSerializer, OperationLog, UserLoginLog
+from audit.contracts import LoginLogSerializer, OperationLog, UserLoginLog
 from common.core.response import ApiResponse
 from common.decorators import MagicCacheData, cache_response
 from common.swagger.utils import get_default_response_schema
-from identity.services import UserInfo
+from identity.contracts import UserInfo
 
 # 全量计数的独立缓存窗口（秒）：登录日志等大表 COUNT(*) 代价随存量线性上升，
 # 而卡片数值口径（累计总数）变化缓慢，趋势 results/percent 仍随响应缓存 60 秒刷新

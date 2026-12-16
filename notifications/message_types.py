@@ -9,7 +9,7 @@ from typing import Any
 
 from common.local import get_current_request
 from common.utils import get_logger
-from identity.services import UserInfo
+from identity.contracts import UserInfo
 from notifications.backends import BACKEND
 from notifications.models import SystemMsgSubscription, UserMsgSubscription
 from notifications.notifications import Message, publish_task

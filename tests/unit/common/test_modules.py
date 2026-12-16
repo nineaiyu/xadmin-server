@@ -13,10 +13,10 @@ from django.test import Client
 from common.core import modules
 from common.core.modules import (
     CORE,
-    MODULES,
     OPTIONAL,
     STANDARD,
     ModuleTrimWebsocketMiddleware,
+    all_module_specs,
     disabled_route_patterns,
     disabled_ws_patterns,
     filter_menu_queryset,
@@ -38,26 +38,29 @@ class TestModuleDeclaration:
     """清单自身的一致性守护（防止声明漂移）。"""
 
     def test_ids_unique(self):
-        ids = [spec.id for spec in MODULES]
+        ids = [spec.id for spec in all_module_specs()]
         assert len(ids) == len(set(ids))
 
     def test_levels_valid(self):
-        assert {spec.level for spec in MODULES} <= {CORE, STANDARD, OPTIONAL}
+        assert {spec.level for spec in all_module_specs()} <= {CORE, STANDARD, OPTIONAL}
 
     def test_depends_point_to_declared_modules(self):
-        ids = {spec.id for spec in MODULES}
-        for spec in MODULES:
+        specs = all_module_specs()
+        ids = {spec.id for spec in specs}
+        for spec in specs:
             assert set(spec.depends) <= ids, spec.id
 
     def test_declared_menu_names_exist_in_seed(self):
-        """声明的菜单 name 必须真实存在于 loadjson/menu.json（拼错即裁剪失效）。"""
+        """声明的菜单 name 必须真实存在于种子中（拼错即裁剪失效）。"""
         seed_rows = read_model_rows("system.menu")
         names = {row["fields"]["name"] for row in seed_rows if row.get("model") == "system.menu"}
-        missing = {name for spec in MODULES for name in spec.menus if name not in names}
+        # demo 示例菜单 DemoBook 由 seed_demo_book 运行期创建（不在种子 JSON，见 TestMenuFilter）
+        specs = [spec for spec in all_module_specs() if spec.id != "demo"]
+        missing = {name for spec in specs for name in spec.menus if name not in names}
         assert not missing, f"模块声明了不存在的菜单：{sorted(missing)}"
 
     def test_core_modules_cannot_be_disabled_by_construction(self):
-        assert all(spec.level == CORE for spec in MODULES if spec.id.startswith("core_"))
+        assert all(spec.level == CORE for spec in all_module_specs() if spec.id.startswith("core_"))
 
 
 class TestModuleResolution:
@@ -89,7 +92,7 @@ class TestModuleResolution:
     def test_preset_core_keeps_core_only(self, module_config):
         module_config(preset="core")
         resolution = resolve_modules()
-        assert resolution.enabled == frozenset(spec.id for spec in MODULES if spec.level == CORE)
+        assert resolution.enabled == frozenset(spec.id for spec in all_module_specs() if spec.level == CORE)
         assert is_module_enabled("datamask") is False
 
     def test_explicit_enable_and_disable_override_preset(self, module_config):
@@ -463,7 +466,7 @@ class TestTaskCenterModuleSplit:
     def _match(self, module_id, path):
         import re
 
-        spec = next(item for item in MODULES if item.id == module_id)
+        spec = next(item for item in all_module_specs() if item.id == module_id)
         return any(re.match(pattern, path) for pattern in spec.routes)
 
     def test_ops_does_not_own_task_routes(self):

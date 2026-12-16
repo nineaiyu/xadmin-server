@@ -43,8 +43,14 @@ from identity.utils import user_invite
 from identity.utils.impersonation import is_impersonating
 from mfa.confirm import UserConfirmation, ensure_user_confirmed
 from mfa.const import ConfirmType
-from system.services.modelset import ChangeRolePermissionAction, PermissionPreviewAction
-from system.services.tag_filters import TagChoiceFilter, TagFilterBackend, TagFilterMixin, TaggedPrefetchMixin
+from system.contracts import (
+    ChangeRolePermissionAction,
+    PermissionPreviewAction,
+    TagChoiceFilter,
+    TagFilterBackend,
+    TagFilterMixin,
+    TaggedPrefetchMixin,
+)
 
 logger = get_logger(__name__)
 

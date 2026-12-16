@@ -49,7 +49,7 @@ class TestSmsNotifyContract:
         self._enable(settings)
         normal_user.phone = "13800000000"
         normal_user.save(update_fields=["phone"])
-        with mock.patch("notifications.backends.sms.sms_endpoint.SMS") as fake_endpoint:
+        with mock.patch("notifications.backends.sms.SmsClient") as fake_endpoint:
             SMS().send_msg([normal_user], "测试正文", subject="测试标题")
         args = fake_endpoint.return_value.send_sms.call_args[0]
         assert args[0] == ["13800000000"]
@@ -61,12 +61,12 @@ class TestSmsNotifyContract:
         """渠道可达性：未绑定手机号的用户被短信渠道跳过，不调用 SDK。"""
         self._enable(settings)
         assert not normal_user.phone
-        with mock.patch("notifications.backends.sms.sms_endpoint.SMS") as fake_endpoint:
+        with mock.patch("notifications.backends.sms.SmsClient") as fake_endpoint:
             SMS().send_msg([normal_user], "正文")
         fake_endpoint.return_value.send_sms.assert_not_called()
 
     def test_send_msg_noop_when_template_not_configured(self, settings, normal_user):
         self._enable(settings, sign_name="", template_code="")
-        with mock.patch("notifications.backends.sms.sms_endpoint.SMS") as fake_endpoint:
+        with mock.patch("notifications.backends.sms.SmsClient") as fake_endpoint:
             SMS().send_msg([normal_user], "正文")
         fake_endpoint.return_value.send_sms.assert_not_called()

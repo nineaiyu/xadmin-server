@@ -12,7 +12,7 @@
 | WebSocket 通道 | `xadmin_demo_plugin/routing.py` + `consumers.py` | `ws/plugin-demo/` 就绪回执（模块停用即 4404） |
 | 周期任务 | `xadmin_demo_plugin/tasks.py` | 每日 04:30 统计（模块停用不注册） |
 | 自有数据面 | `models.py` + `migrations/` | 插件表 `PluginNote`（宿主只跑本插件迁移） |
-| 插件身份清单 | `plugin.json` | `id` / `version` / `host` / `apps` / `frontend.extensions` / `contracts` / `modules` |
+| 插件身份清单 | `xadmin.json` | schemaVersion 2：`id` / `version` / `host` / `backend.apps` / `frontend.extensions` / `contracts.provides` / `modules` |
 
 后端与前端页面统一从稳定 SDK 导入（`common.plugin_sdk` / `@/sdk/plugin`），不依赖宿主内部实现路径。
 
@@ -22,8 +22,8 @@
 迁移 → 灌种子 → `doctor --plugin` 自检）：
 
 ```bash
-python manage.py plugin_install ./examples/plugins/xadmin-demo-plugin --dry-run   # 先预演
-python manage.py plugin_install ./examples/plugins/xadmin-demo-plugin
+python manage.py xadmin package install ./examples/plugins/xadmin-demo-plugin --dry-run   # 先预演
+python manage.py xadmin package install ./examples/plugins/xadmin-demo-plugin
 ```
 
 结束按输出提示重启进程（装配与模块组合在启动期解析；celery worker/beat 同重启）。
@@ -43,7 +43,7 @@ python manage.py load_init_json
 （最小 RePlusPage 形态，约定见该目录上级 `src/extensions/README.md`；菜单种子的
 `component="extensions/demo-plugin/index"` 与组件 `defineOptions({ name: "PluginNote" })`
 对齐，断链由 `pnpm check:menu-components` 守护）。
-模块清单可随时用 `python manage.py modules` 核对 `demo_plugin` 的等级与开关状态。
+模块清单可随时用 `python manage.py xadmin module list` 核对 `demo_plugin` 的等级与开关状态。
 
 ## 验证清单（装完即可对照执行）
 
@@ -56,14 +56,14 @@ print(contracts.get_active_superuser_queryset.__module__)  # → xadmin_demo_plu
 PY
 
 # ② 模块声明进入清单（发行预设语义：optional 仅 full 预设默认开启）
-python manage.py modules | grep demo_plugin
+python manage.py xadmin module list | grep demo_plugin
 
 # ③ 六层裁剪：停用模块后逐层验证
 #    config.yml 写入 MODULE_DISABLE: [demo_plugin] 并重启，然后：
 curl -i http://127.0.0.1:8896/api/plugin-demo/note     # ④ 路由层：404 + {"code":1001,"module":"demo_plugin"}
 #    ⑤ WS 层：ws/plugin-demo/ 被拒（close 4404）
 #    ⑥ 菜单/权限点：PluginNote 菜单子树与该前缀权限点对非超管不可见
-#    ⑦ 周期任务：python manage.py modules 中该任务不再注册
+#    ⑦ 周期任务：python manage.py xadmin module list 中该任务不再注册
 #    ⑧ 种子导入 / 缓存：见 docs/guide/plugin-development.md §六
 ```
 

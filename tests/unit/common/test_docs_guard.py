@@ -160,6 +160,19 @@ class TestDocPathsLogic:
         )
         assert violations == []
 
+    def test_migrated_app_path_alias_resolves_to_workspace_package(self, tmp_path):
+        architecture = tmp_path / "docs" / "architecture"
+        architecture.mkdir(parents=True)
+        (architecture / "component-handbook.md").write_text("（空手册）\n", encoding="utf-8")
+        (architecture / "moved.md").write_text("见 `message/views.py`。\n", encoding="utf-8")
+        moved = tmp_path / "packages" / "xadmin-chat" / "message"
+        moved.mkdir(parents=True)
+        (moved / "views.py").write_text("", encoding="utf-8")
+        violations = check_doc_paths.collect_violations(
+            tmp_path, client_root=tmp_path / "none", docs_root=tmp_path / "none"
+        )
+        assert violations == []
+
 
 class TestTutorialMirrorLogic:
     def _write_doc(self, tmp_path, content: str):
@@ -208,6 +221,17 @@ class TestTutorialMirrorLogic:
 
     def test_nested_tests_demo_path_is_not_mistaken_for_app_path(self, tmp_path):
         self._write_doc(tmp_path, "uv run pytest tests/integration/demo/test_book_viewset.py -q\n")
+        violations = check_tutorial_mirror.collect_violations(
+            tmp_path, client_root=tmp_path / "none", docs_root=tmp_path / "none"
+        )
+        assert violations == []
+
+    def test_migrated_app_path_alias_resolves_to_workspace_package(self, tmp_path):
+        self._write_doc(tmp_path, "模型在 `approval/models.py` 里定义\n")
+        self._write_generate_crud_command(tmp_path)
+        moved = tmp_path / "packages" / "xadmin-approval" / "approval"
+        moved.mkdir(parents=True)
+        (moved / "models.py").write_text("", encoding="utf-8")
         violations = check_tutorial_mirror.collect_violations(
             tmp_path, client_root=tmp_path / "none", docs_root=tmp_path / "none"
         )

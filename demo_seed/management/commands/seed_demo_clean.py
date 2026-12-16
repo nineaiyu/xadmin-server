@@ -36,7 +36,7 @@ from django.utils import timezone
 
 from demo_seed.management.commands.seed_demo_org import TEMPLATE_VERSION_REMARK
 from identity.models import DeptInfo, UserInfo
-from system.services.seeding import read_model_rows
+from system.contracts import read_model_rows
 
 DEMO_USER_PREFIX = "demo_"
 DEMO_ASSIGNEE_MARK = "demo_flow_"

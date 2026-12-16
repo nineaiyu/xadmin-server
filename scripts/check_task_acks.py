@@ -32,23 +32,23 @@ ROOT = Path(__file__).resolve().parent.parent
 # tests/ / migrations/ / examples 不在运行面内。
 SCAN_DIRS = (
     "packages/xadmin-common/common",
+    "packages/xadmin-demo/demo",
+    "packages/xadmin-devtools/devtools",
+    "packages/xadmin-chat/message",
+    "packages/xadmin-dataset/dataset",
+    "packages/xadmin-ai/ai",
+    "packages/xadmin-approval/approval",
+    "packages/xadmin-auth-extras/mfa",
+    "packages/xadmin-auth-extras/captcha",
     "system",
     "settings",
-    "captcha",
-    "ai",
-    "dataset",
-    "message",
     "identity",
     "file",
     "task",
     "audit",
-    "approval",
     "notifications",
-    "devtools",
-    "mfa",
     "server",
     "integrations",
-    "demo",
 )
 IGNORE_PARTS = ("/tests/", "/migrations/")
 
@@ -111,11 +111,12 @@ def _declares_acks_late(decorator: ast.AST) -> bool:
 def _module_path(py_file: Path) -> str:
     """文件路径 → 点分模块路径（与 celery 任务名 ``__module__`` 同口径）。
 
-    内核包源码在 ``packages/xadmin-common/`` 下，但 workspace 成员以导入名
-    ``common`` 安装——路径段必须剥离容器目录，否则任务键与运行时任务名对不上。
+    工作区成员源码在 ``packages/xadmin-<dist>/<导入名>/`` 下，但以导入名
+    （``common`` / ``demo`` / ``devtools``）安装——路径段必须剥离容器目录，
+    否则任务键与运行时任务名对不上。
     """
     parts = list(py_file.relative_to(ROOT).with_suffix("").parts)
-    if parts[:2] == ["packages", "xadmin-common"]:
+    if len(parts) >= 3 and parts[0] == "packages":
         parts = parts[2:]
     if parts[-1] == "__init__":
         parts = parts[:-1]

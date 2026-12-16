@@ -22,7 +22,7 @@ from typing import Any
 from django.conf import settings
 from django.utils.translation import gettext as _
 
-from audit.services import OperationLog
+from audit.contracts import OperationLog
 from common.core.response import API_SUCCESS_CODE
 from common.utils import get_logger
 from identity.ldap.client import (

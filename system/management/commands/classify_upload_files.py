@@ -22,8 +22,8 @@ from django.db.models import Q
 from django.utils import timezone
 
 from common.utils import get_logger
+from file.contracts import available_upload_categories, resolve_upload_category
 from file.models import UploadFile
-from file.utils.upload_category import available_upload_categories, resolve_upload_category
 
 logger = get_logger(__name__)
 

@@ -1,0 +1,94 @@
+{
+  "schemaVersion": 2,
+  "id": "integrations",
+  "name": "外部服务接入",
+  "version": "1.0.0",
+  "kind": "official",
+  "description": "外部服务接入（IM / 短信 / AI 供应商适配器）",
+  "host": ">=5.1,<6",
+  "sdk": {
+    "backend": ">=1,<2",
+    "frontend": "^1"
+  },
+  "requires": [],
+  "contracts": {
+    "provides": [
+      {
+        "name": "AiSdkError",
+        "version": "1"
+      },
+      {
+        "name": "ChatCompletionsClient",
+        "version": "1"
+      },
+      {
+        "name": "AsyncChatCompletionsClient",
+        "version": "1"
+      },
+      {
+        "name": "EmbeddingClient",
+        "version": "1"
+      },
+      {
+        "name": "CodeError",
+        "version": "1"
+      },
+      {
+        "name": "CodeExpired",
+        "version": "1"
+      },
+      {
+        "name": "CodeSendOverRate",
+        "version": "1"
+      },
+      {
+        "name": "SMS",
+        "version": "1"
+      },
+      {
+        "name": "SMS_BACKENDS",
+        "version": "1"
+      },
+      {
+        "name": "load_sms_provider",
+        "version": "1"
+      },
+      {
+        "name": "ImSdkError",
+        "version": "1"
+      },
+      {
+        "name": "DingTalkClient",
+        "version": "1"
+      },
+      {
+        "name": "FeishuClient",
+        "version": "1"
+      },
+      {
+        "name": "WeComClient",
+        "version": "1"
+      }
+    ],
+    "requires": []
+  },
+  "modules": [],
+  "backend": {
+    "apps": [
+      "integrations"
+    ],
+    "appConfigs": [
+      "integrations.apps.IntegrationsConfig"
+    ],
+    "assembly": "core",
+    "order": 140
+  },
+  "frontend": {},
+  "seeds": [
+    "seeds"
+  ],
+  "data": {
+    "retention": "keep-on-disable",
+    "purge": "explicit"
+  }
+}

@@ -21,6 +21,20 @@
 | [插件化Phase1-技术设计-2026.12.md](插件化Phase1-技术设计-2026.12.md) | **Phase 1 首批技术设计**：统一清单 `xadmin.json` + legacy 适配 + 只读包/模块注册表 + `xadmin` CLI 基础 + 前端扩展贡献运行时与边界门禁；范围/非范围、分层、测试、风险与 T0~T4 子任务拆解 |
 | [插件化Phase1-接口协议-2026.12.md](插件化Phase1-接口协议-2026.12.md) | **Phase 1 首批接口协议**：`xadmin package list/show/validate/adopt` CLI 契约/退出码/问题码、Python SDK 签名、legacy 映射规则、前端 `defineExtension` 与扩展边界协议 |
 | [插件化Phase1-数据结构-2026.12.md](插件化Phase1-数据结构-2026.12.md) | **Phase 1 首批数据结构**：`xadmin.json` schemaVersion 2 字段表与示例、Python dataclass 模型、注册表/Problem/DTO、前端扩展贡献类型与演进规则 |
+| [插件化Phase2-技术设计-2026.12.md](插件化Phase2-技术设计-2026.12.md) | **Phase 2 技术设计**：官方包清单与 manifest 驱动装配、模块注册表清单化、integrations SPI 契约收口、前端模块清单/构建期裁剪/i18n 命名空间与 T25~T29 子任务 |
+| [插件化Phase2-接口协议-2026.12.md](插件化Phase2-接口协议-2026.12.md) | **Phase 2 接口协议**：`xadmin.json` v2 扩展字段、官方 17 包装配表、SPI 契约符号、前端模块清单 schema、构建裁剪环境变量与 `check:module-manifest` 门禁 |
+| [插件化Phase2-数据结构-2026.12.md](插件化Phase2-数据结构-2026.12.md) | **Phase 2 数据结构**：清单模型扩展字段、官方清单示例与模块归属表、前端 `src/modules/manifest.json` DTO、模块 i18n 命名空间与契约提供方模块 |
+| [插件化Phase3-技术设计-2026.12.md](插件化Phase3-技术设计-2026.12.md) | **Phase 3 首批技术设计**：跨 app 契约面清零、`.xadminpkg` 归档、`xadmin.lock` 与 `xadmin distro`、前端 runtime 扩展加载器、模块裁剪 dev 热失效与 T30~T34 拆解 |
+| [插件化Phase3-接口协议-2026.12.md](插件化Phase3-接口协议-2026.12.md) | **Phase 3 首批接口协议**：契约面规则、`xadmin package build/verify`、`xadmin distro plan/build/verify` 与问题码、`xadmin.extension.json` 与 `@/sdk/plugin` runtime API、ADR-104~108 清单 |
+| [插件化Phase3-数据结构-2026.12.md](插件化Phase3-数据结构-2026.12.md) | **Phase 3 首批数据结构**：`.xadminpkg` 归档布局、`xadmin.lock` 字段表与指纹算法、前端 runtime 扩展 DTO、契约再导出约定 |
+| [插件化Phase3-第二批-技术设计-2026.12.md](插件化Phase3-第二批-技术设计-2026.12.md) | **Phase 3 第二批技术设计**：runtime 扩展同源资产托管、宿主词条接入与示例扩展、包生命周期 `upgrade`/`remove` 安全路径与契约 |
+| [插件化Phase3-第二批-接口协议-2026.12.md](插件化Phase3-第二批-接口协议-2026.12.md) | **Phase 3 第二批接口协议**：索引双布局、资产路由方法/头/允许路径/404-405 语义、runtime 词条注册 API、`package upgrade/remove` CLI 与问题码 407/409 |
+| [插件化Phase3-第二批-数据结构-2026.12.md](插件化Phase3-第二批-数据结构-2026.12.md) | **Phase 3 第二批数据结构**：runtime 扩展目录、upgrade/remove DTO 与词条注册状态 |
+| [插件化Phase3-第三批-技术设计-2026.12.md](插件化Phase3-第三批-技术设计-2026.12.md) | **Phase 3 第三批（收尾）技术设计**：`package purge/restore` 备份/审计与回滚、runtime 扩展 Ed25519 签名信任策略、签名示例与条件 E2E |
+| [插件化Phase3-第三批-接口协议-2026.12.md](插件化Phase3-第三批-接口协议-2026.12.md) | **Phase 3 第三批接口协议**：`purge/restore` CLI/JSON/问题码 407~409、`signature` 字段与签名输入、可信公钥目录与 signed-only 策略 |
+| [官方app独立workspace包迁出方案-2026.12.md](官方app独立workspace包迁出方案-2026.12.md) | **官方 app 独立 workspace 包迁出方案**：devtools/demo 试点布局、uv workspace/editable/依赖导出、Docker/entrypoint PYTHONPATH、清单与门禁路径适配、验收与后续波次 |
+| [官方app迁出波次与Phase4清理-2026.12.md](官方app迁出波次与Phase4清理-2026.12.md) | **官方域迁出波次、镜像/安装器联动与 Phase 4 清理计划**：message→`xadmin-chat`、dataset、ai、approval、mfa+captcha→`xadmin-auth-extras` 迁出，open-platform 评估结论，开发镜像重建与安装器 profile/离线包联动，Phase 4 旧机制移除与残留门禁、T46~T50 拆解 |
+| [open-platform官方包抽取设计-2026.12.md](open-platform官方包抽取设计-2026.12.md) | **`xadmin-open-platform` 抽取技术设计（T54）**：开放平台（API 应用/OAuth 授权码/PAT 签发）与 Webhook 现状文件/符号清单与测试 patch 面，无模型 app `open_platform` 目标包布局与 `xadmin.json`、契约/SPI 导出与依赖方向、种子（Menu/meta/fieldpermission/grants）与模块归属迁出方案（含归属前缀匹配前置缺口）、模型/迁移冻结边界与 `oauth_server` 拆分评估、分阶段步骤/验收/回滚与风险应对 |
 | [原地升级立项与方案-2026.10.md](原地升级立项与方案-2026.10.md) | **存量 4.x 库「真·原地升级」方案（决策见 [ADR-094](../adr/ADR-094-inplace-upgrade-for-legacy-libraries.md)）**：结构对齐器路线、历史链兼容包、回灌降级逃生舱的对比与选型 + 执行计划与 fail-closed 口径；安装器与升级文档的权威引用 |
 | [验证码企业级增强实施细则-2026.10.md](验证码企业级增强实施细则-2026.10.md) | **验证码企业级增强完整实施细则（最新）**：票据层（签名 / 动作绑定 / 一次性 nonce / 分档 TTL / 双密钥轮换 / verify 加签）、信号层、决策层、挑战层、处置层、观测层与两横切；目标与差距判定见 [auth-flows](../architecture/auth-flows.md) 与 [运行手册](../ops/captcha-risk-runbook.md) |
 | [system四域切分映射-2026.10.md](system四域切分映射-2026.10.md) | **system app 四域切分最终映射（Phase C）**：identity / file / audit / task 四域独立成 app 的模型/视图/序列化器/路由/任务/通知/信号逐文件映射与契约面重组（原 utils / services 阶段映射已清理） |

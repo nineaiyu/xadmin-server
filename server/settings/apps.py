@@ -6,16 +6,31 @@ base.py 经 build_installed_apps / build_middleware 调用后再导出同名 set
 消费面（django 启动 / tests/settings_*.py 的 star-import）保持不变。
 """
 
-from common.core.package.builtin import BUILTIN_CORE_APP_CONFIGS, builtin_app_config
+from django.core.exceptions import ImproperlyConfigured
 
-from ..const import CONFIG
+from common.core.package.assembly import assemble_installed_apps, load_official_packages
+from common.core.package.manifest import PackageManifestError
+from common.core.package.models import PackageManifest
+
+from ..const import CONFIG, PROJECT_DIR
+
+
+def _official_packages() -> tuple[PackageManifest, ...]:
+    """扫描 ``PROJECT_DIR`` 一级子目录官方包清单；缺失 / 非法 / AppConfig 缺失 fail-fast。"""
+
+    try:
+        return load_official_packages(PROJECT_DIR)
+    except PackageManifestError as exc:
+        raise ImproperlyConfigured(f"官方包清单不可用（{exc.code}）：{exc}") from exc
 
 
 def build_installed_apps(xadmin_apps: list[str]) -> list[str]:
-    """INSTALLED_APPS 装配。
+    """INSTALLED_APPS 装配（由 ``PROJECT_DIR/*/xadmin.json`` 官方清单驱动）。
 
-    内置 app → 业务 app（拆分后各自独立）→ 三方库 → 配置追加的 xadmin_apps →
-    common（必须最后，django ready）；随后两条条件装配：
+    官方装配语义见 ``common/core/package/assembly.py``：
+    contrib 固定段 → 官方 core 包（按清单 ``order``）→ 业务 app（拆分后各自独立）→
+    三方库 → ``XADMIN_APPS``（官方 label 替换为清单 ``appConfigs``，第三方原样）→
+    条件注册的 demo-seed 段 → common（必须最后，django ready）；随后两条条件装配：
 
     - django.contrib.postgres 无条件注册：PostgreSQL 专有索引（GinIndex / pg_trgm）
       静态存在于模型 Meta，该 app 必须参与模型检查（postgres.E005），否则
@@ -24,6 +39,15 @@ def build_installed_apps(xadmin_apps: list[str]) -> list[str]:
       vendor 守卫）；若条件化，显式使用 mysql/sqlite3 的部署会踩同样的 E005。
     - daphne 仅在 DEBUG/DEBUG_DEV 下插入（websocket 支持）。
     """
+    # 演示种子命令（seed_demo_* 家族）条件注册：XADMIN_APPS 含 demo（"demo" 与
+    # "demo.apps.DemoConfig" 两种写法按点号首段判定）或 DEBUG/DEBUG_DEV 时，把
+    # 清单 assembly="demo-seed" 的 appConfigs 插入 common 之前；生产其余场景不注册。
+    assembly = assemble_installed_apps(
+        _official_packages(),
+        xadmin_apps,
+        debug=CONFIG.DEBUG,
+        debug_dev=CONFIG.DEBUG_DEV,
+    )
     apps = [
         "django.contrib.admin",
         "django.contrib.auth",
@@ -31,7 +55,7 @@ def build_installed_apps(xadmin_apps: list[str]) -> list[str]:
         "django.contrib.sessions",
         "django.contrib.messages",
         "django.contrib.staticfiles",
-        *BUILTIN_CORE_APP_CONFIGS,  # 核心内置 app 段（统一内置包目录，顺序见 common/core/package/builtin.py）
+        *assembly.core_app_configs,  # 官方 core 包段（顺序取自各包 xadmin.json 的 assembly/order）
         "rest_framework_simplejwt",
         "rest_framework_simplejwt.token_blacklist",
         "corsheaders",
@@ -42,16 +66,10 @@ def build_installed_apps(xadmin_apps: list[str]) -> list[str]:
         "imagekit",
         "drf_spectacular",
         "drf_spectacular_sidecar",
-        *xadmin_apps,
+        *assembly.xadmin_app_configs,
+        *assembly.demo_seed_app_configs,  # 演示种子命令条件注册（在 common 之前）
         "common.apps.CommonConfig",  # 这个放到最后, django ready
     ]
-    # 演示种子命令（seed_demo_* 家族）条件注册：生产环境（非 DEBUG 且未启用 demo
-    # app）不注册，manage.py 不再暴露演示数据入口；公开演示部署（XADMIN_APPS 含
-    # demo，可 DEBUG=false）、开发与测试环境注册。命令名与行为与迁出前一致。
-    # XADMIN_APPS 支持 "demo" 与 "demo.apps.DemoConfig" 两种写法：统一按点号首段判定
-    xadmin_labels = {app.split(".", 1)[0] for app in xadmin_apps}
-    if "demo" in xadmin_labels or CONFIG.DEBUG or CONFIG.DEBUG_DEV:
-        apps.insert(apps.index("common.apps.CommonConfig"), builtin_app_config("demo_seed"))
     apps.append("django.contrib.postgres")
     if CONFIG.DEBUG or CONFIG.DEBUG_DEV:
         apps.insert(0, "daphne")  # 支持websocket

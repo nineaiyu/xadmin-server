@@ -1,8 +1,9 @@
 # xadmin-server 依赖事实源（pyproject + uv 工作区）
 #
 # 单一事实源约定：
-#   - 运行依赖写在本文件 [project].dependencies（框架内核 xadmin-common 为工作区成员，
-#     见 packages/xadmin-common/，其自身依赖声明在该成员 pyproject 中）；
+#   - 运行依赖写在本文件 [project].dependencies（框架内核 xadmin-common 与官方 app
+#     xadmin-demo / xadmin-devtools / xadmin-chat / xadmin-dataset / xadmin-ai /
+#     xadmin-approval / xadmin-auth-extras 为工作区成员，见 packages/xadmin-*/，其自身依赖声明在各成员 pyproject 中）；
 #   - 开发 / 测试依赖写在 [dependency-groups].dev；
 #   - requirements.txt / requirements-dev.txt 是 `uv export` 的导出产物，
 #     由 tests/unit/test_dependency_manifest.py 守护三方一致（pyproject ↔ 产物 ↔ uv.lock），
@@ -13,7 +14,7 @@
 #   uv lock
 #   uv export --no-hashes --no-emit-project --no-emit-workspace --no-group dev --no-annotate -o requirements.txt
 #   uv export --no-hashes --no-emit-project --no-emit-workspace --only-group dev --no-annotate -o requirements-dev.txt
-#     # --no-emit-workspace：工作区成员（xadmin-common）以路径形态存在，导出的
+#     # --no-emit-workspace：工作区成员（xadmin-common 与官方 app 成员）以路径形态存在，导出的
 #     # requirements 只服务 pip 安装（容器/离线/安全扫描），路径依赖无法 pip 安装故剔除
 #
 # 安装路径（版本依据一律是 uv.lock）：
@@ -34,8 +35,15 @@ version = "0.0.0"
 description = "xadmin server（依赖管理用途；发布版本见 server/const.py）"
 requires-python = ">=3.14"
 dependencies = [
-    # 框架内核（工作区成员，editable 安装；源码在 packages/xadmin-common/）
+    # 框架内核与官方 app（工作区成员，editable 安装；源码在 packages/xadmin-*/）
     "xadmin-common",
+    "xadmin-demo",
+    "xadmin-devtools",
+    "xadmin-chat",
+    "xadmin-dataset",
+    "xadmin-ai",
+    "xadmin-approval",
+    "xadmin-auth-extras",
     "django==6.0.11",
     "djangorestframework==3.18.3",
     "django-cors-headers==4.9.0",
@@ -102,7 +110,7 @@ dependencies = [
     # AI 异步 SDK（httpx.AsyncClient，承接 S7 流式线程饥饿根治）
     "httpx==0.28.1",
     "pgvector>=0.5.1",
-    # 插件清单校验（kernel common/core/plugin_manifest.py 直接 import packaging）
+    # 包清单校验（kernel common/core/package/manifest.py 直接 import packaging）
     "packaging==26.3",
 ]
 
@@ -145,7 +153,7 @@ dev = [
 #     drf-spectacular 的 build_basic_type 可能返回 None / 运行期替换第三方方法）；
 #   - CI 在 lint.yml 独立 job 跑 `uv run --no-sync mypy`，配置即口径。
 python_version = "3.14"
-files = ["ai", "approval", "audit", "captcha", "packages/xadmin-common/common", "dataset", "demo", "demo_seed", "examples", "file", "identity", "message", "mfa", "notifications", "server", "settings", "system", "task", "ops", "integrations", "devtools"]
+files = ["packages/xadmin-ai/ai", "packages/xadmin-approval/approval", "audit", "packages/xadmin-auth-extras/captcha", "packages/xadmin-common/common", "packages/xadmin-dataset/dataset", "packages/xadmin-demo/demo", "demo_seed", "examples", "file", "identity", "packages/xadmin-chat/message", "packages/xadmin-auth-extras/mfa", "notifications", "server", "settings", "system", "task", "ops", "integrations", "packages/xadmin-devtools/devtools"]
 # 说明：受检面覆盖全部一级应用（含 system 四域拆分后的 identity / file / task / audit
 # 与条件注册的 demo_seed——2026-10-09 补齐，此前仅经 follow_imports=silent 间接分析）；
 # 新增业务 app 必须同步加入本清单（二开门禁：tests/unit/test_mypy_strict_pilot.py）。
@@ -240,16 +248,23 @@ extra_checks = true
 
 [tool.uv]
 # 服务端本体只借助 uv 做依赖管理与锁文件，不作为可分发包构建；
-# 框架内核（xadmin-common）是工作区成员，自身可 build（见 packages/xadmin-common/）
+# 框架内核与官方 app 是工作区成员，自身可 build（见 packages/xadmin-*/）
 package = false
 # 工具链版本下界（CI 的 astral-sh/setup-uv 依此选择版本；Dockerfile-base/Dockerfile-dev
 # 的 ARG UV_VERSION 与之对齐，容器构建保持一致口径）
 required-version = ">=0.12.5"
 
 [tool.uv.workspace]
-# 工作区成员：框架内核独立分发包（源码在 packages/xadmin-common/common/）
+# 工作区成员：框架内核与官方 app 独立分发包（源码在 packages/xadmin-*/<导入名>/）
 members = ["packages/*"]
 
 [tool.uv.sources]
-# 根项目消费内核：工作区成员 + editable（改 common/ 源码即时生效，无需重装）
+# 根项目消费内核与官方 app：工作区成员 + editable（改源码即时生效，无需重装）
 xadmin-common = { workspace = true, editable = true }
+xadmin-demo = { workspace = true, editable = true }
+xadmin-devtools = { workspace = true, editable = true }
+xadmin-chat = { workspace = true, editable = true }
+xadmin-dataset = { workspace = true, editable = true }
+xadmin-ai = { workspace = true, editable = true }
+xadmin-approval = { workspace = true, editable = true }
+xadmin-auth-extras = { workspace = true, editable = true }

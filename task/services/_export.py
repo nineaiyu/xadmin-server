@@ -68,7 +68,7 @@ def persist_export_artifact(record: Any, filename: str, content: Any, user: Any 
     from django.core.files.base import ContentFile
     from django.core.files.base import File as DjangoFile
 
-    from file.services import UploadFile
+    from file.contracts import UploadFile
 
     if isinstance(content, (bytes, bytearray)):
         filesize = len(content)
@@ -235,7 +235,7 @@ def run_async_export(record_id: Any, view_path: Any, query_params: Any, user_pk:
 
         # record.name 用户可控：产物文件名统一净化（basename + 控制字符剥离），
         # 防路径分隔符进入存储路径或邮件附件名；扩展名同样走登记表收敛
-        from file.utils.upload_store import sanitize_filename
+        from file.contracts import sanitize_filename
 
         filename = f"{sanitize_filename(record.name)}.{export_file_suffix(record.file_format)}"
         persist_export_artifact(record, filename, content, user=user)

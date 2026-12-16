@@ -13,7 +13,7 @@ from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiRequest, extend_schema
 from rest_framework.generics import GenericAPIView
 
-from audit.services import UserLoginLog
+from audit.contracts import UserLoginLog
 from common.cache.lock import ReentrantLock
 from common.core.response import ApiResponse
 from common.core.throttle import RegisterThrottle
@@ -27,7 +27,7 @@ from identity.utils.auth import decrypt_submitted, request_payload, verify_sms_e
 
 logger = get_logger(__name__)
 
-from settings.services import (
+from settings.contracts import (
     RegisterBlockUtil,
     check_leak_password,
     check_password_rules,

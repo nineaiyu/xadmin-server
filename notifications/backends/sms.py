@@ -2,8 +2,8 @@ from typing import Any
 
 from django.conf import settings
 
+from common.contracts import SMS as SmsClient
 from common.utils import get_logger
-from integrations.sdk.sms import endpoint as sms_endpoint
 
 from .base import BackendBase
 
@@ -23,9 +23,9 @@ class SMS(BackendBase):
     is_enable_field_in_settings = "SMS_ENABLED"
 
     def __init__(self) -> None:
-        # 注意：此前直接引用 SMS 会因类名遮蔽 import 而递归实例化自身，
-        # 导致 send_msg 调用 self.client.send_sms 时报 AttributeError
-        self.client = sms_endpoint.SMS()
+        # 注意：本模块类名 SMS 遮蔽同名契约符号，契约客户端以 SmsClient 别名导入，
+        # 避免递归实例化自身导致 send_msg 调用 self.client.send_sms 时报 AttributeError
+        self.client = SmsClient()
 
     @classmethod
     def get_notify_template_config(cls) -> Any:

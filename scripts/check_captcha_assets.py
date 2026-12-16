@@ -13,7 +13,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_DIR = ROOT / "captcha" / "resources" / "backgrounds"
+DEFAULT_DIR = ROOT / "packages" / "xadmin-auth-extras" / "captcha" / "resources" / "backgrounds"
 ALLOWED_LICENSES = {"CC0", "OFL", "Apache-2.0", "MIT", "procedural", "self"}
 ALLOWED_SUFFIXES = {".webp", ".jpg", ".jpeg", ".png"}
 MAX_BYTES = 2 * 1024 * 1024

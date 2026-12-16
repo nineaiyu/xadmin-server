@@ -26,6 +26,103 @@ def load_gate(module_name: str, script_name: str):
 
 
 # ---------------------------------------------------------------------------
+# check_legacy_mechanisms.py
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def legacy(tmp_path):
+    """加载旧机制残留门禁并返回 (模块, 临时仓库根)。"""
+
+    module = load_gate("legacy_gate_under_test", "check_legacy_mechanisms")
+    return module, tmp_path
+
+
+class TestLegacyMechanisms:
+    def test_clean_tree_passes(self, legacy):
+        module, root = legacy
+        write(root, "apps/acme/xadmin.json", '{"schemaVersion": 2, "id": "acme"}\n')
+        write(root, "apps/acme/__init__.py", "")
+        write(root, "docs/guide/plugin.md", "使用 `python manage.py xadmin package install <dir>`。\n")
+        write(root, "scripts/run.sh", "python manage.py xadmin module list\n")
+
+        assert module.scan(root) == []
+
+    def test_deleted_legacy_file_is_flagged(self, legacy):
+        module, root = legacy
+        write(root, "packages/xadmin-common/common/core/plugin_manifest.py", "")
+
+        violations = module.scan(root)
+
+        assert any("plugin_manifest.py" in item and "仍存在" in item for item in violations)
+
+    def test_import_of_deleted_module_is_flagged(self, legacy):
+        module, root = legacy
+        write(
+            root,
+            "apps/acme/views.py",
+            "from common.core.plugin_manifest import load_manifest\n",
+        )
+        write(
+            root,
+            "tests/test_x.py",
+            "import common.core.package.legacy\n",
+        )
+
+        violations = module.scan(root)
+
+        assert any("apps/acme/views.py:1" in item for item in violations)
+        assert any("tests/test_x.py:1" in item for item in violations)
+
+    def test_deleted_adapter_symbol_is_flagged(self, legacy):
+        module, root = legacy
+        write(root, "apps/acme/views.py", "value = v2_to_plugin_manifest(package)\n")
+
+        violations = module.scan(root)
+
+        assert any("v2_to_plugin_manifest" in item for item in violations)
+
+    def test_v1_manifest_file_is_flagged(self, legacy):
+        module, root = legacy
+        write(root, "apps/acme/plugin.json", "{}\n")
+
+        violations = module.scan(root)
+
+        assert any("v1 清单文件" in item for item in violations)
+
+    def test_old_command_references_are_flagged_in_code_and_docs(self, legacy):
+        module, root = legacy
+        write(root, "scripts/run.sh", "python manage.py plugin_install ./demo\n")
+        write(root, "docs/guide/plugin.md", "先跑 python manage.py plugin_create demo\n")
+        write(root, "docs/guide/old.md", "清单是 plugin.json，入口点是 xadmin.plugins\n")
+
+        violations = module.scan(root)
+
+        assert any("scripts/run.sh:1" in item for item in violations)
+        assert any("docs/guide/plugin.md:1" in item for item in violations)
+        assert any("docs/guide/old.md" in item and "plugin.json" in item for item in violations)
+        assert any("docs/guide/old.md" in item and "xadmin.plugins" in item for item in violations)
+
+    def test_history_docs_and_self_are_excluded(self, legacy):
+        module, root = legacy
+        write(root, "docs/plans/old.md", "历史记录：python manage.py plugin_install demo / plugin.json\n")
+        write(root, "docs/adr/ADR-104.md", "历史决策：plugin_create\n")
+        write(root, "CHANGELOG.md", "旧版本：plugin_list\n")
+        write(root, "scripts/check_legacy_mechanisms.py", "plugin_install plugin.json\n")
+        write(root, "tests/unit/scripts/test_gate_scripts.py", "plugin_create\n")
+
+        assert module.scan(root) == []
+
+    def test_call_command_modules_reference_is_flagged(self, legacy):
+        module, root = legacy
+        write(root, "apps/acme/tests.py", 'call_command("modules")\n')
+
+        violations = module.scan(root)
+
+        assert any("apps/acme/tests.py:1" in item for item in violations)
+
+
+# ---------------------------------------------------------------------------
 # check_ledger_ids.py
 # ---------------------------------------------------------------------------
 
@@ -83,6 +180,18 @@ class TestCrossAppImports:
         (tmp_path / "gamma" / "apps.py").write_text("")
         (tmp_path / "plain").mkdir()
         assert xcai.discover_apps() == {"alpha", "beta", "gamma"}
+
+    def test_discover_apps_includes_workspace_members(self, xcai, tmp_path):
+        write(tmp_path, "packages/xadmin-gamma/gamma/apps.py", "")
+        assert xcai.discover_apps() == {"alpha", "beta", "gamma"}
+
+    def test_workspace_app_cross_import_flagged(self, xcai, tmp_path):
+        write(tmp_path, "packages/xadmin-gamma/gamma/apps.py", "")
+        write(tmp_path, "packages/xadmin-gamma/gamma/views.py", "from beta.models import Book\n")
+        xcai.APPS.add("gamma")
+        xcai.SCAN_DIRS.append("packages/xadmin-gamma/gamma")
+        violations = xcai.scan()
+        assert [(rel, line) for rel, line, _stmt in violations] == [("packages/xadmin-gamma/gamma/views.py", 1)]
 
     def test_cross_app_module_import_flagged(self, xcai, tmp_path):
         write(tmp_path, "alpha/views/x.py", "from beta.models import Book\n")
@@ -622,6 +731,17 @@ class TestTaskAcksGate:
         records = tacks.scan_task_declarations()
         assert records[0]["task"] == "common.tasks:kernel_task"
 
+    def test_workspace_app_package_path_maps_to_import_name(self, tacks, tmp_path, monkeypatch):
+        """工作区官方 app 路径剥离：packages/xadmin-demo/demo/… → demo.…。"""
+        monkeypatch.setattr(tacks, "SCAN_DIRS", ["packages/xadmin-demo/demo"])
+        write(
+            tmp_path,
+            "packages/xadmin-demo/demo/tasks.py",
+            "from celery import shared_task\n\n\n@shared_task\ndef demo_task():\n    return 1\n",
+        )
+        records = tacks.scan_task_declarations()
+        assert records[0]["task"] == "demo.tasks:demo_task"
+
     def test_exemption_entries_all_have_reasons(self, tacks):
         """豁免表结构守护：登记必须写理由（空理由=逃逸口）。"""
         assert tacks.EXEMPT, "豁免表不应为空（存在真实豁免任务）"
@@ -739,7 +859,15 @@ class TestBroadExceptions:
 
     def test_scan_face_covers_core_business_apps(self):
         module = load_gate("broad_gate_scan_face", "check_broad_exceptions")
-        assert {"approval", "dataset", "ai", "task", "system", "identity", "file"} <= set(module.SCAN_DIRS)
+        assert {
+            "packages/xadmin-approval/approval",
+            "packages/xadmin-dataset/dataset",
+            "packages/xadmin-ai/ai",
+            "task",
+            "system",
+            "identity",
+            "file",
+        } <= set(module.SCAN_DIRS)
 
     def test_violations_detect_growth_and_new_file(self, broad):
         baseline = {"app/old.py": 2}

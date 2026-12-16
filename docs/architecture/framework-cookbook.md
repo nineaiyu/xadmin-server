@@ -206,7 +206,7 @@ MODULE_DISABLE: [analysis, chat]
 ```
 
 ```bash
-python manage.py modules --preset standard --config   # 预演并输出可粘贴的配置片段
+python manage.py xadmin module list --preset standard --config   # 预演并输出可粘贴的配置片段
 ```
 
 裁剪生效于六层：请求路由（404）、WS 通道（close 4404）、菜单与权限点（隐藏）、周期任务（不注册）、
@@ -217,4 +217,4 @@ python manage.py modules --preset standard --config   # 预演并输出可粘贴
 
 新增业务模块：`generate_crud` 起骨架 → `XADMIN_APPS` 注册 →
 `python manage.py generate_module` 生成 `{app}/modules.py` 声明（或在内置 `MODULES` 补一条）
-→ `python manage.py modules` 验证（详见架构文档 §七/§九）。
+→ `python manage.py xadmin module list` 验证（详见架构文档 §七/§九）。

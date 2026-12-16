@@ -139,25 +139,36 @@ def _run_ws_middleware(path: str):
 
 
 class TestPluginManifest:
-    """示例分发包的 ``plugin.json`` 与包元数据一致（plugin_install / doctor 的共同输入）。"""
+    """示例分发包的 ``xadmin.json`` 与包元数据一致（``xadmin package install`` / doctor 的共同输入）。"""
 
     def test_example_manifest_matches_package(self):
         from django.conf import settings
 
-        from common.core.plugin_manifest import load_manifest, validate_manifest
+        from common.core.package import load_package_manifest, validate_package_manifest
+        from common.plugin_sdk import PLUGIN_SDK_VERSION
 
-        manifest = load_manifest(PLUGIN_DIR)
+        manifest = load_package_manifest(PLUGIN_DIR)
+        assert manifest.schema_version == 2
         assert manifest.id == PLUGIN_PACKAGE
-        assert manifest.apps == (PLUGIN_PACKAGE,)
-        assert manifest.frontend == {"extensions": "demo-plugin"}
-        assert manifest.modules == (MODULE_ID,)
+        assert manifest.kind == "third-party"
+        assert manifest.backend.apps == (PLUGIN_PACKAGE,)
+        assert manifest.backend.app_configs == ("xadmin_demo_plugin.apps.XadminDemoPluginConfig",)
+        assert manifest.frontend.extensions == "demo-plugin"
+        assert tuple(module.id for module in manifest.modules) == (MODULE_ID,)
         assert manifest.version == "0.1.0"
-        assert validate_manifest(manifest, str(settings.VERSION)) == []
+        assert (
+            validate_package_manifest(
+                manifest,
+                host_version=str(settings.VERSION),
+                sdk_backend_version=PLUGIN_SDK_VERSION,
+            )
+            == []
+        )
 
     def test_manifest_discoverable_by_app_label(self):
-        from common.core.plugin_manifest import plugin_manifest_path
+        from common.core.package import v2_manifest_path
 
-        assert plugin_manifest_path(PLUGIN_PACKAGE) == PLUGIN_DIR / PLUGIN_PACKAGE / "plugin.json"
+        assert v2_manifest_path(PLUGIN_PACKAGE) == PLUGIN_DIR / PLUGIN_PACKAGE / "xadmin.json"
 
 
 class TestEntryPointChannel:

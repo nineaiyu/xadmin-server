@@ -1,0 +1,74 @@
+{
+  "schemaVersion": 2,
+  "id": "notifications",
+  "name": "消息通知",
+  "version": "1.0.0",
+  "kind": "official",
+  "description": "站内消息通知中心与消息渠道",
+  "host": ">=5.1,<6",
+  "sdk": {
+    "backend": ">=1,<2",
+    "frontend": "^1"
+  },
+  "requires": [],
+  "contracts": {
+    "provides": [
+      {
+        "name": "BACKEND",
+        "version": "1"
+      },
+      {
+        "name": "SystemMessage",
+        "version": "1"
+      },
+      {
+        "name": "SystemMsgSubscription",
+        "version": "1"
+      },
+      {
+        "name": "UserMessage",
+        "version": "1"
+      },
+      {
+        "name": "register_message",
+        "version": "1"
+      }
+    ],
+    "requires": []
+  },
+  "modules": [
+    {
+      "id": "core_notify",
+      "name": "站内通知中心",
+      "level": "core",
+      "depends": [
+        "core_file",
+        "core_rbac"
+      ],
+      "menus": [],
+      "permissions": [],
+      "routes": [],
+      "ws": [],
+      "note": "",
+      "owner": "notifications"
+    }
+  ],
+  "backend": {
+    "apps": [
+      "notifications"
+    ],
+    "appConfigs": [
+      "notifications.apps.NotificationsConfig"
+    ],
+    "assembly": "core",
+    "order": 110
+  },
+  "frontend": {},
+  "seeds": [
+    "seeds"
+  ],
+  "data": {
+    "retention": "keep-on-disable",
+    "purge": "explicit"
+  }
+}

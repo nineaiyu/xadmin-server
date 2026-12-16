@@ -24,7 +24,7 @@ from common.celery.retry import retry_or_log
 from common.utils import get_logger
 from common.utils.display import user_label
 from common.utils.sanitize import sanitize_rich_text
-from identity.services import get_superusers, get_users_by_pks
+from identity.contracts import get_superusers, get_users_by_pks
 from notifications.backends import BACKEND
 from notifications.message_registry import (
     BACKEND_MSG_RENDERERS,

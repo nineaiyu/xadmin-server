@@ -12,6 +12,8 @@ from typing import TYPE_CHECKING, Any
 from packaging.specifiers import InvalidSpecifier, SpecifierSet
 from packaging.version import InvalidVersion, Version
 
+from common.settings_contract import kernel_setting
+
 from .models import (
     BackendDeclaration,
     ContractRef,
@@ -43,6 +45,10 @@ _KINDS = frozenset({"official", "third-party"})
 _MODULE_LEVELS = frozenset({"core", "standard", "optional"})
 _FRONTEND_MODES = frozenset({"bundled", "runtime"})
 _DATA_RETENTIONS = frozenset({"keep-on-disable", "purge-on-remove"})
+#: 官方装配语义枚举（非官方/legacy 清单保持 manual）
+ASSEMBLIES = frozenset({"core", "xadmin-apps", "demo-seed", "manual"})
+#: 官方 AppConfig 路径形态：<app>.apps.<Class>
+_APP_CONFIG_PATTERN = re.compile(r"^[a-z][a-z0-9_]*\.apps\.[A-Za-z_][A-Za-z0-9_]*$")
 
 _TOP_LEVEL_KEYS = frozenset(
     {
@@ -66,8 +72,10 @@ _TOP_LEVEL_KEYS = frozenset(
 _SDK_KEYS = frozenset({"backend", "frontend"})
 _CONTRACTS_KEYS = frozenset({"provides", "requires"})
 _CONTRACT_REF_KEYS = frozenset({"name", "version"})
-_MODULE_KEYS = frozenset({"id", "name", "level", "depends", "routes", "ws", "tasks", "menus", "permissions", "owner"})
-_BACKEND_KEYS = frozenset({"apps", "settingsSchema"})
+_MODULE_KEYS = frozenset(
+    {"id", "name", "level", "depends", "routes", "ws", "tasks", "menus", "permissions", "owner", "note"}
+)
+_BACKEND_KEYS = frozenset({"apps", "settingsSchema", "appConfigs", "assembly", "order"})
 _FRONTEND_KEYS = frozenset({"package", "mode", "i18n", "contributions", "extensions"})
 _DATA_KEYS = frozenset({"retention", "purge"})
 
@@ -78,6 +86,12 @@ class PackageManifestError(ValueError):
     def __init__(self, message: str, code: str = "XADM-PKG-102") -> None:
         super().__init__(message)
         self.code = code
+
+
+def host_version() -> str:
+    """宿主版本号（``settings.VERSION``，事实源 ``server/const.py``；未提供 = 空串）。"""
+
+    return str(kernel_setting("VERSION") or "").strip()
 
 
 # ---------------------------------------------------------------- 加载辅助
@@ -205,6 +219,7 @@ def _parse_module(item: Any, index: int, path: Path) -> ModuleDeclaration:
         menus=_string_list(item, "menus", path),
         permissions=_string_list(item, "permissions", path),
         owner=_optional_text(item, "owner", path),
+        note=_optional_text(item, "note", path),
     )
 
 
@@ -217,12 +232,41 @@ def _parse_modules(data: dict[str, Any], path: Path) -> tuple[ModuleDeclaration,
     return tuple(_parse_module(item, index, path) for index, item in enumerate(value))
 
 
+def _optional_order(data: dict[str, Any], key: str, path: Path) -> int:
+    value = data.get(key, 0)
+    if value is None:
+        return 0
+    if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+        raise PackageManifestError(f"{path} 的 backend.{key} 必须是非负整数", "XADM-PKG-102")
+    return value
+
+
 def _parse_backend(data: dict[str, Any], path: Path) -> BackendDeclaration:
     backend = _optional_object(data, "backend", path)
     _reject_unknown(backend, _BACKEND_KEYS, "backend", path)
+    assembly = _optional_text(backend, "assembly", path, "manual") or "manual"
+    if assembly not in ASSEMBLIES:
+        choices = " / ".join(sorted(ASSEMBLIES))
+        raise PackageManifestError(f"{path} 的 backend.assembly {assembly!r} 不合法：仅支持 {choices}", "XADM-PKG-102")
+    apps = _string_list(backend, "apps", path)
+    app_configs = _string_list(backend, "appConfigs", path)
+    for app_config in app_configs:
+        if not _APP_CONFIG_PATTERN.match(app_config):
+            raise PackageManifestError(
+                f"{path} 的 backend.appConfigs 中的 {app_config!r} 不合法：须形如 <app>.apps.<Class>",
+                "XADM-PKG-103",
+            )
+    if assembly != "manual" and len(app_configs) != len(apps):
+        raise PackageManifestError(
+            f"{path} 的 backend.appConfigs 数量（{len(app_configs)}）与 backend.apps 数量（{len(apps)}）不一致",
+            "XADM-PKG-103",
+        )
     return BackendDeclaration(
-        apps=_string_list(backend, "apps", path),
+        apps=apps,
         settings_schema=_optional_text(backend, "settingsSchema", path),
+        app_configs=app_configs,
+        assembly=assembly,
+        order=_optional_order(backend, "order", path),
     )
 
 
@@ -415,4 +459,22 @@ def validate_package_manifest(
     for app in manifest.backend.apps:
         if not _APP_LABEL_PATTERN.match(app):
             add("XADM-PKG-103", f"backend.apps 中的 {app!r} 不合法：须匹配 ^[a-z][a-z0-9_]*$")
+    _check_backend_assembly(manifest, add)
     return problems
+
+
+def _check_backend_assembly(manifest: PackageManifest, add: Any) -> None:
+    backend = manifest.backend
+    if backend.assembly not in ASSEMBLIES:
+        choices = " / ".join(sorted(ASSEMBLIES))
+        add("XADM-PKG-102", f"backend.assembly {backend.assembly!r} 不合法：仅支持 {choices}")
+    if isinstance(backend.order, bool) or not isinstance(backend.order, int) or backend.order < 0:
+        add("XADM-PKG-102", f"backend.order {backend.order!r} 不合法：必须是非负整数")
+    for app_config in backend.app_configs:
+        if not isinstance(app_config, str) or not _APP_CONFIG_PATTERN.match(app_config):
+            add("XADM-PKG-103", f"backend.appConfigs 中的 {app_config!r} 不合法：须形如 <app>.apps.<Class>")
+    if backend.assembly != "manual" and len(backend.app_configs) != len(backend.apps):
+        add(
+            "XADM-PKG-103",
+            f"backend.appConfigs 数量（{len(backend.app_configs)}）与 backend.apps 数量（{len(backend.apps)}）不一致",
+        )

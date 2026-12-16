@@ -17,7 +17,7 @@ pdf/office/文本归为文档，全部落空归「其他」。
 from typing import Any
 
 from file.utils.preview import preview_kind_of
-from system.services import get_dict_items
+from system.contracts import get_dict_items
 
 __all__ = [
     "UPLOAD_CATEGORY_DICT",

@@ -166,7 +166,11 @@ def _top_level_paths(text: str) -> list:
         if any(ch in token for ch in "<>*'\"") or any("\u4e00" <= ch <= "\u9fff" for ch in token):
             continue
         prefixes = SERVER_TOP_PREFIXES + CLIENT_ONLY_PREFIXES
-        if not (token.startswith(prefixes) or token.startswith(tuple(CROSS_REPO_PREFIXES))):
+        if not (
+            token.startswith(prefixes)
+            or token.startswith(tuple(CROSS_REPO_PREFIXES))
+            or any(token.startswith(old) for old in PATH_ALIASES)
+        ):
             continue
         paths.extend(_expand_braces(token))
     return _dedupe(paths)
@@ -182,10 +186,32 @@ def _code_path_rows(text: str) -> list:
             continue
         if any(ch in token for ch in "<>*'\"{}") or any("\u4e00" <= ch <= "\u9fff" for ch in token):
             continue
-        if not token.startswith(CODE_PREFIXES):
+        if not token.startswith(CODE_PREFIXES) and not any(token.startswith(old) for old in PATH_ALIASES):
             continue
         paths.extend(_expand_braces(token))
     return _dedupe(paths)
+
+
+# 旧文档路径别名：官方 app 已迁出为 uv workspace 成员，
+# 历史文档里的旧顶层路径引用按包内新路径解析（不批量改写历史引用）
+PATH_ALIASES = {
+    "demo/": "packages/xadmin-demo/demo/",
+    "devtools/": "packages/xadmin-devtools/devtools/",
+    "message/": "packages/xadmin-chat/message/",
+    "dataset/": "packages/xadmin-dataset/dataset/",
+    "ai/": "packages/xadmin-ai/ai/",
+    "approval/": "packages/xadmin-approval/approval/",
+    "mfa/": "packages/xadmin-auth-extras/mfa/",
+    "captcha/": "packages/xadmin-auth-extras/captcha/",
+}
+
+
+def _resolve_alias(candidate: str) -> str:
+    """把旧文档路径按别名映射到迁移后的包内路径；无匹配原样返回。"""
+    for old, new in PATH_ALIASES.items():
+        if candidate.startswith(old):
+            return new + candidate[len(old) :]
+    return candidate
 
 
 def _verify(candidate: str, root: Path, client: Path, docs: Path, client_exists: bool, docs_exists: bool):
@@ -196,7 +222,8 @@ def _verify(candidate: str, root: Path, client: Path, docs: Path, client_exists:
         return None if not docs_exists else (docs / candidate[len("xadmin-docs/") :]).exists()
     if candidate.startswith(CLIENT_ONLY_PREFIXES):
         return None if not client_exists else (client / candidate).exists()
-    if (root / candidate).exists():
+    resolved = _resolve_alias(candidate)
+    if (root / resolved).exists():
         return True
     if client_exists and (client / candidate).exists():
         return True

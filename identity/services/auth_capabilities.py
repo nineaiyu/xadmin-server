@@ -29,13 +29,13 @@ def _channel(scenario_enabled: bool, backend_ready: bool) -> bool:
 
 
 def _email_ready() -> bool:
-    from settings.services import email_service_ready
+    from settings.contracts import email_service_ready
 
     return email_service_ready()
 
 
 def _sms_ready() -> bool:
-    from settings.services import sms_service_ready
+    from settings.contracts import sms_service_ready
 
     return sms_service_ready()
 

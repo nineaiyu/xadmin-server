@@ -19,12 +19,12 @@ from typing import Any
 from django.core.management.base import BaseCommand
 from django.db import transaction
 
+from approval.contracts import apply_definition
 from approval.models.approval import ApprovalFlow, ApprovalFlowNode
-from approval.services.approval_flow.versioning import apply_definition
 from dataset.models import DynamicForm
 from identity.models import DeptInfo, UserInfo, UserRole
+from system.contracts import read_model_rows
 from system.models import DataPermission, FieldPermission, Menu, ModelLabelField
-from system.services.seeding import read_model_rows
 
 DEFAULT_PASSWORD = "Demo@2026!"
 #: 场景模板落版本快照的备注（seed_demo_clean 依赖同名字面量做回滚清理）

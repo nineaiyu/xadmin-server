@@ -12,13 +12,13 @@ from typing import Any
 
 from django.utils.translation import gettext_lazy as _
 
-from audit.services import OperationLog
+from audit.contracts import OperationLog
 from identity.models import UserInfo, UserOAuthBinding
 from identity.utils.impersonation import start_impersonation
 from mfa.cache import UserConfirmStateCache
-from mfa.services import clear_recovery_codes
+from mfa.contracts import clear_recovery_codes
 from notifications.message import SiteMessageUtil
-from settings.services import LoginBlockUtil
+from settings.contracts import LoginBlockUtil
 
 
 def reset_user_password(instance: Any, request: Any) -> None:

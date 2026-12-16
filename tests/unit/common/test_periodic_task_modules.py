@@ -13,7 +13,7 @@ from common.celery.decorator import get_register_period_tasks
 from common.core.modules import module_index
 
 # module=None 的内核周期任务白名单：对应内核模块（core_*，不可裁剪），随系统常驻。
-# 新增内核任务在此登记；属于可裁剪模块（可选/标配，见 common/core/modules/catalog.py）
+# 新增内核任务在此登记；属于可裁剪模块（可选/标配，见各官方 app 的 xadmin.json modules）
 # 的任务必须声明 module=<模块 id>，不得加入本清单。
 CORE_PERIODIC_TASKS = frozenset(
     {

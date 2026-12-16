@@ -353,11 +353,13 @@ SECURITY_PASSWORD_RULES = [
 CAPTCHA_OUTPUT_FORMAT = "%(image)s %(text_field)s %(hidden_field)s "
 # CAPTCHA_NOISE_FUNCTIONS = ("captcha.helpers.noise_arcs", "captcha.helpers.noise_dots")
 # CAPTCHA_CHALLENGE_FUNCT = 'captcha.helpers.random_char_challenge'
-CAPTCHA_FONT_PATH = os.path.join(PROJECT_DIR, "captcha", "fonts", "Vera.ttf")
+CAPTCHA_FONT_PATH = os.path.join(PROJECT_DIR, "packages", "xadmin-auth-extras", "captcha", "fonts", "Vera.ttf")
 # 交互式点选题的中文字体（OFL 许可，GB2312 一级字库子集）；缺失时出题 fail-fast
-CAPTCHA_CLICK_FONT_PATH = os.path.join(PROJECT_DIR, "captcha", "resources", "fonts", "NotoSansSC-Captcha.ttf")
+CAPTCHA_CLICK_FONT_PATH = os.path.join(
+    PROJECT_DIR, "packages", "xadmin-auth-extras", "captcha", "resources", "fonts", "NotoSansSC-Captcha.ttf"
+)
 CAPTCHA_CLICK_TRADITIONAL_FONT_PATH = os.path.join(
-    PROJECT_DIR, "captcha", "resources", "fonts", "NotoSerifTC-Captcha.ttf"
+    PROJECT_DIR, "packages", "xadmin-auth-extras", "captcha", "resources", "fonts", "NotoSerifTC-Captcha.ttf"
 )
 CAPTCHA_LETTER_ROTATION = (-35, 35)
 CAPTCHA_FILTER_FUNCTIONS = ("captcha.helpers.post_smooth",)

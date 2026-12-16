@@ -79,7 +79,7 @@ def stub_client(monkeypatch):
     def _install(mapping, fail=False):
         _StubEmbeddingClient.mapping = dict(mapping)
         _StubEmbeddingClient.fail = fail
-        monkeypatch.setattr("integrations.sdk.ai.embeddings.EmbeddingClient", _StubEmbeddingClient)
+        monkeypatch.setattr("common.contracts.EmbeddingClient", _StubEmbeddingClient)
         return _StubEmbeddingClient
 
     yield _install

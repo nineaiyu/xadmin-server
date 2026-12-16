@@ -30,13 +30,13 @@ from django.contrib.contenttypes.models import ContentType
 from django.core.management.base import BaseCommand
 from django.utils import timezone
 
-from ai.services.assistant.ai_chat import persist_message
+from ai.contracts import persist_message
 from approval.models import ApprovalInstance
 from demo_seed.management.commands.seed_demo_admin import ADMIN_USERNAME
 from file.models import UploadFile
 from identity.models import DeptInfo, Post, UserInfo
 from system.models import Tag, TaggedItem
-from task.services import ExportRecord
+from task.contracts import ExportRecord
 
 #: 演示岗位固定 code 前缀（幂等定位 / 精确清理）
 POST_CODE_PREFIX = "demo_post_"

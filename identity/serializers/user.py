@@ -23,15 +23,15 @@ from common.utils import get_logger
 from identity.models import DeptInfo, UserInfo, UserRole
 from identity.models.ldap import LdapUserBinding
 from identity.utils import user_invite
-from message.services import get_online_users_layers
-from settings.services import (
+from message.contracts import get_online_users_layers
+from settings.contracts import (
     LoginBlockUtil,
     check_history_password,
     check_leak_password,
     check_password_rules,
     record_password_hash,
 )
-from system.services import DataPermission, TaggedObjectSerializerMixin
+from system.contracts import DataPermission, TaggedObjectSerializerMixin
 
 logger = get_logger(__name__)
 
@@ -62,7 +62,7 @@ def record_create_password_decrypt_failure(request: Any, username: Any) -> None:
     object_pk 留空，以 changes.username 定位目标账号。
     落库统一走 :func:`audit.services.record`（截断/creator 解析/异常兜底内建）。
     """
-    from audit.services import record
+    from audit.contracts import record
     from common.utils.request import get_request_ip
 
     record(

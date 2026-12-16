@@ -1,0 +1,387 @@
+#!/usr/bin/env python
+# -*- coding:utf-8 -*-
+"""``xadmin package install``：校验 → 安装 → 注册 → 迁移 → 种子 → 自检。
+
+1. **校验**：读 v2 ``xadmin.json``（``common.core.package``）并做宿主 / SDK 兼容校验；
+   错误逐条打印并非零退出。
+2. **安装**：``uv pip install -e <包根>``（无 uv 时退回 ``<python> -m pip``）；``--no-install`` 跳过。
+3. **注册**：把清单的 ``backend.apps`` 幂等写入宿主 ``config.yml`` 的 ``XADMIN_APPS``；
+   ``--no-enable`` 跳过。
+4. **迁移**：逐个 app 执行 ``migrate <app>``。
+5. **种子**：``load_init_json`` 入库后跑 ``sync_menu_permissions --dry-run`` 报缺口。
+6. **自检**：``doctor --plugin <id>``。
+7. **收尾**：打印重启命令与回滚指引。
+
+``--dry-run`` 只打印计划：不写 config、不装包、不迁移、不写库。
+"""
+
+import io
+import json
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+from django.conf import settings
+from django.core.management import call_command
+from django.core.management.base import CommandError
+
+from common.core.package import (
+    MANIFEST_FILENAME,
+    PackageManifest,
+    PackageManifestError,
+    load_package_manifest,
+    v2_manifest_path,
+    validate_package_manifest,
+)
+from common.plugin_sdk import PLUGIN_SDK_VERSION
+from devtools.services.config_registration import ConfigRegistrationError, register_apps
+
+CONFIG_NAMES = ("config.yml", "config.yaml")
+# 权限点扫描输出形如「缺口 3 条 → 计划新增 3 个」（system/management/commands/sync_menu_permissions.py）
+GAP_RE = re.compile(r"缺口\s*(\d+)\s*条")
+OUTPUT_TAIL = 20
+RESTART_HINT = "docker restart xadmin-server xadmin-celery-worker xadmin-celery-heavy"
+
+
+class _PlainStyle:
+    """未传入 Django ``BaseCommand.style`` 时的无着色替代。"""
+
+    def __getattr__(self, name: str) -> Any:
+        return lambda text: text
+
+
+def _style_or_plain(style: Any) -> Any:
+    return style if style is not None else _PlainStyle()
+
+
+def install_command(root: Path) -> list[str]:
+    """可编辑安装命令（uv 优先；无 uv 退回当前解释器的 pip）。"""
+
+    uv = shutil.which("uv")
+    if uv:
+        return [uv, "pip", "install", "-e", str(root)]
+    return [sys.executable, "-m", "pip", "install", "-e", str(root)]
+
+
+def _run_install(cmd: list[str]) -> tuple[int, str]:
+    """执行安装命令，返回 (退出码, 合并输出)。"""
+
+    result = subprocess.run(cmd, capture_output=True, text=True, check=False, cwd=None)
+    return result.returncode, f"{result.stdout}\n{result.stderr}"
+
+
+def find_config() -> Path | None:
+    """宿主用户配置（config.yml 优先于 config.yaml；缺失返回 None）。"""
+
+    root = Path(settings.PROJECT_DIR)
+    for name in CONFIG_NAMES:
+        candidate = root / name
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+class PackageInstallRunner:
+    """执行安装流程并把人类可读输出写到 stdout（JSON 模式下改走 stderr）。"""
+
+    def __init__(self, options: dict[str, Any], stdout: Any, stderr: Any, style: Any = None) -> None:
+        self.options = options
+        self.stdout = stdout
+        self.stderr = stderr
+        self.style = _style_or_plain(style)
+        self.json_mode = bool(options.get("json_output"))
+        self.steps: list[dict[str, str]] = []
+        self.failed = False
+
+    # ------------------------------------------------------------------ 入口
+
+    def run(self) -> int:
+        manifest, manifest_path = self._prepare_manifest(str(self.options["target"]))
+        self._say(self.style.MIGRATE_HEADING(f"[xadmin package install] {manifest.id} {manifest.version}"))
+        self._say(f"  清单：{manifest_path}")
+        self._say(f"  宿主：{settings.VERSION}（config.yml 的 XADMIN_APPS）")
+
+        self._install_step(manifest, manifest_path)
+        config_changed = self._enable_step(manifest)
+        self._migrate_step(manifest)
+        self._seed_step()
+        self._doctor_step(manifest)
+        self._footer(manifest, config_changed)
+        if self.json_mode:
+            self._emit_json(manifest)
+        return 1 if self.failed else 0
+
+    # ------------------------------------------------------------------ 各步
+
+    def _prepare_manifest(self, target: str) -> tuple[PackageManifest, Path]:
+        manifest_path = self._manifest_path(target)
+        try:
+            package = load_package_manifest(manifest_path)
+        except PackageManifestError as exc:
+            self._say(self.style.ERROR(f"  ! [{exc.code}] {exc}"))
+            raise CommandError(
+                f"读取包清单失败：{manifest_path}\n  原因：[{exc.code}] {exc}\n"
+                f"  下一步：修正 {MANIFEST_FILENAME}（schemaVersion 2 清单）后重跑"
+            ) from exc
+        problems = validate_package_manifest(
+            package,
+            host_version=str(settings.VERSION),
+            sdk_backend_version=PLUGIN_SDK_VERSION,
+        )
+        for problem in problems:
+            self._say(self.style.ERROR(f"  ! [{problem.code}] {problem.message}"))
+        if problems:
+            codes = "、".join(sorted({problem.code for problem in problems}))
+            raise CommandError(
+                f"包清单校验未通过（{len(problems)} 条，问题码：{codes}）：{manifest_path}\n"
+                f"  下一步：按上方逐条修正 {MANIFEST_FILENAME} 后重跑本命令（--dry-run 可先预演）"
+            )
+        return package, manifest_path
+
+    def _manifest_path(self, target: str) -> Path:
+        candidate = Path(target).expanduser()
+        if candidate.is_dir():
+            return self._manifest_path_in_dir(candidate)
+        if candidate.is_file():
+            return candidate
+        installed = v2_manifest_path(target)
+        if installed is None:
+            raise CommandError(
+                f"既不是已存在的目录/文件，也不是已安装的插件 app：{target}\n"
+                f"  下一步：传入包含 {MANIFEST_FILENAME} 的包目录，或先完成装包；"
+                "环境诊断用 python manage.py doctor --plugin <id>"
+            )
+        return installed
+
+    def _manifest_path_in_dir(self, candidate: Path) -> Path:
+        package_file = candidate / MANIFEST_FILENAME
+        if package_file.is_file():
+            return package_file
+        nested = sorted(candidate.glob(f"*/{MANIFEST_FILENAME}"))
+        if len(nested) == 1:
+            return nested[0]
+        if len(nested) > 1:
+            names = "、".join(item.parent.name for item in nested)
+            raise CommandError(
+                f"目录下存在多个 {MANIFEST_FILENAME}：{candidate}（候选：{names}）\n"
+                f"  下一步：传入包含 {MANIFEST_FILENAME} 的包目录"
+            )
+        raise CommandError(
+            f"目录下没有 {MANIFEST_FILENAME}：{candidate}\n"
+            f"  下一步：传入包根或包目录（字段见 docs/guide/plugin-development.md）"
+        )
+
+    def _install_step(self, manifest: PackageManifest, manifest_path: Path) -> None:
+        root = self._package_root(manifest, manifest_path)
+        cmd = install_command(root)
+        command_text = " ".join(cmd)
+        if self.options["no_install"]:
+            self._record("install", "skipped", f"--no-install：跳过可编辑安装（{command_text}）")
+            return
+        if self.options["dry_run"]:
+            self._record("install", "preview", f"将执行：{command_text}")
+            return
+        self._say(f"[install] {command_text}")
+        code, output = _run_install(cmd)
+        if code != 0:
+            raise CommandError(
+                f"安装失败（退出码 {code}）：{command_text}\n{self._tail(output)}\n"
+                f"  下一步：手工执行 `{command_text}` 查看完整输出并修复依赖/网络问题后重跑"
+            )
+        self._record("install", "done", f"已可编辑安装：{root}")
+
+    def _enable_step(self, manifest: PackageManifest) -> bool:
+        apps = self._apps(manifest)
+        if self.options["no_enable"]:
+            self._record("enable", "skipped", f"--no-enable：跳过 XADMIN_APPS 注册（{', '.join(apps) or '无 apps'}）")
+            return False
+        if not apps:
+            self._record("enable", "skipped", "清单未声明 apps，无可注册的 app label")
+            return False
+
+        config_path = find_config()
+        if config_path is None:
+            raise CommandError(
+                f"未找到 config.yml（{Path(settings.PROJECT_DIR)}）\n"
+                "  下一步：cp config_example.yml config.yml，再重跑本命令"
+            )
+        if self.options["dry_run"]:
+            self._record("enable", "preview", f"将把 {', '.join(apps)} 写入 {config_path} 的 XADMIN_APPS")
+            return False
+        try:
+            added = register_apps(config_path, apps)
+        except ConfigRegistrationError as exc:
+            raise CommandError(
+                f"写入 {config_path.name} 失败：{exc}\n"
+                f"  下一步：手工把 {', '.join(apps)} 加入 {config_path.name} 的 XADMIN_APPS 后重跑"
+            ) from exc
+        if not added:
+            self._record("enable", "skipped", f"{', '.join(apps)} 已在 {config_path.name} 的 XADMIN_APPS 中，跳过")
+            return False
+        self._record("enable", "done", f"已写入 {config_path.name}：+{', '.join(added)}")
+        return True
+
+    def _migrate_step(self, manifest: PackageManifest) -> None:
+        apps = self._apps(manifest)
+        if not apps:
+            self._record("migrate", "skipped", "清单未声明 apps，无需迁移")
+            return
+        if self.options["skip_migrate"]:
+            self._record("migrate", "skipped", "--skip-migrate：跳过迁移")
+            return
+        if self.options["dry_run"]:
+            self._record("migrate", "preview", f"将执行：python manage.py migrate {' / '.join(apps)}")
+            return
+        for app in apps:
+            try:
+                call_command("migrate", app, interactive=False)
+            except CommandError as exc:
+                raise CommandError(
+                    f"迁移失败（{app}）：{exc}\n  下一步：python manage.py migrate {app} 后按报错修复迁移文件"
+                ) from exc
+        self._record("migrate", "done", f"已迁移：{', '.join(apps)}")
+
+    def _seed_step(self) -> None:
+        if self.options["skip_seeds"]:
+            self._record("seeds", "skipped", "--skip-seeds：跳过种子与权限点扫描")
+            return
+        if self.options["dry_run"]:
+            self._record(
+                "seeds", "preview", "将执行：python manage.py load_init_json → sync_menu_permissions --dry-run"
+            )
+            return
+        try:
+            call_command("load_init_json")
+        except CommandError as exc:
+            raise CommandError(
+                f"种子装载失败：{exc}\n  下一步：python manage.py load_init_json --check 查看 0 error 的结构问题"
+            ) from exc
+        buffer = io.StringIO()
+        call_command("sync_menu_permissions", "--dry-run", stdout=buffer)
+        gaps = self._gap_count(buffer.getvalue())
+        if gaps:
+            self._record(
+                "seeds",
+                "warn",
+                f"种子已入库，但权限点仍有 {gaps} 条缺口（非超管将 403）\n"
+                "  下一步：python manage.py sync_menu_permissions --update-seed && "
+                "python manage.py load_init_json（复灌种子）",
+            )
+            return
+        self._record("seeds", "done", "已执行 load_init_json；权限点缺口 0 条")
+
+    def _doctor_step(self, manifest: PackageManifest) -> None:
+        if self.options["dry_run"]:
+            self._record("selfcheck", "preview", f"将执行：python manage.py doctor --plugin {manifest.id}")
+            return
+        try:
+            call_command("doctor", "--plugin", manifest.id)
+        except TypeError as exc:
+            self._record(
+                "selfcheck",
+                "warn",
+                f"当前 doctor 未支持 --plugin（{exc}）\n  下一步：python manage.py doctor（全量自检）",
+            )
+            return
+        except SystemExit as exc:
+            self._record(
+                "selfcheck",
+                "warn",
+                f"doctor 报告失败项（退出码 {exc.code}，明细见上方）\n  下一步：按 doctor 的提示修复后重跑 doctor",
+            )
+            return
+        self._record("selfcheck", "done", f"doctor --plugin {manifest.id} 通过")
+
+    def _footer(self, manifest: PackageManifest, config_changed: bool) -> None:
+        apps = self._apps(manifest)
+        self._say("")
+        if config_changed:
+            self._say(f"重启进程使路由 / 迁移 / 种子生效：\n  {RESTART_HINT}")
+        elif not self.options["dry_run"]:
+            self._say(f"若已改动插件代码，重启进程生效：\n  {RESTART_HINT}")
+        labels = ", ".join(apps) or "（清单未声明 apps）"
+        self._say(f"回滚：从 config.yml 的 XADMIN_APPS 移除 {labels}，再重启进程。")
+        if apps:
+            self._say(
+                f"      插件自有表与数据默认保留；确需清理：python manage.py migrate {apps[0]} zero"
+                "（不可逆，先备份数据）"
+            )
+        else:
+            self._say("      插件自有表与数据默认保留。")
+        warned = any(step["status"] in {"warn", "failed"} for step in self.steps)
+        if warned:
+            self._say(self.style.WARNING("流程完成（有警告，见上方）"))
+        else:
+            self._say(self.style.SUCCESS("流程完成"))
+
+    # ------------------------------------------------------------------ 输出
+
+    def _say(self, message: str) -> None:
+        target = self.stderr if self.json_mode else self.stdout
+        target.write(message)
+
+    def _record(self, step: str, status: str, detail: str) -> None:
+        self.steps.append({"step": step, "status": status, "detail": detail})
+        label = f"[{step}] {detail}"
+        if status == "done":
+            self._say(self.style.SUCCESS(label))
+        elif status == "warn":
+            self._say(self.style.WARNING(label))
+        elif status == "failed":
+            self.failed = True
+            self._say(self.style.ERROR(label))
+        else:
+            self._say(label)
+
+    def _emit_json(self, manifest: PackageManifest) -> None:
+        payload = {
+            "plugin": {
+                "id": manifest.id,
+                "name": manifest.name,
+                "version": manifest.version,
+                "apps": self.apps_of(manifest),
+            },
+            "host_version": str(settings.VERSION),
+            "dry_run": bool(self.options["dry_run"]),
+            "steps": self.steps,
+            "ok": not self.failed,
+        }
+        self.stdout.write(json.dumps(payload, ensure_ascii=False, indent=2))
+
+    # ------------------------------------------------------------------ 小工具
+
+    @staticmethod
+    def apps_of(manifest: PackageManifest) -> list[str]:
+        return [str(app) for app in manifest.backend.apps]
+
+    def _apps(self, manifest: PackageManifest) -> list[str]:
+        return self.apps_of(manifest)
+
+    @staticmethod
+    def _package_root(manifest: PackageManifest, manifest_path: Path) -> Path:
+        """可编辑安装的工程根：优先含 pyproject.toml 的目录（兼容清单在包目录的布局）。"""
+
+        manifest_dir = Path(manifest.root or manifest_path.parent)
+        for candidate in (manifest_dir, manifest_dir.parent):
+            if (candidate / "pyproject.toml").is_file():
+                return candidate
+        return manifest_dir
+
+    @staticmethod
+    def _gap_count(output: str) -> int:
+        match = GAP_RE.search(output)
+        return int(match.group(1)) if match else 0
+
+    @staticmethod
+    def _tail(output: str) -> str:
+        lines = [line for line in output.splitlines() if line.strip()]
+        return "\n".join(lines[-OUTPUT_TAIL:])
+
+
+def run_package_install_command(options: dict[str, Any], stdout: Any, stderr: Any, style: Any = None) -> int:
+    """``xadmin package install`` 入口：返回退出码（清单/安装错误抛 ``CommandError``）。"""
+
+    return PackageInstallRunner(options, stdout, stderr, style=style).run()

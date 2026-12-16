@@ -14,7 +14,13 @@ from django.core.management import call_command
 
 pytestmark = pytest.mark.django_db
 
-MANIFEST = {"id": "xadmin_demo_plugin", "frontend": {"extensions": "demo-plugin"}}
+MANIFEST = {
+    "schemaVersion": 2,
+    "id": "xadmin_demo_plugin",
+    "name": "Xadmin Demo Plugin",
+    "version": "0.1.0",
+    "frontend": {"extensions": "demo-plugin"},
+}
 
 
 @pytest.fixture
@@ -31,7 +37,7 @@ def workspace(tmp_path):
         "#!/usr/bin/env python\n# -*- coding:utf-8 -*-\nfrom common.core.models import DbAuditModel\n",
         encoding="utf-8",
     )
-    (root / "plugin.json").write_text(json.dumps(MANIFEST, ensure_ascii=False), encoding="utf-8")
+    (root / "demo" / "xadmin.json").write_text(json.dumps(MANIFEST, ensure_ascii=False), encoding="utf-8")
     return backend, client, root
 
 
@@ -151,7 +157,10 @@ class TestGenerateIntoPlugin:
 
     def test_manifest_frontend_absent_uses_kebab_case(self, workspace):
         _backend, client, root = workspace
-        (root / "plugin.json").write_text(json.dumps({"id": "xadmin_demo_plugin"}), encoding="utf-8")
+        (root / "demo" / "xadmin.json").write_text(
+            json.dumps({"schemaVersion": 2, "id": "xadmin_demo_plugin", "name": "Demo", "version": "0.1.0"}),
+            encoding="utf-8",
+        )
         _generate(workspace, "--plugin-path", str(root))
         assert (client / "src" / "extensions" / "xadmin-demo-plugin" / "book" / "index.vue").is_file()
 
@@ -159,8 +168,6 @@ class TestGenerateIntoPlugin:
         """清单与 apps.py 同级（插件包内）时产物仍落进该包目录，不再套一层 app 目录。"""
         _backend, client, root = workspace
         package = root / "demo"
-        (root / "plugin.json").unlink()
-        (package / "plugin.json").write_text(json.dumps(MANIFEST), encoding="utf-8")
         _generate(workspace, "--plugin-path", str(package))
         assert (package / "views.py").is_file()
         assert (package / "seeds" / "menu.json").is_file()
@@ -195,6 +202,6 @@ class TestGuards:
         from django.core.management.base import CommandError
 
         backend, _client, _root = workspace
-        with pytest.raises(CommandError, match="plugin.json"):
+        with pytest.raises(CommandError, match="xadmin.json"):
             _generate(workspace, "--plugin", "no_such_plugin")
         assert not (backend / "demo").exists()

@@ -6,6 +6,8 @@ import json
 import pytest
 
 from common.core.package import (
+    ASSEMBLY_CORE,
+    ASSEMBLY_MANUAL,
     MANIFEST_FILENAME,
     MANIFEST_SCHEMA_VERSION,
     BackendDeclaration,
@@ -47,9 +49,16 @@ FULL_MANIFEST = {
             "menus": ["AcmeCustomer"],
             "permissions": ["api/acme-crm"],
             "owner": "acme_crm",
+            "note": "CRM 模块说明",
         }
     ],
-    "backend": {"apps": ["acme_crm"], "settingsSchema": "backend/settings.json"},
+    "backend": {
+        "apps": ["acme_crm"],
+        "settingsSchema": "backend/settings.json",
+        "appConfigs": ["acme_crm.apps.AcmeConfig"],
+        "assembly": "core",
+        "order": 7,
+    },
     "frontend": {
         "package": "@acme/crm-ui",
         "mode": "bundled",
@@ -128,7 +137,14 @@ class TestLoadPackageManifest:
         assert module.tasks == ("acme.crm.sync",)
         assert module.menus == ("AcmeCustomer",)
         assert module.permissions == ("api/acme-crm",)
-        assert from_dir.backend == BackendDeclaration(apps=("acme_crm",), settings_schema="backend/settings.json")
+        assert module.note == "CRM 模块说明"
+        assert from_dir.backend == BackendDeclaration(
+            apps=("acme_crm",),
+            settings_schema="backend/settings.json",
+            app_configs=("acme_crm.apps.AcmeConfig",),
+            assembly=ASSEMBLY_CORE,
+            order=7,
+        )
         assert from_dir.frontend == FrontendDeclaration(
             package="@acme/crm-ui",
             mode="bundled",
@@ -266,6 +282,44 @@ class TestLoadPackageManifest:
 
         assert exc_info.value.code == "XADM-PKG-102"
 
+    @pytest.mark.parametrize(
+        "payload",
+        [
+            _minimal(modules=[{"id": "acme_crm", "note": 1}]),
+            _minimal(backend={"apps": ["acme_crm"], "appConfigs": "acme_crm.apps.AcmeConfig"}),
+            _minimal(backend={"apps": ["acme_crm"], "appConfigs": [1]}),
+            _minimal(backend={"apps": ["acme_crm"], "assembly": "bogus"}),
+            _minimal(backend={"apps": ["acme_crm"], "assembly": 1}),
+            _minimal(backend={"apps": ["acme_crm"], "order": "1"}),
+            _minimal(backend={"apps": ["acme_crm"], "order": True}),
+            _minimal(backend={"apps": ["acme_crm"], "order": -1}),
+        ],
+    )
+    def test_invalid_new_field_values_raise_102(self, tmp_path, payload):
+        directory = _write_manifest(tmp_path / "invalid_new", payload)
+
+        with pytest.raises(PackageManifestError) as exc_info:
+            load_package_manifest(directory)
+
+        assert exc_info.value.code == "XADM-PKG-102"
+
+    @pytest.mark.parametrize(
+        "backend",
+        [
+            {"apps": ["acme_crm"], "appConfigs": ["bad"], "assembly": "core"},
+            {"apps": ["acme_crm"], "appConfigs": ["Acme.apps.AcmeConfig"], "assembly": "core"},
+            {"apps": ["acme_crm"], "appConfigs": ["bad"], "assembly": "manual"},
+            {"apps": ["acme_crm", "acme_extra"], "appConfigs": ["acme_crm.apps.AcmeConfig"], "assembly": "core"},
+        ],
+    )
+    def test_invalid_app_configs_raise_103(self, tmp_path, backend):
+        directory = _write_manifest(tmp_path / "invalid_app_configs", _minimal(backend=backend))
+
+        with pytest.raises(PackageManifestError) as exc_info:
+            load_package_manifest(directory)
+
+        assert exc_info.value.code == "XADM-PKG-103"
+
     def test_defaults_are_applied(self, tmp_path):
         payload = _minimal(
             modules=[{"id": "acme_core"}],
@@ -287,7 +341,11 @@ class TestLoadPackageManifest:
         assert module.name == "acme_core"
         assert module.level == "optional"
         assert module.owner == ""
+        assert module.note == ""
         assert manifest.backend == BackendDeclaration()
+        assert manifest.backend.app_configs == ()
+        assert manifest.backend.assembly == ASSEMBLY_MANUAL
+        assert manifest.backend.order == 0
         assert manifest.frontend == FrontendDeclaration()
         assert manifest.seeds == ()
         assert manifest.data == DataDeclaration()
@@ -305,8 +363,12 @@ class TestManifestToDict:
         assert "schema_version" not in data
         assert data["sdk"] == {"backend": ">=1,<2", "frontend": "^1"}
         assert data["backend"]["settingsSchema"] == "backend/settings.json"
+        assert data["backend"]["appConfigs"] == ["acme_crm.apps.AcmeConfig"]
+        assert data["backend"]["assembly"] == "core"
+        assert data["backend"]["order"] == 7
         assert data["contracts"]["provides"] == [{"name": "acme.crm", "version": "1"}]
         assert data["modules"][0]["owner"] == "acme_crm"
+        assert data["modules"][0]["note"] == "CRM 模块说明"
 
 
 class TestValidatePackageManifest:
@@ -404,3 +466,31 @@ class TestValidatePackageManifest:
         assert "XADM-PKG-102" in _codes(validate_package_manifest(_manifest(frontend=FrontendDeclaration(mode="cdn"))))
         assert "XADM-PKG-102" in _codes(validate_package_manifest(_manifest(data=DataDeclaration(retention="drop"))))
         assert "XADM-PKG-102" in _codes(validate_package_manifest(_manifest(data=DataDeclaration(purge="auto"))))
+        assert "XADM-PKG-102" in _codes(
+            validate_package_manifest(_manifest(backend=BackendDeclaration(assembly="bogus")))
+        )
+        assert "XADM-PKG-102" in _codes(validate_package_manifest(_manifest(backend=BackendDeclaration(order=-1))))
+        assert "XADM-PKG-102" in _codes(validate_package_manifest(_manifest(backend=BackendDeclaration(order=True))))
+
+    def test_backend_app_configs_validation_reports_103(self):
+        bad_format = BackendDeclaration(apps=("acme_crm",), app_configs=("acme_crm.config.AcmeConfig",))
+        assert "XADM-PKG-103" in _codes(validate_package_manifest(_manifest(backend=bad_format)))
+        bad_label = BackendDeclaration(apps=("acme_crm",), app_configs=("Acme.apps.AcmeConfig",))
+        assert "XADM-PKG-103" in _codes(validate_package_manifest(_manifest(backend=bad_label)))
+        length_mismatch = BackendDeclaration(
+            apps=("acme_crm", "acme_extra"),
+            app_configs=("acme_crm.apps.AcmeConfig",),
+            assembly=ASSEMBLY_CORE,
+        )
+        assert "XADM-PKG-103" in _codes(validate_package_manifest(_manifest(backend=length_mismatch)))
+
+    def test_manual_assembly_allows_empty_or_unmatched_app_configs(self):
+        manual_empty = BackendDeclaration(apps=("acme_crm",), assembly=ASSEMBLY_MANUAL)
+        assert validate_package_manifest(_manifest(backend=manual_empty)) == []
+        official = BackendDeclaration(
+            apps=("acme_crm",),
+            app_configs=("acme_crm.apps.AcmeConfig",),
+            assembly=ASSEMBLY_CORE,
+            order=10,
+        )
+        assert validate_package_manifest(_manifest(backend=official)) == []

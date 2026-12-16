@@ -57,11 +57,10 @@ def _seed_rows(server: Path, filename: str) -> list:
     """聚合各层种子行：平台层 ``loadjson/`` + 各应用 ``<app>/seeds/``。"""
 
     roots = [server / "loadjson"]
-    roots.extend(
-        item / "seeds"
-        for item in sorted(server.iterdir())
-        if item.is_dir() and (item / "seeds" / "manifest.json").is_file()
-    )
+    app_dirs = [item for item in sorted(server.iterdir()) if item.is_dir()]
+    # 工作区成员包（packages/xadmin-<dist>/<app>/seeds/）
+    app_dirs.extend(item for item in sorted(server.glob("packages/*/*")) if item.is_dir())
+    roots.extend(item / "seeds" for item in app_dirs if (item / "seeds" / "manifest.json").is_file())
     rows: list = []
     for root in roots:
         path = root / filename

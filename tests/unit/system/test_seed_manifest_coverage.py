@@ -11,10 +11,11 @@ from pathlib import Path
 import pytest
 from django.apps import apps as django_apps
 
-from common.core.package import LEGACY_BUILTIN_APPS
+from common.core.package import load_official_packages
 from system.services.seeding import build_plan, discover, parse_manifest, validate_plan
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
+OFFICIAL_APP_LABELS = tuple(sorted(package.id for package in load_official_packages(REPO_ROOT)))
 
 NEW_MANIFESTS = {
     "mfa": ("api/mfa/",),
@@ -24,11 +25,17 @@ NEW_MANIFESTS = {
 }
 
 
+def _app_dir(label: str) -> Path:
+    """内置 app 目录：按官方包清单定位（根目录或 packages/ 工作区成员包内）。"""
+    packages = {package.id: package for package in load_official_packages(REPO_ROOT)}
+    return packages[label].root
+
+
 def _manifest_path(label: str) -> Path:
-    return REPO_ROOT / label / "seeds" / "manifest.json"
+    return _app_dir(label) / "seeds" / "manifest.json"
 
 
-@pytest.mark.parametrize("label", LEGACY_BUILTIN_APPS)
+@pytest.mark.parametrize("label", OFFICIAL_APP_LABELS)
 def test_builtin_app_ships_valid_seed_manifest(label):
     path = _manifest_path(label)
     assert path.is_file(), f"内置应用缺少种子清单：{label}"
@@ -41,7 +48,8 @@ def test_builtin_app_ships_valid_seed_manifest(label):
 
 
 def test_installed_xadmin_apps_all_expose_seed_manifest():
-    installed = [config.label for config in django_apps.get_app_configs() if config.label in LEGACY_BUILTIN_APPS]
+    assert len(OFFICIAL_APP_LABELS) == 17
+    installed = [config.label for config in django_apps.get_app_configs() if config.label in OFFICIAL_APP_LABELS]
     discovered = discover()
     missing = [label for label in installed if label not in discovered.manifests]
     assert missing == [], f"已装配但未被种子发现层收录：{missing}"

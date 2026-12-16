@@ -1,0 +1,61 @@
+{
+  "schemaVersion": 2,
+  "id": "message",
+  "name": "聊天室",
+  "version": "1.0.0",
+  "kind": "official",
+  "description": "聊天室（公共/私聊/群聊会话与消息）",
+  "host": ">=5.1,<6",
+  "sdk": {
+    "backend": ">=1,<2",
+    "frontend": "^1"
+  },
+  "requires": [],
+  "contracts": {
+    "provides": [],
+    "requires": []
+  },
+  "modules": [
+    {
+      "id": "chat",
+      "name": "聊天室",
+      "level": "optional",
+      "depends": [
+        "core_file",
+        "core_log",
+        "core_notify",
+        "core_rbac"
+      ],
+      "menus": [
+        "Chat"
+      ],
+      "permissions": [],
+      "routes": [
+        "^/api/chat/"
+      ],
+      "ws": [
+        "^/ws/chat/"
+      ],
+      "note": "关闭后 REST、页面与 ws/chat 通道同步拦截",
+      "owner": "message"
+    }
+  ],
+  "backend": {
+    "apps": [
+      "message"
+    ],
+    "appConfigs": [
+      "message.apps.MessageConfig"
+    ],
+    "assembly": "core",
+    "order": 130
+  },
+  "frontend": {},
+  "seeds": [
+    "seeds"
+  ],
+  "data": {
+    "retention": "keep-on-disable",
+    "purge": "explicit"
+  }
+}

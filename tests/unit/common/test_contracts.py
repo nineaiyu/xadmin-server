@@ -32,6 +32,54 @@ class TestContractWhitelist:
         with pytest.raises(AttributeError):
             contracts.NotAContract  # noqa: B018 故意触发的属性访问
 
+    def test_integrations_contract_names_match_sdk_objects(self):
+        """外部服务适配器契约与 SDK 实现对象同一（同源再导出，不复制实现）。"""
+        import integrations.contracts as integration_contracts
+        import integrations.sdk.ai.async_chat as async_chat
+        import integrations.sdk.ai.chat as ai_chat
+        import integrations.sdk.ai.embeddings as ai_embeddings
+        import integrations.sdk.im.base as im_base
+        import integrations.sdk.im.dingtalk as dingtalk
+        import integrations.sdk.im.feishu as feishu
+        import integrations.sdk.im.wecom as wecom
+        import integrations.sdk.sms.endpoint as sms_endpoint
+        import integrations.sdk.sms.exceptions as sms_exceptions
+
+        expected = {
+            "AiSdkError": ai_chat.AiSdkError,
+            "ChatCompletionsClient": ai_chat.ChatCompletionsClient,
+            "AsyncChatCompletionsClient": async_chat.AsyncChatCompletionsClient,
+            "EmbeddingClient": ai_embeddings.EmbeddingClient,
+            "CodeError": sms_exceptions.CodeError,
+            "CodeExpired": sms_exceptions.CodeExpired,
+            "CodeSendOverRate": sms_exceptions.CodeSendOverRate,
+            "SMS": sms_endpoint.SMS,
+            "SMS_BACKENDS": sms_endpoint.BACKENDS,
+            "load_sms_provider": sms_endpoint.load_sms_provider,
+            "ImSdkError": im_base.ImSdkError,
+            "DingTalkClient": dingtalk.DingTalkClient,
+            "FeishuClient": feishu.FeishuClient,
+            "WeComClient": wecom.WeComClient,
+        }
+        for name, sdk_object in expected.items():
+            assert contracts._CONTRACT_PROVIDERS[name][0] == "integrations.contracts", name
+            assert getattr(integration_contracts, name) is sdk_object, name
+            assert getattr(contracts, name) is sdk_object, name
+
+    def test_provider_modules_registered_as_contract_seams(self):
+        """白名单声明的提供方模块必须全部在门禁 CONTRACT_SEAMS 登记（双向漂移）。"""
+        import importlib.util
+        from pathlib import Path
+
+        script = Path(__file__).resolve().parents[3] / "scripts" / "check_cross_app_imports.py"
+        spec = importlib.util.spec_from_file_location("xcai_contract_seams_guard", script)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        seams = module.CONTRACT_SEAMS[module.CONTRACTS_MODULE]
+        declared = {provider for provider, _reason in contracts._CONTRACT_PROVIDERS.values()}
+        assert declared <= set(seams)
+        assert "integrations.contracts" in seams
+
     def test_no_business_import_at_module_level(self):
         """contracts 模块级零业务 import（import 轻量是契约面前提）。"""
         import re
@@ -137,6 +185,15 @@ class TestProviderInjection:
         replacement = object()
         contracts.register_contract("Setting", replacement)
         assert contracts.Setting is replacement  # 显式 unregister 后可替换
+
+    def test_integrations_contract_can_be_injected(self):
+        sentinel = object()
+        contracts.register_contract("AiSdkError", sentinel)
+        assert contracts.AiSdkError is sentinel
+        contracts.unregister_contract("AiSdkError")
+        from integrations.sdk.ai.chat import AiSdkError
+
+        assert contracts.AiSdkError is AiSdkError
 
     def test_unregister_validates_and_idempotent(self):
         contracts.unregister_contract("Setting")  # 未注册过：幂等

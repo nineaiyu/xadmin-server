@@ -20,7 +20,7 @@ from common.utils.verify_code import TokenTempCache
 from identity.models import UserInfo
 from identity.models.ldap import LdapUserBinding
 from identity.utils.auth import decrypt_submitted, request_payload, verify_sms_email_code
-from settings.services import (
+from settings.contracts import (
     ResetBlockUtil,
     check_history_password,
     check_leak_password,

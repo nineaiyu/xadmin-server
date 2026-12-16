@@ -50,7 +50,7 @@ class Command(BaseCommand):
 
     def add_arguments(self, parser: Any) -> None:
         parser.add_argument("action", choices=["remove"], help="目前仅支持 remove")
-        parser.add_argument("module_id", help="模块 id，见 python manage.py modules")
+        parser.add_argument("module_id", help="模块 id，见 python manage.py xadmin module list")
         parser.add_argument("--apply", action="store_true", help="执行种子裁剪（默认只输出计划）")
 
     def handle(self, *args: Any, **options: Any) -> None:
@@ -68,7 +68,7 @@ class Command(BaseCommand):
         # 1) 先软裁剪：让运行期影响面可评审（不删数据、可回滚）
         self.stdout.write("【1】先软裁剪并重启，确认业务无依赖：")
         self.stdout.write(f"    MODULE_DISABLE:\n      - {module_id}")
-        self.stdout.write("    参考：python manage.py modules --disable " + module_id)
+        self.stdout.write("    参考：python manage.py xadmin module list --disable " + module_id)
         self.stdout.write("")
 
         # 2) 种子清理（本命令唯一会写文件的部分）
@@ -130,7 +130,10 @@ class Command(BaseCommand):
 
         root = Path(settings.PROJECT_DIR)
         candidates = list((root / "loadjson").glob("*.json"))
-        for app_dir in sorted(root.iterdir()):
+        app_dirs = [path for path in sorted(root.iterdir()) if path.is_dir()]
+        # 工作区成员包（packages/xadmin-<dist>/<app>/seeds/）
+        app_dirs.extend(path for path in sorted(root.glob("packages/*/*")) if path.is_dir())
+        for app_dir in app_dirs:
             seed_dir = app_dir / "seeds"
             if (seed_dir / "manifest.json").is_file():
                 candidates.extend(seed_dir.glob("*.json"))

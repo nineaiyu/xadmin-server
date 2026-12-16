@@ -165,13 +165,13 @@ class TestModuleCheck:
         output = _run("doctor")
         assert "显式增删 1 条（chat-）" in output
         assert "后台覆盖行" not in output
-        assert "--clear-override" not in output
+        assert "xadmin module clear-override" not in output
 
     def test_db_override_row_warns_with_clear_fix(self, monkeypatch):
         self._patch(monkeypatch, override_row=True)
         output = _run("doctor")
         assert "后台覆盖行" in output
-        assert "--clear-override" in output
+        assert "xadmin module clear-override" in output
         assert "失败 0" in output  # 覆盖行只是告警，不判失败
 
     def test_invalid_config_reports_fail_with_fix(self, monkeypatch):

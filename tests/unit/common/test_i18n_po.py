@@ -14,8 +14,8 @@ from pathlib import Path
 PO_PATH = Path(__file__).resolve().parents[3] / "locale/zh/LC_MESSAGES/django.po"
 EN_PO_PATH = Path(__file__).resolve().parents[3] / "locale/en/LC_MESSAGES/django.po"
 CAPTCHA_SOURCES = (
-    Path(__file__).resolve().parents[3] / "captcha/serializers.py",
-    Path(__file__).resolve().parents[3] / "captcha/models.py",
+    Path(__file__).resolve().parents[3] / "packages/xadmin-auth-extras/captcha/serializers.py",
+    Path(__file__).resolve().parents[3] / "packages/xadmin-auth-extras/captcha/models.py",
     Path(__file__).resolve().parents[3] / "settings/serializers/security_captcha.py",
     Path(__file__).resolve().parents[3] / "settings/serializers/security_captcha_interactive.py",
     Path(__file__).resolve().parents[3] / "settings/serializers/security_captcha_risk.py",
@@ -132,22 +132,22 @@ def test_captcha_source_messages_have_catalog_entries():
 
 
 SOURCE_ROOTS = (
-    "approval",
-    "dataset",
+    "packages/xadmin-approval/approval",
+    "packages/xadmin-dataset/dataset",
     "identity",
     "settings",
-    "ai",
+    "packages/xadmin-ai/ai",
     "system",
     "audit",
     "task",
     "file",
     "notifications",
     "integrations",
-    "mfa",
-    "message",
-    "captcha",
+    "packages/xadmin-auth-extras/mfa",
+    "packages/xadmin-chat/message",
+    "packages/xadmin-auth-extras/captcha",
     "server",
-    "demo",
+    "packages/xadmin-demo/demo",
     "packages/xadmin-common",
 )
 

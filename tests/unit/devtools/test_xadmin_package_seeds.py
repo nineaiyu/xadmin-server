@@ -57,7 +57,7 @@ def _record(package_id, *, apps=None, seeds=("seeds",), manifest_path=""):
         backend=BackendDeclaration(apps=tuple(apps) if apps is not None else (package_id,)),
         seeds=tuple(seeds),
     )
-    return PackageRecord(manifest=manifest, source="legacy-app", entry=package_id, manifest_path=manifest_path)
+    return PackageRecord(manifest=manifest, source="xadmin.json", entry=package_id, manifest_path=manifest_path)
 
 
 def _write_seed_dir(

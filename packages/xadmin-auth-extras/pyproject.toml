@@ -1,0 +1,39 @@
+# xadmin-auth-extras —— 多因子认证与验证码（mfa + captcha）独立分发包
+#
+# 定位：把官方 app mfa / captcha 以「uv 工作区成员」形态作为同一独立分发包维护；
+# 导入名保持 `mfa` / `captcha`（包目录名 = 导入名，分发名 xadmin-auth-extras）。
+# 版本静态声明，与 mfa/xadmin.json、captcha/xadmin.json 的 version 对齐。
+#
+# 依赖策略：只声明本包内 app 直接 import 的第三方库（实际锁定版本由 uv.lock 决定）；
+# 根项目以 workspace + editable 消费。
+[project]
+name = "xadmin-auth-extras"
+version = "1.0.0"
+description = "xadmin 认证扩展 app（多因子认证 mfa + 验证码 captcha）"
+requires-python = ">=3.14"
+dependencies = [
+    "xadmin-common",
+    "django>=6.0,<7",
+    "djangorestframework>=3.18,<4",
+    "drf-spectacular>=0.30,<1",
+    "django-filter>=26,<27",
+    "celery>=5.6,<6",
+    "pyotp>=2.12,<3",
+    "pillow>=13,<14",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+# wheel 收 mfa + captcha 两个包本体（含 seeds/、xadmin.json、fonts/resources 等数据文件）
+[tool.hatch.build.targets.wheel]
+packages = ["mfa", "captcha"]
+
+# sdist 只收包本体与包级元数据
+[tool.hatch.build.targets.sdist]
+include = [
+    "/mfa",
+    "/captcha",
+    "/pyproject.toml",
+]

@@ -89,6 +89,21 @@ _CONTRACT_PROVIDERS: dict[str, tuple[str, str]] = {
     "get_login_mfa_methods": ("identity.services", "文档站登录复用主登录 MFA 方式探测"),
     # --- file.services：文件域契约（框架层回收站基座的物理清除审计） ---
     "record_file_purge_audit": ("file.services", "回收站物理清除前记录文件 DELETE 审计"),
+    # --- integrations.contracts：外部服务适配器 SPI（AI / 短信 / IM 供应商 SDK 同源再导出） ---
+    "AiSdkError": ("integrations.contracts", "AI 调用异常（ai 域经契约消费适配器 SDK）"),
+    "ChatCompletionsClient": ("integrations.contracts", "AI 对话客户端（ai 域经契约消费适配器 SDK）"),
+    "AsyncChatCompletionsClient": ("integrations.contracts", "AI 异步对话客户端（ai 域经契约消费适配器 SDK）"),
+    "EmbeddingClient": ("integrations.contracts", "AI 向量化客户端（ai 域经契约消费适配器 SDK）"),
+    "CodeError": ("integrations.contracts", "短信验证码异常基类（mfa 域经契约消费适配器 SDK）"),
+    "CodeExpired": ("integrations.contracts", "短信验证码过期异常（mfa 域经契约消费适配器 SDK）"),
+    "CodeSendOverRate": ("integrations.contracts", "验证码发送超频异常（mfa 域经契约消费适配器 SDK）"),
+    "SMS": ("integrations.contracts", "短信发送客户端（notifications 渠道经契约消费适配器 SDK）"),
+    "SMS_BACKENDS": ("integrations.contracts", "短信供应商枚举（设置页序列化与视图经契约消费）"),
+    "load_sms_provider": ("integrations.contracts", "短信供应商实现模块加载入口（设置页连通性测试）"),
+    "ImSdkError": ("integrations.contracts", "企业 IM 调用异常（notifications/settings 经契约消费适配器 SDK）"),
+    "DingTalkClient": ("integrations.contracts", "钉钉 IM 客户端（设置页测试与通知渠道经契约消费）"),
+    "FeishuClient": ("integrations.contracts", "飞书 IM 客户端（设置页测试与通知渠道经契约消费）"),
+    "WeComClient": ("integrations.contracts", "企业微信 IM 客户端（设置页测试与通知渠道经契约消费）"),
 }
 
 __all__ = tuple(_CONTRACT_PROVIDERS)

@@ -293,6 +293,9 @@ class SearchFieldsAction:
 # 实现拆至 common.core.modelset.metadata_columns：经模块级 __getattr__ 延迟再导出（保持调用面，避免循环导入）。
 _MOVED_EXPORTS = ("SearchColumnsAction",)
 
+if TYPE_CHECKING:  # 类型检查器需要静态符号；运行期仍由下方 __getattr__ 惰性解析
+    from common.core.modelset.metadata_columns import SearchColumnsAction as SearchColumnsAction
+
 
 def __getattr__(name: str) -> Any:
     if name in _MOVED_EXPORTS:

@@ -1,0 +1,36 @@
+# xadmin-approval —— 审批流（approval）独立分发包
+#
+# 定位：把官方 app approval 以「uv 工作区成员」形态作为独立分发包维护；
+# 导入名保持 `approval`（包目录名 = 导入名，分发名 xadmin-approval）。
+# 版本静态声明，与 approval/xadmin.json 的 version 对齐。
+#
+# 依赖策略：只声明本 app 直接 import 的第三方库（实际锁定版本由 uv.lock 决定）；
+# 根项目以 workspace + editable 消费。
+[project]
+name = "xadmin-approval"
+version = "1.0.0"
+description = "xadmin 审批流 app（定义/版本/实例/节点任务/委托/规则）"
+requires-python = ">=3.14"
+dependencies = [
+    "xadmin-common",
+    "django>=6.0,<7",
+    "djangorestframework>=3.18,<4",
+    "drf-spectacular>=0.30,<1",
+    "django-filter>=26,<27",
+    "celery>=5.6,<6",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+# wheel 只收 approval 包本体（含 seeds/、xadmin.json 等数据文件）
+[tool.hatch.build.targets.wheel]
+packages = ["approval"]
+
+# sdist 只收包本体与包级元数据
+[tool.hatch.build.targets.sdist]
+include = [
+    "/approval",
+    "/pyproject.toml",
+]

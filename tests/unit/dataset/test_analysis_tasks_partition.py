@@ -124,7 +124,10 @@ def test_all_matches_legacy_surface():
 
 
 def test_partition_modules_exist():
-    for relative in ("dataset/services/report_dispatch.py", "dataset/services/screen_push.py"):
+    for relative in (
+        "packages/xadmin-dataset/dataset/services/report_dispatch.py",
+        "packages/xadmin-dataset/dataset/services/screen_push.py",
+    ):
         assert (REPO_ROOT / relative).is_file(), relative
 
 

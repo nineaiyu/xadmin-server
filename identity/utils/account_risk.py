@@ -23,7 +23,7 @@ from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 
 from common.utils import get_logger
-from settings.services import is_password_expired
+from settings.contracts import is_password_expired
 
 logger = get_logger(__name__)
 
@@ -204,7 +204,7 @@ def _classify_risk_rows(current: Any, existing: Any, now: Any) -> tuple[list[Any
     - RESOLVED → 复活（风险复现需再处理），清空处置人与留痕；
     - 其余（PENDING）→ 刷新等级与明细。
     """
-    from approval.services.approval.display import user_display
+    from approval.contracts import user_display
     from identity.models import AccountRisk
 
     to_create, refreshed, revived = [], [], []

@@ -1,0 +1,57 @@
+{
+  "schemaVersion": 2,
+  "id": "file",
+  "name": "文件",
+  "version": "1.0.0",
+  "kind": "official",
+  "description": "文件上传、分片会话、预览与访问审计",
+  "host": ">=5.1,<6",
+  "sdk": {
+    "backend": ">=1,<2",
+    "frontend": "^1"
+  },
+  "requires": [],
+  "contracts": {
+    "provides": [
+      {
+        "name": "record_file_purge_audit",
+        "version": "1"
+      }
+    ],
+    "requires": []
+  },
+  "modules": [
+    {
+      "id": "core_file",
+      "name": "文件与流转（附件/预览/导入/导出下载中心）",
+      "level": "core",
+      "depends": [
+        "core_rbac"
+      ],
+      "menus": [],
+      "permissions": [],
+      "routes": [],
+      "ws": [],
+      "note": "",
+      "owner": "file"
+    }
+  ],
+  "backend": {
+    "apps": [
+      "file"
+    ],
+    "appConfigs": [
+      "file.apps.FileConfig"
+    ],
+    "assembly": "core",
+    "order": 20
+  },
+  "frontend": {},
+  "seeds": [
+    "seeds"
+  ],
+  "data": {
+    "retention": "keep-on-disable",
+    "purge": "explicit"
+  }
+}

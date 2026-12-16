@@ -10,7 +10,7 @@ from rest_framework.exceptions import ValidationError
 
 from common.base.crypto import menu_list_to_tree
 from common.core.permission import get_user_menu_queryset
-from identity.services import UserInfo
+from identity.contracts import UserInfo
 from system.models import DataPermission, FieldPermission, Menu, ModelLabelField
 from system.utils.platform.rule_meta import DATA_PERMISSION_SEMANTIC_NOTE
 

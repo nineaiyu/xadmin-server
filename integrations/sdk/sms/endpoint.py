@@ -41,6 +41,14 @@ SMS_PROVIDERS = (SmsProviderSpec("alibaba", "alibaba"),)
 PROVIDER_SPECS = {spec.code: spec for spec in SMS_PROVIDERS}
 
 
+def load_sms_provider(category: str) -> Any:
+    """按供应商枚举值加载实现模块（模块须暴露 ``client`` 客户端类）。"""
+    spec = PROVIDER_SPECS.get(str(category))
+    if spec is None:
+        raise APIException(code="sms_provider_not_support", detail=_("SMS provider not support: {}").format(category))
+    return importlib.import_module(f".{spec.module}", __package__)
+
+
 def _load_provider(spec: SmsProviderSpec) -> BaseSMSClient:
     """按注册表加载供应商客户端，并校验协议方法齐全。"""
     m = importlib.import_module(f".{spec.module}", __package__)

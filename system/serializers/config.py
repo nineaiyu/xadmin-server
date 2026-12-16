@@ -35,8 +35,7 @@ from common.core.serializers import BaseModelSerializer
 from common.fields.utils import input_wrapper
 from common.injection import get_server_config
 from common.utils import get_logger
-from identity.services import UserInfo
-from identity.utils.oauth import validate_providers
+from identity.contracts import UserInfo, validate_providers
 from system.models import SystemConfig, UserPersonalConfig
 
 logger = get_logger(__name__)

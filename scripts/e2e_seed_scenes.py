@@ -100,8 +100,8 @@ def seed_file_center_scene():
     与行内容按零字段 fail-closed 输出为空。
     """
     from identity.models import UserInfo, UserRole
+    from system.contracts import fill_field_permissions
     from system.models import Menu
-    from system.services.permission_sync import fill_field_permissions
 
     user = UserInfo.objects.filter(username="e2e_user").first()
     page = Menu.objects.filter(path="/system/file/index", menu_type=Menu.MenuChoices.MENU).first()

@@ -24,6 +24,7 @@ from common.celery.flower import CeleryFlowerAPIView
 from common.core.url_inventory import auto_register_app_url
 from common.swagger.views import ApiLogin, ApiLogout, JsonApi, Redoc, SwaggerUI
 from common.utils.media import media_serve
+from devtools.views.extensions import runtime_extension_asset, runtime_extension_index
 
 swagger_apis = [
     re_path("^api-docs/schema/", JsonApi.as_view(), name="schema"),
@@ -60,6 +61,15 @@ urlpatterns = [
     re_path("^api/settings/", include("settings.urls", namespace="settings")),
     re_path("^api/mfa/", include("mfa.urls", namespace="mfa")),
     re_path("^api/notifications/", include("notifications.urls", namespace="notifications")),
+    # 前端 runtime 扩展索引（公开只读元数据；资产托管与签名校验随扩展包分发后续批次）
+    re_path("^api/xadmin/extensions/index\\.json$", runtime_extension_index, name="xadmin-extensions-index"),
+    # 前端 runtime 扩展资产（仅清单声明文件，GET/HEAD，版本化 URL 不可变缓存）
+    re_path(
+        r"^api/xadmin/extensions/(?P<extension_id>[a-z][a-z0-9_-]*)/"
+        r"(?P<version>\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)/(?P<path>.+)$",
+        runtime_extension_asset,
+        name="xadmin-extensions-asset",
+    ),
     re_path("^api/flower/(?P<path>.*)$", CeleryFlowerAPIView.as_view(), name="flower-view"),
     # media路径配置 开发环境可以启动下面配置，正式环境需要让nginx读取资源，无需进行转发
     re_path("^media/(?P<path>.*)$", media_serve, {"document_root": settings.MEDIA_ROOT}),

@@ -38,7 +38,7 @@ from file.utils.preview import (
 )
 from file.utils.upload_category import UPLOAD_CATEGORY_DICT
 from file.utils.upload_store import get_user_quota_mb
-from system.services import get_dict_items
+from system.contracts import get_dict_items
 
 # 不支持在线预览的业务码：前端按该码禁用预览按钮并说明原因
 PREVIEW_UNSUPPORTED_CODE = 1005

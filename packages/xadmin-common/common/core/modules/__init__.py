@@ -51,12 +51,6 @@ from .override import (
     save_override,
 )
 from .registry import (
-    _MODULE_INDEX as _MODULE_INDEX,  # noqa: PLC0414 显式再导出（测试按私有名导入）
-)
-from .registry import (
-    MODULES as MODULES,
-)
-from .registry import (
     all_module_specs,
     config_snippet,
     deployment_config,
@@ -69,6 +63,8 @@ from .registry import (
     module_index,
     module_signature,
     modules_report,
+    official_module_specs,
+    official_package_manifests,
     override_active,
     preset_module_ids,
     preview_modules,
@@ -98,7 +94,6 @@ __all__ = [
     "MENU_TYPE_DIRECTORY",
     "MENU_TYPE_MENU",
     "MENU_TYPE_PERMISSION",
-    "MODULES",
     "OPTIONAL",
     "PRESETS",
     "STANDARD",
@@ -131,6 +126,8 @@ __all__ = [
     "module_index",
     "module_signature",
     "modules_report",
+    "official_module_specs",
+    "official_package_manifests",
     "override_active",
     "permission_prefixes_of",
     "preset_module_ids",

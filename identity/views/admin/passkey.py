@@ -31,7 +31,7 @@ from identity.utils.webauthn import (
 )
 from mfa.confirm import UserConfirmation
 from mfa.const import ConfirmType
-from mfa.services import is_method_binding_allowed
+from mfa.contracts import is_method_binding_allowed
 
 # 单用户凭据数量上限（多设备场景足够，防滥用）
 MAX_PASSKEYS_PER_USER = 10

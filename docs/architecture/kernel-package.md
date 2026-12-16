@@ -109,8 +109,8 @@ Django 内置键中的身份、媒体与本地化配置（密钥、用户模型�
 | `PERMISSION_DATA_AUTH_APPS` | list[str] | [] | 纳入数据权限编译的 app 白名单（其余 app 不注册模型维度；缺省空表 = 不注册） | `core/url_inventory.py` |
 | `PERMISSION_FIELD_ENABLED` | bool | 必给 | 字段权限总开关（序列化时按角色×菜单裁剪字段） | `core/controlled_lookup.py`、`core/fields_related.py`、`core/permission.py`、`core/serializers.py` |
 | `BASE_DIR` | str | 必给 | 工程根目录（进程管理命令定位项目/静态资源用） | `management/commands/services/hands.py` |
-| `PROJECT_DIR` | str | 必给 | 工程根目录（启动自检读取版本/配置） | `startup.py` |
-| `VERSION` | str | '' | 平台版本号（插件清单 host 兼容性校验；空 = 跳过版本区间比对并告警） | `core/plugin_manifest.py` |
+| `PROJECT_DIR` | str | 必给 | 工程根目录（启动自检读取版本/配置） | `startup.py`, `core/package/registry.py`, `core/modules/registry.py` |
+| `VERSION` | str | '' | 平台版本号（包清单 host 兼容性校验；空 = 跳过版本区间比对并告警） | `core/package/manifest.py` |
 | `DATA_DIR` | str | 必给 | 运行期数据目录（IP 归属地库等运行期文件） | `management/commands/services/hands.py`、`utils/ip/geoip/utils.py`、`utils/ip/ipip/utils.py` |
 | `MEDIA_ROOT` | str | 必给 | 上传文件根目录（本地存储后端与文件链路） | `storage/backend.py`、`storage/utils.py` |
 | `MEDIA_URL` | str | 必给 | 媒体 URL 前缀（存储后端拼接访问地址） | `storage/backend.py`、`utils/media_signing.py` |

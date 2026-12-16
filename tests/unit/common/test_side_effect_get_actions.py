@@ -14,19 +14,19 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[3]
 SCAN_DIRS = (
     "packages/xadmin-common/common",
+    "packages/xadmin-auth-extras/captcha",
+    "packages/xadmin-ai/ai",
+    "packages/xadmin-dataset/dataset",
+    "packages/xadmin-chat/message",
+    "packages/xadmin-approval/approval",
+    "packages/xadmin-devtools/devtools",
     "system",
     "settings",
-    "captcha",
-    "ai",
-    "dataset",
-    "message",
     "identity",
     "file",
     "task",
     "audit",
-    "approval",
     "notifications",
-    "devtools",
 )
 
 #: 允许的副作用 GET：``(相对路径, 函数名) -> 理由``。当前为空——新增项必须

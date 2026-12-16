@@ -1,9 +1,9 @@
 #!/bin/bash
 
-# 框架内核为工作区成员：源码在 /data/xadmin-server/packages/xadmin-common/，
+# 框架内核与官方 app 为工作区成员：源码在 /data/xadmin-server/packages/xadmin-{common,demo,devtools,chat,dataset,ai,approval,auth-extras}/，
 # 运行期经 PYTHONPATH 引入（镜像 ENV 同口径）。放在 entrypoint 里可让
 # bind mount 部署「重启容器即生效」，无需重建镜像。
-export PYTHONPATH="/data/xadmin-server/packages/xadmin-common${PYTHONPATH:+:${PYTHONPATH}}"
+export PYTHONPATH="/data/xadmin-server/packages/xadmin-common:/data/xadmin-server/packages/xadmin-demo:/data/xadmin-server/packages/xadmin-devtools:/data/xadmin-server/packages/xadmin-chat:/data/xadmin-server/packages/xadmin-dataset:/data/xadmin-server/packages/xadmin-ai:/data/xadmin-server/packages/xadmin-approval:/data/xadmin-server/packages/xadmin-auth-extras${PYTHONPATH:+:${PYTHONPATH}}"
 
 function cleanup()
 {

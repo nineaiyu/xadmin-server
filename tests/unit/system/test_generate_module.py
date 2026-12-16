@@ -53,7 +53,7 @@ class TestGenerateModuleCommand:
         assert 'menus=("Chat",)' in content
         assert 'routes=("^/api/demo/",)' in content
         assert "management.py modules" not in output  # 提示文案不含拼写错误
-        assert "python manage.py modules" in output
+        assert "python manage.py xadmin module list" in output
 
     def test_multi_menu_and_permission_options(self, demo_app):
         run_generate(

@@ -53,7 +53,7 @@ python manage.py seed_demo_all [--reset]        # 演示数据（演示账号 ad
 python manage.py post_upgrade                   # 升级后补全（幂等）
 python manage.py doctor                         # 上线前自检
 python manage.py generate_crud                  # 二开代码生成主线（配套 docs/guide/first-module-30min.md）
-python manage.py modules / module               # 模块裁剪 CLI（ModuleSpec 的命令入口）
+python manage.py xadmin module list / module    # 模块清单 / 裁剪 CLI（ModuleSpec 的命令入口）
 python manage.py upgrade_check                 # 存量库升级判定（含列定义漂移）
 ```
 

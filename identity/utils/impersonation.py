@@ -49,7 +49,7 @@ def start_impersonation(request: Any, target: Any, impersonator: Any) -> dict[st
     ``touch_last_login=False``：模拟不是 target 的真实登录，不刷新其 last_login
     （``UPDATE_LAST_LOGIN`` 也只作用于账密登录链路）。
     """
-    from audit.services import UserLoginLog
+    from audit.contracts import UserLoginLog
     from identity.services.token_issue_login import issue_session_token
     from identity.utils.auth import save_login_log
 
@@ -144,7 +144,7 @@ def blacklist_impersonated_refresh(request: Any) -> None:
 
 def _record_impersonation_log(request: Any, target: Any, action: str, impersonator: Any) -> None:
     """模拟开始 / 退出的显式审计留痕（操作日志，module=User:impersonate）。"""
-    from audit.services import OperationLog
+    from audit.contracts import OperationLog
 
     try:
         OperationLog.objects.create(

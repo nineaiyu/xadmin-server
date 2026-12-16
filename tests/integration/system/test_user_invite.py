@@ -243,7 +243,8 @@ class TestAcceptInvite:
         assert invited_user.invite_status == UserInfo.InviteStatusChoices.PENDING
 
     def test_leaked_password_rejected(self, api_client, invited_user, monkeypatch):
-        monkeypatch.setattr("settings.utils.password.check_leak_password", lambda password: True)
+        # 消费方经 settings.contracts 契约面导入，patch 契约出口以覆盖实际调用链
+        monkeypatch.setattr("settings.contracts.check_leak_password", lambda password: True)
         token = user_invite.send_invite(invited_user)
         resp = self._accept(api_client, token, NEW_PASSWORD)
         assert resp.json()["code"] == 1003

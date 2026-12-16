@@ -5,6 +5,8 @@ import importlib.metadata
 import json
 from types import SimpleNamespace
 
+import pytest
+
 import common.contracts as core_contracts
 from common.core.package import (
     BackendDeclaration,
@@ -74,17 +76,11 @@ def _patch_app_configs(monkeypatch, *configs):
     monkeypatch.setattr(django_apps, "get_app_configs", lambda: list(configs))
 
 
-def _patch_entry_points(monkeypatch, package_points=(), plugin_points=()):
+def _patch_entry_points(monkeypatch, package_points=()):
     package_eps = [SimpleNamespace(name=name, load=loader) for name, loader in package_points]
-    plugin_eps = [SimpleNamespace(name=name, load=loader) for name, loader in plugin_points]
 
     def fake_entry_points(**kwargs):
-        group = kwargs.get("group")
-        if group == "xadmin.packages":
-            return package_eps
-        if group == "xadmin.plugins":
-            return plugin_eps
-        return []
+        return package_eps if kwargs.get("group") == "xadmin.packages" else []
 
     monkeypatch.setattr(importlib.metadata, "entry_points", fake_entry_points)
 
@@ -112,7 +108,7 @@ class TestValidatePackageRegistry:
         assert problems == []
 
     def test_duplicate_package_id_reports_201(self):
-        records = [_record(_manifest("dup")), _record(_manifest("dup"), source="v1-legacy")]
+        records = [_record(_manifest("dup"), entry="first"), _record(_manifest("dup"), entry="second")]
 
         problems = validate_package_registry(records, host_version="5.1.1", sdk_backend_version="1")
 
@@ -304,6 +300,12 @@ class TestPackageDict:
 
 
 class TestDiscoverPackageRecords:
+    @pytest.fixture(autouse=True)
+    def _isolate_project_dir(self, settings, tmp_path):
+        """隔离仓库根官方清单：发现测试只看到用例内构造的临时项目目录。"""
+
+        settings.PROJECT_DIR = str(tmp_path)
+
     def test_discovers_installed_v2_manifest(self, tmp_path, monkeypatch, settings):
         settings.XADMIN_APPS = []
         manifest_path = _write_manifest(tmp_path / "acme_app", BASE_MANIFEST)
@@ -392,7 +394,7 @@ class TestDiscoverPackageRecords:
         assert len(records) == 1
         assert records[0].entry == "acme_app"
 
-    def test_discovers_v1_plugin_manifest(self, tmp_path, monkeypatch, settings):
+    def test_v1_manifest_is_not_discovered(self, tmp_path, monkeypatch, settings):
         settings.XADMIN_APPS = []
         app_dir = tmp_path / "v1_app"
         app_dir.mkdir()
@@ -407,18 +409,9 @@ class TestDiscoverPackageRecords:
         _patch_app_configs(monkeypatch, _app_config("v1_app", app_dir))
         _patch_entry_points(monkeypatch)
 
-        records = discover_package_records()
+        assert discover_package_records() == []
 
-        assert len(records) == 1
-        record = records[0]
-        assert record.source == "v1-legacy"
-        assert record.entry == "v1_app"
-        assert record.manifest.id == "v1_plugin"
-        assert record.manifest.kind == "third-party"
-        assert record.manifest_path == str(app_dir / "plugin.json")
-        assert record.registered is True
-
-    def test_discovers_legacy_apps_and_skips_third_party(self, tmp_path, monkeypatch, settings):
+    def test_apps_without_v2_manifest_are_skipped(self, tmp_path, monkeypatch, settings):
         settings.XADMIN_APPS = []
         identity_dir = tmp_path / "identity"
         identity_dir.mkdir()
@@ -429,18 +422,9 @@ class TestDiscoverPackageRecords:
         )
         _patch_entry_points(monkeypatch)
 
-        records = discover_package_records()
+        assert discover_package_records() == []
 
-        assert len(records) == 1
-        record = records[0]
-        assert record.source == "legacy-app"
-        assert record.entry == "identity"
-        assert record.manifest.id == "identity"
-        assert record.manifest.kind == "official"
-        assert record.manifest_path == ""
-        assert record.registered is True
-
-    def test_v2_manifest_suppresses_legacy_app_and_same_dir_v1(self, tmp_path, monkeypatch, settings):
+    def test_v2_manifest_wins_over_same_dir_v1_plugin(self, tmp_path, monkeypatch, settings):
         settings.XADMIN_APPS = []
         app_dir = tmp_path / "identity"
         _write_manifest(app_dir, {**BASE_MANIFEST, "id": "identity", "backend": {"apps": ["identity"]}})
@@ -455,33 +439,23 @@ class TestDiscoverPackageRecords:
 
         assert len(records) == 1
         assert records[0].source == "xadmin.json"
+        assert records[0].manifest.id == "identity"
 
-    def test_xadmin_apps_uncovered_app_reports_unregistered(self, tmp_path, monkeypatch, settings):
+    def test_xadmin_apps_without_v2_manifest_produces_no_records(self, monkeypatch, settings):
         settings.XADMIN_APPS = ["ghost_app"]
         _patch_app_configs(monkeypatch)
         _patch_entry_points(monkeypatch)
 
-        records = discover_package_records()
+        assert discover_package_records() == []
 
-        assert len(records) == 1
-        record = records[0]
-        assert record.source == "legacy-app"
-        assert record.entry == "ghost_app"
-        assert record.manifest_path == ""
-        assert record.registered is False
-
-    def test_xadmin_apps_installed_uncovered_app_reports_registered(self, tmp_path, monkeypatch, settings):
+    def test_installed_app_without_v2_manifest_produces_no_records(self, tmp_path, monkeypatch, settings):
         settings.XADMIN_APPS = ["acme_ext"]
         app_dir = tmp_path / "acme_ext"
         app_dir.mkdir()
         _patch_app_configs(monkeypatch, _app_config("acme_ext", app_dir))
         _patch_entry_points(monkeypatch)
 
-        records = discover_package_records()
-
-        assert [record.manifest.id for record in records] == ["acme_ext"]
-        assert records[0].source == "legacy-app"
-        assert records[0].registered is True
+        assert discover_package_records() == []
 
     def test_broken_installed_v2_manifest_is_skipped(self, tmp_path, monkeypatch, settings):
         settings.XADMIN_APPS = []
@@ -492,3 +466,70 @@ class TestDiscoverPackageRecords:
         _patch_entry_points(monkeypatch)
 
         assert discover_package_records() == []
+
+    def test_official_manifest_is_completed_with_unregistered_flag(self, tmp_path, monkeypatch, settings):
+        """PROJECT_DIR/*/xadmin.json 补全未装配的官方包：仍可见但 registered=False。"""
+
+        official_dir = tmp_path / "demo"
+        manifest_path = _write_manifest(
+            official_dir,
+            {
+                "schemaVersion": 2,
+                "id": "demo",
+                "name": "官方示例",
+                "version": "1.0.0",
+                "kind": "official",
+                "backend": {
+                    "apps": ["demo"],
+                    "appConfigs": ["demo.apps.DemoConfig"],
+                    "assembly": "xadmin-apps",
+                    "order": 900,
+                },
+                "modules": [{"id": "demo", "name": "官方示例"}],
+            },
+        )
+        _patch_app_configs(monkeypatch)
+        _patch_entry_points(monkeypatch)
+
+        records = discover_package_records()
+
+        assert len(records) == 1
+        record = records[0]
+        assert record.source == "xadmin.json"
+        assert record.entry == "demo"
+        assert record.manifest.id == "demo"
+        assert record.manifest.kind == "official"
+        assert record.manifest_path == str(manifest_path)
+        assert record.registered is False
+
+    def test_official_manifest_supplement_dedupes_installed_app(self, tmp_path, monkeypatch, settings):
+        """已由已装 app 扫描到的官方包不重复追加，registered 以已装配为准。"""
+
+        official_dir = tmp_path / "demo"
+        manifest_path = _write_manifest(
+            official_dir,
+            {
+                "schemaVersion": 2,
+                "id": "demo",
+                "name": "官方示例",
+                "version": "1.0.0",
+                "kind": "official",
+                "backend": {
+                    "apps": ["demo"],
+                    "appConfigs": ["demo.apps.DemoConfig"],
+                    "assembly": "xadmin-apps",
+                    "order": 900,
+                },
+            },
+        )
+        _patch_app_configs(monkeypatch, _app_config("demo", official_dir))
+        _patch_entry_points(monkeypatch)
+
+        records = discover_package_records()
+
+        assert len(records) == 1
+        record = records[0]
+        assert record.source == "xadmin.json"
+        assert record.entry == "demo"
+        assert record.manifest_path == str(manifest_path)
+        assert record.registered is True

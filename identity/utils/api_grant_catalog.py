@@ -15,7 +15,7 @@ from typing import Any
 from django.core.cache import cache
 from django.utils.translation import gettext_lazy as _
 
-from system.services import Menu, ModelLabelField
+from system.contracts import Menu, ModelLabelField
 
 ANY = "*"
 

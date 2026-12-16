@@ -13,9 +13,144 @@ ai 等业务域此前直读 ``identity.models``（用户/角色的自由文本�
 - 批量映射：``username_map``（主键 → 用户名，审计/观测面板行定位用）。
 """
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-__all__ = ["get_role", "get_user", "resolve_role", "resolve_user", "username_map"]
+__all__ = [
+    "DeptInfo",  # noqa: F822
+    "DeptManagerAssignment",  # noqa: F822
+    "FLAVOR_PRESETS",  # noqa: F822
+    "FLAVOR_REQUIRED_KEYS",  # noqa: F822
+    "OAuthError",  # noqa: F822
+    "Post",  # noqa: F822
+    "REQUIRED_KEYS",  # noqa: F822
+    "UserInfo",  # noqa: F822
+    "UserRole",  # noqa: F822
+    "build_login_capabilities",  # noqa: F822
+    "clean_expired_sessions",  # noqa: F822
+    "disable_expired_accounts",  # noqa: F822
+    "discovery_metadata",  # noqa: F822
+    "expire_stale_sessions",  # noqa: F822
+    "force_logout_user",  # noqa: F822
+    "get_active_superuser_queryset",  # noqa: F822
+    "get_active_user_pk_by_username",  # noqa: F822
+    "get_providers",  # noqa: F822
+    "get_role",
+    "get_superusers",  # noqa: F822
+    "get_user",
+    "get_users_by_perms",  # noqa: F822
+    "get_users_by_pks",  # noqa: F822
+    "get_users_by_role_codes",  # noqa: F822
+    "invalid_user_cache_signal",  # noqa: F822
+    "invalidate_menu_user_caches",  # noqa: F822
+    "login_success",  # noqa: F822
+    "mask_providers",  # noqa: F822
+    "notify_expiring_accounts",  # noqa: F822
+    "probe_authorize_endpoint",  # noqa: F822
+    "register_user_session",  # noqa: F822
+    "resolve_role",
+    "resolve_user",
+    "rp_id_and_origin",  # noqa: F822
+    "scan_account_risks",  # noqa: F822
+    "search_user_options",  # noqa: F822
+    "serialize_user_info",  # noqa: F822
+    "username_map",
+    "validate_providers",  # noqa: F822
+    "verify_assertion",  # noqa: F822
+    "websocket_session_logout",  # noqa: F822
+]
+
+# 惰性再导出表：契约名 -> 提供方模块（身份服务面与身份工具面）
+_LAZY_EXPORTS = {
+    "DeptInfo": "identity.models",
+    "DeptManagerAssignment": "identity.models",
+    "Post": "identity.models",
+    "UserInfo": "identity.models",
+    "UserRole": "identity.models",
+    "build_login_capabilities": "identity.services.auth_capabilities",
+    "get_active_superuser_queryset": "identity.services",
+    "get_active_user_pk_by_username": "identity.services",
+    "get_superusers": "identity.services",
+    "get_users_by_perms": "identity.services",
+    "get_users_by_pks": "identity.services",
+    "get_users_by_role_codes": "identity.services.roles",
+    "invalid_user_cache_signal": "identity.signal",
+    "invalidate_menu_user_caches": "identity.signal_handler",
+    "login_success": "identity.services.auth_login",
+    "register_user_session": "identity.services",
+    "serialize_user_info": "identity.services",
+    "websocket_session_logout": "identity.services",
+    "FLAVOR_PRESETS": "identity.utils.oauth_flavors",
+    "FLAVOR_REQUIRED_KEYS": "identity.utils.oauth_flavors",
+    "OAuthError": "identity.utils.oauth",
+    "REQUIRED_KEYS": "identity.utils.oauth",
+    "get_providers": "identity.utils.oauth",
+    "mask_providers": "identity.utils.oauth",
+    "probe_authorize_endpoint": "identity.utils.oauth",
+    "validate_providers": "identity.utils.oauth",
+    "clean_expired_sessions": "identity.utils.session",
+    "expire_stale_sessions": "identity.utils.session",
+    "force_logout_user": "identity.utils.session",
+    "disable_expired_accounts": "identity.utils.account_expiry",
+    "notify_expiring_accounts": "identity.utils.account_expiry",
+    "discovery_metadata": "identity.utils.oidc",
+    "rp_id_and_origin": "identity.utils.webauthn",
+    "verify_assertion": "identity.utils.webauthn",
+    "scan_account_risks": "identity.utils.account_risk",
+    "search_user_options": "identity.utils.user_options",
+}
+
+
+if TYPE_CHECKING:
+    # 静态类型面显式声明（运行期仍走 PEP 562 惰性解析，避免跨 app 循环导入）
+    from identity.models import DeptInfo as DeptInfo  # noqa: F401
+    from identity.models import DeptManagerAssignment as DeptManagerAssignment  # noqa: F401
+    from identity.models import Post as Post  # noqa: F401
+    from identity.models import UserInfo as UserInfo  # noqa: F401
+    from identity.models import UserRole as UserRole  # noqa: F401
+    from identity.services import get_active_superuser_queryset as get_active_superuser_queryset  # noqa: F401
+    from identity.services import get_active_user_pk_by_username as get_active_user_pk_by_username  # noqa: F401
+    from identity.services import get_superusers as get_superusers  # noqa: F401
+    from identity.services import get_users_by_perms as get_users_by_perms  # noqa: F401
+    from identity.services import get_users_by_pks as get_users_by_pks  # noqa: F401
+    from identity.services import register_user_session as register_user_session  # noqa: F401
+    from identity.services import serialize_user_info as serialize_user_info  # noqa: F401
+    from identity.services import websocket_session_logout as websocket_session_logout  # noqa: F401
+    from identity.services.auth_capabilities import build_login_capabilities as build_login_capabilities  # noqa: F401
+    from identity.services.auth_login import login_success as login_success  # noqa: F401
+    from identity.services.roles import get_users_by_role_codes as get_users_by_role_codes  # noqa: F401
+    from identity.signal import invalid_user_cache_signal as invalid_user_cache_signal  # noqa: F401
+    from identity.signal_handler import invalidate_menu_user_caches as invalidate_menu_user_caches  # noqa: F401
+    from identity.utils.account_expiry import disable_expired_accounts as disable_expired_accounts  # noqa: F401
+    from identity.utils.account_expiry import notify_expiring_accounts as notify_expiring_accounts  # noqa: F401
+    from identity.utils.account_risk import scan_account_risks as scan_account_risks  # noqa: F401
+    from identity.utils.oauth import REQUIRED_KEYS as REQUIRED_KEYS  # noqa: F401
+    from identity.utils.oauth import OAuthError as OAuthError  # noqa: F401
+    from identity.utils.oauth import get_providers as get_providers  # noqa: F401
+    from identity.utils.oauth import mask_providers as mask_providers  # noqa: F401
+    from identity.utils.oauth import probe_authorize_endpoint as probe_authorize_endpoint  # noqa: F401
+    from identity.utils.oauth import validate_providers as validate_providers  # noqa: F401
+    from identity.utils.oauth_flavors import FLAVOR_PRESETS as FLAVOR_PRESETS  # noqa: F401
+    from identity.utils.oauth_flavors import FLAVOR_REQUIRED_KEYS as FLAVOR_REQUIRED_KEYS  # noqa: F401
+    from identity.utils.oidc import discovery_metadata as discovery_metadata  # noqa: F401
+    from identity.utils.session import clean_expired_sessions as clean_expired_sessions  # noqa: F401
+    from identity.utils.session import expire_stale_sessions as expire_stale_sessions  # noqa: F401
+    from identity.utils.session import force_logout_user as force_logout_user  # noqa: F401
+    from identity.utils.user_options import search_user_options as search_user_options  # noqa: F401
+    from identity.utils.webauthn import rp_id_and_origin as rp_id_and_origin  # noqa: F401
+    from identity.utils.webauthn import verify_assertion as verify_assertion  # noqa: F401
+
+
+def __getattr__(name: str) -> Any:
+    module_path = _LAZY_EXPORTS.get(name)
+    if module_path is not None:
+        from importlib import import_module
+
+        return getattr(import_module(module_path), name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def __dir__() -> list[str]:
+    return sorted(set(globals()) | set(_LAZY_EXPORTS))
 
 
 def resolve_user(text: Any) -> Any | None:

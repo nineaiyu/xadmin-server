@@ -17,7 +17,7 @@ from common.core.response.validation import ActiveUniqueValidationMixin
 from common.core.serializers import BaseModelSerializer
 from common.utils import get_logger
 from identity.models import UserRole
-from system.services import FieldPermission
+from system.contracts import FieldPermission
 
 logger = get_logger(__name__)
 

@@ -7,7 +7,7 @@ from typing import Any
 from django.conf import settings
 
 from common.core.filter import get_filter_queryset
-from identity.services import DeptInfo, Post, UserInfo, UserRole
+from identity.contracts import DeptInfo, Post, UserInfo, UserRole
 from system.models import DataPermission, FieldPermission, Menu
 
 from .constants import DEPT_PREVIEW_NOTES, POST_PREVIEW_NOTES, PREVIEW_USER_SAMPLE_LIMIT

@@ -44,8 +44,30 @@ _NORMALIZE_RE = re.compile(r"[-_.]+")
 _EXPORT_ARGS = ("--no-hashes", "--no-emit-project", "--no-emit-workspace", "--no-annotate")
 _MIN_UV = (0, 12)
 
-# 框架内核工作区成员（分发名 → 项目目录，相对仓库根）
-WORKSPACE_MEMBERS = {"xadmin-common": "packages/xadmin-common"}
+# 工作区成员（分发名 → 项目目录，相对仓库根）：框架内核 + 官方 app
+WORKSPACE_MEMBERS = {
+    "xadmin-common": "packages/xadmin-common",
+    "xadmin-demo": "packages/xadmin-demo",
+    "xadmin-devtools": "packages/xadmin-devtools",
+    "xadmin-chat": "packages/xadmin-chat",
+    "xadmin-dataset": "packages/xadmin-dataset",
+    "xadmin-ai": "packages/xadmin-ai",
+    "xadmin-approval": "packages/xadmin-approval",
+    "xadmin-auth-extras": "packages/xadmin-auth-extras",
+}
+# 内核成员：动态版本（版本事实源在 common/__init__.py），与静态版本的官方 app 成员区分
+KERNEL_MEMBER = "xadmin-common"
+# 各成员 wheel 须只收自身导入包（包目录名 = 导入名）
+EXPECTED_WHEEL_PACKAGES = {
+    "xadmin-common": ["common"],
+    "xadmin-demo": ["demo"],
+    "xadmin-devtools": ["devtools"],
+    "xadmin-chat": ["message"],
+    "xadmin-dataset": ["dataset"],
+    "xadmin-ai": ["ai"],
+    "xadmin-approval": ["approval"],
+    "xadmin-auth-extras": ["mfa", "captcha"],
+}
 
 
 def normalize(name: str) -> str:
@@ -257,7 +279,7 @@ def _spec_name(spec: str) -> str:
 
 
 def test_workspace_member_is_locked_editable_and_declared():
-    """框架内核以工作区成员锁定：根项目声明 + editable 消费 + 成员元数据齐备。"""
+    """工作区成员（内核 + 官方 app）以 editable 本地源锁定：根项目声明 + 元数据齐备。"""
     pyproject = tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))
     uv_tool = pyproject["tool"]["uv"]
     assert uv_tool["workspace"]["members"] == ["packages/*"], "工作区成员声明缺失（[tool.uv.workspace].members）"
@@ -269,27 +291,39 @@ def test_workspace_member_is_locked_editable_and_declared():
         )
         member = _member_pyproject(name)
         assert member["project"]["name"] == name, f"成员分发名与目录约定不符：{rel_dir}"
-        assert member["tool"]["hatch"]["build"]["targets"]["wheel"]["packages"] == ["common"], (
-            "内核 wheel 须只收 common 包本体（含 templates/ 与 migrations/ 数据文件）"
+        assert member["tool"]["hatch"]["build"]["targets"]["wheel"]["packages"] == EXPECTED_WHEEL_PACKAGES[name], (
+            f"{name} 的 wheel 须只收自身导入包（含 seeds/ 与 xadmin.json 等数据文件）"
         )
         entry = locked.get(normalize(name))
         assert entry is not None, f"uv.lock 缺少工作区成员 {name}（请执行 uv lock）"
         assert entry.get("source") == {"editable": rel_dir}, f"{name} 在 lock 中须登记为 editable 本地源"
-        assert "version" not in entry, (
-            f"{name} 的版本是动态的（包内 __version__，见 scripts/release_kernel.py）："
-            f"uv.lock 不应记录版本行（改版本后无需重锁；若出现版本行说明 pyproject 又写死了 version）"
-        )
+        if name == KERNEL_MEMBER:
+            assert "version" not in entry, (
+                f"{name} 的版本是动态的（包内 __version__，见 scripts/release_kernel.py）："
+                f"uv.lock 不应记录版本行（改版本后无需重锁；若出现版本行说明 pyproject 又写死了 version）"
+            )
+        else:
+            # 官方 app 成员：静态版本（与 xadmin.json 对齐），lock 记录版本行
+            version = member["project"].get("version")
+            assert isinstance(version, str) and version, f"{name} 须静态声明 version"
+            assert entry.get("version") == version, f"{name} 在 uv.lock 中的版本须与成员 pyproject 一致"
         for dep in member["project"]["dependencies"]:
             assert _spec_name(dep) in locked, f"成员依赖 {dep!r} 未在 uv.lock 中解析"
 
 
 def test_workspace_member_dependencies_covered_by_runtime_requirements():
-    """内核声明的第三方依赖必须全部落在运行产物中（容器 / 离线 pip 安装面不缺口）。"""
-    member = _member_pyproject("xadmin-common")
+    """成员声明的第三方依赖必须全部落在运行产物中（容器 / 离线 pip 安装面不缺口）。"""
     exported = parse_requirements(RUNTIME_REQUIREMENTS)
-    for dep in member["project"]["dependencies"]:
-        name = _spec_name(dep)
-        assert name in exported, f"内核依赖 {dep!r} 未出现在 requirements.txt（容器安装面缺口，请重新导出）"
+    workspace_names = {normalize(name) for name in WORKSPACE_MEMBERS}
+    for member_name in WORKSPACE_MEMBERS:
+        member = _member_pyproject(member_name)
+        for dep in member["project"]["dependencies"]:
+            name = _spec_name(dep)
+            if name in workspace_names:
+                continue  # 工作区成员以路径形态消费，经 --no-emit-workspace 剔除
+            assert name in exported, (
+                f"{member_name} 依赖 {dep!r} 未出现在 requirements.txt（容器安装面缺口，请重新导出）"
+            )
 
 
 def test_uv_export_reproduces_requirements_files():

@@ -2,7 +2,7 @@
 # xadmin 开发环境一键启动（幂等，可重复执行）：
 #   1) 启动后端 compose 全栈（nginx / postgresql / redis / server / celery×3 / db-backup）
 #   2) 等待健康检查通过 → 容器内执行 init_data（幂等；升级后同样适用）
-#   3) --plugin：容器内可编辑安装二开插件 → plugin_install 注册/迁移/种子 → 重启 celery
+#   3) --plugin：容器内可编辑安装二开插件 → xadmin package install 注册/迁移/种子 → 重启 celery
 #   4) 启动前端 dev server（存在 ../xadmin-client 时；Ctrl+C 仅退出前端）
 #
 # 插件容器内可见性：仓库内插件由 ./:/data/xadmin-server 直接可见；仓外插件自动生成
@@ -48,9 +48,9 @@ usage() {
   --with-demo       初始化后追加演示数据（组织 / 审批 / 表单 / 聊天 / 知识库等，耗时约 1-2 分钟）
   --backend-only    仅启动后端，不启动前端 dev server
   --hot             开发热加载（DEBUG=true，web 容器改后端代码自动重载；celery/beat 与配置变更仍需 restart）
-  --plugin <path>   安装并启用二开插件（含 plugin.json 的插件根；可重复多次；支持仓外路径）
+  --plugin <path>   安装并启用二开插件（含 xadmin.json 的插件根；可重复多次；支持仓外路径）
                     仓外插件自动生成临时 compose override（读写 bind mount，退出时清理）并追加 -f
-                    流程：server/celery×3 容器内可编辑安装 → plugin_install 注册/迁移/种子 → 重启 celery
+                    流程：server/celery×3 容器内可编辑安装 → xadmin package install 注册/迁移/种子 → 重启 celery
   --plugin-dry-run  只打印 --plugin 将执行的命令（不启动容器、不装包、不改配置；用于 CI / 文档验证）
   -h, --help        显示本帮助
 EOF
@@ -104,10 +104,10 @@ container_path() {
   printf '%s/%s' "$CONTAINER_REPO" "${1#"$REPO_ROOT"/}"
 }
 
-# 定位插件清单：清单与插件 apps.py 同级，故兼容 <插件根>/plugin.json 与 <插件根>/<包>/plugin.json
+# 定位插件清单：清单与插件 apps.py 同级，故兼容 <插件根>/xadmin.json 与 <插件根>/<包>/xadmin.json
 find_manifest() {
   local dir="$1" candidate
-  for candidate in "$dir/plugin.json" "$dir"/*/plugin.json; do
+  for candidate in "$dir/xadmin.json" "$dir"/*/xadmin.json; do
     if [ -f "$candidate" ]; then
       printf '%s' "$candidate"
       return 0
@@ -135,10 +135,10 @@ resolve_plugins() {
     raw="${PLUGINS[$index]}"
     if [ -d "$raw" ]; then
       abs="$(cd "$raw" && pwd -P)"
-    elif [ -f "$raw" ] && [ "$(basename "$raw")" = "plugin.json" ]; then
+    elif [ -f "$raw" ] && [ "$(basename "$raw")" = "xadmin.json" ]; then
       abs="$(cd "$(dirname "$raw")" && pwd -P)"
     else
-      die "插件路径不存在或不是插件根：${raw}（骨架可用 python manage.py plugin_create <name> 生成）"
+      die "插件路径不存在或不是插件根：${raw}（骨架可用 python manage.py xadmin package create <name> 生成）"
     fi
     if [ "$abs" = "$REPO_ROOT" ]; then
       die "插件路径不能是仓库根：$raw"
@@ -146,16 +146,16 @@ resolve_plugins() {
     manifest="$(find_manifest "$abs" || true)"
     if [ -z "$manifest" ]; then
       if [ "$PLUGIN_DRY_RUN" = "1" ]; then
-        echo "[dev-up] 警告：$abs 下未找到 plugin.json（清单须与插件 apps.py 同级）；dry-run 继续，按目录名推导 app id" >&2
+        echo "[dev-up] 警告：$abs 下未找到 xadmin.json（清单须与插件 apps.py 同级）；dry-run 继续，按目录名推导 app id" >&2
       else
-        die "插件目录缺少 plugin.json：$abs
+        die "插件目录缺少 xadmin.json：$abs
   清单须与插件 apps.py 同级（字段见 docs/guide/plugin-development.md）；
-  python manage.py plugin_create <name> 生成的骨架自带清单，plugin_install 也依赖它。"
+  python manage.py xadmin package create <name> 生成的骨架自带清单，安装也依赖它。"
       fi
     fi
     id="$(plugin_app_id "$manifest" "$(basename "$abs")")"
     if [ -z "$id" ]; then
-      die "无法推导插件 app id：${raw}（请在 plugin.json 声明 id）"
+      die "无法推导插件 app id：${raw}（请在 xadmin.json 声明 id）"
     fi
     case "$abs" in
       "$REPO_ROOT"/*)
@@ -176,7 +176,7 @@ resolve_plugins() {
 }
 
 # 容器内可编辑安装命令（uv 优先，缺 uv 回落 pip；可用环境变量 XADMIN_PLUGIN_INSTALL_CMD 覆盖，{path} 为容器内路径）
-plugin_install_line() {
+plugin_editable_install_cmd() {
   local cpath="$1"
   if [ -n "${XADMIN_PLUGIN_INSTALL_CMD:-}" ]; then
     printf '%s' "${XADMIN_PLUGIN_INSTALL_CMD//\{path\}/$cpath}"
@@ -274,7 +274,7 @@ print_plugin_plan() {
     plugin_override_content | sed 's/^/  /'
   fi
   for index in "${!PLUGIN_PATHS[@]}"; do
-    line="$(plugin_install_line "${PLUGIN_PATHS[$index]}")"
+    line="$(plugin_editable_install_cmd "${PLUGIN_PATHS[$index]}")"
     echo "[dev-up] 插件 $((index + 1))/${#PLUGIN_PATHS[@]}：${PLUGIN_IDS[$index]}"
     echo "  宿主路径: ${PLUGIN_DIRS[$index]}"
     echo "  容器路径: ${PLUGIN_PATHS[$index]}"
@@ -287,7 +287,7 @@ print_plugin_plan() {
       echo "     docker exec ${cont} bash -c \"${line}\""
     done
     echo "  2) 注册 XADMIN_APPS / 迁移 / 种子 / 自检:"
-    echo "     docker exec xadmin-server python manage.py plugin_install ${PLUGIN_PATHS[$index]} --no-install"
+    echo "     docker exec xadmin-server python manage.py xadmin package install ${PLUGIN_PATHS[$index]} --no-install"
     echo "  3) 重启 celery 三件套:"
     echo "     docker restart ${CELERY_CONTAINERS[*]}"
   done
@@ -303,7 +303,7 @@ print_plugin_hints() {
   fi
   echo "[dev-up] 插件已安装：${PLUGIN_IDS[*]}"
   echo "[dev-up] 插件页：前端 http://127.0.0.1:8848 的插件菜单（种子 component 形如 extensions/<前端扩展目录>/index，"
-  echo "[dev-up]         授权后可见）；后端 API 前缀见插件 config.py，模块开关核对: docker exec xadmin-server python manage.py modules"
+  echo "[dev-up]         授权后可见）；后端 API 前缀见插件 config.py，模块开关核对: docker exec xadmin-server python manage.py xadmin module list"
   echo "[dev-up] 热加载边界：--hot 只让 web（gunicorn）随 .py 变更重载；插件路由 / 模块声明 / XADMIN_APPS 与 celery 任务变更须重启进程"
   echo "[dev-up] 已重启 ${CELERY_CONTAINERS[*]}；${server_note}"
   for index in "${!PLUGIN_IDS[@]}"; do
@@ -312,20 +312,20 @@ print_plugin_hints() {
   done
 }
 
-# 真实安装流程：四个容器各装一次 → plugin_install --no-install → 重启 celery 三件套
+# 真实安装流程：四个容器各装一次 → xadmin package install --no-install → 重启 celery 三件套
 install_plugins() {
   local index cont line cpath
   for index in "${!PLUGIN_PATHS[@]}"; do
     cpath="${PLUGIN_PATHS[$index]}"
     echo "[dev-up] 插件 $((index + 1))/${#PLUGIN_PATHS[@]}：${PLUGIN_IDS[$index]}（${cpath}）"
-    line="$(plugin_install_line "$cpath")"
+    line="$(plugin_editable_install_cmd "$cpath")"
     for cont in "${PLUGIN_CONTAINERS[@]}"; do
       echo "[dev-up]   ${cont}: 可编辑安装"
       docker exec "$cont" bash -c "$line"
     done
     echo "[dev-up]   注册 XADMIN_APPS / 迁移 / 种子 / 自检..."
-    if ! docker exec xadmin-server python manage.py plugin_install "$cpath" --no-install; then
-      echo "[dev-up] 警告：plugin_install 未全部成功（见上方输出）；修复后重跑本脚本或手工执行同一条命令" >&2
+    if ! docker exec xadmin-server python manage.py xadmin package install "$cpath" --no-install; then
+      echo "[dev-up] 警告：xadmin package install 未全部成功（见上方输出）；修复后重跑本脚本或手工执行同一条命令" >&2
     fi
   done
   echo "[dev-up] 重启 celery 三件套使插件任务与模块声明生效..."

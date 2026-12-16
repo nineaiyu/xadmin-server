@@ -93,7 +93,7 @@ def _assert_python_compiles(target: Path) -> None:
     assert result.returncode == 0, result.stdout + result.stderr
 
 
-def test_names_shared_with_plugin_create():
+def test_names_shared_with_scaffold():
     names = parse_names("my-plugin")
     assert names.package == "my_plugin"
     assert names.component == "MyPlugin"
@@ -107,7 +107,7 @@ def test_dry_run_prints_plan_without_writing(workspace):
 
     assert code == 0
     assert "预览模式" in stdout
-    assert "plugin_install" in stdout
+    assert "xadmin package install" in stdout
     assert "load_init_json" in stdout
     assert "pnpm dev" in stdout
     assert str(package_root / "pyproject.toml") in stdout
@@ -146,7 +146,7 @@ def test_default_layout_uses_v2_manifest(workspace):
     assert "PluginNote" not in (package / "models.py").read_text(encoding="utf-8")
     assert "xadmin package create" in (package_root / "README.md").read_text(encoding="utf-8")
     assert "plugin.json" not in (package_root / "README.md").read_text(encoding="utf-8")
-    assert "plugin_install" in output
+    assert "xadmin package install" in output
     assert "已写入" in output
 
     manifest = _load_json(package / "xadmin.json")
@@ -166,7 +166,13 @@ def test_default_layout_uses_v2_manifest(workspace):
     assert module["owner"] == "my_plugin"
     assert module["menus"] == ["MyPlugin"]
     assert module["routes"] == ["^/api/my_plugin/"]
-    assert manifest["backend"] == {"apps": ["my_plugin"], "settingsSchema": ""}
+    assert manifest["backend"] == {
+        "apps": ["my_plugin"],
+        "settingsSchema": "",
+        "appConfigs": [],
+        "assembly": "manual",
+        "order": 0,
+    }
     assert manifest["frontend"] == {
         "package": "",
         "mode": "bundled",

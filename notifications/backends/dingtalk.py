@@ -10,8 +10,8 @@ from typing import Any
 
 from django.conf import settings
 
+from common.contracts import DingTalkClient, ImSdkError
 from common.utils import get_logger
-from integrations.sdk.im import dingtalk as dingtalk_sdk
 
 from .im_base import ImBindingBackend
 
@@ -44,12 +44,12 @@ class DingTalk(ImBindingBackend):
         accounts, __, __ = self.get_accounts(users)
         if not accounts:
             return
-        client = dingtalk_sdk.DingTalkClient(self.get_credentials())
+        client = DingTalkClient(self.get_credentials())
         userids = []
         for union_id, __user in accounts:
             try:
                 userids.append(client.get_userid_by_unionid(union_id))
-            except dingtalk_sdk.ImSdkError as exc:
+            except ImSdkError as exc:
                 # 单用户换算失败（不在企业内等）不影响其余收件人
                 logger.warning("dingtalk unionid resolve failed: %s", exc)
         content = f"{subject}\n{message}" if subject else message

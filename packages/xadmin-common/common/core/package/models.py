@@ -37,14 +37,18 @@ class ModuleDeclaration:
     menus: tuple[str, ...] = ()
     permissions: tuple[str, ...] = ()
     owner: str = ""
+    note: str = ""
 
 
 @dataclass(frozen=True)
 class BackendDeclaration:
-    """后端声明：Django app 列表与配置 Schema 路径。"""
+    """后端声明：Django app 列表、配置 Schema 与官方装配元数据。"""
 
     apps: tuple[str, ...] = ()
     settings_schema: str = ""
+    app_configs: tuple[str, ...] = ()
+    assembly: str = "manual"
+    order: int = 0
 
 
 @dataclass(frozen=True)
@@ -105,6 +109,7 @@ def _module_dict(module: ModuleDeclaration) -> dict[str, Any]:
         "menus": list(module.menus),
         "permissions": list(module.permissions),
         "owner": module.owner,
+        "note": module.note,
     }
 
 
@@ -129,6 +134,9 @@ def manifest_to_dict(manifest: PackageManifest) -> dict[str, Any]:
         "backend": {
             "apps": list(manifest.backend.apps),
             "settingsSchema": manifest.backend.settings_schema,
+            "appConfigs": list(manifest.backend.app_configs),
+            "assembly": manifest.backend.assembly,
+            "order": manifest.backend.order,
         },
         "frontend": {
             "package": manifest.frontend.package,

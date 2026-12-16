@@ -107,7 +107,7 @@ class LdapServerSettingViewSet(BaseSettingViewSet):
         同步开关 / 缺失成员策略 / 周期任务调度状态 + 最近若干轮同步摘要
         （``LDAP:sync`` 审计），用于确认目录同步是否真在跑。
         """
-        from audit.services import OperationLog
+        from audit.contracts import OperationLog
         from identity.ldap.sync import get_group_role_map
 
         rows = (

@@ -1,0 +1,200 @@
+{
+  "schemaVersion": 2,
+  "id": "identity",
+  "name": "身份与权限",
+  "version": "1.0.0",
+  "kind": "official",
+  "description": "身份与访问控制（用户/角色/部门/菜单/数据权限与开放平台）",
+  "host": ">=5.1,<6",
+  "sdk": {
+    "backend": ">=1,<2",
+    "frontend": "^1"
+  },
+  "requires": [],
+  "contracts": {
+    "provides": [
+      {
+        "name": "UserInfo",
+        "version": "1"
+      },
+      {
+        "name": "DeptInfo",
+        "version": "1"
+      },
+      {
+        "name": "UserRole",
+        "version": "1"
+      },
+      {
+        "name": "PersonalAccessToken",
+        "version": "1"
+      },
+      {
+        "name": "get_active_superuser_queryset",
+        "version": "1"
+      },
+      {
+        "name": "publish_api_quota_warning",
+        "version": "1"
+      },
+      {
+        "name": "apply_grant_fields",
+        "version": "1"
+      },
+      {
+        "name": "apply_grant_row_scope",
+        "version": "1"
+      },
+      {
+        "name": "application_of_request",
+        "version": "1"
+      },
+      {
+        "name": "enforce_application_grant",
+        "version": "1"
+      },
+      {
+        "name": "resolve_request_menu_pk",
+        "version": "1"
+      },
+      {
+        "name": "evaluate_login_policy_for_request",
+        "version": "1"
+      },
+      {
+        "name": "is_login_mfa_required",
+        "version": "1"
+      },
+      {
+        "name": "get_login_mfa_methods",
+        "version": "1"
+      }
+    ],
+    "requires": []
+  },
+  "modules": [
+    {
+      "id": "core_auth",
+      "name": "身份与访问（登录/注册/重置/会话/MFA/第三方登录）",
+      "level": "core",
+      "depends": [
+        "core_config",
+        "core_rbac"
+      ],
+      "menus": [],
+      "permissions": [],
+      "routes": [],
+      "ws": [],
+      "note": "",
+      "owner": "identity"
+    },
+    {
+      "id": "core_rbac",
+      "name": "组织与权限（用户/角色/菜单/部门/字典/数据与字段权限）",
+      "level": "core",
+      "depends": [],
+      "menus": [],
+      "permissions": [],
+      "routes": [],
+      "ws": [],
+      "note": "",
+      "owner": "identity"
+    },
+    {
+      "id": "core_open_credential",
+      "name": "个人访问令牌（PAT，个人凭证）",
+      "level": "core",
+      "depends": [
+        "core_auth",
+        "core_rbac"
+      ],
+      "menus": [],
+      "permissions": [],
+      "routes": [],
+      "ws": [],
+      "note": "",
+      "owner": "identity"
+    },
+    {
+      "id": "ldap",
+      "name": "目录同步（LDAP/AD）",
+      "level": "standard",
+      "depends": [
+        "core_auth",
+        "core_config",
+        "core_log",
+        "core_notify",
+        "core_rbac"
+      ],
+      "menus": [
+        "SettingLdap"
+      ],
+      "permissions": [],
+      "routes": [
+        "^/api/settings/ldap"
+      ],
+      "ws": [],
+      "note": "模块控制页面与接口可达；是否真正启用目录同步由 LDAP_AUTH_ENABLED 决定",
+      "owner": "identity"
+    },
+    {
+      "id": "open_platform",
+      "name": "开放平台（API 应用 + OAuth 授权码）",
+      "level": "optional",
+      "depends": [
+        "core_auth",
+        "core_log",
+        "core_open_credential",
+        "core_rbac"
+      ],
+      "menus": [
+        "IntegrationApiApp"
+      ],
+      "permissions": [],
+      "routes": [
+        "^/api/identity/api-applications",
+        "^/api/identity/open/"
+      ],
+      "ws": [],
+      "note": "个人访问令牌（PAT）属内核，不随本模块关闭",
+      "owner": "identity"
+    },
+    {
+      "id": "scim",
+      "name": "SCIM 2.0 目录同步",
+      "level": "optional",
+      "depends": [
+        "core_auth",
+        "core_config",
+        "core_log",
+        "core_rbac"
+      ],
+      "menus": [],
+      "permissions": [],
+      "routes": [
+        "^/api/scim/v2/"
+      ],
+      "ws": [],
+      "note": "",
+      "owner": "identity"
+    }
+  ],
+  "backend": {
+    "apps": [
+      "identity"
+    ],
+    "appConfigs": [
+      "identity.apps.IdentityConfig"
+    ],
+    "assembly": "core",
+    "order": 10
+  },
+  "frontend": {},
+  "seeds": [
+    "seeds"
+  ],
+  "data": {
+    "retention": "keep-on-disable",
+    "purge": "explicit"
+  }
+}

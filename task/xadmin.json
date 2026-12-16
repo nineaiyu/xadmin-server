@@ -1,0 +1,95 @@
+{
+  "schemaVersion": 2,
+  "id": "task",
+  "name": "任务与事件",
+  "version": "1.0.0",
+  "kind": "official",
+  "description": "异步任务记录、导入导出下载中心、定时任务与出站 Webhook",
+  "host": ">=5.1,<6",
+  "sdk": {
+    "backend": ">=1,<2",
+    "frontend": "^1"
+  },
+  "requires": [],
+  "contracts": {
+    "provides": [
+      {
+        "name": "emit_webhook_event",
+        "version": "1"
+      }
+    ],
+    "requires": []
+  },
+  "modules": [
+    {
+      "id": "task_center",
+      "name": "任务与下载中心（定时任务/任务中心/导入导出记录）",
+      "level": "standard",
+      "depends": [
+        "core_file",
+        "core_notify",
+        "core_rbac"
+      ],
+      "menus": [
+        "SystemTask",
+        "SystemTaskCrontab",
+        "SystemTaskInterval",
+        "SystemTaskExecution",
+        "SystemExportRecord"
+      ],
+      "permissions": [],
+      "routes": [
+        "^/api/task/exports",
+        "^/api/task/imports",
+        "^/api/task/import-templates",
+        "^/api/task/periodic",
+        "^/api/task/crontab",
+        "^/api/task/executions",
+        "^/api/task/interval",
+        "^/api/task/unified"
+      ],
+      "ws": [],
+      "note": "与 webhook 拆分：停用本模块不影响出站 Webhook，反之亦然",
+      "owner": "task"
+    },
+    {
+      "id": "webhook",
+      "name": "事件订阅（出站 Webhook）",
+      "level": "optional",
+      "depends": [
+        "core_config",
+        "core_notify",
+        "core_rbac"
+      ],
+      "menus": [
+        "WebhookSubscription",
+        "WebhookDelivery"
+      ],
+      "permissions": [],
+      "routes": [
+        "^/api/task/webhooks/"
+      ],
+      "ws": [],
+      "note": "",
+      "owner": "task"
+    }
+  ],
+  "backend": {
+    "apps": [
+      "task"
+    ],
+    "appConfigs": [
+      "task.apps.TaskConfig"
+    ],
+    "assembly": "core",
+    "order": 40
+  },
+  "frontend": {},
+  "seeds": [
+    "seeds"
+  ],
+  "data": {
+    "retention": "keep-on-disable",
+    "purge": "explicit"
+  }
+}

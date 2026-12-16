@@ -148,7 +148,7 @@ def collect_error_events(range_key: Any = DEFAULT_EVENT_RANGE, limit: Any = EVEN
 
 def collect_task_events(range_key: Any = DEFAULT_EVENT_RANGE, limit: Any = EVENT_LIMIT, offset: Any = 0) -> Any:
     """任务失败事件（FAILURE / REVOKED 终态明细）。"""
-    from task.services import TaskExecution
+    from task.contracts import TaskExecution
 
     deadline = timezone.now() - datetime.timedelta(seconds=EVENT_RANGES.get(range_key, 86400))
     queryset = TaskExecution.objects.filter(

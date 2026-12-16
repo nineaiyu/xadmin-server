@@ -24,6 +24,10 @@ requires-python = ">=3.14"
 # 宿主提供 Django / DRF 与框架内核（common）：插件不重复声明宿主依赖
 dependencies = []
 
+[project.entry-points."xadmin.packages"]
+# 条目名 = 包 id（与 xadmin.json 的 id 一致）；条目值 = 统一包清单提供方（返回包内 xadmin.json 路径）
+xadmin_demo_plugin = "xadmin_demo_plugin:package_manifest"
+
 [project.entry-points."xadmin.contracts"]
 # 条目名 = 契约名（必须在 packages/xadmin-common/common/contracts.py 白名单内，白名单外名字启动期报错）；
 # 条目值 = 提供方对象（pkg.mod:attr）。装配点：common/apps.py 的 ready()。

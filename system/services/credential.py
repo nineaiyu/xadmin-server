@@ -141,7 +141,7 @@ def _last_rotated_times(keys: Any) -> dict[str, Any]:
     """
     import json
 
-    from audit.services import OperationLog
+    from audit.contracts import OperationLog
 
     result: dict[str, Any] = {key: None for key in keys}
     if not result:
@@ -183,7 +183,7 @@ def write_credential_audit(detail: dict[str, Any], user: Any = None) -> None:
     落库统一走 :func:`audit.services.record`（changes 序列化/截断、creator
     解析、异常只告警均内建）；本函数保留签名作为薄委托，调用面不变。
     """
-    from audit.services import record
+    from audit.contracts import record
 
     ok_code = API_SUCCESS_CODE if detail.get("ok", True) else 1001
     record(

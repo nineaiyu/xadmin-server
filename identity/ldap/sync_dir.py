@@ -13,7 +13,7 @@ from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 
-from audit.services import OperationLog
+from audit.contracts import OperationLog
 from common.utils import get_logger
 from identity.ldap.client import (
     entry_to_attrs,

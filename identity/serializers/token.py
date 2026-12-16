@@ -216,7 +216,7 @@ class ApiApplicationSerializer(BaseModelSerializer):
 
     def validate_callback_urls(self, value: Any) -> Any:
         """回调地址写入校验：https 强制（loopback http 例外），复用 webhook 同口径。"""
-        from task.services import validate_url
+        from task.contracts import validate_url
 
         if not isinstance(value, list):
             raise serializers.ValidationError(_("Callback urls must be a list"))

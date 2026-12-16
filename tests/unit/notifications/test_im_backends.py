@@ -403,10 +403,10 @@ class TestBindingAccounts:
                 "asyncsend_v2": {"errcode": 0, "task_id": 1},
             }
         )
-        from integrations.sdk.im import dingtalk as dingtalk_sdk
+        from notifications.backends import dingtalk as dingtalk_backend
 
         monkeypatch.setattr(
-            dingtalk_sdk,
+            dingtalk_backend,
             "DingTalkClient",
             lambda credentials, http_client=None: DingTalkClient(credentials, http_client=http),
         )
@@ -424,10 +424,12 @@ class TestBindingAccounts:
                 "message/send": {"errcode": 0},
             }
         )
-        from integrations.sdk.im import wecom as wecom_sdk
+        from notifications.backends import wecom as wecom_backend
 
         monkeypatch.setattr(
-            wecom_sdk, "WeComClient", lambda credentials, http_client=None: WeComClient(credentials, http_client=http)
+            wecom_backend,
+            "WeComClient",
+            lambda credentials, http_client=None: WeComClient(credentials, http_client=http),
         )
         WeCom().send_msg([normal_user], "正文", subject="标题")
         send_call = next(c for c in http.calls if "message/send" in c[1])
@@ -436,10 +438,12 @@ class TestBindingAccounts:
     def test_send_skipped_when_no_binding(self, settings, im_providers, normal_user, monkeypatch):
         enable_all_channels(settings)
         http = StubHttp({})
-        from integrations.sdk.im import wecom as wecom_sdk
+        from notifications.backends import wecom as wecom_backend
 
         monkeypatch.setattr(
-            wecom_sdk, "WeComClient", lambda credentials, http_client=None: WeComClient(credentials, http_client=http)
+            wecom_backend,
+            "WeComClient",
+            lambda credentials, http_client=None: WeComClient(credentials, http_client=http),
         )
         WeCom().send_msg([normal_user], "正文")  # 无绑定：不产生任何 http 调用
         assert http.calls == []
@@ -453,10 +457,10 @@ class TestBindingAccounts:
                 "im/v1/messages": {"code": 0},
             }
         )
-        from integrations.sdk.im import feishu as feishu_sdk
+        from notifications.backends import feishu as feishu_backend
 
         monkeypatch.setattr(
-            feishu_sdk,
+            feishu_backend,
             "FeishuClient",
             lambda credentials, http_client=None: FeishuClient(credentials, http_client=http),
         )

@@ -25,13 +25,13 @@ from typing import Any
 from django.db.models import Q, QuerySet
 from django.utils.translation import gettext_lazy as _
 
-from audit.services import OperationLog
+from audit.contracts import OperationLog
 from common.core.filter import get_filter_queryset
 from common.core.mask import apply_output_mask
 from common.core.permission import get_menu_pk, get_user_field_queryset_for_menus, get_user_permission
 from common.settings_contract import kernel_required_setting
-from file.services import UploadFile
-from identity.services import DeptInfo, Post, UserInfo
+from file.contracts import UploadFile
+from identity.contracts import DeptInfo, Post, UserInfo
 from server.utils import get_current_request
 from system.models import Menu, Tag
 

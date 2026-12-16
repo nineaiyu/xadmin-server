@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""统一插件 CLI（xadmin package list/show/validate/adopt/migrate-plugin）单测：JSON 协议、退出码与写盘行为。"""
+"""统一插件 CLI（xadmin package list/show/validate）单测：JSON 协议、退出码与写盘行为。"""
 
 import io
 import json
@@ -14,9 +14,6 @@ from common.core.package import (
     PackageManifest,
     PackageRecord,
     Problem,
-    load_package_manifest,
-    manifest_to_dict,
-    validate_package_manifest,
 )
 from devtools.services.xadmin_cli import package as cli_package
 
@@ -65,7 +62,7 @@ def _make_record(
         requires=tuple(requires),
         modules=tuple(modules),
         backend=BackendDeclaration(apps=tuple(apps) if apps is not None else (package_id.replace("-", "_"),)),
-        seeds=("seeds",) if source == "legacy-app" else (),
+        seeds=("seeds",),
     )
     return PackageRecord(
         manifest=manifest,
@@ -85,35 +82,9 @@ def _patch_registry(monkeypatch, records, problems=None):
     monkeypatch.setattr(cli_package, "validate_package_registry", fake_validate)
 
 
-def _patch_legacy(monkeypatch, manifests):
-    monkeypatch.setattr(cli_package, "legacy_builtin_manifests", lambda: list(manifests))
-
-
 def _write_manifest(path, payload):
     path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
     return path
-
-
-def _legacy_manifest():
-    return PackageManifest(
-        id="legacy-demo",
-        name="Legacy Demo",
-        version="5.1.1",
-        kind="official",
-        description="内置示例 app",
-        modules=(
-            ModuleDeclaration(id="core_auth", name="认证", level="core", owner="legacy_demo"),
-            ModuleDeclaration(
-                id="core_rbac",
-                name="权限",
-                level="standard",
-                depends=("core_auth",),
-                owner="legacy_demo",
-            ),
-        ),
-        backend=BackendDeclaration(apps=("legacy_demo",)),
-        seeds=("seeds",),
-    )
 
 
 # ---------------------------------------------------------------- list
@@ -154,8 +125,8 @@ def test_list_json_real_discovery_smoke():
 def test_list_json_kind_and_source_filters(monkeypatch):
     records = [
         _make_record("acme-official", kind="official", source="xadmin.json"),
-        _make_record("acme-third", kind="third-party", source="v1-legacy"),
-        _make_record("identity", kind="official", source="legacy-app"),
+        _make_record("acme-third", kind="third-party", source="xadmin.json"),
+        _make_record("identity", kind="official", source="xadmin.json"),
     ]
     _patch_registry(monkeypatch, records)
 
@@ -166,22 +137,14 @@ def test_list_json_kind_and_source_filters(monkeypatch):
     assert payload["count"] == 2
     assert {item["id"] for item in payload["packages"]} == {"acme-official", "identity"}
 
-    code, stdout, _stderr = _run("package", "list", "--json", "--source", "v1-legacy")
+    code, stdout, _stderr = _run("package", "list", "--json", "--source", "xadmin.json")
     payload = json.loads(stdout)
     assert code == 0
-    assert [item["id"] for item in payload["packages"]] == ["acme-third"]
-
-    code, stdout, _stderr = _run("package", "list", "--json", "--source", "legacy-app")
-    payload = json.loads(stdout)
-    assert [item["id"] for item in payload["packages"]] == ["identity"]
+    assert {item["id"] for item in payload["packages"]} == {"acme-official", "acme-third", "identity"}
 
     code, stdout, _stderr = _run("package", "list", "--json", "--kind", "official", "--source", "xadmin.json")
     payload = json.loads(stdout)
-    assert [item["id"] for item in payload["packages"]] == ["acme-official"]
-
-    code, stdout, _stderr = _run("package", "list", "--json", "--source", "builtin-legacy")
-    payload = json.loads(stdout)
-    assert [item["id"] for item in payload["packages"]] == ["identity"]
+    assert {item["id"] for item in payload["packages"]} == {"acme-official", "identity"}
 
 
 def test_list_problems_make_ok_false_and_exit_one(monkeypatch):
@@ -219,7 +182,7 @@ def test_list_problems_make_ok_false_and_exit_one(monkeypatch):
 def test_list_human_table_and_empty_hint(monkeypatch):
     records = [
         _make_record("acme-official", kind="official", source="xadmin.json", modules=(ModuleDeclaration(id="m1"),)),
-        _make_record("acme-third", kind="third-party", source="v1-legacy", registered=False),
+        _make_record("acme-third", kind="third-party", source="xadmin.json", registered=False),
     ]
     _patch_registry(monkeypatch, records)
 
@@ -239,6 +202,7 @@ def test_list_human_table_and_empty_hint(monkeypatch):
     code, stdout, _stderr = _run("package", "list")
     assert code == 0
     assert "未发现" in stdout
+    assert "adopt" not in stdout
 
 
 # ---------------------------------------------------------------- show
@@ -407,131 +371,6 @@ def test_validate_registry_host_option_and_empty(monkeypatch):
     assert json.loads(stdout) == {"ok": True, "checked": 0, "problems": []}
 
 
-# ---------------------------------------------------------------- adopt
-
-
-def test_adopt_json_preview(monkeypatch):
-    _patch_legacy(monkeypatch, [_legacy_manifest()])
-
-    code, stdout, _stderr = _run("package", "adopt", "legacy-demo", "--json")
-
-    assert code == 0
-    payload = json.loads(stdout)
-    assert payload["ok"] is True
-    assert payload["package_id"] == "legacy-demo"
-    assert payload["written"] is None
-    assert payload["problems"] == []
-    manifest = payload["manifest"]
-    assert manifest["schemaVersion"] == 2
-    assert manifest["id"] == "legacy-demo"
-    assert manifest["name"] == "Legacy Demo"
-    assert manifest["version"] == "5.1.1"
-    assert manifest["kind"] == "official"
-    assert manifest["backend"]["apps"] == ["legacy_demo"]
-    assert [item["id"] for item in manifest["modules"]] == ["core_auth", "core_rbac"]
-    assert manifest["modules"][1]["depends"] == ["core_auth"]
-    assert manifest["seeds"] == ["seeds"]
-    assert "root" not in manifest
-
-
-def test_adopt_human_preview_prints_summary_and_json(monkeypatch):
-    _patch_legacy(monkeypatch, [_legacy_manifest()])
-
-    code, stdout, _stderr = _run("package", "adopt", "legacy-demo")
-
-    assert code == 0
-    assert "清单草案摘要" in stdout
-    assert "legacy-demo" in stdout
-    assert "预览模式" in stdout
-    manifest = json.loads(stdout[stdout.index("{") :])
-    assert manifest["id"] == "legacy-demo"
-    assert manifest["backend"]["apps"] == ["legacy_demo"]
-
-
-def test_adopt_output_writes_reloadable_manifest(monkeypatch, tmp_path):
-    manifest = _legacy_manifest()
-    _patch_legacy(monkeypatch, [manifest])
-    target = tmp_path / "xadmin.json"
-
-    code, stdout, _stderr = _run("package", "adopt", "legacy-demo", "--output", str(target), "--json")
-
-    assert code == 0
-    payload = json.loads(stdout)
-    assert payload["ok"] is True
-    assert payload["written"] == str(target)
-    assert target.is_file()
-    loaded = load_package_manifest(target)
-    assert loaded.id == "legacy-demo"
-    assert manifest_to_dict(loaded) == payload["manifest"]
-    assert validate_package_manifest(loaded, host_version="5.1.0") == []
-
-
-def test_adopt_human_output_reports_written_path(monkeypatch, tmp_path):
-    _patch_legacy(monkeypatch, [_legacy_manifest()])
-    target = tmp_path / "human.json"
-
-    code, stdout, _stderr = _run("package", "adopt", "legacy-demo", "--output", str(target))
-
-    assert code == 0
-    assert "已写入" in stdout
-    assert str(target) in stdout
-    assert "legacy-demo" in stdout
-    assert target.is_file()
-
-
-def test_adopt_refuses_existing_output_and_force_overwrites(monkeypatch, tmp_path):
-    _patch_legacy(monkeypatch, [_legacy_manifest()])
-    target = tmp_path / "xadmin.json"
-    target.write_text("existing-content", encoding="utf-8")
-
-    code, stdout, stderr = _run("package", "adopt", "legacy-demo", "--output", str(target), "--json")
-    assert code == 1
-    payload = json.loads(stdout)
-    assert payload["ok"] is False
-    assert payload["written"] is None
-    assert payload["problems"][0]["code"] == "XADM-PKG-301"
-    assert target.read_text(encoding="utf-8") == "existing-content"
-    assert "XADM-PKG-301" in stderr
-
-    code, stdout, _stderr = _run("package", "adopt", "legacy-demo", "--output", str(target), "--force", "--json")
-    assert code == 0
-    payload = json.loads(stdout)
-    assert payload["written"] == str(target)
-    assert json.loads(target.read_text(encoding="utf-8"))["id"] == "legacy-demo"
-
-
-def test_adopt_write_failure_reports_generic_problem(monkeypatch, tmp_path):
-    _patch_legacy(monkeypatch, [_legacy_manifest()])
-
-    code, stdout, _stderr = _run("package", "adopt", "legacy-demo", "--output", str(tmp_path), "--force", "--json")
-
-    assert code == 1
-    payload = json.loads(stdout)
-    assert payload["ok"] is False
-    assert payload["written"] is None
-    assert payload["problems"][0]["code"] == "XADM-PKG-001"
-
-
-def test_adopt_unknown_app_returns_301(monkeypatch):
-    _patch_legacy(monkeypatch, [])
-
-    code, stdout, stderr = _run("package", "adopt", "ghost-app", "--json")
-    assert code == 1
-    payload = json.loads(stdout)
-    assert payload["ok"] is False
-    assert payload["package_id"] == "ghost-app"
-    assert payload["manifest"] is None
-    assert payload["written"] is None
-    assert payload["problems"][0]["code"] == "XADM-PKG-301"
-    assert payload["problems"][0]["package"] == "ghost-app"
-    assert "XADM-PKG-301" in stderr
-
-    code, stdout, stderr = _run("package", "adopt", "ghost-app")
-    assert code == 1
-    assert stdout == ""
-    assert "XADM-PKG-301" in stderr
-
-
 def test_usage_errors_raise_command_error():
     with pytest.raises(CommandError):
         call_command("xadmin", "package", "show", stdout=io.StringIO(), stderr=io.StringIO())
@@ -541,196 +380,14 @@ def test_usage_errors_raise_command_error():
         call_command("xadmin", stdout=io.StringIO(), stderr=io.StringIO())
 
 
-# ---------------------------------------------------------------- migrate-plugin
-
-MIGRATE_V1_PAYLOAD = {
-    "id": "my_plugin",
-    "name": "My Plugin",
-    "version": "0.1.0",
-    "description": "演示插件",
-    "host": ">=5.0",
-    "apps": ["my_plugin"],
-    "frontend": {"extensions": "my-plugin"},
-    "contracts": ["guarded_models"],
-    "modules": ["my_plugin"],
-    "requires": [],
-}
-
-
-def _write_v1_plugin(root, payload=None, *, with_seeds=True):
-    directory = root / "my_plugin"
-    directory.mkdir(parents=True, exist_ok=True)
-    (directory / "plugin.json").write_text(
-        json.dumps(payload if payload is not None else MIGRATE_V1_PAYLOAD, ensure_ascii=False),
-        encoding="utf-8",
-    )
-    if with_seeds:
-        seeds = directory / "seeds"
-        seeds.mkdir()
-        (seeds / "manifest.json").write_text("{}", encoding="utf-8")
-    return directory
-
-
-def test_migrate_plugin_json_preview_maps_v1_to_v2(tmp_path):
-    directory = _write_v1_plugin(tmp_path)
-
-    code, stdout, _stderr = _run("package", "migrate-plugin", str(directory), "--json")
-
-    assert code == 0
-    payload = json.loads(stdout)
-    assert payload["ok"] is True
-    assert payload["package_id"] == "my_plugin"
-    assert payload["written"] is None
-    assert payload["problems"] == []
-    manifest = payload["manifest"]
-    assert manifest["schemaVersion"] == 2
-    assert manifest["id"] == "my_plugin"
-    assert manifest["name"] == "My Plugin"
-    assert manifest["version"] == "0.1.0"
-    assert manifest["kind"] == "third-party"
-    assert manifest["host"] == ">=5.0"
-    assert manifest["backend"]["apps"] == ["my_plugin"]
-    assert manifest["modules"][0]["id"] == "my_plugin"
-    assert manifest["modules"][0]["level"] == "optional"
-    assert manifest["contracts"]["provides"] == [{"name": "guarded_models", "version": "1"}]
-    assert manifest["frontend"]["extensions"] == "my-plugin"
-    assert manifest["seeds"] == ["seeds"]
-
-
-def test_migrate_plugin_accepts_file_and_distribution_root(tmp_path):
-    directory = _write_v1_plugin(tmp_path)
-
-    code, stdout, _stderr = _run("package", "migrate-plugin", str(directory / "plugin.json"), "--json")
-    assert code == 0
-    assert json.loads(stdout)["package_id"] == "my_plugin"
-
-    code, stdout, _stderr = _run("package", "migrate-plugin", str(tmp_path), "--json")
-    assert code == 0
-    assert json.loads(stdout)["manifest"]["backend"]["apps"] == ["my_plugin"]
-
-
-def test_migrate_plugin_output_writes_reloadable_valid_manifest(tmp_path):
-    directory = _write_v1_plugin(tmp_path)
-    target = tmp_path / "xadmin.json"
-
-    code, stdout, _stderr = _run("package", "migrate-plugin", str(directory), "--output", str(target), "--json")
-
-    assert code == 0
-    payload = json.loads(stdout)
-    assert payload["ok"] is True
-    assert payload["written"] == str(target)
-    assert target.is_file()
-    loaded = load_package_manifest(target)
-    assert loaded.id == "my_plugin"
-    assert loaded.name == "My Plugin"
-    assert loaded.backend.apps == ("my_plugin",)
-    assert loaded.frontend.extensions == "my-plugin"
-    assert loaded.seeds == ("seeds",)
-    assert loaded.modules[0].id == "my_plugin"
-    assert json.loads(target.read_text(encoding="utf-8")) == payload["manifest"]
-    assert validate_package_manifest(loaded, host_version="5.1.1", sdk_backend_version="1") == []
-
-
-def test_migrate_plugin_refuses_existing_output_and_force_overwrites(tmp_path):
-    directory = _write_v1_plugin(tmp_path)
-    target = tmp_path / "xadmin.json"
-    target.write_text("existing-content", encoding="utf-8")
-
-    code, stdout, stderr = _run("package", "migrate-plugin", str(directory), "--output", str(target), "--json")
-    assert code == 1
-    payload = json.loads(stdout)
-    assert payload["ok"] is False
-    assert payload["written"] is None
-    assert payload["problems"][0]["code"] == "XADM-PKG-301"
-    assert target.read_text(encoding="utf-8") == "existing-content"
-    assert "XADM-PKG-301" in stderr
-
-    code, stdout, _stderr = _run(
-        "package", "migrate-plugin", str(directory), "--output", str(target), "--force", "--json"
-    )
-    assert code == 0
-    payload = json.loads(stdout)
-    assert payload["written"] == str(target)
-    assert json.loads(target.read_text(encoding="utf-8"))["id"] == "my_plugin"
-
-
-def test_migrate_plugin_write_failure_reports_generic_problem(tmp_path):
-    directory = _write_v1_plugin(tmp_path)
-    target = tmp_path / "missing" / "xadmin.json"
-
-    code, stdout, _stderr = _run("package", "migrate-plugin", str(directory), "--output", str(target), "--json")
-
-    assert code == 1
-    payload = json.loads(stdout)
-    assert payload["ok"] is False
-    assert payload["written"] is None
-    assert payload["problems"][0]["code"] == "XADM-PKG-001"
-    assert not target.exists()
-    assert not target.parent.exists(), "不得自动创建不存在的父目录"
-
-
-def test_migrate_plugin_bad_v1_manifest_codes(tmp_path):
-    bad_json = tmp_path / "bad" / "plugin.json"
-    bad_json.parent.mkdir()
-    bad_json.write_text("{not json", encoding="utf-8")
-    code, stdout, stderr = _run("package", "migrate-plugin", str(bad_json), "--json")
-    assert code == 1
-    payload = json.loads(stdout)
-    assert payload["ok"] is False
-    assert payload["package_id"] == ""
-    assert payload["manifest"] is None
-    assert payload["written"] is None
-    assert payload["problems"][0]["code"] == "XADM-PKG-101"
-    assert "XADM-PKG-101" in stderr
-
-    missing_field = dict(MIGRATE_V1_PAYLOAD)
-    missing_field.pop("name")
-    directory = _write_v1_plugin(tmp_path / "missing-field", missing_field, with_seeds=False)
-    code, stdout, _stderr = _run("package", "migrate-plugin", str(directory), "--json")
-    assert code == 1
-    assert json.loads(stdout)["problems"][0]["code"] == "XADM-PKG-102"
-
-    wrong_type = {**MIGRATE_V1_PAYLOAD, "frontend": ["not-object"]}
-    directory = _write_v1_plugin(tmp_path / "wrong-type", wrong_type, with_seeds=False)
-    code, stdout, _stderr = _run("package", "migrate-plugin", str(directory), "--json")
-    assert code == 1
-    assert json.loads(stdout)["problems"][0]["code"] == "XADM-PKG-102"
-
-    code, stdout, _stderr = _run("package", "migrate-plugin", str(tmp_path / "no-such-dir"), "--json")
-    assert code == 1
-    assert json.loads(stdout)["problems"][0]["code"] == "XADM-PKG-101"
-
-
-def test_migrate_plugin_validation_problem_blocks_write(tmp_path):
-    directory = _write_v1_plugin(tmp_path, {**MIGRATE_V1_PAYLOAD, "host": ">=9,<10"})
-    target = tmp_path / "xadmin.json"
-
-    code, stdout, stderr = _run("package", "migrate-plugin", str(directory), "--output", str(target), "--json")
-
-    assert code == 1
-    payload = json.loads(stdout)
-    assert payload["ok"] is False
-    assert payload["written"] is None
-    assert payload["manifest"]["id"] == "my_plugin"
-    assert payload["problems"][0]["code"] == "XADM-PKG-206"
-    assert "XADM-PKG-206" in stderr
-    assert not target.exists()
-
-
-def test_migrate_plugin_human_preview_and_written(tmp_path):
-    directory = _write_v1_plugin(tmp_path)
-
-    code, stdout, _stderr = _run("package", "migrate-plugin", str(directory))
-    assert code == 0
-    assert "清单草案摘要" in stdout
-    assert "my_plugin" in stdout
-    assert "预览模式" in stdout
-    manifest = json.loads(stdout[stdout.index("{") :])
-    assert manifest["id"] == "my_plugin"
-
-    target = tmp_path / "written.json"
-    code, stdout, _stderr = _run("package", "migrate-plugin", str(directory), "--output", str(target))
-    assert code == 0
-    assert "已写入" in stdout
-    assert str(target) in stdout
-    assert target.is_file()
+def test_removed_legacy_actions_are_rejected():
+    for args in (
+        ("package", "adopt", "identity"),
+        ("package", "migrate-plugin", "examples/plugins/xadmin-demo-plugin"),
+    ):
+        with pytest.raises(CommandError):
+            call_command("xadmin", *args, stdout=io.StringIO(), stderr=io.StringIO())
+    with pytest.raises(CommandError):
+        call_command("xadmin", "package", "list", "--source", "v1-legacy", stdout=io.StringIO(), stderr=io.StringIO())
+    with pytest.raises(CommandError):
+        call_command("xadmin", "package", "list", "--source", "legacy-app", stdout=io.StringIO(), stderr=io.StringIO())

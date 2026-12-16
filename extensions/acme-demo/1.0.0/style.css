@@ -1,0 +1,4 @@
+/* Acme Demo runtime 扩展示例样式：仅声明无害规则，不破坏页面布局 */
+[data-xadmin-runtime-ext="acme-demo"] {
+  display: none;
+}

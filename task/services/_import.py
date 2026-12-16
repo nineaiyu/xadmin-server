@@ -35,7 +35,7 @@ def _upload_import_error_report(record: Any, user: Any, column_titles: Any, erro
 
     from django.core.files.base import ContentFile
 
-    from file.services import UploadFile
+    from file.contracts import UploadFile
     from task.utils.import_report import build_error_report
 
     fd, tmp_path = tempfile.mkstemp(suffix=".xlsx")

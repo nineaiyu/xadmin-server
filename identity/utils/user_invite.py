@@ -143,7 +143,7 @@ def accept_invite(user: Any, password: str) -> Any:
     """设置密码并完成激活；返回 ``(ok, detail)``。"""
     from identity.models import UserInfo
     from identity.serializers.user import ensure_local_password_changeable
-    from settings.utils.password import (
+    from settings.contracts import (
         check_history_password,
         check_leak_password,
         check_password_rules,

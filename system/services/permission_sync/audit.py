@@ -32,7 +32,7 @@ def audit_field_permissions(roles: Any = None) -> Any:
     """
     from django.db.models import Prefetch
 
-    from identity.services import UserRole
+    from identity.contracts import UserRole
     from system.models import FieldPermission, Menu, ModelLabelField
 
     # 绑定模型按「角色字段树根节点」一次性预取：逐菜单读 menu.model.all() 会把每个
@@ -95,7 +95,7 @@ def audit_wide_manager_grants() -> Any:
     返回 ``[(user, rule_name), ...]``（部门管理员 × 命中的宽规则名）。
     """
     from common.core.data_scope import KeyChoices
-    from identity.services import DeptInfo, DeptManagerAssignment, UserInfo
+    from identity.contracts import DeptInfo, DeptManagerAssignment, UserInfo
     from system.models import DataPermission
 
     manager_ids = set(DeptManagerAssignment.objects.values_list("user_id", flat=True))
