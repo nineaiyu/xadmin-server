@@ -26,7 +26,7 @@
 > `xadmin dev <插件目录>` 校验清单并用独立运行时管理器加载调试（`--json` 输出状态 / 扩展点 / 健康快照，
 > 不写配置不碰库）；`xadmin runtime list|status|health|enable|disable|reload|install|upgrade` 运行时插件目录托管
 > 与 `.xadminpkg` 离线包安装升级（详见 [plugin-quickstart.md](plugin-quickstart.md) 与
-> [plugin-api-reference.md](plugin-api-reference.md) §十）。清单可选声明 `permissions` 与 `sandbox` 字段。
+> [plugin-api-reference-cli.md](plugin-api-reference-cli.md) §一）。清单可选声明 `permissions` 与 `sandbox` 字段。
 
 ## 一、适用对象与前置条件
 

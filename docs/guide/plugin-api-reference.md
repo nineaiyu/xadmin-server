@@ -1,8 +1,12 @@
-# 插件运行时 API 参考（后端 SDK / 清单 / CLI / 前端 SDK）
+# 插件运行时 API 参考（后端 SDK / 清单）
 
-> 插件运行时框架的**全量 API 与命令参考**，签名、字段、问题码与退出码以代码为准。
+> 插件运行时框架的**后端稳定面、清单字段、问题码**参考，签名、字段、错误码与默认值以代码为准。
 > 架构见 [plugin-framework.md](../architecture/plugin-framework.md)；上手见 [plugin-quickstart.md](plugin-quickstart.md)；
-> 决策见 [ADR-109](../adr/ADR-109-plugin-runtime-framework.md)。
+> 开发机制见 [plugin-development.md](plugin-development.md)；决策见 [ADR-109](../adr/ADR-109-plugin-runtime-framework.md)。
+>
+> 本文已拆分为三篇（单篇均 ≤ 40 KB）：
+> **本文** = 后端 SDK 核心 + 清单字段 + 问题码；[CLI 与 HTTP 管理端点参考](plugin-api-reference-cli.md) = `xadmin dev` / `xadmin runtime` / `xadmin package create`、`/api/xadmin/plugins`、环境变量与浸泡脚本；
+> [前端 SDK API 参考](plugin-api-reference-frontend.md) = `@xadmin/sdk` runtime 扩展 / 动态扩展点 / runtime 词条。
 
 ## 一、导入面
 
@@ -10,9 +14,22 @@
 | --- | --- | --- |
 | `xadmin.sdk` | `packages/xadmin-common/xadmin/sdk/__init__.py` | 推荐门面；按需解析，首次访问才导入提供方；与 `common.plugin_sdk` 同名对象为同一引用（`is` 成立） |
 | `common.plugin_sdk` | `packages/xadmin-common/common/plugin_sdk.py` | 稳定导出落点；只增不删，`PLUGIN_SDK_VERSION = "1"` 仅破坏性变更递增 |
-| `@xadmin/sdk`（前端） | `xadmin-client/src/sdk/plugin/index.ts` | 前端门面；兼容别名 `@/sdk/plugin`（同一模块实例） |
+| `@xadmin/sdk`（前端） | `xadmin-client/src/sdk/plugin/index.ts` | 前端门面；兼容别名 `@/sdk/plugin`（同一模块实例）；见 [前端 SDK API 参考](plugin-api-reference-frontend.md) |
 
 惰性导出（首次访问时解析业务域符号）：`require_human`、`publish_task`、`get_biz_syncer`。未收录名字访问抛 `AttributeError`。
+
+**基础二开导出（非运行时框架，`common.plugin_sdk` / `xadmin.sdk` 稳定面同源）**：
+
+| 分组 | 导出名 |
+| --- | --- |
+| 模型 / 视图基座 | `BaseModelSet`、`SearchColumnsAction`、`SearchFieldsAction`、`BaseModelSerializer`、`BaseFilterSet`、`DbAuditModel`、`DynamicPageNumber` |
+| 能力与领域事件 | `capability`、`register_capability`、`unregister_capability`、`get_capability`、`get_capability_record`、`list_capabilities`、`reset_capabilities`、`CapabilityRecord`、`DomainEvent`、`EventHandlerRegistration`、`emit_event`、`register_event_handler`、`unregister_event_handler`、`list_event_handlers`、`reset_event_handlers` |
+| 契约 / 清单 / 模块 | `register_contract`、`unregister_contract`、`resolve_contracts`、`ContractEntry`、`ContractProvider`、`ContractRequirement`、`ContractResolution`、`PackageManifest`、`SandboxDeclaration`、`MANIFEST_SCHEMA_VERSION`、`load_package_manifest`、`validate_package_manifest`、`is_valid_permission_name`、`ModuleSpec`、`CORE`、`STANDARD`、`OPTIONAL`、`ApprovalRequired` |
+| 任务 / 权限 / 日志 | `register_as_period_task`、`shared_permissions`、`get_logger` |
+| 惰性业务域符号 | `require_human`（匿名写端点人机校验）、`publish_task`（通知扇出任务）、`get_biz_syncer`（审批终态回写解析） |
+
+二开测试辅助 `xadmin.testing`（零数据库依赖）：`assert_package_manifest`、`build_test_registry`、`assert_package_registry`，用法见
+[plugin-development.md](plugin-development.md) 二点七。
 
 ## 二、依赖注入（`common.core.plugin.container`）
 
@@ -87,8 +104,12 @@ Token 仅接受非空 `str` 或 `type`；工厂异常包装为 `ServiceResolutio
 | `call_or_raise` | `call_or_raise(point_id, *args, context=None, **kwargs) -> ExtensionCallReport`；首个失败抛 `ExtensionPointError(code="provider_failed")` |
 | `call_first` | `call_first(point_id, *args, default=None, **kwargs) -> Any`；首个非 `None` 结果，异常跳过 |
 | `chain` | `chain(point_id, initial, *args, **kwargs) -> tuple[value, ExtensionCallReport]`；值依次经各贡献转换，出错保留上一值并继续 |
-| `clear_all` / `reset_to_builtins` / `reset` / `reset_point` | `reset()` 清空自定义内容并重新登记标准点；`reset_point(point_id)` 移除该点贡献/别名/适配器并恢复标准点 |
-| `remove_point` | `remove_point(point_id, *, remove_contributions=False, allow_standard=False) -> bool`；移除点声明并清理其别名/适配器，点不存在幂等返回 `False`；标准点默认拒绝（`standard_point`），仍有贡献未传 `remove_contributions=True` 时拒绝（`point_has_contributions`）；在途 `call` 使用快照不受影响 |
+| `clear_all` / `reset_to_builtins` / `reset` / `reset_point` | `clear_all()` 全清；`reset()` 清空自定义内容并重新登记标准点；`reset_point(point_id)` 移除该点贡献 / 别名 / 适配器并恢复标准点（自定义点保留点声明、仅清贡献与别名 / 适配器） |
+| `remove_point` | `remove_point(point_id, *, remove_contributions=False, allow_standard=False) -> bool`；移除点声明并清理指向它的别名与适配器；点不存在幂等返回 `False`，非法 `point_id` 抛 `ExtensionPointError`；标准点默认拒绝（`standard_point`），仍有贡献且未传 `remove_contributions=True` 时拒绝（`point_has_contributions`）；在途 `call` 使用快照不受影响 |
+
+`remove_point` 的典型调用方是 `PluginContext.define_extension_point` 的自动清理：本插件**新建**的点在撤销时调用
+`remove_point(point_id, remove_contributions=True, allow_standard=True)`；对**既有**点的覆盖则恢复原定义（`define(..., replace=True)`）。
+标准点由 `reset_point` / `reset_to_builtins` 恢复契约声明。
 
 **进程级默认注册表**：`get_extension_registry()`、`reset_extension_points()`。
 
@@ -124,27 +145,43 @@ print(report.results, report.failures, report.degraded, report.skipped)
 | --- | --- |
 | `SandboxPolicy` | frozen：`mode="inprocess"`、`timeout_ms=5000`、`max_concurrency=4`、`circuit_breaker_threshold=5`、`reset_ms=30000`、`memory_mb=0`、`cpu_seconds=0`；`from_mapping(data)` 兼容 camelCase/snake_case 且拒未知键；正整数字段 > 0，资源限制 ≥ 0（0 不设） |
 | `SandboxResult` | frozen：`ok`、`value=None`、`error=""`、`error_type=""`、`timed_out=False`、`degraded=False`、`circuit_open=False`、`elapsed_ms=0.0`、`runner="inprocess"` |
-| `CircuitBreaker` | `(threshold=5, reset_ms=30000, clock=None)`；`allow/record_success/record_failure/state/snapshot/reset`（`state` 取 `closed\|open\|half_open`） |
+| `CircuitBreaker` | `(threshold=5, reset_ms=30000, clock=None)`；`allow(key)` / `record_success(key)` / `record_failure(key)` / `state(key)` / `snapshot()` / `reset(key=None)`（`state` 取 `closed\|open\|half_open`） |
 | `STAT_KEYS` | `("executed","succeeded","failed","timed_out","circuit_open","busy","degraded")` |
 | `SandboxError(RuntimeError)` | 参数 / 协议错误（非法目标、payload 不可 JSON 序列化等） |
-| `InProcessSandbox` | `(policy=None, *, breaker=None, clock=None)`；属性 `policy` / `breaker`；`execute(fn, *args, policy=None, key="", fallback=<未传>, **kwargs)`；`stats/reset/shutdown` |
-| `SubprocessSandbox` | `(policy=None, *, breaker=None, clock=None)`；属性 `policy`/`breaker`；`execute(target, payload=None, *, args=None, kwargs=None, policy=None, key="", fallback=<未传>, extra_env=None, module_file=None, module_source=None, module_root=None, adapt_arity=False)`（`payload` 与 `args`/`kwargs` 互斥）；`stats/reset` |
-| `SandboxManager` | `(policy=None, *, clock=None)`；`execute(plugin_id, fn, *args, policy=None, fallback=<未传>, **kwargs)`；`execute_subprocess(plugin_id, target, payload=None, *, policy=None, fallback=<未传>, extra_env=None, args=None, kwargs=None, module_file=None, module_source=None, module_root=None, adapt_arity=False)`；`health_snapshot()`；`reset(plugin_id=None)`；`shutdown(wait=True)` |
+| `InProcessSandbox` | `(policy=None, *, breaker=None, clock=None)`；属性 `policy` / `breaker`；`execute(fn, *args, policy=None, key="", fallback=<未传>, **kwargs)`；`stats(key=None)` / `reset(key=None)` / `shutdown(wait=True)` |
+| `SubprocessSandbox` | `(policy=None, *, breaker=None, clock=None)`；属性 `policy` / `breaker`；`execute(target, payload=None, *, args=None, kwargs=None, policy=None, key="", fallback=<未传>, extra_env=None, module_file=None, module_source=None, module_root=None, adapt_arity=False)`；`stats(key=None)` / `reset(key=None)` |
+| `SandboxManager` | `(policy=None, *, clock=None)`；属性 `policy` / `breaker`；`execute(plugin_id, fn, *args, policy=None, fallback=<未传>, **kwargs)`；`execute_subprocess(plugin_id, target, payload=None, *, policy=None, fallback=<未传>, extra_env=None, args=None, kwargs=None, module_file=None, module_source=None, module_root=None, adapt_arity=False)`；`health_snapshot()`；`reset(plugin_id=None)`；`shutdown(wait=True)` |
 | 单例 | `get_sandbox_manager(policy=None)`（`policy` 仅首次生效）、`reset_sandbox_manager()` |
 
-**降级语义**：正常 `ok=True, degraded=False`；异常 `ok=False, degraded=False`；超时 `ok=False, timed_out=True`；熔断拒绝 `ok=False, degraded=True, circuit_open=True`；并发满 `ok=False, degraded=True`；任一失败给 `fallback` → `ok=True, value=fallback, degraded=True` 并保留原因字段。
+**降级语义**：正常 `ok=True, degraded=False`；异常 `ok=False, degraded=False`；超时 `ok=False, timed_out=True`；熔断拒绝 `ok=False, degraded=True, circuit_open=True`；并发满 `ok=False, degraded=True`；任一失败给 `fallback` → `ok=True, value=fallback, degraded=True` 并保留原因字段（`error` / `error_type` / `timed_out` / `circuit_open`）。
 统计：`executed` / `succeeded` / `failed` 次数，`timed_out` / `circuit_open` / `busy` 原因次数与 `degraded` 降级次数。
+`SandboxManager.health_snapshot()` 返回 `{policy{...}, circuits{key: {state, failures, probing, opened_at}}, inprocess{STAT_KEYS...}, subprocess{STAT_KEYS...}}`。
 
-子进程协议（`sandbox_worker.py`）：
+**子进程协议（`sandbox_worker.py`）**：
 
 ```text
 stdin  JSON: {"target": "module:function", "payload": <JSON>, "memoryMb": 0, "cpuSeconds": 0}
          或 {"target": "module:function", "args": [...], "kwargs": {...}, "memoryMb": 0, "cpuSeconds": 0}
+源码加载：    {"target": "on_load", "moduleFile": "/abs/plugin.py", "moduleSource": "<源码可选>",
+               "moduleRoot": "/abs/plugin_root", "args": [...], "adaptArity": true, "memoryMb": 0, "cpuSeconds": 0}
 stdout JSON: {"ok": true, "value": <JSON>} 或 {"ok": false, "error": "...", "errorType": "..."}
 ```
 
-`target` 支持 `module:Attr` / `module:Class.method`；有 `args`/`kwargs` 按 `fn(*args, **kwargs)`（旧 `payload` 兼容，`null` 不传参）；返回值不可序列化按 `str(value)`；目标异常退出码 0（`ok=false`），崩溃/非法 JSON → `SubprocessProtocolError`。`extra_env` 追加环境变量，宿主 `sys.path` 并入 `PYTHONPATH`；资源限制 POSIX `RLIMIT_AS`/`RLIMIT_CPU` best-effort。
-源码加载协议：`module_file`（路径）/`module_source`（源码）/`module_root`（插件根）下 `target` 为属性路径，worker 临时把入口目录/插件根加入 `sys.path`（支持 `from .helper import` 与 `import helper`）；`adapt_arity=True` 适配无参回调。
+- `target` 非源码模式下形如 `module.path:function`（支持 `module:Class.method`，中途遇类先无参构造实例再取绑定方法）；
+  按源码加载时改为属性路径（`on_load` / `Class.method`，匹配 `^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*$`）。
+- 参数两种互斥形态：旧单参数 `payload`（作为唯一位置参数；`payload=None` 表示无参）或多参数 `args`（位置参数序列，不能是 str/bytes/映射）
+  与 `kwargs`（字符串键映射）；`payload is not None` 与 `args` / `kwargs` 同时传入抛 `SandboxError`；参数不可 JSON 序列化抛 `SandboxError`。
+  请求带 `args` / `kwargs` 任一字段时按 `fn(*args, **kwargs)` 调用，否则回落 `payload` 单参数协议。
+- `adapt_arity=True`（请求字段 `adaptArity`）：worker 用 `inspect.signature` 绑定实参，无法绑定且目标可无参调用时回退无参调用，否则保持原实参让 `TypeError` 暴露。
+- `extra_env` 覆盖 / 追加子进程环境变量（默认继承当前环境，并把宿主 `sys.path` 并入 `PYTHONPATH`，`PYTHONIOENCODING=utf-8`）。
+- 源码加载协议（`module_file` 路径或 `module_source` 源码；`module_root` 插件根）：`target` 为属性路径，worker 临时把入口目录 / 插件根加入
+  `sys.path` 并把入口以带 `__path__` 的独立 package 名称执行（支持 `from .helper import` 与 `import helper`，禁用 `.pyc` 写入）；
+  `module_file` 接受 `str` / `PathLike`，`module_source` 须为字符串，`module_root` 接受 `str` / `PathLike`。
+- 返回值须 JSON 可序列化，否则 worker 以 `str(value)` 返回；目标普通异常 → `ok=false` 退出码 0；崩溃 / 非合法 JSON → 父进程结果
+  `error_type="SubprocessProtocolError"`（退出码非 0 且 stderr 尾 500 字符进入 `error`）。
+- 超时 → `proc.kill()` + `communicate(timeout=2)` 回收，`error_type="TimeoutError", timed_out=True`；并发满 → `error_type="ConcurrencyLimit"`；
+  熔断 → `error_type="CircuitOpen", circuit_open=True`。资源限制由 worker 尽力施加（POSIX `RLIMIT_AS` 按 `memory_mb * 1024 * 1024`、
+  `RLIMIT_CPU` 按 `cpu_seconds`，与 hard limit 取小；`resource` 不可用或设置失败静默跳过）。
 
 ## 五、权限管控（`common.core.plugin.permissions`）
 
@@ -162,7 +199,7 @@ stdout JSON: {"ok": true, "value": <JSON>} 或 {"ok": false, "error": "...", "er
 | `validate_permission_name(name) -> str` | 小写点分至少两段，或 `*` / `prefix.*`；非法抛 `InvalidPermissionError` |
 | `permission_matches(granted, required) -> bool` | 通配匹配（`*`、`prefix.*`） |
 | `PluginSecurityContext` | frozen：`package_id`、`permissions=frozenset()`、`trust_level="third-party"`、`mode="inprocess"`、`metadata={}`；`has(permission)->bool`、`require(permission)`（不足抛 `PluginPermissionError`） |
-| `PermissionPolicy` | `(*, dev_mode=False, trusted_permissions=(), allow_all=False)`；属性 `dev_mode` / `allow_all` / `trusted_permissions`；`effective_permissions(manifest)->frozenset[str]`；`resolve(manifest)->PluginSecurityContext`；`audit_context(ctx)->dict` |
+| `PermissionPolicy` | `(*, dev_mode=False, trusted_permissions=(), allow_all=False)`（`trusted_permissions` 构造期校验，非法抛 `InvalidPermissionError`）；属性 `dev_mode` / `allow_all` / `trusted_permissions`；`effective_permissions(manifest)->frozenset[str]`；`resolve(manifest)->PluginSecurityContext`；`audit_context(ctx)->dict` |
 | `current_security_context()` | 当前上下文；宿主返回 `None` |
 | `security_scope(context)` | 上下文管理器（可嵌套；传 `None` 切回宿主） |
 | `require_permission(permission)` | 宿主直接放行；插件不足 → 通知审计回调 + 告警日志 + 抛 `PluginPermissionError` |
@@ -183,18 +220,32 @@ stdout JSON: {"ok": true, "value": <JSON>} 或 {"ok": false, "error": "...", "er
 | `PluginDependencyResolver(manifests=(), *, host_version="", sdk_version="")` | 属性 `sources`；`resolve()`；`order()` |
 
 问题码：`201` package id 重复、`208` `backend.apps` 跨包重复、`203` `requires` 格式非法/缺失/约束不满足、
-`103` 版本约束非法、`206` host / sdk 兼容区间不满足、`207` package 依赖成环、`101` 清单加载失败。
+`103` 版本约束非法、`206` host / sdk 兼容区间不满足或当前版本不可解析、`207` package 依赖成环、`101` 清单加载失败。
 
-## 七、插件上下文与插件作者契约（`common.core.plugin.context`）
+## 七、插件上下文与插件作者契约（`common.core.plugin.context` / `lifecycle_subprocess`）
 
-**`plugin.py` 查找顺序**：① 描述符显式 `module`（存在但缺失即失败）；② `<root>/plugin.py`；
+**`plugin.py` 查找顺序**：① 描述符显式 `module`（存在但缺失抛 `PluginLoadError(stage="resolve")`）；② `<root>/plugin.py`；
 ③ `<root>/<package-id>/plugin.py`；④ `<root>/<backend.apps[0]>/plugin.py`；都不存在则为声明式插件
 （无运行时模块，以空上下文完成 load / enable）。
 
-**可选导出函数**（进程内经权限作用域 + 沙箱执行）：`register(ctx)`（启用装配，含禁用后重新启用）、
+**可选导出函数**（`inprocess` 模式经权限作用域 + 沙箱执行）：`register(ctx)`（启用装配，含禁用后重新启用）、
 `on_load(ctx)`、`on_enable(ctx)`（`register` 之后）、`on_disable(ctx)`（禁用时、撤销注册之前）、
 `on_unload(ctx)`（卸载时、清理之前）、`handle_hook(event, payload)`（每次生命周期转换，异常隔离）；失败转 `PluginLoadError` 或告警。
-**`sandbox.mode="subprocess"` 契约**：插件源码不在宿主导入；每次回调（`on_load`/`on_enable`/`on_disable`/`on_unload`/`handle_hook`，缺回调即成功）在独立子进程加载入口源码执行，超时硬 kill；`on_*` 收只读 JSON 上下文 dict（无参自动适配），`handle_hook(event, payload)` 收事件载荷；不调用 `register(ctx)`，不能经 `PluginContext` 注册扩展点/服务/能力（需注册用 `inprocess`）。详见 [plugin-framework.md](../architecture/plugin-framework.md) 3.3。
+入口模块以唯一 generation 名 `_xadmin_runtime_plugin_<safe_id>_<generation>` 动态导入为独立 package
+（加载期间入口目录 / 插件根临时入 `sys.path`，禁用 `.pyc` 写入；卸载 / 重载按对象身份清理顶层辅助模块）。
+
+**`sandbox.mode="subprocess"` 契约**：插件源码**不在宿主导入**（仅 AST 预检）；每次回调（`on_load` / `on_enable` / `on_disable` /
+`on_unload` / `handle_hook`，缺入口或缺该回调即成功、不派生子进程）在独立子进程加载入口源码执行，超时硬 kill；**不调用 `register(ctx)`**，
+不支持宿主 `PluginContext` 注册面，也无跨回调进程内状态（需注册能力用 `inprocess`）。
+- `on_*` 可声明一个位置参数接收只读 JSON 上下文，或声明无参（`adapt_arity=True` 自动适配）；`handle_hook(event, payload)` 接收事件名与生命周期载荷。
+- 上下文 payload 字段：`package_id`、`version`、`permissions`（列表）、`mode="subprocess"`、`path`（插件根）、`metadata`（JSON 安全化）、
+  `manifest`（`id`/`name`/`version`/`kind`/`description`/`requires`/`backend.apps` 摘要）、`sandbox`（`mode`/`timeout_ms`）；宿主侧不提供可调用能力，修改不回写。
+- 失败 / 超时：回调异常、协议崩溃、超时统一转 `PluginLoadError(stage=<回调名>)`（消息含失败原因）；`load` / `enable` 失败按状态机清理并置 `failed`，
+  `disable` / `unload` 失败隔离写入 `last_error` 不阻断清理；超时由 `SubprocessSandbox` 立即 `kill` 并回收。
+- 热切换 / 回滚：切换前物化旧版本全量源码快照（`ensure_subprocess_snapshot`）供旧回调继续按旧源码执行；切换失败回滚到旧快照目录执行；
+  后续成功切换 / 卸载清理临时目录。
+- 状态观测：`PluginStatus.mode == "subprocess"`、`module_name == ""`、`module_path` 指向入口（回滚后指向快照入口）、
+  `callbacks` 为入口 AST 顶层的已知回调名（见 §八）；`describe()` / `health()` 同步展示。
 
 **构造**：`PluginContext(manifest, *, security_context=None, sandbox_policy=None, container=None, host_container=None, extensions=None, sandbox_manager=None, metadata=None)`；工厂 `create_plugin_context(manifest, *, host_container=None, policy=None, registry=None, sandbox_manager=None, metadata=None)`。
 属性：`manifest/package_id/version/security_context/sandbox_policy/container/host_container/extensions/sandbox_manager/metadata`、`root -> Path`、`registered -> dict`；支持 `with`（退出 `cleanup()`）。
@@ -205,14 +256,14 @@ stdout JSON: {"ok": true, "value": <JSON>} 或 {"ok": false, "error": "...", "er
 | `resolve_service` | `(token, default=<未传>)` | —（先本地再宿主） | — |
 | `scope` | `()` | — | 本地容器作用域 |
 | `register_extension` | `(point_id, contribution_id, provider, *, priority=0, version="1", metadata=None, replace=False)` | `extension.register` | 撤销贡献 |
-| `define_extension_point` | `(point_id, *, version="1", category="", description="", error_policy="isolate", metadata=None, replace=False)` | `extension.register` | 移除新建点/恢复原定义 |
+| `define_extension_point` | `(point_id, *, version="1", category="", description="", error_policy="isolate", metadata=None, replace=False)` | `extension.register` | 新建点经 `remove_point(point_id, remove_contributions=True, allow_standard=True)` 移除；覆盖既有定义则恢复原定义 |
 | `on_event` | `(event_name, handler, *, priority=0)` | `event.subscribe` | 撤销订阅 |
 | `provide_capability` | `(name, provider, *, version="1", replace=False, metadata=None)` | `capability.register` | 撤销能力/恢复被覆盖旧能力 |
 | `emit_event` | `(name, payload=None, *, version="1") -> int` | `event.publish` | — |
 | `register_lifecycle_hook` | `(handler, *, contribution_id=None, priority=0) -> str` | `extension.register`（挂 `core.lifecycle.hook`） | 撤销钩子 |
 | `execute` | `(fn, *args, fallback=<未传>, key="", **kwargs) -> SandboxResult` | 在权限作用域内按插件沙箱策略执行 | — |
-| `execute_remote` | `(target, payload=None, fallback=<未传>, key="", extra_env=None) -> SandboxResult` | `sandbox.spawn` | — |
-| `cleanup` | `() -> list[str]` | — | 逆序撤销回调（异常隔离）→ `container.clear()` → 拥有沙箱时关闭；幂等 |
+| `execute_remote` | `(target, payload=None, fallback=<未传>, key="", extra_env=None, *, args=None, kwargs=None) -> SandboxResult` | `sandbox.spawn` | — |
+| `cleanup` | `() -> list[str]` | — | 逆序撤销回调（异常隔离）→ `container.clear()` → 拥有沙箱时 `shutdown(wait=False)`；幂等 |
 
 **生命周期载荷**（`core.lifecycle.hook` 与 `core.plugin.lifecycle` 事件共用）：
 `{"hook": "enable", "package_id": "my_notes", "version": "0.1.0", "state": "enabled", "error": "（仅失败时携带）"}`；
@@ -225,7 +276,7 @@ stdout JSON: {"ok": true, "value": <JSON>} 或 {"ok": false, "error": "...", "er
 | `PluginState` | `StrEnum`：`discovered` / `loaded` / `enabled` / `disabled` / `failed` |
 | `PLUGIN_STATE_TRANSITIONS` / `can_transition` / `ensure_transition` | 迁移表只读视图；非法迁移抛 `InvalidPluginTransitionError(package_id, current, target)` |
 | `PluginDescriptor` | frozen：`package_id`、`version`、`path: Path`、`manifest`、`module=""`、`metadata={}` |
-| `PluginStatus` | `package_id`、`version`、`state=DISCOVERED`、`path`、`module_name`、`module_path`、`loaded_at`、`last_error`、`restart_count=0`、`mode="inprocess"`、`permissions: tuple`、`sandbox: dict`、`metadata: dict`、`callbacks: tuple`；`to_dict() -> dict` |
+| `PluginStatus` | `package_id`、`version`、`state=DISCOVERED`、`path`、`module_name`、`module_path`、`loaded_at`、`last_error`、`restart_count=0`、`mode="inprocess"`、`permissions: tuple`、`sandbox: dict`、`metadata: dict`、`callbacks: tuple`；`to_dict() -> dict`（状态转字符串、权限 / 回调转列表、sandbox / metadata 拷贝） |
 | `PluginLifecycleError(RuntimeError)` | 基类 |
 | `InvalidPluginTransitionError` | 属性 `package_id`、`current`、`target`（兼容 `current_state` / `target_state`） |
 | `PluginLoadError` | `(package_id, message, *, stage="")`；属性 `package_id`、`stage` |
@@ -240,26 +291,50 @@ stdout JSON: {"ok": true, "value": <JSON>} 或 {"ok": false, "error": "...", "er
 | 方法 | 行为 |
 | --- | --- |
 | `register(source, *, module="", metadata=None)` | 校验清单（宿主 + SDK），初始 `discovered`；重复 id → `PluginRegistrationError(XADM-PKG-201)`；非法 → `PluginValidationError` |
-| `load(package_id)` | `discovered`/`disabled`/`failed` → `loaded`；失败清理置 `failed` 并抛 `PluginLoadError(stage="load")` |
-| `enable(package_id)` | `discovered` 自动 `load`；失败清理置 `failed`，抛 `PluginLoadError(stage="enable")` |
-| `disable(package_id)` | `enabled` → `disabled`；回调异常与清理错误写入 `last_error`（不抛） |
-| `unload(package_id)` | 非 `discovered` → `discovered`；清理并移除模块缓存 |
+| `load(package_id)` | `discovered`/`failed` → `loaded` 并导入（或 AST 预检）入口、`on_load`、固化源码快照、刷新 `callbacks`；`disabled` → 仅恢复状态并广播，不重新导入；失败清理置 `failed` 并抛 `PluginLoadError(stage="load")` |
+| `enable(package_id)` | `discovered` 自动 `load`；`inprocess` 依次 `register(ctx)`、`on_enable(ctx)`（`subprocess` 跳过 `register`，仅执行 `on_enable` 子进程回调）；失败清理置 `failed`，抛 `PluginLoadError(stage="enable")` |
+| `disable(package_id)` | `enabled` → `disabled`：`on_disable(ctx)`（异常隔离）+ `context.cleanup()` 逆序撤销；模块 / 上下文保留在记录中便于快速重新启用，回调错误写入 `last_error`（不抛） |
+| `unload(package_id)` | 非 `discovered` → `discovered`：`on_unload(ctx)` 隔离执行 → `context.cleanup()` → 卸载生成模块及辅助模块 → 清理快照临时目录；清空 `module_name` / `module_path` / `loaded_at` / `callbacks` |
 | `remove` / `unregister(package_id)` | 必要时先 `unload` 再移除记录；不存在返回 `False` |
-| `reload(package_id)` | 重读磁盘清单并热切换；失败保留/回滚旧版本，抛 `PluginLoadError(stage="reload")` |
+| `reload(package_id)` | 重读磁盘清单（id 必须一致）并热切换；失败保留 / 回滚旧版本，抛 `PluginLoadError(stage="reload")` |
 | `update(package_id, new_source, *, module="", metadata=None)` | 新清单 id 必须一致；失败回滚，抛 `PluginLoadError(stage="update")` |
 | `get` / `list_plugins` / `status_map` | 返回状态拷贝（`list_plugins` 按 id 升序） |
-| `describe(package_id)` | 状态快照 + 上下文登记计数 |
-| `health()` | `plugins`/`counts{total,by_state}`/`errors{id:last_error}`/`sandbox`/`lifecycle_hooks`/`last_transition` |
+| `describe(package_id)` | 状态快照字典；无上下文时与 `to_dict()` 同形，有上下文时附 `registered` 登记计数 |
+| `health()` | `plugins`（状态字典列表）/ `counts{total, by_state}` / `errors{id: last_error}` / `sandbox`（`SandboxManager.health_snapshot()`）/ `lifecycle_hooks`（`core.lifecycle.hook` 贡献数）/ `last_transition` |
 | `resolve_order(manifests=None, *, host_version="", sdk_version="")` | 缺省取已登记插件清单 |
 | `register_lifecycle_audit_hook` / `unregister_lifecycle_audit_hook` | 审计回调收载荷拷贝；重复抛 `ValueError`；撤销返回 `bool` |
 
 进程级单例：`get_plugin_manager()` / `reset_plugin_manager()`。
 
-**快照与回滚**：切换前固化插件根/包目录全部 `.py`（排除缓存/隐藏目录，含 `files`/`entry`）；回滚物化临时目录按入口路径加载（同目录辅助模块相对/绝对导入均取快照），成功切换或卸载清理；子进程失败同样回退快照。`status.callbacks` 列出回调名。
+**全量源码快照与回滚**（`common.core.plugin.lifecycle_snapshot` / `lifecycle_snapshot_store`，内部模块，行为属公开稳定性面）：
+
+- 装载成功时 `capture_record_sources` 固化 `record.source_snapshot`；热切换前 `capture_module_snapshot` 取当前快照（优先复用已固化快照，
+  否则由模块保留源码 / 磁盘源码重新捕获）。
+- `ModuleSnapshot`（frozen）：`package_id`、`source`（入口源码）、`module_file: Path`、`files`（相对 posix 路径 → 源码的只读映射，
+  含入口与插件根 / 包目录下全部 `.py`，跳过 `__pycache__`、隐藏目录与隐藏文件）、`entry`（入口相对路径）、`root: Path | None`。
+- 入口源码优先取模块属性 `__xadmin_plugin_source__`（加载时保留文本），其次 `inspect.getsource`，最后读磁盘；辅助模块取磁盘当前态。
+- 回滚：`load_snapshot_module(snapshot, generation)` 把快照物化到 `tempfile.mkdtemp(prefix="xadmin_plugin_snapshot_")`
+  （`files` 按相对布局写盘，拒绝绝对路径 / `..` / 空段；写盘失败清理半成品后上抛），再按入口相对路径以 `compile + exec` 加载**全新 generation** 模块
+  （`plugin_root` 指向快照目录，入口对同目录 / 包内辅助模块的相对与绝对导入均解析到快照内容），并把快照目录记在模块属性
+  `__xadmin_snapshot_dir__` 供卸载清理；加载失败清理临时目录并包装为 `PluginLoadError`。
+- 子进程模式：热切换前 `ensure_subprocess_snapshot(record, snapshot)` 物化旧快照并把 `record.module_file` / `status.module_path` 指向快照入口
+  （清理上一个快照目录）；回滚时将旧快照物化到独立临时目录，以快照入口与根目录执行旧版本回调。
+- 磁盘 helper 被修改 / 改坏 / 删除时，只要旧快照存在且新版本装配失败，回滚重建的旧模块仍使用快照里的旧 helper 行为。
+- 临时目录生命周期：重复失败只保留当前一份快照目录（新物化前 / 清理旧目录）；后续成功热切换、`teardown`、`unload`、卸载模块时清理
+  （`cleanup_snapshot_dir`：`shutil.rmtree(..., ignore_errors=True)` + 异常隔离，不阻塞状态迁移）。
+- 回滚失败（快照不可用但原本有模块，或回滚装配再次失败）才把状态降级为 `failed` 并写入 `last_error`；`discovered` 状态热更新只刷新描述符与状态，
+  `failed` 状态热更新后重新 `load`。
+
+**`PluginStatus.callbacks`**：入口声明的回调名元组，在 `load`、热切换成功后与回滚成功后由 `exported_callback_names` 刷新，`unload` / 装载失败清理时清空。
+`inprocess` 模式取模块上可调用的已知导出名（按 `register` / `on_load` / `on_enable` / `on_disable` / `on_unload` / `handle_hook` 的固定顺序，
+仅列实际存在且可调用的）；`subprocess` 模式按入口源码 AST 顶层定义（`FunctionDef` / `AsyncFunctionDef` / `ClassDef` / 赋值与注解赋值目标）
+筛选同一已知名列表（预检读取 / 语法错误时返回空元组；若源码定义 `register` 也会列出，但子进程模式不调用它）。
+`describe()` 与 `health()` 的 `plugins[]` 中 `callbacks` 以列表形式输出。
 
 ## 九、清单 `permissions` 与 `sandbox` 字段
 
-清单（`xadmin.json`，schemaVersion 2）的两个顶层可选字段；解析见 `packages/xadmin-common/common/core/package/security.py`。
+清单（`xadmin.json`，schemaVersion 2）的两个顶层可选字段；解析见 `packages/xadmin-common/common/core/package/security.py`；
+SDK 暴露 `SandboxDeclaration` 与 `is_valid_permission_name`。
 
 **`permissions`**：字符串数组（缺失/`null` = 空数组）；权限名须匹配
 `^(?:\*|[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)+|[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*\.\*)$`；
@@ -280,130 +355,32 @@ stdout JSON: {"ok": true, "value": <JSON>} 或 {"ok": false, "error": "...", "er
 
 序列化稀疏：全默认省略 `sandbox`，否则只输出非默认字段（camelCase）；运行期对应 `SandboxPolicy`；脚手架写出 `{"mode":"inprocess","timeoutMs":5000,"maxConcurrency":4}`。
 
-**问题码速查**：`001` 通用失败/未知子命令；`101` 清单缺失/坏 JSON/归档缺清单；`102` 类型/必填/未知字段；`103` 身份/版本区间/权限名/模块声明非法；`104` 模块声明非法；`105` 相对路径非法；`106` contracts 非法；`201`/`202`/`208` package id / 模块 id / `backend.apps` 重复；`203`/`204`/`205` package/模块/契约依赖问题；`206`/`207` 版本区间不满足/依赖成环；`301` CLI 或运行时目标不存在；`401`/`402`/`403` 归档损坏/校验和或 sbom 不一致/签名或密钥失败；`404`/`405`/`406` 输出已存在/distro 依赖缺失/锁文件非法；`407`/`408` 缺少 `--confirm`/备份或读取失败；`409` 操作失败/目标冲突/状态文件或替换失败；`410` 插件越权。
+**问题码速查**：`001` 通用失败/未知子命令/上传校验失败；`101` 清单缺失/坏 JSON/归档缺清单；`102` 类型/必填/未知字段；
+`103` 身份/版本区间/权限名/模块声明非法；`104` 模块声明非法；`105` 相对路径非法；`106` contracts 非法；
+`201`/`202`/`208` package id / 模块 id / `backend.apps` 重复；`203`/`204`/`205` package/模块/契约依赖问题；
+`206`/`207` 版本区间不满足/依赖成环；`301` CLI 或运行时目标不存在；`401`/`402`/`403` 归档损坏/校验和或 sbom 不一致/签名或密钥失败；
+`404`/`405`/`406` 输出已存在/distro 依赖缺失/锁文件非法；`407`/`408` 缺少 `--confirm`/备份或读取失败；
+`409` 操作失败/目标冲突/状态文件或替换失败；`410` 插件越权。
 
-## 十、CLI 参考
+## 十、CLI、HTTP 管理端点与环境变量（见独立文档）
 
-入口：`python manage.py xadmin ...` 或 console script `xadmin ...`（同一实现；`--json` 时 stdout 仅一个合法 JSON，
-诊断与错误写 stderr；退出码：成功 `0` / 问题码失败 `1` / 参数用法或未知子命令 `2`）。
+已拆分为 [plugin-api-reference-cli.md](plugin-api-reference-cli.md)：`xadmin dev` / `xadmin runtime ...` / `xadmin package create --template`
+参数与退出码、`/api/xadmin/plugins` 8 个 HTTP 端点（权限码挂 `SystemCodeGen`、上传 20 MB / `XADMIN_PLUGIN_UPLOAD_MAX_BYTES`、
+错误码映射 `XADM-PKG-301`→404 / `409`→409 / 其余→400）、环境变量（`XADMIN_PLUGIN_RUNTIME_DIR`、`XADMIN_PLUGIN_RUNTIME_WATCH`
+默认开启且 `0/false/no/off` 关闭、pytest 与管理命令跳过）与 watcher 浸泡脚本（含 60 秒实测与局限）。
 
-### `xadmin dev <plugin_dir> [--once] [--json] [--interval <秒>]`
+## 十一、前端 `@xadmin/sdk` API（见独立文档）
 
-- 行为：校验清单 → 独立 `PluginRuntimeManager` 注册 / 加载 / 启用 → 输出状态、扩展点贡献、服务计数、能力与健康快照；
-  退出时移除插件，不残留模块缓存与线程。
-- `--once`：只跑一次并退出（成功 `0` / 失败 `1`；清单非法时 `state="invalid"`，加载/启用失败 `state="failed"`）。
-- 非 `--once`：轮询插件目录变化（`--interval` 默认 `0.5`，最小 `0.01`），变化时 `reload()` 并输出事件；
-  `KeyboardInterrupt` 优雅退出（退出码 `0`）。
-- `--json`：单次输出单个 JSON；监听模式按行输出 JSONL（每事件一行合法 JSON），问题写 stderr。
-- JSON 字段：`ok`、`plugin_dir`、`package_id`、`name`、`version`、`state`、`enabled`、`status`（`PluginStatus.to_dict()`
-  或 `null`）、`registered`、`services: {"count": n}`、`extensions`（`point_id/contribution_id/version/priority/metadata`）、
-  `capabilities`、`health`、`problems`；监听事件额外含 `"event": "initial" | "reload"`。
+已拆分为 [plugin-api-reference-frontend.md](plugin-api-reference-frontend.md)：门面全量导出、runtime 扩展清单 / 加载 / `reloadRuntimeExtension` /
+`unloadRuntimeExtension` / `resetRuntimeExtensions` / 只读查询、错误码 `XADM-EXT-001~009`（`009` 代次取消 `cancelled: true`）、
+runtime 词条内部 API（`replaceRuntimeExtensionLocales` / `unregisterRuntimeExtensionLocales` 等，位于 `xadmin-client/src/plugins/i18n.ts`）、
+动态扩展点（`defineExtensionPoint` / `registerExtensionPoint` / `unregisterExtensionPoint` / `getExtensionPointContributions` / `invokeExtensionPoint`）
+与宿主接入（`VITE_RUNTIME_EXTENSIONS=1`）。
 
-### `xadmin runtime ...`
+## 十二、参考
 
-通用参数 `--dir <root>`（省略取 `XADMIN_PLUGIN_RUNTIME_DIR`，再回落 `<PROJECT_DIR>/plugins_runtime`）、`--json`。
-载荷中 `plugins` 条目为 `{id, version, state, enabled, desired_enabled, available, path, error}`。
-
-| 子命令 | 参数 | 行为 / 载荷要点 | 退出码 |
-| --- | --- | --- | --- |
-| `list` | `[--dir] [--json]` | **只读**（不改状态文件、不加载插件）：`{ok, dir, order, plugins, problems}` | 0/1 |
-| `status <id>` | `[--dir] [--json]` | `{ok, id, name, version, kind, description, path, state, enabled, desired_enabled, available, error, manifest, plugin, manager_status, registered, service_count, extensions, capabilities, health, problems}`；未找到 `XADM-PKG-301` | 0/1 |
-| `health` | `[--dir] [--json]` | `{ok, root, watching, order, counts{total, available, enabled, errors}, plugins, problems, manager}` | 0/1 |
-| `enable <id>` | `[--dir] [--json]` | 校验存在与阻塞问题 → 持久化启用意图 → `sync()`；失败回滚状态文件。载荷含 `action="enable"`、`plugin`、`plugins`、`problems` | 0/1 |
-| `disable <id>` | `[--dir] [--json]` | 持久化移除启用意图并停用 / 卸载；未找到 `XADM-PKG-301` | 0/1 |
-| `reload <id>` | `[--dir] [--json]` | 热重载（未注册先 `sync()`；保留启用状态）；失败由管理器回滚旧版本 | 0/1 |
-| `install <archive.xadminpkg>` | `[--dir] [--enable] [--force] [--key <pubkey>] [--json]` | 校验归档（401/402/403）→ 安全解包 → 清单兼容校验 → 原子替换 `<root>/<package_id>/`；已存在且未 `--force` → `409`；`--enable` 失败回滚状态文件；载荷含 `action="install"`、`package_id`、`version`、`path`、`enabled` | 0/1 |
-| `upgrade <archive.xadminpkg>` | `[--dir] [--key <pubkey>] [--json]` | 覆盖安装并保留启用状态；版本变化由 `sync()` 触发管理器热更新，同版本重装触发热重载；`action="upgrade"` | 0/1 |
-
-### `xadmin package create <name> --template ...`
-
-`--template` 取 `fullstack` / `backend` / `adapter` / `widget`（省略保持既有默认行为）。通用参数：
-`--with-demo-model`、`--no-frontend`、`--path`、`--frontend-root`、`--host`、`--force`、`--dry-run`、`--json`。
-命名归一：`my-notes` / `my_notes` → 包 id `my_notes`、组件 `MyNotes`、前端目录 `my-notes`；
-`--json` 载荷 `{ok, package_id, files, manifest, problems}`。
-
-| 模板 | 后端产物 | 前端产物 | 清单要点 |
-| --- | --- | --- | --- |
-| `fullstack` | v2 骨架（`pyproject.toml` / `README.md` / `xadmin.json` / `apps.py` / `config.py` / `modules.py` / 迁移 / 种子 / 冒烟测试）+ `plugin.py`；`--with-demo-model` 追加示例模型 / CRUD / 迁移 / 权限点 | 找到前端仓根时生成 `src/extensions/<dir>/`（`index.vue`、`utils/{api.ts,hook.tsx}`、`locales`） | `backend.apps=(id,)`、`modules` 1 个、`seeds=("seeds",)`、`permissions=["service.register","extension.register","event.subscribe"]`、`sandbox` 默认声明 |
-| `backend` | 同 `fullstack` 后端 + `plugin.py` | 强制不生成 | 同 `fullstack`（`frontend.extensions=""`） |
-| `adapter` | `pyproject.toml` / `README.md` / `__init__.py` / `xadmin.json` / `apps.py` / `adapter.py`（`register_adapter()` + `register_capability`）/ 冒烟测试 | 无 | `backend.apps=(id,)`、无 `modules` / `seeds`、`permissions=["capability.register","extension.register"]`、`sandbox` 默认声明 |
-| `widget` | `pyproject.toml` / `README.md` / `__init__.py` / `xadmin.json`（无 `apps`）/ 冒烟测试 | 必须找到前端仓根：`src/extensions/<dir>/`（`index.ts` 用 `defineExtension` + `registerExtension` 贡献 `shellSlots: navbar-actions`、`Widget.vue`、`style.css`、`README.md`、`locales`） | `frontend.extensions=<dir>`、`sdk.frontend="^1"`、`permissions=["extension.register"]`、`sandbox` 默认声明；`--no-frontend` 或缺前端根 → `XADM-PKG-001` |
-| 省略 | 既有 v2 骨架（无 `plugin.py`） | 找到前端仓根时生成扩展页 | 无 `permissions`；`sandbox` 省略（默认） |
-
-**环境变量**：`XADMIN_PLUGIN_RUNTIME_DIR`（运行时根目录，缺省 `<PROJECT_DIR>/plugins_runtime`）；
-`XADMIN_PLUGIN_RUNTIME_WATCH`（Django 启动期 `sync()` + 文件轮询，**默认开启**；显式设 `0/false/no/off` 关闭；
-pytest 与 `migrate` / `test` / `xadmin` / `load_init_json` 等命令自动跳过）。
-
-## 十一、前端 `@xadmin/sdk` 新增 API
-
-### runtime 扩展热加载 / 热重载 / 只读查询
-
-| 导出 | 签名 / 行为 |
-| --- | --- |
-| `parseRuntimeExtensionManifest` | `(raw) -> RuntimeExtensionManifest`；严格字段白名单、安全相对路径、semver；不合法抛 `RuntimeExtensionError` |
-| `loadRuntimeExtension` | `(manifest, options?) -> Promise<RuntimeExtensionLoadResult>`；清单校验 → host/sdk 兼容 → 同源 URL → `files` SHA-256 → 动态加载默认导出 → 定义校验 → 注册与样式注入；同 id 旧版本仅在新版本完整成功后切换；失败返回 `{ok:false, code, error}` 不抛错 |
-| `reloadRuntimeExtension` | `(id, options?: RuntimeExtensionReloadOptions) -> Promise<RuntimeExtensionLoadResult>`；缺省从 `${baseUrl}/index.json` 取该 id 最高版本（可用 `options.manifest` 指定），走完整校验加载；失败时旧版本保持 loaded；同 id 加载/重载按到达顺序串行 |
-| `unloadRuntimeExtension` | `(id) -> void`；幂等：移除注册、带标记样式与已加载表条目（已注册扩展词条不撤销） |
-| `getLoadedRuntimeExtension` | `(id) -> LoadedRuntimeExtension \| undefined`（副本：`id/version/manifest/definition/styleUrls`） |
-| `isRuntimeExtensionLoaded` | `(id) -> boolean` |
-| `listLoadedRuntimeExtensions` | `() -> LoadedRuntimeExtension[]`（按 id 升序，仅当前生效版本） |
-| `listRuntimeExtensions` | `() -> Array<{id, version, manifest}>` |
-
-选项 `RuntimeExtensionLoadOptions`：`baseUrl`（默认 `/api/xadmin/extensions`）、`fetchImpl`、`loadModule`、
-`verifyChecksums`（默认 `true`）、`injectStyle`、`removeStyle`、`hostVersion`、`sdkVersion`、`timeoutMs`（默认 `15000`）；
-`RuntimeExtensionReloadOptions` 额外含 `manifest`。结果 `{ok, id, version, definition?, code?, error?}`。
-错误码 `XADM-EXT-001` 清单非法、`002` 非法路径、`003` 版本不兼容、`004` 校验和不一致、`005` 模块加载失败、
-`006` 定义非法、`007` 注册冲突、`008` 超时。
-
-### 动态扩展点
-
-| 导出 | 签名 / 语义 |
-| --- | --- |
-| `defineExtensionPoint` | `(def) -> ExtensionPointDefinition`；校验并冻结副本（不写注册表）；`id` 匹配 `^[a-z][a-z0-9_.:-]*$`，可选 `version`（非空串，缺省 `1`）、`description`、`adapter` |
-| `registerExtensionPoint` | `(def) -> void`；同 id 重复注册 fail-fast（抛错）；写入响应式注册表 |
-| `unregisterExtensionPoint` | `(id) -> void`；仅移除扩展点定义（含适配器/版本元数据），不存在 no-op |
-| `getExtensionPointContributions` | `(pointId) -> ResolvedExtensionPointContribution[]`；按 `priority` 降序（缺省 0）、同级保持注册序；返回副本并附 `extensionId` |
-| `invokeExtensionPoint` | `(pointId, ...args) -> Promise<ExtensionPointInvokeResult<R>>`；按优先级 `await` 带 `handler` 的贡献；单个抛错记入 `errors` 并 `console.warn`（前缀 `[extensions]`），不影响其它贡献；`ok = errors.length === 0` |
-
-**贡献项结构**（`defineExtension({ id, contributions: { extensionPoints: { [pointId]: [...] } } })`）：
-
-| 字段 | 约束 |
-| --- | --- |
-| `id` | 必填非空；同一扩展点下单扩展内唯一且跨扩展唯一（`registerExtension` 冲突 fail-fast） |
-| `handler` | `(...args) => unknown`；与 `component` 至少一个 |
-| `component` | Vue 组件；与 `handler` 至少一个；仅提供 `component` 的贡献不参与 `invokeExtensionPoint` |
-| `priority` | 可选有限数字，缺省 `0` |
-| `version` / `apiVersion` | 可选非空串；贡献版本取 `apiVersion ?? version` |
-
-返回项附加 `extensionId`。调用结果：`{pointId, ok, results: [{contributionId, extensionId, value}],
-errors: [{pointId, contributionId, extensionId, error}]}`。
-
-**版本适配与异常隔离**：扩展点版本缺省 `1`；贡献主版本一致直接生效；不一致或无法解析时——
-声明了 `adapter` 则调用 `adapter(contribution, ctx)`（`ctx = {pointId, pointVersion, contributionVersion, extensionId}`，
-返回部分字段与贡献合并或 `null` 跳过，抛错也跳过并告警）；无适配器则告警跳过，不抛错不阻断其它贡献。
-扩展注销（`unregisterExtension` / `resetExtensions`）时其 `extensionPoints` / `shellSlots` 贡献一并消失；
-`resetExtensions` 同时清空扩展点定义（不清 RePlusPage 渲染器表）。
-
-## 十二、HTTP 管理端点（`/api/xadmin/plugins`）
-
-与 `xadmin runtime` CLI 对齐；路径无尾斜杠，走默认 DRF 权限链（`IsAuthenticated` + 菜单权限点），
-权限点手工维护在 `system/seeds/menu.json` 的 `SystemCodeGen` 页面下（`<动作>:SystemCodeGen`；`admin` 默认授予，超管可访问）。
-运行时根取 `XADMIN_PLUGIN_RUNTIME_DIR`（缺省 `<PROJECT_DIR>/plugins_runtime`），上传经独立临时目录落盘并随请求清理。
-响应信封 `{code, detail, requestId, timestamp, data}`：成功 `code=1000`/HTTP 200；失败 `code=1001`、
-`data.problems[]` 含问题码，HTTP 状态：`XADM-PKG-301` → 404、`XADM-PKG-409` → 409，其余失败 → 400。
-
-| 方法与路径 | 权限码 | 参数 / 行为 | 成功 `data` 要点 |
-| --- | --- | --- | --- |
-| `GET /api/xadmin/plugins` | `list:SystemCodeGen` | 只读扫描 | `{ok, dir, order, plugins[], problems[]}`；条目含 `id/version/state/enabled/available/path/error` |
-| `GET /api/xadmin/plugins/health` | `health:SystemCodeGen` | 健康快照；有插件问题时仍 200 | `{ok, root, watching, order, counts, plugins, problems, manager}` |
-| `GET /api/xadmin/plugins/<id>` | `retrieve:SystemCodeGen` | 单插件详情；未知插件 404 | `status` 载荷（清单 / 状态 / 扩展贡献 / 能力 / 健康） |
-| `POST /api/xadmin/plugins/<id>/enable` | `enable:SystemCodeGen` | 校验存在/依赖 → 持久化并加载；失败回滚状态文件 | `{ok, action:"enable", id, plugin, error, problems, order, plugins}`；阻塞依赖问题 400 |
-| `POST /api/xadmin/plugins/<id>/disable` | `disable:SystemCodeGen` | 移除启用意图并停用/卸载；未知插件 404 | 同上，`action:"disable"` |
-| `POST /api/xadmin/plugins/<id>/reload` | `reload:SystemCodeGen` | 热重载（保留启用状态；未注册先同步注册）；失败回滚旧版本 | 同上，`action:"reload"`，另含 `state`、`version` |
-| `POST /api/xadmin/plugins/install` | `install:SystemCodeGen` | `multipart`：`file`（必填 `.xadminpkg`）、`enable`、`force`（真值 `1/true/yes/on`）；已存在且未 `force` → 409 | `{ok, action:"install", package_id, version, path, enabled, plugin, error, problems, order, plugins}` |
-| `POST /api/xadmin/plugins/upgrade` | `upgrade:SystemCodeGen` | `multipart`：`file`（必填）；覆盖落盘并保留启用状态（热更新 / 同版本重载） | 同上，`action:"upgrade"` |
-
-**上传与错误码**：归档默认上限 20 MB（`XADMIN_PLUGIN_UPLOAD_MAX_BYTES` 字节数可覆盖）；缺 `file`/空文件
-→ 400、超限 → 413（`XADM-PKG-001`）；归档损坏/校验和或签名失败 → 400（`XADM-PKG-401/402/403`）；
-冲突或写盘失败 → 409（`XADM-PKG-409`）；未知插件 → 404（`XADM-PKG-301`）。未登录 401，无权限点 403。
-签名归档的 `--key` 校验仅 CLI 支持（HTTP 不接受本地公钥路径）。
+- 架构与流程：[plugin-framework.md](../architecture/plugin-framework.md)、[ADR-109](../adr/ADR-109-plugin-runtime-framework.md)
+- 开发机制：[plugin-development.md](plugin-development.md)；三步上手：[plugin-quickstart.md](plugin-quickstart.md)；示例：[`examples/plugin-templates/`](../../examples/plugin-templates/README.md)
+- 源码：`packages/xadmin-common/common/plugin_sdk.py`、`packages/xadmin-common/common/core/plugin/`、`packages/xadmin-common/xadmin/sdk/__init__.py`、
+  `packages/xadmin-devtools/devtools/services/plugin_runtime_host.py`、`packages/xadmin-devtools/devtools/views/plugin_runtime.py`、
+  `xadmin-client/src/sdk/plugin/`、`scripts/plugin_runtime_watch_soak.py`

@@ -4,7 +4,8 @@
 > 本文是「最短闭环」；完整 CRUD / 审批 / AI 模板与发布流程见 [plugin-15min.md](plugin-15min.md)，
 > 机制与边界见 [plugin-development.md](plugin-development.md)，
 > 架构设计见 [plugin-framework.md](../architecture/plugin-framework.md)，
-> 全量 API 与命令参数见 [plugin-api-reference.md](plugin-api-reference.md)。
+> 全量 API 见 [plugin-api-reference.md](plugin-api-reference.md)，CLI / HTTP 管理端点与环境变量见
+> [plugin-api-reference-cli.md](plugin-api-reference-cli.md)，前端 SDK 见 [plugin-api-reference-frontend.md](plugin-api-reference-frontend.md)。
 
 ## 零、前置条件（约 1 分钟）
 
@@ -308,5 +309,5 @@ uv run python manage.py xadmin runtime upgrade /tmp/my_notes-0.2.0.xadminpkg --j
 | [plugin-15min.md](plugin-15min.md) | **15 分钟全流程**：装包落库、`generate_crud --plugin`、前端页、审批终态回写、AI 受限动作、仓外插件安装与回滚 | 需要完整 CRUD / 业务模板 / 上架 |
 | [plugin-development.md](plugin-development.md) | **机制与边界**：契约注入、应用级扩展点、模块声明与六层裁剪、发行预设、种子决策树 | 要理解「为什么这么设计」 |
 | [plugin-framework.md](../architecture/plugin-framework.md) | **架构设计**：内核五层、关键流程、安全边界、兼容策略 | 二次开发框架 / 排障定位层 |
-| [plugin-api-reference.md](plugin-api-reference.md) | **API 与命令参考**：全部类/函数签名、清单字段、问题码、CLI、前端 SDK | 查参数 / 查签名 / 查错误码 |
+| [plugin-api-reference.md](plugin-api-reference.md) / [plugin-api-reference-cli.md](plugin-api-reference-cli.md) / [plugin-api-reference-frontend.md](plugin-api-reference-frontend.md) | **API 与命令参考**（三篇）：后端 SDK 签名与清单 / 问题码；CLI、HTTP 管理端点、环境变量与浸泡脚本；前端 `@xadmin/sdk` runtime 扩展与动态扩展点 | 查参数 / 查签名 / 查错误码 |
 | [recipes.md](recipes.md) / [secondary-dev-quickref.md](secondary-dev-quickref.md) | 逐条任务处方 / 场景到权威入口索引 | 做具体改造时 |

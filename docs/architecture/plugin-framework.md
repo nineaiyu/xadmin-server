@@ -3,7 +3,8 @@
 > 本文描述 xadmin 插件**运行时框架**的分层设计、关键流程、安全边界与兼容策略。
 > 决策依据见 [ADR-109](../adr/ADR-109-plugin-runtime-framework.md)；开发者上手见
 > [plugin-quickstart.md](../guide/plugin-quickstart.md)；
-> 全量 API 签名与 CLI 参数见 [plugin-api-reference.md](../guide/plugin-api-reference.md)；
+> 全量 API 签名见 [plugin-api-reference.md](../guide/plugin-api-reference.md)，CLI / HTTP 管理端点见 [plugin-api-reference-cli.md](../guide/plugin-api-reference-cli.md)，
+> 前端 SDK 见 [plugin-api-reference-frontend.md](../guide/plugin-api-reference-frontend.md)；
 > 既有包/契约/模块声明机制见 [plugin-development.md](../guide/plugin-development.md)。
 >
 > **一句话模型**：统一包清单（`xadmin.json`）+ 运行时管理器（`PluginRuntimeManager`）
@@ -378,7 +379,7 @@ degraded=True` 并保留 `error` / `error_type` / `timed_out` / `circuit_open` �
    module_path/loaded_at/last_error/restart_count/mode/permissions/sandbox/metadata/callbacks`）；新增字段只增不删。
    `SubprocessSandbox.execute` / `SandboxManager.execute_subprocess` 仅追加可选关键字参数
    （`module_file` / `module_source` / `module_root` / `adapt_arity`），旧调用形态与返回值语义不变。
-5. **前端协议**：runtime 扩展错误码 `XADM-EXT-001~008` 与清单 `schemaVersion: 1` 协议保持不变；
+5. **前端协议**：runtime 扩展错误码 `XADM-EXT-001~009` 与清单 `schemaVersion: 1` 协议保持不变（`009` 为卸载 / 重置触发的代次取消）；
    动态扩展点贡献主版本兼容规则与后端一致（`apiVersion ?? version`，缺省 `1`）。
 
 ## 六、参考

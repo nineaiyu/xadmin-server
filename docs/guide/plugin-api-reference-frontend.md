@@ -1,0 +1,176 @@
+# 插件前端 SDK API 参考（`@xadmin/sdk`）
+
+> 前端插件 SDK（`@xadmin/sdk`，兼容别名 `@/sdk/plugin`）的**全量导出、runtime 扩展协议、热重载 / 代次取消、
+> runtime 词条与动态扩展点**参考；类型与行为以源码为准（门面文件 `xadmin-client/src/sdk/plugin/index.ts`）。
+> 后端 SDK 见 [plugin-api-reference.md](plugin-api-reference.md)；CLI / HTTP 见 [plugin-api-reference-cli.md](plugin-api-reference-cli.md)；
+> 页面侧约定见 `xadmin-client/src/extensions/README.md`。
+
+## 一、导入面与导出清单
+
+`@xadmin/sdk` 与 `@/sdk/plugin` 在 Vite / Vitest / TypeScript 中均指向同一门面文件 `xadmin-client/src/sdk/plugin/index.ts`
+（`xadmin-client/build/utils.ts` 的 `alias` 与 `xadmin-client/tsconfig.json` 的 `paths`），是同一模块实例、导出对象引用一致。
+扩展代码只允许三类导入（`pnpm check:extension-boundary`）：扩展目录内相对路径、`@xadmin/sdk`（或 `@/sdk/plugin`）、
+白名单共享依赖（`vue`、`vue-router`、`pinia`、`element-plus`、`@element-plus/icons-vue`）。
+
+**门面导出（只增不删）**：
+
+| 分组 | 导出名 |
+| --- | --- |
+| 列表页 / 只读展示 | `RePlusPage`、`defineListPage`（类型 `DefineListPageOptions`、`DefineListPageResult`、`PageColumn`、`RePlusPageProps`）、`DataTable`、`ReStateContainer`、`ExtensionSlot`（类型 `ExtensionSlotProps`） |
+| 权限与 i18n | `usePageAuth`（类型 `Auths`）、`transformI18n` |
+| 数据字典 | `getDictItem`、`getDictItems`、`useDict`、`clearDictCache`（类型 `DictItem`、`DictTypeItem`） |
+| 弹层 | `addDialog`（类型 `DialogOptions`）、`addDrawer`（类型 `DrawerOptions`） |
+| 接口与契约类型 | `BaseApi`、`listRows`、`SUCCESS_CODE`、`isSuccess`（类型 `BaseResult`、`DetailResult`、`Envelope`、`ListResult`、`SearchColumnsItem`、`SearchColumnsResult`、`SearchFieldsItem`、`SearchFieldsResult`） |
+| 扩展贡献运行时 | `PLUGIN_SDK_VERSION`（`"1"`）、`defineExtension`、`registerExtension`、`unregisterExtension`、`getExtension`、`listExtensions`、`getShellSlotContributions`、`resetExtensions`（类型 `ExtensionDefinition`、`ExtensionContributions`、`InputRendererContribution`、`ShellSlotContribution`） |
+| 动态扩展点 | `defineExtensionPoint`、`registerExtensionPoint`、`unregisterExtensionPoint`、`getExtensionPointContributions`、`invokeExtensionPoint`（类型 `ExtensionPointDefinition`、`ExtensionPointContribution`、`ResolvedExtensionPointContribution`、`ExtensionPointHandler`、`ExtensionPointAdapter`、`ExtensionPointAdapterContext`、`ExtensionPointInvokeResult`、`ExtensionPointInvokeSuccess`、`ExtensionPointInvokeError`） |
+| runtime 扩展加载器 | `parseRuntimeExtensionManifest`、`loadRuntimeExtension`、`reloadRuntimeExtension`、`unloadRuntimeExtension`、`resetRuntimeExtensions`、`getLoadedRuntimeExtension`、`isRuntimeExtensionLoaded`、`listLoadedRuntimeExtensions`、`listRuntimeExtensions`（类型 `RuntimeExtensionManifest`、`RuntimeExtensionSignature`、`RuntimeExtensionLoadOptions`、`RuntimeExtensionReloadOptions`、`RuntimeExtensionLoadResult`、`LoadedRuntimeExtension`） |
+
+**模块级导出（`xadmin-client/src/sdk/plugin/runtime.ts` 再导出，不在门面清单内）**：`RUNTIME_EXTENSION_ERROR_CODES`、
+`RuntimeExtensionError`、`RuntimeExtensionErrorCode`、`RUNTIME_EXTENSION_ID_PATTERN`、`RUNTIME_EXTENSION_VERSION_PATTERN`、
+`DEFAULT_RUNTIME_EXTENSION_BASE_URL`（`"/api/xadmin/extensions"`）、`DEFAULT_RUNTIME_EXTENSION_TIMEOUT_MS`（`15000`）、
+`normalizeRuntimeExtensionBaseUrl`、`resolveRuntimeExtensionAssetUrl`。
+
+## 二、runtime 扩展：清单、加载、热重载与取消
+
+### 2.1 清单协议（`xadmin.extension.json`，`schemaVersion: 1`）
+
+字段白名单严格（未知字段 → `XADM-EXT-001`），`parseRuntimeExtensionManifest(raw)` 校验后返回**深度冻结副本**；不合法抛 `RuntimeExtensionError`。
+
+| 字段 | 约束 |
+| --- | --- |
+| `schemaVersion` | 必须为 `1` |
+| `id` | 匹配 `^[a-z][a-z0-9_-]*$` |
+| `name` | 非空字符串（`trim()` 后非空） |
+| `version` | 匹配 `^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$`（semver 必填三段） |
+| `host` / `sdk` | 可选版本范围字符串（缺省 / 空串不约束）；支持精确、`^x[.y[.z]]`、`~x[.y[.z]]`、`>=`、`>`、`<=`、`<`、`=`，逗号 / 空白为 AND，`\|\|` 为 OR；无法解析按不满足处理 |
+| `entry` | 必填安全相对路径 |
+| `styles` | 可选字符串数组，每项安全相对路径 |
+| `locales` | 可选对象（语言 → 安全相对路径；语言键非空） |
+| `files` | 可选对象（安全相对路径 → 64 位十六进制 sha256） |
+| `signature` | 可选对象，字段白名单 `{algorithm: "ed25519", keyId: 非空串, value: 合法 base64}` |
+
+安全相对路径：非空、无前后空白、不以 `/` 开头、无反斜杠、无 `//`、无 URL scheme、无 `?` / `#` / 控制字符、路径段不含 `.` / `..`；
+违规抛 `XADM-EXT-002`（其余校验失败抛 `XADM-EXT-001`）。资源 URL 形如
+`${baseUrl}/${id}/${version}/${relativePath}`（`baseUrl` 默认 `/api/xadmin/extensions`；去尾部 `/`，拒绝查询 / 片段 / 反斜杠 / `.` / `..` /
+协议相对 `//`；允许相对路径或 `http(s)` 绝对地址），规范化解析后必须仍位于同一前缀、同源且无查询 / 片段，否则 `XADM-EXT-002`。
+
+**错误码（`RUNTIME_EXTENSION_ERROR_CODES`，协议 001~009）**：
+
+| 码 | 语义 |
+| --- | --- |
+| `XADM-EXT-001` | 清单 / 索引非法（字段、类型、id、version、semver、签名结构等） |
+| `XADM-EXT-002` | 非法路径 / baseUrl / 资源 URL 越界 |
+| `XADM-EXT-003` | host / sdk 版本不兼容 |
+| `XADM-EXT-004` | 文件 SHA-256 校验和不一致（或校验失败） |
+| `XADM-EXT-005` | 入口模块加载失败 / 索引拉取失败 |
+| `XADM-EXT-006` | 入口默认导出定义非法（缺默认导出、`defineExtension` 失败、id / version 与清单不一致） |
+| `XADM-EXT-007` | 注册或样式注入冲突（同 id 非 runtime 扩展已注册、注册 / 样式失败） |
+| `XADM-EXT-008` | 单阶段超时（拉取 / 解析 / 校验 / 动态加载） |
+| `XADM-EXT-009` | 操作因扩展卸载 / 重置而失效（代次过期），结果已丢弃且无任何副作用（`cancelled: true`） |
+
+**结果形状 `RuntimeExtensionLoadResult`**：`{ok, id, version, definition?, code?, error?, cancelled?}`；失败时 `code` 为 `XADM-EXT-xxx`，
+`XADM-EXT-009` 时 `cancelled = true`。加载 / 重载**不向顶层抛错**，所有失败转为该结果。
+
+**选项 `RuntimeExtensionLoadOptions`**：`baseUrl`（默认 `/api/xadmin/extensions`）、`fetchImpl`（默认 `globalThis.fetch`）、
+`loadModule`（默认 `import(url)`）、`verifyChecksums`（默认 `true`）、`injectStyle`、`removeStyle`、`hostVersion`（默认 `"5.1.1"`）、
+`sdkVersion`（默认 `PLUGIN_SDK_VERSION` = `"1"`）、`timeoutMs`（默认 `15000`，单阶段超时；负数 / 非有限值回退默认）。
+`RuntimeExtensionReloadOptions` 额外含 `manifest`（已知目标清单时跳过索引拉取，仍走完整校验）。
+
+`loadRuntimeExtension(manifest, options?)` 流程：清单解析 → 按 id 入串行队列 → host/sdk 兼容检查 → URL 解析 →
+`files` 存在且 `verifyChecksums !== false` 时逐个拉取并比对 SHA-256（`fetch` 缺失 → `XADM-EXT-004`）→ 动态加载入口默认导出 →
+校验定义（`defineExtension`、`id` 与清单一致、定义带 `version` 时必须与清单一致）→ 注册并注入带 `data-xadmin-runtime-ext`
+标记的样式。**同 id 旧版本仅在新版本完整成功后切换**（先注册新定义 / 样式再替换记录，失败回滚旧注册并移除新样式）；
+同 id 非 runtime 扩展已存在 → `XADM-EXT-007`。同 id 的加载 / 重载按到达顺序串行执行（FIFO 队列，拒绝任务也按序推进）。
+
+### 2.2 热重载、卸载与代次取消
+
+| 导出 | 签名 / 行为 |
+| --- | --- |
+| `reloadRuntimeExtension` | `reloadRuntimeExtension(id, options?: RuntimeExtensionReloadOptions) -> Promise<RuntimeExtensionLoadResult>`；校验 id 形态（非法 `XADM-EXT-001`）；缺省拉取 `${baseUrl}/index.json`（必须为含 `extensions` 数组的对象）取该 id 最高版本（按 semver 比较，含预发布规则），`options.manifest` 可直接指定；校验清单 id 与目标一致后走完整加载；**失败时旧版本保持 loaded**（注册 / 样式 / 已加载表 / 词条保留）；成功且未取消时按新清单 `locales` 同步词条（清单不再声明 `locales` 则清空旧词条） |
+| `unloadRuntimeExtension` | `(id) -> void`；同步：递增该 id 代次（使在途 / 排队操作失效）→ 注销 runtime 词条 → 从扩展注册表移除 → 移除带标记样式（按加载时样式选项）→ 删除已加载表条目；幂等，未加载时也确保取消在途操作与移除词条 |
+| `resetRuntimeExtensions` | `() -> void`；**正式导出（管理 / 测试辅助）**：递增全局代次（取消所有 id 在途 / 排队操作）→ 逐个 `unloadRuntimeExtension` → 清空已加载表；不改变宿主其它注册表 |
+| `getLoadedRuntimeExtension` | `(id) -> LoadedRuntimeExtension \| undefined`；返回副本 `{id, version, manifest, definition, styleUrls: [...]}` |
+| `isRuntimeExtensionLoaded` | `(id) -> boolean` |
+| `listLoadedRuntimeExtensions` | `() -> LoadedRuntimeExtension[]`；按 id 升序，仅当前生效版本，返回副本 |
+| `listRuntimeExtensions` | `() -> Array<{id, version, manifest}>`；按 id 升序轻量快照 |
+
+**代次取消（`XADM-EXT-009`）语义**：每个 id 维护独立代次 + 全局代次；任务入队时捕获当前代次，在开始前、每个异步阶段后、
+注册前、提交样式 / 表前、返回前校验。`unloadRuntimeExtension(id)` 使该 id 此前在途 / 排队操作全部失效，`resetRuntimeExtensions()`
+使所有操作失效；失效任务返回 `{ok: false, id, version, code: "XADM-EXT-009", cancelled: true, error: "扩展操作已取消：..."}`，
+**不注册、不写样式、不写已加载表、不写词条**；卸载之后入队的新操作按新代次正常执行。
+
+## 三、扩展贡献与动态扩展点
+
+### 3.1 扩展定义与扩展注册表
+
+`ExtensionDefinition`：`{id (匹配 ^[a-z][a-z0-9_-]*$), name?, version?, contributions?}`；
+`contributions` 可含：`inputRenderers`（`[{inputType, search?, form?, detail?}]`，注册时写入 RePlusPage 既有 search / form / detail
+渲染器表）、`shellSlots`（`[{slot, component, order?}]`，按 `order` 升序、缺省 0，宿主 `ExtensionSlot` 渲染）、
+`extensionPoints`（扩展点 id → 贡献项数组）。
+
+| 导出 | 签名 / 行为 |
+| --- | --- |
+| `defineExtension` | `(def) -> ExtensionDefinition`；校验并返回冻结副本（不写注册表）；不合法抛普通 `Error` |
+| `registerExtension` | `(def) -> void`；先完整校验（含 id 重复、跨扩展 `extensionPoints` 贡献 id 冲突），失败不留下半注册状态；随后写入注册表并应用 `inputRenderers` |
+| `unregisterExtension` | `(id) -> void`；仅从扩展注册表移除（不存在 no-op）；不清空 RePlusPage 渲染器表；已挂载 `ExtensionSlot` 经响应式更新 |
+| `resetExtensions` | `() -> void`；清空扩展注册表与动态扩展点定义；不清空 RePlusPage 渲染器表 |
+| `getExtension` / `listExtensions` | 按 id 取定义 / 返回已注册扩展副本数组（保持注册序） |
+| `getShellSlotContributions` | `(slot) -> ShellSlotContribution[]`（按 `order` 升序） |
+
+### 3.2 动态扩展点
+
+| 导出 | 签名 / 语义 |
+| --- | --- |
+| `defineExtensionPoint` | `(def: ExtensionPointDefinition) -> ExtensionPointDefinition`；校验并冻结副本（不写注册表）；`id` 匹配 `^[a-z][a-z0-9_.:-]*$`，可选 `version`（非空串，缺省 `"1"`）、`description`（字符串）、`adapter`（函数） |
+| `registerExtensionPoint` | `(def) -> void`；同 id 重复注册 fail-fast（抛错）；写入响应式注册表 |
+| `unregisterExtensionPoint` | `(id) -> void`；仅移除扩展点定义（含适配器 / 版本元数据），不存在 no-op |
+| `getExtensionPointContributions` | `(pointId) -> ResolvedExtensionPointContribution[]`；空 / 非法 id 返回 `[]`；按 `priority` 降序（缺省 0）、同级保持注册顺序；返回副本并附 `extensionId` |
+| `invokeExtensionPoint` | `invokeExtensionPoint<R>(pointId, ...args) -> Promise<ExtensionPointInvokeResult<R>>`；按优先级依次 `await` 带 `handler` 的贡献；单个抛错记入 `errors` 并 `console.warn`，不影响其它贡献；`ok = errors.length === 0` |
+
+**贡献项结构 `ExtensionPointContribution`**（`contributions.extensionPoints: { [pointId]: [...] }`）：
+
+| 字段 | 约束 |
+| --- | --- |
+| `id` | 必填非空字符串；同一扩展点下单扩展内唯一，跨扩展唯一（`registerExtension` 阶段冲突 fail-fast） |
+| `handler` | `(...args: unknown[]) => unknown`（同步或异步）；与 `component` 至少一个 |
+| `component` | Vue 组件；与 `handler` 至少一个；仅提供 `component` 的贡献不参与 `invokeExtensionPoint` |
+| `priority` | 可选有限数字，缺省 `0` |
+| `version` / `apiVersion` | 可选非空字符串；贡献版本取 `apiVersion ?? version` |
+
+**版本适配与异常隔离**：扩展点版本缺省 `"1"`；贡献版本主版本（`^v?(\d+)`）与扩展点一致直接生效；不一致或无法解析时——
+扩展点声明了 `adapter` 则调用 `adapter(contribution, ctx)`，`ctx = {pointId, pointVersion, contributionVersion, extensionId}`，
+返回部分字段与贡献合并（`id` 缺省保留原贡献 id）或 `null` 跳过，适配抛错也跳过；无适配器则告警跳过；所有告警走 `console.warn`
+并带 `[extensions]` 前缀，**不抛错、不阻断其它贡献**；未注册的扩展点按默认版本 `"1"` 校验。
+注销扩展（`unregisterExtension` / `resetExtensions`）时其 `extensionPoints` / `shellSlots` 贡献一并消失。
+
+**调用结果 `ExtensionPointInvokeResult<R>`**：`{pointId, ok, results: [{contributionId, extensionId, value}],
+errors: [{pointId, contributionId, extensionId, error}]}`；读取贡献阶段抛错时返回 `ok:false` 且 `errors` 含一条
+`contributionId=""` / `extensionId=""` 的记录。
+
+## 四、runtime 词条（i18n 内部 API）
+
+runtime 扩展词条由宿主侧管理，**不属于 `@xadmin/sdk` 门面导出**，模块路径与行为如下：
+
+| 模块 / 导出 | 签名 / 行为 |
+| --- | --- |
+| `xadmin-client/src/plugins/runtimeExtensionLocales.ts` → `syncRuntimeExtensionLocales` | `(manifest, options?: {baseUrl?, fetchImpl?, isCancelled?}) -> Promise<boolean>`；按清单 `locales` 逐个 `fetch` JSON 并校验为普通对象后**原子替换**该扩展词条；清单未声明 `locales` 时清空该扩展旧词条；任一语言拉取失败 / 注册冲突只 `console.warn` 并保留旧词条；`isCancelled?.()` 为真时不写入任何词条并返回 `false` |
+| `xadmin-client/src/plugins/i18n.ts` → `registerRuntimeExtensionLocale` | `(dir, lang, messages) -> void`；语言归一 `zh-CN` / `zh` → `zh-CN`、`en` → `en`，其它抛错；顶层命名空间与宿主 / 静态扩展 / 已加载模块 / 其它 runtime 扩展冲突 fail-fast；同 dir + 同语言相同内容幂等、不同内容抛冲突错；zh 即时生效，en 未懒加载时先登记、宿主 en 合并时并入 |
+| `xadmin-client/src/plugins/i18n.ts` → `replaceRuntimeExtensionLocales` | `(extensionId, entries: readonly {lang, messages}[]) -> void`；`extensionId` 可传扩展 id 或 `runtime:` 前缀（内部归一到 `runtime:<id>`）；先完整校验（语言 / 词条值 / 顶层键冲突）再原子切换登记表与归属；**仅移除该扩展注入且归属未变的键**（宿主 / 其它扩展同名键不受影响）；按语言刷新 i18n 语料与响应式版本（en 仅在宿主 en 已加载时写入，否则只登记）；校验失败不留下变更 |
+| `xadmin-client/src/plugins/i18n.ts` → `unregisterRuntimeExtensionLocales` | `(extensionId) -> void`；等价 `replaceRuntimeExtensionLocales(extensionId, [])`，清空该扩展注入的全部词条 |
+
+- 词条语言仅支持 `zh-CN`（`zh` 归一）与 `en`；词条值仅接受字符串 / 数组 / 对象嵌套；顶层命名空间归属表用于冲突定位与安全移除。
+- 加载路径：`loadRuntimeExtension` 成功后由宿主接入或 `reloadRuntimeExtension` 调 `syncRuntimeExtensionLocales`；`unloadRuntimeExtension`
+  自动调 `unregisterRuntimeExtensionLocales`；`resetRuntimeExtensions` 卸载全部条目并注销各自词条。
+- 静态扩展词条（`src/extensions/<ext>/locales/{zh-CN,en}.yaml`，构建期合并）与 runtime 词条（加载期 JSON，动态注册）分属两套来源，
+  但共用同一顶层键归属检查，冲突即 fail-fast / 告警。
+
+## 五、宿主接入与协议边界
+
+- `xadmin-client/src/plugins/runtimeExtensions.ts` → `initRuntimeExtensions(options?)`：**默认关闭**，仅当 `import.meta.env.VITE_RUNTIME_EXTENSIONS === "1"`
+  时拉取 `${baseUrl}/index.json`（形状 `{"extensions": [manifest, ...]}`）并逐个 `loadRuntimeExtension` + `syncRuntimeExtensionLocales`；
+  单条清单非法 / 加载失败只告警跳过，不阻塞启动；重复调用复用同一 Promise（幂等）；`resetRuntimeExtensionsHost()` 为测试辅助（重置幂等标记，不卸载已加载扩展）。
+- 资产路径：`/api/xadmin/extensions/<id>/<version>/<relative_path>`（与清单 `files` 校验和协议配套）；同源托管，`baseUrl` 可用 `options.baseUrl` 覆盖。
+- 清单 `signature` 前端只做结构校验（`algorithm="ed25519"`、`keyId`、base64 `value`），**验签以服务端信任策略为准**。
+- 版本兼容：`hostVersion` 默认与前端包版本对齐（当前 `"5.1.1"`），`sdkVersion` 默认 `PLUGIN_SDK_VERSION`；`host` / `sdk` 范围在加载前校验，
+  不满足返回 `XADM-EXT-003`。
+- 超时：`timeoutMs` 为**单阶段**超时（拉取资源、读取响应体、校验和、动态加载解析、索引拉取均有各自计时），非整个加载总时长。
