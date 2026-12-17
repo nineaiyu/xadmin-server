@@ -9,7 +9,7 @@ from ai.services.actions.ai_registry import (
     register_action,
     reset_action_specs_cache,
 )
-from common.core.capability import get_capability, get_capability_record
+from common.core.capability import get_capability, get_capability_record, reset_capabilities
 
 
 class TestAiActionCapabilityRegistry:
@@ -28,6 +28,12 @@ class TestAiActionCapabilityRegistry:
         assert record.package == "ai"
         assert record.metadata["origin"] == "declaration"
         assert record.metadata["key"] == key
+
+    def test_declared_actions_survive_global_runtime_reset(self):
+        specs = action_specs()
+        name = f"{AI_ACTION_CAPABILITY_PREFIX}leave.submit"
+        reset_capabilities()
+        assert get_capability(name) is specs["leave.submit"]
 
     def test_runtime_action_visible_and_removed_by_reset(self):
         spec = {"key": "unit.cap.ping", "label": "ping"}

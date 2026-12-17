@@ -35,6 +35,7 @@ from django.core.exceptions import ImproperlyConfigured
 from common.core.capability import (
     get_capability_record,
     list_capabilities,
+    register_builtin_capability,
     register_capability,
     reset_capabilities,
     unregister_capability,
@@ -99,8 +100,22 @@ def _register_action_capability(
     metadata: dict[str, Any] = {"kind": "ai.action", "origin": origin, "key": key}
     if app_label:
         metadata["app"] = app_label
+    name = action_capability_name(key)
+    if origin == "declaration":
+        # 应用声明属于安装期内置动作（与审批渲染器同口径）：走内置层，
+        # 避免测试/热清理调 reset_capabilities() 误清声明镜像导致缓存与注册表失配。
+        if get_capability_record(name) is not None:
+            unregister_capability(name)
+        register_builtin_capability(
+            name,
+            spec,
+            version="1",
+            package="ai",
+            metadata=metadata,
+        )
+        return
     register_capability(
-        action_capability_name(key),
+        name,
         spec,
         version="1",
         package="ai",
