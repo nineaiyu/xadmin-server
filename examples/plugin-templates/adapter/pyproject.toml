@@ -1,0 +1,25 @@
+# Plugin Template Adapter：xadmin 插件包（由 `python manage.py xadmin package create` 生成）。
+#
+# 安装与启用（在宿主工程 xadmin-server 目录内执行）：
+#   1. python manage.py xadmin package install <插件目录>
+#      （一条命令完成：校验 → 可编辑安装 → 写 XADMIN_APPS → 迁移 → 灌种子 → doctor 自检）
+#   2. 重启进程（装配与模块声明在启动期解析）
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "plugin-template-adapter"
+version = "0.1.0"
+description = "Plugin Template Adapter：xadmin 插件"
+readme = "README.md"
+requires-python = ">=3.14"
+# 宿主提供 Django / DRF 与框架内核 common：插件不重复声明宿主依赖
+dependencies = []
+
+[project.entry-points."xadmin.packages"]
+# 条目名 = 包 id（与 xadmin.json 的 id 一致）；条目值 = 统一包清单提供方（返回包内 xadmin.json 路径）
+plugin_template_adapter = "plugin_template_adapter:package_manifest"
+
+[tool.hatch.build.targets.wheel]
+packages = ["plugin_template_adapter"]

@@ -1,0 +1,18 @@
+[
+  {
+    "model": "system.menu",
+    "pk": "6c831f23-24e6-5db4-bd3f-ce9081ac928c",
+    "fields": {
+      "parent": null,
+      "menu_type": 1,
+      "name": "PluginTemplateBackend",
+      "rank": 1,
+      "path": "/plugin-template-backend/index",
+      "component": "extensions/plugin-template-backend/index",
+      "is_active": true,
+      "meta": "4e7bff2b-a820-5856-bdf6-a2cfb1ad2770",
+      "method": "",
+      "model": []
+    }
+  }
+]

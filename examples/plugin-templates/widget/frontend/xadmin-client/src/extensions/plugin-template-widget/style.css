@@ -1,0 +1,5 @@
+/* Plugin Template Widget 扩展样式：只使用宿主语义令牌，避免硬编码字号 / 颜色 */
+.plugin-template-widget-widget {
+  display: inline-flex;
+  align-items: center;
+}

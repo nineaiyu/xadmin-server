@@ -1,0 +1,49 @@
+{
+  "schemaVersion": 2,
+  "id": "plugin_template_adapter",
+  "name": "Plugin Template Adapter",
+  "version": "0.1.0",
+  "kind": "third-party",
+  "description": "Plugin Template Adapter：xadmin 插件",
+  "host": ">=5.1,<6",
+  "sdk": {
+    "backend": ">=1,<2",
+    "frontend": ""
+  },
+  "requires": [],
+  "contracts": {
+    "provides": [],
+    "requires": []
+  },
+  "modules": [],
+  "backend": {
+    "apps": [
+      "plugin_template_adapter"
+    ],
+    "settingsSchema": "",
+    "appConfigs": [],
+    "assembly": "manual",
+    "order": 0
+  },
+  "frontend": {
+    "package": "",
+    "mode": "bundled",
+    "i18n": "",
+    "contributions": "",
+    "extensions": ""
+  },
+  "seeds": [],
+  "data": {
+    "retention": "keep-on-disable",
+    "purge": "explicit"
+  },
+  "permissions": [
+    "capability.register",
+    "extension.register"
+  ],
+  "sandbox": {
+    "mode": "inprocess",
+    "timeoutMs": 5000,
+    "maxConcurrency": 4
+  }
+}

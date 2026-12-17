@@ -56,6 +56,8 @@ uv run python manage.py xadmin package create my-notes --template adapter   # �
 uv run python manage.py xadmin package create my-notes --template widget    # 前端 defineExtension 扩展（需前端仓根）
 ```
 
+> 四套模板的完整生成产物样例见 [`examples/plugin-templates/`](../../examples/plugin-templates/README.md)（可直接对照或复制）。
+
 ### 第 2 步：本地验证（不装库、不重启）
 
 ```bash

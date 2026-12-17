@@ -1,0 +1,46 @@
+{
+  "schemaVersion": 2,
+  "id": "plugin_template_widget",
+  "name": "Plugin Template Widget",
+  "version": "0.1.0",
+  "kind": "third-party",
+  "description": "Plugin Template Widget：xadmin 插件",
+  "host": ">=5.1,<6",
+  "sdk": {
+    "backend": ">=1,<2",
+    "frontend": "^1"
+  },
+  "requires": [],
+  "contracts": {
+    "provides": [],
+    "requires": []
+  },
+  "modules": [],
+  "backend": {
+    "apps": [],
+    "settingsSchema": "",
+    "appConfigs": [],
+    "assembly": "manual",
+    "order": 0
+  },
+  "frontend": {
+    "package": "",
+    "mode": "bundled",
+    "i18n": "pluginTemplateWidget",
+    "contributions": "",
+    "extensions": "plugin-template-widget"
+  },
+  "seeds": [],
+  "data": {
+    "retention": "keep-on-disable",
+    "purge": "explicit"
+  },
+  "permissions": [
+    "extension.register"
+  ],
+  "sandbox": {
+    "mode": "inprocess",
+    "timeoutMs": 5000,
+    "maxConcurrency": 4
+  }
+}

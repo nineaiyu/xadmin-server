@@ -1,0 +1,98 @@
+[
+  {
+    "model": "system.menu",
+    "pk": "4bc312ed-408a-5c66-afad-8480be185207",
+    "fields": {
+      "parent": null,
+      "menu_type": 1,
+      "name": "PluginTemplateFullstack",
+      "rank": 1,
+      "path": "/plugin-template-fullstack/index",
+      "component": "extensions/plugin-template-fullstack/index",
+      "is_active": true,
+      "meta": "83db38dd-0041-534b-94b8-9f8fe68fbed9",
+      "method": "",
+      "model": []
+    }
+  },
+  {
+    "model": "system.menu",
+    "pk": "4ed71723-46a5-5cc0-849a-781273b14787",
+    "fields": {
+      "parent": "4bc312ed-408a-5c66-afad-8480be185207",
+      "menu_type": 2,
+      "name": "list:PluginTemplateFullstack",
+      "rank": 1,
+      "path": "api/plugin_template_fullstack/note$",
+      "component": null,
+      "is_active": true,
+      "meta": "4ed71723-46a5-5cc0-849a-781273b14787",
+      "method": "GET",
+      "model": []
+    }
+  },
+  {
+    "model": "system.menu",
+    "pk": "226a76f0-af55-5839-8634-df934b6c14d8",
+    "fields": {
+      "parent": "4bc312ed-408a-5c66-afad-8480be185207",
+      "menu_type": 2,
+      "name": "create:PluginTemplateFullstack",
+      "rank": 2,
+      "path": "api/plugin_template_fullstack/note$",
+      "component": null,
+      "is_active": true,
+      "meta": "226a76f0-af55-5839-8634-df934b6c14d8",
+      "method": "POST",
+      "model": []
+    }
+  },
+  {
+    "model": "system.menu",
+    "pk": "12c46d09-73b0-5d51-807b-b4a07eebf74f",
+    "fields": {
+      "parent": "4bc312ed-408a-5c66-afad-8480be185207",
+      "menu_type": 2,
+      "name": "retrieve:PluginTemplateFullstack",
+      "rank": 3,
+      "path": "api/plugin_template_fullstack/note/(?P<pk>[^/.]+)$",
+      "component": null,
+      "is_active": true,
+      "meta": "12c46d09-73b0-5d51-807b-b4a07eebf74f",
+      "method": "GET",
+      "model": []
+    }
+  },
+  {
+    "model": "system.menu",
+    "pk": "8155b456-3103-5bcd-a2a8-c0e584c9f143",
+    "fields": {
+      "parent": "4bc312ed-408a-5c66-afad-8480be185207",
+      "menu_type": 2,
+      "name": "update:PluginTemplateFullstack",
+      "rank": 4,
+      "path": "api/plugin_template_fullstack/note/(?P<pk>[^/.]+)$",
+      "component": null,
+      "is_active": true,
+      "meta": "8155b456-3103-5bcd-a2a8-c0e584c9f143",
+      "method": "PUT",
+      "model": []
+    }
+  },
+  {
+    "model": "system.menu",
+    "pk": "fddce023-42d7-5952-adc3-096ce0906639",
+    "fields": {
+      "parent": "4bc312ed-408a-5c66-afad-8480be185207",
+      "menu_type": 2,
+      "name": "destroy:PluginTemplateFullstack",
+      "rank": 5,
+      "path": "api/plugin_template_fullstack/note/(?P<pk>[^/.]+)$",
+      "component": null,
+      "is_active": true,
+      "meta": "fddce023-42d7-5952-adc3-096ce0906639",
+      "method": "DELETE",
+      "model": []
+    }
+  }
+]

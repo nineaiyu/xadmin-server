@@ -1,0 +1,56 @@
+[
+  {
+    "model": "system.menumeta",
+    "pk": "83db38dd-0041-534b-94b8-9f8fe68fbed9",
+    "fields": {
+      "title": "Plugin Template Fullstack",
+      "icon": "ep:document",
+      "r_svg_name": "",
+      "is_show_menu": true,
+      "is_show_parent": false,
+      "is_keepalive": true,
+      "frame_url": "",
+      "frame_loading": false,
+      "transition_enter": "",
+      "transition_leave": "",
+      "is_hidden_tag": false,
+      "fixed_tag": false,
+      "dynamic_level": 0
+    }
+  },
+  {
+    "model": "system.menumeta",
+    "pk": "4ed71723-46a5-5cc0-849a-781273b14787",
+    "fields": {
+      "title": "Plugin Template Fullstack-list"
+    }
+  },
+  {
+    "model": "system.menumeta",
+    "pk": "226a76f0-af55-5839-8634-df934b6c14d8",
+    "fields": {
+      "title": "Plugin Template Fullstack-create"
+    }
+  },
+  {
+    "model": "system.menumeta",
+    "pk": "12c46d09-73b0-5d51-807b-b4a07eebf74f",
+    "fields": {
+      "title": "Plugin Template Fullstack-retrieve"
+    }
+  },
+  {
+    "model": "system.menumeta",
+    "pk": "8155b456-3103-5bcd-a2a8-c0e584c9f143",
+    "fields": {
+      "title": "Plugin Template Fullstack-update"
+    }
+  },
+  {
+    "model": "system.menumeta",
+    "pk": "fddce023-42d7-5952-adc3-096ce0906639",
+    "fields": {
+      "title": "Plugin Template Fullstack-destroy"
+    }
+  }
+]

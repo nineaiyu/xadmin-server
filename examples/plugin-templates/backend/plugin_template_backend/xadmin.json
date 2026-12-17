@@ -1,0 +1,70 @@
+{
+  "schemaVersion": 2,
+  "id": "plugin_template_backend",
+  "name": "Plugin Template Backend",
+  "version": "0.1.0",
+  "kind": "third-party",
+  "description": "Plugin Template Backend：xadmin 插件",
+  "host": ">=5.1,<6",
+  "sdk": {
+    "backend": ">=1,<2",
+    "frontend": ""
+  },
+  "requires": [],
+  "contracts": {
+    "provides": [],
+    "requires": []
+  },
+  "modules": [
+    {
+      "id": "plugin_template_backend",
+      "name": "Plugin Template Backend",
+      "level": "optional",
+      "depends": [],
+      "routes": [
+        "^/api/plugin_template_backend/"
+      ],
+      "ws": [],
+      "tasks": [],
+      "menus": [
+        "PluginTemplateBackend"
+      ],
+      "permissions": [],
+      "owner": "plugin_template_backend",
+      "note": ""
+    }
+  ],
+  "backend": {
+    "apps": [
+      "plugin_template_backend"
+    ],
+    "settingsSchema": "",
+    "appConfigs": [],
+    "assembly": "manual",
+    "order": 0
+  },
+  "frontend": {
+    "package": "",
+    "mode": "bundled",
+    "i18n": "pluginTemplateBackend",
+    "contributions": "",
+    "extensions": ""
+  },
+  "seeds": [
+    "seeds"
+  ],
+  "data": {
+    "retention": "keep-on-disable",
+    "purge": "explicit"
+  },
+  "permissions": [
+    "service.register",
+    "extension.register",
+    "event.subscribe"
+  ],
+  "sandbox": {
+    "mode": "inprocess",
+    "timeoutMs": 5000,
+    "maxConcurrency": 4
+  }
+}
