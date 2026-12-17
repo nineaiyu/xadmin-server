@@ -3,9 +3,9 @@
 
 import pytest
 from django.utils import timezone
+from open_platform.contracts import revoke_application_tokens
 
 from identity.models.token import ApiApplication, OAuthRefreshToken, PersonalAccessToken
-from identity.services.token_issue import revoke_application_tokens
 from identity.utils.session import revoke_user_credentials
 
 pytestmark = pytest.mark.django_db

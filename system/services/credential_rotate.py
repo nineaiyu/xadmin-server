@@ -93,8 +93,7 @@ def rotate_model_field(name: str, user: Any = None) -> dict[str, Any]:
     返回 ``{ok, action, detail, count}``。
     """
     from django.apps import apps
-
-    from task.contracts import encrypt_secret
+    from open_platform.contracts import encrypt_secret
 
     name = str(name or "").strip()
     meta = MODEL_CREDENTIAL_FIELDS.get(name)

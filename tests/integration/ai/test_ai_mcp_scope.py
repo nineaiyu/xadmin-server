@@ -8,9 +8,8 @@ MCP 端点是普通 DRF 视图，认证链首个成功认证器即施加 scope �
 """
 
 import pytest
+from open_platform.contracts import issue_access_token
 from rest_framework.test import APIClient
-
-from identity.services.token_issue import issue_access_token
 
 pytestmark = pytest.mark.django_db
 

@@ -1204,8 +1204,10 @@ class TestNodeLimitAndBatchPaths:
         )
 
         emitted = []
-        # 消费方（engine_events）经 task.services 缝调用期导入，补丁须落在缝上
-        monkeypatch.setattr("task.services.emit_webhook_event", lambda event, data: emitted.append((event, data)))
+        # 消费方（engine_events）经 open_platform.contracts 调用期导入到实现模块，补丁须落在实现上
+        monkeypatch.setattr(
+            "open_platform.services.webhook.emit_webhook_event", lambda event, data: emitted.append((event, data))
+        )
         notified = []
 
         class _Recorder:

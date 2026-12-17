@@ -2,6 +2,7 @@
 """改密后的凭证失效：旧 JWT / refresh / PAT 不得继续使用。"""
 
 import pytest
+from open_platform.contracts import issue_access_token
 from rest_framework.exceptions import AuthenticationFailed
 from rest_framework.test import APIClient, APIRequestFactory
 from rest_framework_simplejwt.tokens import RefreshToken
@@ -9,7 +10,6 @@ from rest_framework_simplejwt.tokens import RefreshToken
 from common.core.auth import CookieJWTAuthentication
 from identity.models import UserInfo
 from identity.serializers.userinfo import ChangePasswordSerializer
-from identity.services.token_issue import issue_access_token
 
 pytestmark = pytest.mark.django_db
 

@@ -26,8 +26,7 @@ import django  # noqa: E402
 django.setup()
 
 from django.utils.translation import override  # noqa: E402
-
-from task.contracts import EVENT_CATALOG  # noqa: E402
+from open_platform.contracts import EVENT_CATALOG  # noqa: E402
 
 DOC_PATH = BASE_DIR / "docs" / "open-platform" / "events.md"
 

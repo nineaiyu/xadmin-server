@@ -2,7 +2,7 @@
 # -*- coding:utf-8 -*-
 """登录态 token 签发服务：给人登录用的 JWT 的唯一签发实现。
 
-与 :mod:`identity.services.token_issue`（PAT / 应用凭证 / OAuth 访问凭证）并列：
+与 :mod:`open_platform.services.token_issue`（PAT / 应用凭证 / OAuth 访问凭证）并列：
 后者管机器凭证，本模块管登录态凭证。历史上「登记会话 → 签发 → 写 sid claim →
 附生命周期 → 附改密标记」这五步在 7 个入口各写一遍且已漂移（账密登录漏
 ``last_login``、注册漏 ``must_change_password``、降级 try/except 写法各不相同），

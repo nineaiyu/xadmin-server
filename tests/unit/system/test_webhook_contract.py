@@ -42,11 +42,8 @@ class TestEventContract:
             delivered.append((event, data))
             return 0
 
-        import approval.services.approval as approval_module
-        import approval.services.approval_flow as flow_module
-
-        # 消费方（approval/identity）经 task.services 缝调用期导入，补丁须落在缝上
-        import task.services as webhook_module
+        # 消费方（approval/identity）经 open_platform.contracts 调用期导入到实现模块，补丁须落在实现上
+        import open_platform.services.webhook as webhook_module
 
         original = webhook_module.emit_webhook_event
         webhook_module.emit_webhook_event = fake_emit
@@ -72,8 +69,6 @@ class TestEventContract:
             _emit_flow_event("flow.approved", _Instance())
         finally:
             webhook_module.emit_webhook_event = original
-            approval_module.emit_webhook_event = original
-            flow_module.emit_webhook_event = original
 
         assert delivered, "未捕获到事件发射（接线点变更？）"
         for event, data in delivered:

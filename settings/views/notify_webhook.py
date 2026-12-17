@@ -27,9 +27,10 @@ _SECRET_KEYS = {"WEBHOOK_SECRET"}
 
 def _test_delivery(url: str, secret: str) -> str:
     """按生效配置投递一条测试载荷：返回可直接展示的结果文本。"""
+    from open_platform.contracts import outbound_allowed_hosts
+
     from common.utils.outbound import OutboundBlocked, loopback_allowed, pinned_request
     from notifications.backends.webhook import DELIVER_TIMEOUT, sign_webhook_payload
-    from task.contracts import outbound_allowed_hosts
 
     body = b'{"subject": "webhook notification test", "message": "This is a test delivery from xadmin", "users": []}'
     headers = {"Content-Type": "application/json"}

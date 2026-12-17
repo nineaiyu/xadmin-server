@@ -66,6 +66,18 @@ class TestContractWhitelist:
             assert getattr(integration_contracts, name) is sdk_object, name
             assert getattr(contracts, name) is sdk_object, name
 
+    def test_emit_webhook_event_provider_switched_to_open_platform(self):
+        """Webhook 事件投递提供方归属开放平台包，且 common/open_platform/task 三面同源。"""
+        import open_platform.contracts as open_platform_contracts
+        from open_platform.services.webhook import emit_webhook_event as implementation
+
+        import task.contracts as task_contracts
+
+        assert contracts._CONTRACT_PROVIDERS["emit_webhook_event"][0] == "open_platform.contracts"
+        assert contracts.emit_webhook_event is implementation
+        assert open_platform_contracts.emit_webhook_event is implementation
+        assert task_contracts.emit_webhook_event is implementation
+
     def test_provider_modules_registered_as_contract_seams(self):
         """白名单声明的提供方模块必须全部在门禁 CONTRACT_SEAMS 登记（双向漂移）。"""
         import importlib.util

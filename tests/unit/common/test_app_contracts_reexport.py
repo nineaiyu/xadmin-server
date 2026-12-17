@@ -119,6 +119,21 @@ def test_repo_has_no_cross_app_service_top_level_import():
     assert _load_gate().scan() == {}
 
 
+def test_legacy_open_platform_shims_removed():
+    """旧 shim 已清理：开放平台能力只经 open_platform.contracts / open_platform.services 导入。"""
+    legacy_modules = (
+        "identity.services.open_platform",
+        "identity.services.open_oauth",
+        "identity.services.token_issue",
+        "task.utils.webhook",
+        "identity.views.open",
+        "task.services.webhook",
+    )
+    for module in legacy_modules:
+        with pytest.raises(ModuleNotFoundError):
+            import_module(module)
+
+
 def test_repo_has_no_cross_app_service_import_at_any_level():
     """业务源码（含函数内惰性 import）一律经 ``<app>.contracts`` 消费跨域能力。"""
     gate = _load_gate()

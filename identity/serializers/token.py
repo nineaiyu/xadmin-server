@@ -9,12 +9,12 @@
 from typing import Any
 
 from django.utils.translation import gettext_lazy as _
+from open_platform.contracts import new_token_secret
 from rest_framework import serializers
 
 from common.core.auth import normalize_scope_entry
 from common.core.serializers import BaseModelSerializer
 from identity.models.token import PersonalAccessToken
-from identity.services.token_issue import new_token_secret
 from identity.utils.ip_allowlist import clean_ip_allowlist
 
 #: 单条 scope 的最大长度：scope 按请求逐条执行 ``re.search``，长度上限用于收敛

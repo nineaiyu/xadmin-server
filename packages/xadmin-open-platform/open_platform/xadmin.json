@@ -12,7 +12,12 @@
   },
   "requires": [],
   "contracts": {
-    "provides": [],
+    "provides": [
+      {
+        "name": "emit_webhook_event",
+        "version": "1"
+      }
+    ],
     "requires": []
   },
   "modules": [
