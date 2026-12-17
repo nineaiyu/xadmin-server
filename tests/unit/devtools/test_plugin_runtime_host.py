@@ -259,6 +259,40 @@ class TestStateAndLifecycle:
         assert get_capability(CAPABILITY)() == "v1"
 
 
+class TestRuntimeDeclarationPayload:
+    def test_list_and_status_expose_runtime_capabilities_and_requires_restart(self, tmp_path):
+        write_plugin(
+            tmp_path,
+            "declared_p",
+            source=plugin_source(),
+            runtime={"capabilities": ["routes", "menus"]},
+        )
+        write_plugin(tmp_path, "restart_p", source=plugin_source(), runtime={"requiresRestart": True})
+        write_plugin(tmp_path, "dual_p", source=plugin_source(), apps=("dual_app",))
+        broken = tmp_path / "broken"
+        broken.mkdir()
+        (broken / "xadmin.json").write_text("{bad", encoding="utf-8")
+        host = RuntimePluginHost(tmp_path)
+
+        plugins = {item["id"]: item for item in host.list_plugins()}
+        assert plugins["declared_p"]["runtime_capabilities"] == ["routes", "menus"]
+        assert plugins["declared_p"]["requires_restart"] is False
+        assert plugins["restart_p"]["runtime_capabilities"] == []
+        assert plugins["restart_p"]["requires_restart"] is True
+        assert plugins["dual_p"]["runtime_capabilities"] == []
+        assert plugins["dual_p"]["requires_restart"] is True
+        assert plugins["broken"]["runtime_capabilities"] == []
+        assert plugins["broken"]["requires_restart"] is False
+
+        status = host.status("declared_p")
+        assert status["runtime_capabilities"] == ["routes", "menus"]
+        assert status["requires_restart"] is False
+        assert status["plugin"]["runtime_capabilities"] == ["routes", "menus"]
+        dual_status = host.status("dual_p")
+        assert dual_status["runtime_capabilities"] == []
+        assert dual_status["requires_restart"] is True
+
+
 class TestReload:
     def test_reload_picks_up_new_plugin_code_and_keeps_enabled(self, tmp_path):
         plugin_dir = write_plugin(tmp_path, "acme_p", source=plugin_source("v1", search=True))
@@ -454,6 +488,127 @@ class TestArchiveInstall:
         upgraded = host.upgrade_archive(archive_v2, key_path=public_a)
         assert upgraded["ok"] is True
         assert host.manager.get("signed_p").version == "0.2.0"
+
+
+class TestArchiveRollback:
+    def _build(self, tmp_path, package_id: str, version: str, value: str):
+        staging = write_plugin(
+            tmp_path / "staging", package_id, version=version, source=plugin_source(value, search=True)
+        )
+        return build_plugin_archive(staging, tmp_path / "archives" / f"{package_id}-{version}-{value}.xadminpkg")
+
+    def _rename(self, staging_dir, target_id: str, source_id: str) -> None:
+        manifest = staging_dir / "xadmin.json"
+        manifest.write_text(
+            manifest.read_text(encoding="utf-8").replace(f'"{source_id}"', f'"{target_id}"'), encoding="utf-8"
+        )
+
+    def test_rollback_restores_previous_version_and_prunes_history(self, tmp_path):
+        runtime_root = tmp_path / "runtime"
+        host = RuntimePluginHost(runtime_root)
+        assert host.install_archive(self._build(tmp_path, "acme_pkg", "0.1.0", "v1"), enable=True)["ok"] is True
+
+        v2_dir = write_plugin(
+            tmp_path / "staging", "acme_pkg_v2", version="0.2.0", source=plugin_source("v2", search=True)
+        )
+        self._rename(v2_dir, "acme_pkg", "acme_pkg_v2")
+        archive_v2 = build_plugin_archive(v2_dir, tmp_path / "archives" / "acme_pkg-0.2.0.xadminpkg")
+        assert host.upgrade_archive(archive_v2)["ok"] is True
+
+        v3_dir = write_plugin(
+            tmp_path / "staging", "acme_pkg_v3", version="0.3.0", source=plugin_source("v3", search=True)
+        )
+        self._rename(v3_dir, "acme_pkg", "acme_pkg_v3")
+        archive_v3 = build_plugin_archive(v3_dir, tmp_path / "archives" / "acme_pkg-0.3.0.xadminpkg")
+        assert host.upgrade_archive(archive_v3)["ok"] is True
+        assert len(list((runtime_root / ".history" / "acme_pkg").iterdir())) == 2
+        assert ".history" not in {item.id for item in host.discover()}
+
+        rolled = host.rollback("acme_pkg")
+
+        assert rolled["ok"] is True, rolled
+        assert rolled["action"] == "rollback"
+        assert rolled["plugin"]["version"] == "0.2.0"
+        assert rolled["plugin"]["enabled"] is True
+        assert host.manager.get("acme_pkg").version == "0.2.0"
+        report = host.manager.extension_registry.call("core.search.provider", "x")
+        assert report.results == ([{"value": "v2:x"}],)
+        assert read_state(runtime_root)["enabled"] == ["acme_pkg"]
+        history_names = sorted(item.name for item in (runtime_root / ".history" / "acme_pkg").iterdir())
+        assert len(history_names) == 2
+        assert any("0.3.0" in name for name in history_names)
+
+        again = host.rollback("acme_pkg")
+        assert again["ok"] is True, again
+        assert host.manager.get("acme_pkg").version == "0.3.0"
+
+    def test_rollback_without_history_and_unknown_plugin(self, tmp_path):
+        runtime_root = tmp_path / "runtime"
+        write_plugin(runtime_root, "acme_pkg", source=plugin_source("v1"))
+        host = RuntimePluginHost(runtime_root)
+
+        failed = host.rollback("acme_pkg")
+
+        assert failed["ok"] is False
+        assert failed["action"] == "rollback"
+        assert failed["problems"][0]["code"] == "XADM-PKG-409"
+        assert failed["plugin"]["version"] == "1.0.0"
+        assert failed["plugins"] and failed["order"] == ["acme_pkg"]
+
+        missing = host.rollback("ghost")
+        assert missing["ok"] is False
+        assert missing["problems"][0]["code"] == "XADM-PKG-301"
+
+    def test_rollback_sync_failure_restores_previous_version(self, tmp_path, monkeypatch):
+        runtime_root = tmp_path / "runtime"
+        host = RuntimePluginHost(runtime_root)
+        assert host.install_archive(self._build(tmp_path, "acme_pkg", "0.1.0", "v1"), enable=True)["ok"] is True
+        v2_dir = write_plugin(
+            tmp_path / "staging", "acme_pkg_v2", version="0.2.0", source=plugin_source("v2", search=True)
+        )
+        self._rename(v2_dir, "acme_pkg", "acme_pkg_v2")
+        archive_v2 = build_plugin_archive(v2_dir, tmp_path / "archives" / "acme_pkg-0.2.0.xadminpkg")
+        assert host.upgrade_archive(archive_v2)["ok"] is True
+
+        def boom():
+            raise RuntimeError("sync boom")
+
+        monkeypatch.setattr(host, "sync", boom)
+        failed = host.rollback("acme_pkg")
+
+        assert failed["ok"] is False
+        assert failed["problems"][0]["code"] == "XADM-PKG-409"
+        assert "同步失败" in failed["error"]
+        manifest = load_package_manifest(runtime_root / "acme_pkg")
+        assert manifest.version == "0.2.0"
+        history_entries = list((runtime_root / ".history" / "acme_pkg").iterdir())
+        assert len(history_entries) == 1
+        assert load_package_manifest(history_entries[0]).version == "0.1.0"
+
+    def test_rollback_records_audit(self, tmp_path, monkeypatch):
+        from devtools.services import plugin_runtime_ops
+
+        recorded: list[dict] = []
+
+        def capture(action, package_id="", **kwargs):
+            recorded.append({"action": action, "package_id": package_id, **kwargs})
+
+        monkeypatch.setattr(plugin_runtime_ops, "record_plugin_audit", capture)
+        runtime_root = tmp_path / "runtime"
+        host = RuntimePluginHost(runtime_root)
+        assert host.install_archive(self._build(tmp_path, "acme_pkg", "0.1.0", "v1"), enable=True)["ok"] is True
+        v2_dir = write_plugin(tmp_path / "staging", "acme_pkg_v2", version="0.2.0", source=plugin_source("v2"))
+        self._rename(v2_dir, "acme_pkg", "acme_pkg_v2")
+        archive_v2 = build_plugin_archive(v2_dir, tmp_path / "archives" / "acme_pkg-0.2.0.xadminpkg")
+        assert host.upgrade_archive(archive_v2)["ok"] is True
+
+        rolled = host.rollback("acme_pkg", actor="tester")
+
+        assert rolled["ok"] is True, rolled
+        assert recorded[-1]["action"] == "rollback"
+        assert recorded[-1]["package_id"] == "acme_pkg"
+        assert recorded[-1]["actor"] == "tester"
+        assert recorded[-1]["detail"]["ok"] is True
 
 
 class TestWatcher:

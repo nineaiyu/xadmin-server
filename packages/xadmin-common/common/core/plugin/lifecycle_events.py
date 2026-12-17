@@ -85,7 +85,7 @@ def notify_lifecycle(
     }
     if error:
         payload["error"] = error
-    with manager._lock:  # noqa: SLF001 与状态迁移共用管理器可重入锁记录最近转换
+    with manager._lock:  # noqa: SLF001 仅短持全局锁更新观测字段，广播与用户回调一律在锁外执行
         manager._last_transition = dict(payload)  # noqa: SLF001 观测快照更新
         hooks = list(manager._audit_hooks)  # noqa: SLF001 审计回调快照
     _call_hook_point(manager, payload)

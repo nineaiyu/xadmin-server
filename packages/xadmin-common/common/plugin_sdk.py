@@ -61,6 +61,9 @@ from common.core.package.contracts import ContractProvider as ContractProvider
 from common.core.package.contracts import ContractRequirement as ContractRequirement
 from common.core.package.contracts import ContractResolution as ContractResolution
 from common.core.package.contracts import resolve_contracts as resolve_contracts
+from common.core.package.i18n import PackageTranslator as PackageTranslator
+from common.core.package.i18n import load_package_locales as load_package_locales
+from common.core.package.i18n import translate_package_message as translate_package_message
 from common.core.package.models import SandboxDeclaration as SandboxDeclaration
 from common.core.package.models import is_valid_permission_name as is_valid_permission_name
 from common.core.pagination import DynamicPageNumber as DynamicPageNumber
@@ -90,6 +93,8 @@ from common.core.plugin.extension_points import ExtensionPointRegistry as Extens
 from common.core.plugin.extension_points import ExtensionPointSpec as ExtensionPointSpec
 from common.core.plugin.extension_points import get_extension_registry as get_extension_registry
 from common.core.plugin.extension_points import reset_extension_points as reset_extension_points
+from common.core.plugin.hub import ExtensionHub as ExtensionHub
+from common.core.plugin.hub import get_extension_hub as get_extension_hub
 from common.core.plugin.lifecycle import LIFECYCLE_EVENT_NAME as LIFECYCLE_EVENT_NAME
 from common.core.plugin.lifecycle import PLUGIN_MODULE_FILENAME as PLUGIN_MODULE_FILENAME
 from common.core.plugin.lifecycle import PLUGIN_STATE_TRANSITIONS as PLUGIN_STATE_TRANSITIONS
@@ -117,6 +122,7 @@ from common.core.plugin.permissions import FILESYSTEM_READ as FILESYSTEM_READ
 from common.core.plugin.permissions import FILESYSTEM_WRITE as FILESYSTEM_WRITE
 from common.core.plugin.permissions import LIFECYCLE_MANAGE as LIFECYCLE_MANAGE
 from common.core.plugin.permissions import NETWORK_OUTBOUND as NETWORK_OUTBOUND
+from common.core.plugin.permissions import ROUTE_REGISTER as ROUTE_REGISTER
 from common.core.plugin.permissions import SANDBOX_SPAWN as SANDBOX_SPAWN
 from common.core.plugin.permissions import SERVICE_REGISTER as SERVICE_REGISTER
 from common.core.plugin.permissions import SETTINGS_READ as SETTINGS_READ
@@ -136,6 +142,12 @@ from common.core.plugin.permissions import reset_permission_audit_hooks as reset
 from common.core.plugin.permissions import security_scope as security_scope
 from common.core.plugin.permissions import unregister_permission_audit_hook as unregister_permission_audit_hook
 from common.core.plugin.permissions import validate_permission_name as validate_permission_name
+from common.core.plugin.routes import RouteMatch as RouteMatch
+from common.core.plugin.routes import RouteRecord as RouteRecord
+from common.core.plugin.routes import RuntimeRouteError as RuntimeRouteError
+from common.core.plugin.routes import RuntimeRouteRegistry as RuntimeRouteRegistry
+from common.core.plugin.routes import get_runtime_route_registry as get_runtime_route_registry
+from common.core.plugin.routes import reset_runtime_routes as reset_runtime_routes
 from common.core.plugin.sandbox import STAT_KEYS as STAT_KEYS
 from common.core.plugin.sandbox import CircuitBreaker as CircuitBreaker
 from common.core.plugin.sandbox import InProcessSandbox as InProcessSandbox
@@ -155,10 +167,18 @@ from common.core.plugin.standard_points import LIFECYCLE_HOOK_POINT as LIFECYCLE
 from common.core.plugin.standard_points import MENU_PROVIDER_POINT as MENU_PROVIDER_POINT
 from common.core.plugin.standard_points import NOTIFICATION_CHANNEL_POINT as NOTIFICATION_CHANNEL_POINT
 from common.core.plugin.standard_points import SEARCH_PROVIDER_POINT as SEARCH_PROVIDER_POINT
+from common.core.plugin.standard_points import STABLE_EXTENSION_POINTS as STABLE_EXTENSION_POINTS
 from common.core.plugin.standard_points import STANDARD_EXTENSION_POINTS as STANDARD_EXTENSION_POINTS
 from common.core.plugin.standard_points import describe_standard_points as describe_standard_points
 from common.core.plugin.standard_points import register_standard_points as register_standard_points
 from common.core.plugin.standard_points import restore_standard_point as restore_standard_point
+from common.core.plugin.storage import InMemoryStorageBackend as InMemoryStorageBackend
+from common.core.plugin.storage import PluginStorage as PluginStorage
+from common.core.plugin.storage import StorageBackend as StorageBackend
+from common.core.plugin.storage import StorageContextMixin as StorageContextMixin
+from common.core.plugin.storage import get_storage_backend as get_storage_backend
+from common.core.plugin.storage import register_storage_backend as register_storage_backend
+from common.core.plugin.storage import reset_storage_backend as reset_storage_backend
 from common.core.serializers import BaseModelSerializer as BaseModelSerializer
 from common.utils import get_logger as get_logger
 
@@ -204,14 +224,18 @@ __all__ = [
     "PLUGIN_MODULE_FILENAME",
     "PLUGIN_SDK_VERSION",
     "PLUGIN_STATE_TRANSITIONS",
+    "ROUTE_REGISTER",
     "SANDBOX_SPAWN",
     "SEARCH_PROVIDER_POINT",
     "SERVICE_REGISTER",
     "SETTINGS_READ",
     "SETTINGS_WRITE",
     "STANDARD",
+    "STABLE_EXTENSION_POINTS",
     "STANDARD_EXTENSION_POINTS",
     "STAT_KEYS",
+    "StorageBackend",
+    "StorageContextMixin",
     "TRUST_LEVELS",
     "WILDCARD",
     "ApprovalRequired",
@@ -233,14 +257,17 @@ __all__ = [
     "ExtensionCallReport",
     "ExtensionContribution",
     "ExtensionFailure",
+    "ExtensionHub",
     "ExtensionPointError",
     "ExtensionPointRegistry",
     "ExtensionPointSpec",
+    "InMemoryStorageBackend",
     "InProcessSandbox",
     "InvalidPermissionError",
     "InvalidPluginTransitionError",
     "ModuleSpec",
     "PackageManifest",
+    "PackageTranslator",
     "PermissionPolicy",
     "PluginContext",
     "PluginDependencyResolver",
@@ -254,7 +281,12 @@ __all__ = [
     "PluginSecurityContext",
     "PluginState",
     "PluginStatus",
+    "PluginStorage",
     "PluginValidationError",
+    "RouteMatch",
+    "RouteRecord",
+    "RuntimeRouteError",
+    "RuntimeRouteRegistry",
     "SandboxDeclaration",
     "SandboxError",
     "SandboxManager",
@@ -281,14 +313,18 @@ __all__ = [
     "get_capability",
     "get_capability_record",
     "get_container",
+    "get_extension_hub",
     "get_extension_registry",
     "get_logger",
     "get_plugin_manager",
+    "get_runtime_route_registry",
     "get_sandbox_manager",
+    "get_storage_backend",
     "is_valid_permission_name",
     "list_capabilities",
     "list_event_handlers",
     "load_order",
+    "load_package_locales",
     "load_package_manifest",
     "permission_guard",
     "permission_matches",
@@ -298,6 +334,7 @@ __all__ = [
     "register_event_handler",
     "register_permission_audit_hook",
     "register_standard_points",
+    "register_storage_backend",
     "require_permission",
     "reset_capabilities",
     "reset_container",
@@ -305,12 +342,15 @@ __all__ = [
     "reset_extension_points",
     "reset_permission_audit_hooks",
     "reset_plugin_manager",
+    "reset_runtime_routes",
     "reset_sandbox_manager",
+    "reset_storage_backend",
     "resolve_contracts",
     "resolve_plugin_order",
     "restore_standard_point",
     "security_scope",
     "shared_permissions",
+    "translate_package_message",
     "unregister_capability",
     "unregister_contract",
     "unregister_event_handler",

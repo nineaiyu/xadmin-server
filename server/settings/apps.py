@@ -92,6 +92,9 @@ def build_middleware() -> list[str]:
         # DRF API 视图自带 csrf_exempt，Bearer 接口不受影响
         "django.middleware.csrf.CsrfViewMiddleware",
         "django.contrib.auth.middleware.AuthenticationMiddleware",
+        # runtime 插件 HTTP 拦截器：位于认证之后、runtime 路由之前（request 阶段可读
+        # request.user，响应阶段覆盖普通视图与 runtime 路由；无贡献时零开销旁路）
+        "server.middleware.RuntimePluginHttpInterceptorMiddleware",
         "django.contrib.messages.middleware.MessageMiddleware",
         "django.middleware.clickjacking.XFrameOptionsMiddleware",
         "server.middleware.RefererCheckMiddleware",
@@ -101,5 +104,10 @@ def build_middleware() -> list[str]:
         "common.core.middleware.CSPModeMiddleware",
         "csp.middleware.CSPMiddleware",
         "common.core.middleware.ApiLoggingMiddleware",
+        # runtime 插件声明式路由：进程内路由表命中即分发（位于认证 / 会话 / 消息 / CSP /
+        # API 日志之后、EndMiddleware 之前：request.user 可用，命中响应会经过外层中间件的
+        # 响应阶段，如 CSP 安全头、X-Frame-Options、操作日志；无路由时零开销旁路，未命中 /
+        # 方法不匹配继续走原链路）
+        "server.middleware.RuntimePluginRouteMiddleware",
         "server.middleware.EndMiddleware",
     ]

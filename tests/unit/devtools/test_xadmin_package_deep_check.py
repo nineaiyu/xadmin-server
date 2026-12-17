@@ -1,0 +1,416 @@
+# -*- coding: utf-8 -*-
+"""``xadmin package validate --deep`` / ``package check`` / ``package why`` 单测。
+
+覆盖导入边界（AST）、种子/权限点对账、前端贡献与词条对称，以及 check/why 的
+JSON 协议、退出码与人类可读输出。
+"""
+
+import io
+import json
+
+import pytest
+from django.core.management import call_command
+
+from common.core.package import BackendDeclaration, PackageManifest, PackageRecord
+from devtools.services.package_deep_check import (
+    FRONTEND_CODE,
+    IMPORT_BOUNDARY_CODE,
+    SEED_CODE,
+    check_frontend,
+    check_import_boundaries,
+    check_package_deep,
+    check_seeds,
+)
+from devtools.services.xadmin_cli import package as cli_package
+
+BASE_MANIFEST = {
+    "schemaVersion": 2,
+    "id": "acme-deep",
+    "name": "Acme Deep",
+    "version": "0.1.0",
+    "kind": "third-party",
+    "backend": {"apps": ["acme_deep"]},
+}
+
+
+def _run(*args):
+    """以 call_command 运行 xadmin，捕获退出码与 stdout/stderr。"""
+
+    out, err = io.StringIO(), io.StringIO()
+    code = 0
+    try:
+        call_command("xadmin", *args, stdout=out, stderr=err)
+    except SystemExit as exc:
+        code = exc.code if isinstance(exc.code, int) else 1
+    return code, out.getvalue(), err.getvalue()
+
+
+def _write_json(path, payload):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    return path
+
+
+def _make_package(tmp_path, *, manifest=None, files=None):
+    """在 tmp_path/pkg 写入最小包（xadmin.json + 指定文件），返回包根。"""
+
+    root = tmp_path / "pkg"
+    root.mkdir(parents=True, exist_ok=True)
+    payload = dict(BASE_MANIFEST if manifest is None else manifest)
+    _write_json(root / "xadmin.json", payload)
+    for relative, content in (files or {}).items():
+        target = root / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if isinstance(content, str):
+            target.write_text(content, encoding="utf-8")
+        else:
+            target.write_text(json.dumps(content, ensure_ascii=False), encoding="utf-8")
+    return root
+
+
+def _load_manifest(root):
+    from common.core.package import load_package_manifest
+
+    return load_package_manifest(root)
+
+
+def _valid_seed_files():
+    return {
+        "seeds/manifest.json": {
+            "version": 1,
+            "app": "acme_deep",
+            "config_keys": [],
+            "files": [{"name": "menu.json", "model": "system.menu", "kind": "contract", "order": 10}],
+        },
+        "seeds/menu.json": [
+            {"model": "system.menu", "fields": {"menu_type": 1, "name": "DeepMenu", "path": "/deep/index"}},
+            {
+                "model": "system.menu",
+                "fields": {"menu_type": 2, "name": "list:Deep", "path": "api/deep/note$", "method": "GET"},
+            },
+        ],
+        "seeds/menumeta.json": [{"model": "system.menumeta", "fields": {"title": "Deep"}}],
+    }
+
+
+# ---------------------------------------------------------------- 导入边界
+
+
+def test_import_boundary_reports_host_and_common_core_internal(tmp_path):
+    root = _make_package(
+        tmp_path,
+        files={
+            "acme_deep/bad.py": (
+                "import system.models\n"
+                "from common.core.permission import get_user_permission\n"
+                "from common.core.models import DbAuditModel\n"
+            ),
+            "acme_deep/syntax_error.py": "def broken(:\n",
+        },
+    )
+    problems = check_import_boundaries(_load_manifest(root))
+    assert problems
+    assert all(problem.code == IMPORT_BOUNDARY_CODE for problem in problems)
+    assert all(problem.package == "acme-deep" for problem in problems)
+    messages = " ".join(problem.message for problem in problems)
+    assert "system.models" in messages
+    assert "common.core.permission" in messages
+    assert "common.core.models" in messages
+    assert "源码语法错误" in messages
+    assert all(problem.path for problem in problems)
+
+
+def test_import_boundary_allows_public_surface_relative_and_lazy(tmp_path):
+    root = _make_package(
+        tmp_path,
+        files={
+            "acme_deep/good.py": (
+                "import xadmin.sdk\n"
+                "from common.plugin_sdk import BaseModelSet\n"
+                "from common.core.modules import ModuleSpec\n"
+                "from common.core import modules\n"
+                "from . import helper\n"
+                "\n"
+                "def lazy():\n"
+                "    from system.models import User\n"
+                "    return User\n"
+            ),
+            "acme_deep/tests/test_skip.py": "import system.models\n",
+            "acme_deep/migrations/0001_initial.py": "import system.models\n",
+        },
+    )
+    assert check_import_boundaries(_load_manifest(root)) == []
+
+
+# ---------------------------------------------------------------- 种子对账
+
+
+def test_seeds_valid_package_passes(tmp_path):
+    root = _make_package(
+        tmp_path,
+        manifest={**BASE_MANIFEST, "seeds": ["seeds"], "modules": [{"id": "deep_mod", "menus": ["DeepMenu"]}]},
+        files=_valid_seed_files(),
+    )
+    assert check_seeds(_load_manifest(root)) == []
+
+
+def test_seeds_invalid_json_duplicate_name_and_missing_path(tmp_path):
+    files = {
+        "seeds/manifest.json": {"version": 1, "app": "acme_deep", "config_keys": "NOT_A_LIST"},
+        "seeds/menu.json": [
+            {"model": "system.menu", "fields": {"menu_type": 1, "name": "Dup", "path": "/dup"}},
+            {"model": "system.menu", "fields": {"menu_type": 1, "name": "Dup", "path": "/dup2"}},
+            {"model": "system.menu", "fields": {"menu_type": 2, "name": "list:Dup", "path": ""}},
+            {"model": "system.menu", "fields": {"menu_type": 1}},
+        ],
+        "seeds/menumeta.json": "{not json",
+    }
+    root = _make_package(tmp_path, manifest={**BASE_MANIFEST, "seeds": ["seeds"]}, files=files)
+    problems = check_seeds(_load_manifest(root))
+    assert problems
+    assert all(problem.code == SEED_CODE for problem in problems)
+    messages = " ".join(problem.message for problem in problems)
+    assert "config_keys" in messages
+    assert "重复" in messages
+    assert "path 不能为空" in messages
+    assert "缺少 name" in messages
+    assert "无法解析" in messages
+
+
+def test_seeds_missing_declared_dir_and_unknown_module_menu(tmp_path):
+    manifest = {
+        **BASE_MANIFEST,
+        "seeds": ["seeds"],
+        "modules": [{"id": "deep_mod", "menus": ["GhostMenu"]}],
+    }
+    root = _make_package(tmp_path, manifest=manifest, files=_valid_seed_files())
+    loaded = _load_manifest(root)
+
+    problems = check_seeds(loaded, platform_menus=set())
+    assert [problem.code for problem in problems] == [SEED_CODE]
+    assert "GhostMenu" in problems[0].message
+
+    assert check_seeds(loaded, platform_menus={"GhostMenu"}) == []
+
+    missing_root = _make_package(tmp_path / "other", manifest={**BASE_MANIFEST, "seeds": ["seeds"]})
+    missing = check_seeds(_load_manifest(missing_root))
+    assert any("种子目录不存在" in problem.message for problem in missing)
+
+
+# ---------------------------------------------------------------- 前端贡献与词条
+
+
+def test_frontend_locales_asymmetric_reports_and_symmetric_passes(tmp_path):
+    asymmetric = _make_package(
+        tmp_path / "asym",
+        files={
+            "frontend/xadmin-client/src/extensions/deep-ext/locales/zh-CN.yaml": "deep:\n  title: 标题\n  only_zh: 中文\n",
+            "frontend/xadmin-client/src/extensions/deep-ext/locales/en.yaml": "deep:\n  title: Title\n  only_en: en\n",
+        },
+    )
+    problems = check_frontend(_load_manifest(asymmetric))
+    assert [problem.code for problem in problems] == [FRONTEND_CODE]
+    assert "only_zh" in problems[0].message
+    assert "only_en" in problems[0].message
+
+    symmetric = _make_package(
+        tmp_path / "sym",
+        files={
+            "frontend/xadmin-client/src/extensions/deep-ext/locales/zh-CN.yaml": "deep:\n  title: 标题\n",
+            "frontend/xadmin-client/src/extensions/deep-ext/locales/en.yaml": "deep:\n  title: Title\n",
+        },
+    )
+    assert check_frontend(_load_manifest(symmetric)) == []
+
+
+def test_frontend_unpaired_locale_and_invalid_yaml(tmp_path):
+    unpaired = _make_package(
+        tmp_path / "unpaired",
+        files={"src/extensions/deep-ext/locales/zh-CN.yaml": "deep:\n  title: 标题\n"},
+    )
+    problems = check_frontend(_load_manifest(unpaired))
+    assert [problem.code for problem in problems] == [FRONTEND_CODE]
+    assert "缺少配对" in problems[0].message
+
+    broken = _make_package(
+        tmp_path / "broken",
+        files={
+            "src/extensions/deep-ext/locales/zh-CN.yaml": "deep: [unclosed\n",
+            "src/extensions/deep-ext/locales/en.yaml": "deep:\n  title: Title\n",
+        },
+    )
+    problems = check_frontend(_load_manifest(broken))
+    assert [problem.code for problem in problems] == [FRONTEND_CODE]
+    assert "无法解析" in problems[0].message
+
+
+def test_frontend_extensions_code_presence_and_pure_backend_package(tmp_path):
+    manifest = {**BASE_MANIFEST, "frontend": {"mode": "bundled", "extensions": "deep-ext"}}
+    empty = _make_package(
+        tmp_path / "empty",
+        manifest=manifest,
+        files={"frontend/xadmin-client/src/extensions/deep-ext/README.md": "# 空"},
+    )
+    problems = check_frontend(_load_manifest(empty))
+    assert [problem.code for problem in problems] == [FRONTEND_CODE]
+    assert "缺少页面/组件源码" in problems[0].message
+
+    filled = _make_package(
+        tmp_path / "filled",
+        manifest=manifest,
+        files={"frontend/xadmin-client/src/extensions/deep-ext/index.vue": "<template><div /></template>\n"},
+    )
+    assert check_frontend(_load_manifest(filled)) == []
+
+    pure_backend = _make_package(tmp_path / "backend", files={"acme_deep/models.py": "x = 1\n"})
+    assert check_frontend(_load_manifest(pure_backend)) == []
+
+
+def test_deep_check_clean_package_has_no_problems(tmp_path):
+    manifest = {
+        **BASE_MANIFEST,
+        "seeds": ["seeds"],
+        "modules": [{"id": "deep_mod", "menus": ["DeepMenu"]}],
+        "frontend": {"mode": "bundled", "extensions": "deep-ext"},
+    }
+    files = {
+        **_valid_seed_files(),
+        "acme_deep/views.py": "from common.plugin_sdk import BaseModelSet\n",
+        "frontend/xadmin-client/src/extensions/deep-ext/index.vue": "<template><div /></template>\n",
+        "frontend/xadmin-client/src/extensions/deep-ext/locales/zh-CN.yaml": "deepExt:\n  title: 扩展\n",
+        "frontend/xadmin-client/src/extensions/deep-ext/locales/en.yaml": "deepExt:\n  title: Extension\n",
+    }
+    root = _make_package(tmp_path, manifest=manifest, files=files)
+    assert check_package_deep(_load_manifest(root), platform_menus=set()) == []
+
+
+# ---------------------------------------------------------------- CLI validate --deep
+
+
+def test_cli_validate_deep_clean_and_problem_payload(tmp_path):
+    clean = _make_package(tmp_path / "clean", files={"acme_deep/views.py": "import xadmin.sdk\n"})
+    code, stdout, _stderr = _run("package", "validate", str(clean), "--host", "5.1.0", "--deep", "--json")
+    assert code == 0
+    assert json.loads(stdout) == {"ok": True, "checked": 1, "problems": [], "deep": True}
+
+    broken = _make_package(tmp_path / "broken", files={"acme_deep/views.py": "from system.models import User\n"})
+    code, stdout, stderr = _run("package", "validate", str(broken), "--host", "5.1.0", "--deep", "--json")
+    assert code == 1
+    payload = json.loads(stdout)
+    assert payload["ok"] is False
+    assert payload["deep"] is True
+    assert [problem["code"] for problem in payload["problems"]] == [IMPORT_BOUNDARY_CODE]
+    assert IMPORT_BOUNDARY_CODE in stderr
+
+    code, stdout, _stderr = _run("package", "validate", str(broken), "--host", "5.1.0", "--deep")
+    assert code == 1
+    assert "深度校验" in stdout
+    assert "失败" in stdout
+
+
+def test_cli_validate_deep_registry_mode_skips_deep(monkeypatch):
+    monkeypatch.setattr(cli_package, "discover_package_records", lambda: [])
+    code, stdout, _stderr = _run("package", "validate", "--deep", "--json")
+    assert code == 0
+    assert json.loads(stdout) == {"ok": True, "checked": 0, "problems": []}
+
+
+# ---------------------------------------------------------------- CLI package check
+
+
+def _record(package_id, *, host="", registered=True):
+    manifest = PackageManifest(
+        id=package_id,
+        name=f"{package_id} 名称",
+        version="0.1.0",
+        kind="official",
+        host=host,
+        backend=BackendDeclaration(apps=(package_id,)),
+    )
+    return PackageRecord(
+        manifest=manifest,
+        source="xadmin.json",
+        entry=package_id,
+        manifest_path=f"/tmp/{package_id}/xadmin.json",
+        registered=registered,
+    )
+
+
+def test_cli_package_check_host_compatibility(monkeypatch):
+    records = [_record("good_pkg", host=">=5,<10"), _record("bad_pkg", host=">=9,<10", registered=False)]
+    monkeypatch.setattr(cli_package, "discover_package_records", lambda: list(records))
+
+    code, stdout, stderr = _run("package", "check", "--host", "5.1.0", "--json")
+    assert code == 1
+    payload = json.loads(stdout)
+    assert payload["ok"] is False
+    assert payload["host"] == "5.1.0"
+    assert payload["checked"] == 2
+    assert payload["registered"] == 1
+    assert [problem["code"] for problem in payload["problems"]] == ["XADM-PKG-206"]
+    assert "XADM-PKG-206" in stderr
+
+    code, stdout, _stderr = _run("package", "check", "--host", "9.5.0", "--json")
+    assert code == 0
+    payload = json.loads(stdout)
+    assert payload["ok"] is True
+    assert payload["problems"] == []
+
+    code, stdout, _stderr = _run("package", "check", "--host", "9.5.0")
+    assert code == 0
+    assert "[xadmin package check]" in stdout
+    assert "通过" in stdout
+
+
+# ---------------------------------------------------------------- CLI package why
+
+
+def test_cli_package_why_real_discovery_hits():
+    code, stdout, _stderr = _run("package", "why", "identity", "--json")
+    assert code == 0
+    payload = json.loads(stdout)
+    assert payload["ok"] is True
+    assert payload["query"] == "identity"
+    assert payload["count"] == len(payload["matches"]) >= 2
+    kinds = {item["kind"] for item in payload["matches"]}
+    assert {"package", "app"} <= kinds
+    sample = payload["matches"][0]
+    assert set(sample) == {"package", "version", "kind", "id", "detail"}
+
+    code, stdout, _stderr = _run("package", "why", "chat", "--json")
+    assert code == 0
+    payload = json.loads(stdout)
+    assert any(
+        item["kind"] == "module" and item["id"] == "chat" and item["package"] == "message"
+        for item in payload["matches"]
+    )
+
+    code, stdout, _stderr = _run("package", "why", "guarded_models", "--json")
+    assert code == 0
+    assert any(item["kind"] == "contract" for item in json.loads(stdout)["matches"])
+
+
+def test_cli_package_why_not_found_and_human_output(monkeypatch):
+    code, stdout, stderr = _run("package", "why", "no-such-capability-xyz", "--json")
+    assert code == 1
+    payload = json.loads(stdout)
+    assert payload["ok"] is False
+    assert payload["query"] == "no-such-capability-xyz"
+    assert payload["count"] == 0
+    assert payload["matches"] == []
+    assert payload["problems"][0]["code"] == "XADM-PKG-301"
+    assert "XADM-PKG-301" in stderr
+
+    code, stdout, _stderr = _run("package", "why", "no-such-capability-xyz")
+    assert code == 1
+    assert "未找到匹配" in stdout
+
+    code, stdout, _stderr = _run("package", "why", "chat")
+    assert code == 0
+    assert "[xadmin package why]" in stdout
+    assert "命中" in stdout
+
+
+@pytest.mark.parametrize("action", ["check", "why"])
+def test_cli_check_and_why_are_registered(action):
+    assert action in cli_package._HANDLERS

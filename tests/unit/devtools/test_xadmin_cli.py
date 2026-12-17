@@ -14,6 +14,7 @@ from common.core.package import (
     PackageManifest,
     PackageRecord,
     Problem,
+    RuntimeDeclaration,
 )
 from devtools.services.xadmin_cli import package as cli_package
 
@@ -52,6 +53,7 @@ def _make_record(
     entry="",
     manifest_path="",
     registered=True,
+    runtime=None,
 ):
     manifest = PackageManifest(
         id=package_id,
@@ -63,6 +65,7 @@ def _make_record(
         modules=tuple(modules),
         backend=BackendDeclaration(apps=tuple(apps) if apps is not None else (package_id.replace("-", "_"),)),
         seeds=("seeds",),
+        runtime=runtime or RuntimeDeclaration(),
     )
     return PackageRecord(
         manifest=manifest,
@@ -271,6 +274,37 @@ def test_show_human_summary_and_module_table(monkeypatch):
     assert "模块ID" in stdout
     assert "acme_crm" in stdout
     assert "CRM" in stdout
+
+
+def test_show_exposes_runtime_declaration_json_and_human(monkeypatch):
+    record = _make_record(
+        "acme-runtime",
+        apps=(),
+        runtime=RuntimeDeclaration(capabilities=("routes", "storage")),
+    )
+    _patch_registry(monkeypatch, [record])
+
+    code, stdout, _stderr = _run("package", "show", "acme-runtime", "--json")
+    assert code == 0
+    assert json.loads(stdout)["package"]["runtime"] == {
+        "capabilities": ["routes", "storage"],
+        "requiresRestart": False,
+    }
+
+    code, stdout, _stderr = _run("package", "show", "acme-runtime")
+    assert code == 0
+    assert "运行时能力：routes,storage" in stdout
+    assert "需重启：否" in stdout
+
+    dual = _make_record("acme-dual", apps=("acme_dual_app",))
+    _patch_registry(monkeypatch, [dual])
+    code, stdout, _stderr = _run("package", "show", "acme-dual", "--json")
+    assert code == 0
+    assert json.loads(stdout)["package"]["runtime"] == {"capabilities": [], "requiresRestart": True}
+    code, stdout, _stderr = _run("package", "show", "acme-dual")
+    assert code == 0
+    assert "运行时能力：-" in stdout
+    assert "需重启：是" in stdout
 
 
 def test_show_json_includes_settings_schema_summary(tmp_path, monkeypatch):

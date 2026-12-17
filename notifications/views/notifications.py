@@ -11,7 +11,7 @@ from common.core.modelset import DetailUpdateModelSet
 from common.core.response import ApiResponse
 from common.swagger.utils import get_default_response_schema
 from common.utils import get_logger
-from notifications.backends import BACKEND, all_channel_specs
+from notifications.backends import all_backend_codes, all_channel_specs
 from notifications.models import SystemMsgSubscription, UserMsgSubscription
 from notifications.notifications import get_message_cls, system_msgs, user_msgs
 from notifications.serializers import (
@@ -53,7 +53,7 @@ class MsgSubscriptionBackend:
         return ApiResponse(
             data=[
                 {"value": backend, "label": backend.label}
-                for backend in BACKEND  # type: ignore[attr-defined]  # TextChoices 迭代由元类提供
+                for backend in all_backend_codes()
                 if backend.is_enable and (allowed is None or str(backend) in allowed)
             ]
         )

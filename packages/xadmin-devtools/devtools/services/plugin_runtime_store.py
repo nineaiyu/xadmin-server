@@ -4,7 +4,13 @@
 
 状态文件 ``<root>/.runtime-state.json`` 只记录启用意图（``{"enabled": ["id", ...]}``）：
 缺失 / 损坏 / 形状非法一律回退空状态；未知 id 原样保留不删，由 ``host.sync()`` 忽略。
-写入采用临时文件 + ``os.replace`` 原子替换，避免进程中途退出留下半截 JSON。
+写入采用临时文件 + ``os.replace`` 原子替换，避免进程中途退出留下半截 JSON；
+读-改-写经 :func:`state_lock` / :func:`update_state` 以 ``<root>/.runtime-state.lock``
+上的跨进程 ``flock`` 串行化，避免多进程并发启停互相覆盖丢失意图。
+
+DB 后端（``db``，见 ``plugin_runtime_control``）把启用意图与代次存到控制面表，
+``read_state_for`` / ``write_state_for`` / ``update_state_for`` 按后端分发，
+默认后端仍是 ``file`` 以保持既有文件状态与直接构造行为兼容。
 """
 
 from __future__ import annotations
@@ -12,7 +18,8 @@ from __future__ import annotations
 import json
 import os
 import tempfile
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -21,6 +28,16 @@ from common.core.plugin.lifecycle_errors import error_message, problem_codes
 
 #: 状态文件名（位于运行时插件根目录下）
 STATE_FILENAME = ".runtime-state.json"
+#: 状态文件跨进程锁文件名（位于运行时插件根目录下）
+STATE_LOCK_FILENAME = ".runtime-state.lock"
+#: 状态后端环境变量（``file`` / ``db`` / ``auto``，非法值回落 ``auto``）
+STATE_BACKEND_ENV = "XADMIN_PLUGIN_RUNTIME_STATE_BACKEND"
+#: 状态后端取值：文件状态 / 控制面数据库 / 自动探测
+BACKEND_FILE = "file"
+BACKEND_DB = "db"
+BACKEND_AUTO = "auto"
+#: 合法状态后端集合
+VALID_STATE_BACKENDS = frozenset({BACKEND_FILE, BACKEND_DB, BACKEND_AUTO})
 #: 运行时插件根目录环境变量
 RUNTIME_DIR_ENV = "XADMIN_PLUGIN_RUNTIME_DIR"
 #: 启动期热加载开关环境变量（值 1/true/yes/on 时启用）
@@ -99,6 +116,89 @@ def write_state(root: Path, enabled: Iterable[str]) -> None:
         except OSError:
             pass
         raise
+
+
+@contextmanager
+def state_lock(root: Path) -> Iterator[None]:
+    """状态文件跨进程互斥锁（``<root>/.runtime-state.lock`` 上 ``flock(LOCK_EX)``）。
+
+    仅 POSIX 有效；Windows 等无 ``fcntl`` 平台或目录 / 锁文件不可创建时安静降级为
+    无锁（保持单进程语义，不阻断状态读写）。``flock`` 随进程退出自动释放，无陈旧锁。
+    """
+
+    base = Path(root)
+    try:
+        base.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        yield
+        return
+    try:
+        import fcntl
+    except ImportError:  # pragma: no cover - 非 POSIX 平台降级为无锁
+        yield
+        return
+    handle = None
+    try:
+        handle = open(base / STATE_LOCK_FILENAME, "a+b")
+        fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+    except OSError:
+        if handle is not None:
+            handle.close()
+        yield
+        return
+    try:
+        yield
+    finally:
+        try:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+        except OSError:
+            pass
+        handle.close()
+
+
+def update_state(root: Path, mutate: Callable[[list[str]], Iterable[str]]) -> list[str]:
+    """在状态锁内读取 → 变换 → 原子写，返回写入后的启用列表（读-改-写原子化）。"""
+
+    with state_lock(root):
+        current = read_state(root)["enabled"]
+        updated = normalize_enabled(mutate(list(current)))
+        write_state(root, updated)
+        return updated
+
+
+def read_state_for(root: Path, backend: str = BACKEND_FILE) -> dict[str, Any]:
+    """按状态后端读取启用意图（``db`` 走控制面表，其余走状态文件）。"""
+
+    if backend == BACKEND_DB:
+        from devtools.services.plugin_runtime_control import db_read_state
+
+        return db_read_state()
+    return read_state(root)
+
+
+def write_state_for(root: Path, enabled: Iterable[str], backend: str = BACKEND_FILE) -> None:
+    """按状态后端写入启用意图（``db`` 走控制面事务写入，其余走原子状态文件）。"""
+
+    if backend == BACKEND_DB:
+        from devtools.services.plugin_runtime_control import db_write_state
+
+        db_write_state(enabled)
+        return
+    write_state(root, enabled)
+
+
+def update_state_for(
+    root: Path,
+    mutate: Callable[[list[str]], Iterable[str]],
+    backend: str = BACKEND_FILE,
+) -> list[str]:
+    """按状态后端做读-改-写：``db`` 用控制面行锁 + 代次，其余用文件锁。"""
+
+    if backend == BACKEND_DB:
+        from devtools.services.plugin_runtime_control import db_update_state
+
+        return list(db_update_state(mutate)["enabled"])
+    return update_state(root, mutate)
 
 
 def safe_problem(package_id: str, exc: BaseException) -> Problem:

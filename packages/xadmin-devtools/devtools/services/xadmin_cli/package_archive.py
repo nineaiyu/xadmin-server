@@ -9,7 +9,6 @@
 from __future__ import annotations
 
 import base64
-import binascii
 import hashlib
 import io
 import json
@@ -18,6 +17,7 @@ import re
 import tempfile
 import zipfile
 import zlib
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -31,6 +31,14 @@ from common.core.package import (
     validate_package_manifest,
 )
 
+from ..trust_store import (
+    POLICY_SIGNED_ONLY,
+    ArchiveKeyError,
+    load_ed25519_private,
+    normalize_signature_policy,
+    verify_signature,
+)
+
 MANIFEST_ENTRY = "manifest.json"
 SBOM_ENTRY = "sbom.json"
 CHECKSUMS_ENTRY = "checksums.txt"
@@ -42,10 +50,6 @@ _EXCLUDED_SUFFIXES = (".pyc", ".pyo")
 _EXCLUDED_NAMES = frozenset({".DS_Store"})
 _CHECKSUM_LINE = re.compile(r"^([0-9a-f]{64})  (.+)$")
 _DRIVE_PATTERN = re.compile(r"^[A-Za-z]:")
-
-
-class ArchiveKeyError(RuntimeError):
-    """签名/验签密钥不可用或解析失败（转成 ``XADM-PKG-403``）。"""
 
 
 @dataclass(frozen=True)
@@ -110,53 +114,9 @@ def _collect_files(root: Path) -> list[tuple[str, bytes]]:
     return entries
 
 
-def _load_ed25519_private(path: Path) -> Any:
-    try:
-        from cryptography.exceptions import UnsupportedAlgorithm
-        from cryptography.hazmat.primitives import serialization
-        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-    except ImportError as exc:
-        raise ArchiveKeyError("未安装 cryptography，无法使用 Ed25519 签名（请安装 cryptography）") from exc
-    try:
-        raw = path.read_bytes()
-    except OSError as exc:
-        raise ArchiveKeyError(f"无法读取签名私钥 {path}：{exc}") from exc
-    try:
-        if len(raw) == 32:
-            return Ed25519PrivateKey.from_private_bytes(raw)
-        key = serialization.load_pem_private_key(raw, password=None)
-    except (ValueError, TypeError, UnsupportedAlgorithm) as exc:
-        raise ArchiveKeyError(f"签名私钥解析失败（需 32 字节 raw 或 PEM PKCS8）：{exc}") from exc
-    if not isinstance(key, Ed25519PrivateKey):
-        raise ArchiveKeyError("签名私钥不是 Ed25519 类型")
-    return key
-
-
-def _load_ed25519_public(path: Path) -> Any:
-    try:
-        from cryptography.exceptions import UnsupportedAlgorithm
-        from cryptography.hazmat.primitives import serialization
-        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
-    except ImportError as exc:
-        raise ArchiveKeyError("未安装 cryptography，无法校验 Ed25519 签名（请安装 cryptography）") from exc
-    try:
-        raw = path.read_bytes()
-    except OSError as exc:
-        raise ArchiveKeyError(f"无法读取验签公钥 {path}：{exc}") from exc
-    try:
-        if len(raw) == 32:
-            return Ed25519PublicKey.from_public_bytes(raw)
-        key = serialization.load_pem_public_key(raw)
-    except (ValueError, TypeError, UnsupportedAlgorithm) as exc:
-        raise ArchiveKeyError(f"验签公钥解析失败（需 32 字节 raw 或 PEM SubjectPublicKeyInfo）：{exc}") from exc
-    if not isinstance(key, Ed25519PublicKey):
-        raise ArchiveKeyError("验签公钥不是 Ed25519 类型")
-    return key
-
-
 def _sign_checksums(checksums: bytes, sign_key: Path, package: str) -> tuple[bytes, Problem | None]:
     try:
-        private_key = _load_ed25519_private(sign_key)
+        private_key = load_ed25519_private(sign_key)
         signature = private_key.sign(checksums)
     except ArchiveKeyError as exc:
         return b"", Problem(code="XADM-PKG-403", message=str(exc), package=package, path=str(sign_key))
@@ -169,58 +129,6 @@ def _sign_checksums(checksums: bytes, sign_key: Path, package: str) -> tuple[byt
         )
     text = base64.b64encode(signature).decode("ascii") + "\n"
     return text.encode("ascii"), None
-
-
-def _decode_signature(raw: bytes) -> bytes:
-    try:
-        return base64.b64decode(raw.decode("utf-8").strip(), validate=True)
-    except (UnicodeDecodeError, ValueError, binascii.Error) as exc:
-        raise ArchiveKeyError(f"签名 base64 解析失败：{exc}") from exc
-
-
-def _verify_signature(
-    signature_raw: bytes,
-    checksums: bytes,
-    key_path: Path | None,
-    archive: str,
-    package: str,
-) -> tuple[bool, Problem | None]:
-    if key_path is None:
-        return False, Problem(
-            code="XADM-PKG-403",
-            message="归档包含签名，必须通过 --key 提供 Ed25519 公钥",
-            package=package,
-            path=archive,
-        )
-    try:
-        from cryptography.exceptions import InvalidSignature
-    except ImportError:
-        return False, Problem(
-            code="XADM-PKG-403",
-            message="未安装 cryptography，无法校验 Ed25519 签名（请安装 cryptography）",
-            package=package,
-            path=str(key_path),
-        )
-    try:
-        public_key = _load_ed25519_public(key_path)
-        public_key.verify(_decode_signature(signature_raw), checksums)
-    except ArchiveKeyError as exc:
-        return False, Problem(code="XADM-PKG-403", message=str(exc), package=package, path=str(key_path))
-    except InvalidSignature:
-        return False, Problem(
-            code="XADM-PKG-403",
-            message="Ed25519 签名校验失败：签名与 checksums.txt 不匹配",
-            package=package,
-            path=str(key_path),
-        )
-    except (ValueError, TypeError) as exc:
-        return False, Problem(
-            code="XADM-PKG-403",
-            message=f"Ed25519 签名校验失败：{exc}",
-            package=package,
-            path=str(key_path),
-        )
-    return True, None
 
 
 def _zip_info(name: str) -> zipfile.ZipInfo:
@@ -446,9 +354,21 @@ def _verify_sbom(
     return problems
 
 
-def verify_archive(archive_path: Path, key_path: Path | None = None) -> ArchiveVerifyResult:
-    """校验 ``.xadminpkg``：条目安全、必需文件、校验和、sbom、清单与可选签名。"""
+def verify_archive(
+    archive_path: Path,
+    key_path: Path | None = None,
+    *,
+    trusted_keys: Mapping[str, Any] | None = None,
+    policy: str | None = None,
+) -> ArchiveVerifyResult:
+    """校验 ``.xadminpkg``：条目安全、必需文件、校验和、sbom、清单与可选签名。
 
+    签名策略 ``policy``：``signed-only`` 拒绝未签名归档（``XADM-PKG-403``）；
+    ``allow-unsigned``（缺省，兼容既有流程）放行未签名归档。带 ``signature.ed25519``
+    的归档始终必须验签通过：优先用 ``key_path``，否则逐一尝试 ``trusted_keys``。
+    """
+
+    resolved_policy = normalize_signature_policy(policy)
     entries, read_problems = _read_entries(archive_path)
     if entries is None:
         return ArchiveVerifyResult("", "", 0, False, "none", None, tuple(read_problems))
@@ -468,11 +388,26 @@ def verify_archive(archive_path: Path, key_path: Path | None = None) -> ArchiveV
     signature = "ed25519" if SIGNATURE_ENTRY in entries else "none"
     signature_ok: bool | None = None
     if signature == "ed25519":
-        signature_ok, signature_problem = _verify_signature(
-            entries[SIGNATURE_ENTRY], entries[CHECKSUMS_ENTRY], key_path, str(archive_path), package_id
+        signature_ok, signature_problem = verify_signature(
+            entries[SIGNATURE_ENTRY],
+            entries[CHECKSUMS_ENTRY],
+            key_path=key_path,
+            trusted_keys=trusted_keys,
+            archive=str(archive_path),
+            package=package_id,
         )
         if signature_problem is not None:
             problems.append(signature_problem)
+    elif resolved_policy == POLICY_SIGNED_ONLY:
+        signature_ok = False
+        problems.append(
+            Problem(
+                code="XADM-PKG-403",
+                message="未签名归档不被允许：签名策略为 signed-only",
+                package=package_id,
+                path=str(archive_path),
+            )
+        )
     files = sum(1 for name in entries if name.startswith(FILES_PREFIX))
     return ArchiveVerifyResult(
         package_id=package_id,

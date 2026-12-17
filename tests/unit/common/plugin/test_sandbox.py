@@ -445,6 +445,90 @@ class TestInProcessSandbox:
         assert result is not None and result.ok is True
         assert result.value == "recovered"
 
+    def test_timeout_tasks_do_not_grow_worker_threads(self, inprocess_factory):
+        sandbox = inprocess_factory()
+        policy = SandboxPolicy(max_concurrency=2, timeout_ms=20)
+
+        def sandbox_workers():
+            return [thread for thread in threading.enumerate() if thread.name.startswith("xadmin-sandbox-")]
+
+        baseline = len(sandbox_workers())
+
+        def slow():
+            time.sleep(0.1)
+            return "late"
+
+        for _ in range(4):
+            first = sandbox.execute(slow, policy=policy, key="demo")
+            second = sandbox.execute(slow, policy=policy, key="demo")
+            assert first.timed_out is True
+            assert second.timed_out is True
+            assert len(sandbox_workers()) <= baseline + 2
+            deadline = time.monotonic() + 2.0
+            recovered = None
+            while time.monotonic() < deadline:
+                recovered = sandbox.execute(lambda: "recovered", policy=policy, key="demo")
+                if recovered.ok:
+                    break
+                time.sleep(0.02)
+            assert recovered is not None and recovered.ok is True
+        assert len(sandbox_workers()) <= baseline + 2
+
+    def test_shutdown_wait_true_waits_for_running_task(self, inprocess_factory):
+        sandbox = inprocess_factory()
+        started = threading.Event()
+        release = threading.Event()
+        finished = threading.Event()
+
+        def blocker():
+            started.set()
+            release.wait(5)
+            finished.set()
+            return "done"
+
+        results = []
+        caller = threading.Thread(
+            target=lambda: results.append(sandbox.execute(blocker, policy=SandboxPolicy(timeout_ms=5000), key="demo"))
+        )
+        caller.start()
+        assert started.wait(2)
+        releaser = threading.Timer(0.1, release.set)
+        releaser.start()
+        try:
+            sandbox.shutdown(wait=True)
+            assert finished.is_set()
+        finally:
+            release.set()
+            releaser.cancel()
+            caller.join(2)
+        assert results and results[0].ok is True
+        assert results[0].value == "done"
+
+    def test_shutdown_wait_false_returns_immediately(self, inprocess_factory):
+        sandbox = inprocess_factory()
+        started = threading.Event()
+        release = threading.Event()
+
+        def blocker():
+            started.set()
+            release.wait(5)
+            return "done"
+
+        results = []
+        caller = threading.Thread(
+            target=lambda: results.append(sandbox.execute(blocker, policy=SandboxPolicy(timeout_ms=5000), key="demo"))
+        )
+        caller.start()
+        try:
+            assert started.wait(2)
+            started_at = time.perf_counter()
+            sandbox.shutdown(wait=False)
+            assert time.perf_counter() - started_at < 0.2
+        finally:
+            release.set()
+            caller.join(2)
+        assert results and results[0].value == "done"
+
 
 class TestSubprocessSandbox:
     def test_json_round_trip_and_no_payload(self):

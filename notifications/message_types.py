@@ -10,7 +10,7 @@ from typing import Any
 from common.local import get_current_request
 from common.utils import get_logger
 from identity.contracts import UserInfo
-from notifications.backends import BACKEND
+from notifications.backends import BACKEND, all_backend_codes
 from notifications.models import SystemMsgSubscription, UserMsgSubscription
 from notifications.notifications import Message, publish_task
 
@@ -158,7 +158,7 @@ class UserMessage(Message):
         if target is None:
             logger.warning("send test msg failed. No user found for %s", cls.get_message_type())
             return
-        backends_msg_mapper = msg.get_backend_msg_mapper(list(BACKEND))
+        backends_msg_mapper = msg.get_backend_msg_mapper(all_backend_codes())
         if not backends_msg_mapper:
             logger.warning("send test msg skipped. No enabled backend for %s", cls.get_message_type())
             return

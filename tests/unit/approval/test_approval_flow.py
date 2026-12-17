@@ -430,6 +430,37 @@ class TestEngineFlow:
         assert error is None
         assert instance.tasks.filter(assignee=holder, status=ApprovalNodeTask.Status.PENDING).exists()
 
+    def test_create_instance_module_disabled(self, applicant, module_config):
+        """审批流引擎停用：业务模块的内部服务调用同样 fail-closed（不创建实例）。"""
+        # standard 预设下 optional 的 approval_flow 停用（依赖它的 dform/search 一并停用）
+        module_config(preset="standard")
+        flow = make_flow(code="module_disabled", nodes=[{"name": "初审"}])
+        instance, error = create_instance(flow=flow, applicant=applicant, title="x", form_data={})
+        assert instance is None
+        assert error == str(_gettext("The approval flow module is disabled, unable to initiate approval"))
+        assert not ApprovalInstance.objects.filter(flow=flow).exists()
+
+    def test_create_instance_user_self_approver_detail(self, applicant):
+        """指定用户节点只有申请人本人时给出不可自审的专门提示。"""
+        flow = make_flow(
+            code="user_self_detail",
+            nodes=[
+                {
+                    "name": "本人审批",
+                    "assignee_type": ApprovalFlowNode.AssigneeType.USER,
+                    "assignee_value": applicant.username,
+                }
+            ],
+        )
+        instance, error = create_instance(flow=flow, applicant=applicant, title="x", form_data={})
+        assert instance is None
+        assert error == str(
+            _gettext(
+                "Node {} has no available approver: the configured approver is the applicant. "
+                "Please choose another approver or submit with another account"
+            )
+        ).format("本人审批")
+
     def test_condition_skips_node(self, applicant, approver, approver2):
         flow = make_flow(
             nodes=[

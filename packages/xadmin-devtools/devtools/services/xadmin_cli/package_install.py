@@ -38,6 +38,12 @@ from common.core.package import (
 )
 from common.plugin_sdk import PLUGIN_SDK_VERSION
 from devtools.services.config_registration import ConfigRegistrationError, register_apps
+from devtools.services.plugin_runtime_control import (
+    ControlPlaneBusyError,
+    control_plane_lock,
+    control_plane_problem,
+)
+from devtools.services.plugin_runtime_store import problem_dict
 
 CONFIG_NAMES = ("config.yml", "config.yaml")
 # 权限点扫描输出形如「缺口 3 条 → 计划新增 3 个」（system/management/commands/sync_menu_permissions.py）
@@ -94,6 +100,7 @@ class PackageInstallRunner:
         self.style = _style_or_plain(style)
         self.json_mode = bool(options.get("json_output"))
         self.steps: list[dict[str, str]] = []
+        self.problems: list[dict[str, str]] = []
         self.failed = False
 
     # ------------------------------------------------------------------ 入口
@@ -104,15 +111,33 @@ class PackageInstallRunner:
         self._say(f"  清单：{manifest_path}")
         self._say(f"  宿主：{settings.VERSION}（config.yml 的 XADMIN_APPS）")
 
+        config_changed = self._run_steps(manifest, manifest_path)
+        self._footer(manifest, config_changed)
+        if self.json_mode:
+            self._emit_json(manifest)
+        return 1 if self.failed else 0
+
+    def _run_steps(self, manifest: PackageManifest, manifest_path: Path) -> bool:
+        """执行各步骤；非 dry-run 时外层持有控制面单写者锁，忙时转 409 结构化错误。"""
+
+        if self.options["dry_run"]:
+            return self._run_steps_locked(manifest, manifest_path)
+        try:
+            with control_plane_lock(owner=f"package-install:{manifest.id}"):
+                return self._run_steps_locked(manifest, manifest_path)
+        except ControlPlaneBusyError as exc:
+            problem = control_plane_problem(exc, manifest.id)
+            self.problems.append(problem_dict(problem))
+            self._record("lock", "failed", f"[{problem.code}] {problem.message}")
+            return False
+
+    def _run_steps_locked(self, manifest: PackageManifest, manifest_path: Path) -> bool:
         self._install_step(manifest, manifest_path)
         config_changed = self._enable_step(manifest)
         self._migrate_step(manifest)
         self._seed_step()
         self._doctor_step(manifest)
-        self._footer(manifest, config_changed)
-        if self.json_mode:
-            self._emit_json(manifest)
-        return 1 if self.failed else 0
+        return config_changed
 
     # ------------------------------------------------------------------ 各步
 
@@ -347,6 +372,7 @@ class PackageInstallRunner:
             "host_version": str(settings.VERSION),
             "dry_run": bool(self.options["dry_run"]),
             "steps": self.steps,
+            "problems": self.problems,
             "ok": not self.failed,
         }
         self.stdout.write(json.dumps(payload, ensure_ascii=False, indent=2))

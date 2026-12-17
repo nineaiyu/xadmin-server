@@ -49,3 +49,58 @@ class TestBizRendererCapabilityRegistry:
         assert biz_summary(_Inst())["missing"] is True
         # reset 保留内置能力
         assert callable(get_capability("approval.biz_renderer.leave"))
+
+
+class TestBizRendererExtensionPointFallback:
+    @pytest.fixture(autouse=True)
+    def _reset_extensions(self):
+        from common.core.plugin.extension_points import reset_extension_points
+
+        reset_extension_points()
+        yield
+        reset_extension_points()
+
+    def test_capability_renderer_takes_precedence_over_extension(self):
+        from approval.services.approval_flow.biz import RENDERERS, biz_summary, register_biz_renderer
+        from common.core.plugin.hub import get_extension_hub
+        from common.core.plugin.standard_points import APPROVAL_BIZ_RENDERER_POINT
+
+        class _Inst:
+            biz_type = "unit_ext_priority_biz"
+            biz_id = "7"
+
+        def _summary(title):
+            return {
+                "type": "unit_ext_priority_biz",
+                "label": "单测",
+                "title": title,
+                "status": "s",
+                "fields": [],
+                "missing": False,
+            }
+
+        seen = {}
+
+        def extension_renderer(instance, context=None):
+            seen["context"] = context
+            return _summary("ext")
+
+        get_extension_hub().register(
+            APPROVAL_BIZ_RENDERER_POINT,
+            "unit.ext_priority",
+            extension_renderer,
+            metadata={"biz_type": "unit_ext_priority_biz"},
+        )
+        assert biz_summary(_Inst())["title"] == "ext"
+        assert seen["context"] == {"biz_type": "unit_ext_priority_biz"}
+
+        @register_biz_renderer("unit_ext_priority_biz")
+        def _render(instance):
+            return _summary("cap")
+
+        try:
+            assert biz_summary(_Inst())["title"] == "cap"
+        finally:
+            RENDERERS.reset()
+        # 能力渲染器移除后回退到扩展点贡献
+        assert biz_summary(_Inst())["title"] == "ext"

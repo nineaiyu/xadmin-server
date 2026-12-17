@@ -17,7 +17,9 @@ from common.core.plugin.lifecycle_snapshot_store import (
     snapshot_entry_path,
 )
 from common.core.plugin.lifecycle_subprocess import (
+    DECLARATION_CALLBACKS,
     SUBPROCESS_CALLBACKS,
+    apply_declaration_payload,
     build_context_payload,
     defined_subprocess_callbacks,
     effective_module_root,
@@ -25,6 +27,7 @@ from common.core.plugin.lifecycle_subprocess import (
     invoke_lifecycle_callback,
     sync_record_worker,
 )
+from common.core.plugin.storage import load_declared_seeds
 from common.utils import get_logger
 
 if TYPE_CHECKING:
@@ -36,6 +39,24 @@ logger = get_logger(__name__)
 
 def _is_subprocess(descriptor: PluginDescriptor, module: types.ModuleType | None, context: PluginContext) -> bool:
     return context.sandbox_policy.mode == "subprocess" and module is None
+
+
+def apply_declared_seeds(descriptor: PluginDescriptor, context: PluginContext) -> int:
+    """按清单 ``runtime.seeds`` 在插件回调前幂等灌入种子（失败抛 ``ValueError``）。"""
+
+    manifest = descriptor.manifest
+    runtime = getattr(manifest, "runtime", None)
+    if not getattr(runtime, "seeds", ()):
+        return 0
+    root = getattr(manifest, "root", None)
+    if not isinstance(root, (str, Path)) or str(root) in ("", "."):
+        root = descriptor.path
+    return load_declared_seeds(
+        descriptor.package_id,
+        manifest,
+        root,
+        backend=context.storage.backend,
+    )
 
 
 def _run_persistent_callback(
@@ -52,7 +73,7 @@ def _run_persistent_callback(
     if name not in defined_subprocess_callbacks(descriptor.package_id, module_file):
         return None
     root = Path(module_root) if module_root is not None else effective_module_root(record)
-    worker = ensure_record_worker(record, descriptor, module_file, root, context.sandbox_policy)
+    worker = ensure_record_worker(record, descriptor, module_file, root, context.sandbox_policy, context=context)
     if worker is None or name not in worker.callbacks:
         return None
     payload = build_context_payload(descriptor, root=root)
@@ -63,6 +84,8 @@ def _run_persistent_callback(
         sync_record_worker(record)
     if not result.ok:
         raise PluginLoadError(descriptor.package_id, f"回调 {name} 执行失败：{result.error}", stage=name)
+    if name in DECLARATION_CALLBACKS:
+        apply_declaration_payload(record, context, result.value, stage=name)
     return result.value
 
 

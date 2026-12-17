@@ -19,10 +19,11 @@ from common.swagger.utils import get_default_response_schema
 from dataset.analysis_tasks import schedule_report_run
 from dataset.models.report import Report
 from dataset.serializers.report import (
-    IM_NOTIFY_CHANNELS,
-    REPORT_NOTIFY_CHANNELS,
     ReportSerializer,
     ReportVersionSerializer,
+    report_im_channel_codes,
+    report_notify_channel_codes,
+    report_notify_channel_labels,
 )
 from dataset.services.report import snapshot_report_version, version_keep
 from dataset.utils.dataset import dataset_visible_to
@@ -161,16 +162,18 @@ class ReportViewSet(DatasetQueryThrottleMixin, BaseAnalysisViewSet):
     def choices(self, request: Any, *args: Any, **kwargs: Any) -> Any:
         """投递渠道枚举
 
-        结构元数据：值集单源在本模块常量，前端不再手抄选项表
+        结构元数据：值集单源在报表序列化器（内置四渠道 + 已登记插件渠道），前端不再手抄选项表
 
         与其它 choices 消费方同口径（``choices_dict`` 在响应顶层）；路径命中
         ``^/api/.*choices$`` 结构元数据白名单，无需独立权限点。``im_notify_channels``
-        显式下发 IM 子集，前端不再按「非 email」隐式推导。
+        显式下发 IM 子集，前端不再按「非 email」隐式推导；``notify_channel_labels``
+        下发各渠道展示名（插件 / 运行期自定义渠道取后端 label）。
         """
         return ApiResponse(
             choices_dict={
-                "notify_channels": list(REPORT_NOTIFY_CHANNELS),
-                "im_notify_channels": list(IM_NOTIFY_CHANNELS),
+                "notify_channels": report_notify_channel_codes(),
+                "im_notify_channels": report_im_channel_codes(),
+                "notify_channel_labels": report_notify_channel_labels(),
             }
         )
 

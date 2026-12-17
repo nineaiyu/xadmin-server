@@ -31,6 +31,11 @@ from django.utils import timezone
 from audit.contracts import OperationLog
 from common.core.package import PackageManifest, PackageRecord, Problem, discover_package_records
 from common.utils import get_logger
+from devtools.services.plugin_runtime_control import (
+    ControlPlaneBusyError,
+    control_plane_lock,
+    control_plane_problem,
+)
 
 from .output import CliResult
 from .package_purge_output import (
@@ -325,7 +330,14 @@ def run_package_purge_command(options: dict[str, Any]) -> CliResult:
         return purge_failure(package_id=raw_id, dry_run=dry_run, problem=problem)
 
     with activate_removed_models(record, tombstone):
-        return _run_purge_for_record(record, dry_run, options)
+        if dry_run:
+            return _run_purge_for_record(record, dry_run, options)
+        try:
+            with control_plane_lock(owner=f"package-purge:{record.manifest.id}"):
+                return _run_purge_for_record(record, dry_run, options)
+        except ControlPlaneBusyError as exc:
+            problem = control_plane_problem(exc, record.manifest.id)
+            return purge_failure(package_id=record.manifest.id, dry_run=False, problem=problem)
 
 
 def _read_backup_meta(backup_file: Path) -> dict[str, Any]:

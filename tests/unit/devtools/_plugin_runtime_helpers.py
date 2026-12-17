@@ -148,6 +148,7 @@ def write_plugin(
     sdk_backend: str = "",
     apps: tuple[str, ...] = (),
     sandbox: dict[str, Any] | None = None,
+    runtime: dict[str, Any] | None = None,
 ) -> Path:
     """在 ``parent`` 下写入一个运行时插件目录（``xadmin.json`` + 可选 ``plugin.py``）。"""
 
@@ -171,6 +172,8 @@ def write_plugin(
         data["backend"] = {"apps": list(apps)}
     if sandbox is not None:
         data["sandbox"] = dict(sandbox)
+    if runtime is not None:
+        data["runtime"] = dict(runtime)
     (root / "xadmin.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
     if source is not None:
         (root / "plugin.py").write_text(source, encoding="utf-8")

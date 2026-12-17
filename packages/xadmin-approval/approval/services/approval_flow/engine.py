@@ -14,6 +14,7 @@ from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 
 from approval.services.approval.display import user_display
+from common.core.modules import is_module_enabled
 from common.utils import get_logger
 
 if TYPE_CHECKING:  # 仅类型检查期导入：运行期模型一律经 _models() 惰性取数
@@ -188,6 +189,10 @@ def create_instance(
     版本化：流程行加锁后再模拟路径，保证「路径所求的节点集」与「实例钉住的
     flow_version」一致（与并发改版串行化）；实例按钉住版本推进，改版不影响在途单。
     """
+    # 模块裁剪：审批流引擎停用时，业务模块的内部服务调用同样 fail-closed
+    # （HTTP 网关只拦审批流自身路由，跨模块直接调本入口不经网关）。
+    if not is_module_enabled("approval_flow"):
+        return None, str(_("The approval flow module is disabled, unable to initiate approval"))
     ApprovalFlow, ApprovalInstance = _models().Flow, _models().Instance
 
     with transaction.atomic():

@@ -199,6 +199,41 @@ def register_biz_renderer(biz_type: str) -> Any:
     return wrap
 
 
+def _extension_summary(instance: Any, biz_type: str) -> dict[str, Any] | None:
+    """从标准扩展点 ``core.approval.biz_renderer`` 取匹配 ``biz_type`` 的首个摘要。
+
+    仅在能力注册表未登记同名渲染器时作为回退消费：按贡献 metadata 的 ``biz_type``
+    过滤（priority 降序），单个贡献异常隔离并继续后续贡献；无有效 dict 结果返回 None。
+    """
+    from common.core.plugin.hub import get_extension_hub
+    from common.core.plugin.standard_points import APPROVAL_BIZ_RENDERER_POINT
+
+    hub = get_extension_hub()
+    for contribution in hub.registry.list_contributions(APPROVAL_BIZ_RENDERER_POINT):
+        if str(contribution.metadata.get("biz_type") or "") != biz_type:
+            continue
+        try:
+            summary = contribution.provider(instance, context={"biz_type": biz_type})
+        except Exception:  # noqa: BLE001 单个扩展贡献异常隔离，继续尝试后续贡献
+            logger.warning(
+                "extension biz renderer failed. point:%s cid:%s type:%s",
+                APPROVAL_BIZ_RENDERER_POINT,
+                contribution.contribution_id,
+                biz_type,
+                exc_info=True,
+            )
+            continue
+        if isinstance(summary, dict):
+            return summary
+        logger.warning(
+            "extension biz renderer returned invalid summary. point:%s cid:%s type:%s",
+            APPROVAL_BIZ_RENDERER_POINT,
+            contribution.contribution_id,
+            biz_type,
+        )
+    return None
+
+
 def biz_summary(instance: Any) -> dict[str, Any] | None:
     """返回业务对象摘要；无关联时 None（前端不渲染卡片）。"""
     biz_type = str(getattr(instance, "biz_type", "") or "")
@@ -207,6 +242,9 @@ def biz_summary(instance: Any) -> dict[str, Any] | None:
         return None
     renderer = RENDERERS.get(biz_type)
     if renderer is None:
+        extension_summary = _extension_summary(instance, biz_type)
+        if extension_summary is not None:
+            return extension_summary
         return _missing(biz_type)
     try:
         # 渲染协议固定返回摘要 dict（见 register_biz_renderer 注释）

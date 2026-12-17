@@ -1,13 +1,14 @@
 #!/usr/bin/env python
 # -*- coding:utf-8 -*-
-"""``xadmin runtime ...`` 动作实现：运行时插件列表 / 状态 / 健康 / 启停 / 重载 / 安装升级.
+"""``xadmin runtime ...`` 动作实现：运行时插件列表 / 状态 / 健康 / 启停 / 重载 / 回滚 / 安装升级.
 
 只通过 :class:`devtools.services.plugin_runtime_host.RuntimePluginHost` 读写运行时目录与
-状态文件，不访问数据库。``--json`` 时 stdout 只输出单个合法 JSON，错误与问题码走 stderr；
-``list`` 为只读命令（不改状态文件、不加载插件）。
+状态（默认 ``auto``：DB 控制面可用时用控制面表与代次，否则回落文件状态）。``--json`` 时
+stdout 只输出单个合法 JSON，错误与问题码走 stderr；``list`` 为只读命令（不改状态、不加载插件）。
 
 问题码（与统一包协议一致）：``XADM-PKG-301`` 未找到插件、``XADM-PKG-409`` 操作失败 /
-目标冲突、``XADM-PKG-401/402/403`` 归档校验失败、``XADM-PKG-203/206/207`` 依赖或兼容问题。
+目标冲突 / 无可用历史版本、``XADM-PKG-407`` 清理存储确认不匹配、``XADM-PKG-401/402/403``
+归档校验失败、``XADM-PKG-203/206/207`` 依赖或兼容问题。
 """
 
 from __future__ import annotations
@@ -16,6 +17,9 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from common.core.package import Problem
+from common.core.plugin.storage import get_storage_backend, validate_collection_name
+from devtools.services.plugin_audit import record_plugin_audit
 from devtools.services.plugin_runtime_host import RuntimePluginHost
 
 from .output import CliResult, format_problem, format_table, problem_to_dict
@@ -25,7 +29,7 @@ __all__ = ["run_runtime_command"]
 
 def _host(options: dict[str, Any]) -> RuntimePluginHost:
     raw = str(options.get("dir") or "").strip()
-    return RuntimePluginHost(raw or None)
+    return RuntimePluginHost(raw or None, state_backend="auto")
 
 
 def _problem_lines(problems: list[dict[str, Any]]) -> list[str]:
@@ -53,7 +57,7 @@ def _error_lines(data: dict[str, Any]) -> list[str]:
 
 
 def _plugin_table(plugins: list[dict[str, Any]]) -> str:
-    columns = ("ID", "版本", "状态", "启用", "可用", "路径", "错误")
+    columns = ("ID", "版本", "状态", "启用", "可用", "运行时能力", "需重启", "路径", "错误")
     rows = [
         (
             str(item.get("id") or ""),
@@ -61,6 +65,8 @@ def _plugin_table(plugins: list[dict[str, Any]]) -> str:
             str(item.get("state") or "-"),
             "是" if item.get("enabled") else "否",
             "是" if item.get("available") else "否",
+            ",".join(str(capability) for capability in item.get("runtime_capabilities") or []) or "-",
+            "是" if item.get("requires_restart") else "否",
             str(item.get("path") or "-"),
             str(item.get("error") or "-"),
         )
@@ -105,6 +111,8 @@ def _status_lines(data: dict[str, Any]) -> list[str]:
         f"  路径：{data.get('path') or '-'}",
         f"  状态：{data.get('state') or '-'}（启用：{'是' if data.get('enabled') else '否'}）",
         f"  可用：{'是' if data.get('available') else '否'}",
+        f"  运行时能力：{','.join(str(capability) for capability in data.get('runtime_capabilities') or []) or '-'}",
+        f"  需重启：{'是' if data.get('requires_restart') else '否'}",
         f"  错误：{data.get('error') or '-'}",
         f"  登记计数：{registered or '-'}",
         f"  扩展贡献：{len(extensions)} 个",
@@ -200,9 +208,23 @@ def run_reload(options: dict[str, Any]) -> CliResult:
     return _run_lifecycle("reload", options)
 
 
+def run_rollback(options: dict[str, Any]) -> CliResult:
+    return _run_lifecycle("rollback", options)
+
+
 def _key_path(options: dict[str, Any]) -> Path | None:
     raw = str(options.get("key") or "").strip()
     return Path(raw) if raw else None
+
+
+def _trusted_keys_dir(options: dict[str, Any]) -> Path | None:
+    raw = str(options.get("trusted_keys") or "").strip()
+    return Path(raw) if raw else None
+
+
+def _signature_policy(options: dict[str, Any]) -> str | None:
+    raw = str(options.get("signature_policy") or "").strip()
+    return raw or None
 
 
 def _archive_result(action: str, data: dict[str, Any], json_output: bool) -> CliResult:
@@ -227,6 +249,8 @@ def run_install(options: dict[str, Any]) -> CliResult:
         enable=bool(options.get("enable")),
         overwrite=bool(options.get("force")),
         key_path=_key_path(options),
+        trusted_keys=_trusted_keys_dir(options),
+        policy=_signature_policy(options),
     )
     return _archive_result("install", data, bool(options.get("json_output")))
 
@@ -236,8 +260,99 @@ def run_upgrade(options: dict[str, Any]) -> CliResult:
     data = host.upgrade_archive(
         str(options.get("archive") or ""),
         key_path=_key_path(options),
+        trusted_keys=_trusted_keys_dir(options),
+        policy=_signature_policy(options),
     )
     return _archive_result("upgrade", data, bool(options.get("json_output")))
+
+
+def _clear_problem(code: str, message: str, package_id: str) -> dict[str, Any]:
+    return problem_to_dict(Problem(code=code, message=message, package=package_id))
+
+
+def _validate_clear_options(
+    package_id: str,
+    collection: str | None,
+    *,
+    dry_run: bool,
+    confirm: str,
+) -> list[dict[str, Any]]:
+    problems: list[dict[str, Any]] = []
+    if not package_id:
+        return [_clear_problem("XADM-PKG-102", "package id 不能为空", package_id)]
+    if collection is not None:
+        try:
+            validate_collection_name(collection)
+        except ValueError as exc:
+            problems.append(_clear_problem("XADM-PKG-409", f"collection 不合法：{exc}", package_id))
+    if not problems and not dry_run and confirm != package_id:
+        problems.append(
+            _clear_problem(
+                "XADM-PKG-407",
+                f"清理存储需要 --confirm {package_id}（或使用 --dry-run 仅统计）",
+                package_id,
+            )
+        )
+    return problems
+
+
+def _run_clear_storage_backend(
+    package_id: str,
+    collection: str | None,
+    *,
+    dry_run: bool,
+) -> tuple[int, int, list[dict[str, Any]]]:
+    try:
+        backend = get_storage_backend()
+        if dry_run:
+            return int(backend.count_package(package_id, collection)), 0, []
+        deleted = int(backend.clear_package(package_id, collection))
+        return deleted, deleted, []
+    except NotImplementedError as exc:
+        return 0, 0, [_clear_problem("XADM-PKG-409", f"存储后端不支持按包清理：{exc}", package_id)]
+    except Exception as exc:  # noqa: BLE001 后端清理失败转结构化结果
+        return 0, 0, [_clear_problem("XADM-PKG-409", f"清理插件存储失败：{exc}", package_id)]
+
+
+def run_clear_storage(options: dict[str, Any]) -> CliResult:
+    """清理运行时插件持久化存储（允许插件目录已不存在；非 dry-run 需精确 --confirm）。"""
+
+    package_id = str(options.get("plugin_id") or "").strip()
+    raw_collection = options.get("collection")
+    collection = str(raw_collection) if raw_collection is not None else None
+    dry_run = bool(options.get("dry_run"))
+    confirm = str(options.get("confirm") or "").strip()
+    problems = _validate_clear_options(package_id, collection, dry_run=dry_run, confirm=confirm)
+    matched = 0
+    deleted = 0
+    if not problems:
+        matched, deleted, problems = _run_clear_storage_backend(package_id, collection, dry_run=dry_run)
+    payload = {
+        "ok": not problems,
+        "action": "clear-storage",
+        "package_id": package_id,
+        "collection": collection,
+        "dry_run": dry_run,
+        "matched": matched,
+        "deleted": deleted,
+        "problems": problems,
+    }
+    result = CliResult(payload=payload, exit_code=0 if payload["ok"] else 1)
+    result.error_lines.extend(_problem_lines(problems))
+    if payload["ok"] and not dry_run:
+        record_plugin_audit(
+            "clear-storage",
+            package_id,
+            state="cleared",
+            detail={"collection": collection, "matched": matched, "deleted": deleted},
+        )
+    if payload["ok"] and not options.get("json_output"):
+        scope = f"集合 {collection}" if collection else "全部集合"
+        if dry_run:
+            result.lines.append(f"[xadmin runtime clear-storage] {package_id}（{scope}）：dry-run 命中 {matched} 条")
+        else:
+            result.lines.append(f"[xadmin runtime clear-storage] {package_id}（{scope}）：已清理 {deleted} 条")
+    return result
 
 
 _HANDLERS: dict[str, Callable[[dict[str, Any]], CliResult]] = {
@@ -247,8 +362,10 @@ _HANDLERS: dict[str, Callable[[dict[str, Any]], CliResult]] = {
     "enable": run_enable,
     "disable": run_disable,
     "reload": run_reload,
+    "rollback": run_rollback,
     "install": run_install,
     "upgrade": run_upgrade,
+    "clear-storage": run_clear_storage,
 }
 
 

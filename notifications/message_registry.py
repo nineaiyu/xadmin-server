@@ -8,6 +8,7 @@
 from typing import Any
 
 from notifications.backends import BACKEND, all_channel_specs
+from notifications.backends.specs import PLUGIN_CHANNEL_CODE_RE
 
 # 消息类型显式注册表（替代元类隐式收集）。
 # 消息子类用 @register_message 装饰后进入对应注册表；
@@ -19,7 +20,8 @@ system_msgs = SYSTEM_MESSAGE_REGISTRY
 user_msgs = USER_MESSAGE_REGISTRY
 
 # 后端消息渲染方法注册表（新增后端不再修改 Message 基类）。
-# key: BACKEND 成员；value: Message 实例上的渲染方法名；未注册的后端回退 get_common_msg
+# key: BACKEND 成员（内置渠道）或合法渠道 code 字符串（插件 / 运行期自定义渠道）；
+# value: Message 实例上的渲染方法名；未注册的后端回退 get_common_msg
 BACKEND_MSG_RENDERERS: dict[Any, str] = {}
 
 
@@ -30,11 +32,29 @@ BACKEND_MSG_RENDERERS: dict[Any, str] = {}
 # 存储型 XSS。SMS/IM 渠道正文是纯文本（get_text_msg 已用 html2text 剥离标签），
 # 不做 HTML 净化（净化反而会把纯文本当片段转义）。
 def html_message_backends() -> frozenset[str]:
-    """支持 HTML 正文的渠道集合（内置 + 运行期登记，随注册动态更新）。"""
-    return frozenset(BACKEND(spec.code) for spec in all_channel_specs() if spec.html)
+    """支持 HTML 正文的渠道 code 集合（内置 + 运行期登记 + 插件，随注册动态更新）。"""
+    return frozenset(spec.code for spec in all_channel_specs() if spec.html)
+
+
+def _backend_key(backend: Any) -> Any:
+    """渠道标识归一：内置枚举值转 BACKEND 成员；合法插件 / 自定义渠道 code 保留字符串。
+
+    非法输入（非字符串、空串、不符合渠道 code 规则）仍抛 ``ValueError``。
+    """
+    try:
+        return BACKEND(backend)
+    except (TypeError, ValueError):
+        pass
+    if isinstance(backend, str) and PLUGIN_CHANNEL_CODE_RE.match(backend):
+        return str(backend)
+    raise ValueError(f"invalid notification backend: {backend!r}")
 
 
 def register_backend_msg(backend: Any, method_name: str) -> str:
-    """注册后端消息渲染方法（方法可挂在 Message 或任意消息子类上）。"""
-    BACKEND_MSG_RENDERERS[BACKEND(backend)] = method_name
+    """注册后端消息渲染方法（方法可挂在 Message 或任意消息子类上）。
+
+    内置渠道以 ``BACKEND`` 成员为 key；插件 / 自定义渠道以合法 code 字符串为 key
+    （``PluginBackend`` 是 ``str`` 子类，按值查找一致）。
+    """
+    BACKEND_MSG_RENDERERS[_backend_key(backend)] = method_name
     return method_name

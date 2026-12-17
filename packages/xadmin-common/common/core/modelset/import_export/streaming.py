@@ -22,15 +22,16 @@ DRF 渲染器整本工作簿进内存 → 字节串``，峰值内存约为成品
 
 from __future__ import annotations
 
+import inspect
 import json
 import math
 import os
 import re
 import tempfile
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Mapping
 from typing import Any
 
-from django.http import FileResponse
+from django.http import FileResponse, HttpResponse, StreamingHttpResponse
 from django.utils.encoding import escape_uri_path
 from openpyxl import Workbook
 from openpyxl.cell import WriteOnlyCell
@@ -232,3 +233,120 @@ def _safe_unlink(path: str) -> None:
         os.unlink(path)
     except OSError:
         logger.debug("export temp file cleanup skipped: %s", path)
+
+
+#: 自定义导出格式器缺省 MIME
+EXPORT_FORMATTER_DEFAULT_MIME = "application/octet-stream"
+#: 导出格式名白名单形态（避免把路径分隔符等带进产物文件名）
+EXPORT_FORMATTER_FORMAT_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
+
+
+def _export_formatter_contributions() -> list[Any]:
+    """取 ``core.data.export_formatter`` 贡献（按 priority 降序）；扩展点不可用返回空。"""
+    from common.core.plugin.hub import get_extension_hub
+    from common.core.plugin.standard_points import EXPORT_FORMATTER_POINT
+
+    try:
+        return list(get_extension_hub().registry.list_contributions(EXPORT_FORMATTER_POINT))
+    except Exception:  # noqa: BLE001 扩展点不可用时按未登记格式处理
+        logger.warning("导出格式器扩展点不可用，已忽略", exc_info=True)
+        return []
+
+
+def find_export_formatter(file_format: Any) -> Any | None:
+    """按格式名匹配导出格式器贡献：metadata ``format`` 优先，缺省用 contribution_id。"""
+    target = str(file_format or "").strip().lower()
+    if not target or not EXPORT_FORMATTER_FORMAT_RE.match(target):
+        return None
+    for contribution in _export_formatter_contributions():
+        declared = str(contribution.metadata.get("format") or "").strip().lower()
+        if declared == target or (not declared and contribution.contribution_id.lower() == target):
+            return contribution
+    return None
+
+
+def _formatter_suffix(contribution: Any, file_format: str) -> str:
+    """产物扩展名（metadata ``suffix`` 或格式名，净化后仅保留小写字母数字）。"""
+    raw = str(contribution.metadata.get("suffix") or file_format or "").strip().lower().lstrip(".")
+    cleaned = re.sub(r"[^a-z0-9]", "", raw)
+    return cleaned or "bin"
+
+
+def resolve_export_formatter(file_format: Any) -> tuple[str, str] | None:
+    """解析自定义导出格式的 ``(mime, suffix)``；未登记或格式非法返回 None。"""
+    contribution = find_export_formatter(file_format)
+    if contribution is None:
+        return None
+    mime = str(contribution.metadata.get("mime") or EXPORT_FORMATTER_DEFAULT_MIME)
+    return mime, _formatter_suffix(contribution, str(file_format or "").strip().lower())
+
+
+def _invoke_export_formatter(provider: Any, dataset: dict[str, Any], context: dict[str, Any]) -> Any:
+    """调用格式器 provider（兼容不接受 context 的签名）。"""
+    try:
+        parameters = inspect.signature(provider).parameters.values()
+        accepts_context = any(p.name == "context" or p.kind is inspect.Parameter.VAR_KEYWORD for p in parameters)
+    except (TypeError, ValueError):
+        accepts_context = False
+    if accepts_context:
+        return provider(dataset, None, context=context)
+    return provider(dataset, None)
+
+
+def _formatter_dataset(view: Any, request: Any, fields: Any, titles: Any) -> dict[str, Any]:
+    """构造格式器数据集（与内置流式导出同源：过滤后的 queryset + 逐行序列化迭代器）。"""
+    serializer = view.get_serializer()
+    model = getattr(getattr(serializer, "Meta", None), "model", None)
+    queryset = view.filter_queryset(view.get_queryset())
+    return {
+        "queryset": queryset,
+        "model": model,
+        "fields": [getattr(field, "field_name", str(field)) for field in fields],
+        "titles": list(titles),
+        "rows": iter_serialized_rows(queryset, view.get_serializer_class(), context=view.get_serializer_context()),
+        "request": request,
+    }
+
+
+def _formatter_response(result: Any, mime: str, filename: str) -> Any:
+    """把格式器结果（bytes / 文件对象 / 字节迭代器）包装为文件下载响应。"""
+    if isinstance(result, (bytes, bytearray)):
+        response: Any = HttpResponse(bytes(result), content_type=mime)
+    elif hasattr(result, "read"):
+        response = FileResponse(result, as_attachment=True, filename=filename, content_type=mime)
+    elif isinstance(result, Iterable) and not isinstance(result, (str, bytes, Mapping)):
+        response = StreamingHttpResponse(result, content_type=mime)
+    else:
+        raise TypeError(f"export formatter returned unsupported result: {type(result).__name__}")
+    response["Content-Disposition"] = _content_disposition(filename)
+    response["Access-Control-Expose-Headers"] = "Content-Disposition"
+    return response
+
+
+def render_custom_export_response(view: Any, request: Any, file_format: str) -> Any | None:
+    """按自定义格式扩展点渲染导出响应；未登记格式返回 None（由调用方回落内置链路）。
+
+    provider 异常不在此吞掉：由调用方转可读错误响应，避免静默回落内置格式造成格式错配。
+    """
+    contribution = find_export_formatter(file_format)
+    if contribution is None:
+        return None
+    from common.drf.renders.excel import ExcelFileRenderer
+    from common.utils.timezone import local_now
+
+    renderer = ExcelFileRenderer()
+    renderer.template = request.query_params.get("template", "export")
+    renderer.serializer = view.get_serializer()
+    fields = renderer.get_rendered_fields()
+    titles = renderer.get_column_titles(fields)
+    dataset = _formatter_dataset(view, request, fields, titles)
+    normalized = str(file_format).strip().lower()
+    context = {"format": normalized, "request": request, "user": getattr(request, "user", None)}
+    result = _invoke_export_formatter(contribution.provider, dataset, context)
+    mime = str(contribution.metadata.get("mime") or EXPORT_FORMATTER_DEFAULT_MIME)
+    suffix = _formatter_suffix(contribution, normalized)
+    model_name = getattr(dataset.get("model"), "__name__", "download").lower()
+    filename = f"{model_name}_{local_now().strftime('%Y-%m-%d_%H-%M-%S')}.{suffix}"
+    response = _formatter_response(result, mime, filename)
+    logger.info("custom export rendered: type=%s cid=%s", normalized, contribution.contribution_id)
+    return response

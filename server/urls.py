@@ -25,6 +25,7 @@ from common.core.url_inventory import auto_register_app_url
 from common.swagger.views import ApiLogin, ApiLogout, JsonApi, Redoc, SwaggerUI
 from common.utils.media import media_serve
 from devtools.views.extensions import runtime_extension_asset, runtime_extension_index
+from devtools.views.extensions_admin import urlpatterns as extension_admin_urlpatterns
 from devtools.views.plugin_runtime import urlpatterns as plugin_runtime_urlpatterns
 
 swagger_apis = [
@@ -62,6 +63,9 @@ urlpatterns = [
     re_path("^api/settings/", include("settings.urls", namespace="settings")),
     re_path("^api/mfa/", include("mfa.urls", namespace="mfa")),
     re_path("^api/notifications/", include("notifications.urls", namespace="notifications")),
+    # runtime 扩展托管管理端点（DRF ViewSet + 菜单权限点；权限点手工维护在
+    # system/seeds/menu.json 的 SystemCodeGen 页面下，需置于公开扩展资产路由之前）
+    re_path("^api/xadmin/", include(extension_admin_urlpatterns), name="xadmin-extensions-admin"),
     # 前端 runtime 扩展索引（公开只读元数据；资产托管与签名校验随扩展包分发后续批次）
     re_path("^api/xadmin/extensions/index\\.json$", runtime_extension_index, name="xadmin-extensions-index"),
     # 前端 runtime 扩展资产（仅清单声明文件，GET/HEAD，版本化 URL 不可变缓存）

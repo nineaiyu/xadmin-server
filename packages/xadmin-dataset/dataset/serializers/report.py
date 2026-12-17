@@ -27,6 +27,59 @@ REPORT_NOTIFY_CHANNELS = ("email", "dingtalk", "wecom", "feishu")
 IM_NOTIFY_CHANNELS = ("dingtalk", "wecom", "feishu")
 
 
+def report_notify_channel_codes() -> list[str]:
+    """报表可用投递渠道：内置四渠道在前 + 已登记插件 / 运行期自定义渠道。
+
+    扩展渠道只收 ``user_selectable`` 的（与个人订阅页口径一致，站点级渠道不进入
+    个人投递选择）；无扩展渠道时结果与 ``list(REPORT_NOTIFY_CHANNELS)`` 完全相等。
+    """
+    from notifications.backends import SPEC_BY_CODE, all_channel_specs
+
+    codes = list(REPORT_NOTIFY_CHANNELS)
+    for spec in all_channel_specs():
+        if spec.code in SPEC_BY_CODE or spec.code in codes or not spec.user_selectable:
+            continue
+        codes.append(spec.code)
+    return codes
+
+
+def report_notify_channel_labels() -> dict[str, str]:
+    """报表可用投递渠道的展示名（code -> label，与 ``report_notify_channel_codes`` 同口径）。
+
+    内置渠道的 spec 不单独声明 label，沿用 ``BACKEND`` 枚举文案；扩展渠道取 spec.label，
+    缺失时回退渠道 code 本身，保证下发值恒为可 JSON 序列化的字符串。
+    """
+    from notifications.backends import BACKEND, all_channel_specs
+
+    specs = {spec.code: spec for spec in all_channel_specs()}
+    labels: dict[str, str] = {}
+    for code in report_notify_channel_codes():
+        spec = specs.get(code)
+        label = str(spec.label) if spec is not None and spec.label else ""
+        if not label and code in BACKEND.values:
+            label = str(BACKEND(code).label)
+        labels[code] = label or code
+    return labels
+
+
+def report_im_channel_codes() -> list[str]:
+    """报表适用 IM 收件人的渠道：内置 IM 三渠道在前 + 非内置可自选渠道。
+
+    与 ``report_notify_channel_codes`` 同口径（扩展渠道只收 ``user_selectable`` 且
+    非 ``email``）；内置的非 IM 渠道（``site_msg`` / ``sms`` / ``webhook``）不进入。
+    """
+    from notifications.backends import SPEC_BY_CODE, all_channel_specs
+
+    codes = list(IM_NOTIFY_CHANNELS)
+    for spec in all_channel_specs():
+        if spec.code in SPEC_BY_CODE or spec.code in codes or not spec.user_selectable:
+            continue
+        if spec.code == "email":
+            continue
+        codes.append(spec.code)
+    return codes
+
+
 class ReportSerializer(BaseModelSerializer):
     """定时报表。执行以创建者权限上下文进行（menu 上下文为空 = 仅全局授权）。"""
 
@@ -133,7 +186,8 @@ class ReportSerializer(BaseModelSerializer):
     def validate_notify_channels(self, value: Any) -> Any:
         if not isinstance(value, list):
             raise serializers.ValidationError(_("Invalid notify channels"))
-        unknown = [item for item in value if item not in REPORT_NOTIFY_CHANNELS]
+        allowed = set(report_notify_channel_codes())
+        unknown = [item for item in value if item not in allowed]
         if unknown:
             raise serializers.ValidationError(
                 _("Unknown notify channel: {}").format(", ".join(str(i) for i in unknown))

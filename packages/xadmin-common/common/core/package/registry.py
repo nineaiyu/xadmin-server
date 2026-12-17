@@ -21,6 +21,7 @@ from .manifest import (
     load_package_manifest,
 )
 from .models import PackageManifest
+from .runtime import runtime_requires_restart
 from .validation import validate_package_registry as validate_package_registry
 
 logger = get_logger(__name__)
@@ -243,6 +244,10 @@ def package_dict(record: PackageRecord) -> dict[str, Any]:
             "extensions": manifest.frontend.extensions,
             "i18n": manifest.frontend.i18n,
             "contributions": manifest.frontend.contributions,
+        },
+        "runtime": {
+            "capabilities": list(manifest.runtime.capabilities),
+            "requiresRestart": runtime_requires_restart(manifest),
         },
         "source": record.source,
         "entry": record.entry,

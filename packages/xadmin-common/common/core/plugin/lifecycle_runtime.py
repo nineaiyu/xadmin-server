@@ -37,13 +37,13 @@ from common.core.plugin.container import ServiceContainer, get_container
 from common.core.plugin.context import PluginContext, create_plugin_context, sandbox_policy_from_manifest
 from common.core.plugin.extension_points import ExtensionPointRegistry, get_extension_registry
 from common.core.plugin.lifecycle_callbacks import (
+    apply_declared_seeds,
     module_root_for_record,
     run_plugin_callback,
     safe_plugin_callback,
 )
 from common.core.plugin.lifecycle_errors import (
     PluginLoadError,
-    PluginNotFoundError,
     PluginRegistrationError,
     PluginState,
     PluginValidationError,
@@ -58,6 +58,7 @@ from common.core.plugin.lifecycle_loader import (
     resolve_module_file,
     unload_plugin_module,
 )
+from common.core.plugin.lifecycle_locks import PluginLockMixin
 from common.core.plugin.lifecycle_models import (
     PluginDescriptor,
     PluginRecord,
@@ -96,7 +97,7 @@ def _manifest_root(manifest: PackageManifest, fallback: Path | None = None) -> P
     return fallback if fallback is not None else Path()
 
 
-class PluginRuntimeManager(LifecycleQueryMixin):
+class PluginRuntimeManager(PluginLockMixin, LifecycleQueryMixin):
     """线程安全的插件运行时管理器（注册 / 加载 / 启用 / 禁用 / 卸载 / 热重载 / 热更新）。"""
 
     def __init__(
@@ -113,6 +114,7 @@ class PluginRuntimeManager(LifecycleQueryMixin):
         self._permission_policy = permission_policy or PermissionPolicy()
         restore_standard_point(self._extension_registry, LIFECYCLE_HOOK_POINT)
         self._lock = threading.RLock()
+        self._plugin_locks: dict[str, Any] = {}
         self._records: dict[str, PluginRecord] = {}
         self._generation = itertools.count(1)
         self._audit_hooks: list[Callable[[dict[str, Any]], None]] = []
@@ -142,12 +144,6 @@ class PluginRuntimeManager(LifecycleQueryMixin):
             return dict(self._last_transition) if self._last_transition is not None else None
 
     # ------------------------------------------------------------ 注册与描述符
-
-    def _require(self, package_id: str) -> PluginRecord:
-        record = self._records.get(package_id)
-        if record is None:
-            raise PluginNotFoundError(package_id)
-        return record
 
     @staticmethod
     def _manifest_root_for(manifest: PackageManifest, fallback: Path | None = None) -> Path:
@@ -319,15 +315,18 @@ class PluginRuntimeManager(LifecycleQueryMixin):
         record.module_file = None
         record.snapshot_dir = None
         record.source_snapshot = None
+        record.declared_extensions = {}
+        record.declared_capabilities = {}
+        record.declared_events = {}
         return errors
 
     def _mark_failed(self, record: PluginRecord, message: str) -> None:
         current = record.status.state
-        record.status.last_error = message
+        self._commit_status(record, last_error=message)
         if current is PluginState.FAILED:
             return
         ensure_transition(record.descriptor.package_id, current, PluginState.FAILED)
-        record.status.state = PluginState.FAILED
+        self._commit_status(record, state=PluginState.FAILED)
         self._notify(record, "failed", PluginState.FAILED, error=message)
 
     def _fail_with_cleanup(self, record: PluginRecord, exc: BaseException) -> str:
@@ -335,26 +334,21 @@ class PluginRuntimeManager(LifecycleQueryMixin):
         message = error_message(exc)
         if errors:
             message = f"{message}；清理错误：{'; '.join(errors)}"
-        record.status.module_name = ""
-        record.status.module_path = ""
-        record.status.loaded_at = ""
-        record.status.callbacks = ()
+        self._commit_status(record, module_name="", module_path="", loaded_at="", callbacks=())
         self._mark_failed(record, message)
         return message
 
     def load(self, package_id: str) -> PluginStatus:
         """加载插件（``discovered`` / ``disabled`` / ``failed`` → ``loaded``）。"""
-        with self._lock:
-            record = self._require(package_id)
+        with self._plugin_scope(package_id) as record:
             state = record.status.state
             if state is PluginState.LOADED:
-                return copy_status(record.status)
+                return self._copy_status(record)
             ensure_transition(package_id, state, PluginState.LOADED)
             if state is PluginState.DISABLED:
-                record.status.state = PluginState.LOADED
-                record.status.last_error = ""
+                self._commit_status(record, state=PluginState.LOADED, last_error="")
                 self._notify(record, "load", PluginState.LOADED)
-                return copy_status(record.status)
+                return self._copy_status(record)
             if state is PluginState.FAILED:
                 self._teardown(record, call_disable=False, run_callbacks=False)
             try:
@@ -363,10 +357,15 @@ class PluginRuntimeManager(LifecycleQueryMixin):
                 record.context = context
                 record.module = module
                 record.module_file = module_file
+                apply_declared_seeds(record.descriptor, context)
                 record.source_snapshot = capture_record_sources(record.descriptor, module_file, module)
-                record.status.module_name = module.__name__ if module is not None else ""
-                record.status.module_path = str(module_file) if module_file is not None else ""
-                record.status.callbacks = exported_callback_names(record.descriptor, module_file, module)
+                callbacks = exported_callback_names(record.descriptor, module_file, module)
+                self._commit_status(
+                    record,
+                    module_name=module.__name__ if module is not None else "",
+                    module_path=str(module_file) if module_file is not None else "",
+                    callbacks=callbacks,
+                )
                 ensure_callback_worker(record, record.descriptor, context, module_file)
                 self._run_callback(
                     record.descriptor,
@@ -379,18 +378,15 @@ class PluginRuntimeManager(LifecycleQueryMixin):
             except Exception as exc:  # noqa: BLE001 插件加载失败统一清理并置 failed
                 self._fail_with_cleanup(record, exc)
                 raise PluginLoadError(package_id, error_message(exc), stage="load") from exc
-            record.status.state = PluginState.LOADED
-            record.status.loaded_at = _now()
-            record.status.last_error = ""
+            self._commit_status(record, state=PluginState.LOADED, loaded_at=_now(), last_error="")
             self._notify(record, "load", PluginState.LOADED)
-            return copy_status(record.status)
+            return self._copy_status(record)
 
     def enable(self, package_id: str) -> PluginStatus:
         """启用插件（``loaded`` / ``disabled`` / ``discovered`` → ``enabled``，必要时自动 load）。"""
-        with self._lock:
-            record = self._require(package_id)
+        with self._plugin_scope(package_id) as record:
             if record.status.state is PluginState.ENABLED:
-                return copy_status(record.status)
+                return self._copy_status(record)
             if record.status.state is PluginState.DISCOVERED:
                 self.load(package_id)
             state = record.status.state
@@ -398,6 +394,7 @@ class PluginRuntimeManager(LifecycleQueryMixin):
             try:
                 context = record.context or self._create_context(record.descriptor)
                 record.context = context
+                apply_declared_seeds(record.descriptor, context)
                 ensure_callback_worker(record, record.descriptor, context, record.module_file)
                 self._run_callback(
                     record.descriptor,
@@ -419,17 +416,15 @@ class PluginRuntimeManager(LifecycleQueryMixin):
             except Exception as exc:  # noqa: BLE001 启用回调失败回滚并置 failed
                 self._fail_with_cleanup(record, exc)
                 raise PluginLoadError(package_id, error_message(exc), stage="enable") from exc
-            record.status.state = PluginState.ENABLED
-            record.status.last_error = ""
+            self._commit_status(record, state=PluginState.ENABLED, last_error="")
             self._notify(record, "enable", PluginState.ENABLED)
-            return copy_status(record.status)
+            return self._copy_status(record)
 
     def disable(self, package_id: str) -> PluginStatus:
         """禁用插件（``enabled`` → ``disabled``）：隔离回调异常并撤销全部注册。"""
-        with self._lock:
-            record = self._require(package_id)
+        with self._plugin_scope(package_id) as record:
             if record.status.state is PluginState.DISABLED:
-                return copy_status(record.status)
+                return self._copy_status(record)
             ensure_transition(package_id, record.status.state, PluginState.DISABLED)
             errors: list[str] = []
             if record.context is not None:
@@ -437,28 +432,31 @@ class PluginRuntimeManager(LifecycleQueryMixin):
                 if message:
                     errors.append(message)
                 errors.extend(record.context.cleanup())
-            record.status.state = PluginState.DISABLED
-            record.status.last_error = "; ".join(errors)
-            self._notify(record, "disable", PluginState.DISABLED, error=record.status.last_error)
+            last_error = "; ".join(errors)
+            self._commit_status(record, state=PluginState.DISABLED, last_error=last_error)
+            self._notify(record, "disable", PluginState.DISABLED, error=last_error)
             stop_record_worker(record)
-            return copy_status(record.status)
+            return self._copy_status(record)
 
     def unload(self, package_id: str) -> PluginStatus:
         """卸载插件（``loaded`` / ``enabled`` / ``disabled`` / ``failed`` → ``discovered``）。"""
-        with self._lock:
-            record = self._require(package_id)
+        with self._plugin_scope(package_id) as record:
             if record.status.state is PluginState.DISCOVERED:
-                return copy_status(record.status)
+                return self._copy_status(record)
             ensure_transition(package_id, record.status.state, PluginState.DISCOVERED)
             errors = self._teardown(record, call_disable=False, run_callbacks=True)
-            record.status.state = PluginState.DISCOVERED
-            record.status.module_name = ""
-            record.status.module_path = ""
-            record.status.loaded_at = ""
-            record.status.callbacks = ()
-            record.status.last_error = "; ".join(errors)
-            self._notify(record, "unload", PluginState.DISCOVERED, error=record.status.last_error)
-            return copy_status(record.status)
+            last_error = "; ".join(errors)
+            self._commit_status(
+                record,
+                state=PluginState.DISCOVERED,
+                module_name="",
+                module_path="",
+                loaded_at="",
+                callbacks=(),
+                last_error=last_error,
+            )
+            self._notify(record, "unload", PluginState.DISCOVERED, error=last_error)
+            return self._copy_status(record)
 
     def remove(self, package_id: str) -> bool:
         """卸载并移除插件记录（幂等；未注册返回 ``False``）。"""
@@ -466,9 +464,15 @@ class PluginRuntimeManager(LifecycleQueryMixin):
             record = self._records.get(package_id)
             if record is None:
                 return False
+            lock = self._plugin_lock_for(package_id)
+        with lock:
+            with self._lock:
+                if self._records.get(package_id) is not record:
+                    return False
             if record.status.state is not PluginState.DISCOVERED:
                 self.unload(package_id)
-            self._records.pop(package_id, None)
+            with self._lock:
+                self._records.pop(package_id, None)
             return True
 
     def unregister(self, package_id: str) -> bool:

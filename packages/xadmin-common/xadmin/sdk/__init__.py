@@ -47,11 +47,13 @@ if TYPE_CHECKING:
     from common.plugin_sdk import PLUGIN_MODULE_FILENAME as PLUGIN_MODULE_FILENAME
     from common.plugin_sdk import PLUGIN_SDK_VERSION as PLUGIN_SDK_VERSION
     from common.plugin_sdk import PLUGIN_STATE_TRANSITIONS as PLUGIN_STATE_TRANSITIONS
+    from common.plugin_sdk import ROUTE_REGISTER as ROUTE_REGISTER
     from common.plugin_sdk import SANDBOX_SPAWN as SANDBOX_SPAWN
     from common.plugin_sdk import SEARCH_PROVIDER_POINT as SEARCH_PROVIDER_POINT
     from common.plugin_sdk import SERVICE_REGISTER as SERVICE_REGISTER
     from common.plugin_sdk import SETTINGS_READ as SETTINGS_READ
     from common.plugin_sdk import SETTINGS_WRITE as SETTINGS_WRITE
+    from common.plugin_sdk import STABLE_EXTENSION_POINTS as STABLE_EXTENSION_POINTS
     from common.plugin_sdk import STANDARD as STANDARD
     from common.plugin_sdk import STANDARD_EXTENSION_POINTS as STANDARD_EXTENSION_POINTS
     from common.plugin_sdk import STAT_KEYS as STAT_KEYS
@@ -77,14 +79,17 @@ if TYPE_CHECKING:
     from common.plugin_sdk import ExtensionCallReport as ExtensionCallReport
     from common.plugin_sdk import ExtensionContribution as ExtensionContribution
     from common.plugin_sdk import ExtensionFailure as ExtensionFailure
+    from common.plugin_sdk import ExtensionHub as ExtensionHub
     from common.plugin_sdk import ExtensionPointError as ExtensionPointError
     from common.plugin_sdk import ExtensionPointRegistry as ExtensionPointRegistry
     from common.plugin_sdk import ExtensionPointSpec as ExtensionPointSpec
+    from common.plugin_sdk import InMemoryStorageBackend as InMemoryStorageBackend
     from common.plugin_sdk import InProcessSandbox as InProcessSandbox
     from common.plugin_sdk import InvalidPermissionError as InvalidPermissionError
     from common.plugin_sdk import InvalidPluginTransitionError as InvalidPluginTransitionError
     from common.plugin_sdk import ModuleSpec as ModuleSpec
     from common.plugin_sdk import PackageManifest as PackageManifest
+    from common.plugin_sdk import PackageTranslator as PackageTranslator
     from common.plugin_sdk import PermissionPolicy as PermissionPolicy
     from common.plugin_sdk import PluginContext as PluginContext
     from common.plugin_sdk import PluginDependencyResolver as PluginDependencyResolver
@@ -98,7 +103,12 @@ if TYPE_CHECKING:
     from common.plugin_sdk import PluginSecurityContext as PluginSecurityContext
     from common.plugin_sdk import PluginState as PluginState
     from common.plugin_sdk import PluginStatus as PluginStatus
+    from common.plugin_sdk import PluginStorage as PluginStorage
     from common.plugin_sdk import PluginValidationError as PluginValidationError
+    from common.plugin_sdk import RouteMatch as RouteMatch
+    from common.plugin_sdk import RouteRecord as RouteRecord
+    from common.plugin_sdk import RuntimeRouteError as RuntimeRouteError
+    from common.plugin_sdk import RuntimeRouteRegistry as RuntimeRouteRegistry
     from common.plugin_sdk import SandboxDeclaration as SandboxDeclaration
     from common.plugin_sdk import SandboxError as SandboxError
     from common.plugin_sdk import SandboxManager as SandboxManager
@@ -113,6 +123,8 @@ if TYPE_CHECKING:
     from common.plugin_sdk import ServiceNotRegisteredError as ServiceNotRegisteredError
     from common.plugin_sdk import ServiceResolutionError as ServiceResolutionError
     from common.plugin_sdk import ServiceScope as ServiceScope
+    from common.plugin_sdk import StorageBackend as StorageBackend
+    from common.plugin_sdk import StorageContextMixin as StorageContextMixin
     from common.plugin_sdk import SubprocessSandbox as SubprocessSandbox
     from common.plugin_sdk import can_transition as can_transition
     from common.plugin_sdk import capability as capability
@@ -125,14 +137,18 @@ if TYPE_CHECKING:
     from common.plugin_sdk import get_capability as get_capability
     from common.plugin_sdk import get_capability_record as get_capability_record
     from common.plugin_sdk import get_container as get_container
+    from common.plugin_sdk import get_extension_hub as get_extension_hub
     from common.plugin_sdk import get_extension_registry as get_extension_registry
     from common.plugin_sdk import get_logger as get_logger
     from common.plugin_sdk import get_plugin_manager as get_plugin_manager
+    from common.plugin_sdk import get_runtime_route_registry as get_runtime_route_registry
     from common.plugin_sdk import get_sandbox_manager as get_sandbox_manager
+    from common.plugin_sdk import get_storage_backend as get_storage_backend
     from common.plugin_sdk import is_valid_permission_name as is_valid_permission_name
     from common.plugin_sdk import list_capabilities as list_capabilities
     from common.plugin_sdk import list_event_handlers as list_event_handlers
     from common.plugin_sdk import load_order as load_order
+    from common.plugin_sdk import load_package_locales as load_package_locales
     from common.plugin_sdk import load_package_manifest as load_package_manifest
     from common.plugin_sdk import permission_guard as permission_guard
     from common.plugin_sdk import permission_matches as permission_matches
@@ -143,6 +159,7 @@ if TYPE_CHECKING:
     from common.plugin_sdk import register_event_handler as register_event_handler
     from common.plugin_sdk import register_permission_audit_hook as register_permission_audit_hook
     from common.plugin_sdk import register_standard_points as register_standard_points
+    from common.plugin_sdk import register_storage_backend as register_storage_backend
     from common.plugin_sdk import require_human as require_human
     from common.plugin_sdk import require_permission as require_permission
     from common.plugin_sdk import reset_capabilities as reset_capabilities
@@ -151,12 +168,15 @@ if TYPE_CHECKING:
     from common.plugin_sdk import reset_extension_points as reset_extension_points
     from common.plugin_sdk import reset_permission_audit_hooks as reset_permission_audit_hooks
     from common.plugin_sdk import reset_plugin_manager as reset_plugin_manager
+    from common.plugin_sdk import reset_runtime_routes as reset_runtime_routes
     from common.plugin_sdk import reset_sandbox_manager as reset_sandbox_manager
+    from common.plugin_sdk import reset_storage_backend as reset_storage_backend
     from common.plugin_sdk import resolve_contracts as resolve_contracts
     from common.plugin_sdk import resolve_plugin_order as resolve_plugin_order
     from common.plugin_sdk import restore_standard_point as restore_standard_point
     from common.plugin_sdk import security_scope as security_scope
     from common.plugin_sdk import shared_permissions as shared_permissions
+    from common.plugin_sdk import translate_package_message as translate_package_message
     from common.plugin_sdk import unregister_capability as unregister_capability
     from common.plugin_sdk import unregister_contract as unregister_contract
     from common.plugin_sdk import unregister_event_handler as unregister_event_handler
@@ -196,12 +216,14 @@ __all__ = [
     "ExtensionCallReport",
     "ExtensionContribution",
     "ExtensionFailure",
+    "ExtensionHub",
     "ExtensionPointError",
     "ExtensionPointRegistry",
     "ExtensionPointSpec",
     "FILESYSTEM_READ",
     "FILESYSTEM_WRITE",
     "HTTP_INTERCEPTOR_POINT",
+    "InMemoryStorageBackend",
     "InProcessSandbox",
     "InvalidPermissionError",
     "InvalidPluginTransitionError",
@@ -217,7 +239,9 @@ __all__ = [
     "PLUGIN_MODULE_FILENAME",
     "PLUGIN_SDK_VERSION",
     "PLUGIN_STATE_TRANSITIONS",
+    "ROUTE_REGISTER",
     "PackageManifest",
+    "PackageTranslator",
     "PermissionPolicy",
     "PluginContext",
     "PluginDependencyResolver",
@@ -231,15 +255,23 @@ __all__ = [
     "PluginSecurityContext",
     "PluginState",
     "PluginStatus",
+    "PluginStorage",
     "PluginValidationError",
+    "RouteMatch",
+    "RouteRecord",
+    "RuntimeRouteError",
+    "RuntimeRouteRegistry",
     "SANDBOX_SPAWN",
     "SEARCH_PROVIDER_POINT",
     "SERVICE_REGISTER",
     "SETTINGS_READ",
     "SETTINGS_WRITE",
+    "STABLE_EXTENSION_POINTS",
     "STANDARD",
     "STANDARD_EXTENSION_POINTS",
     "STAT_KEYS",
+    "StorageBackend",
+    "StorageContextMixin",
     "SandboxDeclaration",
     "SandboxError",
     "SandboxManager",
@@ -268,14 +300,18 @@ __all__ = [
     "get_capability",
     "get_capability_record",
     "get_container",
+    "get_extension_hub",
     "get_extension_registry",
     "get_logger",
     "get_plugin_manager",
+    "get_runtime_route_registry",
     "get_sandbox_manager",
+    "get_storage_backend",
     "is_valid_permission_name",
     "list_capabilities",
     "list_event_handlers",
     "load_order",
+    "load_package_locales",
     "load_package_manifest",
     "permission_guard",
     "permission_matches",
@@ -286,6 +322,7 @@ __all__ = [
     "register_event_handler",
     "register_permission_audit_hook",
     "register_standard_points",
+    "register_storage_backend",
     "require_human",
     "require_permission",
     "reset_capabilities",
@@ -294,12 +331,15 @@ __all__ = [
     "reset_extension_points",
     "reset_permission_audit_hooks",
     "reset_plugin_manager",
+    "reset_runtime_routes",
     "reset_sandbox_manager",
+    "reset_storage_backend",
     "resolve_contracts",
     "resolve_plugin_order",
     "restore_standard_point",
     "security_scope",
     "shared_permissions",
+    "translate_package_message",
     "unregister_capability",
     "unregister_contract",
     "unregister_event_handler",

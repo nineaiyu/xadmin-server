@@ -91,3 +91,108 @@ class TestExportArtifactFilename:
         from task.services._export import export_file_suffix
 
         assert export_file_suffix(given) == expected
+
+
+class TestCustomExportFormatter:
+    """标准扩展点 core.data.export_formatter 的同步 / 异步导出接线。"""
+
+    @pytest.fixture(autouse=True)
+    def _reset_extensions(self):
+        from common.core.plugin.extension_points import reset_extension_points
+
+        reset_extension_points()
+        yield
+        reset_extension_points()
+
+    @staticmethod
+    def _register(cid, provider, metadata):
+        from common.core.plugin.hub import get_extension_hub
+        from common.core.plugin.standard_points import EXPORT_FORMATTER_POINT
+
+        return get_extension_hub().register(EXPORT_FORMATTER_POINT, cid, provider, metadata=metadata)
+
+    def test_mime_and_suffix_follow_formatter_metadata(self):
+        from task.services._export import export_file_suffix, mime_type_for
+
+        self._register(
+            "unit.md",
+            lambda dataset, options=None: b"#",
+            {"format": "md", "mime": "text/markdown", "suffix": "md"},
+        )
+        assert export_file_suffix("md") == "md"
+        assert mime_type_for("md") == "text/markdown"
+        # 未登记格式仍按既有白名单回落
+        assert export_file_suffix("csv/../../evil") == "xlsx"
+        assert mime_type_for("unknown") == "application/octet-stream"
+
+    def test_sync_export_data_uses_formatter(self, superuser):
+        from rest_framework.test import APIRequestFactory, force_authenticate
+
+        from system.views.admin.dict import DataDictViewSet
+
+        self._register(
+            "unit.md",
+            lambda dataset, options=None: b"# custom",
+            {"format": "md", "mime": "text/markdown", "suffix": "md"},
+        )
+        request = APIRequestFactory().get("/api/system/dict/export-data?type=md")
+        force_authenticate(request, user=superuser)
+        response = DataDictViewSet.as_view({"get": "export_data"})(request)
+        assert response.status_code == 200
+        assert response["Content-Type"] == "text/markdown"
+        assert response.content == b"# custom"
+        assert ".md" in response["Content-Disposition"]
+
+    def test_sync_export_data_formatter_error_returns_readable_400(self, superuser):
+        import json
+
+        from rest_framework.test import APIRequestFactory, force_authenticate
+
+        from system.views.admin.dict import DataDictViewSet
+
+        def broken(dataset, options=None):
+            raise RuntimeError("formatter boom")
+
+        self._register("unit.bad_md", broken, {"format": "md"})
+        request = APIRequestFactory().get("/api/system/dict/export-data?type=md")
+        force_authenticate(request, user=superuser)
+        response = DataDictViewSet.as_view({"get": "export_data"})(request)
+        assert response.status_code == 400
+        payload = json.loads(response.content)
+        assert payload["code"] == 1001
+        assert payload["detail"]
+        assert "formatter boom" not in response.content.decode()
+
+    def test_builtin_xlsx_and_csv_unaffected(self, superuser):
+        from rest_framework.test import APIRequestFactory, force_authenticate
+
+        from system.views.admin.dict import DataDictViewSet
+
+        factory = APIRequestFactory()
+        for fmt in ("xlsx", "csv"):
+            request = factory.get(f"/api/system/dict/export-data?type={fmt}")
+            force_authenticate(request, user=superuser)
+            response = DataDictViewSet.as_view({"get": "export_data"})(request)
+            assert response.status_code == 200
+            assert hasattr(response, "streaming_content")
+
+    def test_async_export_uses_formatter_and_records_mime(self, superuser):
+        from task.services import run_async_export
+
+        self._register(
+            "unit.md",
+            lambda dataset, options=None: b"# async",
+            {"format": "md", "mime": "text/markdown", "suffix": "md"},
+        )
+        record = ExportRecord.objects.create(
+            name="custom-md", path="/api/system/dict/export-async", file_format="md", creator=superuser
+        )
+        run_async_export(str(record.pk), DICT_VIEW_PATH, {"type": "md"}, superuser.pk)
+
+        record.refresh_from_db()
+        assert record.status == ExportRecord.Status.SUCCESS, record.error
+        assert record.file_id is not None
+        assert record.file.filepath.name.endswith(".md")
+        assert record.file.mime_type == "text/markdown"
+        with record.file.filepath.open("rb") as handle:
+            assert handle.read() == b"# async"

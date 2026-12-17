@@ -141,6 +141,53 @@ class SandboxDeclaration:
 
 
 @dataclass(frozen=True)
+class RuntimeSeedDeclaration:
+    """运行时插件声明式种子：集合名、种子文件（插件根内相对路径）、键字段与覆盖语义。"""
+
+    collection: str
+    file: str
+    key_field: str = "key"
+    overwrite: bool = False
+
+    def to_dict(self) -> dict[str, Any]:
+        """稀疏序列化为 camelCase 字典，只输出与默认值不同的字段（与清单解析往返一致）。"""
+
+        data: dict[str, Any] = {"collection": self.collection, "file": self.file}
+        if self.key_field != "key":
+            data["keyField"] = self.key_field
+        if self.overwrite:
+            data["overwrite"] = True
+        return data
+
+
+@dataclass(frozen=True)
+class RuntimeDeclaration:
+    """运行时插件能力声明：可用能力（保持声明顺序）、是否需重启宿主与声明式种子。"""
+
+    capabilities: tuple[str, ...] = ()
+    requires_restart: bool = False
+    seeds: tuple[RuntimeSeedDeclaration, ...] = ()
+
+    @property
+    def is_default(self) -> bool:
+        """是否全部字段均为默认值（默认声明在序列化时整体省略）。"""
+
+        return self == RuntimeDeclaration()
+
+    def to_dict(self) -> dict[str, Any]:
+        """稀疏序列化为 camelCase 字典，只输出与默认值不同的字段（与清单解析往返一致）。"""
+
+        data: dict[str, Any] = {}
+        if self.capabilities:
+            data["capabilities"] = list(self.capabilities)
+        if self.requires_restart:
+            data["requiresRestart"] = True
+        if self.seeds:
+            data["seeds"] = [seed.to_dict() for seed in self.seeds]
+        return data
+
+
+@dataclass(frozen=True)
 class PackageManifest:
     """统一包清单（``root`` = 清单所在目录，非 JSON 字段）。"""
 
@@ -162,6 +209,7 @@ class PackageManifest:
     data: DataDeclaration = field(default_factory=DataDeclaration)
     permissions: tuple[str, ...] = ()
     sandbox: SandboxDeclaration = field(default_factory=SandboxDeclaration)
+    runtime: RuntimeDeclaration = field(default_factory=RuntimeDeclaration)
     root: Path = field(default_factory=Path)
 
 
@@ -195,7 +243,7 @@ def _module_dict(module: ModuleDeclaration) -> dict[str, Any]:
 def manifest_to_dict(manifest: PackageManifest) -> dict[str, Any]:
     """序列化清单为 ``xadmin.json`` 形状的 camelCase 字典（不含 ``root``）。
 
-    ``permissions`` / ``sandbox`` 为可选扩展：仅在非空 / 非默认时输出，保证既有清单
+    ``permissions`` / ``sandbox`` / ``runtime`` 为可选扩展：仅在非空 / 非默认时输出，保证既有清单
     与默认声明的序列化结果完全不变（往返一致）。
     """
 
@@ -238,4 +286,6 @@ def manifest_to_dict(manifest: PackageManifest) -> dict[str, Any]:
         data["permissions"] = list(manifest.permissions)
     if not manifest.sandbox.is_default:
         data["sandbox"] = manifest.sandbox.to_dict()
+    if not manifest.runtime.is_default:
+        data["runtime"] = manifest.runtime.to_dict()
     return data

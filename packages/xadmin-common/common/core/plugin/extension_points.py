@@ -14,18 +14,20 @@ import itertools
 import sys
 import threading
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass
 from dataclasses import replace as dataclass_replace
 from typing import Any
 
 from common.core.plugin.extension_point_models import (
     _ERROR_POLICIES,
     _OPTIONAL_KEYS,
+    RevisionMixin,
     _accepts_context,
+    _Entry,
     _major,
     _validate_contribution_id,
     _validate_metadata,
     _validate_point_id,
+    _validate_stability,
     _validate_version,
     _wrap_adapter,
 )
@@ -51,14 +53,7 @@ logger = get_logger(__name__)
 _Caller = Callable[..., Any]
 
 
-@dataclass
-class _Entry:
-    contribution: ExtensionContribution
-    sequence: int
-    original_provider: Callable[..., Any]
-
-
-class ExtensionPointRegistry:
+class ExtensionPointRegistry(RevisionMixin):
     """线程安全的动态扩展点注册表（读写均基于快照）。"""
 
     def __init__(self) -> None:
@@ -111,11 +106,15 @@ class ExtensionPointRegistry:
         error_policy: str = "isolate",
         metadata: Mapping[str, Any] | None = None,
         replace: bool = False,
+        stability: str = "experimental",
     ) -> ExtensionPointSpec:
         pid, ver = _validate_point_id(point_id), _validate_version(version)
         if error_policy not in _ERROR_POLICIES:
             raise ExtensionPointError(f"invalid error_policy {error_policy!r}", "invalid_error_policy")
-        spec = ExtensionPointSpec(pid, ver, category, description, error_policy, _validate_metadata(metadata))
+        stability = _validate_stability(stability)
+        spec = ExtensionPointSpec(
+            pid, ver, category, description, error_policy, _validate_metadata(metadata), stability
+        )
         with self._lock:
             if pid in self._aliases:
                 raise ExtensionPointError(f"{pid} is an alias", "alias_conflict")
@@ -164,6 +163,7 @@ class ExtensionPointRegistry:
             if key in self._adapters:
                 raise ExtensionPointError(f"adapter exists: {canonical}@{from_major}", "adapter_exists")
             self._adapters[key] = adapter
+            self._bump_revision()
         return adapter
 
     def register(
@@ -196,6 +196,7 @@ class ExtensionPointRegistry:
                 raise ExtensionPointError(f"contribution {cid} already registered", "duplicate_contribution")
             sequence = existing.sequence if existing is not None else next(self._sequence)
             entries[cid] = _Entry(contribution, sequence, provider)
+            self._bump_revision()
         return contribution
 
     @staticmethod
@@ -222,9 +223,12 @@ class ExtensionPointRegistry:
         with self._lock:
             try:
                 canonical = self._canonical(_validate_point_id(point_id))
-                return self._entries.get(canonical, {}).pop(cid, None) is not None
+                removed = self._entries.get(canonical, {}).pop(cid, None) is not None
             except ExtensionPointError:
                 return False
+            if removed:
+                self._bump_revision()
+            return removed
 
     def unregister_package(self, package_id: str) -> int:
         if not isinstance(package_id, str) or not package_id:
@@ -238,6 +242,8 @@ class ExtensionPointRegistry:
                         removed += 1
                 if not entries:
                     self._entries.pop(pid, None)
+            if removed:
+                self._bump_revision()
         return removed
 
     @staticmethod
@@ -286,6 +292,7 @@ class ExtensionPointRegistry:
             self._entries.pop(canonical, None)
             self._aliases = {alias: target for alias, target in self._aliases.items() if target != canonical}
             self._adapters = {key: value for key, value in self._adapters.items() if key[0] != canonical}
+            self._bump_revision()
             return True
 
     def get(self, point_id: Any, contribution_id: Any = None) -> ExtensionPointSpec | ExtensionContribution | None:
@@ -324,6 +331,7 @@ class ExtensionPointRegistry:
             "category": spec.category,
             "description": spec.description,
             "error_policy": spec.error_policy,
+            "stability": spec.stability,
             "metadata": dict(spec.metadata),
             "aliases": sorted(alias for alias, target in self._aliases.items() if target == canonical),
             "adapters": sorted(from_major for point, from_major in self._adapters if point == canonical),
@@ -402,12 +410,20 @@ class ExtensionPointRegistry:
             raise ExtensionPointError(message, "provider_failed")
         return report
 
-    def call_first(self, point_id: Any, *args: Any, default: Any = None, **kwargs: Any) -> Any:
-        """返回首个非 ``None`` 结果（异常隔离跳过）；全部无结果返回 ``default``。"""
+    def call_first(
+        self,
+        point_id: Any,
+        *args: Any,
+        default: Any = None,
+        context: Any = None,
+        executor: Callable[..., Any] | None = None,
+        **kwargs: Any,
+    ) -> Any:
+        """返回首个非 ``None`` 结果（异常隔离跳过）；``context`` / ``executor`` 与 ``call`` 同口径。"""
         _canonical, _spec, contributions = self._snapshot_for_call(point_id)
         for contribution in contributions:
             try:
-                value = self._invoke(contribution.provider, args, kwargs, None, None)
+                value = self._invoke(contribution.provider, args, kwargs, context, executor)
             except Exception:  # noqa: BLE001 首个非空结果语义：单个提供方失败隔离跳过
                 logger.exception("extension provider failed: point=%s cid=%s", point_id, contribution.contribution_id)
                 continue
@@ -415,13 +431,21 @@ class ExtensionPointRegistry:
                 return value
         return default
 
-    def chain(self, point_id: Any, initial: Any, *args: Any, **kwargs: Any) -> tuple[Any, ExtensionCallReport]:
-        """值依次经各贡献转换（出错跳过并保留上一值），返回 ``(最终值, 报告)``。"""
+    def chain(
+        self,
+        point_id: Any,
+        initial: Any,
+        *args: Any,
+        context: Any = None,
+        executor: Callable[..., Any] | None = None,
+        **kwargs: Any,
+    ) -> tuple[Any, ExtensionCallReport]:
+        """值依次经各贡献转换（出错跳过并保留上一值），返回 ``(最终值, 报告)``；``context`` / ``executor`` 同 ``call``。"""
         canonical, _spec, contributions = self._snapshot_for_call(point_id)
         value, produced, failures = initial, [], []
         for contribution in contributions:
             try:
-                value = self._invoke(contribution.provider, (value, *args), kwargs, None, None)
+                value = self._invoke(contribution.provider, (value, *args), kwargs, context, executor)
             except Exception as exc:  # noqa: BLE001 转换链故障隔离：保留上一值并继续后续贡献
                 logger.exception("extension chain failed: point=%s cid=%s", canonical, contribution.contribution_id)
                 failures.append(ExtensionFailure(contribution.contribution_id, type(exc).__name__, str(exc)))
@@ -433,6 +457,7 @@ class ExtensionPointRegistry:
     def clear_all(self) -> None:
         with self._lock:
             self._points, self._entries, self._aliases, self._adapters = {}, {}, {}, {}
+            self._bump_revision()
 
     def reset_to_builtins(self) -> None:
         self.clear_all()
@@ -451,6 +476,7 @@ class ExtensionPointRegistry:
             self._aliases = {alias: target for alias, target in self._aliases.items() if target != canonical}
             self._entries.pop(canonical, None)
             self._adapters = {key: value for key, value in self._adapters.items() if key[0] != canonical}
+            self._bump_revision()
         module = sys.modules.get("common.core.plugin.standard_points")
         if module is not None:
             module.restore_standard_point(self, canonical)

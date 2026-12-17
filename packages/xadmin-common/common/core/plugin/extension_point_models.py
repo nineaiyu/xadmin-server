@@ -17,6 +17,7 @@ _POINT_ID_RE = re.compile(r"^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)+$")
 _CONTRIBUTION_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_.:-]*$")
 _VERSION_RE = re.compile(r"^\d+(?:\.\d+)*$")
 _ERROR_POLICIES = frozenset({"isolate", "collect", "fail"})
+_STABILITIES = frozenset({"stable", "experimental", "internal"})
 _OPTIONAL_KEYS = ("version", "priority", "package", "metadata", "replace")
 
 
@@ -38,6 +39,10 @@ class ExtensionPointSpec:
     description: str = ""
     error_policy: str = "isolate"
     metadata: Mapping[str, Any] = field(default_factory=dict)
+    stability: str = "experimental"
+
+    def __post_init__(self) -> None:
+        _validate_stability(self.stability)
 
 
 @dataclass(frozen=True)
@@ -73,6 +78,30 @@ class ExtensionCallReport:
     skipped: int = 0
 
 
+@dataclass
+class _Entry:
+    """注册表内部条目：贡献 + 登记序 + 未适配的原始提供方。"""
+
+    contribution: ExtensionContribution
+    sequence: int
+    original_provider: Callable[..., Any]
+
+
+class RevisionMixin:
+    """内容修订号（单调递增）：贡献 / 适配器 / 清空等变更入口调用 ``_bump_revision``。"""
+
+    _lock: Any
+    _revision: int = 0
+
+    @property
+    def revision(self) -> int:
+        with self._lock:
+            return self._revision
+
+    def _bump_revision(self) -> None:
+        self._revision += 1
+
+
 def _validate_id(value: Any, label: str, pattern: re.Pattern[str]) -> str:
     if not isinstance(value, str) or not pattern.match(value):
         raise ExtensionPointError(f"{label} {value!r} invalid", f"invalid_{label}")
@@ -89,6 +118,12 @@ def _validate_contribution_id(value: Any) -> str:
 
 def _validate_version(value: Any) -> str:
     return _validate_id(value, "version", _VERSION_RE)
+
+
+def _validate_stability(value: Any) -> str:
+    if not isinstance(value, str) or value not in _STABILITIES:
+        raise ExtensionPointError(f"invalid stability {value!r}", "invalid_stability")
+    return value
 
 
 def _validate_metadata(metadata: Any) -> dict[str, Any]:

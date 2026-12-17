@@ -10,10 +10,17 @@
     xadmin runtime enable  <id> [--dir <root>] [--json]
     xadmin runtime disable <id> [--dir <root>] [--json]
     xadmin runtime reload  <id> [--dir <root>] [--json]
-    xadmin runtime install <archive.xadminpkg> [--dir <root>] [--enable] [--force] [--key <pubkey>] [--json]
-    xadmin runtime upgrade <archive.xadminpkg> [--dir <root>] [--key <pubkey>] [--json]
+    xadmin runtime rollback <id> [--dir <root>] [--json]
+    xadmin runtime install <archive.xadminpkg> [--dir <root>] [--enable] [--force]
+        [--key <pubkey>] [--trusted-keys <dir>] [--signature-policy <signed-only|allow-unsigned>] [--json]
+    xadmin runtime upgrade <archive.xadminpkg> [--dir <root>]
+        [--key <pubkey>] [--trusted-keys <dir>] [--signature-policy <signed-only|allow-unsigned>] [--json]
+    xadmin runtime clear-storage <id> [--collection <name>] [--dir <root>]
+        [--confirm <id>] [--dry-run] [--json]
 
 ``--dir`` 省略时使用 ``XADMIN_PLUGIN_RUNTIME_DIR``，再回落 ``<PROJECT_DIR>/plugins_runtime``。
+``--trusted-keys`` 省略时读 ``<BASE_DIR>/extensions/trusted_keys/*.pub``；
+``--signature-policy`` 省略时读 ``XADMIN_PACKAGE_SIGNATURE_POLICY``（未设置则 ``allow-unsigned``）。
 """
 
 from __future__ import annotations
@@ -58,7 +65,40 @@ def _add_archive_action(
     if install:
         parser.add_argument("--enable", action="store_true", help="安装后立即启用（写入状态文件并加载）")
         parser.add_argument("--force", action="store_true", help="目标插件已存在时覆盖（版本冲突需显式覆盖）")
-    parser.add_argument("--key", default=None, help="Ed25519 公钥文件（归档带签名时校验）")
+    parser.add_argument(
+        "--key",
+        default=None,
+        help="Ed25519 公钥文件（归档带签名时校验，优先于可信公钥目录）",
+    )
+    parser.add_argument(
+        "--trusted-keys",
+        default=None,
+        dest="trusted_keys",
+        help="可信公钥目录（*.pub，默认 <BASE_DIR>/extensions/trusted_keys）",
+    )
+    parser.add_argument(
+        "--signature-policy",
+        default=None,
+        dest="signature_policy",
+        choices=("signed-only", "allow-unsigned"),
+        help="归档签名策略（默认读 XADMIN_PACKAGE_SIGNATURE_POLICY，未设置则 allow-unsigned）",
+    )
+    add_json_flag(parser)
+
+
+def _add_clear_storage_action(
+    actions: Any,
+    add_json_flag: Callable[[Any], None],
+) -> None:
+    parser = actions.add_parser(
+        "clear-storage",
+        help="清理运行时插件持久化存储（默认需 --confirm 精确匹配；--dry-run 只统计不删除）",
+    )
+    parser.add_argument("plugin_id", metavar="id", help="运行时插件 package id（插件目录不存在也可清理）")
+    parser.add_argument("--collection", default=None, help="仅清理指定集合（省略则清理该插件全部集合）")
+    _add_dir(parser)
+    parser.add_argument("--confirm", default="", help="确认删除：需与 package id 精确一致")
+    parser.add_argument("--dry-run", action="store_true", dest="dry_run", help="只统计命中记录数，不删除")
     add_json_flag(parser)
 
 
@@ -68,8 +108,8 @@ def register_runtime_parsers(groups: Any, add_json_flag: Callable[[Any], None]) 
     parser = groups.add_parser(
         "runtime",
         help=(
-            "运行时插件：list / status / health / enable / disable / reload / "
-            "install / upgrade（目录托管 + 热加载 / 热卸载 / 热更新）"
+            "运行时插件：list / status / health / enable / disable / reload / rollback / "
+            "install / upgrade / clear-storage（目录托管 + 热加载 / 热卸载 / 热更新 / 一键回滚 / 存储清理）"
         ),
     )
     actions = parser.add_subparsers(dest="action", required=True, metavar="<action>")
@@ -83,6 +123,7 @@ def register_runtime_parsers(groups: Any, add_json_flag: Callable[[Any], None]) 
     _add_id_action(actions, "enable", "启用运行时插件（持久化并加载）", add_json_flag)
     _add_id_action(actions, "disable", "禁用运行时插件（持久化并卸载）", add_json_flag)
     _add_id_action(actions, "reload", "热重载运行时插件（保留启用状态）", add_json_flag)
+    _add_id_action(actions, "rollback", "回滚运行时插件到上一历史版本（保留启用状态）", add_json_flag)
     _add_archive_action(
         actions,
         "install",
@@ -97,3 +138,4 @@ def register_runtime_parsers(groups: Any, add_json_flag: Callable[[Any], None]) 
         add_json_flag,
         install=False,
     )
+    _add_clear_storage_action(actions, add_json_flag)

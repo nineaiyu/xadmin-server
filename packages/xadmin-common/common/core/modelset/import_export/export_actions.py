@@ -4,6 +4,7 @@
 
 from typing import Any
 
+from django.http import JsonResponse
 from django.utils.translation import gettext_lazy as _
 from drf_spectacular.plumbing import build_basic_type, build_object_type
 from drf_spectacular.types import OpenApiTypes
@@ -17,6 +18,9 @@ from common.drf.renders.csv import CSVFileRenderer
 from common.drf.renders.excel import ExcelFileRenderer
 from common.settings_contract import kernel_setting
 from common.swagger.utils import get_default_response_schema
+from common.utils import get_logger
+
+logger = get_logger(__name__)
 
 
 class OnlyExportDataAction(ExportImportThrottleMixin, ListAction):
@@ -42,7 +46,10 @@ class OnlyExportDataAction(ExportImportThrottleMixin, ListAction):
         文件响应，峰值内存不随导出行数增长；不再经 DRF 把全量列表与整本工作簿同时
         驻留内存。旧渲染器仍服务导入模板（``template=import``，含下拉校验）。
         """
-        from common.core.modelset.import_export.streaming import stream_export_response
+        from common.core.modelset.import_export.streaming import (
+            render_custom_export_response,
+            stream_export_response,
+        )
 
         file_format = request.query_params.get("type", "xlsx")
         self.format_kwarg = file_format
@@ -55,6 +62,21 @@ class OnlyExportDataAction(ExportImportThrottleMixin, ListAction):
         if request.query_params.get("template", "export") != "export":
             # 导入/更新模板保留旧链路：需要表头帮助行与 Excel 数据校验（write_only 不支持）
             return self.list(request, *args, **kwargs)
+        if file_format not in ("xlsx", "csv"):
+            try:
+                custom_response = render_custom_export_response(self, request, file_format)
+            except Exception:  # noqa: BLE001 扩展格式器失败返回可读错误，不影响内置 xlsx/csv 链路
+                logger.warning("custom export formatter failed: type=%s", file_format, exc_info=True)
+                return JsonResponse(
+                    {
+                        "code": 1001,
+                        "detail": str(_("The export failed, please try again later or contact the administrator")),
+                        "data": None,
+                    },
+                    status=400,
+                )
+            if custom_response is not None:
+                return custom_response
         return stream_export_response(self, request, file_format)
 
     @extend_schema(

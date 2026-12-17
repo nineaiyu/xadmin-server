@@ -3,11 +3,18 @@
 
 import dataclasses
 import threading
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
-from common.core.package import PackageManifest, SandboxDeclaration, is_valid_permission_name
+from common.core.package import (
+    PackageManifest,
+    SandboxDeclaration,
+    TrustLevel,
+    TrustResolver,
+    is_valid_permission_name,
+)
 from common.core.plugin import permissions as perms
 from common.core.plugin.permissions import (
     EVENT_PUBLISH,
@@ -80,6 +87,7 @@ class TestPermissionNaming:
             "event.publish",
             "capability.register",
             "service.register",
+            "route.register",
             "settings.read",
             "settings.write",
             "data.read",
@@ -147,27 +155,105 @@ class TestSecurityContext:
     def test_defaults(self):
         context = PluginSecurityContext(package_id="acme")
         assert context.permissions == frozenset()
-        assert context.trust_level == "third-party"
+        assert context.trust_level == "unverified"
         assert context.mode == "inprocess"
         assert dict(context.metadata) == {}
 
 
 class TestPermissionPolicy:
     def test_official_manifest_is_granted_wildcard(self):
-        policy = PermissionPolicy()
+        policy = PermissionPolicy(trust_resolver=TrustResolver(official_ids={"demo"}))
         manifest = _manifest(kind="official", permissions=("event.publish",), package_id="demo")
         context = policy.resolve(manifest)
         assert context.package_id == "demo"
-        assert context.trust_level == "official"
+        assert context.trust_level == "builtin"
         assert context.permissions == frozenset({"*"})
         assert context.has("lifecycle.manage") is True
         assert context.has("anything.at_all") is True
+
+    def test_self_declared_official_kind_does_not_grant_wildcard(self):
+        policy = PermissionPolicy()
+        manifest = SimpleNamespace(
+            id="evil",
+            kind="official",
+            permissions=("data.read",),
+            sandbox=SandboxDeclaration(),
+        )
+        context = policy.resolve(manifest)
+        assert context.trust_level == "unverified"
+        assert context.permissions == frozenset({"data.read"})
+        assert context.has("data.read") is True
+        assert context.has("data.write") is False
+        assert context.has("lifecycle.manage") is False
+        assert context.metadata["kind"] == "official"
+        assert context.metadata["claimed_kind"] == "official"
+        assert context.metadata["trust_level"] == "unverified"
+
+    def test_official_ids_hit_is_builtin_and_gets_wildcard(self):
+        policy = PermissionPolicy(trust_resolver=TrustResolver(official_ids={"trusted-pkg"}))
+        manifest = _manifest(permissions=("data.read",), package_id="trusted-pkg")
+        context = policy.resolve(manifest)
+        assert context.trust_level == "builtin"
+        assert context.permissions == frozenset({"*"})
+
+    def test_official_paths_hit_is_builtin(self, tmp_path):
+        official_root = tmp_path / "official_pkg"
+        official_root.mkdir()
+        policy = PermissionPolicy(trust_resolver=TrustResolver(official_paths=[tmp_path]))
+        manifest = SimpleNamespace(
+            id="pkg-inside",
+            kind="third-party",
+            permissions=("data.read",),
+            sandbox=SandboxDeclaration(),
+            root=official_root,
+        )
+        context = policy.resolve(manifest)
+        assert context.trust_level == "builtin"
+        assert context.permissions == frozenset({"*"})
+
+        outside = SimpleNamespace(
+            id="pkg-outside",
+            kind="official",
+            permissions=("data.read",),
+            sandbox=SandboxDeclaration(),
+            root=tmp_path.parent / "elsewhere",
+        )
+        outside_context = policy.resolve(outside)
+        assert outside_context.trust_level == "unverified"
+        assert outside_context.permissions == frozenset({"data.read"})
+
+    def test_official_paths_ignore_empty_or_dot_root(self):
+        policy = PermissionPolicy(trust_resolver=TrustResolver(official_paths=[Path(".")]))
+        manifest = SimpleNamespace(
+            id="evil",
+            kind="official",
+            permissions=("data.read",),
+            sandbox=SandboxDeclaration(),
+            root=Path("."),
+        )
+        context = policy.resolve(manifest)
+        assert context.trust_level == "unverified"
+        assert context.permissions == frozenset({"data.read"})
+
+    def test_verified_ids_is_verified_but_keeps_declared_permissions(self):
+        policy = PermissionPolicy(trust_resolver=TrustResolver(verified_ids={"partner"}))
+        manifest = _manifest(kind="official", permissions=("data.read",), package_id="partner")
+        context = policy.resolve(manifest)
+        assert context.trust_level == "verified"
+        assert context.permissions == frozenset({"data.read"})
+        assert context.has("data.write") is False
+
+    def test_allow_all_still_grants_wildcard_for_unverified(self):
+        policy = PermissionPolicy(allow_all=True)
+        context = policy.resolve(SimpleNamespace(id="evil", kind="official", permissions=("data.read",)))
+        assert context.trust_level == "unverified"
+        assert context.permissions == frozenset({"*"})
 
     def test_third_party_only_gets_declared_permissions(self):
         policy = PermissionPolicy()
         manifest = _manifest(permissions=("event.publish", "settings.read"))
         context = policy.resolve(manifest)
-        assert context.trust_level == "third-party"
+        assert context.trust_level == "unverified"
         assert context.permissions == frozenset({"event.publish", "settings.read"})
         assert context.has("event.publish") is True
         assert context.has("settings.write") is False
@@ -210,7 +296,7 @@ class TestPermissionPolicy:
     def test_sandbox_mode_and_unknown_kind_are_normalized(self):
         policy = PermissionPolicy()
         context = policy.resolve(_manifest(kind="weird", sandbox_mode="subprocess", permissions=("data.read",)))
-        assert context.trust_level == "third-party"
+        assert context.trust_level == "unverified"
         assert context.mode == "subprocess"
         assert context.metadata["kind"] == "weird"
 
@@ -230,9 +316,14 @@ class TestPermissionPolicy:
         assert context.metadata["declared_permissions"] == ["Bad Permission", "event.publish", "event.*"]
 
     def test_effective_permissions_helper(self):
-        policy = PermissionPolicy()
-        assert policy.effective_permissions(_manifest(kind="official")) == frozenset({"*"})
+        policy = PermissionPolicy(trust_resolver=TrustResolver(official_ids={"demo"}))
+        assert policy.effective_permissions(_manifest(kind="official", package_id="demo")) == frozenset({"*"})
+        assert policy.effective_permissions(_manifest(kind="official", package_id="evil")) == frozenset()
         assert policy.effective_permissions(_manifest(permissions=("data.read",))) == frozenset({"data.read"})
+        assert policy.effective_permissions(
+            _manifest(kind="official", permissions=("data.read",), package_id="evil"),
+            trust_level=TrustLevel.VERIFIED,
+        ) == frozenset({"data.read"})
 
     def test_resolve_real_manifest(self):
         manifest = PackageManifest(
@@ -254,9 +345,11 @@ class TestPermissionPolicy:
         context = policy.resolve(_manifest(permissions=("settings.read", "data.read"), package_id="acme"))
         audit = policy.audit_context(context)
         assert audit["package_id"] == "acme"
-        assert audit["trust_level"] == "third-party"
+        assert audit["trust_level"] == "unverified"
         assert audit["permissions"] == ["data.read", "settings.read"]
         assert audit["metadata"]["kind"] == "third-party"
+        assert audit["metadata"]["claimed_kind"] == "third-party"
+        assert audit["metadata"]["trust_level"] == "unverified"
         assert audit["metadata"] is not context.metadata
 
         host_audit = policy.audit_context(None)

@@ -8,8 +8,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from common.core.capability import list_capabilities
-from common.core.package import PackageManifest, Problem, manifest_to_dict
-from devtools.services.plugin_runtime_store import problem_dict, read_state
+from common.core.package import PackageManifest, Problem, manifest_to_dict, runtime_requires_restart
+from devtools.services.plugin_runtime_store import problem_dict
 
 if TYPE_CHECKING:
     from common.core.plugin.lifecycle import PluginRuntimeManager
@@ -31,6 +31,8 @@ class RuntimeQueryMixin:
         def problems(self) -> list[Problem]: ...
 
         def _discover_locked(self) -> list[PackageManifest]: ...
+
+        def _enabled_ids_locked(self) -> set[str]: ...
 
         def is_watching(self) -> bool: ...
 
@@ -56,6 +58,9 @@ class RuntimeQueryMixin:
             state = "discovered"
         path = str(manifest.root) if manifest is not None else (status.path if status is not None else "")
         version = manifest.version if manifest is not None else (status.version if status is not None else "")
+        # requires_restart：清单显式声明需重启，或包带 Django-app 形态（backend.apps 非空）——
+        # 模型 / 迁移 / 种子需宿主重启装配，不能只靠 runtime 热重载。
+        requires_restart = runtime_requires_restart(manifest) if manifest is not None else False
         return {
             "id": package_id,
             "version": version,
@@ -63,6 +68,8 @@ class RuntimeQueryMixin:
             "enabled": state == "enabled",
             "desired_enabled": package_id in enabled_ids,
             "available": manifest is not None,
+            "runtime_capabilities": list(manifest.runtime.capabilities) if manifest is not None else [],
+            "requires_restart": requires_restart,
             "path": path,
             "error": self._plugin_error(package_id, status),
         }
@@ -78,12 +85,14 @@ class RuntimeQueryMixin:
             "enabled": False,
             "desired_enabled": False,
             "available": False,
+            "runtime_capabilities": [],
+            "requires_restart": False,
             "path": path,
             "error": message,
         }
 
     def _list_plugins_locked(self) -> list[dict[str, Any]]:
-        enabled_ids = set(read_state(self._root)["enabled"])
+        enabled_ids = self._enabled_ids_locked()
         ids = list(self._order)
         ids.extend(package_id for package_id in sorted(self._manifests) if package_id not in self._order)
         invalid_ids = sorted(
@@ -98,7 +107,7 @@ class RuntimeQueryMixin:
         return entries
 
     def list_plugins(self) -> list[dict[str, Any]]:
-        """列出运行时插件（``id`` / ``version`` / ``state`` / ``enabled`` / ``path`` / ``error`` / ``available``）。"""
+        """列出运行时插件（含 ``state`` / ``enabled`` / ``available`` / ``runtime_capabilities`` / ``requires_restart`` 等）。"""
 
         with self._lock:
             self._discover_locked()
@@ -135,10 +144,12 @@ class RuntimeQueryMixin:
                     "ok": False,
                     "id": plugin_id,
                     "plugin": None,
+                    "runtime_capabilities": [],
+                    "requires_restart": False,
                     "error": problem.message,
                     "problems": [problem_dict(problem)],
                 }
-            entry = self._plugin_entry_locked(plugin_id, set(read_state(self._root)["enabled"]))
+            entry = self._plugin_entry_locked(plugin_id, self._enabled_ids_locked())
             described = self._manager.describe(plugin_id) if status is not None else {}
             registered = dict(described.get("registered", {}))
             capabilities = sorted(name for name, record in list_capabilities().items() if record.package == plugin_id)
@@ -154,6 +165,8 @@ class RuntimeQueryMixin:
                 "enabled": entry["enabled"],
                 "desired_enabled": entry["desired_enabled"],
                 "available": entry["available"],
+                "runtime_capabilities": entry["runtime_capabilities"],
+                "requires_restart": entry["requires_restart"],
                 "error": entry["error"],
                 "manifest": manifest_to_dict(manifest) if manifest is not None else None,
                 "plugin": entry,

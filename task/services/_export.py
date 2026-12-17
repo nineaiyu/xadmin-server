@@ -39,21 +39,42 @@ EXPORT_MIME_TYPES = {
 }
 
 
+def _resolve_custom_formatter(file_format: str) -> tuple[str, str] | None:
+    """扩展点自定义导出格式的 (mime, suffix)；未登记或扩展点不可用返回 None。"""
+    try:
+        from common.core.modelset.import_export.streaming import resolve_export_formatter
+
+        return resolve_export_formatter(file_format)
+    except Exception:  # noqa: BLE001 扩展点不可用时按未登记格式处理
+        logger.warning("resolve export formatter failed: %s", file_format, exc_info=True)
+        return None
+
+
 def mime_type_for(file_format: Any) -> str:
-    """按导出格式取产物 MIME（未登记格式回落通用二进制流）。"""
-    return EXPORT_MIME_TYPES.get(str(file_format or "").lower(), "application/octet-stream")
+    """按导出格式取产物 MIME（内置 xlsx/csv → 扩展点格式 → 通用二进制流）。"""
+    value = str(file_format or "").lower()
+    if value in EXPORT_MIME_TYPES:
+        return EXPORT_MIME_TYPES[value]
+    custom = _resolve_custom_formatter(value)
+    return custom[0] if custom else "application/octet-stream"
 
 
 def export_file_suffix(file_format: Any) -> str:
-    """产物扩展名：只接受已登记格式（xlsx / csv），其余一律回落 xlsx。
+    """产物扩展名：内置 xlsx / csv 或已登记的扩展点格式，其余一律回落 xlsx。
 
     ``ExportRecord.file_format`` 来自 export-async 的 ``type`` 请求参数，视图侧未做
     白名单校验：直接拼进产物文件名会把路径分隔符 / ``..`` 带进存储路径，Django 的
     ``validate_file_name`` 抛 SuspiciousFileOperation，整单导出以通用失败文案收场。
-    渲染链同样只认 ``csv``（其余取值一律走 Excel 渲染器），因此回落 xlsx 与产物内容一致。
+    渲染链同样只认内置格式与已登记的扩展点格式（其余取值一律走 Excel 渲染器），
+    因此回落 xlsx 与产物内容一致。
     """
     value = str(file_format or "").strip().lower()
-    return value if value in EXPORT_MIME_TYPES else "xlsx"
+    if value in EXPORT_MIME_TYPES:
+        return value
+    custom = _resolve_custom_formatter(value)
+    if custom is not None:
+        return custom[1]
+    return "xlsx"
 
 
 def persist_export_artifact(record: Any, filename: str, content: Any, user: Any = None) -> Any:
@@ -228,8 +249,10 @@ def run_async_export(record_id: Any, view_path: Any, query_params: Any, user_pk:
         content: Any
         if hasattr(response, "streaming_content"):
             content = _drain_streaming_response(response)
-        else:
+        elif hasattr(response, "render"):
             response.render()
+            content = response.content
+        else:
             content = response.content
         _save_progress(record, 80, stage=_("Rendering content"))
 

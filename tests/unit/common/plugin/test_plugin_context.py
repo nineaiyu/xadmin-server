@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """插件上下文（common.core.plugin.context）单元测试：权限、注册面、清理与沙箱执行。"""
 
+import json
 import time
 from pathlib import Path
 
@@ -14,7 +15,7 @@ from common.core.capability import (
     unregister_capability,
 )
 from common.core.events import list_event_handlers, reset_event_handlers, unregister_event_handler
-from common.core.package import PackageManifest, SandboxDeclaration
+from common.core.package import PackageManifest, SandboxDeclaration, TrustResolver
 from common.core.plugin.container import ServiceContainer, ServiceNotRegisteredError, reset_container
 from common.core.plugin.context import PluginContext, create_plugin_context, sandbox_policy_from_manifest
 from common.core.plugin.extension_points import ExtensionPointRegistry, get_extension_registry, reset_extension_points
@@ -138,7 +139,8 @@ class TestContextFactory:
         assert sandbox_policy_from_manifest(mapping_manifest).timeout_ms == 123
 
     def test_official_manifest_gets_wildcard_permissions(self):
-        context = create_plugin_context(_manifest(kind="official"))
+        policy = PermissionPolicy(trust_resolver=TrustResolver(official_ids={"acme_crm"}))
+        context = create_plugin_context(_manifest(kind="official"), policy=policy)
         assert context.security_context.permissions == frozenset({"*"})
         context.provide_service("svc", lambda: "ok")
         assert context.resolve_service("svc") == "ok"
@@ -257,6 +259,7 @@ class TestRegistrationAndCleanup:
             "events": 1,
             "capabilities": 1,
             "lifecycle_hooks": 2,
+            "routes": 0,
         }
 
         assert context.cleanup() == []
@@ -409,6 +412,37 @@ class TestRegistrationAndCleanup:
         assert registry.get(LIFECYCLE_HOOK_POINT, hook_id) is not None
         context.cleanup()
         assert registry.get(LIFECYCLE_HOOK_POINT, hook_id) is None
+
+
+class TestTranslate:
+    def _write_locales(self, root: Path) -> None:
+        locales = root / "locales"
+        locales.mkdir(parents=True, exist_ok=True)
+        (locales / "zh.json").write_text(json.dumps({"menu": {"title": "菜单"}}), encoding="utf-8")
+        (locales / "en.json").write_text(json.dumps({"menu": {"title": "Menu"}}), encoding="utf-8")
+
+    def test_translate_reads_locales_and_falls_back(self, tmp_path):
+        self._write_locales(tmp_path)
+        context = create_plugin_context(_manifest(root=tmp_path))
+        assert context.translate("menu.title", language="zh") == "菜单"
+        assert context.translate("menu.title", language="en") == "Menu"
+        assert context.translate("missing.key", language="zh") == "missing.key"
+        assert context.translate("missing.key", default="默认", language="zh") == "默认"
+
+    def test_translate_without_root_or_locales_falls_back(self, tmp_path):
+        context = create_plugin_context(_manifest())
+        assert context.translate("menu.title") == "menu.title"
+        assert context.translate("menu.title", default="默认") == "默认"
+        empty = create_plugin_context(_manifest(root=tmp_path))
+        assert empty.translate("menu.title", language="zh") == "menu.title"
+        assert empty.translate("menu.title", default="默认", language="zh") == "默认"
+
+    def test_translate_after_cleanup_still_safe(self, tmp_path):
+        self._write_locales(tmp_path)
+        context = create_plugin_context(_manifest(root=tmp_path))
+        assert context.translate("menu.title", language="zh") == "菜单"
+        assert context.cleanup() == []
+        assert context.translate("menu.title", language="zh") == "菜单"
 
 
 class TestSandboxExecution:

@@ -298,3 +298,73 @@ def test_every_duplicate_seed_permission_is_registered():
         assert spec.priority[: len(priority)] == priority, (
             f"{key} 的视图声明与兜底表顺序不一致：declared={spec.priority} table={priority}"
         )
+
+
+class TestAuthPolicyExtension:
+    """标准扩展点 core.auth.policy 的宿主消费点（IsAuthenticated 授权策略评估）。"""
+
+    @pytest.fixture(autouse=True)
+    def _reset_extensions(self):
+        from common.core.plugin.extension_points import reset_extension_points
+
+        reset_extension_points()
+        yield
+        reset_extension_points()
+
+    @staticmethod
+    def _register(cid, provider, **kwargs):
+        from common.core.plugin.hub import get_extension_hub
+        from common.core.plugin.standard_points import AUTH_POLICY_POINT
+
+        return get_extension_hub().register(AUTH_POLICY_POINT, cid, provider, **kwargs)
+
+    def test_explicit_false_denies_even_superuser(self, api_client, superuser):
+        seen = {}
+
+        def deny(subject, action, resource, context=None):
+            seen.update(subject=subject, action=action, resource=resource, context=context)
+            return False
+
+        self._register("unit.policy_deny", deny)
+        api_client.force_authenticate(user=superuser)
+        response = api_client.get(BOOK_LIST_URL)
+        assert response.status_code == 403
+        assert seen["subject"] == superuser
+        assert seen["action"] == "GET"
+        assert seen["resource"] == BOOK_LIST_URL
+        assert seen["context"]["request"] is not None
+        assert "view" in seen["context"]
+
+    def test_deny_string_also_denies(self, api_client, superuser):
+        self._register("unit.policy_deny_str", lambda subject, action, resource, context=None: "deny")
+        api_client.force_authenticate(user=superuser)
+        assert api_client.get(BOOK_LIST_URL).status_code == 403
+
+    @pytest.mark.parametrize("decision", [True, "allow", None, "abstain"])
+    def test_allow_none_abstain_do_not_deny(self, api_client, superuser, decision):
+        self._register("unit.policy_allow", lambda subject, action, resource, context=None, _d=decision: _d)
+        api_client.force_authenticate(user=superuser)
+        assert api_client.get(BOOK_LIST_URL).status_code == 200
+
+    def test_provider_exception_is_isolated(self, api_client, superuser):
+        def broken(subject, action, resource, context=None):
+            raise RuntimeError("policy boom")
+
+        self._register("unit.policy_broken", broken)
+        api_client.force_authenticate(user=superuser)
+        assert api_client.get(BOOK_LIST_URL).status_code == 200
+
+    def test_unregister_restores_access(self, api_client, superuser):
+        from common.core.plugin.hub import get_extension_hub
+        from common.core.plugin.standard_points import AUTH_POLICY_POINT
+
+        self._register("unit.policy_toggle", lambda subject, action, resource, context=None: False)
+        api_client.force_authenticate(user=superuser)
+        assert api_client.get(BOOK_LIST_URL).status_code == 403
+        get_extension_hub().unregister(AUTH_POLICY_POINT, "unit.policy_toggle")
+        assert api_client.get(BOOK_LIST_URL).status_code == 200
+
+    def test_no_contribution_keeps_builtin_behavior(self, api_client, normal_user):
+        """无贡献时不引入额外拒绝（普通用户无权限仍按原口径 403，超管 200）。"""
+        api_client.force_authenticate(user=normal_user)
+        assert api_client.get(BOOK_LIST_URL).status_code == 403

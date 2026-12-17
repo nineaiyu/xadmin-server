@@ -562,6 +562,9 @@ class TestReportImDelivery:
         choices = response.data["choices_dict"]
         assert choices["notify_channels"] == list(REPORT_NOTIFY_CHANNELS)
         assert choices["im_notify_channels"] == list(IM_NOTIFY_CHANNELS)
+        labels = choices["notify_channel_labels"]
+        assert list(labels) == list(REPORT_NOTIFY_CHANNELS)
+        assert all(isinstance(labels[code], str) and labels[code] for code in REPORT_NOTIFY_CHANNELS)
 
     def test_im_channel_requires_recipients(self, auth_client, dataset):
         payload = {

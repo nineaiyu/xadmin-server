@@ -10,6 +10,9 @@
     python manage.py xadmin package show identity --json
     python manage.py xadmin package settings identity --json
     python manage.py xadmin package validate path/to/xadmin.json --host 5.1.1 --json
+    python manage.py xadmin package validate path/to/package --deep --json
+    python manage.py xadmin package check --host 5.1.1 --json
+    python manage.py xadmin package why identity --json
     python manage.py xadmin package create my-plugin --with-demo-model --json
     python manage.py xadmin package install path/to/my-plugin --dry-run --json
     python manage.py xadmin package contracts --json
@@ -33,10 +36,18 @@
     python manage.py xadmin runtime list --dir /tmp/plugins_runtime --json
     python manage.py xadmin runtime status acme_demo --dir /tmp/plugins_runtime --json
     python manage.py xadmin runtime enable acme_demo --dir /tmp/plugins_runtime --json
+    python manage.py xadmin runtime rollback acme_demo --dir /tmp/plugins_runtime --json
     python manage.py xadmin runtime install /tmp/acme_demo-0.1.0.xadminpkg --enable --json
     python manage.py xadmin runtime upgrade /tmp/acme_demo-0.2.0.xadminpkg --json
+    python manage.py xadmin runtime clear-storage acme_demo --dry-run --json
+    python manage.py xadmin runtime clear-storage acme_demo --confirm acme_demo --json
+    python manage.py xadmin extension list --dir /tmp/extensions --json
+    python manage.py xadmin extension verify /tmp/build/acme-demo/1.0.0 --json
+    python manage.py xadmin extension install /tmp/build/acme-demo/1.0.0 --dir /tmp/extensions --json
+    python manage.py xadmin extension remove acme-demo --dir /tmp/extensions --json
     python manage.py xadmin dev /path/to/plugin --once --json
     python manage.py xadmin dev /path/to/plugin --once
+    python manage.py xadmin dev init --dir ./xadmin-dev --json
 """
 
 from __future__ import annotations
@@ -50,6 +61,7 @@ from common.core.modules import PRESETS
 from devtools.services.plugins.request import DEFAULT_HOST
 from devtools.services.xadmin_cli.dev import register_dev_parser, run_dev_command
 from devtools.services.xadmin_cli.distro import run_distro_command
+from devtools.services.xadmin_cli.extension import register_extension_parsers, run_extension_command
 from devtools.services.xadmin_cli.module import run_module_command
 from devtools.services.xadmin_cli.package import run_package_command
 from devtools.services.xadmin_cli.package_install import run_package_install_command
@@ -71,10 +83,11 @@ def _add_json_flag(parser: Any) -> None:
 class Command(BaseCommand):
     help = (
         "Unified plugin CLI: xadmin package "
-        "list|show|validate|settings|create|install|contracts|seeds|build|verify|upgrade|remove|purge|restore, "
+        "list|show|validate|check|why|settings|create|install|contracts|seeds|build|verify|upgrade|remove|purge|restore, "
         "xadmin module list|show|clear-override, xadmin distro plan|build|verify, "
-        "xadmin runtime list|status|health|enable|disable|reload|install|upgrade, "
-        "xadmin dev <plugin_dir>"
+        "xadmin runtime list|status|health|enable|disable|reload|rollback|install|upgrade|clear-storage, "
+        "xadmin extension list|verify|install|remove, "
+        "xadmin dev <plugin_dir> | xadmin dev init"
     )
     requires_system_checks: list[str] = []
 
@@ -83,7 +96,7 @@ class Command(BaseCommand):
         package_parser = groups.add_parser(
             "package",
             help=(
-                "统一包注册表：list / show / validate / settings / create / install / "
+                "统一包注册表：list / show / validate / check / why / settings / create / install / "
                 "contracts / seeds / build / verify / upgrade / remove / purge / restore"
             ),
         )
@@ -91,6 +104,8 @@ class Command(BaseCommand):
         self._add_list_parser(actions)
         self._add_show_parser(actions)
         self._add_validate_parser(actions)
+        self._add_check_parser(actions)
+        self._add_why_parser(actions)
         self._add_settings_parser(actions)
         self._add_create_parser(actions)
         self._add_install_parser(actions)
@@ -116,6 +131,7 @@ class Command(BaseCommand):
         self._add_distro_verify_parser(distro_actions)
 
         register_runtime_parsers(groups, _add_json_flag)
+        register_extension_parsers(groups, _add_json_flag)
         register_dev_parser(groups, _add_json_flag)
 
     def _add_list_parser(self, actions: Any) -> None:
@@ -141,6 +157,23 @@ class Command(BaseCommand):
         parser = actions.add_parser("validate", help="校验单个 xadmin.json 或整个注册表")
         parser.add_argument("path", nargs="?", default=None, help="清单文件 / 包目录 / 分发根（省略则校验注册表）")
         parser.add_argument("--host", default=None, help="覆盖宿主版本（默认 settings.VERSION）")
+        parser.add_argument(
+            "--deep",
+            action="store_true",
+            help="对单包路径追加深度校验：导入边界 / 种子权限点对账 / 前端贡献与词条",
+        )
+        _add_json_flag(parser)
+
+    def _add_check_parser(self, actions: Any) -> None:
+        parser = actions.add_parser("check", help="按目标宿主版本检查已发现/已安装包的兼容性")
+        parser.add_argument("--host", default=None, help="目标宿主版本（默认 settings.VERSION）")
+        _add_json_flag(parser)
+
+    def _add_why_parser(self, actions: Any) -> None:
+        parser = actions.add_parser("why", help="按包/app/模块/权限/路由/契约反查归属包")
+        parser.add_argument(
+            "name", metavar="name", help="package id / app label / module id / 权限名 / 路由片段 / 契约名"
+        )
         _add_json_flag(parser)
 
     def _add_settings_parser(self, actions: Any) -> None:
@@ -220,6 +253,12 @@ class Command(BaseCommand):
         parser = actions.add_parser("verify", help="校验 .xadminpkg 归档完整性与可选 Ed25519 签名")
         parser.add_argument("file", metavar="file", help=".xadminpkg 归档路径")
         parser.add_argument("--key", default=None, help="Ed25519 公钥文件（32 字节 raw 或 PEM SubjectPublicKeyInfo）")
+        parser.add_argument(
+            "--trusted-keys",
+            default=None,
+            dest="trusted_keys",
+            help="可信公钥目录（*.pub，默认 <BASE_DIR>/extensions/trusted_keys）",
+        )
         _add_json_flag(parser)
 
     def _add_upgrade_parser(self, actions: Any) -> None:
@@ -323,6 +362,8 @@ class Command(BaseCommand):
             result = run_distro_command(action, options)
         elif group == "runtime":
             result = run_runtime_command(action, options)
+        elif group == "extension":
+            result = run_extension_command(action, options)
         else:
             result = run_package_command(action, options)
         if options.get("json_output"):

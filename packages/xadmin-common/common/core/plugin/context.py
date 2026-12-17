@@ -7,7 +7,8 @@
 - **本地依赖注入容器**：``provide_service`` / ``resolve_service`` 操作插件本地
   :class:`ServiceContainer`，``resolve_service`` 可回退到宿主容器；清理时
   ``container.clear()`` 统一释放，不污染全局容器；
-- **受控注册面**：扩展点贡献、事件订阅、能力、生命周期钩子等注册均进入
+- **受控注册面**：扩展点贡献、事件订阅、能力、生命周期钩子、runtime 路由与菜单
+  贡献等注册均进入
   ``security_scope(self.security_context)`` 后校验对应权限（不足抛
   ``PluginPermissionError`` / ``XADM-PKG-410``），同时登记逆序撤销回调；
 - **安全执行**：``execute`` / ``execute_remote`` 在权限作用域内按插件
@@ -32,6 +33,7 @@ from common.core.capability import (
 )
 from common.core.events import emit_event as emit_domain_event
 from common.core.events import register_event_handler, unregister_event_handler
+from common.core.package.i18n import PackageTranslator
 from common.core.package.models import PackageManifest
 from common.core.plugin.container import ServiceContainer, ServiceNotRegisteredError
 from common.core.plugin.extension_points import ExtensionPointRegistry, ExtensionPointSpec, get_extension_registry
@@ -47,8 +49,15 @@ from common.core.plugin.permissions import (
     require_permission,
     security_scope,
 )
+from common.core.plugin.routes import (
+    RouteRecord,
+    register_context_menu,
+    register_context_menu_provider,
+    register_context_route,
+)
 from common.core.plugin.sandbox import SandboxManager, SandboxPolicy, SandboxResult
 from common.core.plugin.standard_points import LIFECYCLE_HOOK_POINT, restore_standard_point
+from common.core.plugin.storage import StorageContextMixin
 from common.utils import get_logger
 
 logger = get_logger(__name__)
@@ -82,8 +91,8 @@ def sandbox_policy_from_manifest(manifest: Any) -> SandboxPolicy:
     return SandboxPolicy(**kwargs) if kwargs else SandboxPolicy()
 
 
-class PluginContext:
-    """单个插件的运行时上下文（本地容器 + 权限作用域 + 自动撤销）。"""
+class PluginContext(StorageContextMixin):
+    """单个插件的运行时上下文（本地容器 + 权限作用域 + 自动撤销 + 数据存储）。"""
 
     def __init__(
         self,
@@ -109,8 +118,10 @@ class PluginContext:
         self.sandbox_manager = sandbox_manager or SandboxManager(self.sandbox_policy)
         self.metadata: dict[str, Any] = dict(metadata or {})
         self._lock = threading.RLock()
+        self._translator: PackageTranslator | None = None
         self._undo: list[_UNDO] = []
         self._lifecycle_hook_seq = 0
+        self._menu_seq = 0
         self._registered: dict[str, int] = {
             "services": 0,
             "extensions": 0,
@@ -118,6 +129,7 @@ class PluginContext:
             "events": 0,
             "capabilities": 0,
             "lifecycle_hooks": 0,
+            "routes": 0,
         }
 
     @property
@@ -131,6 +143,14 @@ class PluginContext:
         """当前上下文累计成功登记计数快照。"""
         with self._lock:
             return dict(self._registered)
+
+    def translate(self, key: str, default: str | None = None, language: str | None = None) -> str:
+        """翻译包内词条（插件根 ``locales/<lang>.json``；回退规则见 ``common.core.package.i18n``，只读无需权限）。"""
+        if not getattr(self.manifest, "root", None):
+            return default if default is not None else key
+        with self._lock:
+            translator = self._translator = self._translator or PackageTranslator(self.root)
+        return translator.translate(key, default=default, language=language)
 
     @contextmanager
     def _permission(self, permission: str) -> Iterator[None]:
@@ -337,6 +357,41 @@ class PluginContext:
                     self._lifecycle_hook_seq = seq + 1
                     return candidate
                 seq += 1
+
+    def register_route(
+        self,
+        pattern: str,
+        handler: Callable[..., Any],
+        *,
+        methods: Sequence[str] | None = None,
+        name: str = "",
+        metadata: Mapping[str, Any] | None = None,
+        replace: bool = False,
+    ) -> RouteRecord:
+        """登记进程内 runtime 路由（权限 ``route.register``），清理时自动撤销。"""
+        return register_context_route(self, pattern, handler, methods, name, metadata, replace)
+
+    def register_menu(
+        self,
+        menu_or_menus: Mapping[str, Any] | Sequence[Mapping[str, Any]],
+        *,
+        contribution_id: str | None = None,
+        priority: int = 0,
+        replace: bool = False,
+    ) -> str:
+        """登记静态菜单节点贡献到 ``core.menu.provider``（权限 ``extension.register``），返回贡献 id。"""
+        return register_context_menu(self, menu_or_menus, contribution_id, priority, replace)
+
+    def register_menu_provider(
+        self,
+        provider: Callable[..., Any],
+        *,
+        contribution_id: str | None = None,
+        priority: int = 0,
+        replace: bool = False,
+    ) -> str:
+        """登记动态菜单提供方到 ``core.menu.provider``（权限 ``extension.register``），返回贡献 id。"""
+        return register_context_menu_provider(self, provider, contribution_id, priority, replace)
 
     def execute(
         self,

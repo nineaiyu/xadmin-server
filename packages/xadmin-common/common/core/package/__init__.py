@@ -38,6 +38,8 @@ from .models import (
     ModuleDeclaration,
     ModuleFrontendDeclaration,
     PackageManifest,
+    RuntimeDeclaration,
+    RuntimeSeedDeclaration,
     SandboxDeclaration,
     is_valid_permission_name,
     manifest_to_dict,
@@ -49,8 +51,13 @@ from .registry import (
     package_dict,
     validate_package_registry,
 )
+from .runtime import (
+    RUNTIME_CAPABILITIES,
+    runtime_requires_restart,
+)
 from .settings_registry import (
     diagnose_setting_key_mappings,
+    find_package_settings_schema,
     list_package_settings_schemas,
 )
 from .settings_runtime import (
@@ -74,6 +81,13 @@ from .settings_schema import (
     validate_manifest_settings_schema,
 )
 from .startup import validate_installed_packages
+from .trust import (
+    OFFICIAL_PACKAGES_ENV,
+    TrustLevel,
+    TrustResolver,
+    default_trust_resolver,
+    resolve_trust_level,
+)
 
 __all__ = [
     "ASSEMBLY_CORE",
@@ -83,7 +97,9 @@ __all__ = [
     "InstalledAppsAssembly",
     "MANIFEST_FILENAME",
     "MANIFEST_SCHEMA_VERSION",
+    "OFFICIAL_PACKAGES_ENV",
     "PACKAGE_ENTRY_POINT_GROUP",
+    "RUNTIME_CAPABILITIES",
     "SETTINGS_SCHEMA_FILENAME",
     "SETTINGS_SCHEMA_VERSION",
     "BackendDeclaration",
@@ -102,14 +118,20 @@ __all__ = [
     "PackageRecord",
     "PackageSettingsSchema",
     "Problem",
+    "RuntimeDeclaration",
+    "RuntimeSeedDeclaration",
     "SandboxDeclaration",
     "SettingSchemaEntry",
     "SettingValueError",
     "SettingsSchemaError",
+    "TrustLevel",
+    "TrustResolver",
     "assemble_installed_apps",
     "coerce_setting_value",
+    "default_trust_resolver",
     "diagnose_setting_key_mappings",
     "discover_package_records",
+    "find_package_settings_schema",
     "get_package_setting",
     "host_version",
     "is_valid_permission_name",
@@ -126,6 +148,8 @@ __all__ = [
     "package_settings_schema_summary",
     "parse_settings_schema",
     "resolve_contracts",
+    "resolve_trust_level",
+    "runtime_requires_restart",
     "v2_manifest_path",
     "validate_installed_packages",
     "validate_manifest_settings_schema",

@@ -25,7 +25,8 @@ from common.utils import get_logger
 from common.utils.display import user_label
 from common.utils.sanitize import sanitize_rich_text
 from identity.contracts import get_superusers, get_users_by_pks
-from notifications.backends import BACKEND
+from notifications.backends import BACKEND, SPEC_BY_CODE, all_backend_codes, resolve_backend
+from notifications.backends.specs import channel_spec_by_code
 from notifications.message_registry import (
     BACKEND_MSG_RENDERERS,
     html_message_backends,
@@ -107,23 +108,37 @@ class Message:
         backends.add(BACKEND.SITE_MSG)  # 站内信必须发
         backends_msg_mapper = {}
         for backend in backends:
-            try:
-                backend = BACKEND(backend)
-            except ValueError:
+            resolved = resolve_backend(backend)
+            if resolved is None:
                 # 订阅数据里可能残留已下线渠道（如 dingtalk），跳过而不是打断发布链路
                 logger.warning("Unknown notification backend %r, skip it", backend)
                 continue
+            backend = resolved
             if not backend.is_enable:
                 continue
-            method_name = BACKEND_MSG_RENDERERS.get(backend, "get_common_msg")
-            get_msg_method = getattr(self, method_name)
+            spec = channel_spec_by_code(str(backend))
+            is_dynamic = spec is not None and spec.code not in SPEC_BY_CODE
+            method_name = BACKEND_MSG_RENDERERS.get(backend)
+            if method_name is None:
+                method_name = spec.renderer if spec is not None and is_dynamic else "get_common_msg"
+            get_msg_method = getattr(self, method_name, None)
+            if get_msg_method is None:
+                logger.warning(
+                    "Notification backend %s declares missing renderer %r, fallback to common message",
+                    backend,
+                    method_name,
+                )
+                get_msg_method = self.get_common_msg
             # 模板覆盖收口：渠道渲染完成后统一套用 DB 覆盖（未配置零行为变化）
             msg = self.apply_template_override(get_msg_method())
-            if backend in html_message_backends():
+            if str(backend) in html_message_backends():
                 # HTML 渠道正文统一白名单净化（按渠道分派，覆盖默认模板与 DB 覆盖渲染
                 # 两条路径，测试消息同口径）。净化幂等：公告路径已在 serializer 净化过，
                 # 此处二次净化结果一致，无行为漂移。
                 msg = {**msg, "message": sanitize_rich_text(msg.get("message"))}
+            if is_dynamic:
+                # 插件 / 运行期自定义渠道：消息类型随载荷带到投递侧（celery JSON 往返不丢），供 provider 的 notice 使用
+                msg = {**msg, "message_type": self.get_message_type()}
             backends_msg_mapper[backend] = msg
         return backends_msg_mapper
 
@@ -178,8 +193,11 @@ class Message:
         users = list(get_users_by_pks(receive_user_ids))
         for backend, msg in backends_msg_mapper.items():
             try:
-                backend = BACKEND(backend)
-                client = backend.client()
+                resolved = resolve_backend(backend)
+                if resolved is None:
+                    logger.warning("Unknown notification backend %r, skip it", backend)
+                    continue
+                client = resolved.client()
                 client.send_msg(users, **msg)
             except NotImplementedError:
                 continue
@@ -216,7 +234,7 @@ class Message:
         if not user_ids:
             logger.warning("send test msg failed. No recipient found for %s", cls.get_message_type())
             return
-        backends_msg_mapper = msg.get_backend_msg_mapper(list(BACKEND))
+        backends_msg_mapper = msg.get_backend_msg_mapper(all_backend_codes())
         if not backends_msg_mapper:
             logger.warning("send test msg skipped. No enabled backend for %s", cls.get_message_type())
             return

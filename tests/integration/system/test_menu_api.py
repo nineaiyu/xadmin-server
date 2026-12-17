@@ -266,6 +266,53 @@ class TestMenuCacheInvalidation:
         assert all(cache.get(key) is None for key in keys)
 
 
+class TestMenuModuleAnnotation:
+    """菜单管理列表/详情附带模块归属标注（模块裁剪提示，不隐藏原始菜单行）。"""
+
+    def test_list_returns_module_info_for_disabled_module(self, auth_client, module_config):
+        module_config(disable=["ai"])
+        root_pk = _create_menu(auth_client, name="AiAssistant", title="AI 助手")
+        child_pk = _create_menu(
+            auth_client,
+            name="AiAssistantChild",
+            title="AI 子菜单",
+            parent=root_pk,
+            path="/ai/child",
+            menu_type=Menu.MenuChoices.MENU,
+        )
+        perm_pk = _create_menu(
+            auth_client,
+            name="list:AiAssistant",
+            title="AI 列表",
+            parent=child_pk,
+            menu_type=Menu.MenuChoices.PERMISSION,
+            path="api/ai/assistant$",
+            method="GET",
+        )
+        plain_pk = _create_menu(auth_client, name="plain-menu", title="普通菜单")
+
+        resp = auth_client.get(MENU_URL)
+        assert resp.status_code == 200, resp.data
+        rows = {str(item["pk"]): item for item in resp.data["data"]["results"]}
+        for pk in (root_pk, child_pk, perm_pk):
+            module = rows[pk]["module"]
+            assert module["id"] == "ai"
+            assert module["enabled"] is False
+            assert module["desired_enabled"] is False
+        assert rows[plain_pk]["module"] is None
+
+        detail = auth_client.get(f"{MENU_URL}/{root_pk}")
+        assert detail.data["data"]["module"]["id"] == "ai"
+
+    def test_list_module_enabled_when_full(self, auth_client, module_config):
+        module_config()
+        root_pk = _create_menu(auth_client, name="AiAssistant", title="AI 助手")
+        resp = auth_client.get(MENU_URL, {"name": "AiAssistant"})
+        rows = {str(item["pk"]): item for item in resp.data["data"]["results"]}
+        assert rows[root_pk]["module"]["enabled"] is True
+        assert rows[root_pk]["module"]["desired_enabled"] is True
+
+
 class TestMenuPermissionPreview:
     """权限码批量生成：dry_run 预览与执行共用同一构造逻辑（不落库）。"""
 

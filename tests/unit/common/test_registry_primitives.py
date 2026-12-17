@@ -91,7 +91,7 @@ class TestNotificationChannelRegistration:
     运行期登记面向「枚举成员已存在、spec 后补」与二开渠道，可测面是冲突/校验 fail-fast 与重置。"""
 
     def test_register_channel_fail_fast_paths(self):
-        from notifications.backends.specs import ChannelSpec, reset_channel_specs
+        from notifications.backends.specs import ChannelSpec, channel_spec_by_code, reset_channel_specs
         from notifications.registry import register_channel
 
         reset_channel_specs()
@@ -102,9 +102,17 @@ class TestNotificationChannelRegistration:
             # 渲染方法不存在：fail-fast（不允许静默回退公共渲染）
             with pytest.raises(ValueError, match="missing renderer"):
                 register_channel(ChannelSpec(code="email", module="email", renderer="nope"))
-            # 枚举外 code：fail-fast（渠道枚举是序列化契约）
-            with pytest.raises(ValueError, match="not in BACKEND"):
+            # 枚举外但合法的自定义 code：运行期登记成功
+            custom = ChannelSpec(code="no_such", module="x", renderer="get_text_msg")
+            assert register_channel(custom) is custom
+            assert channel_spec_by_code("no_such") == custom
+            # 重复登记同一 code：冲突 fail-fast
+            with pytest.raises(ValueError, match="already declared"):
                 register_channel(ChannelSpec(code="no_such", module="x", renderer="get_text_msg"))
+            # 非法 code（空 / 大写 / 连字符 / 数字开头 / 空格 / 非字符串）：fail-fast
+            for bad_code in ("", "Bad-Code", "UPPER", "1abc", "acme sms", None, 123):
+                with pytest.raises(ValueError, match="invalid"):
+                    register_channel(ChannelSpec(code=bad_code, module="x", renderer="get_text_msg"))
         finally:
             reset_channel_specs()
 

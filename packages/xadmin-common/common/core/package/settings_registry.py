@@ -60,6 +60,27 @@ def list_package_settings_schemas(
     return items
 
 
+def find_package_settings_schema(
+    package_id: str,
+    records: Sequence[PackageRecord] | None = None,
+) -> PackageSettingsSchema | None:
+    """按包 ID 加载完整配置 Schema；未知包 / 未声明 Schema 返回 ``None``。
+
+    Schema 文件损坏时抛 :class:`SettingsSchemaError`（由调用方转成业务错误）。
+    """
+    target = str(package_id or "").strip()
+    if not target:
+        return None
+    for record in _discover(records):
+        manifest = record.manifest
+        if manifest.id != target:
+            continue
+        if not manifest.backend.settings_schema:
+            return None
+        return load_package_settings_schema(manifest)
+    return None
+
+
 def _conflict(code: str, package: str, key: str, message: str, **extra: Any) -> dict[str, Any]:
     payload: dict[str, Any] = {"code": code, "package": package, "key": key, "message": message}
     payload.update(extra)

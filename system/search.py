@@ -18,7 +18,7 @@
 顺序扫描，结果与排序口径一致；关键词 ≥2 字符才可能命中索引（单字符无 trigram）。
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -30,10 +30,13 @@ from common.core.filter import get_filter_queryset
 from common.core.mask import apply_output_mask
 from common.core.permission import get_menu_pk, get_user_field_queryset_for_menus, get_user_permission
 from common.settings_contract import kernel_required_setting
+from common.utils import get_logger
 from file.contracts import UploadFile
 from identity.contracts import DeptInfo, Post, UserInfo
 from server.utils import get_current_request
 from system.models import Menu, Tag
+
+logger = get_logger(__name__)
 
 KEYWORD_MAX_LENGTH = 50
 GROUP_LIMIT = 5
@@ -293,6 +296,72 @@ def register_search_provider(provider: SearchProvider) -> SearchProvider:
     return provider
 
 
+def _normalize_extension_group(raw: Any) -> dict[str, Any] | None:
+    """校验并规整扩展点提供的搜索分组（结构非法返回 None，由调用方跳过）。"""
+    if not isinstance(raw, Mapping):
+        return None
+    key, label, route, items = raw.get("key"), raw.get("label"), raw.get("route"), raw.get("items")
+    if not isinstance(key, str) or not key or not isinstance(route, str) or not route:
+        return None
+    if not isinstance(label, str) or not isinstance(items, (list, tuple)) or not items:
+        return None
+    normalized_items: list[dict[str, Any]] = []
+    for item in items:
+        if not isinstance(item, Mapping) or not isinstance(item.get("text"), str):
+            return None
+        meta = item.get("meta")
+        normalized_items.append(
+            {
+                "pk": str(item.get("pk", "")),
+                "text": item["text"],
+                "meta": dict(meta) if isinstance(meta, Mapping) else {},
+            }
+        )
+    total = raw.get("total")
+    if not isinstance(total, int) or isinstance(total, bool) or total < len(normalized_items):
+        total = len(normalized_items)
+    search_field = raw.get("search_field")
+    return {
+        "key": key,
+        "label": label,
+        "route": route,
+        "search_field": search_field if isinstance(search_field, str) else None,
+        "total": total,
+        "items": normalized_items,
+    }
+
+
+def _extension_search_groups(
+    user: Any, keyword: str, scope: str | None, permission_data: Any, request: Any
+) -> list[dict[str, Any]]:
+    """调用 ``core.search.provider`` 扩展点收集规整后的分组（异常隔离，不影响内置分组）。"""
+    from common.core.plugin.hub import get_extension_hub
+    from common.core.plugin.standard_points import SEARCH_PROVIDER_POINT
+
+    context = {"user": user, "scope": scope, "permission_data": permission_data, "request": request}
+    try:
+        report = get_extension_hub().call(SEARCH_PROVIDER_POINT, keyword, context=context)
+    except Exception:  # noqa: BLE001 扩展点不可用（如注册表被清空）时降级为内置分组
+        logger.warning("全局搜索扩展点调用失败，已降级为内置分组", exc_info=True)
+        return []
+    groups: list[dict[str, Any]] = []
+    for result in report.results:
+        try:
+            candidates = [result] if isinstance(result, Mapping) else list(result)
+        except Exception:  # noqa: BLE001 提供方返回不可迭代对象按非法结果跳过
+            logger.warning("全局搜索提供方返回结果不可迭代，已跳过", exc_info=True)
+            continue
+        for raw in candidates:
+            group = _normalize_extension_group(raw)
+            if group is None:
+                logger.warning("全局搜索提供方返回分组结构非法，已跳过")
+                continue
+            if scope and group["key"] != scope:
+                continue
+            groups.append(group)
+    return groups
+
+
 def run_global_search(user: Any, keyword: str, scope: str | None = None) -> list[dict[str, Any]]:
     """按注册表逐实体检索，返回有命中的分组（分组的权限门在 provider 内判定）。"""
     keyword = (keyword or "").strip()
@@ -310,4 +379,11 @@ def run_global_search(user: Any, keyword: str, scope: str | None = None) -> list
         group = provider.search(user, keyword, request, permission_data=permission_data)
         if group:
             groups.append(group)
+    seen_keys = {group["key"] for group in groups}
+    for group in _extension_search_groups(user, keyword, scope, permission_data, request):
+        if group["key"] in seen_keys:
+            logger.warning("全局搜索扩展点分组 key 与既有分组冲突，已跳过：%s", group["key"])
+            continue
+        seen_keys.add(group["key"])
+        groups.append(group)
     return groups

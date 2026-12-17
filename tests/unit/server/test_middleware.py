@@ -24,6 +24,7 @@ from server.middleware import (
     ModuleGateMiddleware,
     RefererCheckMiddleware,
     RequestMiddleware,
+    RuntimePluginHttpInterceptorMiddleware,
     SQLCountMiddleware,
     StartMiddleware,
 )
@@ -242,6 +243,204 @@ class TestAsyncMiddlewareChain:
         middleware = RefererCheckMiddleware(_async_response)
         request = rf.get("/", HTTP_REFERER="https://testserver/login", HTTP_HOST="testserver")
         assert asyncio.run(middleware(request)).status_code == 200
+
+
+class TestRuntimePluginHttpInterceptorMiddleware:
+    """标准扩展点 core.http.interceptor 的宿主消费点（请求短路 / 响应改写 / 异常隔离）。"""
+
+    @pytest.fixture(autouse=True)
+    def _reset_extensions(self):
+        from common.core.plugin.extension_points import reset_extension_points
+
+        reset_extension_points()
+        yield
+        reset_extension_points()
+
+    @staticmethod
+    def _register(cid, provider, **kwargs):
+        from common.core.plugin.hub import get_extension_hub
+        from common.core.plugin.standard_points import HTTP_INTERCEPTOR_POINT
+
+        return get_extension_hub().register(HTTP_INTERCEPTOR_POINT, cid, provider, **kwargs)
+
+    def test_no_contribution_bypasses_chain(self):
+        called = []
+
+        def get_response(request):
+            called.append(request.path)
+            return HttpResponse("ok")
+
+        middleware = RuntimePluginHttpInterceptorMiddleware(get_response)
+        response = middleware(rf.get("/api/identity/user"))
+        assert response.content == b"ok"
+        assert called == ["/api/identity/user"]
+
+    def test_request_phase_short_circuits_on_http_response(self):
+        called = []
+        seen = {}
+
+        def interceptor(request, context=None):
+            seen["phase"] = context["phase"]
+            seen["response"] = context["response"]
+            seen["path"] = request.path
+            if context["phase"] == "request":
+                return HttpResponse("blocked", status=403)
+            return None
+
+        self._register("unit.http_block", interceptor)
+        middleware = RuntimePluginHttpInterceptorMiddleware(lambda request: called.append(1) or HttpResponse("ok"))
+        response = middleware(rf.get("/api/secret"))
+        assert response.status_code == 403
+        assert response.content == b"blocked"
+        assert called == []
+        assert seen == {"phase": "request", "response": None, "path": "/api/secret"}
+
+    def test_response_phase_mutates_header_in_place(self):
+        def interceptor(request, context=None):
+            if context["phase"] == "response":
+                context["response"]["X-Plugin-Audit"] = "1"
+            return None
+
+        self._register("unit.http_header", interceptor)
+        middleware = RuntimePluginHttpInterceptorMiddleware(lambda request: HttpResponse("ok"))
+        response = middleware(rf.get("/api/identity/user"))
+        assert response.status_code == 200
+        assert response["X-Plugin-Audit"] == "1"
+
+    def test_response_phase_can_replace_response(self):
+        def interceptor(request, context=None):
+            if context["phase"] == "response":
+                return HttpResponse("replaced", status=202)
+            return None
+
+        self._register("unit.http_replace", interceptor)
+        middleware = RuntimePluginHttpInterceptorMiddleware(lambda request: HttpResponse("ok"))
+        response = middleware(rf.get("/api/identity/user"))
+        assert response.status_code == 202
+        assert response.content == b"replaced"
+
+    def test_provider_exception_is_isolated(self):
+        def broken(request, context=None):
+            raise RuntimeError("interceptor boom")
+
+        self._register("unit.http_broken", broken)
+        middleware = RuntimePluginHttpInterceptorMiddleware(lambda request: HttpResponse("ok"))
+        response = middleware(rf.get("/api/identity/user"))
+        assert response.status_code == 200
+        assert response.content == b"ok"
+
+    def test_non_http_response_return_is_ignored(self):
+        def interceptor(request, context=None):
+            return {"ignored": True} if context["phase"] == "request" else "ignored"
+
+        self._register("unit.http_invalid", interceptor)
+        middleware = RuntimePluginHttpInterceptorMiddleware(lambda request: HttpResponse("ok"))
+        response = middleware(rf.get("/api/identity/user"))
+        assert response.status_code == 200
+        assert response.content == b"ok"
+
+    def test_priority_order_and_multiple_contributions(self):
+        order = []
+
+        def first(request, context=None):
+            order.append("first")
+            return None
+
+        def second(request, context=None):
+            order.append("second")
+            return None
+
+        self._register("unit.http_low", second, priority=0)
+        self._register("unit.http_high", first, priority=10)
+        middleware = RuntimePluginHttpInterceptorMiddleware(lambda request: HttpResponse("ok"))
+        middleware(rf.get("/api/identity/user"))
+        # 请求 + 响应两个阶段各按 priority 降序执行一次
+        assert order == ["first", "second", "first", "second"]
+
+    def test_async_chain_short_circuit_and_response_mutation(self):
+        def interceptor(request, context=None):
+            if context["phase"] == "request" and request.path == "/api/blocked":
+                return HttpResponse("blocked", status=403)
+            if context["phase"] == "response":
+                context["response"]["X-Plugin-Audit"] = "async"
+            return None
+
+        self._register("unit.http_async", interceptor)
+
+        async def async_get_response(request):
+            return HttpResponse("ok")
+
+        middleware = RuntimePluginHttpInterceptorMiddleware(async_get_response)
+        blocked = asyncio.run(middleware(rf.get("/api/blocked")))
+        assert blocked.status_code == 403
+        allowed = asyncio.run(middleware(rf.get("/api/identity/user")))
+        assert allowed.status_code == 200
+        assert allowed["X-Plugin-Audit"] == "async"
+
+    def test_async_chain_bypasses_without_contributions(self):
+        called = []
+
+        async def async_get_response(request):
+            called.append(request.path)
+            return HttpResponse("ok")
+
+        middleware = RuntimePluginHttpInterceptorMiddleware(async_get_response)
+        response = asyncio.run(middleware(rf.get("/api/identity/user")))
+        assert response.content == b"ok"
+        assert called == ["/api/identity/user"]
+
+    def test_middleware_registered_in_settings_chain(self):
+        from django.conf import settings
+
+        paths = list(settings.MIDDLEWARE)
+        assert "server.middleware.RuntimePluginHttpInterceptorMiddleware" in paths
+        interceptor_index = paths.index("server.middleware.RuntimePluginHttpInterceptorMiddleware")
+        auth_index = paths.index("django.contrib.auth.middleware.AuthenticationMiddleware")
+        route_index = paths.index("server.middleware.RuntimePluginRouteMiddleware")
+        assert auth_index < interceptor_index < route_index
+
+
+class TestRuntimePluginRouteMiddlewarePlacement:
+    """runtime 路由命中响应必须经过外层安全 / 日志中间件的响应阶段。"""
+
+    @pytest.fixture(autouse=True)
+    def _clean_routes(self):
+        from common.core.plugin.routes import reset_runtime_routes
+
+        reset_runtime_routes()
+        yield
+        reset_runtime_routes()
+
+    def test_route_middleware_after_csp_and_api_logging_before_end(self):
+        from django.conf import settings
+
+        paths = list(settings.MIDDLEWARE)
+        auth_index = paths.index("django.contrib.auth.middleware.AuthenticationMiddleware")
+        interceptor_index = paths.index("server.middleware.RuntimePluginHttpInterceptorMiddleware")
+        csp_index = paths.index("csp.middleware.CSPMiddleware")
+        api_log_index = paths.index("common.core.middleware.ApiLoggingMiddleware")
+        route_index = paths.index("server.middleware.RuntimePluginRouteMiddleware")
+        end_index = paths.index("server.middleware.EndMiddleware")
+        assert auth_index < interceptor_index < csp_index < api_log_index < route_index < end_index
+
+    def test_runtime_route_response_gets_security_headers(self):
+        from django.test import Client
+
+        from common.core.plugin.routes import get_runtime_route_registry
+
+        get_runtime_route_registry().register(
+            r"^/api/acme/runtime-probe$",
+            lambda request: HttpResponse("probe"),
+            methods=("GET",),
+            package_id="acme",
+        )
+        response = Client().get("/api/acme/runtime-probe", HTTP_USER_AGENT="pytest-agent")
+        assert response.status_code == 200
+        assert response.content == b"probe"
+        assert response.headers.get("X-Frame-Options") == "SAMEORIGIN"
+        assert (
+            "Content-Security-Policy" in response.headers or "Content-Security-Policy-Report-Only" in response.headers
+        )
 
 
 class TestMiddlewareChainAsyncCapability:

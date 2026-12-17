@@ -3451,5 +3451,143 @@
    "method": "POST",
    "model": []
   }
+ },
+ {
+  "model": "system.menu",
+  "pk": "f731af63-bbdb-4625-bb95-25c17dfa0a96",
+  "fields": {
+   "created_time": "2026-12-17T00:00:00Z",
+   "updated_time": "2026-12-17T00:00:00Z",
+   "description": null,
+   "creator": 1,
+   "modifier": 1,
+   "dept_belong": null,
+   "deleted_at": null,
+   "parent": "402ae34b-1d96-5e11-8c1f-3328f3ecae9f",
+   "menu_type": 2,
+   "name": "rollback:SystemCodeGen",
+   "rank": 10108,
+   "path": "api/xadmin/plugins/(?P<pk>[^/.]+)/rollback$",
+   "component": null,
+   "is_active": true,
+   "meta": "cf07bf05-230d-4f43-9286-74c4ad01cc6b",
+   "method": "POST",
+   "model": []
+  }
+ },
+ {
+  "model": "system.menu",
+  "pk": "7bf80f5f-9181-4657-9f33-e390b11d4caf",
+  "fields": {
+   "created_time": "2026-12-17T00:00:00Z",
+   "updated_time": "2026-12-17T00:00:00Z",
+   "description": null,
+   "creator": 1,
+   "modifier": 1,
+   "dept_belong": null,
+   "deleted_at": null,
+   "parent": "6e914168-2d0e-4a35-98c1-1543cb2c2fb7",
+   "menu_type": 2,
+   "name": "packageSettings:SystemConfig",
+   "rank": 10004,
+   "path": "api/system/config/system/package-settings$",
+   "component": null,
+   "is_active": true,
+   "meta": "8d5d33e7-38e9-4ca3-b058-35baca9c6c4b",
+   "method": "POST",
+   "model": []
+  }
+ },
+ {
+  "model": "system.menu",
+  "pk": "d6ac2150-7560-4527-97b8-e81b29db1fd4",
+  "fields": {
+   "created_time": "2026-12-17T00:00:00Z",
+   "updated_time": "2026-12-17T00:00:00Z",
+   "description": null,
+   "creator": 1,
+   "modifier": 1,
+   "dept_belong": null,
+   "deleted_at": null,
+   "parent": "09523de8-58de-4aa3-8732-a30da14443d4",
+   "menu_type": 2,
+   "name": "packageSettings:UserConfig",
+   "rank": 10004,
+   "path": "api/system/config/user/package-settings$",
+   "component": null,
+   "is_active": true,
+   "meta": "b6564768-f842-4f97-8ec7-8326e1dddde0",
+   "method": "POST",
+   "model": []
+  }
+ },
+ {
+  "model": "system.menu",
+  "pk": "e4c1e5a0-45d8-456d-b625-358ec1a0dedb",
+  "fields": {
+   "created_time": "2026-12-17T00:00:00Z",
+   "updated_time": "2026-12-17T00:00:00Z",
+   "description": null,
+   "creator": 1,
+   "modifier": 1,
+   "dept_belong": null,
+   "deleted_at": null,
+   "parent": "402ae34b-1d96-5e11-8c1f-3328f3ecae9f",
+   "menu_type": 2,
+   "name": "list:ExtensionAdmin",
+   "rank": 10109,
+   "path": "api/xadmin/extensions-admin$",
+   "component": null,
+   "is_active": true,
+   "meta": "e88dfc93-ba02-4abd-9790-805fa656a2cc",
+   "method": "GET",
+   "model": []
+  }
+ },
+ {
+  "model": "system.menu",
+  "pk": "a9878402-1001-47c0-a54a-adad15cbbacc",
+  "fields": {
+   "created_time": "2026-12-17T00:00:00Z",
+   "updated_time": "2026-12-17T00:00:00Z",
+   "description": null,
+   "creator": 1,
+   "modifier": 1,
+   "dept_belong": null,
+   "deleted_at": null,
+   "parent": "402ae34b-1d96-5e11-8c1f-3328f3ecae9f",
+   "menu_type": 2,
+   "name": "install:ExtensionAdmin",
+   "rank": 10110,
+   "path": "api/xadmin/extensions-admin/install$",
+   "component": null,
+   "is_active": true,
+   "meta": "2e6d2762-7fd4-423c-b2fa-4de6f18f675a",
+   "method": "POST",
+   "model": []
+  }
+ },
+ {
+  "model": "system.menu",
+  "pk": "2f17c7d0-60c9-42a0-af5f-1e97a6bd92f5",
+  "fields": {
+   "created_time": "2026-12-17T00:00:00Z",
+   "updated_time": "2026-12-17T00:00:00Z",
+   "description": null,
+   "creator": 1,
+   "modifier": 1,
+   "dept_belong": null,
+   "deleted_at": null,
+   "parent": "402ae34b-1d96-5e11-8c1f-3328f3ecae9f",
+   "menu_type": 2,
+   "name": "remove:ExtensionAdmin",
+   "rank": 10111,
+   "path": "api/xadmin/extensions-admin/remove$",
+   "component": null,
+   "is_active": true,
+   "meta": "2d6ed13b-1b3c-493e-9c64-99f3021741e2",
+   "method": "POST",
+   "model": []
+  }
  }
 ]

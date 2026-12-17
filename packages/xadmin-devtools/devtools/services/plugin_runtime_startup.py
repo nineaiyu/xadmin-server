@@ -4,9 +4,12 @@
 
 默认开启热加载托管（显式设置 ``XADMIN_PLUGIN_RUNTIME_WATCH=0/false/no/off`` 可关闭）：
 
-- 服务进程启动时先 ``sync()`` 再 ``start_watcher()``，插件目录变化与状态文件变化
-  自动热加载/热卸载/热更新，无需重启主进程；多进程共享同一运行时根时默认按
-  ``XADMIN_PLUGIN_RUNTIME_WATCH_JITTER``（默认 ±10%，0 关闭）错开轮询时刻；
+- 仅 ``web`` 角色进程启动时先 ``sync()`` 再 ``start_watcher()``，插件目录变化与
+  状态文件变化自动热加载/热卸载/热更新，无需重启主进程；多进程共享同一运行时根时
+  默认按 ``XADMIN_PLUGIN_RUNTIME_WATCH_JITTER``（默认 ±10%，0 关闭）错开轮询时刻；
+- 角色识别见 :func:`process_role`：环境变量 ``XADMIN_PROCESS_ROLE`` 优先（合法值
+  ``web`` / ``worker`` / ``beat`` / ``cli`` / ``test``），否则按 argv 识别；
+  ``worker`` / ``beat`` / ``cli`` / ``test`` 不启动 watcher，避免多容器重复托管；
 - pytest 进程与常见管理命令（migrate / test / xadmin / load_init_json 等）自动跳过；
 - 登记 ``atexit`` 停止线程；任何启动期异常只记录日志，绝不阻断宿主启动。
 """
@@ -26,6 +29,13 @@ from devtools.services.plugin_runtime_store import TRUE_VALUES, WATCH_ENV
 if TYPE_CHECKING:
     from common.core.plugin.lifecycle import PluginRuntimeManager
     from devtools.services.plugin_runtime_host import RuntimePluginHost
+
+#: 显式进程角色环境变量（合法值见 :data:`VALID_ROLES`，非法值忽略）
+PROCESS_ROLE_ENV = "XADMIN_PROCESS_ROLE"
+#: 合法进程角色集合
+VALID_ROLES = frozenset({"web", "worker", "beat", "cli", "test"})
+#: Django 管理命令入口程序名
+_MANAGE_PROGRAMS = frozenset({"manage.py", "django-admin", "django-admin.py"})
 
 #: 启动期跳过的管理命令（参数含这些子命令时不自动开启轮询）
 _SKIP_COMMANDS = frozenset(
@@ -60,21 +70,25 @@ def get_runtime_host(
     root: str | Path | None = None,
     *,
     manager: PluginRuntimeManager | None = None,
+    state_backend: str = "auto",
 ) -> RuntimePluginHost:
-    """获取进程级默认托管宿主（``root`` 与当前不一致时重建并停掉旧 watcher）。"""
+    """获取进程级默认托管宿主（``root`` 与当前不一致时重建并停掉旧 watcher）.
+
+    默认 ``state_backend="auto"``：数据库控制面可用时用 DB 状态与代次，否则回落文件状态。
+    """
 
     global _HOST
     from devtools.services.plugin_runtime_host import RuntimePluginHost
 
     with _HOST_LOCK:
         if _HOST is None:
-            _HOST = RuntimePluginHost(root, manager=manager)
+            _HOST = RuntimePluginHost(root, manager=manager, state_backend=state_backend)
         elif root is not None:
             wanted = Path(root).expanduser()
             current = _HOST.root
             if wanted != current and wanted.resolve() != current.resolve():
                 _HOST.stop_watcher()
-                _HOST = RuntimePluginHost(root, manager=manager)
+                _HOST = RuntimePluginHost(root, manager=manager, state_backend=state_backend)
         return _HOST
 
 
@@ -117,6 +131,64 @@ def _should_skip_startup(argv: Sequence[str] | None) -> bool:
     return any(str(arg) in _SKIP_COMMANDS for arg in args[1:2])
 
 
+def _basename(token: str) -> str:
+    return Path(token).name.lower()
+
+
+def _is_pytest_program(program: str) -> bool:
+    return program in {"pytest", "py.test"} or program.startswith("pytest")
+
+
+def _is_beat_token(token: str) -> bool:
+    name = _basename(token)
+    return name == "beat" or "celerybeat" in name
+
+
+def _has_celery_token(token: str) -> bool:
+    return "celery" in token.lower()
+
+
+def _normalized_args(argv: Sequence[str] | None) -> list[str]:
+    args = [str(item) for item in (argv if argv is not None else sys.argv)]
+    # 兼容 ``python manage.py <cmd>`` 形式的显式 argv（真实运行时 sys.argv[0] 已是 manage.py）
+    if len(args) > 1 and _basename(args[0]).startswith("python") and _basename(args[1]) in _MANAGE_PROGRAMS:
+        args = args[1:]
+    return args
+
+
+def process_role(argv: Sequence[str] | None = None) -> str:
+    """识别当前进程角色（``web`` / ``worker`` / ``beat`` / ``cli`` / ``test``）.
+
+    优先级：环境变量 ``XADMIN_PROCESS_ROLE``（合法值优先，非法值忽略）→ argv：
+    pytest / ``manage.py test`` → ``test``；``xadmin`` 与 ``_SKIP_COMMANDS`` 管理命令
+    → ``cli``；程序名或参数含 celery / beat（含 ``manage.py start celery_*`` /
+    ``manage.py start beat``）→ ``worker`` / ``beat``；其余默认 ``web``。
+    """
+
+    raw_role = os.environ.get(PROCESS_ROLE_ENV, "").strip().lower()
+    if raw_role in VALID_ROLES:
+        return raw_role
+    args = _normalized_args(argv)
+    program = _basename(args[0]) if args else ""
+    if _running_under_pytest() or _is_pytest_program(program):
+        return "test"
+    if any(_basename(token) in {"pytest", "py.test"} for token in args[1:]):
+        return "test"
+    if program == "xadmin":
+        return "cli"
+    subcommand = args[1] if len(args) > 1 else ""
+    if program in _MANAGE_PROGRAMS:
+        if subcommand == "test":
+            return "test"
+        if subcommand in _SKIP_COMMANDS:
+            return "cli"
+    if "celerybeat" in program or any(_is_beat_token(token) for token in args[1:]):
+        return "beat"
+    if _has_celery_token(program) or any(_has_celery_token(token) for token in args[1:]):
+        return "worker"
+    return "web"
+
+
 def _ensure_atexit_registered() -> None:
     global _ATEXIT_REGISTERED
     with _HOST_LOCK:
@@ -126,12 +198,12 @@ def _ensure_atexit_registered() -> None:
 
 
 def maybe_start_runtime_watch(argv: Sequence[str] | None = None) -> RuntimePluginHost | None:
-    """Django 启动接入：环境变量开启且非 pytest / 管理命令时 ``sync()`` + 启动轮询."""
+    """Django 启动接入：环境变量开启且角色为 ``web`` 时 ``sync()`` + 启动轮询."""
 
+    if not watch_enabled() or process_role(argv) != "web":
+        return None
     from common.utils import get_logger
 
-    if not watch_enabled() or _should_skip_startup(argv):
-        return None
     logger = get_logger(__name__)
     try:
         host = get_runtime_host()

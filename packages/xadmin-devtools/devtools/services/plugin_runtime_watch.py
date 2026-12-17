@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING, Any
 
 from common.utils import get_logger
 from devtools.services.plugin_runtime_store import (
+    BACKEND_DB,
     diff_snapshots,
     safe_problem,
     snapshot_root,
@@ -166,6 +167,8 @@ class RuntimeWatchMixin:
     _snapshot: dict[str, Any] | None
     _watcher: RuntimeWatcher | None
     _watch_stats: dict[str, Any]
+    state_backend: str
+    _applied_generation: int
 
     if TYPE_CHECKING:
 
@@ -253,8 +256,21 @@ class RuntimeWatchMixin:
             diff["changed_ids"] = self._map_dirs(diff["added"] + diff["modified"], self._manifests)
             return diff
 
+    def _generation_changed_locked(self) -> bool:
+        """DB 后端下检查控制面代次是否领先于本进程已应用代次。"""
+
+        if getattr(self, "state_backend", "file") != BACKEND_DB:
+            return False
+        from devtools.services.plugin_runtime_control import db_generation
+
+        try:
+            return db_generation() != self._applied_generation
+        except Exception as exc:  # noqa: BLE001 DB 抖动时本轮按无变化处理，下一轮再收敛
+            self._record_watch_failure(f"generation: {exc}")
+            return False
+
     def reload_changed(self) -> dict[str, Any]:
-        """检测变化并同步 / 热重载变更插件（新增按状态启用、删除从管理器移除）。"""
+        """检测变化并同步 / 热重载变更插件（DB 后端额外按控制面代次收敛）。"""
 
         with self._lock:
             current = snapshot_root(self._root)
@@ -263,7 +279,8 @@ class RuntimeWatchMixin:
                 return self._changed_payload(False, [], [], [], {})
             diff = diff_snapshots(self._snapshot, current)
             self._snapshot = current
-            if not diff["changed"]:
+            generation_changed = self._generation_changed_locked()
+            if not diff["changed"] and not generation_changed:
                 return self._changed_payload(False, [], [], [], {})
             old_manifests = dict(self._manifests)
             removed_ids = self._map_dirs(diff["removed"], old_manifests)
@@ -290,7 +307,7 @@ class RuntimeWatchMixin:
                     "added": diff["added"],
                     "removed": diff["removed"],
                     "modified": diff["modified"],
-                    "state_changed": diff["state_changed"],
+                    "state_changed": bool(diff["state_changed"] or generation_changed),
                 },
                 removed=summary.get("removed", []),
             )

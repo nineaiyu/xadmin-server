@@ -16,12 +16,15 @@ import io
 import os
 from types import SimpleNamespace
 
-from django.http import FileResponse
+import pytest
+from django.http import FileResponse, HttpResponse, StreamingHttpResponse
 from openpyxl import load_workbook
 from rest_framework import serializers
 
 from common.core.modelset.import_export.streaming import (
     iter_serialized_rows,
+    render_custom_export_response,
+    resolve_export_formatter,
     stream_export_response,
     write_csv_file,
     write_excel_file,
@@ -269,3 +272,113 @@ def test_temp_file_is_unlinked_immediately(tmp_path, monkeypatch):
     assert not os.path.exists(created["path"])
     assert io.DEFAULT_BUFFER_SIZE > 0  # 句柄仍可读（下面读取内容）
     assert b"a" in b"".join(response.streaming_content)
+
+
+class TestExportFormatterExtension:
+    """标准扩展点 core.data.export_formatter 的宿主消费点。"""
+
+    @pytest.fixture(autouse=True)
+    def _reset_extensions(self):
+        from common.core.plugin.extension_points import reset_extension_points
+
+        reset_extension_points()
+        yield
+        reset_extension_points()
+
+    @staticmethod
+    def _register(cid, provider, metadata):
+        from common.core.plugin.hub import get_extension_hub
+        from common.core.plugin.standard_points import EXPORT_FORMATTER_POINT
+
+        return get_extension_hub().register(EXPORT_FORMATTER_POINT, cid, provider, metadata=metadata)
+
+    @staticmethod
+    def _view():
+        rows = [{"name": "甲", "amount": 1}, {"name": "乙", "amount": 2}]
+        source = _LazyQueryset(rows)
+
+        class _View:
+            def get_queryset(self):
+                return source
+
+            def filter_queryset(self, queryset):
+                return queryset
+
+            def get_serializer_class(self):
+                return _RowSerializer
+
+            def get_serializer_context(self):
+                return {}
+
+            def get_serializer(self):
+                return _RowSerializer()
+
+        return _View()
+
+    @staticmethod
+    def _request(fmt):
+        return SimpleNamespace(query_params={"type": fmt}, user=None)
+
+    def test_registered_formatter_returns_bytes_response_with_metadata(self):
+        seen = {}
+
+        def markdown(dataset, options=None, context=None):
+            seen["dataset"] = dataset
+            seen["options"] = options
+            seen["context"] = context
+            lines = ["# 导出", *[f"- {row['name']}:{row['amount']}" for row in dataset["rows"]]]
+            return "\n".join(lines).encode()
+
+        self._register("unit.md", markdown, {"format": "md", "mime": "text/markdown", "suffix": "md"})
+        response = render_custom_export_response(self._view(), self._request("md"), "md")
+        assert isinstance(response, HttpResponse)
+        assert response["Content-Type"] == "text/markdown"
+        assert response["Content-Disposition"].endswith(".md")
+        assert response.content.decode() == "# 导出\n- 甲:1\n- 乙:2"
+        assert seen["dataset"]["fields"] == ["name", "amount"]
+        assert seen["dataset"]["titles"] == ["*Name(name)", "*Amount(amount)"]
+        assert seen["dataset"]["model"] is None
+        assert seen["context"]["format"] == "md"
+        assert seen["options"] is None
+
+    def test_formatter_can_return_stream_or_file_object(self):
+        self._register("unit.ndjson", lambda dataset, options=None: (b"a\n", b"b\n"), {"format": "ndjson"})
+        response = render_custom_export_response(self._view(), self._request("ndjson"), "ndjson")
+        assert isinstance(response, StreamingHttpResponse)
+        assert b"".join(response.streaming_content) == b"a\nb\n"
+        assert response["Content-Type"] == "application/octet-stream"
+
+        self._register(
+            "unit.json",
+            lambda dataset, options=None: io.BytesIO(b"{}"),
+            {"format": "json", "mime": "application/json"},
+        )
+        response = render_custom_export_response(self._view(), self._request("json"), "json")
+        assert isinstance(response, FileResponse)
+        assert b"".join(response.streaming_content) == b"{}"
+        assert response["Content-Type"] == "application/json"
+
+    def test_unregistered_format_returns_none(self):
+        assert render_custom_export_response(self._view(), self._request("md"), "md") is None
+        assert resolve_export_formatter("md") is None
+
+    def test_contribution_id_fallback_and_suffix_sanitization(self):
+        # metadata.format 缺省时按 contribution_id 匹配；suffix 非法字符被净化
+        self._register("markdown", lambda dataset, options=None: b"md", {"suffix": "../MD!"})
+        assert resolve_export_formatter("markdown") == ("application/octet-stream", "md")
+        # 非法格式名（含路径分隔符 / 点）一律不匹配，避免产物路径注入
+        assert resolve_export_formatter("../evil") is None
+        assert resolve_export_formatter("acme.md") is None
+
+    def test_provider_exception_propagates_to_caller(self):
+        def broken(dataset, options=None):
+            raise RuntimeError("formatter boom")
+
+        self._register("unit.broken_md", broken, {"format": "md"})
+        with pytest.raises(RuntimeError, match="formatter boom"):
+            render_custom_export_response(self._view(), self._request("md"), "md")
+
+    def test_invalid_result_type_raises(self):
+        self._register("unit.bad_md", lambda dataset, options=None: 123, {"format": "md"})
+        with pytest.raises(TypeError, match="unsupported result"):
+            render_custom_export_response(self._view(), self._request("md"), "md")

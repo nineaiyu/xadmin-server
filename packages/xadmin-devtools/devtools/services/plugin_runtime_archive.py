@@ -4,7 +4,8 @@
 
 流程：``verify_archive``（条目安全 / 校验和 / sbom / 清单 / 可选 Ed25519 签名）→
 临时目录解包（``files/`` 路径防穿越）→ 清单宿主 / SDK 兼容校验 → 原子替换
-``<root>/<package_id>/``（旧目录先改名备份，成功后清理）。任何前置失败都不触碰目标目录。
+``<root>/<package_id>/``（旧目录移入 ``<root>/.history/<package_id>/`` 保留最近两份供回滚）。
+任何前置失败都不触碰目标目录。
 
 问题码沿用统一包协议：归档损坏 / 清单非法 ``XADM-PKG-401``、校验和不一致 ``402``、
 签名失败 ``403``、目标冲突 / 写入失败 ``409``。
@@ -15,8 +16,9 @@ from __future__ import annotations
 import os
 import shutil
 import tempfile
-import uuid
 import zipfile
+from collections.abc import Mapping
+from contextlib import ExitStack
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -30,12 +32,25 @@ from common.core.package import (
     validate_package_manifest,
 )
 from common.plugin_sdk import PLUGIN_SDK_VERSION
-from devtools.services.plugin_runtime_store import problem_dict, read_state, safe_problem, write_state
+from common.utils import get_logger
+from devtools.services import trust_store
+from devtools.services.plugin_runtime_control import (
+    ControlPlaneBusyError,
+    control_plane_lock,
+    control_plane_problem,
+)
+from devtools.services.plugin_runtime_history import archive_target, prune_history
+from devtools.services.plugin_runtime_store import problem_dict, read_state_for, safe_problem, write_state_for
 
-from .xadmin_cli.package_archive import FILES_PREFIX, MANIFEST_ENTRY, verify_archive
+from .xadmin_cli.package_archive import FILES_PREFIX, MANIFEST_ENTRY
 
 if TYPE_CHECKING:
     from common.core.plugin.lifecycle import PluginRuntimeManager
+
+logger = get_logger(__name__)
+
+#: 可信公钥来源：映射 / 可信公钥目录 / 基线目录 / 缺省（读 ``<BASE_DIR>/extensions/trusted_keys``）
+TrustedKeysArg = Mapping[str, Any] | str | Path | None
 
 
 @dataclass(frozen=True)
@@ -155,6 +170,13 @@ def _validate_extracted(temp_root: Path, archive_path: str, package_id: str) -> 
     return manifest.id, manifest.version, None
 
 
+def _current_version(target_dir: Path) -> str:
+    try:
+        return load_package_manifest(target_dir).version
+    except (PackageManifestError, OSError, ValueError):
+        return ""
+
+
 def _replace_target(
     temp_root: Path, target_dir: Path, root: Path, package_id: str, archive_path: str
 ) -> Problem | None:
@@ -168,8 +190,7 @@ def _replace_target(
                     package=package_id,
                     path=str(target_dir),
                 )
-            backup = root / f".backup-{package_id}-{uuid.uuid4().hex}"
-            os.replace(target_dir, backup)
+            backup = archive_target(root, target_dir, package_id, _current_version(target_dir))
         os.replace(temp_root, target_dir)
     except OSError as exc:
         if backup is not None and backup.exists() and not target_dir.exists():
@@ -184,8 +205,34 @@ def _replace_target(
             path=archive_path,
         )
     if backup is not None:
-        _cleanup_dir(backup)
+        prune_history(root, package_id)
     return None
+
+
+def _record_archive_audit(action: str, result: ArchiveInstallResult, payload: dict[str, Any]) -> None:
+    """可选持久化审计：``plugin_audit`` 缺失或写入失败都不阻断安装 / 升级主流程。"""
+
+    try:
+        from devtools.services.plugin_audit import record_plugin_audit
+    except ImportError:
+        return
+    if not callable(record_plugin_audit):
+        return
+    detail = {
+        "ok": bool(payload.get("ok")),
+        "path": str(payload.get("path") or ""),
+        "problems": list(payload.get("problems") or []),
+    }
+    try:
+        record_plugin_audit(
+            action=action,
+            package_id=result.package_id or str(payload.get("package_id") or ""),
+            version=result.version or str(payload.get("version") or ""),
+            error=str(payload.get("error") or ""),
+            detail=detail,
+        )
+    except Exception as exc:  # noqa: BLE001 审计记录失败不得阻断安装 / 升级主流程
+        logger.warning("运行时插件归档操作审计写入失败：%s", exc)
 
 
 def install_archive_files(
@@ -194,8 +241,14 @@ def install_archive_files(
     *,
     key_path: Path | None = None,
     overwrite: bool = False,
+    trusted_keys: TrustedKeysArg = None,
+    policy: str | None = None,
 ) -> ArchiveInstallResult:
-    """校验并解包归档到 ``<root>/<package_id>/``（不触碰状态文件与运行时管理器）。"""
+    """校验并解包归档到 ``<root>/<package_id>/``（不触碰状态文件与运行时管理器）。
+
+    验签优先用 ``key_path``；否则用 ``trusted_keys``（缺省读可信公钥目录）。
+    ``policy`` 缺省读 ``XADMIN_PACKAGE_SIGNATURE_POLICY``（未设置时 ``allow-unsigned``）。
+    """
 
     archive = Path(archive_path)
     archive_text = str(archive)
@@ -204,54 +257,66 @@ def install_archive_files(
             [Problem(code="XADM-PKG-401", message=f"归档不存在：{archive}", path=archive_text)],
             archive_path=archive_text,
         )
-    verified = verify_archive(archive, key_path=key_path)
+    resolved_policy = policy if policy is not None else trust_store.package_signature_policy()
+    verified = trust_store.verify_archive_with_trust(
+        archive,
+        policy=resolved_policy,
+        key_path=key_path,
+        trusted_keys=trusted_keys,
+    )
     if verified.problems:
         return _fail(list(verified.problems), verified.package_id, verified.version, archive_text)
     members, read_problem = _read_archive_members(archive)
     if members is None:
         return _fail([read_problem] if read_problem else [], verified.package_id, verified.version, archive_text)
-    base = Path(root)
-    try:
-        base.mkdir(parents=True, exist_ok=True)
-        temp_root = Path(tempfile.mkdtemp(prefix=".install-", dir=str(base)))
-    except OSError as exc:
-        return _fail(
-            [Problem(code="XADM-PKG-409", message=f"创建临时目录失败：{exc}", path=str(base))],
-            verified.package_id,
-            verified.version,
-            archive_text,
-        )
-    try:
-        write_problem = _write_members(members, temp_root, archive_text)
-        if write_problem is not None:
-            return _fail([write_problem], verified.package_id, verified.version, archive_text)
-        package_id, version, manifest_problem = _validate_extracted(temp_root, archive_text, verified.package_id)
-        if manifest_problem is not None:
+    with ExitStack() as stack:
+        try:
+            stack.enter_context(control_plane_lock(owner=f"install:{verified.package_id}"))
+        except ControlPlaneBusyError as exc:
+            problem = control_plane_problem(exc, verified.package_id)
+            return _fail([problem], verified.package_id, verified.version, archive_text)
+        base = Path(root)
+        try:
+            base.mkdir(parents=True, exist_ok=True)
+            temp_root = Path(tempfile.mkdtemp(prefix=".install-", dir=str(base)))
+        except OSError as exc:
             return _fail(
-                [manifest_problem], package_id or verified.package_id, version or verified.version, archive_text
-            )
-        target_dir = base / package_id
-        if target_dir.exists() and not overwrite:
-            return _fail(
-                [
-                    Problem(
-                        code="XADM-PKG-409",
-                        message=f"插件已存在：{target_dir}（覆盖请使用 --force 或 overwrite=True）",
-                        package=package_id,
-                        path=str(target_dir),
-                    )
-                ],
-                package_id,
-                version,
+                [Problem(code="XADM-PKG-409", message=f"创建临时目录失败：{exc}", path=str(base))],
+                verified.package_id,
+                verified.version,
                 archive_text,
             )
-        swap_problem = _replace_target(temp_root, target_dir, base, package_id, archive_text)
-        if swap_problem is not None:
-            return _fail([swap_problem], package_id, version, archive_text)
-        return ArchiveInstallResult(ok=True, package_id=package_id, version=version, path=str(target_dir))
-    finally:
-        if temp_root.exists():
-            _cleanup_dir(temp_root)
+        try:
+            write_problem = _write_members(members, temp_root, archive_text)
+            if write_problem is not None:
+                return _fail([write_problem], verified.package_id, verified.version, archive_text)
+            package_id, version, manifest_problem = _validate_extracted(temp_root, archive_text, verified.package_id)
+            if manifest_problem is not None:
+                return _fail(
+                    [manifest_problem], package_id or verified.package_id, version or verified.version, archive_text
+                )
+            target_dir = base / package_id
+            if target_dir.exists() and not overwrite:
+                return _fail(
+                    [
+                        Problem(
+                            code="XADM-PKG-409",
+                            message=f"插件已存在：{target_dir}（覆盖请使用 --force 或 overwrite=True）",
+                            package=package_id,
+                            path=str(target_dir),
+                        )
+                    ],
+                    package_id,
+                    version,
+                    archive_text,
+                )
+            swap_problem = _replace_target(temp_root, target_dir, base, package_id, archive_text)
+            if swap_problem is not None:
+                return _fail([swap_problem], package_id, version, archive_text)
+            return ArchiveInstallResult(ok=True, package_id=package_id, version=version, path=str(target_dir))
+        finally:
+            if temp_root.exists():
+                _cleanup_dir(temp_root)
 
 
 class RuntimeArchiveMixin:
@@ -262,6 +327,7 @@ class RuntimeArchiveMixin:
     _manager: PluginRuntimeManager
     _sync_problems: list[Problem]
     _order: tuple[str, ...]
+    state_backend: str
 
     if TYPE_CHECKING:
 
@@ -323,9 +389,18 @@ class RuntimeArchiveMixin:
         overwrite: bool,
         upgrade: bool,
         key_path: Path | None,
+        trusted_keys: TrustedKeysArg = None,
+        policy: str | None = None,
     ) -> dict[str, Any]:
         action = "upgrade" if upgrade else "install"
-        result = install_archive_files(archive_path, self._root, key_path=key_path, overwrite=overwrite)
+        result = install_archive_files(
+            archive_path,
+            self._root,
+            key_path=key_path,
+            overwrite=overwrite,
+            trusted_keys=trusted_keys,
+            policy=policy,
+        )
         if not result.ok:
             payload = self._archive_payload_locked(
                 action,
@@ -334,25 +409,28 @@ class RuntimeArchiveMixin:
                 ok=False,
             )
             payload["problems"] = [problem_dict(item) for item in result.problems]
+            _record_archive_audit(action, result, payload)
             return payload
         package_id = result.package_id
         previous_status = self._manager.get(package_id)
         previous_version = previous_status.version if previous_status is not None else ""
-        previous_enabled = read_state(self._root)["enabled"]
+        previous_enabled = read_state_for(self._root, self.state_backend)["enabled"]
         if enable and package_id not in previous_enabled:
             try:
-                write_state(self._root, [*previous_enabled, package_id])
-            except OSError as exc:
-                problem = Problem(code="XADM-PKG-409", message=f"写入状态文件失败：{exc}", package=package_id)
-                return self._archive_payload_locked(action, result, problem=problem, ok=False)
+                write_state_for(self._root, [*previous_enabled, package_id], self.state_backend)
+            except Exception as exc:  # noqa: BLE001 状态写入失败统一转 XADM-PKG-409
+                problem = Problem(code="XADM-PKG-409", message=f"写入状态失败：{exc}", package=package_id)
+                payload = self._archive_payload_locked(action, result, problem=problem, ok=False)
+                _record_archive_audit(action, result, payload)
+                return payload
         payload = self.sync()
         reload_error = self._refresh_after_replace_locked(package_id, previous_status, previous_version, result.version)
         plugin = next((item for item in payload["plugins"] if item["id"] == package_id), None)
         failed = reload_error is not None or plugin is None or bool(plugin["error"])
         if failed and enable and package_id not in previous_enabled:
             try:
-                write_state(self._root, previous_enabled)
-            except OSError:
+                write_state_for(self._root, previous_enabled, self.state_backend)
+            except Exception:  # noqa: BLE001 回滚状态失败仅忽略
                 pass
             try:
                 self.sync()
@@ -362,13 +440,15 @@ class RuntimeArchiveMixin:
             self._sync_problems.append(reload_error)
             if plugin is not None:
                 plugin["error"] = "; ".join(filter(None, [plugin["error"], reload_error.message]))
-        return self._archive_payload_locked(
+        payload = self._archive_payload_locked(
             action,
             result,
             plugin=plugin,
             error=reload_error.message if reload_error is not None else "",
             ok=not failed,
         )
+        _record_archive_audit(action, result, payload)
+        return payload
 
     def install_archive(
         self,
@@ -377,13 +457,21 @@ class RuntimeArchiveMixin:
         enable: bool = False,
         overwrite: bool = False,
         key_path: str | Path | None = None,
+        trusted_keys: TrustedKeysArg = None,
+        policy: str | None = None,
     ) -> dict[str, Any]:
         """校验并安装 ``.xadminpkg`` 到 ``<root>/<package_id>/``；``enable=True`` 时同时启用。"""
 
         with self._lock:
             key = Path(key_path) if key_path else None
             return self._install_archive_locked(
-                Path(archive_path), enable=enable, overwrite=overwrite, upgrade=False, key_path=key
+                Path(archive_path),
+                enable=enable,
+                overwrite=overwrite,
+                upgrade=False,
+                key_path=key,
+                trusted_keys=trusted_keys,
+                policy=policy,
             )
 
     def upgrade_archive(
@@ -392,11 +480,19 @@ class RuntimeArchiveMixin:
         *,
         overwrite: bool = True,
         key_path: str | Path | None = None,
+        trusted_keys: TrustedKeysArg = None,
+        policy: str | None = None,
     ) -> dict[str, Any]:
         """升级归档：覆盖落盘并保留原启用状态，触发管理器热更新 / 重载。"""
 
         with self._lock:
             key = Path(key_path) if key_path else None
             return self._install_archive_locked(
-                Path(archive_path), enable=None, overwrite=overwrite, upgrade=True, key_path=key
+                Path(archive_path),
+                enable=None,
+                overwrite=overwrite,
+                upgrade=True,
+                key_path=key,
+                trusted_keys=trusted_keys,
+                policy=policy,
             )

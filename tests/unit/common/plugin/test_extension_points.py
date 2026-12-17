@@ -71,6 +71,20 @@ class TestDefine:
         assert registry.get(POINT).version == "1"
         assert registry.get(POINT, "contrib.one") is not None
 
+    def test_stability_defaults_and_validation(self):
+        reg = ExtensionPointRegistry()
+        assert reg.define(POINT).stability == "experimental"
+        assert reg.define(OTHER_POINT, stability="stable").stability == "stable"
+        assert reg.define("unit.demo.internal", stability="internal").stability == "internal"
+        for bad in ("beta", "", None, 1):
+            with pytest.raises(ExtensionPointError) as excinfo:
+                reg.define("unit.demo.bad", stability=bad)  # type: ignore[arg-type]
+            assert excinfo.value.code == "invalid_stability"
+        with pytest.raises(ExtensionPointError) as excinfo:
+            ExtensionPointSpec("unit.demo.direct", stability="beta")
+        assert excinfo.value.code == "invalid_stability"
+        assert reg.get("unit.demo.bad") is None
+
 
 class TestAliases:
     def test_alias_resolves_for_registry_queries(self, registry):
@@ -243,6 +257,7 @@ class TestDescribeAndReset:
         summary = registry.describe(POINT)
         json.dumps(summary)
         assert summary["point_id"] == POINT
+        assert summary["stability"] == "experimental"
         assert summary["aliases"] == ["unit.legacy.point"]
         assert summary["contributions"][0]["contribution_id"] == "contrib.one"
         assert summary["contributions"][0]["metadata"] == {"k": "v"}
@@ -452,6 +467,74 @@ class TestCallFirstAndChain:
         assert value == "init"
         assert report.results == () and report.failures == () and report.degraded is False
 
+    def test_call_first_uses_executor_and_isolates_failures(self, registry):
+        calls = []
+
+        def bad(value):
+            return value
+
+        def hit(value):
+            return f"hit:{value}"
+
+        def executor(provider, *args, **kwargs):
+            calls.append(provider)
+            if provider is bad:
+                raise TimeoutError("sandbox timeout")
+            return provider(*args, **kwargs)
+
+        registry.register(POINT, "bad", bad, priority=2)
+        registry.register(POINT, "hit", hit, priority=1)
+        assert registry.call_first(POINT, "v", executor=executor) == "hit:v"
+        assert calls == [bad, hit]
+
+    def test_call_first_passes_context_only_when_accepted(self, registry):
+        seen = []
+        registry.register(POINT, "ctx", lambda value, context=None: seen.append(context) or value)
+        registry.register(POINT, "flat", lambda value: value, priority=-1)
+        assert registry.call_first(POINT, "v", context={"user": "u1"}) == "v"
+        assert seen == [{"user": "u1"}]
+
+    def test_chain_uses_executor_and_passes_context(self, registry):
+        calls = []
+
+        def first(value, context=None):
+            calls.append(("first", context))
+            return value + 1
+
+        def boom(value):
+            raise ValueError("boom")
+
+        def last(value):
+            return value * 10
+
+        def executor(provider, *args, **kwargs):
+            calls.append(("executor", provider.__name__))
+            return provider(*args, **kwargs)
+
+        registry.register(POINT, "first", first, priority=2)
+        registry.register(POINT, "boom", boom, priority=1)
+        registry.register(POINT, "last", last, priority=0)
+        value, report = registry.chain(POINT, 1, context="ctx", executor=executor)
+        assert value == 20
+        assert [item.contribution_id for item in report.failures] == ["boom"]
+        assert report.degraded is True
+        assert calls == [
+            ("executor", "first"),
+            ("first", "ctx"),
+            ("executor", "boom"),
+            ("executor", "last"),
+        ]
+
+    def test_call_first_and_chain_use_adapted_provider(self):
+        reg = ExtensionPointRegistry()
+        reg.define(POINT, version="2")
+        reg.register_adapter(POINT, 1, lambda provider, value, **kwargs: f"v2({provider(value)})")
+        reg.register(POINT, "contrib.v1", lambda value: value.upper(), version="1")
+        assert reg.call_first(POINT, "abc") == "v2(ABC)"
+        value, report = reg.chain(POINT, "abc")
+        assert value == "v2(ABC)"
+        assert report.degraded is False
+
 
 class TestRemovePoint:
     def test_remove_custom_point_is_idempotent(self, registry):
@@ -527,6 +610,43 @@ class TestRemovePoint:
             results = list(pool.map(lambda _: registry.remove_point(POINT, remove_contributions=True), range(8)))
         assert results.count(True) == 1
         assert results.count(False) == 7
+
+
+class TestRevision:
+    def test_revision_starts_at_zero(self):
+        assert ExtensionPointRegistry().revision == 0
+
+    def test_revision_bumps_on_register_unregister_and_package_cleanup(self, registry):
+        before = registry.revision
+        registry.register(POINT, "contrib.one", lambda: 1, package="pkg.alpha")
+        assert registry.revision == before + 1
+        registry.register_many(POINT, [("contrib.two", lambda: 2)])
+        after_register = registry.revision
+        assert after_register == before + 2
+
+        assert registry.unregister(POINT, "contrib.one") is True
+        assert registry.revision == after_register + 1
+        after_unregister = registry.revision
+        assert registry.unregister(POINT, "contrib.one") is False
+        assert registry.revision == after_unregister
+
+        registry.register(POINT, "contrib.three", lambda: 3, package="pkg.beta")
+        before_package = registry.revision
+        assert registry.unregister_package("pkg.beta") == 1
+        assert registry.revision == before_package + 1
+        assert registry.unregister_package("pkg.missing") == 0
+        assert registry.revision == before_package + 1
+
+    def test_revision_bumps_on_adapter_and_clear(self, registry):
+        before_adapter = registry.revision
+        registry.register_adapter(POINT, 1, lambda provider, *args, **kwargs: provider(*args, **kwargs))
+        assert registry.revision == before_adapter + 1
+
+        registry.register(POINT, "contrib.one", lambda: 1)
+        before_clear = registry.revision
+        registry.clear_all()
+        assert registry.revision == before_clear + 1
+        assert registry.revision > 0
 
 
 class TestGlobalRegistryAndThreads:

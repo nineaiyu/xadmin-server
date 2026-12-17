@@ -283,6 +283,7 @@ class TestPackageDict:
         assert data["id"] == "acme-crm"
         assert data["sdk"] == {"backend": ">=1,<2", "frontend": "^1"}
         assert data["apps"] == ["acme_crm"]
+        assert data["runtime"] == {"capabilities": [], "requiresRestart": True}
         assert data["modules"] == [
             {
                 "id": "acme_crm",

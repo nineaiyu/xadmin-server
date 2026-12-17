@@ -94,3 +94,13 @@
 - 需要跨进程共享扩展点状态、分布式热更新或多节点插件编排时，重新评估运行时模型；
 - Python 运行时支持可强制终止的线程/隔离机制，或引入原生 WASM 沙箱时，复审沙箱实现；
 - 需要公网插件市场、插件计费或远程签名信任升级时，复审分发与信任策略。
+
+## 五、后续修订（2026-12-17）
+
+原决策正文与状态保持不变；下列实现调整按能力演进补充登记（细节以代码与各机制文档为准）：
+
+- **信任模型**：清单自声明 `kind: "official"` 不再授予 `*`；改由宿主 `TrustResolver` 判定 `builtin` / `verified` / `unverified`，仅 `builtin`（`PROJECT_DIR` 官方清单扫描 + `XADMIN_OFFICIAL_PACKAGES`）或 `allow_all=True` 授予 `*`。
+- **并发与多进程**：生命周期管理器改为全局短锁 + per-plugin 锁（不持全局锁执行回调 / 通知）；`DevtoolsConfig` 仅 `web` 角色启动 watcher（`XADMIN_PROCESS_ROLE`），状态文件读改写加 `.runtime-state.lock` 跨进程锁，生命周期与启停 / 归档操作写 `OperationLog`（`module="plugin:lifecycle"`）。
+- **归档验签**：统一信任库 `trust_store`（可信公钥目录 `extensions/trusted_keys/*.pub` + 策略 `XADMIN_PACKAGE_SIGNATURE_POLICY`，默认 `allow-unsigned`，`signed-only` 拒绝未签名）；CLI 与 HTTP 均走可信公钥与策略（`--key` 保持兼容）。
+- **扩展点与子进程**：`ExtensionPointSpec.stability` 分级（仅 `core.lifecycle.hook` 为 `stable`，其余 8 个 `experimental`）；新增 `ExtensionHub` 统一门面；subprocess 插件可经 `on_load` / `on_enable` 返回 `extensions` / `capabilities` / `events` 声明宿主代理（`invoke` 调用；事件订阅需 `event.subscribe` 权限），仍不调用 `register(ctx)`。
+- **前端**：`hostVersion` 改构建注入 `__XADMIN_HOST_VERSION__`；`VITE_RUNTIME_EXTENSIONS` 默认开启（仅显式 `"0"` / `"false"` 关闭）。

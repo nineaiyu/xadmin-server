@@ -6,7 +6,8 @@
     "api/system/",
     "api/flower/",
     "api-docs/",
-    "api/xadmin/plugins"
+    "api/xadmin/plugins",
+    "api/xadmin/extensions-admin"
   ],
   "config_keys": [
     "BACKUP_ALERT_TOKEN",

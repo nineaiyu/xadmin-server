@@ -3,7 +3,8 @@
 > 插件运行时框架的**命令行、HTTP 管理端点、环境变量与 watcher 浸泡脚本**参考，签名 / 字段 / 问题码以代码为准。
 > 后端 SDK 核心见 [plugin-api-reference.md](plugin-api-reference.md)；前端 SDK 见 [plugin-api-reference-frontend.md](plugin-api-reference-frontend.md)；
 > 架构与流程见 [plugin-framework.md](../architecture/plugin-framework.md)；上手见 [plugin-quickstart.md](plugin-quickstart.md)；
-> 能力边界、专项验证与遗留待办见 [plugin-limitations-and-roadmap.md](plugin-limitations-and-roadmap.md)。
+> 能力边界见 [plugin-limitations-and-roadmap.md](plugin-limitations-and-roadmap.md)，专项验证与遗留待办见
+> [plugin-verification-and-roadmap.md](plugin-verification-and-roadmap.md)。
 
 ## 一、CLI 参考
 
@@ -26,13 +27,50 @@
   `KeyboardInterrupt` 优雅退出（退出码 `0`）。变化快照忽略 `__pycache__` / `.git` / `node_modules` / `*.pyc` / `*.pyo` / `.DS_Store` / 符号链接。
 - `--json`：单次输出单个 JSON；监听模式按行输出 JSONL（每事件一行合法 JSON），问题写 stderr。
 - JSON 字段：`ok`、`plugin_dir`、`package_id`、`name`、`version`、`state`、`enabled`、`status`（`PluginStatus.to_dict()` 或 `null`）、
-  `registered`、`services: {"count": n}`、`extensions`（`point_id` / `contribution_id` / `version` / `priority` / `metadata`）、
+  `registered`（含 `routes` 计数）、`services: {"count": n}`、`extensions`（`point_id` / `contribution_id` / `version` / `priority` / `metadata`）、
   `capabilities`、`health`、`problems`；监听事件额外含 `"event": "initial" | "reload"`。
+- 权限补充：runtime 插件 `PluginContext.register_route` 需清单声明 `route.register`（`KNOWN_PERMISSIONS` 新增 `ROUTE_REGISTER`，与 `extension.register` 等并列）。
+
+### `xadmin dev init [--dir <path>] [--force] [--preset core|standard|full] [--json]`
+
+- 生成最小开发工作区（`plugin_dir` 传 `init` 等价）；默认目录 `./xadmin-dev`，`--preset` 取 `MODULE_PRESET` 预设（默认 `core`）。
+- 生成物：`config.yml`（`MODULE_PRESET`、`XADMIN_APPS: []`、`XADMIN_PLUGIN_RUNTIME_DIR: <root>/plugins_runtime`、
+  `XADMIN_PLUGIN_RUNTIME_STATE_BACKEND: file`，不含密钥）、`README.md`（下一步：`package create`、`xadmin dev <dir>`、
+  合并配置到宿主并用 `ops/dev_up.sh --hot` 启动）、`plugins/.gitkeep`、`plugins_runtime/.gitkeep`；不实际拉起容器。
+- 目标目录非空且未 `--force` 返回 `XADM-PKG-409` 且不写任何文件；`--force` 仅覆盖上述生成文件、不删除其他文件。
+- `--json` 载荷：`{ok, root, preset, files, next_steps}`（失败含 `problems`）；退出码 `0` / `1`。
+
+### `xadmin dev up [--dir <path>] [--port 8896] [--host 0.0.0.0] [--with-demo] [--no-serve] [--dry-run] [--isolated-db] [--db-name <name>] [--container] [--container-image <image>] [--container-network <net>] [--container-name <name>] [--json]`
+
+- 一键本地开发宿主（`plugin_dir` 传 `up` 等价）：自动补齐工作区缺失文件（已有 `config.yml` 不覆盖）→ `migrate` →
+  `load_init_json` → 可选 `seed_demo_all`（`--with-demo`，演示账号 `admin/admin123`）→ 子进程启动
+  `manage.py runserver <host>:<port> --noreload`（环境变量注入 `XADMIN_PLUGIN_RUNTIME_DIR=<root>/plugins_runtime`、
+  `XADMIN_PROCESS_ROLE=web`）。
+- `--isolated-db [--db-name <name>]`：在宿主 PostgreSQL 实例上确保独立开发库存在（缺省 `xadmin_dev_<8位sha1>`，合法库名
+  `^[a-z0-9_]{1,63}$`，已存在复用；非 PostgreSQL / 建库失败返回 `XADM-PKG-409`），内存内切换默认连接执行数据库步骤（退出恢复），
+  启动子进程追加 `DB_DATABASE` 与 `XADMIN_CONFIG_OVERRIDES={"DB_DATABASE": <name>}`（优先级高于 config.yml）；独立库不自动删除，
+  用 `xadmin dev clean` 显式清理。
+- `--container`：数据库步骤仍在宿主执行，宿主进程改在独立 Docker 容器运行（默认镜像 `xadmin-server:latest`、默认自动探测
+  `xadmin-server_net` 存在则 `--network`、挂载 `<repo>:/data/xadmin-server` 与 `<root>:/data/xadmin-workspace`、注入
+  `XADMIN_PLUGIN_RUNTIME_DIR=/data/xadmin-workspace/plugins_runtime`、`XADMIN_PROCESS_ROLE=web` 与独立库覆盖；
+  `--dry-run` 载荷增加 `container`（`enabled/image/name/network/argv/mounts/env`）；`KeyboardInterrupt` 执行 `docker stop -t 5 <name>`；
+  Docker CLI 缺失 / 启动失败 / 非零退出码返回 `XADM-PKG-409`（提示检查 `DOCKER_HOST` / 镜像 / 网络）。
+- `--dry-run`：不触库 / 不启动子进程，返回计划载荷 `{ok, dry_run, root, preset, port, with_demo, isolated_db, database, db_name, steps, next_steps}`；
+  `--no-serve`：只准备数据库与种子，返回 `{ok, prepared, root, demo_account?, database, next_command, steps, problems}`。
+- 步骤失败返回 `XADM-PKG-409` 结构化问题并短路后续步骤；`KeyboardInterrupt` 终止子进程 / 停止容器返回 0。
+
+### `xadmin dev clean [--dir <path>] [--db-name <name>] [--confirm <db_name>] [--dry-run] [--json]`
+
+- 删除 `dev up --isolated-db` 创建的独立开发库（`plugin_dir` 传 `clean` 等价）；`--db-name` 省略按工作区派生
+  `xadmin_dev_<8位sha1>`，仅 PostgreSQL；库不存在幂等成功。
+- 非 `--dry-run` 必须 `--confirm <db_name>` 精确匹配，否则 `XADM-PKG-407`；`--dry-run` 只探测存在性
+  （payload 含 `database` / `exists` / `would_drop`）；删除前终止该库连接，失败 `XADM-PKG-409`；`--json` stdout 单 JSON。
 
 ### `xadmin runtime ...`
 
 通用参数 `--dir <root>`（省略取 `XADMIN_PLUGIN_RUNTIME_DIR`，再回落 `<PROJECT_DIR>/plugins_runtime`）、`--json`。
-载荷中 `plugins` 条目为 `{id, version, state, enabled, desired_enabled, available, path, error}`（非法清单条目 `state="invalid"`）。
+`clear-storage` 的 `--collection` 非法 → `XADM-PKG-409`，空 package id → `XADM-PKG-102`。
+载荷中 `plugins` 条目为 `{id, version, state, enabled, desired_enabled, available, path, error, runtime_capabilities, requires_restart}`（非法清单条目 `state="invalid"`；`requires_restart` = 清单 `runtime.requiresRestart` 或 `backend.apps` 非空）。
 
 | 子命令 | 参数 | 行为 / 载荷要点 | 退出码 |
 | --- | --- | --- | --- |
@@ -42,8 +80,39 @@
 | `enable <id>` | `[--dir] [--json]` | 校验存在与阻塞问题 → 持久化启用意图 → `sync()`；失败回滚状态文件。载荷含 `action="enable"`、`plugin`、`plugins`、`problems` | 0/1 |
 | `disable <id>` | `[--dir] [--json]` | 持久化移除启用意图并停用 / 卸载；未找到 `XADM-PKG-301` | 0/1 |
 | `reload <id>` | `[--dir] [--json]` | 热重载（未注册先 `sync()`；保留启用状态）；失败由管理器回滚旧版本 | 0/1 |
-| `install <archive.xadminpkg>` | `[--dir] [--enable] [--force] [--key <pubkey>] [--json]` | 校验归档（401/402/403）→ 安全解包 → 清单兼容校验 → 原子替换 `<root>/<package_id>/`；已存在且未 `--force` → `409`；`--enable` 失败回滚状态文件；载荷含 `action="install"`、`package_id`、`version`、`path`、`enabled` | 0/1 |
-| `upgrade <archive.xadminpkg>` | `[--dir] [--key <pubkey>] [--json]` | 覆盖安装并保留启用状态；版本变化由 `sync()` 触发管理器热更新，同版本重装触发热重载；`action="upgrade"` | 0/1 |
+| `rollback <id>` | `[--dir] [--json]` | 把 `<root>/.history/<id>/` 最新历史版本换回 `<root>/<id>` 并 `sync()` 重载（保留启用状态；同步失败尝试换回原版本）；无历史版本 `XADM-PKG-409`，未知插件 `XADM-PKG-301`；载荷含 `action="rollback"` | 0/1 |
+| `install <archive.xadminpkg>` | `[--dir] [--enable] [--force] [--key <pubkey>] [--trusted-keys <dir>] [--signature-policy <signed-only\|allow-unsigned>] [--json]` | 校验归档（401/402/403）→ 安全解包 → 清单兼容校验 → 原子替换 `<root>/<package_id>/`（旧版本移入 `.history`，保留最近 2 份）；已存在且未 `--force` → `409`；`--enable` 失败回滚状态文件；`--key` 优先于可信公钥目录；载荷含 `action="install"`、`package_id`、`version`、`path`、`enabled` | 0/1 |
+| `upgrade <archive.xadminpkg>` | `[--dir] [--key <pubkey>] [--trusted-keys <dir>] [--signature-policy <signed-only\|allow-unsigned>] [--json]` | 覆盖安装并保留启用状态（旧版本移入 `.history`）；版本变化由 `sync()` 触发管理器热更新，同版本重装触发热重载；`action="upgrade"` | 0/1 |
+| `clear-storage <id>` | `[--collection <name>] [--dir] [--confirm <id>] [--dry-run] [--json]` | 清理 runtime 插件 JSON 存储记录（`StorageBackend.clear_package` / `count_package`，`collection` 省略 = 全部集合）；`--dry-run` 只计数；非 dry-run 需 `--confirm <id>` 否则 `XADM-PKG-407`；目录不存在也可清（卸载后清理）；成功写 `clear-storage` 审计 | 0/1 |
+
+### `xadmin extension ...`
+
+管理前端 runtime 扩展离线产物（`pnpm build:runtime-extension` 输出 `<out>/<id>/<version>/`），托管目录默认 `<BASE_DIR>/extensions`（`--dir` 覆盖）。
+通用参数 `--json` 输出单个合法 JSON，错误行进 stderr，退出码 0/1。
+
+| 子命令 | 参数 | 行为 / 载荷要点 | 退出码 |
+| --- | --- | --- | --- |
+| `list` | `[--dir] [--json]` | 扫描双布局返回已安装扩展（`id` / `version` / `path` / `layout` / `trust` / `trusted` / `signed`） | 0/1 |
+| `verify <built_dir>` | `[--trusted-keys <dir>] [--signature-policy signed-only\|allow-unsigned] [--json]` | 校验清单字段 / 安全相对路径 / `files` SHA-256 / 未声明文件与符号链接 / Ed25519 签名（`signed-only` 拒未签名） | 0/1 |
+| `install <built_dir>` | `[--dir] [--force] [--trusted-keys <dir>] [--signature-policy ...] [--json]` | 先 `verify` 再临时目录 + 原子复制到 `<extensions_dir>/<id>/<version>/`；同版本冲突未 `--force` → `XADM-PKG-409` | 0/1 |
+| `remove <id>` | `[--version <v>] [--dir] [--json]` | 移除指定版本或该 id 全部版本；不存在 `XADM-PKG-301` | 0/1 |
+| `pack <built_dir>` | `--output <zip> [--trusted-keys <dir>] [--signature-policy ...] [--json]` | 先 `verify`，通过后按 `<id>/<version>/...` 布局打 zip（临时文件 + 原子替换）；校验失败不产出文件 | 0/1 |
+| `publish <built_dir>` | `--url <host_base_url> --token <bearer_token> [--force] [--trusted-keys <dir>] [--signature-policy ...] [--json]` | 本地校验并打包 → `POST <url>/api/xadmin/extensions-admin/install`（multipart + `Authorization: Bearer`）→ 解析统一响应；网络错误转 `XADM-PKG-409` | 0/1 |
+
+**状态后端与代次**：`RuntimePluginHost(..., state_backend="file")` 直接构造默认仍为 `file`（兼容测试）；`get_runtime_host()` / `maybe_start_runtime_watch()` / `xadmin runtime` 使用 `auto`。
+`resolve_state_backend` 读取 `XADMIN_PLUGIN_RUNTIME_STATE_BACKEND`（`file` / `db` / `auto`，非法值回落 `auto`）：`auto` 探测 Django 连接与状态表 `devtools_runtime_plugin_state` 是否存在，可用选 `db`，不可用回落 `file`；显式 `db` 不可用抛 `RuntimeError`。
+DB 控制面（迁移 `devtools/migrations/0001_initial.py`）含 `RuntimePluginState`（`package_id` 唯一、`enabled`、`generation`，表 `devtools_runtime_plugin_state`）与单例 `RuntimePluginControl`（`pk=1`、全局 `generation`、`leader_id`、`lease_expires_at`、`state_imported`（BooleanField，默认 `False`），表 `devtools_runtime_plugin_control`）；`db_update_state` 在 `transaction.atomic()` 内以 `select_for_update()` 锁控制面行，按差异更新状态行（停用只置 `enabled=False` 不删行）并递增全局代次与受影响行代次，并发写不丢更新。
+（`clear-storage` 复用 `StorageBackend.clear_package` / `count_package`，`collection` 省略表示该包全部集合；`--collection` 非法 → `XADM-PKG-409`，空 id → `XADM-PKG-102`；目录不存在也可清。）
+`sync()` 载荷增加 `generation` / `state_backend` / `state_imported` / `migrated_from_file`（后两项可选），并维护 `applied_generation`；DB 后端 `reload_changed()` 在无文件变化时检测 `db_generation() != applied_generation` 并 `sync()` 收敛；DB 后端 `list` / `status` 使用 DB 期望状态。`enable` / `disable` 在 DB 后端走 `db_update_state` 原子读改写（`file` 后端保留 `state_lock`），失败回滚按后端合并本次意图。
+
+**存量文件 → DB 迁移**：`import_file_state(root, *, force=False)` / `ensure_file_state_imported(root)` 在 DB 后端首次使用时一次性把 `.runtime-state.json` 启用意图导入状态行（`select_for_update` + 置 `state_imported=True`）；DB 已有状态行且非 `force` 只置标记不覆盖；文件缺失 / 损坏只置标记不递增代次；仅导入到非空启用列表或 `force` 覆盖时递增全局代次；返回 `{"migrated","state_imported","enabled","generation"}`。`RuntimePluginHost.sync()` 在 DB 后端先调用 `ensure_file_state_imported(root)`（已导入时单次只读快速返回）。
+
+**批量状态查询**：`db_enabled_map()` 单次 `values_list("package_id", "enabled")` 返回全部启用映射；`RuntimePluginHost._enabled_ids_locked()`（file 读文件、db 走 `db_enabled_map` 过滤启用项）供 `_list_plugins_locked` / `status` 使用，不再逐插件查表。
+
+**单写者租约锁**：`control_plane_lock(owner, lease_seconds=300, timeout=10.0, required=False, renew_interval=None)` 基于控制面行 `leader_id` + `lease_expires_at` 租约（仅获取 / 释放 / 续租的短事务持行锁）；`lease_seconds` 支持小数秒（下限 `0.05`）；被其他未过期持有者占用时等待重试，超时抛 `ControlPlaneBusyError`（问题码沿用 `XADM-PKG-409`）；同线程同 owner 可重入；DB 不可用默认安静降级 no-op（`required=True` 抛 `RuntimeError`）。
+**后台续租**：获取成功后启动 daemon 线程 `xadmin-plugin-runtime-lease-renewer`，间隔缺省 `max(lease_seconds / 3, 0.05)` 秒（`renew_interval` 可覆盖）；每次在短事务内仅当 `leader_id == owner` 且租约未过期时刷新 `lease_expires_at`；退出时 stop + join 并仅释放仍属于自己的租约；线程关闭自己创建的 DB 连接；续租异常只告警并继续下一轮，确认失去租约（被接管 / 已过期）时线程退出。
+接入点：`install_archive` / `upgrade_archive`、`package install`（非 dry-run）、`package upgrade` / `remove`（非 dry-run）、`package purge`（非 dry-run）；忙时返回 `XADM-PKG-409` 结构化结果；**dry-run 不取锁**。
+**已知边界**：进程退出 / 强杀后租约到期自动失效，其他写者可接管；续租线程异常只告警，不保证无限续租；非 POSIX 无文件跨进程锁。
 
 ### `xadmin package create <name> --template ...`
 
@@ -63,7 +132,15 @@
 
 四套模板的完整产物样例见 [`examples/plugin-templates/`](../../examples/plugin-templates/README.md)；
 其余 `xadmin package` 动作：`list` / `show` / `validate` / `settings` / `install` / `contracts` / `seeds` / `build` / `verify` / `upgrade` / `remove` / `purge` / `restore`
-（`package build` 支持 `--output`、`--force`、`--sign-key`；`package verify` 支持 `--key`；`package install` 支持 `--dry-run`、`--no-install`、`--skip-migrate`、`--skip-seeds`、`--no-enable`）。
+（`package build` 支持 `--output`、`--force`、`--sign-key`；`package verify` 支持 `--key`、`--trusted-keys`（缺省读可信公钥目录）并按签名策略校验；`package install` 支持 `--dry-run`、`--no-install`、`--skip-migrate`、`--skip-seeds`、`--no-enable`）。
+
+**归档签名策略与可信公钥**：`--trusted-keys <dir>` 省略时读 `<BASE_DIR>/extensions/trusted_keys/*.pub`（`keyId` = 文件名去 `.pub`）；
+`--signature-policy` 省略时由 `package_signature_policy()` 解析（`devtools/services/trust_store.py`，`DEFAULT_SIGNATURE_POLICY = "signed-only"`），
+优先级：① 环境变量 `XADMIN_PACKAGE_SIGNATURE_POLICY` 合法值 → ② Django settings 同名属性合法值 → ③ pytest 环境（`PYTEST_CURRENT_TEST`）`allow-unsigned` →
+④ Django `DEBUG` / `DEBUG_DEV` 为真 `allow-unsigned` → ⑤ 生产语义（两者均假）`signed-only` → ⑥ 无 Django 配置的独立脚本 `signed-only`；
+非法 env / settings 值告警忽略并继续后续优先级。`policy_source()` 返回来源（`env` / `settings` / `test` / `debug` / `default`），`trust_store_summary()` 含 `policy_source`（不暴露密钥）。
+`signed-only` 拒绝未签名归档（`XADM-PKG-403`）；带 `signature.ed25519` 的归档始终必须验签通过：优先 `--key`，否则逐钥尝试可信公钥目录（无可信公钥仍 `XADM-PKG-403`）。
+生产部署如需安装未签名 `.xadminpkg`，必须显式配置 `XADMIN_PACKAGE_SIGNATURE_POLICY=allow-unsigned`；直接调用 `verify_archive(archive)` 未传 policy 时回退 `signed-only`。
 
 ### `xadmin package settings [<id>] [--json]`
 
@@ -72,6 +149,24 @@
 与 `diagnostics`（`mappings` 点分新键 → `configKey` 存量别名、`new_keys`、`legacy_without_alias`、`conflicts`）。
 `--json` 载荷：`{ok, package_id, package, settings_schema, diagnostics, problems}`（省略 `<id>` 时为
 `{ok, count, packages, diagnostics, problems}`）；未知包 `XADM-PKG-301`、Schema/映射冲突退出码 `1`。
+
+### `xadmin package validate <path> [--host <ver>] [--deep] [--json]`
+
+`--deep` 仅对**单包路径**追加深度校验（`package_deep_check.py`）：导入边界（`XADM-PKG-501`）、种子 / 权限点对账（`XADM-PKG-502`）、前端贡献与词条（`XADM-PKG-503`），问题合并进 `problems`，载荷增加 `"deep": true`；非 `--deep` 行为不变。省略路径的注册表模式跳过深度校验（官方包会 import 宿主内部模块）。
+- `XADM-PKG-501`：AST 扫描包根 `.py`（跳过 `tests` / `migrations` / `__pycache__` / `node_modules` / `dist` / `build` / 隐藏目录），模块级 import 禁止宿主 app 顶层 `system`、`identity`、`file`、`audit`、`task`、`dataset`、`approval`、`ai`、`message`、`notifications`、`mfa`、`captcha`、`settings`、`integrations`、`devtools` 与 `common.core.*` 内部路径（公共面允许 `xadmin.sdk` / `common.plugin_sdk` / `common.core.modules`）；相对导入放行；函数 / 类内延迟导入豁免；源码语法错误同码报告。
+- `XADM-PKG-502`：种子目录存在、`manifest.json` / `menu.json` / `menumeta.json` 合法 JSON、`menu.json` 数组字段完整 / `name` 唯一 / 权限点 `path` 非空；模块声明的 `menus` 须在种子或平台 `loadjson/menu.json` 中存在。
+- `XADM-PKG-503`：`frontend.extensions` 目录存在时须含源码文件（`.vue/.ts/.tsx/.js/.jsx`）；`locales` 下 `zh-CN.yaml ↔ en.yaml`（或 `.yml`）成对、YAML 可解析、嵌套键集合对称；纯后端包不报错。
+
+### `xadmin package check [--host <ver>] [--json]`
+
+对 `discover_package_records()` 调 `validate_package_registry(records, host_version=target)`，按目标宿主版本检查已发现 / 已安装包兼容性；
+载荷 `{ok, host, checked, registered, problems}`；有问题退出码 `1`。
+
+### `xadmin package why <name> [--json]`
+
+按 package id / app label / module id / permission / `routes` / `ws` / `tasks` / `menus` 子串 / contracts 匹配归属；
+载荷 `{ok, query, count, matches:[{package, version, kind, id, detail}]}`（`kind` 取 `package` / `app` / `module` / `permission` / `contract`）；
+未命中沿用 `show` / `settings` 风格 `{ok:false, query, count:0, matches:[], problems:[XADM-PKG-301]}`、退出码 `1`。
 
 ## 二、HTTP 管理端点（`/api/xadmin/plugins`）
 
@@ -92,14 +187,29 @@
 | `POST /api/xadmin/plugins/<id>/enable` | `enable:SystemCodeGen` | 校验存在与依赖 → 持久化启用意图并加载；失败回滚状态文件 | `{ok, action:"enable", id, plugin, error, problems, order, plugins}`；阻塞依赖问题 → 400 |
 | `POST /api/xadmin/plugins/<id>/disable` | `disable:SystemCodeGen` | 移除启用意图并停用 / 卸载；未知插件 404 | 同上，`action:"disable"` |
 | `POST /api/xadmin/plugins/<id>/reload` | `reload:SystemCodeGen` | 热重载（保留启用状态；未注册先同步注册）；失败由管理器回滚旧版本 | 同上，`action:"reload"`，另含 `state`、`version` |
-| `POST /api/xadmin/plugins/install` | `install:SystemCodeGen` | `multipart/form-data`：`file`（必填 `.xadminpkg`）、`enable`、`force`（真值 `1/true/yes/on`）；已存在且未 `force` → 409 | `{ok, action:"install", package_id, version, path, enabled, plugin, error, problems, order, plugins}` |
-| `POST /api/xadmin/plugins/upgrade` | `upgrade:SystemCodeGen` | `multipart/form-data`：`file`（必填）；覆盖落盘并保留启用状态（版本变化热更新 / 同版本重载） | 同上，`action:"upgrade"` |
+| `POST /api/xadmin/plugins/<id>/rollback` | `rollback:SystemCodeGen` | 恢复 `.history` 最新历史版本并 `sync()`（保留启用状态）；无历史 / 同步失败 → 409，未知插件 → 404 | 同上，`action:"rollback"`，另含 `state`、`version` |
+| `POST /api/xadmin/plugins/install` | `install:SystemCodeGen` | `multipart/form-data`：`file`（必填 `.xadminpkg`）、`enable`、`force`（真值 `1/true/yes/on`）；按可信公钥目录与签名策略验签；已存在且未 `force` → 409 | `{ok, action:"install", package_id, version, path, enabled, plugin, error, problems, order, plugins}` |
+| `POST /api/xadmin/plugins/upgrade` | `upgrade:SystemCodeGen` | `multipart/form-data`：`file`（必填）；按可信公钥目录与签名策略验签；覆盖落盘并保留启用状态（版本变化热更新 / 同版本重载） | 同上，`action:"upgrade"` |
 
 **上传与错误码**：上传归档默认上限 **20 MB**（`20 * 1024 * 1024` 字节），可用环境变量 `XADMIN_PLUGIN_UPLOAD_MAX_BYTES`
 设正整数（字节）覆盖；落盘使用固定文件名 `archive.xadminpkg`（不信任客户端文件名），按块写入并统计实际字节数。
 缺 `file` / 空文件 → 400、超限 → 413，问题码均为 `XADM-PKG-001`（`data.problems=[{code:"XADM-PKG-001", message}]`）；
 归档损坏 / 校验和或签名失败 → 400（`XADM-PKG-401/402/403`）；冲突或写盘失败 → 409（`XADM-PKG-409`）；未知插件 → 404（`XADM-PKG-301`）。
-签名归档的 `--key` 公钥校验仅 CLI 支持（HTTP 不接受本地公钥路径）。
+**签名校验（HTTP）**：传入 `trusted_keys()`（`<BASE_DIR>/extensions/trusted_keys/*.pub`）与 `package_signature_policy()`
+（优先级矩阵见 §一「归档签名策略与可信公钥」；生产语义默认 `signed-only`，测试 / 开发环境 `allow-unsigned`）；
+HTTP 不接受本地公钥路径，`--key` 仍仅 CLI 支持。
+**审计**：enable / disable / reload / rollback / install / upgrade 结果写入 `OperationLog`（`module="plugin:lifecycle"`），审计失败只告警不阻断。
+
+**runtime 扩展管理端点（`/api/xadmin/extensions-admin`）**：与公开只读索引 / 资产端点分离，走默认 DRF 权限链（权限点挂 `SystemCodeGen` 页面）：
+
+| 方法与路径 | 权限码 | 参数 / 行为 | 成功 `data` 要点 |
+| --- | --- | --- | --- |
+| `GET /api/xadmin/extensions-admin` | `list:ExtensionAdmin` | 列出已安装扩展 | `{ok, dir, count, extensions[], problems[]}`；条目含 `id/version/path/manifest_path/layout/trust/trusted/signed` |
+| `POST /api/xadmin/extensions-admin/install` | `install:ExtensionAdmin` | `multipart/form-data`：`file`（zip 构建产物）、可选 `force`；复用上传上限 / 安全解包 / 验签后原子安装 | `{ok, action:"install", extension_id, version, path, trust, signed, policy, warnings, problems}` |
+| `POST /api/xadmin/extensions-admin/remove` | `remove:ExtensionAdmin` | JSON `{id, version?}` | `{ok, action:"remove", extension_id, removed[], problems}`；不存在 404（`XADM-PKG-301`） |
+
+错误码映射同插件端点（`301`→404、`409`→409、`401/402/403`→400、上传缺失 / 超限 `001`→400/413）。
+前端入口：代码生成页「扩展管理」抽屉（`ExtensionAdminPanel.vue`，`list|install|remove:ExtensionAdmin` 权限门控，无需新增菜单 / 路由）。
 
 ## 三、watcher 浸泡脚本
 
@@ -117,6 +227,11 @@
 `jitter_ratio` 显式参数优先，否则读环境变量 `XADMIN_PLUGIN_RUNTIME_WATCH_JITTER`（默认 `0.1`，即 ±10%；`0` 关闭；非法值回落默认；
 范围 `0~1`，越界抛 `ValueError`）。多进程（gunicorn worker / 多个宿主）共享同一 root 与 `.runtime-state.json` 时各自独立 watcher，
 变更最终收敛到一致状态；`--workers` 浸泡脚本覆盖该场景（见 §3.2）。
+
+**多进程与角色门控**：仅 `web` 角色进程在启动期执行 `sync()` + 启动 watcher（`process_role()` 见 §四 `XADMIN_PROCESS_ROLE`），
+`worker` / `beat` / `cli` / `test` 跳过，避免多容器重复托管；多进程共享根时状态文件读-改-写经 `<root>/.runtime-state.lock`
+（POSIX `flock`）串行化并合并，不再是无锁 last-writer-wins（无 `fcntl` 平台降级无锁）。
+启用 DB 状态后端时，watcher 在无文件变化时也会比较控制面 `generation` 与宿主 `applied_generation`，不一致即 `sync()` 收敛（多进程共享 DB 期望状态）；控制面写入经行锁串行化，安装 / 升级等写操作经单写者租约锁互斥（见 §一 `xadmin runtime` 下方）。
 
 `xadmin runtime health --json` 的 `watcher` 字段样例：
 
@@ -195,14 +310,21 @@
 | 变量 | 默认 | 说明 |
 | --- | --- | --- |
 | `XADMIN_PLUGIN_RUNTIME_DIR` | `<PROJECT_DIR>/plugins_runtime` | 运行时插件根目录（`--dir` / 显式 `root` 优先） |
-| `XADMIN_PLUGIN_RUNTIME_WATCH` | 未设置 / 空串 = 开启 | 启动期 `sync()` + 文件轮询开关；值为 `1/true/yes/on` 开启，其它任意非空值（常用 `0/false/no/off`）关闭；pytest 与管理命令自动跳过（清单见本节下文） |
+| `XADMIN_PLUGIN_RUNTIME_WATCH` | 未设置 / 空串 = 开启 | 启动期 `sync()` + 文件轮询开关（仅 `web` 角色执行）；值为 `1/true/yes/on` 开启，其它任意非空值（常用 `0/false/no/off`）关闭；pytest 与管理命令自动跳过（清单见本节下文） |
 | `XADMIN_PLUGIN_RUNTIME_WATCH_JITTER` | `0.1` | watcher 轮询间隔抖动比例（`0~1`，每轮间隔乘以 `1 ± ratio`；`0` 关闭；非法值回落默认；`start_watcher(jitter_ratio=...)` 显式参数优先） |
+| `XADMIN_PLUGIN_RUNTIME_STATE_BACKEND` | `auto` | 运行时插件状态后端：`file` / `db` / `auto`（非法值回落 `auto`）；`auto` 探测 Django 连接与控制面状态表，可用选 `db` 否则回落 `file`；显式 `db` 不可用抛 `RuntimeError`；直接构造 `RuntimePluginHost` 默认仍 `file` |
+| `XADMIN_PROCESS_ROLE` | 按 argv 识别 | 进程角色：`web` / `worker` / `beat` / `cli` / `test`（合法值优先，非法值忽略）；仅 `web` 启动 watcher，`test` / `cli` 跳过启动期审计接线；argv 识别 `celery` / `beat` / `pytest` / `xadmin` 与跳过清单管理命令 |
+| `XADMIN_PACKAGE_SIGNATURE_POLICY` | 按环境判定（生产语义 `signed-only`） | `.xadminpkg` 签名策略：`signed-only` 拒绝未签名归档（`XADM-PKG-403`）/ `allow-unsigned` 放行未签名；优先级：环境变量 → 同名 Django 配置 → pytest / `DEBUG` / `DEBUG_DEV` 为 `allow-unsigned` → 生产语义与独立脚本 `signed-only`；非法值告警忽略；生产安装未签名包需显式 `allow-unsigned` |
+| `XADMIN_OFFICIAL_PACKAGES` | 空 | 逗号分隔的官方包 id，追加到宿主默认信任解析器的 `builtin` 集合（与 `PROJECT_DIR` 下官方清单扫描结果合并） |
 | `XADMIN_PLUGIN_UPLOAD_MAX_BYTES` | `20971520`（20 MB） | HTTP 上传归档上限（正整数字节；非法 / 空值回退默认值，每次请求实时读取） |
 | `XADMIN_CLIENT_DIR` | 同级 `../xadmin-client` | 脚手架前端仓根探测（`--frontend-root` 优先） |
 | `DJANGO_SETTINGS_MODULE` | `server.settings` | `xadmin` console script 独立入口的默认设置模块（同名环境变量优先） |
 
-启动期跳过 watcher 的 pytest 判定：环境变量 `PYTEST_CURRENT_TEST` 存在或 `pytest` 已在 `sys.modules`，或 `sys.argv[0]` 为
-`pytest` / `py.test` / `pytest*`。跳过的管理命令（`sys.argv[1]` 命中）：`migrate`、`makemigrations`、`test`、`shell`、`dbshell`、
+启动期角色与跳过规则：`process_role()` 优先读 `XADMIN_PROCESS_ROLE`，否则按 argv 识别——pytest（`PYTEST_CURRENT_TEST` /
+`pytest` 在 `sys.modules` / 程序名 `pytest`/`py.test`/`pytest*`）或 `manage.py test` → `test`；`xadmin` 与下列管理命令 →
+`cli`；程序名或参数含 `celery` / `beat` → `worker` / `beat`；其余默认 `web`。仅 `web` 角色执行 `sync()` + watcher；
+`DevtoolsConfig.ready()` 在非 `test` / `cli` 角色注册生命周期审计钩子（`OperationLog.module="plugin:lifecycle"`，幂等、异常只告警）。
+跳过的管理命令（`sys.argv[1]` 命中）：`migrate`、`makemigrations`、`test`、`shell`、`dbshell`、
 `load_init_json`、`collectstatic`、`xadmin`、`check`、`doctor`、`dumpdata`、`loaddata`、`upgrade_check`、`post_upgrade`、
 `sync_menu_permissions`、`sync_field_permissions`、`generate_crud`、`seed_demo_all`。
 

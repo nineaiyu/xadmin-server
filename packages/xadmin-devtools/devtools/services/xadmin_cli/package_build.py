@@ -137,12 +137,21 @@ def _verify_payload(verified: ArchiveVerifyResult) -> dict[str, Any]:
 
 
 def run_package_verify_command(options: dict[str, Any]) -> CliResult:
-    """``xadmin package verify <file> [--key <pubkey>]``：校验归档完整性与签名。"""
+    """``xadmin package verify <file> [--key <pubkey>] [--trusted-keys <dir>]``：校验归档完整性与签名。"""
+
+    from devtools.services.trust_store import package_signature_policy, trusted_keys
 
     raw_path = str(options.get("file") or "")
     key_raw = options.get("key")
     key_path = Path(str(key_raw)) if key_raw else None
-    verified = verify_archive(Path(raw_path), key_path=key_path)
+    trusted_raw = options.get("trusted_keys")
+    trusted = trusted_keys(str(trusted_raw)) if trusted_raw else trusted_keys()
+    verified = verify_archive(
+        Path(raw_path),
+        key_path=key_path,
+        trusted_keys=trusted,
+        policy=package_signature_policy(),
+    )
     ok = not verified.problems
     result = CliResult(payload=_verify_payload(verified), exit_code=0 if ok else 1)
     result.error_lines.extend(problems_to_error_lines(verified.problems))

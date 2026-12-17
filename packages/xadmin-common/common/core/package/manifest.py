@@ -25,6 +25,7 @@ from .models import (
     PackageManifest,
 )
 from .models import PackageManifestError as PackageManifestError
+from .runtime import parse_runtime, validate_runtime
 from .security import check_permissions, check_sandbox, parse_permissions, parse_sandbox
 from .settings_schema import validate_manifest_settings_schema
 
@@ -73,6 +74,7 @@ _TOP_LEVEL_KEYS = frozenset(
         "data",
         "permissions",
         "sandbox",
+        "runtime",
     }
 )
 _SDK_KEYS = frozenset({"backend", "frontend"})
@@ -326,6 +328,7 @@ def _parse_manifest(file: Path, data: dict[str, Any]) -> PackageManifest:
         data=_parse_data(data, file),
         permissions=parse_permissions(data, file),
         sandbox=parse_sandbox(data, file),
+        runtime=parse_runtime(data, file),
         root=file.parent,
     )
 
@@ -464,6 +467,7 @@ def validate_package_manifest(
         if not _APP_LABEL_PATTERN.match(app):
             add("XADM-PKG-103", f"backend.apps 中的 {app!r} 不合法：须匹配 ^[a-z][a-z0-9_]*$")
     _check_backend_assembly(manifest, add)
+    validate_runtime(manifest, add)
     problems.extend(validate_manifest_settings_schema(manifest))
     return problems
 

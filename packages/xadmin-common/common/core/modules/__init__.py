@@ -32,6 +32,7 @@
 导入路径保持 ``common.core.modules`` 不变。
 """
 
+from .attribution import attribute_menu_rows, menu_module_info_map
 from .gate import (
     ModuleTrimWebsocketMiddleware,
     compute_hidden_menu_pks,
@@ -103,6 +104,7 @@ __all__ = [
     "ModuleSpec",
     "ModuleTrimWebsocketMiddleware",
     "all_module_specs",
+    "attribute_menu_rows",
     "clear_override",
     "compute_hidden_menu_pks",
     "config_snippet",
@@ -121,6 +123,7 @@ __all__ = [
     "is_ws_path_trimmed",
     "match_disabled_module",
     "load_override",
+    "menu_module_info_map",
     "module_diff",
     "module_id_conflict",
     "module_index",

@@ -149,9 +149,10 @@ def _deliver_email(report: Any, filename: str, content: bytes, rows: int) -> Non
 
 def report_notify_channels(report: Any) -> list[Any]:
     """报表投递渠道清单：非法取值忽略；空 = 仅邮件（存量数据与旧客户端兼容）。"""
-    from dataset.serializers.report import REPORT_NOTIFY_CHANNELS
+    from dataset.serializers.report import report_notify_channel_codes
 
-    channels = [item for item in (report.notify_channels or []) if item in REPORT_NOTIFY_CHANNELS]
+    allowed = set(report_notify_channel_codes())
+    channels = [item for item in (report.notify_channels or []) if item in allowed]
     return channels or ["email"]
 
 
@@ -162,7 +163,7 @@ def _deliver_im(report: Any, rows: int) -> list[Any]:
     消息体不携带附件（各 IM 后端 send_msg 为文本协议），产物统一在下载中心取用。
     """
     from identity.models import UserInfo
-    from notifications.backends import BACKEND
+    from notifications.backends import PluginBackend, resolve_backend
 
     channels = [item for item in report_notify_channels(report) if item != "email"]
     if not channels:
@@ -177,11 +178,16 @@ def _deliver_im(report: Any, rows: int) -> list[Any]:
     errors = []
     for channel in channels:
         try:
-            backend = BACKEND(channel)
+            backend = resolve_backend(channel)
+            if backend is None:
+                errors.append(f"{channel}: unknown channel")
+                continue
             if not backend.is_enable:
                 errors.append(f"{channel}: not configured")
                 continue
-            backend.client.send_msg(recipients, message, subject=subject)
+            # 插件 / 运行期自定义渠道的 client() 是方法（返回客户端实例）；内置渠道沿用 client 属性（客户端类/实例）
+            client = backend.client() if isinstance(backend, PluginBackend) else backend.client
+            client.send_msg(recipients, message, subject=subject)
         except Exception as exc:  # noqa: BLE001 单渠道失败不影响其它渠道
             errors.append(f"{channel}: {exc}")
             logger.warning("scheduled report im delivery failed: %s", channel, exc_info=True)

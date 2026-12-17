@@ -10,6 +10,7 @@ from urllib.parse import unquote, urlsplit
 
 from django.db import transaction
 from django.utils.translation import gettext_lazy as _
+from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
 from common.core.response.validation import ActiveUniqueValidationMixin
@@ -18,6 +19,18 @@ from common.utils import get_logger
 from system.models import Menu, MenuMeta
 
 logger = get_logger(__name__)
+
+#: 菜单模块归属标注（菜单管理页展示用；非模块菜单为 null）
+MODULE_SCHEMA = {
+    "type": "object",
+    "nullable": True,
+    "properties": {
+        "id": {"type": "string"},
+        "label": {"type": "string"},
+        "enabled": {"type": "boolean"},
+        "desired_enabled": {"type": "boolean"},
+    },
+}
 
 
 class MenuMetaSerializer(BaseModelSerializer):
@@ -71,6 +84,7 @@ class MenuMetaSerializer(BaseModelSerializer):
 
 class MenuSerializer(ActiveUniqueValidationMixin, BaseModelSerializer):
     meta = MenuMetaSerializer(label=_("Menu meta"))
+    module = serializers.SerializerMethodField(label=_("Module"), read_only=True)
 
     class Meta:
         model = Menu
@@ -87,6 +101,7 @@ class MenuSerializer(ActiveUniqueValidationMixin, BaseModelSerializer):
             "model",
             "method",
             "deleted_at",
+            "module",
         ]
         # deleted_at 只读：可写会让 PATCH 直接软删/恢复菜单，绕过 Menu.delete()
         # 的级联与影响面确认（权限缓存失效、子级处理全部跳过）
@@ -95,6 +110,16 @@ class MenuSerializer(ActiveUniqueValidationMixin, BaseModelSerializer):
             "parent": {"attrs": ["pk", "name"], "allow_null": True, "required": False},
             "model": {"attrs": ["pk", "name", "label"], "allow_null": True, "required": False},
         }
+
+    @extend_schema_field(MODULE_SCHEMA)
+    def get_module(self, obj: Any) -> Any:
+        """所属功能模块（模块裁剪标注；非模块菜单为 null）。"""
+        module_map = self.context.get("menu_module_map") or {}
+        return module_map.get(str(obj.pk))
+
+    def get_allow_fields(self, fields: Any, ignore_field_permission: Any) -> Any:
+        """模块归属是只读展示元数据（非模型字段），不受角色字段白名单收窄。"""
+        return set(super().get_allow_fields(fields, ignore_field_permission)) | {"module"}
 
     def validate_parent(self, value: Any) -> Any:
         """拒绝把菜单挂到自身或自己的后代下（parent 成环会让整棵子树消失）。"""

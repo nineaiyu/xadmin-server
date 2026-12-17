@@ -334,6 +334,41 @@ class TestOverrideAndScopes:
         scope.dispose()
         assert scope.closed
 
+    def test_unscoped_scoped_resolve_is_transient_across_threads(self):
+        container = ServiceContainer()
+        container.register_scoped("scoped", object)
+        results: dict[str, object] = {}
+
+        def resolve(name: str) -> None:
+            results[name] = container.resolve("scoped")
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            list(pool.map(resolve, ("a", "b")))
+        assert results["a"] is not results["b"]
+        assert container.resolve("scoped") is not results["a"]
+
+    def test_unscoped_scoped_resolve_is_not_cached_or_disposed_on_clear(self):
+        disposed = []
+        container = ServiceContainer()
+        container.register_scoped("scoped", object, dispose=disposed.append)
+        first = container.resolve("scoped")
+        second = container.resolve("scoped")
+        assert first is not second
+        container.clear()
+        assert disposed == []
+
+    def test_scope_reuses_scoped_instance_and_disposes_on_exit(self):
+        disposed = []
+        container = ServiceContainer()
+        container.register_scoped("scoped", object, dispose=disposed.append)
+        with container.create_scope() as scope:
+            first = scope.resolve("scoped")
+            assert scope.resolve("scoped") is first
+            assert container.resolve("scoped") is not first
+        assert disposed == [first]
+        with pytest.raises(ServiceError, match="closed"):
+            scope.resolve("scoped")
+
 
 class TestClearAndGlobals:
     def test_clear_disposes_singletons_reverse_order_with_error_isolation(self):
@@ -399,6 +434,36 @@ class TestThreadSafety:
             results = list(pool.map(resolve, range(16)))
         assert len(created) == 1
         assert all(item is results[0] for item in results)
+
+    def test_factory_execution_does_not_hold_container_lock(self):
+        container = ServiceContainer()
+        container.register_instance("cached", "value")
+        entered = threading.Event()
+        release = threading.Event()
+
+        def slow():
+            entered.set()
+            release.wait(2)
+            return "slow"
+
+        container.register("slow", slow)
+        results = []
+        worker = threading.Thread(target=lambda: results.append(container.resolve("slow")))
+        worker.start()
+        probe = []
+        probe_thread = threading.Thread(target=lambda: probe.append(container.resolve("cached")))
+        try:
+            assert entered.wait(2)
+            probe_thread.start()
+            probe_thread.join(1.0)
+            assert not probe_thread.is_alive(), "工厂执行期间全局锁不应阻塞其他线程解析"
+            assert probe == ["value"]
+        finally:
+            release.set()
+            worker.join(2)
+            if probe_thread.ident is not None:
+                probe_thread.join(2)
+        assert results == ["slow"]
 
     def test_concurrent_duplicate_registration_only_one_wins(self):
         container = ServiceContainer()

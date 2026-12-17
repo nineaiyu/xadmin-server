@@ -6447,6 +6447,26 @@
             "title": "模型",
             "type": "array"
           },
+          "module": {
+            "nullable": true,
+            "properties": {
+              "desired_enabled": {
+                "type": "boolean"
+              },
+              "enabled": {
+                "type": "boolean"
+              },
+              "id": {
+                "type": "string"
+              },
+              "label": {
+                "type": "string"
+              }
+            },
+            "readOnly": true,
+            "title": "模块",
+            "type": "object"
+          },
           "name": {
             "maxLength": 128,
             "title": "组件英文名称 或 权限标识",
@@ -6490,6 +6510,7 @@
         "required": [
           "deleted_at",
           "meta",
+          "module",
           "name",
           "path",
           "pk"
@@ -12117,6 +12138,26 @@
             },
             "title": "模型",
             "type": "array"
+          },
+          "module": {
+            "nullable": true,
+            "properties": {
+              "desired_enabled": {
+                "type": "boolean"
+              },
+              "enabled": {
+                "type": "boolean"
+              },
+              "id": {
+                "type": "string"
+              },
+              "label": {
+                "type": "string"
+              }
+            },
+            "readOnly": true,
+            "title": "模块",
+            "type": "object"
           },
           "name": {
             "maxLength": 128,
@@ -40890,7 +40931,7 @@
     },
     "/api/dataset/reports/choices": {
       "get": {
-        "description": "投递渠道枚举\n\n结构元数据：值集单源在本模块常量，前端不再手抄选项表\n\n与其它 choices 消费方同口径（``choices_dict`` 在响应顶层）；路径命中\n``^/api/.*choices$`` 结构元数据白名单，无需独立权限点。``im_notify_channels``\n显式下发 IM 子集，前端不再按「非 email」隐式推导。",
+        "description": "投递渠道枚举\n\n结构元数据：值集单源在报表序列化器（内置四渠道 + 已登记插件渠道），前端不再手抄选项表\n\n与其它 choices 消费方同口径（``choices_dict`` 在响应顶层）；路径命中\n``^/api/.*choices$`` 结构元数据白名单，无需独立权限点。``im_notify_channels``\n显式下发 IM 子集，前端不再按「非 email」隐式推导。",
         "operationId": "api_dataset_reports_choices_retrieve",
         "responses": {
           "200": {
@@ -78846,6 +78887,122 @@
         ]
       }
     },
+    "/api/system/config/system/package-schemas": {
+      "get": {
+        "description": "插件配置 Schema 清单\n\n列出声明了配置 Schema 的包与条目元数据（类型 / 默认值 / 枚举 / 是否密钥 /\n是否需重启）及当前生效值；密钥条目出口掩码，绝不下发明文。",
+        "operationId": "api_system_config_system_package_schemas_retrieve",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "number"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requestId": {
+                      "type": "string"
+                    },
+                    "timestamp": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "CookieJWTAuthentication": []
+          }
+        ],
+        "tags": [
+          "SystemConfigViewSet"
+        ]
+      }
+    },
+    "/api/system/config/system/package-settings": {
+      "post": {
+        "description": "保存插件配置项\n\n请求体 ``{package_id, key, value}``：按包配置 Schema 校验并写入配置键，\n成功返回掩码后的值；未知包 / 未知键 / 类型或枚举校验失败返回 code=1001。",
+        "operationId": "api_system_config_system_package_settings_create",
+        "requestBody": {
+          "content": {
+            "description": {
+              "schema": {
+                "additionalProperties": {},
+                "description": "Unspecified request body",
+                "type": "object"
+              }
+            },
+            "properties": {
+              "schema": {
+                "key": {
+                  "type": "string"
+                },
+                "package_id": {
+                  "type": "string"
+                },
+                "value": {}
+              }
+            },
+            "required": {
+              "schema": {
+                "additionalProperties": {},
+                "description": "Unspecified request body",
+                "type": "object"
+              }
+            },
+            "type": {
+              "schema": {
+                "additionalProperties": {},
+                "description": "Unspecified request body",
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "number"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requestId": {
+                      "type": "string"
+                    },
+                    "timestamp": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "CookieJWTAuthentication": []
+          }
+        ],
+        "tags": [
+          "SystemConfigViewSet"
+        ]
+      }
+    },
     "/api/system/config/system/registered-keys": {
       "get": {
         "description": "注册配置键清单\n\n键名 + 期望值类型名：配置页键枚举提示的数据源",
@@ -80116,6 +80273,88 @@
                     }
                   },
                   "type": "object"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "CookieJWTAuthentication": []
+          }
+        ],
+        "tags": [
+          "UserPersonalConfigViewSet"
+        ]
+      }
+    },
+    "/api/system/config/user/package-schemas": {
+      "get": {
+        "description": "插件配置 Schema（仅系统配置）",
+        "operationId": "api_system_config_user_package_schemas_retrieve",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserPersonalConfig"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "CookieJWTAuthentication": []
+          }
+        ],
+        "tags": [
+          "UserPersonalConfigViewSet"
+        ]
+      }
+    },
+    "/api/system/config/user/package-settings": {
+      "post": {
+        "description": "保存插件配置（仅系统配置）",
+        "operationId": "api_system_config_user_package_settings_create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UserPersonalConfig"
+              }
+            },
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "$ref": "#/components/schemas/UserPersonalConfig"
+              }
+            },
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/UserPersonalConfig"
+              }
+            },
+            "text/csv": {
+              "schema": {
+                "$ref": "#/components/schemas/UserPersonalConfig"
+              }
+            },
+            "text/xlsx": {
+              "schema": {
+                "$ref": "#/components/schemas/UserPersonalConfig"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserPersonalConfig"
                 }
               }
             },
@@ -96381,6 +96620,234 @@
         ]
       }
     },
+    "/api/xadmin/extensions-admin": {
+      "get": {
+        "description": "运行时扩展列表\n\n只读扫描扩展目录（版本化 + 一级兼容布局），返回条目、数量与目录。",
+        "operationId": "api_xadmin_extensions_admin_list",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "properties": {
+                      "code": {
+                        "type": "number"
+                      },
+                      "detail": {
+                        "type": "string"
+                      },
+                      "requestId": {
+                        "type": "string"
+                      },
+                      "timestamp": {
+                        "type": "string"
+                      }
+                    },
+                    "type": "object"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "CookieJWTAuthentication": []
+          }
+        ],
+        "tags": [
+          "ExtensionAdminViewSet"
+        ]
+      }
+    },
+    "/api/xadmin/extensions-admin/install": {
+      "post": {
+        "description": "安装运行时扩展\n\n``multipart/form-data`` 上传 ``file``（zip 归档，默认上限 20 MB）：安全解包到\n临时目录 → 定位构建产物 → 清单 / 哈希 / 签名策略校验 → 原子安装到\n``<BASE_DIR>/extensions/<id>/<version>/``；同版本已存在且未传 ``force=true``\n返回 409（``XADM-PKG-409``）。",
+        "operationId": "api_xadmin_extensions_admin_install_create",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "properties": {
+                  "file": {
+                    "format": "binary",
+                    "type": "string"
+                  },
+                  "force": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "file"
+                ],
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "number"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requestId": {
+                      "type": "string"
+                    },
+                    "timestamp": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "CookieJWTAuthentication": []
+          }
+        ],
+        "tags": [
+          "ExtensionAdminViewSet"
+        ]
+      }
+    },
+    "/api/xadmin/extensions-admin/remove": {
+      "post": {
+        "description": "移除运行时扩展\n\nJSON 请求体 ``{\"id\": \"<extension_id>\", \"version\": \"<可选版本>\"}``：指定版本只移除\n该版本，省略版本移除该 id 全部版本；不存在返回 404（``XADM-PKG-301``），\n成功返回被移除路径列表。",
+        "operationId": "api_xadmin_extensions_admin_remove_create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "version": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id"
+                ],
+                "type": "object"
+              }
+            },
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "version": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id"
+                ],
+                "type": "object"
+              }
+            },
+            "multipart/form-data": {
+              "schema": {
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "version": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id"
+                ],
+                "type": "object"
+              }
+            },
+            "text/csv": {
+              "schema": {
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "version": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id"
+                ],
+                "type": "object"
+              }
+            },
+            "text/xlsx": {
+              "schema": {
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "version": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id"
+                ],
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "number"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requestId": {
+                      "type": "string"
+                    },
+                    "timestamp": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "CookieJWTAuthentication": []
+          }
+        ],
+        "tags": [
+          "ExtensionAdminViewSet"
+        ]
+      }
+    },
     "/api/xadmin/plugins": {
       "get": {
         "description": "运行时插件列表\n\n只读扫描运行时根目录，返回插件条目、依赖加载顺序与宿主问题。",
@@ -96740,6 +97207,56 @@
       "post": {
         "description": "重载运行时插件\n\n热重载保留启用状态；未注册时先按磁盘清单同步注册，失败由管理器回滚旧版本。",
         "operationId": "api_xadmin_plugins_reload_create",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "number"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requestId": {
+                      "type": "string"
+                    },
+                    "timestamp": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "CookieJWTAuthentication": []
+          }
+        ],
+        "tags": [
+          "PluginRuntimeViewSet"
+        ]
+      }
+    },
+    "/api/xadmin/plugins/{id}/rollback": {
+      "post": {
+        "description": "回滚运行时插件\n\n按 ``<root>/.history/<id>/`` 的历史版本恢复上一版本（保留启用状态并触发同步）；\n无可用历史版本或写入失败返回 409（``XADM-PKG-409``），未知插件返回 404\n（``XADM-PKG-301``），同步失败会换回原版本后返回失败。",
+        "operationId": "api_xadmin_plugins_rollback_create",
         "parameters": [
           {
             "in": "path",

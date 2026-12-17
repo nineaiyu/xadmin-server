@@ -24,6 +24,7 @@ from common.core.plugin.lifecycle import (
 )
 from common.core.plugin.lifecycle_loader import unload_plugin_module
 from common.core.plugin.lifecycle_subprocess import stop_record_worker
+from common.core.plugin.lifecycle_worker import PersistentWorkerError
 from common.core.plugin.permissions import reset_permission_audit_hooks
 from common.core.plugin.sandbox import reset_sandbox_manager
 from tests.unit.common.plugin._runtime_plugin_fixtures import write_manifest, write_plugin_source
@@ -322,6 +323,43 @@ def test_worker_crash_and_protocol_noise_fail_gracefully_without_leftovers(tmp_p
     failed_import = manager.get(import_id)
     assert failed_import is not None and failed_import.state is PluginState.FAILED
     assert failed_import.worker["alive"] is False
+    _assert_no_worker_process()
+
+
+def test_worker_invoke_calls_exported_function_and_raises_on_errors(tmp_path):
+    package_id = "worker_invoke"
+    log = tmp_path / "invoke.jsonl"
+    extra = "\n".join(
+        [
+            "",
+            "def echo(value, suffix='!'):",
+            "    return {'value': value, 'suffix': suffix}",
+            "",
+            "def fail():",
+            "    raise ValueError('invoke boom')",
+            "",
+        ]
+    )
+    source = _worker_source(log) + extra
+    root = _write_plugin_root(tmp_path / "pkg", package_id, log, source=source)
+    manager = _manager()
+    manager.register(root)
+    manager.load(package_id)
+    record = manager._records[package_id]  # noqa: SLF001 测试直接取持久 worker 校验 invoke
+    worker = record.worker
+    assert worker is not None
+    assert worker.invoke("echo", ["hi"], {"suffix": "?"}) == {"value": "hi", "suffix": "?"}
+    assert worker.invoke("echo", ["hi"]) == {"value": "hi", "suffix": "!"}
+    assert worker.invoke("echo", kwargs={"value": "kw"}) == {"value": "kw", "suffix": "!"}
+
+    with pytest.raises(PersistentWorkerError) as exc_info:
+        worker.invoke("fail")
+    assert "invoke boom" in str(exc_info.value)
+    with pytest.raises(PersistentWorkerError):
+        worker.invoke("missing")
+    assert worker.alive
+    assert worker.invoke("echo", ["ok"]) == {"value": "ok", "suffix": "!"}
+    manager.unload(package_id)
     _assert_no_worker_process()
 
 

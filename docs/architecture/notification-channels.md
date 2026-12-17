@@ -82,10 +82,24 @@ token/userid 缓存按凭据摘要隔离（改密换 key）。SDK 收口 `integr
 
 ## 七、运行期扩展边界（插件渠道）
 
-`register_channel` / `register_channel_spec` 的 `code` 必须已存在于 `BACKEND` 枚举
-（渠道枚举是序列化契约，运行期不扩枚举）；插件只能复用现有渠道码，**不能新增渠道码**。
-二开接入全新渠道需要随宿主版本同时提交：`BACKEND` 枚举 + `CHANNEL_SPECS` + `backends/<module>.py`
-+ 客户端加载；插件侧可选路径是复用 `webhook` 渠道转发到自有服务。
+`register_channel` / `register_channel_spec` 支持内置 `BACKEND` 枚举 code 与符合
+`PLUGIN_CHANNEL_CODE_RE`（`^[a-z][a-z0-9_]*$`）的非枚举自定义 code（不扩 `BACKEND` 枚举，冲突 /
+重复 fail-fast，非法 code 抛 `ValueError`）；自定义渠道经 `notifications.channel.<code>` 能力登记，
+`resolve_backend` / `all_backend_codes` / `html_message_backends` / 报表渠道清单均纳入。
+**运行期 provider**：`register_channel(spec, provider=...)` 或 `register_channel_provider(code, provider)`
+（仅非内置且已登记渠道，重复 / 非法 fail-fast；`reset_channel_specs()` 同步清理）提供
+`provider(notice, context=None)` 投递实现，`notice={"users", "message_type", "msg", "code"}`、
+`context={"code", "message_type", "contribution_id": "runtime"}`；投递解析顺序为
+`core.notification.channel` 扩展点贡献优先 → 运行期 provider → 均无时告警跳过（不抛 500）；
+provider 异常由调用方（`Message.send_msg` / 报表 `_deliver_im`）按单渠道隔离记录，不影响其他渠道。
+运行期注册表为进程级内存态（多进程 / 重启需各自重新注册）；内置全新渠道随宿主提交的路径不变
+（`BACKEND` 枚举 + `CHANNEL_SPECS` + 客户端加载）。
+**报表渠道元数据**：`GET /api/dataset/reports/choices` 的 `choices_dict` 含 `notify_channels`、
+`im_notify_channels`（内置 IM 三渠道 + 非内置 `user_selectable=True` 且非 `email` 渠道）与
+`notify_channel_labels`（内置取 `BACKEND.label`，插件 / 运行期取 `ChannelSpec.label`，缺失回退 code）；
+前端报表表单 / 投递计划弹窗优先用内置 i18n 文案，其次消费服务端 label，未知 code 原样回显；
+出站配置页（`SettingChannel`）仍只覆盖内置渠道。
 
-守护：`tests/unit/common/test_registry_primitives.py::TestNotificationChannelRegistration`
-覆盖「枚举外 code fail-fast / 重复 code fail-fast / 缺渲染方法 fail-fast」。
+守护：`tests/unit/common/test_registry_primitives.py::TestNotificationChannelRegistration` 与
+`tests/unit/notifications/test_runtime_channel_registration.py` 覆盖「自定义 code 成功 / 非法 code / 重复冲突 /
+缺渲染方法 fail-fast / provider 投递与异常隔离 / 消费面与报表渠道联动」。

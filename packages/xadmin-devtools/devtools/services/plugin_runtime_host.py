@@ -13,7 +13,8 @@
 - **启停与热更新**：``sync()`` 把发现插件按序注册进管理器，按状态启用 / 停用，
   卸载磁盘上已删除的插件；``reload()`` / ``reload_changed()`` 走管理器热重载；
 - **归档安装**：``install_archive()`` / ``upgrade_archive()`` 复用 ``.xadminpkg`` 校验与
-  安全解包，落盘到 ``<root>/<package_id>/``，保留启用状态；
+  安全解包，落盘到 ``<root>/<package_id>/``，保留启用状态；旧版本保留在
+  ``<root>/.history/<package_id>/``，``rollback()`` 可一键恢复上一版本；
 - **文件轮询**：``start_watcher(interval, jitter_ratio=None)`` 后台 daemon 线程轮询插件文件与
   状态文件变化，变化时 ``reload_changed()``；抖动比例缺省读
   ``XADMIN_PLUGIN_RUNTIME_WATCH_JITTER``（默认 ±10%，0 关闭）错开多进程扫描时刻；
@@ -21,7 +22,7 @@
   ``health()["watcher"]`` 读取（``start_watcher`` 时清零）。
 
 职责按域拆分到同目录 mixin 模块：``plugin_runtime_query``（列表 / 状态 / 健康）、
-``plugin_runtime_ops``（启用 / 禁用 / 重载）、``plugin_runtime_archive``（安装 / 升级）、
+``plugin_runtime_ops``（启用 / 禁用 / 重载 / 回滚）、``plugin_runtime_archive``（安装 / 升级）、
 ``plugin_runtime_watch``（变化检测 / 轮询线程）；单例与 Django 启动接入在
 ``plugin_runtime_startup``（本模块再导出）。
 """
@@ -47,6 +48,7 @@ from common.core.plugin.permissions import PermissionPolicy
 from common.plugin_sdk import PLUGIN_SDK_VERSION
 from common.utils import get_logger
 from devtools.services.plugin_runtime_archive import RuntimeArchiveMixin
+from devtools.services.plugin_runtime_control import ensure_file_state_imported, resolve_state_backend
 from devtools.services.plugin_runtime_ops import RuntimeOpsMixin
 from devtools.services.plugin_runtime_query import RuntimeQueryMixin
 from devtools.services.plugin_runtime_startup import (
@@ -62,16 +64,18 @@ from devtools.services.plugin_runtime_startup import (
     watch_enabled as watch_enabled,
 )
 from devtools.services.plugin_runtime_store import (
-    RUNTIME_DIR_ENV as RUNTIME_DIR_ENV,
-)
-from devtools.services.plugin_runtime_store import (
-    WATCH_ENV as WATCH_ENV,
-)
-from devtools.services.plugin_runtime_store import (
+    BACKEND_DB,
+    BACKEND_FILE,
     default_runtime_root,
     problem_dict,
     read_state,
     safe_problem,
+)
+from devtools.services.plugin_runtime_store import (
+    RUNTIME_DIR_ENV as RUNTIME_DIR_ENV,
+)
+from devtools.services.plugin_runtime_store import (
+    WATCH_ENV as WATCH_ENV,
 )
 from devtools.services.plugin_runtime_watch import RuntimeWatchMixin, new_watch_stats
 
@@ -124,6 +128,7 @@ class RuntimePluginHost(
         *,
         manager: PluginRuntimeManager | None = None,
         policy: PermissionPolicy | None = None,
+        state_backend: str = BACKEND_FILE,
     ) -> None:
         base = Path(root).expanduser() if root is not None else default_runtime_root()
         self._root = base.resolve() if base.exists() else base
@@ -134,6 +139,8 @@ class RuntimePluginHost(
         else:
             self._manager = get_plugin_manager()
         self._lock = threading.RLock()
+        self.state_backend = resolve_state_backend(state_backend)
+        self._applied_generation = 0
         self._manifests: dict[str, PackageManifest] = {}
         self._manifest_errors: list[Problem] = []
         self._resolution_problems: list[Problem] = []
@@ -142,6 +149,12 @@ class RuntimePluginHost(
         self._snapshot: dict[str, Any] | None = None
         self._watcher: Any = None
         self._watch_stats: dict[str, Any] = new_watch_stats()
+        self._state_import: dict[str, Any] = {
+            "migrated": False,
+            "state_imported": True,
+            "enabled": [],
+            "generation": None,
+        }
 
     # ------------------------------------------------------------ 只读属性
 
@@ -168,6 +181,33 @@ class RuntimePluginHost(
     @property
     def problems(self) -> list[Problem]:
         return _dedupe_problems([*self._manifest_errors, *self._resolution_problems, *self._sync_problems])
+
+    @property
+    def applied_generation(self) -> int:
+        """最近一次成功 ``sync()`` 应用的控制面代次（文件后端恒为 0）。"""
+
+        return self._applied_generation
+
+    def _enabled_ids_locked(self) -> set[str]:
+        """按状态后端读取启用插件 id 集合（DB 后端单次批量查询，避免逐插件查询）。"""
+
+        if self.state_backend == BACKEND_DB:
+            from devtools.services.plugin_runtime_control import db_enabled_map
+
+            return {package_id for package_id, enabled in db_enabled_map().items() if enabled}
+        return set(read_state(self._root)["enabled"])
+
+    def _read_state_payload_locked(self) -> tuple[dict[str, Any], int]:
+        """按状态后端读取启用意图与代次（DB 后端先迁移文件状态再批量读取代次与启用映射）。"""
+
+        if self.state_backend == BACKEND_DB:
+            from devtools.services.plugin_runtime_control import db_enabled_map, db_generation
+
+            self._state_import = ensure_file_state_imported(self._root)
+            generation = db_generation()
+            enabled = sorted(package_id for package_id, flag in db_enabled_map().items() if flag)
+            return {"enabled": enabled}, generation
+        return read_state(self._root), 0
 
     # ------------------------------------------------------------ 发现
 
@@ -292,15 +332,20 @@ class RuntimePluginHost(
             "plugins": plugins,
             "problems": [problem_dict(item) for item in all_problems],
             "removed": list(removed),
+            "state_backend": self.state_backend,
+            "generation": self._applied_generation,
+            "state_imported": bool(self._state_import.get("state_imported", True)),
+            "migrated_from_file": bool(self._state_import.get("migrated", False)),
         }
 
     def sync(self) -> dict[str, Any]:
-        """按依赖顺序对账管理器与状态文件，返回 JSON 友好摘要。"""
+        """按依赖顺序对账管理器与状态后端，返回 JSON 友好摘要（含 ``generation``）。"""
 
         with self._lock:
             self._discover_locked()
             self._sync_problems = []
-            enabled_ids = set(read_state(self._root)["enabled"])
+            state, generation = self._read_state_payload_locked()
+            enabled_ids = set(state["enabled"])
             removed = self._remove_missing_locked()
             for package_id in self._order:
                 manifest = self._manifests.get(package_id)
@@ -320,6 +365,8 @@ class RuntimePluginHost(
                     self._sync_problems.append(safe_problem(package_id, exc))
                     self._record_watch_failure(f"sync {package_id}: {exc}")
             payload = self._sync_payload_locked(removed)
+            payload["generation"] = generation
+            self._applied_generation = generation
             self._watch_stats["syncs"] = int(self._watch_stats["syncs"]) + 1
             return payload
 

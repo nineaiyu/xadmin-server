@@ -7,8 +7,14 @@ import io
 import json
 import time
 
+import pytest
 from django.core.management import call_command
 
+from common.core.plugin.storage import (
+    InMemoryStorageBackend,
+    get_storage_backend,
+    register_storage_backend,
+)
 from devtools.services.plugin_runtime_store import read_state, state_file
 from tests.unit.devtools._plugin_runtime_helpers import (
     build_plugin_archive,
@@ -101,6 +107,44 @@ class TestListStatusHealth:
         assert code == 0
         assert "[xadmin runtime status] acme_cli" in stdout
         assert "状态：discovered" in stdout
+
+    def test_list_and_status_expose_runtime_declaration_fields(self, tmp_path):
+        write_plugin(
+            tmp_path,
+            "acme_decl",
+            source=plugin_source("v1", search=True),
+            runtime={"capabilities": ["routes", "menus"]},
+        )
+        write_plugin(tmp_path, "acme_dual", source=plugin_source("v2", search=True), apps=("acme_dual_app",))
+
+        code, stdout, stderr = _run("runtime", "list", "--dir", str(tmp_path), "--json")
+        assert code == 0, stderr
+        plugins = {item["id"]: item for item in json.loads(stdout)["plugins"]}
+        assert plugins["acme_decl"]["runtime_capabilities"] == ["routes", "menus"]
+        assert plugins["acme_decl"]["requires_restart"] is False
+        assert plugins["acme_dual"]["runtime_capabilities"] == []
+        assert plugins["acme_dual"]["requires_restart"] is True
+
+        code, stdout, _stderr = _run("runtime", "list", "--dir", str(tmp_path))
+        assert code == 0
+        assert "运行时能力" in stdout and "需重启" in stdout
+        assert "routes,menus" in stdout
+
+        code, stdout, stderr = _run("runtime", "status", "acme_decl", "--dir", str(tmp_path), "--json")
+        assert code == 0, stderr
+        payload = json.loads(stdout)
+        assert payload["runtime_capabilities"] == ["routes", "menus"]
+        assert payload["requires_restart"] is False
+
+        code, stdout, _stderr = _run("runtime", "status", "acme_decl", "--dir", str(tmp_path))
+        assert code == 0
+        assert "运行时能力：routes,menus" in stdout
+        assert "需重启：否" in stdout
+
+        code, stdout, _stderr = _run("runtime", "status", "acme_dual", "--dir", str(tmp_path))
+        assert code == 0
+        assert "运行时能力：-" in stdout
+        assert "需重启：是" in stdout
 
     def test_health_json_and_human(self, tmp_path):
         _write_runtime_plugin(tmp_path)
@@ -228,6 +272,63 @@ class TestArchiveCommands:
         assert code == 0
         assert json.loads(stdout)["version"] == "0.2.0"
 
+    def test_rollback_restores_previous_version_and_keeps_enabled(self, tmp_path):
+        staging = tmp_path / "staging"
+        v1 = write_plugin(staging, "acme_cli", version="0.1.0", source=plugin_source("v1", search=True))
+        archive_v1 = build_plugin_archive(v1, tmp_path / "archives" / "acme_cli-0.1.0.xadminpkg")
+        root = tmp_path / "runtime"
+        code, _stdout, stderr = _run("runtime", "install", str(archive_v1), "--dir", str(root), "--enable", "--json")
+        assert code == 0, stderr
+
+        v2 = write_plugin(staging, "acme_cli_v2", version="0.2.0", source=plugin_source("v2", search=True))
+        (v2 / "xadmin.json").write_text(
+            (v2 / "xadmin.json").read_text(encoding="utf-8").replace('"acme_cli_v2"', '"acme_cli"'),
+            encoding="utf-8",
+        )
+        archive_v2 = build_plugin_archive(v2, tmp_path / "archives" / "acme_cli-0.2.0.xadminpkg")
+        code, _stdout, stderr = _run("runtime", "upgrade", str(archive_v2), "--dir", str(root), "--json")
+        assert code == 0, stderr
+
+        code, stdout, stderr = _run("runtime", "rollback", "acme_cli", "--dir", str(root), "--json")
+        assert code == 0, stderr
+        payload = json.loads(stdout)
+        assert payload["ok"] is True
+        assert payload["action"] == "rollback"
+        assert payload["plugin"]["enabled"] is True
+        assert payload["plugin"]["version"] == "0.1.0"
+        assert read_state(root)["enabled"] == ["acme_cli"]
+        assert "VALUE = 'v1'" in (root / "acme_cli" / "plugin.py").read_text(encoding="utf-8")
+        assert any((root / ".history" / "acme_cli").iterdir())
+
+        code, stdout, _stderr = _run("runtime", "status", "acme_cli", "--dir", str(root), "--json")
+        assert code == 0
+        status = json.loads(stdout)
+        assert status["version"] == "0.1.0"
+        assert status["state"] == "enabled"
+
+        code, stdout, _stderr = _run("runtime", "rollback", "acme_cli", "--dir", str(root))
+        assert code == 0
+        assert "[xadmin runtime rollback] acme_cli" in stdout
+        assert "版本 0.2.0" in stdout
+
+    def test_rollback_without_history_returns_structured_failure(self, tmp_path):
+        _write_runtime_plugin(tmp_path)
+        code, stdout, stderr = _run("runtime", "rollback", "acme_cli", "--dir", str(tmp_path), "--json")
+        assert code == 1
+        payload = json.loads(stdout)
+        assert payload["ok"] is False
+        assert payload["action"] == "rollback"
+        assert payload["problems"][0]["code"] == "XADM-PKG-409"
+        assert "XADM-PKG-409" in stderr
+        assert (tmp_path / "acme_cli" / "xadmin.json").is_file()
+
+    def test_rollback_unknown_plugin_returns_301(self, tmp_path):
+        code, stdout, stderr = _run("runtime", "rollback", "ghost", "--dir", str(tmp_path), "--json")
+        assert code == 1
+        payload = json.loads(stdout)
+        assert payload["problems"][0]["code"] == "XADM-PKG-301"
+        assert "XADM-PKG-301" in stderr
+
     def test_install_missing_archive_and_human_success(self, tmp_path):
         root = tmp_path / "runtime"
         code, stdout, stderr = _run(
@@ -243,3 +344,184 @@ class TestArchiveCommands:
         assert code == 0
         assert "[xadmin runtime install] acme_cli" in stdout
         assert "runtime enable acme_cli" in stdout
+
+
+class TestClearStorage:
+    @pytest.fixture(autouse=True)
+    def _memory_backend(self):
+        previous = get_storage_backend()
+        backend = InMemoryStorageBackend()
+        register_storage_backend(backend)
+        yield backend
+        register_storage_backend(previous)
+
+    @staticmethod
+    def _seed(backend, package_id="acme_cli"):
+        backend.set(package_id, "items", "a", {"v": 1})
+        backend.set(package_id, "items", "b", {"v": 2})
+        backend.set(package_id, "other", "c", {"v": 3})
+
+    def test_dry_run_counts_without_deleting(self, tmp_path, _memory_backend):
+        self._seed(_memory_backend)
+        code, stdout, stderr = _run(
+            "runtime",
+            "clear-storage",
+            "acme_cli",
+            "--dir",
+            str(tmp_path),
+            "--dry-run",
+            "--json",
+        )
+
+        assert code == 0, stderr
+        payload = json.loads(stdout)
+        assert stdout.strip().startswith("{") and stdout.strip().endswith("}")
+        assert payload["ok"] is True
+        assert payload["package_id"] == "acme_cli"
+        assert payload["collection"] is None
+        assert payload["dry_run"] is True
+        assert payload["matched"] == 3
+        assert payload["deleted"] == 0
+        assert payload["problems"] == []
+        assert _memory_backend.count_package("acme_cli") == 3
+
+    def test_requires_exact_confirm_unless_dry_run(self, tmp_path, _memory_backend):
+        self._seed(_memory_backend)
+        for extra in ((), ("--confirm", "other"), ("--confirm", "ACME_CLI")):
+            code, stdout, stderr = _run(
+                "runtime",
+                "clear-storage",
+                "acme_cli",
+                "--dir",
+                str(tmp_path),
+                *extra,
+                "--json",
+            )
+            assert code == 1
+            payload = json.loads(stdout)
+            assert payload["ok"] is False
+            assert payload["deleted"] == 0
+            assert payload["problems"][0]["code"] == "XADM-PKG-407"
+            assert "XADM-PKG-407" in stderr
+        assert _memory_backend.count_package("acme_cli") == 3
+
+    def test_clear_collection_and_all_collections(self, tmp_path, _memory_backend):
+        self._seed(_memory_backend)
+        _memory_backend.set("acme_other", "items", "a", {"v": 9})
+
+        code, stdout, stderr = _run(
+            "runtime",
+            "clear-storage",
+            "acme_cli",
+            "--collection",
+            "items",
+            "--confirm",
+            "acme_cli",
+            "--dir",
+            str(tmp_path),
+            "--json",
+        )
+        assert code == 0, stderr
+        payload = json.loads(stdout)
+        assert payload["ok"] is True
+        assert payload["collection"] == "items"
+        assert payload["dry_run"] is False
+        assert payload["matched"] == 2
+        assert payload["deleted"] == 2
+        assert _memory_backend.count_package("acme_cli", "items") == 0
+        assert _memory_backend.count_package("acme_cli", "other") == 1
+
+        code, stdout, stderr = _run(
+            "runtime",
+            "clear-storage",
+            "acme_cli",
+            "--confirm",
+            "acme_cli",
+            "--dir",
+            str(tmp_path),
+            "--json",
+        )
+        assert code == 0, stderr
+        payload = json.loads(stdout)
+        assert payload["deleted"] == 1
+        assert _memory_backend.count_package("acme_cli") == 0
+        assert _memory_backend.count_package("acme_other") == 1
+
+    def test_clear_without_plugin_dir_and_empty_is_idempotent(self, tmp_path, _memory_backend):
+        missing_dir = tmp_path / "absent_runtime"
+        code, stdout, stderr = _run(
+            "runtime",
+            "clear-storage",
+            "ghost_pkg",
+            "--confirm",
+            "ghost_pkg",
+            "--dir",
+            str(missing_dir),
+            "--json",
+        )
+        assert code == 0, stderr
+        payload = json.loads(stdout)
+        assert payload["ok"] is True
+        assert payload["matched"] == 0
+        assert payload["deleted"] == 0
+        assert not missing_dir.exists()
+
+    def test_invalid_collection_and_empty_id(self, tmp_path, _memory_backend):
+        for bad_collection in ("", "   ", "c" * 129):
+            code, stdout, stderr = _run(
+                "runtime",
+                "clear-storage",
+                "acme_cli",
+                "--collection",
+                bad_collection,
+                "--dry-run",
+                "--dir",
+                str(tmp_path),
+                "--json",
+            )
+            assert code == 1
+            payload = json.loads(stdout)
+            assert payload["ok"] is False
+            assert payload["problems"][0]["code"] == "XADM-PKG-409"
+            assert "XADM-PKG-409" in stderr
+
+        code, stdout, _stderr = _run(
+            "runtime",
+            "clear-storage",
+            "   ",
+            "--dry-run",
+            "--dir",
+            str(tmp_path),
+            "--json",
+        )
+        assert code == 1
+        assert json.loads(stdout)["problems"][0]["code"] == "XADM-PKG-102"
+
+    def test_human_output(self, tmp_path, _memory_backend):
+        self._seed(_memory_backend)
+        code, stdout, _stderr = _run(
+            "runtime",
+            "clear-storage",
+            "acme_cli",
+            "--dry-run",
+            "--dir",
+            str(tmp_path),
+        )
+        assert code == 0
+        assert "[xadmin runtime clear-storage] acme_cli" in stdout
+        assert "dry-run 命中 3 条" in stdout
+
+        code, stdout, _stderr = _run(
+            "runtime",
+            "clear-storage",
+            "acme_cli",
+            "--collection",
+            "items",
+            "--confirm",
+            "acme_cli",
+            "--dir",
+            str(tmp_path),
+        )
+        assert code == 0
+        assert "集合 items" in stdout
+        assert "已清理 2 条" in stdout

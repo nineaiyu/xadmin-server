@@ -2678,6 +2678,12 @@ msgid ""
 "posts. Please assign members to the posts first"
 msgstr ""
 
+#: approval/services/approval_flow/assignees.py:76
+msgid ""
+"Node {} has no available approver: the configured approver is the applicant. "
+"Please choose another approver or submit with another account"
+msgstr ""
+
 #: approval/services/approval_flow/assignees.py:68
 #: approval/services/approval_flow/returns.py:146
 msgid ""
@@ -2723,6 +2729,10 @@ msgstr ""
 
 #: approval/services/approval_flow/definition.py:96
 msgid "The flow was modified by someone else, please refresh and retry"
+msgstr ""
+
+#: approval/services/approval_flow/engine.py:195
+msgid "The approval flow module is disabled, unable to initiate approval"
 msgstr ""
 
 #: approval/services/approval_flow/engine.py:244
@@ -13725,6 +13735,18 @@ msgstr ""
 
 #: system/views/admin/config.py:95
 msgid "Not supported for user config"
+msgstr ""
+
+#: system/views/admin/config.py
+msgid "package_id, key and value are required"
+msgstr ""
+
+#: system/views/admin/config.py
+msgid "Unknown package settings schema: {}"
+msgstr ""
+
+#: system/views/admin/config.py
+msgid "Unknown config key: {}"
 msgstr ""
 
 #: system/views/admin/credential.py:77

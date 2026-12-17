@@ -23,9 +23,14 @@ import sys
 import threading
 import time
 from collections import deque
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+from common.core.plugin.lifecycle_host_protocol import (
+    build_host_call_response,
+    encode_host_call_response,
+)
 from common.core.plugin.sandbox import SandboxPolicy, SandboxResult
 
 #: worker 服务端脚本路径
@@ -80,6 +85,14 @@ class PersistentPluginWorker:
         self._module_file: Path | None = None
         self._module_root: Path | None = None
         self.callbacks: tuple[str, ...] = ()
+        self._host_call_handler: Callable[[str, dict[str, Any]], Any] | None = None
+        self._exchange_depth = 0
+        self._exchange_thread: int | None = None
+
+    def set_host_call_handler(self, handler: Callable[[str, dict[str, Any]], Any] | None) -> None:
+        """绑定 / 清除 worker 发起 host_call 时的宿主处理器。"""
+        with self._lock:
+            self._host_call_handler = handler
 
     # ------------------------------------------------------------ 只读状态
 
@@ -218,24 +231,35 @@ class PersistentPluginWorker:
 
     def _exchange(self, request: dict[str, Any], *, timeout_ms: int) -> dict[str, Any]:
         """发送一条 JSON lines 请求并等待对应响应（超时 / 崩溃 / 非法输出统一抛错）。"""
+        if self._exchange_depth > 0:
+            raise PersistentWorkerError(
+                f"插件 {self.package_id} 的 worker 正在执行请求（线程 {self._exchange_thread}），禁止重入调用"
+            )
         proc = self._proc
         if proc is None or proc.poll() is not None or proc.stdin is None:
             raise WorkerTransportError("插件 worker 未运行", error_type="WorkerNotRunning")
-        self._request_seq += 1
-        request_id = self._request_seq
-        payload = dict(request)
-        payload["id"] = request_id
+        self._exchange_depth += 1
+        self._exchange_thread = threading.get_ident()
         try:
-            line = json.dumps(payload, ensure_ascii=False)
-        except (TypeError, ValueError) as exc:
-            raise PersistentWorkerError(f"插件 worker 请求不可 JSON 序列化：{exc}") from exc
-        try:
-            proc.stdin.write(line + "\n")
-            proc.stdin.flush()
-        except (BrokenPipeError, OSError, ValueError) as exc:
-            self._abort()
-            raise WorkerTransportError(f"写入插件 worker 失败：{exc}") from exc
-        return self._wait_response(timeout_ms)
+            self._request_seq += 1
+            request_id = self._request_seq
+            payload = dict(request)
+            payload["id"] = request_id
+            try:
+                line = json.dumps(payload, ensure_ascii=False)
+            except (TypeError, ValueError) as exc:
+                raise PersistentWorkerError(f"插件 worker 请求不可 JSON 序列化：{exc}") from exc
+            try:
+                proc.stdin.write(line + "\n")
+                proc.stdin.flush()
+            except (BrokenPipeError, OSError, ValueError) as exc:
+                self._abort()
+                raise WorkerTransportError(f"写入插件 worker 失败：{exc}") from exc
+            return self._wait_response(timeout_ms)
+        finally:
+            self._exchange_depth -= 1
+            if self._exchange_depth == 0:
+                self._exchange_thread = None
 
     def _wait_response(self, timeout_ms: int) -> dict[str, Any]:
         deadline = time.monotonic() + timeout_ms / 1000.0
@@ -274,10 +298,26 @@ class PersistentPluginWorker:
                     f"插件 worker 输出非法 JSON：{item[:200]}",
                     error_type="WorkerProtocolError",
                 ) from exc
+            if isinstance(response, dict) and response.get("type") == "host_call":
+                self._answer_host_call(response)
+                continue
             if not isinstance(response, dict) or response.get("id") != self._request_seq:
                 self._abort()
                 raise WorkerTransportError("插件 worker 响应协议不匹配", error_type="WorkerProtocolError")
             return response
+
+    def _answer_host_call(self, message: dict[str, Any]) -> None:
+        """处理 worker 发起的 host_call：写回结果 / 错误响应并继续等待原请求。"""
+        payload = build_host_call_response(self._host_call_handler, message)
+        proc = self._proc
+        if proc is None or proc.stdin is None or proc.poll() is not None:
+            raise WorkerTransportError("插件 worker 未运行，无法回复 host_call", error_type="WorkerNotRunning")
+        try:
+            proc.stdin.write(encode_host_call_response(payload) + "\n")
+            proc.stdin.flush()
+        except (BrokenPipeError, OSError, ValueError) as exc:
+            self._abort()
+            raise WorkerTransportError(f"回复插件 worker host_call 失败：{exc}") from exc
 
     def call(self, name: str, args: list[Any] | None = None, *, adapt_arity: bool = True) -> SandboxResult:
         """调用已加载插件的生命周期回调（失败 / 超时返回 ``SandboxResult``）。"""
@@ -314,6 +354,47 @@ class PersistentPluginWorker:
                 elapsed_ms=elapsed,
                 runner=WORKER_RUNNER,
             )
+
+    def invoke(
+        self,
+        function: str,
+        args: Sequence[Any] | None = None,
+        kwargs: Mapping[str, Any] | None = None,
+    ) -> Any:
+        """调用入口模块导出的顶层函数（失败 / 超时 / 崩溃抛 ``PersistentWorkerError``）。
+
+        参数经 JSON 往返规范化（不可序列化值按 ``default=str`` 处理），返回值由 worker
+        按 JSON 序列化回传；超时 / 崩溃经 ``WorkerTransportError`` 抛出并回收进程。
+        """
+        if not isinstance(function, str) or not function:
+            raise PersistentWorkerError("插件函数名必须是非空字符串")
+        try:
+            normalized = json.loads(
+                json.dumps(
+                    {
+                        "args": list(args) if args is not None else [],
+                        "kwargs": dict(kwargs) if kwargs is not None else {},
+                    },
+                    ensure_ascii=False,
+                    default=str,
+                )
+            )
+        except (TypeError, ValueError) as exc:
+            raise PersistentWorkerError(f"插件函数 {function} 参数不可 JSON 序列化：{exc}") from exc
+        with self._lock:
+            response = self._exchange(
+                {
+                    "op": "invoke",
+                    "function": function,
+                    "args": normalized["args"],
+                    "kwargs": normalized["kwargs"],
+                },
+                timeout_ms=self._policy.timeout_ms,
+            )
+        if response.get("ok") is True:
+            return response.get("value")
+        error = response.get("error") or "未知错误"
+        raise PersistentWorkerError(f"插件函数 {function} 执行失败：{error}")
 
     def shutdown(self) -> None:
         """优雅停止 worker（尽力发送 shutdown 后等待退出，超时强杀并清理子进程）。幂等。"""

@@ -91,6 +91,21 @@ TOOL_PARAMS = {
     "--plugin-dry-run",
     "--help",
     "--version",
+    # 前端 runtime 扩展构建工具（scripts/build-runtime-extension.mjs，非 Django 命令）
+    "--out",
+    "--minify",
+    "--key-id",
+    # runtime 子命令参数由 services/xadmin_cli/runtime_cli.py 注册（不在 management/commands 扫描面）
+    "--signature-policy",
+    # xadmin dev 子命令参数由 services/xadmin_cli/dev.py 注册（不在 management/commands 扫描面）
+    "--isolated-db",
+    "--container",
+    # @xadmin/sdk 发布脚本参数（scripts/publish-sdk.mjs，非 Django 命令）
+    "--publish",
+    "--registry",
+    "--tag",
+    "--access",
+    "--skip-build",
 }
 
 # 只匹配仓库根下的 app 路径：`tests/integration/demo/...` 是测试目录，不是 app 路径

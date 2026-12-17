@@ -25,6 +25,11 @@ console script（由独立分发包 `xadmin-cli` 唯一声明，实现与 `manag
 
 ### 第 1 步：生成骨架
 
+> 可选第 0 步：`uv run python manage.py xadmin dev init --dir ./xadmin-dev` 生成最小开发工作区；
+> 或 `uv run python manage.py xadmin dev up --dir ./xadmin-dev --with-demo [--isolated-db] [--container]` 一键补齐工作区 → `migrate` /
+> `load_init_json` / 演示数据（`admin/admin123`）→ 本地子进程或独立容器启动宿主（`--isolated-db` 使用独立开发库，`xadmin dev clean` 清理；
+> `--container` 用 `xadmin-server:latest` 拉起独立容器；`--dry-run` 只看计划、`--no-serve` 只准备不启动）。
+
 ```bash
 # 完整插件（后端 CRUD 示例 + 运行时入口 plugin.py + 前端扩展页 + 种子/测试）
 uv run python manage.py xadmin package create my-notes --template fullstack --with-demo-model
@@ -63,8 +68,9 @@ uv run python manage.py xadmin package create my-notes --template widget    # �
 ### 第 2 步：本地验证（不装库、不重启）
 
 ```bash
-# 清单校验（可选，dev 也会先校验）
+# 清单校验（可选，dev 也会先校验）；--deep 追加导入边界 / 种子权限点 / 前端词条深度校验
 uv run python manage.py xadmin package validate plugins/my-notes --json
+uv run python manage.py xadmin package validate plugins/my-notes --deep --json
 
 # 校验 → 独立运行时管理器加载并启用 → 输出状态 / 扩展点贡献 / 服务 / 能力 / health，然后退出清理
 uv run python manage.py xadmin dev plugins/my-notes --once --json
@@ -85,7 +91,7 @@ uv run python manage.py xadmin dev plugins/my-notes --interval 1
   "package_id": "my_notes",
   "state": "enabled",
   "enabled": true,
-  "registered": {"services": 1, "extensions": 1, "events": 0, "capabilities": 0, "extension_points": 0, "lifecycle_hooks": 0},
+  "registered": {"services": 1, "extensions": 1, "events": 0, "capabilities": 0, "extension_points": 0, "lifecycle_hooks": 0, "routes": 0},
   "services": {"count": 1},
   "extensions": [{"point_id": "core.search.provider", "contribution_id": "my_notes.search", "priority": 0}],
   "capabilities": [],
@@ -132,9 +138,11 @@ uv run python manage.py xadmin runtime install /tmp/my_notes-0.1.0.xadminpkg --e
 ```
 
 说明：`xadmin runtime <动作>` 在**当前 CLI 进程**内完成发现 / 校验 / 加载或热更新，并把启用意图持久化到
-`<root>/.runtime-state.json`。**长驻服务进程默认启用**启动期 `sync()` + 文件轮询（`XADMIN_PLUGIN_RUNTIME_WATCH`
+`<root>/.runtime-state.json`（`auto` 探测到 DB 控制面时写 DB 期望状态，首次启用自动导入存量文件意图）。**长驻服务进程默认启用**启动期 `sync()` + 文件轮询（`XADMIN_PLUGIN_RUNTIME_WATCH`
 缺省开启，显式设 `0/false/no/off` 可关闭；pytest / `migrate` / `test` / `xadmin` / `load_init_json` 等命令自动跳过），
 因此服务运行中执行 `xadmin runtime enable/disable/reload/install/upgrade` 或修改 `plugins_runtime` 文件后自动热生效；也可由宿主显式调用 `get_runtime_host().sync()`。
+
+**运行时插件还能注册什么（`inprocess`）**：`ctx.register_route(pattern, handler, ...)` 登记进程内 HTTP 路由（权限 `route.register`，由 `RuntimePluginRouteMiddleware` 分发——位于 `ApiLoggingMiddleware` 之后、`EndMiddleware` 之前，响应经外层 CSP / 日志等响应阶段；处理器返回 `HttpResponse` 或 DRF `Response`）；`ctx.register_menu(...)` / `ctx.register_menu_provider(...)` 向 `core.menu.provider` 贡献菜单（权限 `extension.register`）；`ctx.translate(key)` 读取包根 `locales/<lang>.json` 词条；`ctx.storage` 提供 runtime 插件 JSON 存储与声明式种子（`get` / `list` / `set` / `delete` / `clear` / `seed`，读 `data.read` / 写 `data.write`，按 `package_id` 隔离；`seed(collection, items, *, key_field="key", overwrite=False)` 幂等灌入；默认内存后端，宿主可切 Django ORM 后端 `devtools_runtime_plugin_record`；`cleanup()` / 卸载不清数据，需显式 `clear` 或 `xadmin runtime clear-storage <id> --confirm <id>`；详见 [生命周期与上下文 API §六](plugin-api-reference-lifecycle.md)）。清单 `runtime.seeds`（`[{collection, file, keyField?="key", overwrite?=false}]`）在加载 / 启用 / 热更新回调前自动幂等灌入。`subprocess` 插件走声明式扩展点 / 能力代理，并可经 `xadmin_host.register_menu` / `register_route`（worker 顶层函数代理）注册静态菜单与路由；runtime 插件仍不支持 Django 模型 / 迁移（走 Django-app 形态，无迁移持久化用 `context.storage` + `runtime.seeds`）。
 
 **验收命令清单**：
 
@@ -165,8 +173,9 @@ uv run pytest plugins/my-notes/tests -q                                   # 骨�
 
 ## 三、最小权限与沙箱声明
 
-`xadmin.json` 的 `permissions` 声明插件**最小权限**；第三方包（`kind="third-party"`）只获得清单声明 +
-宿主 `trusted_permissions`，未声明的受控调用会抛 `XADM-PKG-410`。官方包（`kind="official"`）隐式拥有 `*`。
+`xadmin.json` 的 `permissions` 声明插件**最小权限**。信任等级由**宿主判定**（清单自声明的 `kind: "official"` 不参与授权）：
+仅宿主判定为 `builtin` 的内置 / 官方包（`PROJECT_DIR` 下官方清单扫描 + `XADMIN_OFFICIAL_PACKAGES` 追加）或 `allow_all` 授予 `*`；
+`verified` / `unverified` 只获得清单声明 + 宿主 `trusted_permissions`，未声明的受控调用会抛 `XADM-PKG-410`。
 
 ```json
 {
@@ -198,7 +207,7 @@ uv run pytest plugins/my-notes/tests -q                                   # 骨�
 | `capability.register` | `provide_capability` | 登记单提供方能力（adapter 模板默认声明） |
 | `sandbox.spawn` | `execute_remote` | 在子进程沙箱执行外部目标 |
 | `settings.read` / `settings.write` | 读取 / 写入宿主设置（按能力约定校验） | 使用宿主配置键时 |
-| `data.read` / `data.write` | 读写数据能力 | 访问宿主数据面时 |
+| `data.read` / `data.write` | `context.storage` 读 / 写与种子（及数据能力） | 使用 runtime 插件 JSON 存储时 |
 | `network.outbound` | 发起外部网络请求 | 调用外部 API 时 |
 | `filesystem.read` / `filesystem.write` | 读写文件 | 访问文件面时 |
 | `lifecycle.manage` | 生命周期管理能力 | 显式参与生命周期操作 |
@@ -210,9 +219,13 @@ uv run pytest plugins/my-notes/tests -q                                   # 骨�
 `circuitBreakerThreshold`（默认 `5`）、`resetMs`（默认 `30000`）、`memoryMb`（默认 `0` = 不设）、
 `cpuSeconds`（默认 `0` = 不设）。前三项正整数，后两项非负整数；未知字段 / 类型错误报 `XADM-PKG-102`。
 
-- `inprocess`：由独立线程池执行，超时后立即返回但**不能强杀线程**；适合绝大多数可信插件。
+- `inprocess`：由**有界 daemon 工作线程池**执行（按 `maxConcurrency` 懒扩容、线程数有界），超时后立即返回但**不能强杀线程**；适合绝大多数可信插件。
 - `subprocess`：真子进程 + JSON 协议，超时直接 `kill` 并回收，可选 POSIX 资源限制；此时运行时管理器不在
-  进程内导入 `plugin.py`，需通过 `PluginContext.execute_remote` 或 `SubprocessSandbox` 显式调用目标函数。
+  进程内导入 `plugin.py`，不调用 `register(ctx)`。`on_load` / `on_enable` 可返回
+  `{"extensions": [{"point_id","contribution_id","handler","priority","version","metadata","replace"}], "capabilities": [{"name","provider","version","metadata","replace"}], "events": [{"event","handler","priority"}]}`
+  声明扩展点贡献 / 能力 / 事件订阅，宿主按清单权限校验后注册代理，调用时经持久 worker `invoke` 执行入口顶层导出函数（受 `timeoutMs` 约束，
+  参数 / 返回值须 JSON 可序列化，宿主 `context` 参数被丢弃；事件 handler 收 `{name,payload,version,source}` 字典，需声明 `event.subscribe` 权限），
+  `on_disable` / `unload` 逆序撤销；服务注册面仍需 `inprocess`。
 - 熔断 / 超时 / 并发满 / 异常都返回 `SandboxResult` 而不是向宿主抛异常；提供 `fallback` 时降级为
   `ok=true, degraded=true, value=fallback`。
 
@@ -250,9 +263,9 @@ def on_unload(ctx: Any) -> None: ...
 | --- | --- | --- |
 | 本地开发 | `xadmin dev <插件目录>`（缺省监听）或 `--interval <秒>` | 文件变化（忽略 `__pycache__` / `.git` / `node_modules` / `*.pyc`）触发管理器 `reload()`，输出 `reload` 事件 |
 | 托管重载 | `xadmin runtime reload <id> --json` | 重新读取磁盘清单与 `plugin.py`；失败回滚旧版本；保留启用状态 |
-| 托管启停 | `xadmin runtime enable <id>` / `disable <id>` | 写状态文件并同步；失败回滚状态文件 |
-| 托管自动监听 | 默认开启（`XADMIN_PLUGIN_RUNTIME_WATCH=0` 可关闭） | 启动时 `sync()` + 后台轮询（默认 1 秒）；文件变化重载、状态文件变化对账 |
-| 离线包升级 | 改代码 / 提升 `version` → `package build --output ... --force` → `xadmin runtime upgrade <包> --json` | 覆盖落盘并保留启用状态；版本变化触发热更新、同版本重装触发热重载 |
+| 托管启停 | `xadmin runtime enable <id>` / `disable <id>` | 持久化启用意图并同步（状态后端 `auto`：DB 控制面可用走 DB 期望状态与代次，否则文件状态；`XADMIN_PLUGIN_RUNTIME_STATE_BACKEND` 可显式指定）；失败按后端回滚本次意图 |
+| 托管自动监听 | 默认开启（`XADMIN_PLUGIN_RUNTIME_WATCH=0` 可关闭；仅 `web` 角色启动，`XADMIN_PROCESS_ROLE` 可显式指定） | 启动时 `sync()` + 后台轮询（默认 1 秒）；文件变化或 DB 代次变化重载 / 对账；文件状态读改写经 `.runtime-state.lock` 串行化 |
+| 离线包升级 | 改代码 / 提升 `version` → `package build --output ... --force` → `xadmin runtime upgrade <包> --json` | 覆盖落盘并保留启用状态；版本变化触发热更新、同版本重装触发热重载；安装 / 升级经控制面单写者租约锁互斥（忙时 `XADM-PKG-409`） |
 | 热卸载 | `xadmin runtime disable <id>`；或删除插件目录后 `sync` | 清理注册（扩展点 / 事件 / 能力 / 服务）并卸载模块；无残留 |
 | 前端 runtime 扩展 | `await reloadRuntimeExtension(id, options?)` / `unloadRuntimeExtension(id)` | 新版本完整成功后才替换旧版本；失败保留旧版本；同 id 串行执行 |
 
@@ -263,13 +276,37 @@ def on_unload(ctx: Any) -> None: ...
 uv run python manage.py xadmin package build plugins/my-notes \
   --output /tmp/my_notes-0.1.0.xadminpkg --force
 
-# 校验归档完整性与签名（--key <Ed25519 公钥文件>）
+# 校验归档完整性与签名（--key <Ed25519 公钥文件>；也可 --trusted-keys <可信公钥目录>）
 uv run python manage.py xadmin package verify /tmp/my_notes-0.1.0.xadminpkg --key /path/to/pubkey
 
 # 安装（目标已存在需 --force）并启用 / 升级（保留启用状态）
 uv run python manage.py xadmin runtime install /tmp/my_notes-0.1.0.xadminpkg --enable --json
 uv run python manage.py xadmin runtime upgrade /tmp/my_notes-0.2.0.xadminpkg --json
+
+# 可信公钥目录（默认 <BASE_DIR>/extensions/trusted_keys/*.pub）与签名策略
+# 生产语义默认 signed-only；测试 / DEBUG 环境默认 allow-unsigned；生产安装未签名包需显式 allow-unsigned
+XADMIN_PACKAGE_SIGNATURE_POLICY=signed-only uv run python manage.py xadmin runtime upgrade /tmp/my_notes-0.2.0.xadminpkg \
+  --trusted-keys /path/to/trusted_keys --json
+
+# 目标宿主兼容性检查 / 归属反查（按包 id / app / 模块 / 权限 / 路由 / 契约）
+uv run python manage.py xadmin package check --host 5.1.1 --json
+uv run python manage.py xadmin package why my_notes --json
 ```
+
+签名策略：`XADMIN_PACKAGE_SIGNATURE_POLICY` 取 `signed-only`（拒绝未签名归档，`XADM-PKG-403`）/ `allow-unsigned`
+（放行未签名；带签名归档仍必须验签通过）；也可用 `--signature-policy` 单次覆盖。**默认值按环境判定**（`DEFAULT_SIGNATURE_POLICY = "signed-only"`）：
+优先级 ① 环境变量合法值 → ② Django settings 同名属性合法值 → ③ pytest 环境 `allow-unsigned` → ④ Django `DEBUG` / `DEBUG_DEV` 为真 `allow-unsigned` →
+⑤ 生产语义（两者均假）`signed-only` → ⑥ 无 Django 配置的独立脚本 `signed-only`；非法值告警忽略继续后续优先级。
+生产部署如需安装未签名 `.xadminpkg` 必须显式配置 `XADMIN_PACKAGE_SIGNATURE_POLICY=allow-unsigned`。`--key` 优先于可信公钥目录；
+带签名归档无 `--key` 且无可信公钥仍 `XADM-PKG-403`。HTTP `install/upgrade` 自动使用可信公钥目录与签名策略（不接受本地路径）。
+
+**第三方前端扩展发布路径**：runtime 扩展源码目录（含 `xadmin.extension.json` 与入口 / 样式 / 词条）用
+`pnpm build:runtime-extension <source-dir> --out <out-dir> [--version x.y.z] [--minify] [--sign-key <pem>] [--key-id <id>] [--json]`
+构建出 `<out-dir>/<id>/<version>/` 的 `xadmin.extension.json` / `entry.js` / `style.css` / `locales/*.json` 产物（清单 `entry` 重写为 `entry.js`、
+`files` 重算 SHA-256、可 Ed25519 签名）；把 `<out-dir>/<id>/<version>/` 交给宿主扩展资产目录 / 索引即可被 `loadRuntimeExtension` 加载。
+`@xadmin/sdk` 另有自包含构建 `pnpm build:sdk:bundle`（输出 `dist-bundle/` 的 `index.js` + `style.css` + **自包含** `index.d.ts`；
+`build-sdk-types.mjs` 生成并校验类型、`pnpm verify:sdk:package` 校验发布包内容；实际 npm 发布仍需 registry 凭据与包名归属确认），
+细节与边界见 [前端 SDK API 参考](plugin-api-reference-frontend.md) §一。
 
 版本升级纪律：
 
@@ -289,8 +326,13 @@ uv run python manage.py xadmin runtime upgrade /tmp/my_notes-0.2.0.xadminpkg --j
 | `state="failed"`，错误含 `XADM-PKG-409` 或 `PluginLoadError` | `plugin.py` 导入失败、回调抛错 / 超时 / 熔断，或回调缺权限抛 `XADM-PKG-410` | 查看 stderr / `problems`；补 `permissions` 声明；检查回调逻辑与沙箱超时 |
 | `runtime enable` 报 `XADM-PKG-301` | 插件 id 不在运行时根目录（或目录下无直接 `xadmin.json` / 清单非法） | 确认 `<root>/<package_id>/xadmin.json` 与 `xadmin runtime list --json` |
 | `runtime` 报 `XADM-PKG-203/206/207` | `requires` 依赖缺失 / host 或 SDK 区间不匹配 / 依赖成环 | 补齐依赖插件、修正 `host` / `sdk.backend`、打破环 |
-| `runtime install` 报 `XADM-PKG-409` | 目标已存在且未 `--force`，或状态文件 / 替换失败 | 升级用 `runtime upgrade`；重装加 `--force` |
-| `runtime install/upgrade` 报 `XADM-PKG-401/402/403` | 归档损坏 / 校验和或 sbom 不一致 / 签名或密钥失败 | 重建归档；核对 `--key` 公钥与签名私钥 |
+| `runtime install` / `package install` / `upgrade` / `remove` / `purge` 报 `XADM-PKG-409` | 目标已存在且未 `--force`、状态文件 / 替换失败，或插件控制面单写者写锁被其他操作占用（租约默认 300s） | 升级用 `runtime upgrade`；重装加 `--force`；写锁忙时等待前序安装 / 升级结束后重试（dry-run 不取锁） |
+| `package validate --deep` 报 `XADM-PKG-501` | 包源码模块级 import 了宿主内部 app 或 `common.core.*` 内部路径（或源码语法错误） | 改用 `xadmin.sdk` / `common.plugin_sdk` / `common.core.modules` 公开面；函数 / 类内延迟导入豁免 |
+| `package validate --deep` 报 `XADM-PKG-502` / `503` | 种子目录 / JSON 结构 / 权限点 `path` / 模块菜单声明对不上；或前端扩展目录缺源码、`zh-CN`↔`en` 词条键不对称 | 补齐 `seeds/` 与菜单声明；前端扩展放页面源码并对称补齐中英词条 |
+| 升级到 DB 状态后端后启用列表不符预期 | DB 控制面首次使用会自动导入存量 `.runtime-state.json`（置 `state_imported`）；DB 已有状态行时只置标记不覆盖，以 DB 为准 | 查看 `sync()` 载荷 `state_imported` / `migrated_from_file`；重新 `runtime enable` 写入 DB，或 Python 侧 `import_file_state(root, force=True)` 强制重导 |
+| `runtime install/upgrade` 报 `XADM-PKG-401/402/403` | 归档损坏 / 校验和或 sbom 不一致 / 签名或密钥失败；或策略为 `signed-only`（生产语义默认）但归档未签名 | 重建归档；核对 `--key` / `--trusted-keys` 与签名私钥；未签名包需签名，或生产环境显式配置 `XADMIN_PACKAGE_SIGNATURE_POLICY=allow-unsigned` |
+| 子进程插件 `on_load` / `on_enable` 返回声明未生效或调用失败 | 声明字段非法 / 缺权限 / 返回值或参数不可 JSON 序列化 / 宿主 `context` 参数被丢弃 | 按 §三 声明格式返回；补齐清单 `permissions`；只传 JSON 可序列化参数与返回值 |
+| 非超管官方包权限不足 | 清单 `kind="official"` 不再授予 `*`；包未被宿主判定为 `builtin` | 补齐清单 `permissions`，或由宿主扫描官方清单 / 配置 `XADMIN_OFFICIAL_PACKAGES` 追加官方 id |
 | `xadmin dev` 后插件未在长驻服务生效 | 服务进程显式关闭了 watcher（`XADMIN_PLUGIN_RUNTIME_WATCH=0`），或服务与 CLI 指向不同 `XADMIN_PLUGIN_RUNTIME_DIR` | 取消禁用并确认根目录一致，或由宿主调用 `get_runtime_host().sync()` |
 | 修改 `plugins_runtime` 文件后服务未重载 | 显式关闭 `XADMIN_PLUGIN_RUNTIME_WATCH=0`，或改动在忽略目录（`__pycache__` 等） | 开启 watcher 或手动 `runtime reload <id>` |
 | 路线 A：菜单不出现 / 接口 404 | 未重启进程或 `XADMIN_APPS` 未写入 | `xadmin package list --json` 看 `registered`；重启服务进程 |
@@ -300,7 +342,8 @@ uv run python manage.py xadmin runtime upgrade /tmp/my_notes-0.2.0.xadminpkg --j
 **问题码速查**：`001` 参数/写盘/未知子命令；`101` 清单缺失或坏 JSON；`102` 类型/必填/未知字段；
 `103` 身份/版本区间/权限名/sandbox 枚举非法；`201`/`202` 包 id 或模块/app 重复；`203`/`204`/`205` 依赖问题；
 `206`/`207` 兼容区间不满足 / 依赖成环；`301` 目标不存在；`401`/`402`/`403` 归档 / 校验和 / 签名失败；
-`409` 操作失败 / 目标冲突；`410` 插件越权（缺权限）。
+`409` 操作失败 / 目标冲突 / 控制面写锁忙；`410` 插件越权（缺权限）；
+`501` 导入边界违规或源码语法错误；`502` 种子 / 权限点对账问题；`503` 前端贡献 / 词条问题。
 
 ## 七、与既有文档的分工
 
@@ -309,7 +352,8 @@ uv run python manage.py xadmin runtime upgrade /tmp/my_notes-0.2.0.xadminpkg --j
 | **本文** `plugin-quickstart.md` | 三步接入指南：模板创建 → 本地调试 → 安装/托管启用、权限沙箱、热更新与排障 | 第一次接入 / 新插件起手 |
 | [plugin-15min.md](plugin-15min.md) | **15 分钟全流程**：装包落库、`generate_crud --plugin`、前端页、审批终态回写、AI 受限动作、仓外插件安装与回滚 | 需要完整 CRUD / 业务模板 / 上架 |
 | [plugin-development.md](plugin-development.md) | **机制与边界**：契约注入、应用级扩展点、模块声明与六层裁剪、发行预设、种子决策树 | 要理解「为什么这么设计」 |
-| [plugin-limitations-and-roadmap.md](plugin-limitations-and-roadmap.md) | **已知限制、验证边界与遗留待办**：能力边界、专项实机验证结论、待决策项与复跑命令 | 评估限制 / 查未验证面与待办 |
+| [plugin-limitations-and-roadmap.md](plugin-limitations-and-roadmap.md) | **已知限制与能力边界**：进程内 / 子进程 / 快照 / watcher / 前端 / 存储 / 扩展点等客观限制 | 评估限制 / 查边界 |
+| [plugin-verification-and-roadmap.md](plugin-verification-and-roadmap.md) | **专项验证、待办与复跑命令**：实机验证结论、待决策项、覆盖空白与复跑命令 | 查未验证面与待办 |
 | [plugin-framework.md](../architecture/plugin-framework.md) | **架构设计**：内核五层、关键流程、安全边界、兼容策略 | 二次开发框架 / 排障定位层 |
 | [plugin-api-reference.md](plugin-api-reference.md) / [plugin-api-reference-lifecycle.md](plugin-api-reference-lifecycle.md) / [plugin-api-reference-cli.md](plugin-api-reference-cli.md) / [plugin-api-reference-frontend.md](plugin-api-reference-frontend.md) | **API 与命令参考**（四篇）：后端 SDK 签名、沙箱 / 权限 / 清单 / 问题码；生命周期、隔离导入、持久 worker 与全文件快照；CLI（含独立 `xadmin-cli`）、HTTP 管理端点、环境变量 / watcher 指标与浸泡脚本；前端 `@xadmin/sdk`、取消语义、词条与动态扩展点 | 查参数 / 查签名 / 查错误码 |
 | [recipes.md](recipes.md) / [secondary-dev-quickref.md](secondary-dev-quickref.md) | 逐条任务处方 / 场景到权威入口索引 | 做具体改造时 |

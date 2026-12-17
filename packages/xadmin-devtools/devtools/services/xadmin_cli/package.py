@@ -27,6 +27,7 @@ from common.core.package import (
 )
 from common.plugin_sdk import PLUGIN_SDK_VERSION
 
+from ..package_deep_check import check_package_deep, find_package_matches
 from .output import CliResult, format_problem, format_table, problem_to_dict, problems_to_error_lines
 from .package_create import run_create
 
@@ -102,6 +103,8 @@ def _show_lines(dto: dict[str, Any], schema_summary: dict[str, Any] | None = Non
         f"宿主约束：{dto['host'] or '-'}",
         f"SDK：backend={sdk['backend'] or '-'}，frontend={sdk['frontend'] or '-'}",
         f"前端：{dto['frontend']['package'] or '-'}（{dto['frontend']['mode']}）",
+        f"运行时能力：{','.join(str(cap) for cap in dto['runtime']['capabilities']) or '-'}",
+        f"需重启：{'是' if dto['runtime']['requiresRestart'] else '否'}",
         f"APPS：{','.join(str(app) for app in dto['apps']) or '-'}",
         f"已注册：{'是' if dto['registered'] else '否'}",
     ]
@@ -136,7 +139,8 @@ def _settings_schema_summary(record: Any) -> dict[str, Any] | None:
     if not manifest.backend.settings_schema:
         return None
     try:
-        return package_settings_schema_summary(manifest)
+        summary: dict[str, Any] = package_settings_schema_summary(manifest)
+        return summary
     except SettingsSchemaError as exc:
         return {
             "path": manifest.backend.settings_schema,
@@ -172,7 +176,7 @@ def run_show(options: dict[str, Any]) -> CliResult:
     return result
 
 
-def _validate_single_path(raw_path: str, host: str) -> tuple[list[Problem], int]:
+def _validate_single_path(raw_path: str, host: str, *, deep: bool = False) -> tuple[list[Problem], int]:
     try:
         manifest = load_package_manifest(raw_path)
     except PackageManifestError as exc:
@@ -189,23 +193,52 @@ def _validate_single_path(raw_path: str, host: str) -> tuple[list[Problem], int]
         )
         for problem in problems
     ]
+    if deep:
+        mapped.extend(check_package_deep(manifest))
     return mapped, 1
 
 
 def run_validate(options: dict[str, Any]) -> CliResult:
     host = _resolve_host(options)
     raw_path = options.get("path")
+    deep = bool(options.get("deep"))
     if raw_path:
-        problems, checked = _validate_single_path(str(raw_path), host)
+        problems, checked = _validate_single_path(str(raw_path), host, deep=deep)
         target_label = str(raw_path)
     else:
         records = discover_package_records()
         problems = validate_package_registry(records, host_version=host)
         checked = len(records)
         target_label = "注册表"
-    payload = {
+        deep = False
+    payload: dict[str, Any] = {
         "ok": not problems,
         "checked": checked,
+        "problems": [problem_to_dict(problem) for problem in problems],
+    }
+    if deep:
+        payload["deep"] = True
+    result = CliResult(payload=payload, exit_code=0 if not problems else 1)
+    result.error_lines.extend(problems_to_error_lines(problems))
+    if not options.get("json_output"):
+        status = "通过" if not problems else "失败"
+        note = "，深度校验" if deep else ""
+        result.lines.append(
+            f"[xadmin package validate] {target_label}：校验 {checked} 个，问题 {len(problems)} 个（{status}{note}）"
+        )
+    return result
+
+
+def run_check(options: dict[str, Any]) -> CliResult:
+    host = _resolve_host(options)
+    records = discover_package_records()
+    problems = validate_package_registry(records, host_version=host)
+    registered = sum(1 for record in records if record.registered)
+    payload = {
+        "ok": not problems,
+        "host": host,
+        "checked": len(records),
+        "registered": registered,
         "problems": [problem_to_dict(problem) for problem in problems],
     }
     result = CliResult(payload=payload, exit_code=0 if not problems else 1)
@@ -213,8 +246,37 @@ def run_validate(options: dict[str, Any]) -> CliResult:
     if not options.get("json_output"):
         status = "通过" if not problems else "失败"
         result.lines.append(
-            f"[xadmin package validate] {target_label}：校验 {checked} 个，问题 {len(problems)} 个（{status}）"
+            f"[xadmin package check] 宿主 {host or '-'}：检查 {len(records)} 个包（已注册 {registered}），"
+            f"问题 {len(problems)} 个（{status}）"
         )
+    return result
+
+
+def run_why(options: dict[str, Any]) -> CliResult:
+    query = str(options.get("name") or "").strip()
+    matches = find_package_matches(discover_package_records(), query)
+    if not matches:
+        problem = Problem(code="XADM-PKG-301", message=f"未找到匹配：{query}", package=query)
+        payload: dict[str, Any] = {
+            "ok": False,
+            "query": query,
+            "count": 0,
+            "matches": [],
+            "problems": [problem_to_dict(problem)],
+        }
+        result = CliResult(payload=payload, exit_code=1)
+        result.error_lines.append(format_problem(problem))
+        if not options.get("json_output"):
+            result.lines.append(f"[xadmin package why] 未找到匹配：{query}")
+        return result
+    payload = {"ok": True, "query": query, "count": len(matches), "matches": matches}
+    result = CliResult(payload=payload)
+    if not options.get("json_output"):
+        result.lines.append(f"[xadmin package why] {query}：命中 {len(matches)} 项")
+        for item in matches:
+            result.lines.append(
+                f"  {item['package']}@{item['version']} [{item['kind']}] {item['id']}：{item['detail']}"
+            )
     return result
 
 
@@ -400,6 +462,8 @@ _HANDLERS: dict[str, Callable[[dict[str, Any]], CliResult]] = {
     "list": run_list,
     "show": run_show,
     "validate": run_validate,
+    "check": run_check,
+    "why": run_why,
     "settings": run_settings,
     "create": run_create,
     "contracts": run_contracts,

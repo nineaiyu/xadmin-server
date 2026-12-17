@@ -27,6 +27,7 @@ from common.core.modelset import (
     RecycleBinAction,
 )
 from common.core.modelset.batch import normalize_pks
+from common.core.modules import menu_module_info_map
 from common.core.pagination import DynamicPageNumber
 from common.core.response import ApiResponse
 from common.core.url_inventory import get_all_url_dict
@@ -84,6 +85,15 @@ class MenuViewSet(
     select_related_fields = ("meta",)
     # 批量更新白名单：批量启停（与行内启停同一字段口径，逐项走序列化器校验）
     batch_update_fields = ("is_active",)
+
+    def get_serializer_context(self) -> Any:
+        """列表/详情附带菜单模块归属标注（模块裁剪展示，与运行期隐藏口径同源）。"""
+        context = super().get_serializer_context()
+        if getattr(self, "action", None) in ("list", "retrieve"):
+            context["menu_module_map"] = menu_module_info_map(
+                Menu.objects.values_list("pk", "parent_id", "menu_type", "name", "path")
+            )
+        return context
 
     @extend_schema(
         request=OpenApiRequest(

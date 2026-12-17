@@ -13,6 +13,14 @@
 - ``ai.services.actions.ai_registry`` 的 ``ai.action.<key>`` ↔ ``core.ai.action``
 - ``approval.services.approval_flow.biz`` 的 ``approval.biz_renderer.<biz_type>``
   ↔ ``core.approval.biz_renderer``
+
+成熟度分级（``stability``）：已由宿主真实业务消费点消费并带守护测试的点标记 ``stable``
+（``core.lifecycle.hook`` → 生命周期事件广播；``core.search.provider`` → 全局搜索；
+``core.menu.provider`` → 用户路由菜单树；``core.approval.biz_renderer`` → 审批实例业务摘要；
+``core.http.interceptor`` → HTTP 中间件拦截；``core.auth.policy`` → 运行时权限判定；
+``core.data.export_formatter`` → 同步/异步导出自定义格式；``core.ai.action`` → AI 动作注册表；
+``core.notification.channel`` → 插件通知渠道渲染与投递）。``core.notification.channel`` 不扩
+``BACKEND`` 枚举：贡献在消费侧经动态渠道解析（``PluginBackend``）走通渲染、订阅渠道清单与投递。
 """
 
 from typing import Any
@@ -40,9 +48,11 @@ _STANDARD_SPECS: tuple[ExtensionPointSpec, ...] = (
         category="lifecycle",
         description="插件生命周期钩子（install / enable / disable / uninstall / upgrade 等阶段）",
         error_policy="isolate",
+        stability="stable",
         metadata={
             "hooks": ["install", "enable", "disable", "uninstall", "upgrade"],
             "contract": "provider(hook, context=None)",
+            "consumers": ["common.core.plugin.lifecycle_events"],
         },
     ),
     ExtensionPointSpec(
@@ -51,18 +61,33 @@ _STANDARD_SPECS: tuple[ExtensionPointSpec, ...] = (
         category="security",
         description="认证 / 授权策略扩展（任一贡献显式拒绝即拒绝，返回 None 表示弃权）",
         error_policy="collect",
+        stability="stable",
         metadata={
             "decision_values": ["allow", "deny", "abstain"],
             "contract": "provider(subject, action, resource, context=None) -> bool | None",
+            "context_keys": ["request", "view"],
+            "permission_note": "任一贡献显式返回 False / 'deny' 即拒绝（含超管与白名单请求）；"
+            "True / 'allow' / None / 'abstain' 不拒绝；贡献异常隔离",
+            "consumers": ["common.core.permission.IsAuthenticated"],
         },
     ),
     ExtensionPointSpec(
         point_id=SEARCH_PROVIDER_POINT,
         version="1",
         category="search",
-        description="全局搜索提供方（按查询返回命中项，多个提供方结果合并）",
+        description="全局搜索提供方（按查询返回命中分组，合并到内置分组之后）",
         error_policy="isolate",
-        metadata={"contract": "provider(query, context=None) -> iterable"},
+        stability="stable",
+        metadata={
+            "contract": "provider(query, context=None) -> iterable[group]",
+            "result_schema": {
+                "group": "dict(key, label, route, items, search_field?, total?)",
+                "item": "dict(pk, text, meta)",
+            },
+            "context_keys": ["user", "scope", "permission_data", "request"],
+            "permission_note": "页面权限门与数据权限门由提供方自行负责，宿主仅做结构校验与异常隔离",
+            "consumers": ["system.search.run_global_search"],
+        },
     ),
     ExtensionPointSpec(
         point_id=EXPORT_FORMATTER_POINT,
@@ -70,15 +95,69 @@ _STANDARD_SPECS: tuple[ExtensionPointSpec, ...] = (
         category="data",
         description="数据导出格式器（把数据集导出为指定格式的字节流 / 文件对象）",
         error_policy="isolate",
-        metadata={"contract": "provider(dataset, options=None, context=None) -> bytes | stream"},
+        stability="stable",
+        metadata={
+            "contract": "provider(dataset, options=None, context=None) -> bytes | stream",
+            "metadata_keys": ["format", "mime", "suffix"],
+            "context_keys": ["format", "request", "user"],
+            "dataset_schema": {
+                "queryset": "filtered queryset",
+                "rows": "iterable[dict]（逐行序列化结果，与内置导出同源）",
+                "fields": "list[str]（渲染字段名）",
+                "titles": "list[str]（列标题）",
+                "model": "model class | None",
+                "request": "HttpRequest",
+            },
+            "result_schema": "bytes | bytearray | file-like(has read) | iterable[bytes]",
+            "permission_note": "仅当 type 不是内置 xlsx/csv 且贡献 metadata.format（缺省用 contribution_id）"
+            "匹配时消费；provider 异常返回可读 400 错误，不回落内置格式；同步 / 异步导出同一链路",
+            "consumers": [
+                "common.core.modelset.import_export.streaming.render_custom_export_response",
+                "task.services._export.export_file_suffix",
+                "task.services._export.mime_type_for",
+            ],
+        },
     ),
+    # 渠道枚举（BACKEND）是序列化契约、运行期不扩枚举；扩展点贡献经动态解析走通渲染与投递。
     ExtensionPointSpec(
         point_id=NOTIFICATION_CHANNEL_POINT,
         version="1",
         category="notification",
-        description="通知渠道扩展（渲染与投递通知；对应能力名前缀 notification.channel.）",
+        description="通知渠道扩展（声明插件通知渠道并走渲染与投递；对应能力名前缀 notification.channel.）",
         error_policy="isolate",
-        metadata={"capability_prefix": "notification.channel.", "contract": "provider(notice, context=None)"},
+        stability="stable",
+        metadata={
+            "capability_prefix": "notification.channel.",
+            "contract": "provider(notice, context=None)",
+            "metadata_keys": [
+                "code",
+                "label",
+                "renderer",
+                "html",
+                "account_field",
+                "enable_setting",
+                "user_selectable",
+            ],
+            "notice_schema": {
+                "users": "list[User]（收件人列表）",
+                "message_type": "str（消息类型，如 DifferentCityLoginMessage）",
+                "msg": "dict(subject, message)（该渠道渲染后的正文）",
+                "code": "str（渠道 code）",
+            },
+            "context_keys": ["code", "message_type", "contribution_id"],
+            "result_schema": "忽略返回值（None 或任意对象均不参与投递判断）",
+            "permission_note": "metadata.code 必填（正则 ^[a-z][a-z0-9_]*$，不得与内置渠道或已登记能力冲突，"
+            "否则跳过并告警）；renderer 缺省 get_text_msg，方法不存在时告警回退 get_common_msg；"
+            "渠道规格合并进 all_channel_specs()（每次调用实时读取，卸载即生效）；"
+            "provider 异常由宿主按渠道隔离，不影响其他渠道",
+            "consumers": [
+                "notifications.backends.specs.all_channel_specs",
+                "notifications.backends.resolve_backend",
+                "notifications.notifications.Message.get_backend_msg_mapper",
+                "notifications.notifications.Message.send_msg",
+                "notifications.views.notifications.MsgSubscriptionBackend.backends",
+            ],
+        },
     ),
     ExtensionPointSpec(
         point_id=AI_ACTION_POINT,
@@ -86,7 +165,28 @@ _STANDARD_SPECS: tuple[ExtensionPointSpec, ...] = (
         category="ai",
         description="AI 受限动作扩展（声明参数 / 权限 / 审批；对应能力名前缀 ai.action.）",
         error_policy="isolate",
-        metadata={"capability_prefix": "ai.action.", "contract": "provider(params, context=None)"},
+        stability="stable",
+        metadata={
+            "capability_prefix": "ai.action.",
+            "contract": "provider(params, context=None) -> dict(ok, detail?, data?)",
+            "metadata_keys": [
+                "key",
+                "label",
+                "description",
+                "params",
+                "modules",
+                "required_visits",
+                "requires_approval",
+                "available",
+                "catalog",
+                "validate",
+            ],
+            "context_keys": ["user", "key", "contribution_id"],
+            "result_schema": {"result": "dict(ok: bool, detail?: str, data?: dict)"},
+            "permission_note": "贡献规格合并进 action_specs()（每次调用实时叠加，卸载即生效）；"
+            "与声明 / 运行期登记 key 冲突 fail-fast；provider 异常隔离并返回可读失败结果",
+            "consumers": ["ai.services.actions.ai_registry.action_specs"],
+        },
     ),
     ExtensionPointSpec(
         point_id=APPROVAL_BIZ_RENDERER_POINT,
@@ -94,18 +194,35 @@ _STANDARD_SPECS: tuple[ExtensionPointSpec, ...] = (
         category="approval",
         description="审批业务渲染器（按 biz_type 渲染业务单；对应能力名前缀 approval.biz_renderer.）",
         error_policy="isolate",
+        stability="stable",
         metadata={
             "capability_prefix": "approval.biz_renderer.",
-            "contract": "provider(instance, context=None)",
+            "contract": "provider(instance, context=None) -> dict",
+            "metadata_keys": ["biz_type"],
+            "context_keys": ["biz_type"],
+            "result_schema": {
+                "summary": "dict(type, label, title, status, fields, missing)",
+            },
+            "permission_note": "仅在宿主能力注册表未登记同名渲染器时作为回退消费，异常隔离并按不可达降级",
+            "consumers": ["approval.services.approval_flow.biz.biz_summary"],
         },
     ),
     ExtensionPointSpec(
         point_id=MENU_PROVIDER_POINT,
         version="1",
         category="menu",
-        description="动态菜单提供方（在种子菜单之上补充运行期菜单项）",
+        description="动态菜单提供方（在种子菜单树之上补充运行期菜单节点）",
         error_policy="isolate",
-        metadata={"contract": "provider(user, context=None) -> iterable"},
+        stability="stable",
+        metadata={
+            "contract": "provider(user, context=None) -> iterable[node]",
+            "result_schema": {
+                "node": "dict(name, path, meta, pk?, component?, children?, count?)",
+            },
+            "context_keys": ["user"],
+            "permission_note": "菜单可见性由提供方按 user 自行判定，宿主仅做结构校验与异常隔离",
+            "consumers": ["system.views.user.routes.UserRoutesAPIView"],
+        },
     ),
     ExtensionPointSpec(
         point_id=HTTP_INTERCEPTOR_POINT,
@@ -113,12 +230,25 @@ _STANDARD_SPECS: tuple[ExtensionPointSpec, ...] = (
         category="http",
         description="HTTP 请求 / 响应拦截器（鉴权、审计、头改写等横切逻辑）",
         error_policy="isolate",
-        metadata={"contract": "provider(request, context=None)"},
+        stability="stable",
+        metadata={
+            "contract": "provider(request, context=None)",
+            "context_keys": ["phase", "response"],
+            "phase_values": ["request", "response"],
+            "permission_note": "请求阶段返回 HttpResponse 即短路返回；响应阶段可原地修改 response 或返回新的 "
+            "HttpResponse 替换；贡献异常由宿主隔离，不影响主链路",
+            "consumers": ["server.middleware.RuntimePluginHttpInterceptorMiddleware"],
+        },
     ),
 )
 
 #: 标准扩展点声明映射（point_id → 声明快照；供文档 / CLI 枚举）
 STANDARD_EXTENSION_POINTS: dict[str, ExtensionPointSpec] = {spec.point_id: spec for spec in _STANDARD_SPECS}
+
+#: 已接线到宿主消费点的稳定标准扩展点集合（其余标准点为 experimental）
+STABLE_EXTENSION_POINTS: frozenset[str] = frozenset(
+    point_id for point_id, spec in STANDARD_EXTENSION_POINTS.items() if spec.stability == "stable"
+)
 
 
 def restore_standard_point(registry: ExtensionPointRegistry, point_id: str) -> bool:
@@ -137,6 +267,7 @@ def restore_standard_point(registry: ExtensionPointRegistry, point_id: str) -> b
         error_policy=spec.error_policy,
         metadata=dict(spec.metadata),
         replace=existing is not None,
+        stability=spec.stability,
     )
     return True
 
@@ -157,6 +288,7 @@ def describe_standard_points() -> dict[str, dict[str, Any]]:
             "category": spec.category,
             "description": spec.description,
             "error_policy": spec.error_policy,
+            "stability": spec.stability,
             "metadata": dict(spec.metadata),
         }
         for point_id, spec in sorted(STANDARD_EXTENSION_POINTS.items())

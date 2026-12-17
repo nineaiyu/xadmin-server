@@ -121,6 +121,7 @@ class TestMigrationParity:
         assert set(sync.AUDIT_SKIP_PREFIXES) == {
             "api/chat/",
             "api/xadmin/plugins",
+            "api/xadmin/extensions-admin",
             "api-docs/",
             "api/flower/",
             "api/system/global-search",

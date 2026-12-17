@@ -19,6 +19,8 @@ from common.core.package import (
     ModuleFrontendDeclaration,
     PackageManifest,
     PackageManifestError,
+    RuntimeDeclaration,
+    RuntimeSeedDeclaration,
     SandboxDeclaration,
     load_package_manifest,
     manifest_to_dict,
@@ -770,3 +772,166 @@ class TestPermissionsAndSandboxDeclaration:
             "seeds",
             "data",
         }
+
+
+class TestRuntimeDeclaration:
+    def test_loads_capabilities_in_declared_order_and_round_trips(self, tmp_path):
+        payload = _minimal(runtime={"capabilities": ["menus", "routes", "storage"], "requiresRestart": True})
+        manifest = load_package_manifest(_write_manifest(tmp_path / "runtime", payload))
+
+        assert manifest.runtime == RuntimeDeclaration(
+            capabilities=("menus", "routes", "storage"),
+            requires_restart=True,
+        )
+        data = manifest_to_dict(manifest)
+        assert data["runtime"] == {"capabilities": ["menus", "routes", "storage"], "requiresRestart": True}
+        assert load_package_manifest(_write_manifest(tmp_path / "runtime", data)) == manifest
+
+    def test_default_runtime_is_omitted_from_serialization(self, tmp_path):
+        plain = load_package_manifest(_write_manifest(tmp_path / "plain", _minimal()))
+        assert plain.runtime == RuntimeDeclaration()
+        assert plain.runtime.is_default is True
+        assert "runtime" not in manifest_to_dict(plain)
+
+        sparse = load_package_manifest(
+            _write_manifest(tmp_path / "sparse", _minimal(runtime={"capabilities": [], "requiresRestart": False}))
+        )
+        assert sparse.runtime == RuntimeDeclaration()
+        assert "runtime" not in manifest_to_dict(sparse)
+
+    def test_sparse_runtime_serialization_round_trips(self, tmp_path):
+        for runtime in ({"requiresRestart": True}, {"capabilities": ["i18n", "hooks"]}):
+            manifest = load_package_manifest(_write_manifest(tmp_path / "sparse_rt", _minimal(runtime=runtime)))
+            data = manifest_to_dict(manifest)
+            assert data["runtime"] == runtime
+            assert load_package_manifest(_write_manifest(tmp_path / "sparse_rt", data)) == manifest
+
+    @pytest.mark.parametrize(
+        ("runtime", "message"),
+        [
+            ([], "runtime 必须是 JSON 对象"),
+            ("routes", "runtime 必须是 JSON 对象"),
+            ({"unknown": 1}, "未知字段"),
+            ({"requiresRestart": "yes"}, "requiresRestart 必须是布尔值"),
+            ({"requiresRestart": 1}, "requiresRestart 必须是布尔值"),
+            ({"capabilities": "routes"}, "runtime.capabilities 必须是字符串数组"),
+            ({"capabilities": ["routes", 1]}, r"runtime\.capabilities\[1\] 必须是字符串"),
+            ({"capabilities": ["bogus"]}, "仅支持"),
+            ({"capabilities": ["routes", " routes "]}, "重复声明"),
+            ({"capabilities": ["models"]}, "Django-app 形态"),
+            ({"capabilities": ["migrations"]}, "Django-app 形态"),
+        ],
+    )
+    def test_invalid_runtime_raises_102(self, tmp_path, runtime, message):
+        directory = _write_manifest(tmp_path / "bad_runtime", _minimal(runtime=runtime))
+
+        with pytest.raises(PackageManifestError, match=message) as exc_info:
+            load_package_manifest(directory)
+
+        assert exc_info.value.code == "XADM-PKG-102"
+
+    def test_validate_accepts_valid_runtime(self):
+        manifest = _manifest(runtime=RuntimeDeclaration(capabilities=("routes", "frontend"), requires_restart=True))
+        assert validate_package_manifest(manifest) == []
+
+    def test_validate_reports_invalid_runtime(self):
+        unknown = _manifest(runtime=RuntimeDeclaration(capabilities=("bogus",)))
+        problems = validate_package_manifest(unknown)
+        assert "XADM-PKG-102" in _codes(problems)
+        assert any("仅支持" in problem.message for problem in problems)
+
+        duplicate = _manifest(runtime=RuntimeDeclaration(capabilities=("routes", "routes")))
+        assert any("重复声明" in problem.message for problem in validate_package_manifest(duplicate))
+
+        for capability in ("models", "migrations"):
+            unsupported = _manifest(runtime=RuntimeDeclaration(capabilities=(capability,)))
+            problems = validate_package_manifest(unsupported)
+            assert "XADM-PKG-102" in _codes(problems)
+            assert any("Django-app 形态" in problem.message for problem in problems)
+
+        bad_flag = _manifest(runtime=RuntimeDeclaration(requires_restart="yes"))  # type: ignore[arg-type]
+        assert "XADM-PKG-102" in _codes(validate_package_manifest(bad_flag))
+
+    def test_seeds_parse_and_round_trip(self, tmp_path):
+        seeds = [
+            {"collection": "items", "file": "seeds/items.json"},
+            {
+                "collection": "statuses",
+                "file": "seeds/statuses.json",
+                "keyField": "code",
+                "overwrite": True,
+            },
+            {"collection": "items", "file": "seeds/more-items.json"},
+        ]
+        manifest = load_package_manifest(_write_manifest(tmp_path / "seeded", _minimal(runtime={"seeds": seeds})))
+
+        assert [seed.collection for seed in manifest.runtime.seeds] == ["items", "statuses", "items"]
+        first, second, third = manifest.runtime.seeds
+        assert (first.key_field, first.overwrite) == ("key", False)
+        assert (second.file, second.key_field, second.overwrite) == ("seeds/statuses.json", "code", True)
+        assert third.file == "seeds/more-items.json"
+
+        data = manifest_to_dict(manifest)
+        assert data["runtime"] == {
+            "seeds": [
+                {"collection": "items", "file": "seeds/items.json"},
+                {
+                    "collection": "statuses",
+                    "file": "seeds/statuses.json",
+                    "keyField": "code",
+                    "overwrite": True,
+                },
+                {"collection": "items", "file": "seeds/more-items.json"},
+            ]
+        }
+        assert load_package_manifest(_write_manifest(tmp_path / "seeded", data)) == manifest
+
+    @pytest.mark.parametrize(
+        ("seeds", "message"),
+        [
+            ("seeds/items.json", "runtime.seeds 必须是数组"),
+            ({}, "runtime.seeds 必须是数组"),
+            (["seeds/items.json"], r"runtime\.seeds\[0\] 必须是 JSON 对象"),
+            ([{"collection": "items", "file": "seeds/items.json", "extra": 1}], "未知字段"),
+            ([{"file": "seeds/items.json"}], "collection 必须是非空字符串"),
+            ([{"collection": "   ", "file": "seeds/items.json"}], "collection 必须是非空字符串"),
+            ([{"collection": "c" * 129, "file": "seeds/items.json"}], "长度不能超过 128"),
+            ([{"collection": "items"}], "必须是安全的相对路径"),
+            ([{"collection": "items", "file": "/etc/passwd"}], "必须是安全的相对路径"),
+            ([{"collection": "items", "file": "../secrets.json"}], "必须是安全的相对路径"),
+            ([{"collection": "items", "file": "seeds\\items.json"}], "必须是安全的相对路径"),
+            ([{"collection": "items", "file": "seeds/items\x00.json"}], "必须是安全的相对路径"),
+            ([{"collection": "items", "file": "C:/items.json"}], "必须是安全的相对路径"),
+            ([{"collection": "items", "file": "seeds/items.json", "keyField": ""}], "keyField 必须是非空字符串"),
+            ([{"collection": "items", "file": "seeds/items.json", "keyField": 1}], "keyField 必须是非空字符串"),
+            ([{"collection": "items", "file": "seeds/items.json", "overwrite": "yes"}], "overwrite 必须是布尔值"),
+        ],
+    )
+    def test_invalid_seeds_raise_102(self, tmp_path, seeds, message):
+        directory = _write_manifest(tmp_path / "bad_seeds", _minimal(runtime={"seeds": seeds}))
+
+        with pytest.raises(PackageManifestError, match=message) as exc_info:
+            load_package_manifest(directory)
+
+        assert exc_info.value.code == "XADM-PKG-102"
+
+    def test_validate_reports_invalid_seeds(self):
+        manifest = _manifest(
+            runtime=RuntimeDeclaration(seeds=(RuntimeSeedDeclaration(collection="items", file="seeds/items.json"),))
+        )
+        assert validate_package_manifest(manifest) == []
+
+        bad_collection = _manifest(
+            runtime=RuntimeDeclaration(seeds=(RuntimeSeedDeclaration(collection="", file="seeds/a.json"),))
+        )
+        assert "XADM-PKG-102" in _codes(validate_package_manifest(bad_collection))
+
+        bad_file = _manifest(
+            runtime=RuntimeDeclaration(seeds=(RuntimeSeedDeclaration(collection="items", file="../a.json"),))
+        )
+        problems = validate_package_manifest(bad_file)
+        assert "XADM-PKG-102" in _codes(problems)
+        assert any("安全" in problem.message for problem in problems)
+
+        bad_entry = _manifest(runtime=RuntimeDeclaration(seeds=("not-a-seed",)))  # type: ignore[arg-type]
+        assert "XADM-PKG-102" in _codes(validate_package_manifest(bad_entry))

@@ -2718,6 +2718,12 @@ msgid ""
 "posts. Please assign members to the posts first"
 msgstr "节点 {} 无可用审批人：配置的岗位下没有在岗用户，请先为岗位分配成员"
 
+#: approval/services/approval_flow/assignees.py:76
+msgid ""
+"Node {} has no available approver: the configured approver is the applicant. "
+"Please choose another approver or submit with another account"
+msgstr "节点 {} 没有可用审批人：配置的审批人是申请人本人，请更换审批人或用其他账号提交"
+
 #: approval/services/approval_flow/assignees.py:68
 #: approval/services/approval_flow/returns.py:146
 msgid ""
@@ -2764,6 +2770,10 @@ msgstr "从版本 {} 回滚"
 #: approval/services/approval_flow/definition.py:96
 msgid "The flow was modified by someone else, please refresh and retry"
 msgstr "流程已被他人修改，请刷新后重试"
+
+#: approval/services/approval_flow/engine.py:195
+msgid "The approval flow module is disabled, unable to initiate approval"
+msgstr "审批流引擎模块未启用，无法发起审批"
 
 #: approval/services/approval_flow/engine.py:244
 msgid "Please select an approver for node {}"
@@ -13855,6 +13865,18 @@ msgstr "保存成功"
 #: system/views/admin/config.py:95
 msgid "Not supported for user config"
 msgstr "用户配置不支持该操作"
+
+#: system/views/admin/config.py
+msgid "package_id, key and value are required"
+msgstr "缺少必填字段 package_id、key 或 value"
+
+#: system/views/admin/config.py
+msgid "Unknown package settings schema: {}"
+msgstr "未知的插件配置 Schema：{}"
+
+#: system/views/admin/config.py
+msgid "Unknown config key: {}"
+msgstr "未知的配置键：{}"
 
 #: system/views/admin/credential.py:77
 msgid "A credential key is required"

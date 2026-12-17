@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING, Any
 
 from common.core.package import PackageManifest, load_package_manifest
 from common.core.plugin.context import PluginContext, sandbox_policy_from_manifest
-from common.core.plugin.lifecycle_callbacks import ensure_subprocess_snapshot
+from common.core.plugin.lifecycle_callbacks import apply_declared_seeds, ensure_subprocess_snapshot
 from common.core.plugin.lifecycle_errors import (
     PluginLoadError,
     PluginState,
@@ -86,8 +86,7 @@ def _activate_old_snapshot(record: PluginRecord) -> None:
 
 def reload_plugin(manager: PluginRuntimeManager, package_id: str) -> PluginStatus:
     """重新读取磁盘清单与 ``plugin.py``，成功后保留原状态，失败保留 / 回滚旧版本。"""
-    with manager._lock:  # noqa: SLF001 与注册表操作共用可重入锁
-        record = manager._require(package_id)  # noqa: SLF001 管理器内部记录查询
+    with manager._plugin_scope(package_id) as record:  # noqa: SLF001 单插件锁内执行重载，不持全局锁跑回调
         old_state = record.status.state
         try:
             descriptor = _descriptor_from_disk(manager, record.descriptor)
@@ -109,8 +108,7 @@ def update_plugin(
     metadata: Mapping[str, Any] | None = None,
 ) -> PluginStatus:
     """热更新到新版本 / 新目录：校验新清单后切换，失败回滚旧目录 / 旧版本与状态。"""
-    with manager._lock:  # noqa: SLF001 与注册表操作共用可重入锁
-        record = manager._require(package_id)  # noqa: SLF001 管理器内部记录查询
+    with manager._plugin_scope(package_id) as record:  # noqa: SLF001 单插件锁内执行热更新，不持全局锁跑回调
         old_state = record.status.state
         old_descriptor = record.descriptor
         try:
@@ -205,6 +203,7 @@ def _hot_swap(
         record.source_snapshot = new_snapshot
         context = manager._create_context(descriptor)  # noqa: SLF001 创建新版本上下文
         record.context = context
+        apply_declared_seeds(descriptor, context)
         ensure_callback_worker(record, descriptor, context, new_module_file)  # 启动新版本持久 worker
         _run_assembly_callbacks(manager, record, descriptor, context, new_module, new_module_file, old_state)
     except Exception as exc:  # noqa: BLE001 新版本装配失败清理并回滚旧版本
@@ -327,6 +326,7 @@ def _rollback(
         record.source_snapshot = snapshot
         context = manager._create_context(descriptor)  # noqa: SLF001 旧版本上下文重建
         record.context = context
+        apply_declared_seeds(descriptor, context)
         ensure_callback_worker(record, descriptor, context, rebuilt_file, module_root)
         manager._run_callback(
             descriptor,

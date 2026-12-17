@@ -1,7 +1,7 @@
 # 插件生命周期与上下文 API 参考（后端）
 
 > 从 [plugin-api-reference.md](plugin-api-reference.md) 拆出的**插件入口、上下文、子进程持久 worker、
-> 生命周期管理器与全文件快照**参考；签名 / 字段 / 行为以源码为准。
+> 生命周期管理器、全文件快照与 runtime 插件 JSON 存储 / 声明式种子**参考；签名 / 字段 / 行为以源码为准。
 > SDK 总览见 [plugin-api-reference.md](plugin-api-reference.md)，CLI / HTTP 见 [plugin-api-reference-cli.md](plugin-api-reference-cli.md)，
 > 前端 SDK 见 [plugin-api-reference-frontend.md](plugin-api-reference-frontend.md)，架构见 [plugin-framework.md](../architecture/plugin-framework.md)。
 
@@ -38,7 +38,7 @@
 extensions=None, sandbox_manager=None, metadata=None)`；工厂
 `create_plugin_context(manifest, *, host_container=None, policy=None, registry=None, sandbox_manager=None, metadata=None)`。
 属性：`manifest/package_id/version/security_context/sandbox_policy/container/host_container/extensions/sandbox_manager/metadata`、
-`root -> Path`、`registered -> dict`；支持 `with`（退出 `cleanup()`）。
+`root -> Path`、`registered -> dict`、`storage -> PluginStorage`（`StorageContextMixin`，延迟创建，见 §六）；支持 `with`（退出 `cleanup()`）。
 
 | 方法 | 签名 | 所需权限 | 清理时动作 |
 | --- | --- | --- | --- |
@@ -51,6 +51,11 @@ extensions=None, sandbox_manager=None, metadata=None)`；工厂
 | `provide_capability` | `(name, provider, *, version="1", replace=False, metadata=None)` | `capability.register` | 撤销能力/恢复被覆盖旧能力 |
 | `emit_event` | `(name, payload=None, *, version="1") -> int` | `event.publish` | — |
 | `register_lifecycle_hook` | `(handler, *, contribution_id=None, priority=0) -> str` | `extension.register`（挂 `core.lifecycle.hook`） | 撤销钩子 |
+| `register_route` | `(pattern, handler, *, methods=None, name="", metadata=None, replace=False) -> RouteRecord` | `route.register` | 从进程级路由表按对象身份撤销（`discard(record)`，避免误删被替换的新路由）；`registered["routes"]` 计数 |
+| `register_menu` | `(menu_or_menus, *, contribution_id=None, priority=0, replace=False) -> str` | `extension.register` | 撤销 `core.menu.provider` 贡献；校验节点含非空字符串 `path` 与 mapping `meta`，未指定 `contribution_id` 时自动分配 `<package_id>.menu[.N]` |
+| `register_menu_provider` | `(provider, *, contribution_id=None, priority=0, replace=False) -> str` | `extension.register` | 撤销 `core.menu.provider` 贡献（动态菜单提供方） |
+| `translate` | `(key, default=None, language=None) -> str` | —（只读包内词条） | 不清缓存；延迟创建并缓存 `PackageTranslator(self.root)`（`_lock` 保护、翻译在锁外），无 root 返回 `default` 或 `key` |
+| `storage`（属性） | `PluginStorage`：`get` / `list` / `set` / `delete` / `clear` / `seed` | `data.read`（读）/ `data.write`（写） | **不清数据**；持久化语义独立于禁用 / 卸载，需显式 `clear(collection)`（见 §六） |
 | `execute` | `(fn, *args, fallback=<未传>, key="", **kwargs) -> SandboxResult` | 在权限作用域内按插件沙箱策略执行 | — |
 | `execute_remote` | `(target, payload=None, fallback=<未传>, key="", extra_env=None, *, args=None, kwargs=None) -> SandboxResult` | `sandbox.spawn` | — |
 | `cleanup` | `() -> list[str]` | — | 逆序撤销回调（异常隔离）→ `container.clear()` → 拥有沙箱时 `shutdown(wait=False)`；幂等 |
@@ -61,12 +66,48 @@ extensions=None, sandbox_manager=None, metadata=None)`；工厂
 `emit_event("core.plugin.lifecycle", payload, version="1", source="xadmin")` 广播，可用 `ctx.on_event` 订阅。
 `handle_hook` 在 `subprocess` 模式经持久 worker 执行（见 §三），异常只记日志不阻断迁移。
 
+**路由与菜单注册**：`register_route` 写入进程级 `RuntimeRouteRegistry`（`get_runtime_route_registry()`），`register_menu` / `register_menu_provider` 登记 `core.menu.provider` 贡献（走 `register_extension` 并自动撤销；`register_menu` 校验节点非空字符串 `path` + mapping `meta`，未指定 `contribution_id` 时自动分配 `<package_id>.menu[.N]`）。`inprocess` 走 `PluginContext`；`subprocess` 走声明式扩展点 / 能力代理，并可经 `xadmin_host.register_menu` / `xadmin_host.register_route` 注册静态菜单与宿主代理路由（worker 顶层函数）。
+
+**runtime 路由注册表（`common.core.plugin.routes`）**：线程安全进程级单例 `get_runtime_route_registry()` / `reset_runtime_routes()`；`RuntimeRouteError(ValueError)`、`RouteRecord(pattern, handler, methods=None, package_id="", name="", metadata={})`（`allows(method)`）、`RouteMatch(route, kwargs, path, method)`。`register(pattern, handler, *, methods=None, package_id="", name="", metadata=None, replace=False)`：`pattern` 非空可编译正则（`re.match` 语义，整段匹配需 `^...$`），`methods=None` 全部方法或标准 HTTP 方法大写元组，同 `(pattern, methods)` 冲突抛 `RuntimeRouteError`（`replace=True` 替换并保持原位置），按注册顺序首个匹配；`match(path, method)`、`unregister(package_id, pattern=None)`、`unregister_route(package_id, pattern, methods=None)`、`discard(record)`、`list_routes()`、`describe()`、`has_routes()`、`clear()`；返回值均为快照副本。`PluginContext.register_route` 权限 `route.register`（`ROUTE_REGISTER` 在 `KNOWN_PERMISSIONS` 中），handler 支持普通 callable `(request, **kwargs) -> HttpResponse` 或 DRF `APIView` 类 / `as_view()` 视图；`cleanup()` 经 `discard(record)` 撤销，`registered["routes"]` 计数。`RuntimeRouteRegistry` / `RuntimeRouteError` / `RouteRecord` / `RouteMatch` / `get_runtime_route_registry` / `reset_runtime_routes` / `ROUTE_REGISTER` 经 SDK 导出。
+`server/middleware.py::RuntimePluginRouteMiddleware`：sync / async 双模，`has_routes()` 为假零开销旁路；命中时类视图 `as_view()`、普通 callable 直接调用并传 `**match.kwargs`，响应必须为 `HttpResponse`，未渲染 DRF `Response` 调用 `render()`；不吞异常；注册在 `ApiLoggingMiddleware` 之后、`EndMiddleware` 之前（`server/settings/apps.py::build_middleware()`），外层仍有 `AuthenticationMiddleware` / `RuntimePluginHttpInterceptorMiddleware` / 会话 / 消息 / CSP / API 日志，命中响应经过外层响应阶段中间件；不经 URL 解析与 view 中间件，CSRF `process_view` 不作用于 runtime 路由；边界汇总见 [plugin-framework.md](../architecture/plugin-framework.md) §四。
+
+**包级词条翻译（`common.core.package.i18n`）**：包根 `locales/<lang>.json`（如 `zh.json` / `en.json` / `zh-CN.json`；嵌套 dict 展平点分 key，扁平 key 保留；叶子 `str/int/float/bool` 转 str，其余跳过告警；非法 JSON / 非对象 / 读取失败告警跳过）；`available_languages(root)`、`load_package_locales(root)`、`PackageTranslator(root, default_language="en")`（延迟加载、`RLock`、`reload()`、`translate(key, default=None, language=None)`、`has_key`、`catalog`）、`translate_package_message(root, key, default=None, language=None)`。语言解析：显式 `language`（精确归一化 → 主语言前缀如 `zh-CN` / `zh-hans` → `zh`）→ Django `get_language()`（延迟 import，异常跳过）→ `default_language` → `en` → `zh` → 首个可用；缺失 key 回退 `default` 或 `key`；导入期不读 Django settings。仅 JSON，不支持 YAML / `.po`，与宿主 gettext 独立；三个翻译入口经 SDK 导出。
+
 ## 三、`sandbox.mode="subprocess"` 契约与持久 worker
 
 插件源码**永不导入宿主进程**。`load` 仅对入口做 AST 预检（读取 / 语法错误抛 `PluginLoadError(stage="resolve")`）；
 仅支持 `on_load` / `on_enable` / `on_disable` / `on_unload` / `handle_hook`（缺入口或该回调视为成功、不派生进程）。
-**不调用 `register(ctx)`**，不提供宿主 `PluginContext` 注册面（需要注册扩展点 / 服务 / 事件 / 能力的插件用
-`inprocess`；外部函数调用仍可经 `PluginContext.execute_remote`，需 `sandbox.spawn`）。
+**不调用 `register(ctx)`**，不提供宿主 `PluginContext` 对象（服务注册面仍不提供，需要时用 `inprocess`；
+外部函数调用可经 `PluginContext.execute_remote`，需 `sandbox.spawn`）。
+
+**声明式 Host 代理（`on_load` / `on_enable` 返回值）**：子进程插件可返回
+`{"extensions": [{"point_id","contribution_id","handler","priority","version","metadata","replace"}],
+"capabilities": [{"name","provider","version","metadata","replace"}],
+"events": [{"event","handler","priority"}]}`；宿主解析后按清单权限校验并经 `PluginContext`
+注册**代理**（`extension.register` / `capability.register` / `event.subscribe`，权限不足按生命周期失败处理）。`on_load` 声明覆盖缓存，
+`on_enable` 合并；`on_disable` / `unload` 由 `context.cleanup()` 逆序撤销。代理被调用时经持久 worker 的
+`invoke` JSON-RPC 执行入口模块导出的同名顶层函数（`handler` / `provider`），受清单 `sandbox.timeoutMs` 约束；
+参数 / 返回值须 JSON 可序列化（不可序列化按 `default=str` 处理），宿主透传的 `context` kw 会被代理丢弃（JSON 协议）；
+事件 handler 收到 `{name, payload, version, source}` 字典（JSON 可序列化边界）。
+声明记录存于 `PluginRecord.declared_extensions` / `declared_capabilities` / `declared_events`（内部字段，不进入 `PluginStatus` 序列化）；
+解析辅助在 `lifecycle_declarations.py`，`parse_contribution_declarations` 返回 `(extensions, capabilities, events)`。
+
+**运行期 Host API（`xadmin_host`，worker 内 `import xadmin_host`）**：worker 进程注入轻量代理模块（禁止插件直接 `import common.*`），
+插件代码可在任意回调中主动向宿主发起受权限校验的请求（宿主在自身进程执行并回传 JSON 结果，异常转 `RuntimeError` 且保留
+`XADM-PKG-410` 等错误信息；未知 method / 非法参数不杀 worker）：
+
+| 方法 | 宿主权限 | 行为 |
+| --- | --- | --- |
+| `host_call(method, params=None)` | 由 method 决定 | 底层调用：worker 写 `{"type":"host_call","id","method","params"}`，宿主在 `_wait_response` 中回写 `{"id","ok","value"/"error"}`（沿用原超时预算） |
+| `emit_event(name, payload=None, version="1") -> int` | `event.publish` | 调 `context.emit_event`（`source=package_id`），返回投递数 |
+| `register_extension(point_id, contribution_id, handler, *, priority=0, version="1", metadata=None, replace=False)` | `extension.register` | `handler` 为入口顶层函数名，宿主以 worker 代理注册，`cleanup()` 自动撤销 |
+| `provide_capability(name, provider, *, version="1", metadata=None, replace=False)` | `capability.register` | `provider` 为入口顶层函数名，宿主以 worker 代理登记，`cleanup()` 自动撤销 |
+| `register_menu(menus, contribution_id=None, priority=0, replace=False)` | `extension.register` | 静态菜单节点贡献到 `core.menu.provider`（`menus` 为对象或对象数组），返回 `{"contribution_id": ...}`；`cleanup()` 自动撤销 |
+| `register_route(pattern, handler, methods=None, name="", metadata=None, replace=False)` | `route.register` | `handler` 为 worker 顶层函数名；宿主登记代理视图：请求转单参数字典 payload（`method`/`path`/`query`/`headers`/`body`+`body_encoding`/`content_type`/`path_params`），worker 返回 `{status?, body?, headers?, content_type?, body_encoding?}` 构造响应（dict/list 默认 JSON，str 默认 text/plain；二进制走 base64）；worker 失败 / 非法返回 → 502 JSON；`cleanup()` 自动撤销 |
+| `get_config(key=None, default=None)` | `settings.read` | 无 key 返回插件上下文摘要（package_id/version/path/metadata/permissions/mode/sandbox/manifest）；key 命中顶层或 metadata 返回该项，否则 `default` |
+
+重入保护：宿主回调执行期间再次调用同一 worker 立即抛 `PersistentWorkerError`（防协议错乱 / 死锁）；事件总线按订阅者隔离异常。
+路由 handler 仅支持同步 worker 顶层函数（ASGI 链经中间件 `sync_to_async` 分发）；响应 headers 过滤 hop-by-hop 头并校验换行符。
 
 **持久 worker（`lifecycle_worker.PersistentPluginWorker` + `lifecycle_worker_server.py`）**：
 每个插件一条 JSON lines RPC 通道，worker 进程内 `load` 一次入口模块并保留模块对象，后续 `on_load` /
@@ -76,8 +117,9 @@ extensions=None, sandbox_manager=None, metadata=None)`；工厂
 
 | 事件 | worker 行为 |
 | --- | --- |
-| `load` | 子进程模式且入口声明了子进程回调时 `ensure_callback_worker` 启动 worker（`generation=1, pid=新进程`）并执行 `on_load`；无回调不派生进程 |
-| `enable` | 同启用周期复用存活 worker（pid / generation 不变、模块状态保留），跳过 `register`，执行 `on_enable`；`restarts = generation - 1` |
+| `load` | 子进程模式且入口声明了子进程回调时 `ensure_callback_worker` 启动 worker（`generation=1, pid=新进程`）并执行 `on_load`（返回值可携带声明式扩展点 / 能力声明）；无回调不派生进程 |
+| `enable` | 同启用周期复用存活 worker（pid / generation 不变、模块状态保留），跳过 `register`，执行 `on_enable`（声明合并注册代理）；`restarts = generation - 1` |
+| `invoke`（扩展点 / 能力代理调用） | `PersistentPluginWorker.invoke(function, args=None, kwargs=None)` 发送 `op="invoke"`，worker 调用入口模块顶层可调用函数（JSON args/kwargs，返回值 JSON 可序列化），受 `timeoutMs` 约束；失败 / 超时抛 `PersistentWorkerError` |
 | `disable` | `on_disable` 经当前 worker 执行 → 上下文清理 → `stop_record_worker(record)` 优雅 `shutdown` 并关闭进程（`status.worker.alive=false`），句柄保留待下次启用 |
 | 再次 `enable` | 旧 worker 已关闭，启动新 worker（`generation+1`、新 pid、模块状态从空开始，只执行 `on_enable`）；不复用旧进程状态 |
 | `unload` / `teardown` | `on_unload` 经 worker（必要时确保存活）执行 → `stop_record_worker(record, drop=True)` 关闭并丢弃句柄，无僵尸进程 |
@@ -108,12 +150,14 @@ extensions=None, sandbox_manager=None, metadata=None)`；工厂
 | --- | --- |
 | `KNOWN_CALLBACKS` | `("register", "on_load", "on_enable", "on_disable", "on_unload", "handle_hook")` |
 | `SUBPROCESS_CALLBACKS` | `("on_load", "on_enable", "on_disable", "on_unload", "handle_hook")`（`register` 不支持） |
+| `DECLARATION_CALLBACKS` | `("on_load", "on_enable")`（返回值可携带声明式注册） |
 | `probe_entry_callbacks(package_id, entry_file)` / `defined_callbacks` / `defined_subprocess_callbacks` | AST 预检（不执行）；读取 / 语法错误抛 `PluginLoadError(stage="resolve")` |
 | `build_context_payload(descriptor, *, root=None)` | 构造 §三 的只读上下文 payload |
+| `parse_contribution_declarations(package_id, payload)` / `apply_declaration_payload(record, context, payload, *, stage)` | 解析声明并注册宿主代理（`on_load` 覆盖、`on_enable` 合并） |
 | `ensure_record_worker` / `ensure_callback_worker` / `stop_record_worker` / `sync_record_worker` | 持久 worker 启动 / 复用 / 关闭 / 状态同步 |
 | `run_subprocess_hook(record, payload)` | 在持久 worker 执行 `handle_hook`（无回调 / 无活跃 worker 返回 `None`） |
 | `invoke_lifecycle_callback(...)` | 一次性 `SubprocessSandbox` 回调调用（旧 / 无 record 路径）；持久 worker 路径见 `_run_persistent_callback` |
-| `PersistentPluginWorker.info()` | 返回 §三 的 `worker` 状态字典 |
+| `PersistentPluginWorker.info()` / `invoke(function, args=None, kwargs=None)` | 返回 §三 的 `worker` 状态字典 / 经持久 worker 调用入口顶层函数 |
 
 ## 四、生命周期管理器（`common.core.plugin.lifecycle`）
 
@@ -133,6 +177,10 @@ extensions=None, sandbox_manager=None, metadata=None)`；工厂
 
 **`PluginRuntimeManager(*, container=None, extension_registry=None, sandbox_manager=None, permission_policy=None)`**
 （默认取进程级单例）。只读属性：`container`/`extension_registry`/`sandbox_manager`/`permission_policy`/`last_transition`。
+**并发锁（`PluginLockMixin`，`lifecycle_locks.py`）**：全局 `RLock` 只保护记录表 / 状态字段提交 / 最近转换 / 审计回调等短临界区，
+**不在持锁时执行插件回调或生命周期通知**；每插件独立 `RLock` 串行同插件 `load/enable/disable/unload/remove/reload/update`，
+不同插件互不阻塞（获取顺序固定「单插件锁 → 全局锁」，`_plugin_scope` 在单插件锁内执行、`lifecycle_hotswap` 复用同一作用域）。
+`PluginRecord` 内部字段 `declared_extensions` / `declared_capabilities` / `declared_events` 保存子进程声明式注册记录，不进入 `PluginStatus` 序列化。
 
 | 方法 | 行为 |
 | --- | --- |
@@ -163,7 +211,7 @@ extensions=None, sandbox_manager=None, metadata=None)`；工厂
 ## 五、全文件快照与回滚（`lifecycle_snapshot` / `lifecycle_snapshot_store`，内部模块）
 
 - 装载成功时 `capture_record_sources` 固化 `record.source_snapshot`；热切换前 `capture_module_snapshot` 取当前
-  快照（优先复用已固化快照，否则由模块保留源码 / 磁盘重新捕获）。
+  快照（优先复用已固化快照，否则由模块保留源码 / 磁盘重新捕获）；热重载 / 热更新在单插件锁作用域内执行（不持全局锁跑回调）。
 - `ModuleSnapshot`（frozen）：`package_id`、`source`（入口源码）、`module_file: Path`、`files: Mapping[str, str | bytes]`
   （相对 posix 路径 → 内容只读映射）、`entry`（入口相对路径）、`root: Path | None`。
 - **采集口径（`collect_plugin_files`）**：仅收集插件根下常规文件（相对 posix 路径）；**符号链接不跟随、不采集**；
@@ -191,11 +239,40 @@ extensions=None, sandbox_manager=None, metadata=None)`；工厂
 - 回滚失败（快照不可用但原本有模块，或回滚装配再次失败）才把状态降级为 `failed` 并写入 `last_error`；
   `discovered` 状态热更新只刷新描述符与状态，`failed` 状态热更新后重新 `load`。
 
-## 六、参考
+## 六、runtime 插件 JSON 存储与声明式种子（`common.core.plugin.storage`）
+
+为 runtime 插件（无需 Django 迁移的形态）提供按 `(package_id, collection, key)` 隔离的 JSON 记录存储与幂等种子能力，
+与 Django 模型 / 迁移（installed 形态）并行；SDK 导出 `PluginStorage`、`StorageBackend`、`InMemoryStorageBackend`、
+`StorageContextMixin`、`get_storage_backend`、`register_storage_backend`、`reset_storage_backend`。
+
+**`PluginStorage`（`context.storage`）**：
+
+| 方法 | 签名 / 行为 | 权限 |
+| --- | --- | --- |
+| `get` | `get(collection, key, default=None)`；不存在返回 `default` | `data.read` |
+| `list` | `list(collection, *, limit=100, offset=0)`；按 key 升序返回 `[{"key", "data"}]`（分页参数非负整数） | `data.read` |
+| `set` | `set(collection, key, data)`；`data` 必须 dict 且可 JSON 序列化 | `data.write` |
+| `delete` | `delete(collection, key) -> bool`；返回是否确有删除 | `data.write` |
+| `clear` | `clear(collection) -> int`；清空集合返回删除数量 | `data.write` |
+| `seed` | `seed(collection, items, *, key_field="key", overwrite=False) -> int`；`items` 为 dict 序列，缺 `key_field` 抛 `ValueError`；`overwrite=False` 仅新增（幂等返回 0）、`overwrite=True` 覆盖并计写入数 | `data.write` |
+
+- **校验与隔离**：`collection` 非空且 ≤128、`key` 非空且 ≤255；数据按 `package_id` 隔离且读写均深拷贝（外部修改不影响存储）；权限不足抛 `PluginPermissionError`（`XADM-PKG-410`）。
+- **后端**：`StorageBackend` ABC（`get` / `set` / `delete` / `list` / `clear` / `seed` + 非抽象 `clear_package` / `count_package`，`collection=None` 表示该包全部集合）；默认进程级后端 `InMemoryStorageBackend`（线程安全 + 深拷贝隔离，进程重启丢失），宿主可经 `register_storage_backend(backend)` 注入持久化实现（`get_storage_backend()` / `reset_storage_backend()`）。
+- **上下文**：`PluginContext` 继承 `StorageContextMixin`，`context.storage` 延迟创建并绑定 `package_id` 与安全上下文；`context.cleanup()` **不清数据**，卸载默认也不清 `RuntimePluginRecord`，清理需显式 `storage.clear(collection)` 或 CLI `xadmin runtime clear-storage <id> [--collection <c>] [--confirm <id>] [--dry-run] [--json]`（缺确认 `XADM-PKG-407`，目录不存在也可清）。
+- **声明式种子（清单 `runtime.seeds`）**：数组条目 `{collection, file, keyField?="key", overwrite?=false}`，`file` 为包内安全相对路径（禁绝对路径 / `..` / 反斜杠 / 空字节），未知键 / 非法值报 `XADM-PKG-102`；`load_declared_seeds(package_id, manifest, root, *, backend=None) -> int` 读取 JSON 对象数组并调 `backend.seed(...)`（先全量校验后写入；缺文件 / 坏 JSON / 非数组 / 越界路径抛 `ValueError`）；生命周期在 `load` / `enable` / 热更新 / 回滚回调前灌入（宿主受信操作，不要求 `data.write`；失败使加载失败，重复 enable 幂等）。
+
+**Django ORM 后端（`devtools/services/plugin_runtime_storage.py`）**：
+
+- `DjangoPluginStorageBackend` 基于 `devtools/models.py::RuntimePluginRecord`（字段 `package_id` / `collection` / `record_key` / `data` JSONField / `created_at` / `updated_at`，表 `devtools_runtime_plugin_record`，唯一约束 `uniq_devtools_runtime_plugin_record`；迁移 `devtools/migrations/0002_runtimepluginrecord.py`）：`set` 用 `update_or_create`，`seed` 在单事务内逐项 `get_or_create` / `update_or_create`（唯一约束并发冲突回退为更新 / 跳过），返回值语义与内存后端一致。
+- `register_django_storage_backend()` 幂等把进程级后端切到 ORM 实现；`DevtoolsConfig.ready()` 注册（数据库未就绪 / 导入失败只记日志，不阻断宿主启动）。
+- **边界**：Django 模型 / 迁移仍走 installed 形态；runtime 插件通过 JSON 存储获得无迁移持久化，不提供模型关系 / 迁移语义。
+
+## 七、参考
 
 - 源码：`packages/xadmin-common/common/core/plugin/lifecycle_loader.py`、`lifecycle_imports.py`、
   `lifecycle_subprocess.py`、`lifecycle_worker.py`、`lifecycle_worker_server.py`、`lifecycle_snapshot.py`、
   `lifecycle_snapshot_store.py`、`lifecycle_hotswap.py`、`lifecycle_runtime.py`、`lifecycle_callbacks.py`、
   `lifecycle_events.py`、`lifecycle_observability.py`
+- 存储：`packages/xadmin-common/common/core/plugin/storage.py`、`packages/xadmin-devtools/devtools/services/plugin_runtime_storage.py`、`packages/xadmin-devtools/devtools/models.py`
 - 测试：`tests/unit/common/plugin/test_lifecycle_import_isolation.py`、`test_lifecycle_worker.py`、
   `test_lifecycle_snapshot_files.py`、`test_lifecycle.py`

@@ -6,12 +6,29 @@ import json
 import logging
 import os
 from collections.abc import Callable
+from functools import lru_cache
 from importlib import import_module
 from typing import Any
 
 PROJECT_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+#: 显式配置覆盖环境变量（JSON 对象，最高优先级；用于 dev up 独立库等受控进程注入）
+CONFIG_OVERRIDES_ENV = "XADMIN_CONFIG_OVERRIDES"
 
 logger = logging.getLogger("xadmin.conf")
+
+
+@lru_cache(maxsize=8)
+def _parse_config_overrides(raw: str) -> dict[str, Any]:
+    """解析 ``XADMIN_CONFIG_OVERRIDES``（非法 JSON / 非对象告警并忽略，不阻断配置读取）。"""
+    try:
+        parsed = json.loads(raw)
+    except (TypeError, ValueError):
+        logger.warning("%s 不是合法 JSON，已忽略", CONFIG_OVERRIDES_ENV)
+        return {}
+    if not isinstance(parsed, dict):
+        logger.warning("%s 必须是 JSON 对象，已忽略", CONFIG_OVERRIDES_ENV)
+        return {}
+    return parsed
 
 
 def import_string(dotted_path: str) -> Any:
@@ -141,7 +158,20 @@ class Config(dict[str, Any]):
             value = self.convert_type(item, value)
         return value
 
+    def get_from_overrides(self, item: str) -> Any:
+        raw = os.environ.get(CONFIG_OVERRIDES_ENV, "").strip()
+        if not raw:
+            return None
+        overrides = _parse_config_overrides(raw)
+        if item not in overrides or overrides[item] is None:
+            return None
+        return self.convert_type(item, overrides[item])
+
     def get(self, item: str, default: Any = None) -> Any:
+        # 显式覆盖（最高优先级；仅显式设置 XADMIN_CONFIG_OVERRIDES 时生效）
+        override = self.get_from_overrides(item)
+        if override is not None:
+            return override
         # 再从配置文件中获取
         value = self.get_from_config(item)
         if value is None:

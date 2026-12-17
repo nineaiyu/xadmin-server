@@ -2,13 +2,15 @@
 # -*- coding:utf-8 -*-
 """进程内沙箱：并发闸门 + 超时 + 异常归一化 + 熔断（公共入口见 ``sandbox.py``）。
 
-后台执行使用内部管理的 **daemon 线程**：超时后调用线程立即返回，目标线程继续在后台
-运行直至自然结束（Python 线程无法被强杀）；daemon 线程不会阻塞解释器退出。并发名额
-由目标线程在结束（含超时后的自然结束）时归还。
+后台执行使用内部管理的 **有界 daemon 工作线程池**：超时后调用线程立即返回，目标任务继续在
+后台运行直至自然结束（Python 线程无法被强杀）；daemon 线程不会阻塞解释器退出。并发名额
+由目标任务在结束（含超时后的自然结束）时归还。工作线程数按并发上限懒扩容并保持有界，
+不会随超时任务无限增长。
 """
 
 from __future__ import annotations
 
+import queue
 import threading
 import time
 from collections.abc import Callable
@@ -38,12 +40,73 @@ class _Task:
         self.error: BaseException | None = None
 
 
+class _DaemonWorkerPool:
+    """有界 daemon 工作线程池：按并发上限懒扩容，空闲轮询退出，关闭后可重启。
+
+    不使用 ``ThreadPoolExecutor``：其工作线程为非 daemon，解释器退出时会等待仍在运行的任务
+    （例如超时后仍未结束的插件调用）从而卡住进程。
+    """
+
+    _IDLE_POLL_SECONDS = 0.05
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._queue: queue.Queue[Callable[[], None]] = queue.Queue()
+        self._workers: list[threading.Thread] = []
+        self._target = 0
+        self._stopping = False
+
+    def submit(self, job: Callable[[], None], *, workers: int) -> None:
+        """提交任务；必要时把工作线程扩容到 ``workers``（按历史最大并发度有界）。"""
+        with self._lock:
+            self._stopping = False
+            self._grow(workers)
+            self._queue.put(job)
+
+    def _grow(self, count: int) -> None:
+        # 调用方持有 self._lock
+        while self._target < count:
+            thread = threading.Thread(target=self._worker, name=f"xadmin-sandbox-{self._target}", daemon=True)
+            thread.start()
+            self._workers.append(thread)
+            self._target += 1
+
+    def _worker(self) -> None:
+        while True:
+            try:
+                job = self._queue.get(timeout=self._IDLE_POLL_SECONDS)
+            except queue.Empty:
+                with self._lock:
+                    if self._stopping:
+                        current = threading.current_thread()
+                        self._workers = [item for item in self._workers if item is not current]
+                        self._target = len(self._workers)
+                        return
+                continue
+            try:
+                job()
+            finally:
+                self._queue.task_done()
+
+    def shutdown(self, *, wait: bool) -> None:
+        with self._lock:
+            self._stopping = True
+            workers = list(self._workers)
+        if not wait:
+            return
+        current = threading.current_thread()
+        for worker in workers:
+            if worker is not current:
+                worker.join()
+
+
 class InProcessSandbox:
     """进程内沙箱：并发闸门 + 超时 + 异常归一化 + 熔断。
 
     降级语义见 ``common.core.plugin.sandbox`` 模块 docstring。熔断参数取自构造时的
     默认策略（或注入的 ``breaker``）；单次调用的 ``policy`` 控制超时与并发上限
-    （``mode`` 字段只用于路由，进程内沙箱始终就地执行）。
+    （``mode`` 字段只用于路由，进程内沙箱始终就地执行）。后台任务运行在有界 daemon
+    工作线程池中，池容量按调用策略的 ``max_concurrency`` 懒扩容。
     """
 
     def __init__(
@@ -61,8 +124,7 @@ class InProcessSandbox:
         )
         self._stats = _Stats()
         self._gate = _ConcurrencyGate()
-        self._lock = threading.Lock()
-        self._threads: set[threading.Thread] = set()
+        self._pool = _DaemonWorkerPool()
 
     @property
     def policy(self) -> SandboxPolicy:
@@ -78,12 +140,14 @@ class InProcessSandbox:
         args: tuple[Any, ...],
         kwargs: dict[str, Any],
         semaphore: threading.BoundedSemaphore,
+        *,
+        workers: int,
     ) -> _Task:
-        """启动 daemon 线程执行目标；结束时归还名额、置完成事件并清理线程引用。"""
+        """把目标任务提交到有界 daemon 线程池；结束时归还名额并置完成事件。"""
 
         task = _Task()
 
-        def _target() -> None:
+        def _job() -> None:
             try:
                 task.value = fn(*args, **kwargs)
             except BaseException as exc:  # noqa: BLE001 沙箱边界：把插件抛出的任意异常（含 SystemExit）带回调用方
@@ -91,18 +155,12 @@ class InProcessSandbox:
             finally:
                 semaphore.release()
                 task.done.set()
-                with self._lock:
-                    self._threads.discard(threading.current_thread())
 
-        with self._lock:
-            thread = threading.Thread(target=_target, name="xadmin-sandbox", daemon=True)
-            self._threads.add(thread)
-            try:
-                thread.start()
-            except RuntimeError:
-                self._threads.discard(thread)
-                semaphore.release()
-                raise
+        try:
+            self._pool.submit(_job, workers=workers)
+        except RuntimeError:
+            semaphore.release()
+            raise
         return task
 
     def execute(
@@ -159,7 +217,7 @@ class InProcessSandbox:
         semaphore: threading.BoundedSemaphore,
     ) -> SandboxResult:
         try:
-            task = self._start_task(fn, args, kwargs, semaphore)
+            task = self._start_task(fn, args, kwargs, semaphore, workers=policy.max_concurrency)
         except RuntimeError as exc:
             self._breaker.record_failure(key)
             return _failure_result(
@@ -209,13 +267,6 @@ class InProcessSandbox:
         self._breaker.reset(key)
 
     def shutdown(self, wait: bool = True) -> None:
-        """等待在途后台线程结束（daemon 线程不阻塞进程退出；``wait=False`` 立即返回）。"""
+        """等待在途后台任务结束（daemon 线程不阻塞进程退出；``wait=False`` 立即返回）。"""
 
-        if not wait:
-            return
-        with self._lock:
-            threads = list(self._threads)
-        current = threading.current_thread()
-        for thread in threads:
-            if thread is not current:
-                thread.join()
+        self._pool.shutdown(wait=wait)

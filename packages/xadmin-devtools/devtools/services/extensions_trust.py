@@ -74,14 +74,16 @@ def _load_public_key(data: bytes) -> Ed25519PublicKey | None:
     return None
 
 
-def load_trusted_keys(base_dir: str | Path | None = None) -> TrustedKeys:
-    """加载可信公钥目录；目录缺失或空返回空映射（开发模式），非法文件告警忽略。"""
+def load_trusted_keys_from_dir(directory: str | Path | None = None) -> TrustedKeys:
+    """加载指定可信公钥目录下的 ``*.pub``；目录缺失或空返回空映射，非法文件告警忽略。"""
 
-    directory = _extensions_dir(base_dir) / TRUSTED_KEYS_DIR_NAME
-    if not directory.is_dir():
+    if directory is None:
+        return {}
+    root = Path(directory)
+    if not root.is_dir():
         return {}
     keys: TrustedKeys = {}
-    for path in sorted(directory.glob(f"*{TRUSTED_KEY_SUFFIX}")):
+    for path in sorted(root.glob(f"*{TRUSTED_KEY_SUFFIX}")):
         if not path.is_file():
             continue
         key_id = path.name[: -len(TRUSTED_KEY_SUFFIX)]
@@ -99,6 +101,13 @@ def load_trusted_keys(base_dir: str | Path | None = None) -> TrustedKeys:
             continue
         keys[key_id] = public_key
     return keys
+
+
+def load_trusted_keys(base_dir: str | Path | None = None) -> TrustedKeys:
+    """加载可信公钥目录；目录缺失或空返回空映射（开发模式），非法文件告警忽略。"""
+
+    directory = _extensions_dir(base_dir) / TRUSTED_KEYS_DIR_NAME
+    return load_trusted_keys_from_dir(directory)
 
 
 def canonical_signature_payload(manifest: Mapping[str, Any]) -> bytes:

@@ -112,7 +112,7 @@ Django 内置键中的身份、媒体与本地化配置（密钥、用户模型�
 | `PERMISSION_DATA_AUTH_APPS` | list[str] | [] | 纳入数据权限编译的 app 白名单（其余 app 不注册模型维度；缺省空表 = 不注册） | `core/url_inventory.py` |
 | `PERMISSION_FIELD_ENABLED` | bool | 必给 | 字段权限总开关（序列化时按角色×菜单裁剪字段） | `core/controlled_lookup.py`、`core/fields_related.py`、`core/permission.py`、`core/serializers.py` |
 | `BASE_DIR` | str | 必给 | 工程根目录（进程管理命令定位项目/静态资源用） | `management/commands/services/hands.py` |
-| `PROJECT_DIR` | str | 必给 | 工程根目录（启动自检读取版本/配置） | `startup.py`, `core/package/registry.py`, `core/modules/registry.py` |
+| `PROJECT_DIR` | str | 必给 | 工程根目录（启动自检读取版本/配置） | `startup.py`, `core/package/registry.py`, `core/package/removed.py`, `core/package/trust.py`, `core/modules/registry.py` |
 | `VERSION` | str | '' | 平台版本号（包清单 host 兼容性校验；空 = 跳过版本区间比对并告警） | `core/package/manifest.py` |
 | `DATA_DIR` | str | 必给 | 运行期数据目录（IP 归属地库等运行期文件） | `management/commands/services/hands.py`、`utils/ip/geoip/utils.py`、`utils/ip/ipip/utils.py` |
 | `MEDIA_ROOT` | str | 必给 | 上传文件根目录（本地存储后端与文件链路） | `storage/backend.py`、`storage/utils.py` |
@@ -267,10 +267,15 @@ save_package_setting(schema, "FILE_STORAGE_BACKEND", "s3")  # 按 Schema 校验�
 - `validate_setting_value(entry, value)` / `mask_setting_value(entry, value)` 供调用方单独
   做值校验与掩码；`package_settings_schema_summary(manifest)` 返回只读元数据摘要；
   `list_package_settings_schemas()` 列出全部声明 Schema 的包摘要（供后台按 Schema 渲染/CLI）；
+  `find_package_settings_schema(package_id)` 按包 id 加载完整 Schema（未知 / 未声明返回 `None`）；
   `diagnose_setting_key_mappings()` 只读诊断点分新键与存量键的映射冲突 / 未建别名存量键。
 - `system.contracts.save_package_setting` / `read_package_setting` 是配置写入与读取服务入口：
   写前按 Schema 类型与枚举收敛，再走 `save_system_config_value`（`SystemConfigSerializer`
   校验 / 敏感键加密 / `SysConfig` 缓存失效同源），不新建第二套存储；未声明 Schema 的键拒绝。
+- 后台消费：系统配置页「插件配置」抽屉经 `GET /api/system/config/system/package-schemas`（`shared_list_action`，
+  返回包摘要 + 条目元数据 + 当前值，secret 出口掩码）与 `POST /api/system/config/system/package-settings`
+  （`parent_fallback_action`，请求 `{package_id, key, value}`，按 Schema 校验保存并返回掩码值；未知包 / 键或校验失败
+  `code=1001`）渲染与保存；未新增独立菜单，写接口按 `parent_fallback_action` 口径（显式授权或父级 create 权限）。
 
 **官方包全量覆盖**：8 个声明了 `config_keys` 的官方包均已提供 `settings.schema.json`（**合计 68 键**），并在
 `xadmin.json` 的 `backend.settingsSchema` 声明——`file`（22 键，`core_file`）、`identity`

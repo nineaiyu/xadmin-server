@@ -25,12 +25,15 @@
 AppConfig.ready() 里构造**——那时 app registry 与数据库都可能未就绪。
 """
 
+import inspect
+from collections.abc import Mapping
 from functools import lru_cache
 from importlib import import_module
 from typing import Any
 
 from django.apps import apps as django_apps
 from django.core.exceptions import ImproperlyConfigured
+from django.utils.translation import gettext_lazy as _
 
 from common.core.capability import (
     get_capability_record,
@@ -141,8 +144,10 @@ def register_action(spec: Any) -> Any:
             raise ImproperlyConfigured(f"AI 动作 key 重复：{key}（与声明文件 {app_config.name} 冲突）")
     if get_capability_record(action_capability_name(key)) is not None:
         raise ImproperlyConfigured(f"AI 动作 key 重复：{key}（register_action）")
+    if key in _extension_action_specs():
+        raise ImproperlyConfigured(f"AI 动作 key 重复：{key}（与扩展点 core.ai.action 冲突）")
     _register_action_capability(key, spec, origin="runtime")
-    action_specs.cache_clear()
+    _base_action_specs.cache_clear()
     _invalidate_contract_cache()
     return spec
 
@@ -171,8 +176,8 @@ def _sync_declared_actions() -> None:
 
 
 @lru_cache(maxsize=1)
-def action_specs() -> dict[str, Any]:
-    """全量动作注册表（各应用声明 + 运行期登记合并；key 排序保证多环境一致）。"""
+def _base_action_specs() -> dict[str, Any]:
+    """声明 + 运行期登记的动作注册表（进程级缓存；扩展点贡献每次调用实时叠加）。"""
     _sync_declared_actions()
     merged: dict[str, Any] = {}
     for name, record in list_capabilities(prefix=AI_ACTION_CAPABILITY_PREFIX).items():
@@ -181,6 +186,150 @@ def action_specs() -> dict[str, Any]:
             raise ImproperlyConfigured(f"AI 动作 key 重复：{key}")
         merged[key] = record.provider
     logger.debug("ai action registry discovered: %s actions", len(merged))
+    return dict(sorted(merged.items()))
+
+
+def _normalize_required_visits(raw: Any) -> tuple[tuple[str, str], ...]:
+    """规整扩展动作的权限点声明：仅接受 ``(method, path)`` 二元组列表。"""
+    visits: list[tuple[str, str]] = []
+    for item in raw or ():
+        if isinstance(item, (list, tuple)) and len(item) == 2:
+            method, path = str(item[0] or "").upper(), str(item[1] or "")
+            if method and path:
+                visits.append((method, path))
+    return tuple(visits)
+
+
+def _default_extension_validate(rules: dict[str, Any]) -> Any:
+    """扩展动作默认参数校验：按 metadata.params 的 required/const 收敛白名单。"""
+
+    def validate(user: Any, params: Any) -> tuple[dict[str, Any], str | None]:
+        if not isinstance(params, Mapping):
+            return {}, str(_("Operation failed, please check the submitted data"))
+        clean: dict[str, Any] = {}
+        for name, rule in rules.items():
+            if not isinstance(rule, Mapping):
+                continue
+            if "const" in rule:
+                clean[name] = rule["const"]
+                continue
+            if name not in params:
+                if rule.get("required"):
+                    return {}, str(_("Missing required parameter: {}").format(name))
+                continue
+            clean[name] = params[name]
+        return clean, None
+
+    return validate
+
+
+def _invoke_extension_provider(provider: Any, params: Any, context: dict[str, Any]) -> Any:
+    """调用扩展动作 provider（兼容不接受 context 的签名）。"""
+    try:
+        parameters = inspect.signature(provider).parameters.values()
+        accepts_context = any(p.name == "context" or p.kind is inspect.Parameter.VAR_KEYWORD for p in parameters)
+    except (TypeError, ValueError):
+        accepts_context = False
+    if accepts_context:
+        return provider(params, context=context)
+    return provider(params)
+
+
+def _normalize_extension_result(result: Any) -> dict[str, Any]:
+    """规整扩展动作返回值：映射且含 ``ok`` 直接采用，None 视为成功，其余判失败。"""
+    if result is None:
+        return {"ok": True, "detail": str(_("Operation successful")), "data": {}}
+    if isinstance(result, Mapping) and "ok" in result:
+        ok = bool(result.get("ok"))
+        detail = result.get("detail") or (_("Operation successful") if ok else _("Operation failed"))
+        data = result.get("data")
+        return {"ok": ok, "detail": str(detail), "data": data if isinstance(data, Mapping) else {}}
+    logger.warning("extension ai action returned invalid result: %s", type(result).__name__)
+    return {"ok": False, "detail": str(_("The action failed, please try again later")), "data": {}}
+
+
+def _build_extension_action_spec(contribution: Any) -> Any:
+    """把 ``core.ai.action`` 贡献转换为 ActionSpec（metadata 声明规格 + provider 执行）。"""
+    from ai.services.actions.ai_action_types import ActionSpec
+
+    meta = contribution.metadata or {}
+    key = str(meta.get("key") or contribution.contribution_id)
+    params = meta.get("params") or {}
+    if not isinstance(params, Mapping):
+        raise ImproperlyConfigured(f"AI 动作扩展点 {contribution.contribution_id} 的 params 必须是 dict")
+    validate = meta.get("validate")
+    if not callable(validate):
+        validate = _default_extension_validate(dict(params))
+    approval = meta.get("requires_approval", False)
+    if not callable(approval):
+        approval_flag = bool(approval)
+
+        def _approval(user: Any, params: Any) -> bool:
+            return approval_flag
+
+        approval = _approval
+
+    available = meta.get("available", True)
+    if not callable(available):
+        available_flag = bool(available)
+
+        def _available(user: Any) -> bool:
+            return available_flag
+
+        available = _available
+
+    def execute(user: Any, clean_params: Any) -> dict[str, Any]:
+        context = {"user": user, "key": key, "contribution_id": contribution.contribution_id}
+        try:
+            result = _invoke_extension_provider(contribution.provider, clean_params, context)
+        except Exception:  # noqa: BLE001 扩展动作 provider 异常隔离为可读失败结果
+            logger.warning(
+                "extension ai action failed: cid=%s key=%s", contribution.contribution_id, key, exc_info=True
+            )
+            return {"ok": False, "detail": str(_("The action failed, please try again later")), "data": {}}
+        return _normalize_extension_result(result)
+
+    catalog = meta.get("catalog")
+    return ActionSpec(
+        key=key,
+        label=meta.get("label") or key,
+        description=meta.get("description") or key,
+        params=dict(params),
+        required_visits=_normalize_required_visits(meta.get("required_visits")),
+        validate=validate,
+        execute=execute,
+        requires_approval=approval,
+        available=available,
+        catalog=catalog if callable(catalog) else None,
+        modules=tuple(meta.get("modules") or ()),
+    )
+
+
+def _extension_action_specs() -> dict[str, Any]:
+    """从标准扩展点 ``core.ai.action`` 构建动作规格（每次实时读取，卸载即生效）。"""
+    from common.core.plugin.hub import get_extension_hub
+    from common.core.plugin.standard_points import AI_ACTION_POINT
+
+    specs: dict[str, Any] = {}
+    for contribution in get_extension_hub().registry.list_contributions(AI_ACTION_POINT):
+        spec = _build_extension_action_spec(contribution)
+        if spec.key in specs:
+            raise ImproperlyConfigured(f"AI 动作 key 重复：{spec.key}（扩展点 core.ai.action 贡献冲突）")
+        specs[spec.key] = spec
+    return specs
+
+
+def action_specs() -> dict[str, Any]:
+    """全量动作注册表（各应用声明 + 运行期登记 + 扩展点贡献；key 排序保证多环境一致）。"""
+    base = _base_action_specs()
+    extensions = _extension_action_specs()
+    if not extensions:
+        return base
+    merged = dict(base)
+    for key, spec in extensions.items():
+        if key in merged:
+            raise ImproperlyConfigured(f"AI 动作 key 重复：{key}（与扩展点 core.ai.action 冲突）")
+        merged[key] = spec
     return dict(sorted(merged.items()))
 
 
@@ -194,5 +343,5 @@ def _invalidate_contract_cache() -> None:
 def reset_action_specs_cache() -> None:
     """清空发现缓存与运行期登记（测试 / 声明热改后的显式重建入口）。"""
     reset_capabilities(prefix=AI_ACTION_CAPABILITY_PREFIX)
-    action_specs.cache_clear()
+    _base_action_specs.cache_clear()
     _invalidate_contract_cache()

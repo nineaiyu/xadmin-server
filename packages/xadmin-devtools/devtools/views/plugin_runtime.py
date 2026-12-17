@@ -8,7 +8,7 @@
   ``path`` / ``error`` 等，附 ``order`` 与宿主问题）；
 - ``GET  /api/xadmin/plugins/health`` 健康摘要（计数 / 轮询 / 管理器健康）；
 - ``GET  /api/xadmin/plugins/<id>`` 单插件状态与扩展贡献；
-- ``POST /api/xadmin/plugins/<id>/enable|disable|reload`` 启停 / 热重载；
+- ``POST /api/xadmin/plugins/<id>/enable|disable|reload|rollback`` 启停 / 热重载 / 回滚上一版本；
 - ``POST /api/xadmin/plugins/install`` 上传 ``.xadminpkg`` 安装（可选 ``enable`` / ``force``）；
 - ``POST /api/xadmin/plugins/upgrade`` 上传 ``.xadminpkg`` 升级（保留启用状态）。
 
@@ -39,6 +39,7 @@ from common.core.response import ApiResponse
 from common.swagger.utils import get_default_response_schema
 from devtools.services.plugin_runtime_host import RuntimePluginHost, get_runtime_host
 from devtools.services.plugin_runtime_store import problem_dict
+from devtools.services.trust_store import package_signature_policy, trusted_keys
 from devtools.views.plugin_runtime_upload import UploadRejected, save_uploaded_archive
 
 __all__ = ["PluginRuntimeViewSet", "router", "urlpatterns"]
@@ -192,6 +193,18 @@ class PluginRuntimeViewSet(viewsets.ViewSet):
         payload = get_runtime_host().reload(str(kwargs.get("pk") or ""))
         return _operation_response(payload)
 
+    @extend_schema(request=None, responses=get_default_response_schema())
+    @action(methods=["post"], detail=True, url_path="rollback")  # type: ignore[untyped-decorator]  # 第三方装饰器（celery / django / DRF）无类型存根：函数自身标注完整，此处不因装饰器降级
+    def rollback(self, request: Any, *args: Any, **kwargs: Any) -> Any:
+        """回滚运行时插件
+
+        按 ``<root>/.history/<id>/`` 的历史版本恢复上一版本（保留启用状态并触发同步）；
+        无可用历史版本或写入失败返回 409（``XADM-PKG-409``），未知插件返回 404
+        （``XADM-PKG-301``），同步失败会换回原版本后返回失败。
+        """
+        payload = get_runtime_host().rollback(str(kwargs.get("pk") or ""))
+        return _operation_response(payload)
+
     @extend_schema(request=_INSTALL_REQUEST, responses=get_default_response_schema())
     @action(  # type: ignore[untyped-decorator]  # 第三方装饰器（celery / django / DRF）无类型存根：函数自身标注完整，此处不因装饰器降级
         methods=["post"],
@@ -235,13 +248,17 @@ class PluginRuntimeViewSet(viewsets.ViewSet):
             with tempfile.TemporaryDirectory(prefix="xadmin-plugin-upload-") as temp_dir:
                 archive_path = save_uploaded_archive(uploaded, Path(temp_dir))
                 host = get_runtime_host()
+                keys = trusted_keys()
+                policy = package_signature_policy()
                 if upgrade:
-                    payload = host.upgrade_archive(archive_path)
+                    payload = host.upgrade_archive(archive_path, trusted_keys=keys, policy=policy)
                 else:
                     payload = host.install_archive(
                         archive_path,
                         enable=_as_bool(data.get("enable")),
                         overwrite=_as_bool(data.get("force")),
+                        trusted_keys=keys,
+                        policy=policy,
                     )
         except UploadRejected as rejected:
             return _upload_rejection_response(rejected)

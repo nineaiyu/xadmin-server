@@ -47,6 +47,23 @@ class TestConfigGet:
         config = Config({"HTTP_LISTEN_PORT": 1234})
         assert config.get("HTTP_LISTEN_PORT") == 1234
 
+    def test_explicit_overrides_beat_config_file_and_env(self, monkeypatch):
+        monkeypatch.setenv("HTTP_LISTEN_PORT", "9999")
+        monkeypatch.setenv("XADMIN_CONFIG_OVERRIDES", '{"HTTP_LISTEN_PORT": 4321}')
+        config = Config({"HTTP_LISTEN_PORT": 1234})
+        assert config.get("HTTP_LISTEN_PORT") == 4321
+        assert config.HTTP_LISTEN_PORT == 4321
+
+    def test_explicit_overrides_convert_type_and_ignore_invalid(self, monkeypatch):
+        monkeypatch.setenv("XADMIN_CONFIG_OVERRIDES", '{"DEBUG": "true", "DB_DATABASE": "xadmin_dev_x"}')
+        config = Config({"DB_DATABASE": "xadmin"})
+        assert config.get("DEBUG") is True
+        assert config.get("DB_DATABASE") == "xadmin_dev_x"
+        monkeypatch.setenv("XADMIN_CONFIG_OVERRIDES", "not-json")
+        assert Config({"DB_DATABASE": "xadmin"}).get("DB_DATABASE") == "xadmin"
+        monkeypatch.setenv("XADMIN_CONFIG_OVERRIDES", '["not-object"]')
+        assert Config({"DB_DATABASE": "xadmin"}).get("DB_DATABASE") == "xadmin"
+
     def test_get_with_explicit_default(self, monkeypatch):
         monkeypatch.delenv("NOT_EXIST_KEY", raising=False)
         config = Config()

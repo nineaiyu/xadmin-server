@@ -36,6 +36,11 @@ from common.core.package import (
 from common.core.package.removed import record_removed_package
 from common.plugin_sdk import PLUGIN_SDK_VERSION
 from common.utils import get_logger
+from devtools.services.plugin_runtime_control import (
+    ControlPlaneBusyError,
+    control_plane_lock,
+    control_plane_problem,
+)
 
 from .output import CliResult, format_problem, format_table, problem_to_dict, problems_to_error_lines
 from .package_config import ConfigError, find_default_config, matches_app, read_config, write_removed_config
@@ -277,7 +282,12 @@ def run_package_upgrade_command(options: dict[str, Any]) -> CliResult:
     if not dry_run:
         steps[0]["status"] = "done"
         steps[1]["status"] = "done"
-        _execute_upgrade_steps(manifest, steps, options, execution_problems)
+        try:
+            with control_plane_lock(owner=f"package-upgrade:{manifest.id}"):
+                _execute_upgrade_steps(manifest, steps, options, execution_problems)
+        except ControlPlaneBusyError as exc:
+            problem = control_plane_problem(exc, manifest.id)
+            return _upgrade_failure(manifest.id, from_version, manifest.version, dry_run, [problem], steps=steps)
         if execution_problems:
             return _upgrade_failure(
                 manifest.id, from_version, manifest.version, dry_run, execution_problems, steps=steps
@@ -414,27 +424,34 @@ def run_package_remove_command(options: dict[str, Any]) -> CliResult:
                 package=manifest.id,
             )
             return _remove_failure(manifest.id, dry_run, problem, apps=apps, removed=removed)
-        if removed:
-            try:
-                write_removed_config(config_path, original, data, labels, remaining)
-            except ConfigError as exc:
-                problem = Problem(code="XADM-PKG-001", message=str(exc), package=manifest.id, path=str(config_path))
-                return _remove_failure(manifest.id, dry_run, problem, apps=apps, removed=removed)
-        manifest_file = record.manifest_path or str(Path(manifest.root) / MANIFEST_FILENAME)
-        record_removed_package(
-            package_id=manifest.id,
-            version=manifest.version,
-            apps=tuple(apps),
-            manifest_file=manifest_file,
-            code_root=manifest.root,
-        )
-        logger.info(
-            "xadmin package remove 完成：package=%s apps=%s removed_from_config=%s config=%s",
-            manifest.id,
-            ",".join(apps) or "-",
-            ",".join(removed) or "-",
-            config_path,
-        )
+        try:
+            with control_plane_lock(owner=f"package-remove:{manifest.id}"):
+                if removed:
+                    try:
+                        write_removed_config(config_path, original, data, labels, remaining)
+                    except ConfigError as exc:
+                        problem = Problem(
+                            code="XADM-PKG-001", message=str(exc), package=manifest.id, path=str(config_path)
+                        )
+                        return _remove_failure(manifest.id, dry_run, problem, apps=apps, removed=removed)
+                manifest_file = record.manifest_path or str(Path(manifest.root) / MANIFEST_FILENAME)
+                record_removed_package(
+                    package_id=manifest.id,
+                    version=manifest.version,
+                    apps=tuple(apps),
+                    manifest_file=manifest_file,
+                    code_root=manifest.root,
+                )
+                logger.info(
+                    "xadmin package remove 完成：package=%s apps=%s removed_from_config=%s config=%s",
+                    manifest.id,
+                    ",".join(apps) or "-",
+                    ",".join(removed) or "-",
+                    config_path,
+                )
+        except ControlPlaneBusyError as exc:
+            problem = control_plane_problem(exc, manifest.id)
+            return _remove_failure(manifest.id, dry_run, problem, apps=apps, removed=removed)
 
     payload = _remove_payload(manifest.id, dry_run, apps, removed, [])
     result = CliResult(payload=payload)

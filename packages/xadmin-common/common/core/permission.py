@@ -295,6 +295,8 @@ class IsAuthenticated(BasePermission):
         if not check_pat_scope(request):
             raise PermissionDenied(_("PAT scope does not allow this path"))
 
+        self._check_auth_policy(request, view)
+
         # 应用四级授权：应用凭证存在授权规则时走白名单（模型×动作×字段×行），
         # 无规则 = 兼容模式直接跳过。三个出口统一收敛（超管 / 白名单 URL 不豁免）。
         if request.user.is_superuser or self._match_white_url(request):
@@ -310,6 +312,34 @@ class IsAuthenticated(BasePermission):
         self._load_field_permission(request, menu_pk)
         self._check_application_grant(request, view)
         return True
+
+    @staticmethod
+    def _check_auth_policy(request: Any, view: Any) -> None:
+        """授权策略扩展（``core.auth.policy``）：任一贡献显式拒绝即拒绝。
+
+        无贡献时直接返回（零额外开销，现有请求语义不变）；贡献异常由扩展点调用
+        隔离，不阻断授权链；策略对超管与白名单请求同样生效（任一显式拒绝即拒绝）。
+        """
+        from common.core.plugin.hub import get_extension_hub
+        from common.core.plugin.standard_points import AUTH_POLICY_POINT
+
+        hub = get_extension_hub()
+        if not hub.registry.list_contributions(AUTH_POLICY_POINT):
+            return
+        try:
+            report = hub.call(
+                AUTH_POLICY_POINT,
+                request.user,
+                request.method,
+                request.path,
+                context={"request": request, "view": view},
+            )
+        except Exception:  # noqa: BLE001 扩展点不可用（如注册表被清空）时按无策略放行
+            logger.warning("授权策略扩展点调用失败，已跳过策略判定", exc_info=True)
+            return
+        for result in report.results:
+            if result is False or (isinstance(result, str) and result.strip().lower() == "deny"):
+                raise PermissionDenied(_("Permission denied"))
 
     @staticmethod
     def _check_application_grant(request: Any, view: Any) -> None:

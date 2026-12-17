@@ -2,12 +2,17 @@
 # -*- coding: utf-8 -*-
 """SystemConfig 写入服务：typed 设置页复用既有校验 / 加密 / 缓存失效。"""
 
+import copy
 from typing import Any
 
 from common.core.config import SysConfig, UserConfig
 from common.core.package import (
     PackageSettingsSchema,
+    SettingSchemaEntry,
+    SettingsSchemaError,
+    discover_package_records,
     get_package_setting,
+    load_package_settings_schema,
     mask_setting_value,
     validate_setting_value,
 )
@@ -81,3 +86,55 @@ def save_package_setting(
     normalized = validate_setting_value(entry, value)
     save_system_config_value(entry.storage_key, normalized, user=user, request=request)
     return mask_setting_value(entry, normalized) if mask_secret else normalized
+
+
+def _package_entry_view(schema: PackageSettingsSchema, entry: SettingSchemaEntry) -> dict[str, Any]:
+    """单个 Schema 条目 + 当前生效值（密钥条目出口掩码，绝不下发明文）。"""
+    return {
+        "key": entry.key,
+        "storage_key": entry.storage_key,
+        "type": entry.type,
+        "title": entry.title,
+        "description": entry.description,
+        "module": entry.module,
+        "secret": entry.secret,
+        "requires_restart": entry.requires_restart,
+        "has_default": entry.has_default,
+        "default": copy.deepcopy(entry.default) if entry.has_default else None,
+        "enum": [copy.deepcopy(item) for item in entry.enum],
+        "value": read_package_setting(schema, entry.key, mask_secret=True),
+    }
+
+
+def list_package_settings_views() -> list[dict[str, Any]]:
+    """声明配置 Schema 的包清单：包摘要 + 条目元数据 + 当前生效值。
+
+    包按 ID 排序保证响应稳定；Schema 文件损坏时该包保留摘要并携带
+    ``schema_error``（不阻断其余包，也不 500）。
+    """
+    packages: list[dict[str, Any]] = []
+    for record in sorted(discover_package_records(), key=lambda item: item.manifest.id):
+        manifest = record.manifest
+        relative = manifest.backend.settings_schema
+        if not relative:
+            continue
+        item: dict[str, Any] = {
+            "package_id": manifest.id,
+            "id": manifest.id,
+            "name": manifest.name,
+            "version": manifest.version,
+            "kind": manifest.kind,
+            "path": relative,
+            "registered": record.registered,
+            "entries": [],
+            "schema_error": None,
+        }
+        try:
+            schema = load_package_settings_schema(manifest)
+        except SettingsSchemaError as exc:
+            item["schema_error"] = {"code": exc.code, "message": str(exc)}
+            packages.append(item)
+            continue
+        item["entries"] = [_package_entry_view(schema, entry) for entry in schema.entries]
+        packages.append(item)
+    return packages

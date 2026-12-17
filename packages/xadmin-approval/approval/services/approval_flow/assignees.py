@@ -17,9 +17,10 @@ def _no_approver_detail(node: Any, applicant: Any) -> str:
     """节点无候选时的失败原因（含解决路径）：发起校验 fail-closed 的用户可读提示。
 
     leader 节点区分子场景给出可操作建议（申请人无部门 / 部门无负责人 / 负责人即
-    申请人本人）；post 节点区分「岗位不存在或停用」与「岗位无在岗成员」；其余
-    （角色无成员、指定用户不存在、表单字段未解析出用户名、委托展开后为空等）按
-    节点审批人配置排查。仅做提示文案，不改变 fail-closed 语义。
+    申请人本人）；post 节点区分「岗位不存在或停用」与「岗位无在岗成员」；指定用户
+    节点配置里包含申请人本人时提示不可自审；其余（角色无成员、指定用户不存在、
+    表单字段未解析出用户名、委托展开后为空等）按节点审批人配置排查。仅做提示文案，
+    不改变 fail-closed 语义。
     """
     if node.assignee_type == node.AssigneeType.LEADER:
         dept = getattr(applicant, "dept", None)
@@ -63,6 +64,17 @@ def _no_approver_detail(node: Any, applicant: Any) -> str:
                 _(
                     "Node {} has no available approver: no active user holds the configured posts. "
                     "Please assign members to the posts first"
+                )
+            ).format(node.name)
+    if node.assignee_type == node.AssigneeType.USER:
+        names = [
+            value.strip() for value in str(node.assignee_value or "").replace("，", ",").split(",") if value.strip()
+        ]
+        if applicant.username in names:
+            return str(
+                _(
+                    "Node {} has no available approver: the configured approver is the applicant. "
+                    "Please choose another approver or submit with another account"
                 )
             ).format(node.name)
     return str(_("Node {} has no available approver. Please check the approver configuration of this node")).format(

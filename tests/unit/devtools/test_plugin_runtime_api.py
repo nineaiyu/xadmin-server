@@ -198,7 +198,7 @@ class TestLifecycleEndpoints:
         assert disabled.data["data"]["plugin"]["enabled"] is False
 
     def test_lifecycle_unknown_plugin_returns_404(self, auth_client):
-        for action in ("enable", "disable", "reload"):
+        for action in ("enable", "disable", "reload", "rollback"):
             response = auth_client.post(f"{BASE}/ghost/{action}")
             assert response.status_code == 404, action
             assert response.data["data"]["problems"][0]["code"] == "XADM-PKG-301"
@@ -252,6 +252,25 @@ class TestArchiveEndpoints:
         detail = auth_client.get(f"{BASE}/acme_api")
         assert detail.data["data"]["version"] == "0.2.0"
         assert detail.data["data"]["state"] == "enabled"
+
+        rolled = auth_client.post(f"{BASE}/acme_api/rollback")
+        assert rolled.status_code == 200, rolled.data
+        assert rolled.data["data"]["action"] == "rollback"
+        assert rolled.data["data"]["plugin"]["version"] == "0.1.0"
+        assert rolled.data["data"]["plugin"]["enabled"] is True
+
+        detail = auth_client.get(f"{BASE}/acme_api")
+        assert detail.data["data"]["version"] == "0.1.0"
+        assert detail.data["data"]["state"] == "enabled"
+
+    def test_rollback_without_history_returns_409(self, auth_client, runtime_dir: Path):
+        write_plugin(runtime_dir, "acme_api", version="1.0.0", source=plugin_source("v1"))
+
+        response = auth_client.post(f"{BASE}/acme_api/rollback")
+
+        assert response.status_code == 409
+        assert response.data["code"] == 1001
+        assert response.data["data"]["problems"][0]["code"] == "XADM-PKG-409"
 
     def test_install_missing_file_rejected(self, auth_client):
         response = auth_client.post(f"{BASE}/install", {}, format="multipart")

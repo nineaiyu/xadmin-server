@@ -2,11 +2,12 @@
 # -*- coding: utf-8 -*-
 """消息类注册表：类型 → 消息类解析与子类自动注册（自 notifications.py 拆分，行为不变）。"""
 
+from collections.abc import Callable
 from typing import Any
 
 from common.utils import get_logger
 from notifications.backends import CHANNEL_SPECS
-from notifications.backends.specs import ChannelSpec, register_channel_spec
+from notifications.backends.specs import ChannelSpec, register_channel_provider, register_channel_spec
 from notifications.notifications import (
     SYSTEM_MESSAGE_REGISTRY,
     USER_MESSAGE_REGISTRY,
@@ -69,15 +70,22 @@ for _spec in CHANNEL_SPECS:
     register_backend_msg(_spec.code, _spec.renderer)
 
 
-def register_channel(spec: ChannelSpec) -> ChannelSpec:
-    """登记通知渠道（二开扩展点）：spec 清单 + 渲染方法接线一次完成。
+def register_channel(spec: ChannelSpec, *, provider: Callable[..., Any] | None = None) -> ChannelSpec:
+    """登记通知渠道（二开扩展点）：spec 清单 + 渲染方法接线，可选同时登记投递 provider。
 
-    与内置渠道的导入期注册不同，本入口在运行期调用并立即生效；渲染方法必须
-    已定义（fail-fast——静默回退公共渲染会让新渠道的排版问题难排查）。
+    与内置渠道的导入期注册不同，本入口在运行期调用并立即生效；``code`` 可以是内置枚举值，
+    也可以是符合 ``PLUGIN_CHANNEL_CODE_RE`` 的非枚举自定义 code。渲染方法必须已定义
+    （fail-fast——静默回退公共渲染会让新渠道的排版问题难排查）。非枚举自定义渠道传入
+    ``provider`` 时一并登记投递实现（契约同 ``core.notification.channel`` 扩展点：
+    ``provider(notice, context=None)``）；内置渠道由各自客户端投递，不接受运行期 provider。
     spec 清单的登记/冲突判定见 ``notifications.backends.specs.register_channel_spec``。
     """
     if not hasattr(Message, spec.renderer):
         raise ValueError(f"Notification channel {spec.code!r} declares missing renderer {spec.renderer!r}")
+    if provider is not None and not callable(provider):
+        raise ValueError(f"Notification channel {spec.code!r} provider must be callable, got {provider!r}")
     register_channel_spec(spec)
     register_backend_msg(spec.code, spec.renderer)
+    if provider is not None:
+        register_channel_provider(spec.code, provider)
     return spec

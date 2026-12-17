@@ -2,12 +2,11 @@
 # -*- coding:utf-8 -*-
 """插件依赖注入容器（依赖注入体系核心）.
 
-支持 ``singleton`` / ``transient`` / ``scoped`` 生命周期；``register`` 的
-``dependencies=None`` 走自动注入（按 ``inspect.signature`` 解析必需参数，跳过
-``*args`` / ``**kwargs`` / 有默认值的参数，优先按类型注解、其次按参数名匹配已注册
-token，失败抛 ``ServiceResolutionError`` 并携带依赖链），显式 ``dependencies`` 按序注入；
-循环依赖抛 ``CircularDependencyError``；重复注册未显式 ``replace=True`` 即 fail-fast；
-``override`` 退出恢复原描述符与缓存；读写加锁；``create_scope`` 退出逆序释放 ``dispose``。
+支持 ``singleton`` / ``transient`` / ``scoped`` 生命周期；``scoped`` 需通过 ``create_scope()`` 获取作用域缓存，
+无作用域 ``resolve`` 退化为 transient（不缓存）。``register`` 的 ``dependencies=None`` 走自动注入（``inspect.signature``
+必需参数，优先类型注解、其次参数名，失败抛 ``ServiceResolutionError`` 携带依赖链），显式 ``dependencies`` 按序注入；
+循环依赖抛 ``CircularDependencyError``；重复注册未显式 ``replace=True`` 即 fail-fast；``override`` 退出恢复原描述符与缓存；
+全局锁只保护注册表 / 缓存，工厂调用在锁外按 token 串行构造；``create_scope`` 退出逆序释放 ``dispose``。
 """
 
 import inspect
@@ -17,7 +16,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from enum import StrEnum
 from types import MappingProxyType
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
 from common.utils import get_logger
 
@@ -35,9 +34,7 @@ class ServiceLifetime(StrEnum):
 
 
 def _token_label(token: Any) -> str:
-    if isinstance(token, type):
-        return token.__qualname__
-    return token if isinstance(token, str) else repr(token)
+    return token.__qualname__ if isinstance(token, type) else (token if isinstance(token, str) else repr(token))
 
 
 class ServiceError(ValueError):
@@ -56,8 +53,7 @@ class CircularDependencyError(ServiceError):
     """检测到循环依赖。"""
 
     def __init__(self, token: Any, chain: Iterable[Any] = ()) -> None:
-        self.token = token
-        self.chain = tuple(chain)
+        self.token, self.chain = token, tuple(chain)
         path = " -> ".join(_token_label(item) for item in (self.chain or (token, token)))
         super().__init__(f"circular dependency detected: {path}")
 
@@ -66,8 +62,7 @@ class ServiceResolutionError(ServiceError):
     """服务解析 / 创建失败（携带依赖链与原始原因）。"""
 
     def __init__(self, message: str, *, token: Any = _MISSING, chain: Iterable[Any] = ()) -> None:
-        self.token = token
-        self.chain = tuple(chain)
+        self.token, self.chain = token, tuple(chain)
         if self.chain:
             message = f"{message} (dependency chain: {' -> '.join(_token_label(i) for i in self.chain)})"
         super().__init__(message)
@@ -140,20 +135,19 @@ def _build_descriptor(
 
 def _tag_matches(metadata: Mapping[str, Any], tag: str) -> bool:
     for value in (metadata.get("tag"), metadata.get("tags")):
-        if value == tag:
-            return True
-        if isinstance(value, (list, tuple, set, frozenset)) and tag in value:
+        if value == tag or (isinstance(value, (list, tuple, set, frozenset)) and tag in value):
             return True
     return False
 
 
 class _ScopeState:
-    __slots__ = ("cache", "disposals", "closed")
+    __slots__ = ("cache", "disposals", "closed", "cache_scoped")
 
-    def __init__(self) -> None:
+    def __init__(self, *, cache_scoped: bool = True) -> None:
         self.cache: dict[Token, Any] = {}
         self.disposals: list[tuple[Any, Callable[[Any], None]]] = []
         self.closed = False
+        self.cache_scoped = cache_scoped
 
 
 class ServiceContainer:
@@ -166,7 +160,8 @@ class ServiceContainer:
         self._singletons: dict[Token, Any] = {}
         self._singleton_disposals: dict[Token, tuple[Any, Callable[[Any], None]]] = {}
         self._singleton_order: list[Token] = []
-        self._root_state = _ScopeState()
+        self._build_locks: dict[Token, threading.Lock] = {}
+        self._root_state = _ScopeState(cache_scoped=False)
 
     def _install(self, descriptor: ServiceDescriptor, *, replace: bool) -> None:
         key = descriptor.token
@@ -227,14 +222,8 @@ class ServiceContainer:
             return key in self._descriptors
 
     def resolve(self, token: Any, *, default: Any = _MISSING) -> Any:
-        """解析服务；未注册且未提供 ``default`` 时抛 ``ServiceNotRegisteredError``。"""
-        key = _validate_token(token)
-        with self._lock:
-            if key not in self._descriptors:
-                if default is not _MISSING:
-                    return default
-                raise ServiceNotRegisteredError(key)
-            return self._resolve_key(key, self._root_state)
+        """解析服务（未注册抛 ``ServiceNotRegisteredError`` 或返回 ``default``）；无作用域 ``SCOPED`` 退化为 transient。"""
+        return self._resolve_for_scope(token, self._root_state, default)
 
     def try_resolve(self, token: Any, default: Any = None) -> Any:
         return self.resolve(token, default=default)
@@ -244,25 +233,43 @@ class ServiceContainer:
         return self._resolve_all_for_scope(tag, self._root_state)
 
     def _stack(self) -> list[Any]:
-        stack = getattr(self._local, "stack", None)
-        if stack is None:
-            stack = []
-            self._local.stack = stack
-        return stack
+        if not hasattr(self._local, "stack"):
+            self._local.stack = []
+        return cast(list[Any], self._local.stack)
+
+    def _lookup(self, key: Token, state: _ScopeState) -> tuple[ServiceDescriptor | None, Any]:
+        """全局锁下读描述符与缓存：命中缓存返回 ``(None, 实例)``，否则返回 ``(描述符, _MISSING)``。"""
+        with self._lock:
+            if state.closed:
+                raise ServiceError("service scope is closed")
+            descriptor = self._descriptors.get(key)
+            if descriptor is None:
+                raise ServiceNotRegisteredError(key)
+            cache = self._singletons if descriptor.lifetime is ServiceLifetime.SINGLETON else None
+            if cache is None and descriptor.lifetime is ServiceLifetime.SCOPED and state.cache_scoped:
+                cache = state.cache
+            if cache is not None and key in cache:
+                return None, cache[key]
+            return descriptor, _MISSING
 
     def _resolve_key(self, key: Token, state: _ScopeState) -> Any:
-        if state.closed:
-            raise ServiceError("service scope is closed")
-        descriptor = self._descriptors.get(key)
-        if descriptor is None:
-            raise ServiceNotRegisteredError(key)
-        if descriptor.lifetime is ServiceLifetime.SINGLETON and key in self._singletons:
-            return self._singletons[key]
-        if descriptor.lifetime is ServiceLifetime.SCOPED and key in state.cache:
-            return state.cache[key]
         stack = self._stack()
         if key in stack:
             raise CircularDependencyError(key, (*stack[stack.index(key) :], key))
+        descriptor, cached = self._lookup(key, state)
+        if descriptor is None:
+            return cached
+        lifetime = descriptor.lifetime
+        cacheable = lifetime is ServiceLifetime.SINGLETON or (lifetime is ServiceLifetime.SCOPED and state.cache_scoped)
+        if not cacheable:
+            return self._construct(descriptor, key, state, stack)
+        with self._lock:
+            build_lock = self._build_locks.setdefault(key, threading.Lock())
+        with build_lock:
+            descriptor, cached = self._lookup(key, state)
+            return cached if descriptor is None else self._construct(descriptor, key, state, stack)
+
+    def _construct(self, descriptor: ServiceDescriptor, key: Token, state: _ScopeState, stack: list[Any]) -> Any:
         stack.append(key)
         try:
             args = self._build_args(descriptor, state)
@@ -292,9 +299,9 @@ class ServiceContainer:
             ) from exc
         args: list[Any] = []
         for name, param in signature.parameters.items():
-            if param.kind in (inspect.Parameter.VAR_POSITIONAL, inspect.Parameter.VAR_KEYWORD):
-                continue
-            if param.default is not inspect.Parameter.empty:
+            if param.kind in (inspect.Parameter.VAR_POSITIONAL, inspect.Parameter.VAR_KEYWORD) or (
+                param.default is not inspect.Parameter.empty
+            ):
                 continue
             token = self._pick_token(param)
             if token is None:
@@ -308,29 +315,32 @@ class ServiceContainer:
         return args
 
     def _pick_token(self, param: inspect.Parameter) -> Token | None:
-        candidates: list[Any] = []
+        candidates = [param.name]
         annotation = param.annotation
         if annotation is not inspect.Parameter.empty and annotation is not None:
-            candidates.append(annotation if not isinstance(annotation, str) else annotation or param.name)
-        candidates.append(param.name)
-        for candidate in candidates:
-            try:
-                if candidate in self._descriptors:
-                    return _validate_token(candidate)
-            except TypeError:
-                continue
+            candidates.insert(0, annotation if not isinstance(annotation, str) else annotation or param.name)
+        with self._lock:
+            for candidate in candidates:
+                try:
+                    if candidate in self._descriptors:
+                        return _validate_token(candidate)
+                except TypeError:
+                    continue
         return None
 
     def _store_instance(self, descriptor: ServiceDescriptor, instance: Any, state: _ScopeState) -> None:
-        if descriptor.lifetime is ServiceLifetime.SINGLETON:
-            self._singletons[descriptor.token] = instance
-            if descriptor.dispose is not None:
-                self._singleton_disposals[descriptor.token] = (instance, descriptor.dispose)
-                self._singleton_order.append(descriptor.token)
-        elif descriptor.lifetime is ServiceLifetime.SCOPED:
-            state.cache[descriptor.token] = instance
-            if descriptor.dispose is not None:
-                state.disposals.append((instance, descriptor.dispose))
+        with self._lock:
+            if descriptor.lifetime is ServiceLifetime.SINGLETON:
+                self._singletons[descriptor.token] = instance
+                if descriptor.dispose is not None:
+                    self._singleton_disposals[descriptor.token] = (instance, descriptor.dispose)
+                    self._singleton_order.append(descriptor.token)
+            elif descriptor.lifetime is ServiceLifetime.SCOPED and state.cache_scoped:
+                if state.closed:
+                    raise ServiceError("service scope is closed")
+                state.cache[descriptor.token] = instance
+                if descriptor.dispose is not None:
+                    state.disposals.append((instance, descriptor.dispose))
 
     def _resolve_all_for_scope(self, tag: Any, state: _ScopeState) -> list[Any]:
         if not isinstance(tag, str) or not tag.strip():
@@ -339,7 +349,7 @@ class ServiceContainer:
             if state.closed:
                 raise ServiceError("service scope is closed")
             keys = [key for key, desc in self._descriptors.items() if _tag_matches(desc.metadata, tag)]
-            return [self._resolve_key(key, state) for key in keys]
+        return [self._resolve_key(key, state) for key in keys]
 
     def _dispose_one(self, instance: Any, callback: Callable[[Any], None]) -> None:
         try:
@@ -349,8 +359,7 @@ class ServiceContainer:
 
     def _dispose_state(self, state: _ScopeState) -> None:
         state.closed = True
-        entries = list(state.disposals)
-        state.disposals.clear()
+        entries, state.disposals = list(state.disposals), []
         state.cache.clear()
         for instance, callback in reversed(entries):
             self._dispose_one(instance, callback)
@@ -358,8 +367,7 @@ class ServiceContainer:
     def _drop_singleton(self, key: Token, *, dispose: bool) -> None:
         self._singletons.pop(key, None)
         entry = self._singleton_disposals.pop(key, None)
-        if key in self._singleton_order:
-            self._singleton_order = [item for item in self._singleton_order if item != key]
+        self._singleton_order = [item for item in self._singleton_order if item != key]
         if dispose and entry is not None:
             self._dispose_one(*entry)
 
@@ -371,10 +379,9 @@ class ServiceContainer:
                 if entry is not None:
                     self._dispose_one(*entry)
             self._singleton_order.clear()
-            self._singleton_disposals.clear()
             self._singletons.clear()
             self._dispose_state(self._root_state)
-            self._root_state = _ScopeState()
+            self._root_state = _ScopeState(cache_scoped=False)
             self._descriptors.clear()
 
     def reset(self) -> None:
@@ -393,7 +400,7 @@ class ServiceContainer:
                 if default is not _MISSING:
                     return default
                 raise ServiceNotRegisteredError(key)
-            return self._resolve_key(key, state)
+        return self._resolve_key(key, state)
 
     @contextmanager
     def override(
@@ -408,7 +415,6 @@ class ServiceContainer:
         descriptor = _build_descriptor(token, factory, lifetime, dependencies, None)
         key = descriptor.token
         with self._lock:
-            had_descriptor = key in self._descriptors
             previous_descriptor = self._descriptors.get(key)
             previous_cached = key in self._singletons
             previous_value = self._singletons.get(key)
@@ -420,7 +426,7 @@ class ServiceContainer:
             yield self
         finally:
             with self._lock:
-                if had_descriptor and previous_descriptor is not None:
+                if previous_descriptor is not None:
                     self._descriptors[key] = previous_descriptor
                 else:
                     self._descriptors.pop(key, None)
@@ -488,7 +494,6 @@ def reset_container() -> None:
     """重置进程级默认容器（释放全部服务并丢弃容器实例；幂等）。"""
     global _DEFAULT_CONTAINER
     with _DEFAULT_LOCK:
-        container = _DEFAULT_CONTAINER
-        _DEFAULT_CONTAINER = None
+        container, _DEFAULT_CONTAINER = _DEFAULT_CONTAINER, None
     if container is not None:
         container.clear()

@@ -5,19 +5,22 @@
 # author : ly_13
 # date : 10/18/2024
 import asyncio
+import inspect
 import json
 import re
 import time
 import uuid
 from collections.abc import Callable
-from typing import Any
+from typing import Any, cast
 
-from asgiref.sync import markcoroutinefunction
+from asgiref.sync import markcoroutinefunction, sync_to_async
 from django.conf import settings
 from django.core.exceptions import MiddlewareNotUsed
 from django.http import HttpRequest, HttpResponse, HttpResponseForbidden, JsonResponse
 from django.utils import translation
 from django.utils.translation import gettext_lazy as _
+
+from common.core.plugin.routes import RouteMatch, get_runtime_route_registry
 
 from .utils import set_current_request
 
@@ -145,6 +148,163 @@ class ModuleGateMiddleware:
             {"code": 1001, "detail": _module_gate_detail(request), "data": None, "module": module_id},
             status=404,
         )
+
+
+class RuntimePluginRouteMiddleware:
+    """runtime 插件声明式路由分发（进程内路由表命中即调用处理器，无路由时零开销旁路）。
+
+    挂在认证 / 会话 / 消息 / CSP / API 日志等中间件之后、``EndMiddleware`` 之前，并在
+    ``RuntimePluginHttpInterceptorMiddleware`` 之内：处理器可读取 ``request.user``；命中时
+    返回的响应（DRF ``Response`` 在此渲染）会继续经过外层中间件的响应阶段（CSP 安全头、
+    X-Frame-Options、操作日志等），拦截器的 response 阶段仍覆盖 runtime 路由。
+    保留边界：命中时不经 Django URL 解析与 view 中间件（如 CSRF ``process_view`` 不执行，
+    DRF 视图本身 csrf_exempt）；未命中或方法不匹配时走原中间件链路。
+    双模中间件：sync 链走 ``__call__``，ASGI 链走 ``__acall__``。
+    """
+
+    sync_capable = True
+    async_capable = True
+
+    def __init__(self, get_response: Callable[..., Any]) -> None:
+        self.get_response = get_response
+        self.async_mode = asyncio.iscoroutinefunction(self.get_response)
+        if self.async_mode:
+            markcoroutinefunction(self)
+
+    @staticmethod
+    def _resolve_view(handler: Any) -> Callable[..., Any]:
+        """把路由处理器归一为可调用视图（视图类走 ``as_view()``）。"""
+        if inspect.isclass(handler):
+            as_view = getattr(handler, "as_view", None)
+            if not callable(as_view):
+                raise TypeError(f"runtime 路由处理器类缺少 as_view()：{handler!r}")
+            return cast(Callable[..., Any], as_view())
+        if not callable(handler):
+            raise TypeError(f"runtime 路由处理器不可调用：{handler!r}")
+        return cast(Callable[..., Any], handler)
+
+    @staticmethod
+    def _finalize(response: Any) -> HttpResponse:
+        """校验响应类型并渲染未渲染的模板响应（DRF ``Response`` 在此落盘为 JSON）。"""
+        if not isinstance(response, HttpResponse):
+            raise TypeError(f"runtime 路由处理器必须返回 HttpResponse，实际为 {type(response).__name__}")
+        render = getattr(response, "render", None)
+        if callable(render) and getattr(response, "is_rendered", True) is False:
+            rendered = render()
+            if isinstance(rendered, HttpResponse):
+                response = rendered
+        return response
+
+    def __call__(self, request: HttpRequest) -> Any:
+        if self.async_mode:
+            return self.__acall__(request)
+        registry = get_runtime_route_registry()
+        if not registry.has_routes():
+            return self.get_response(request)
+        match = registry.match(request.path, request.method)
+        if match is None:
+            return self.get_response(request)
+        return self._invoke(match, request)
+
+    async def __acall__(self, request: HttpRequest) -> Any:
+        registry = get_runtime_route_registry()
+        if not registry.has_routes():
+            return await self.get_response(request)
+        match = registry.match(request.path, request.method)
+        if match is None:
+            return await self.get_response(request)
+        return await self._invoke_async(match, request)
+
+    def _invoke(self, match: RouteMatch, request: HttpRequest) -> HttpResponse:
+        view = self._resolve_view(match.route.handler)
+        return self._finalize(view(request, **match.kwargs))
+
+    async def _invoke_async(self, match: RouteMatch, request: HttpRequest) -> HttpResponse:
+        view = self._resolve_view(match.route.handler)
+        if inspect.iscoroutinefunction(view):
+            response = await view(request, **match.kwargs)
+        else:
+            response = await sync_to_async(view, thread_sensitive=True)(request, **match.kwargs)
+            if inspect.isawaitable(response):
+                response = await response
+        return self._finalize(response)
+
+
+class RuntimePluginHttpInterceptorMiddleware:
+    """runtime 插件 HTTP 请求 / 响应拦截器（无贡献时零开销旁路）。
+
+    挂在 ``AuthenticationMiddleware`` 之后、``RuntimePluginRouteMiddleware`` 之前：
+    request 阶段可读取 ``request.user``，拦截范围覆盖普通视图与 runtime 路由。
+    ``phase="request"`` 时任一贡献返回 ``HttpResponse`` 即短路；``phase="response"``
+    时可原地修改 response（如头改写），返回 ``HttpResponse`` 则替换。贡献异常由
+    扩展点调用隔离，不影响主链路。双模中间件：sync 链走 ``__call__``，ASGI 链走 ``__acall__``。
+    """
+
+    sync_capable = True
+    async_capable = True
+
+    def __init__(self, get_response: Callable[..., Any]) -> None:
+        self.get_response = get_response
+        self.async_mode = asyncio.iscoroutinefunction(self.get_response)
+        if self.async_mode:
+            markcoroutinefunction(self)
+
+    @staticmethod
+    def _has_contributions() -> bool:
+        from common.core.plugin.hub import get_extension_hub
+        from common.core.plugin.standard_points import HTTP_INTERCEPTOR_POINT
+
+        return bool(get_extension_hub().registry.list_contributions(HTTP_INTERCEPTOR_POINT))
+
+    @staticmethod
+    def _call(request: HttpRequest, phase: str, response: Any = None) -> list[Any]:
+        from common.core.plugin.hub import get_extension_hub
+        from common.core.plugin.standard_points import HTTP_INTERCEPTOR_POINT
+
+        try:
+            report = get_extension_hub().call(
+                HTTP_INTERCEPTOR_POINT,
+                request,
+                context={"phase": phase, "response": response},
+            )
+        except Exception:  # noqa: BLE001 扩展点不可用（如注册表被清空）时旁路主链路
+            return []
+        return list(report.results)
+
+    @staticmethod
+    def _pick_response(results: list[Any]) -> HttpResponse | None:
+        """取首个 HttpResponse 结果；其他返回值忽略（短路 / 替换语义）。"""
+        for result in results:
+            if isinstance(result, HttpResponse):
+                return result
+        return None
+
+    def _intercept_request(self, request: HttpRequest) -> HttpResponse | None:
+        return self._pick_response(self._call(request, "request"))
+
+    def _intercept_response(self, request: HttpRequest, response: HttpResponse) -> HttpResponse:
+        replaced = self._pick_response(self._call(request, "response", response))
+        return replaced if replaced is not None else response
+
+    def __call__(self, request: HttpRequest) -> Any:
+        if self.async_mode:
+            return self.__acall__(request)
+        if not self._has_contributions():
+            return self.get_response(request)
+        short_circuit = self._intercept_request(request)
+        if short_circuit is not None:
+            return short_circuit
+        response = self.get_response(request)
+        return self._intercept_response(request, response)
+
+    async def __acall__(self, request: HttpRequest) -> Any:
+        if not self._has_contributions():
+            return await self.get_response(request)
+        short_circuit = await sync_to_async(self._intercept_request, thread_sensitive=True)(request)
+        if short_circuit is not None:
+            return short_circuit
+        response = await self.get_response(request)
+        return await sync_to_async(self._intercept_response, thread_sensitive=True)(request, response)
 
 
 class RequestMiddleware:

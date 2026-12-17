@@ -10,10 +10,14 @@
 2. **:class:`PluginSecurityContext`**：某次插件调用期间的身份与生效权限集（frozen
    快照），``has`` / ``require`` 负责判定；不足时抛 :class:`PluginPermissionError`
    （错误码 ``XADM-PKG-410``）。
-3. **:class:`PermissionPolicy`**：宿主侧授权策略——``official`` 包授予 ``*``（兼容
-   内置官方包），``third-party`` 只授予清单 ``permissions`` 声明；``dev_mode`` 只写入
-   上下文元数据（允许宿主据此放行未签名包），**不自动提权**；``trusted_permissions``
-   是宿主显式追加给第三方的可信权限；``allow_all`` 是测试 / 特殊宿主的显式放开开关。
+3. **:class:`PermissionPolicy`**：宿主侧授权策略——信任等级由宿主经
+   :class:`~common.core.package.trust.TrustResolver` 判定（``builtin`` / ``verified`` /
+   ``unverified``），**清单 ``kind`` 不参与授权**（仅作 ``claimed_kind`` 留痕审计）：
+   只有宿主判定为 ``builtin`` 的内置官方包或 ``allow_all`` 授予 ``*``；``verified`` 与
+   ``unverified`` 只授予清单 ``permissions`` 声明 + 宿主 ``trusted_permissions``；
+   ``dev_mode`` 只写入上下文元数据（允许宿主据此放行未签名包），**不自动提权**；
+   ``trusted_permissions`` 是宿主显式追加给第三方的可信权限；``allow_all`` 是测试 /
+   特殊宿主的显式放开开关。
 
 当前上下文存放在 ``contextvars.ContextVar`` 中（线程 / 协程局部，可嵌套）：
 
@@ -35,9 +39,11 @@ from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 from common.core.package.models import is_valid_permission_name
+from common.core.package.trust import TrustLevel, TrustResolver, default_trust_resolver
 from common.utils import get_logger
 
 logger = get_logger(__name__)
@@ -51,6 +57,7 @@ EVENT_SUBSCRIBE = "event.subscribe"
 EVENT_PUBLISH = "event.publish"
 CAPABILITY_REGISTER = "capability.register"
 SERVICE_REGISTER = "service.register"
+ROUTE_REGISTER = "route.register"
 SETTINGS_READ = "settings.read"
 SETTINGS_WRITE = "settings.write"
 DATA_READ = "data.read"
@@ -69,6 +76,7 @@ KNOWN_PERMISSIONS: frozenset[str] = frozenset(
         EVENT_PUBLISH,
         CAPABILITY_REGISTER,
         SERVICE_REGISTER,
+        ROUTE_REGISTER,
         SETTINGS_READ,
         SETTINGS_WRITE,
         DATA_READ,
@@ -80,8 +88,8 @@ KNOWN_PERMISSIONS: frozenset[str] = frozenset(
     }
 )
 
-#: 清单中已知的信任等级（其余取值按第三方处理）
-TRUST_LEVELS = frozenset({"official", "third-party"})
+#: 宿主可判定的信任等级集合（清单 ``kind`` 不参与授权，不在其中）
+TRUST_LEVELS = frozenset(level.value for level in TrustLevel)
 
 
 class PluginPermissionError(PermissionError):
@@ -127,7 +135,7 @@ class PluginSecurityContext:
 
     package_id: str
     permissions: frozenset[str] = frozenset()
-    trust_level: str = "third-party"
+    trust_level: str = TrustLevel.UNVERIFIED.value
     mode: str = "inprocess"
     metadata: Mapping[str, Any] = field(default_factory=dict)
 
@@ -148,8 +156,39 @@ class PluginSecurityContext:
             raise PluginPermissionError(permission, self.package_id)
 
 
+def _build_trust_resolver(
+    official_ids: Iterable[str],
+    official_paths: Iterable[str | Path],
+) -> TrustResolver:
+    """未显式传入解析器时：以默认解析器为基线，追加便捷参数中的官方 id / 路径。"""
+
+    extra_ids = tuple(official_ids)
+    extra_paths = tuple(official_paths)
+    base = default_trust_resolver()
+    if not extra_ids and not extra_paths:
+        return base
+    return TrustResolver(
+        official_ids=(*base.official_ids, *extra_ids),
+        official_paths=(*base.official_paths, *extra_paths),
+        verified_ids=base.verified_ids,
+    )
+
+
+def _as_trust_level(value: TrustLevel | str | None, resolver: TrustResolver, manifest: Any) -> TrustLevel:
+    """归一化信任等级入参；未知取值（含旧 ``official`` / ``third-party``）按 unverified 处理。"""
+
+    if value is None:
+        return resolver.resolve(manifest)
+    if isinstance(value, TrustLevel):
+        return value
+    try:
+        return TrustLevel(str(value))
+    except ValueError:
+        return TrustLevel.UNVERIFIED
+
+
 class PermissionPolicy:
-    """宿主权限策略：按包信任等级与清单声明计算生效权限（见模块 docstring）。"""
+    """宿主权限策略：按宿主判定的信任等级与清单声明计算生效权限（见模块 docstring）。"""
 
     def __init__(
         self,
@@ -157,6 +196,9 @@ class PermissionPolicy:
         dev_mode: bool = False,
         trusted_permissions: Iterable[str] = (),
         allow_all: bool = False,
+        trust_resolver: TrustResolver | None = None,
+        official_ids: Iterable[str] = (),
+        official_paths: Iterable[str | Path] = (),
     ) -> None:
         self._dev_mode = bool(dev_mode)
         self._allow_all = bool(allow_all)
@@ -166,6 +208,9 @@ class PermissionPolicy:
             if name not in trusted:
                 trusted.append(name)
         self._trusted_permissions = frozenset(trusted)
+        self._trust_resolver = (
+            trust_resolver if trust_resolver is not None else _build_trust_resolver(official_ids, official_paths)
+        )
 
     @property
     def dev_mode(self) -> bool:
@@ -179,18 +224,29 @@ class PermissionPolicy:
     def trusted_permissions(self) -> frozenset[str]:
         return self._trusted_permissions
 
+    @property
+    def trust_resolver(self) -> TrustResolver:
+        return self._trust_resolver
+
     @staticmethod
     def _kind(manifest: Any) -> str:
         kind = getattr(manifest, "kind", "third-party")
         return kind if isinstance(kind, str) and kind else "third-party"
 
-    def effective_permissions(self, manifest: Any) -> frozenset[str]:
-        """生效权限集：官方 / ``allow_all`` 为 ``*``；第三方仅声明 + 宿主可信权限。
+    def effective_permissions(
+        self,
+        manifest: Any,
+        *,
+        trust_level: TrustLevel | str | None = None,
+    ) -> frozenset[str]:
+        """生效权限集：``allow_all`` 或宿主判定 ``builtin`` 为 ``*``；其余仅声明 + 宿主可信权限。
 
-        清单声明里的非法权限名（绕过清单校验的防御场景）只告警不授予，落在 fail-safe 侧。
+        信任等级由宿主解析（清单 ``kind`` 不参与授权）；清单声明里的非法权限名
+        （绕过清单校验的防御场景）只告警不授予，落在 fail-safe 侧。
         """
 
-        if self._allow_all or self._kind(manifest) == "official":
+        level = _as_trust_level(trust_level, self._trust_resolver, manifest)
+        if self._allow_all or level is TrustLevel.BUILTIN:
             return frozenset({WILDCARD})
         granted: set[str] = set(self._trusted_permissions)
         for name in getattr(manifest, "permissions", ()) or ():
@@ -201,10 +257,10 @@ class PermissionPolicy:
         return frozenset(granted)
 
     def resolve(self, manifest: Any) -> PluginSecurityContext:
-        """把清单解析为插件安全上下文（信任等级、生效权限、沙箱模式与元数据）。"""
+        """把清单解析为插件安全上下文（宿主判定信任等级、生效权限、沙箱模式与元数据）。"""
 
         kind = self._kind(manifest)
-        trust_level = kind if kind in TRUST_LEVELS else "third-party"
+        level = self._trust_resolver.resolve(manifest)
         sandbox = getattr(manifest, "sandbox", None)
         mode = getattr(sandbox, "mode", "inprocess")
         if not isinstance(mode, str) or not mode:
@@ -212,6 +268,8 @@ class PermissionPolicy:
         declared = tuple(name for name in (getattr(manifest, "permissions", ()) or ()) if isinstance(name, str))
         metadata: dict[str, Any] = {
             "kind": kind,
+            "claimed_kind": kind,
+            "trust_level": level.value,
             "declared_permissions": list(declared),
             "dev_mode": self._dev_mode,
             "allow_all": self._allow_all,
@@ -219,8 +277,8 @@ class PermissionPolicy:
         }
         return PluginSecurityContext(
             package_id=str(getattr(manifest, "id", "") or ""),
-            permissions=self.effective_permissions(manifest),
-            trust_level=trust_level,
+            permissions=self.effective_permissions(manifest, trust_level=level),
+            trust_level=level.value,
             mode=mode,
             metadata=metadata,
         )
