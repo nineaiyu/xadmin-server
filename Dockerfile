@@ -15,7 +15,7 @@ FROM python:3.14.11-slim
 
 ENV LANG=en_US.UTF-8 \
     PATH=/data/py3/bin:$PATH \
-    PYTHONPATH=/data/xadmin-server/packages/xadmin-common:/data/xadmin-server/packages/xadmin-demo:/data/xadmin-server/packages/xadmin-devtools:/data/xadmin-server/packages/xadmin-chat:/data/xadmin-server/packages/xadmin-dataset:/data/xadmin-server/packages/xadmin-ai:/data/xadmin-server/packages/xadmin-approval:/data/xadmin-server/packages/xadmin-auth-extras:/data/xadmin-server/packages/xadmin-open-platform
+    PYTHONPATH=/data/xadmin-server/packages/xadmin-common:/data/xadmin-server/packages/xadmin-demo:/data/xadmin-server/packages/xadmin-devtools:/data/xadmin-server/packages/xadmin-cli:/data/xadmin-server/packages/xadmin-chat:/data/xadmin-server/packages/xadmin-dataset:/data/xadmin-server/packages/xadmin-ai:/data/xadmin-server/packages/xadmin-approval:/data/xadmin-server/packages/xadmin-auth-extras:/data/xadmin-server/packages/xadmin-open-platform
 
 ARG APT_MIRROR=http://deb.debian.org
 

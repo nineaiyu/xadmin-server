@@ -1,0 +1,36 @@
+# xadmin-cli —— `xadmin` 统一 CLI 独立分发包
+#
+# 定位：把宿主 CLI 的 console script 入口收敛为独立可分发的分发名（xadmin-cli ↔
+# 入口包 xadmin_cli），CLI 子命令实现仍由 xadmin-devtools 承载：
+#   - 入口：`xadmin = "xadmin_cli.entrypoint:main"`（薄桥接，延迟转发到
+#     devtools.services.xadmin_cli.entrypoint:main，与 `python manage.py xadmin ...` 等价）；
+#   - 依赖：xadmin-devtools（CLI 实现）→ xadmin-common（框架内核）与 Django 等；
+#   - 唯一性：xadmin-devtools 不再声明同名 xadmin console script，避免同名入口冲突。
+#
+# 版本静态声明（与 xadmin-devtools 等官方 app 成员同口径），根项目以 workspace + editable 消费。
+[project]
+name = "xadmin-cli"
+version = "1.0.0"
+description = "xadmin 统一 CLI（xadmin 命令）独立分发入口包"
+requires-python = ">=3.14"
+dependencies = [
+    "xadmin-devtools",
+]
+
+[project.scripts]
+xadmin = "xadmin_cli.entrypoint:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+# wheel 只收 xadmin_cli 入口包本体（不携带宿主业务 app 与 devtools 实现）
+[tool.hatch.build.targets.wheel]
+packages = ["xadmin_cli"]
+
+# sdist 只收包本体与包级元数据
+[tool.hatch.build.targets.sdist]
+include = [
+    "/xadmin_cli",
+    "/pyproject.toml",
+]

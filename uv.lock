@@ -16,6 +16,7 @@ members = [
     "xadmin-approval",
     "xadmin-auth-extras",
     "xadmin-chat",
+    "xadmin-cli",
     "xadmin-common",
     "xadmin-dataset",
     "xadmin-demo",
@@ -3344,6 +3345,17 @@ requires-dist = [
 ]
 
 [[package]]
+name = "xadmin-cli"
+version = "1.0.0"
+source = { editable = "packages/xadmin-cli" }
+dependencies = [
+    { name = "xadmin-devtools" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "xadmin-devtools", editable = "packages/xadmin-devtools" }]
+
+[[package]]
 name = "xadmin-common"
 source = { editable = "packages/xadmin-common" }
 dependencies = [
@@ -3597,6 +3609,7 @@ dependencies = [
     { name = "xadmin-approval" },
     { name = "xadmin-auth-extras" },
     { name = "xadmin-chat" },
+    { name = "xadmin-cli" },
     { name = "xadmin-common" },
     { name = "xadmin-dataset" },
     { name = "xadmin-demo" },
@@ -3690,6 +3703,7 @@ requires-dist = [
     { name = "xadmin-approval", editable = "packages/xadmin-approval" },
     { name = "xadmin-auth-extras", editable = "packages/xadmin-auth-extras" },
     { name = "xadmin-chat", editable = "packages/xadmin-chat" },
+    { name = "xadmin-cli", editable = "packages/xadmin-cli" },
     { name = "xadmin-common", editable = "packages/xadmin-common" },
     { name = "xadmin-dataset", editable = "packages/xadmin-dataset" },
     { name = "xadmin-demo", editable = "packages/xadmin-demo" },
