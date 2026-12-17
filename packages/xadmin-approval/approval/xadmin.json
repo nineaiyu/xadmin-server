@@ -112,6 +112,7 @@
     "apps": [
       "approval"
     ],
+    "settingsSchema": "settings.schema.json",
     "appConfigs": [
       "approval.apps.ApprovalConfig"
     ],

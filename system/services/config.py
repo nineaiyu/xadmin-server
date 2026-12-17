@@ -5,6 +5,12 @@
 from typing import Any
 
 from common.core.config import SysConfig, UserConfig
+from common.core.package import (
+    PackageSettingsSchema,
+    get_package_setting,
+    mask_setting_value,
+    validate_setting_value,
+)
 from common.utils import get_logger
 from system.models import SystemConfig
 
@@ -42,3 +48,36 @@ def save_system_config_value(
     UserConfig("*").invalid_config_cache(key=key)
     logger.info("system config saved. key:%s user:%s", key, getattr(user, "pk", None))
     return obj
+
+
+def read_package_setting(
+    schema: PackageSettingsSchema,
+    key: str,
+    *,
+    mask_secret: bool = False,
+    strict: bool = False,
+) -> Any:
+    """按包配置 Schema 读取 typed 值（Schema 键或存量别名均可，复用 SysConfig 缓存链）。"""
+    return get_package_setting(schema, key, mask_secret=mask_secret, strict=strict)
+
+
+def save_package_setting(
+    schema: PackageSettingsSchema,
+    key: str,
+    value: Any,
+    *,
+    user: Any = None,
+    request: Any = None,
+    mask_secret: bool = False,
+) -> Any:
+    """按包配置 Schema 校验并写入配置键（复用 SystemConfig 序列化器 / 加密 / 缓存失效）。
+
+    点分新键声明 ``configKey`` 时写到对应存量存储键，保证旧读取方与存量行兼容；
+    写入前按 Schema 类型与枚举收敛，不接受 Schema 未声明的键。
+    """
+    entry = schema.get(key)
+    if entry is None:
+        raise KeyError(f"配置键 {key} 未在配置 Schema 中声明")
+    normalized = validate_setting_value(entry, value)
+    save_system_config_value(entry.storage_key, normalized, user=user, request=request)
+    return mask_setting_value(entry, normalized) if mask_secret else normalized

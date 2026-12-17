@@ -1,0 +1,109 @@
+{
+  "version": 1,
+  "entries": [
+    {
+      "key": "BACKUP_ALERT_TOKEN",
+      "type": "string",
+      "title": "备份告警回调令牌",
+      "description": "备份失败告警回调令牌：db_backup 容器以 X-Backup-Token 上报；空 = 未启用",
+      "default": "",
+      "secret": true,
+      "requiresRestart": false,
+      "env": "BACKUP_ALERT_TOKEN",
+      "module": "ops"
+    },
+    {
+      "key": "CSP_MODE",
+      "type": "string",
+      "title": "CSP 运行期模式",
+      "description": "CSP 模式（django-csp 独立方案）：disabled / report-only（观察期，默认）/ enforce",
+      "default": "report-only",
+      "secret": false,
+      "requiresRestart": false,
+      "enum": [
+        "disabled",
+        "report-only",
+        "enforce"
+      ],
+      "env": "CSP_MODE",
+      "module": "core_config"
+    },
+    {
+      "key": "CSP_REPORT_URI",
+      "type": "string",
+      "title": "CSP 违规上报地址",
+      "description": "CSP 违规上报地址（默认空 = 不下发 report-uri；建议填 /api/common/api/csp-report 走观察期日志）",
+      "default": "",
+      "secret": false,
+      "requiresRestart": false,
+      "env": "CSP_REPORT_URI",
+      "module": "core_config"
+    },
+    {
+      "key": "MODULE_RESTART_COMMAND",
+      "type": "string",
+      "title": "模块裁剪重启命令",
+      "description": "模块裁剪页展示的重启命令（按部署形态覆盖：Docker/Compose 等非标准部署改为实际命令）",
+      "default": "sh xadmin.sh restart",
+      "secret": false,
+      "requiresRestart": false,
+      "env": "MODULE_RESTART_COMMAND",
+      "module": "core_config"
+    },
+    {
+      "key": "MONITOR_RETENTION_DAYS",
+      "type": "integer",
+      "title": "主机监控心跳保留天数",
+      "description": "主机监控心跳历史保留天数（30s 一条心跳）",
+      "default": 30,
+      "secret": false,
+      "requiresRestart": false,
+      "env": "MONITOR_RETENTION_DAYS",
+      "module": "ops"
+    },
+    {
+      "key": "OPS_ALERT_TOKEN",
+      "type": "string",
+      "title": "运维告警回调令牌",
+      "description": "运维告警回调令牌：宿主侧 watcher（容器 OOM 等）以 X-Ops-Token 上报；空 = 未启用",
+      "default": "",
+      "secret": true,
+      "requiresRestart": false,
+      "env": "OPS_ALERT_TOKEN",
+      "module": "ops"
+    },
+    {
+      "key": "OUTBOUND_ALLOWED_HOSTS",
+      "type": "string",
+      "title": "出站请求白名单",
+      "description": "出站请求域名/IP 白名单（逗号分隔；默认空 = 不启用——Webhook 等出站目标拒绝私网/环回/link-local，内网自建接收端在此登记后放行）",
+      "default": "",
+      "secret": false,
+      "requiresRestart": false,
+      "env": "OUTBOUND_ALLOWED_HOSTS",
+      "module": "core_config"
+    },
+    {
+      "key": "SEARCH_CHOICES_MAX_COUNT",
+      "type": "integer",
+      "title": "关联列候选项最大条数",
+      "description": "关联列下拉选项的最大返回条数，超出截断并标记 choices_truncated",
+      "default": 200,
+      "secret": false,
+      "requiresRestart": false,
+      "env": "SEARCH_CHOICES_MAX_COUNT",
+      "module": "search"
+    },
+    {
+      "key": "SLOW_REQUEST_THRESHOLD",
+      "type": "number",
+      "title": "慢请求阈值",
+      "description": "慢请求阈值（秒），超过则记录 warning 日志",
+      "default": 1.0,
+      "secret": false,
+      "requiresRestart": false,
+      "env": "SLOW_REQUEST_THRESHOLD",
+      "module": "ops"
+    }
+  ]
+}

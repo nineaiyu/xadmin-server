@@ -53,6 +53,7 @@
     "apps": [
       "message"
     ],
+    "settingsSchema": "settings.schema.json",
     "appConfigs": [
       "message.apps.MessageConfig"
     ],

@@ -170,6 +170,7 @@
     "apps": [
       "identity"
     ],
+    "settingsSchema": "settings.schema.json",
     "appConfigs": [
       "identity.apps.IdentityConfig"
     ],

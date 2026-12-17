@@ -11,7 +11,11 @@
 from typing import TYPE_CHECKING, Any
 
 from system.models import SystemConfig
-from system.services.config import save_system_config_value
+from system.services.config import (
+    read_package_setting,
+    save_package_setting,
+    save_system_config_value,
+)
 
 __all__ = [
     "AnnotateUserCountMixin",  # noqa: F822
@@ -43,6 +47,8 @@ __all__ = [
     "model_field_known",  # noqa: F822
     "module_impact",  # noqa: F822
     "read_model_rows",  # noqa: F822
+    "read_package_setting",
+    "save_package_setting",
     "save_system_config_value",
 ]
 

@@ -1,0 +1,115 @@
+{
+  "version": 1,
+  "entries": [
+    {
+      "key": "APPROVAL_APPROVER_ROLES",
+      "type": "array",
+      "title": "审批人角色清单",
+      "description": "审批人角色 code 清单（默认空 = 全部在用超管；申请人不能自审）",
+      "default": [],
+      "secret": false,
+      "requiresRestart": false,
+      "env": "APPROVAL_APPROVER_ROLES",
+      "module": "approval"
+    },
+    {
+      "key": "APPROVAL_FLOW_KEEP_DAYS",
+      "type": "integer",
+      "title": "流程实例保留天数",
+      "description": "流程实例保留天数（全量审批流引擎）：超过由清理任务分批删除（级联节点任务）",
+      "default": 365,
+      "secret": false,
+      "requiresRestart": false,
+      "env": "APPROVAL_FLOW_KEEP_DAYS",
+      "module": "approval_flow"
+    },
+    {
+      "key": "APPROVAL_KEEP_DAYS",
+      "type": "integer",
+      "title": "审批单保留天数",
+      "description": "审批单保留天数（超过由清理任务分批删除）",
+      "default": 180,
+      "secret": false,
+      "requiresRestart": false,
+      "env": "APPROVAL_KEEP_DAYS",
+      "module": "approval"
+    },
+    {
+      "key": "APPROVAL_MFA_REQUIRED_ACTIONS",
+      "type": "array",
+      "title": "需 MFA 确认的审批动作",
+      "description": "审批动作需 MFA 二次确认的清单（默认空 = 不启用；取值 approve/reject/cancel/add_sign/batch_approve/batch_reject）",
+      "default": [],
+      "secret": false,
+      "requiresRestart": false,
+      "env": "APPROVAL_MFA_REQUIRED_ACTIONS",
+      "module": "approval"
+    },
+    {
+      "key": "APPROVAL_PENDING_TIMEOUT",
+      "type": "integer",
+      "title": "待审批单超时天数",
+      "description": "待审批单超时天数（超时由清理任务置 EXPIRED）",
+      "default": 3,
+      "secret": false,
+      "requiresRestart": false,
+      "env": "APPROVAL_PENDING_TIMEOUT",
+      "module": "approval"
+    },
+    {
+      "key": "APPROVAL_REMIND_HOURS",
+      "type": "integer",
+      "title": "待审批超时提醒阈值",
+      "description": "待审批超时提醒阈值（小时）：每日任务对超时未处理且未提醒过的单补发一次提醒；0 = 不提醒",
+      "default": 24,
+      "secret": false,
+      "requiresRestart": false,
+      "env": "APPROVAL_REMIND_HOURS",
+      "module": "approval"
+    },
+    {
+      "key": "APPROVAL_REQUIRED_PATHS",
+      "type": "array",
+      "title": "敏感操作审批拦截路径",
+      "description": "敏感操作审批拦截的路径正则清单（默认空 = 休眠；仅对挂载 ApprovalRequired 的接口生效）",
+      "default": [],
+      "secret": false,
+      "requiresRestart": false,
+      "env": "APPROVAL_REQUIRED_PATHS",
+      "module": "approval"
+    },
+    {
+      "key": "APPROVAL_RETURN_RESET_COUNT",
+      "type": "boolean",
+      "title": "退回重审清零会签计数",
+      "description": "退回重审是否清零比例会签计数（默认关=历史任务行混入新轮达标线；开=只统计本轮任务行，首轮已投者需重新投票）",
+      "default": false,
+      "secret": false,
+      "requiresRestart": false,
+      "env": "APPROVAL_RETURN_RESET_COUNT",
+      "module": "approval_flow"
+    },
+    {
+      "key": "APPROVAL_TOKEN_TTL",
+      "type": "integer",
+      "title": "审批通行令牌有效期",
+      "description": "审批通过后令牌有效期（秒）：有效期内携令牌重发一次有效",
+      "default": 300,
+      "secret": false,
+      "requiresRestart": false,
+      "env": "APPROVAL_TOKEN_TTL",
+      "module": "approval"
+    },
+    {
+      "key": "LEAVE_APPROVAL_FLOW_CODE",
+      "type": "string",
+      "title": "请假审批流程编码",
+      "description": "请假审批流程 code：请假单提交时绑定的流程定义；不存在时按 leave_<类型> 与 leave 前缀回退查找",
+      "default": "leave",
+      "secret": false,
+      "requiresRestart": false,
+      "env": "LEAVE_APPROVAL_FLOW_CODE",
+      "module": "approval_flow"
+    }
+  ]
+}

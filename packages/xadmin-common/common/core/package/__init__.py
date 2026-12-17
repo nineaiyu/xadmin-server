@@ -49,6 +49,16 @@ from .registry import (
     package_dict,
     validate_package_registry,
 )
+from .settings_registry import (
+    diagnose_setting_key_mappings,
+    list_package_settings_schemas,
+)
+from .settings_runtime import (
+    coerce_setting_value,
+    get_package_setting,
+    mask_setting_value,
+    validate_setting_value,
+)
 from .settings_schema import (
     SETTINGS_SCHEMA_FILENAME,
     SETTINGS_SCHEMA_VERSION,
@@ -56,15 +66,12 @@ from .settings_schema import (
     SettingSchemaEntry,
     SettingsSchemaError,
     SettingValueError,
-    coerce_setting_value,
-    get_package_setting,
+    known_package_config_keys,
     load_package_settings_schema,
     load_settings_schema,
-    mask_setting_value,
     package_settings_schema_summary,
     parse_settings_schema,
     validate_manifest_settings_schema,
-    validate_setting_value,
 )
 from .startup import validate_installed_packages
 
@@ -101,10 +108,13 @@ __all__ = [
     "SettingsSchemaError",
     "assemble_installed_apps",
     "coerce_setting_value",
+    "diagnose_setting_key_mappings",
     "discover_package_records",
     "get_package_setting",
     "host_version",
     "is_valid_permission_name",
+    "known_package_config_keys",
+    "list_package_settings_schemas",
     "load_official_packages",
     "load_package_manifest",
     "load_package_settings_schema",

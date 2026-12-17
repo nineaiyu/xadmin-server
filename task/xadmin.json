@@ -12,12 +12,7 @@
   },
   "requires": [],
   "contracts": {
-    "provides": [
-      {
-        "name": "emit_webhook_event",
-        "version": "1"
-      }
-    ],
+    "provides": [],
     "requires": []
   },
   "modules": [
@@ -71,6 +66,7 @@
     "apps": [
       "task"
     ],
+    "settingsSchema": "settings.schema.json",
     "appConfigs": [
       "task.apps.TaskConfig"
     ],

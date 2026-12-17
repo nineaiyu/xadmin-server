@@ -33,6 +33,7 @@
     "apps": [
       "settings"
     ],
+    "settingsSchema": "settings.schema.json",
     "appConfigs": [
       "settings.apps.SettingsConfig"
     ],

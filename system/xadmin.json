@@ -144,6 +144,7 @@
     "apps": [
       "system"
     ],
+    "settingsSchema": "settings.schema.json",
     "appConfigs": [
       "system.apps.SystemConfig"
     ],

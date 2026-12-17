@@ -3,9 +3,9 @@
 """包配置 Schema（``settings.schema.json``）解析、校验与运行期读取辅助。
 
 Schema 只描述包使用的既有配置键（类型 / 默认值 / 枚举 / 是否密钥 / 是否需重启 /
-环境变量名），**不另建配置存储**：键通过 ``key`` 直接映射既有 ``SystemConfig`` /
-``SysConfig`` 缓存与加密、掩码链路。存量键保持原名；新增键按
-``<package>.<module>.<key>`` 命名（点分）在后续版本演进。
+环境变量名），**不另建配置存储**：键通过 ``key``（或点分新键声明的 ``configKey``
+存量别名）直接映射既有 ``SystemConfig`` / ``SysConfig`` 缓存与加密、掩码链路。
+存量键保持原名；新增键按 ``<package>.<module>.<key>`` 命名（点分）在后续版本演进。
 """
 
 from __future__ import annotations
@@ -33,7 +33,19 @@ SETTINGS_SCHEMA_TYPES = frozenset({"string", "integer", "number", "boolean", "ar
 
 _TOP_LEVEL_KEYS = frozenset({"version", "entries"})
 _ENTRY_KEYS = frozenset(
-    {"key", "type", "title", "description", "default", "enum", "secret", "requiresRestart", "env", "module"}
+    {
+        "key",
+        "type",
+        "title",
+        "description",
+        "default",
+        "enum",
+        "secret",
+        "requiresRestart",
+        "env",
+        "module",
+        "configKey",
+    }
 )
 _LEGACY_KEY_PATTERN = re.compile(r"^[A-Z][A-Z0-9_]*$")
 _DOTTED_KEY_PATTERN = re.compile(r"^[a-z][a-z0-9_-]*(\.[a-z][a-z0-9_-]*){2}$")
@@ -66,6 +78,16 @@ class SettingSchemaEntry:
     requires_restart: bool = False
     env: str = ""
     module: str = ""
+    config_key: str = ""
+
+    @property
+    def storage_key(self) -> str:
+        """实际读写 ``SystemConfig`` / ``SysConfig`` 的存储键（点分新键可声明 ``configKey`` 别名）。"""
+        return self.config_key or self.key
+
+    @property
+    def is_dotted_key(self) -> bool:
+        return bool(_DOTTED_KEY_PATTERN.match(self.key))
 
     def to_dict(self) -> dict[str, Any]:
         payload: dict[str, Any] = {
@@ -86,6 +108,8 @@ class SettingSchemaEntry:
             payload["env"] = self.env
         if self.module:
             payload["module"] = self.module
+        if self.config_key and self.config_key != self.key:
+            payload["configKey"] = self.config_key
         return payload
 
 
@@ -96,8 +120,12 @@ class PackageSettingsSchema:
     source: str = ""
 
     def get(self, key: str) -> SettingSchemaEntry | None:
+        """按 Schema 键或存量别名（``configKey``）定位条目。"""
         for entry in self.entries:
             if entry.key == key:
+                return entry
+        for entry in self.entries:
+            if entry.config_key and entry.config_key == key:
                 return entry
         return None
 
@@ -175,6 +203,23 @@ def _parse_enum(raw: dict[str, Any], type_name: str, context: str, label: str) -
     return tuple(values)
 
 
+def _parse_config_key(raw: dict[str, Any], key: str, context: str, label: str) -> str:
+    config_key = _entry_text(raw, "configKey", context, label)
+    if "configKey" in raw and raw.get("configKey") is not None and not config_key:
+        raise SettingsSchemaError(f"{label} 的 {context}.configKey 必须是非空字符串")
+    if not config_key:
+        return ""
+    if not _LEGACY_KEY_PATTERN.match(config_key):
+        raise SettingsSchemaError(
+            f"{label} 的 {context}.configKey {config_key!r} 不合法：须为存量键（大写/数字/下划线）"
+        )
+    if _LEGACY_KEY_PATTERN.match(key):
+        if config_key != key:
+            raise SettingsSchemaError(f"{label} 的 {context}.configKey 不得把存量键 {key} 指向其他键 {config_key}")
+        return ""
+    return config_key
+
+
 def _parse_entry(raw: Any, index: int, label: str) -> SettingSchemaEntry:
     context = f"entries[{index}]"
     if not isinstance(raw, dict):
@@ -219,6 +264,7 @@ def _parse_entry(raw: Any, index: int, label: str) -> SettingSchemaEntry:
         requires_restart=_entry_flag(raw, "requiresRestart", context, label),
         env=env,
         module=module,
+        config_key=_parse_config_key(raw, key, context, label),
     )
 
 
@@ -240,11 +286,18 @@ def parse_settings_schema(data: Any, source: str = "") -> PackageSettingsSchema:
         raise SettingsSchemaError(f"{label} 的 entries 必须是非空数组")
     entries: list[SettingSchemaEntry] = []
     seen: set[str] = set()
+    storage_owners: dict[str, str] = {}
     for index, raw in enumerate(raw_entries):
         entry = _parse_entry(raw, index, label)
         if entry.key in seen:
             raise SettingsSchemaError(f"{label} 的配置键重复声明：{entry.key}")
         seen.add(entry.key)
+        owner = storage_owners.get(entry.storage_key)
+        if owner is not None:
+            raise SettingsSchemaError(
+                f"{label} 的配置键映射重复：{owner} 与 {entry.key} 指向同一存储键 {entry.storage_key}"
+            )
+        storage_owners[entry.storage_key] = entry.key
         entries.append(entry)
     return PackageSettingsSchema(version=version, entries=tuple(entries), source=source)
 
@@ -308,7 +361,8 @@ def _problem(code: str, message: str, *, package: str = "", module: str = "") ->
     return Problem(code=code, message=message, package=package, module=module)
 
 
-def _known_config_keys(manifest: PackageManifest) -> set[str]:
+def known_package_config_keys(manifest: PackageManifest) -> set[str]:
+    """包可声明的存量配置键：内核 settings 契约 + 包种子清单 ``config_keys``。"""
     keys = set(KERNEL_SETTINGS)
     root = Path(str(manifest.root or Path.cwd())).resolve()
     for seed in manifest.seeds:
@@ -341,7 +395,7 @@ def validate_manifest_settings_schema(manifest: PackageManifest) -> list[Problem
         schema = load_package_settings_schema(manifest)
     except SettingsSchemaError as exc:
         return [_problem(exc.code, str(exc), package=manifest.id)]
-    known = _known_config_keys(manifest)
+    known = known_package_config_keys(manifest)
     declared_modules = {module.id for module in manifest.modules}
     problems: list[Problem] = []
     for entry in schema.entries:
@@ -354,11 +408,13 @@ def validate_manifest_settings_schema(manifest: PackageManifest) -> list[Problem
                     module=entry.module,
                 )
             )
-        if _LEGACY_KEY_PATTERN.match(entry.key) and entry.key not in known:
+        storage_key = entry.storage_key
+        if _LEGACY_KEY_PATTERN.match(storage_key) and storage_key not in known:
+            target = entry.key if entry.key == storage_key else f"{entry.key}（存储键 {storage_key}）"
             problems.append(
                 _problem(
                     "XADM-PKG-102",
-                    f"配置 Schema 条目 {entry.key} 未在包配置键声明中登记"
+                    f"配置 Schema 条目 {target} 未在包配置键声明中登记"
                     "（seeds/manifest.json config_keys 或内核 settings 契约）",
                     package=manifest.id,
                 )
@@ -366,134 +422,15 @@ def validate_manifest_settings_schema(manifest: PackageManifest) -> list[Problem
     return problems
 
 
-def _type_error(entry: SettingSchemaEntry) -> SettingValueError:
-    return SettingValueError(f"配置 {entry.key} 的值不符合 Schema 类型 {entry.type}")
+_RUNTIME_EXPORTS = frozenset(
+    {"coerce_setting_value", "get_package_setting", "mask_setting_value", "validate_setting_value"}
+)
 
 
-def _coerce_bool(entry: SettingSchemaEntry, value: Any) -> bool:
-    if isinstance(value, bool):
-        return value
-    if isinstance(value, int) and value in (0, 1):
-        return bool(value)
-    if isinstance(value, str):
-        text = value.strip().lower()
-        if text in ("true", "1", "yes", "on"):
-            return True
-        if text in ("false", "0", "no", "off", ""):
-            return False
-    raise _type_error(entry)
+def __getattr__(name: str) -> Any:
+    """兼容从本模块直接导入运行期辅助函数（实现已按行数门禁拆至 settings_runtime）。"""
+    if name in _RUNTIME_EXPORTS:
+        from . import settings_runtime
 
-
-def _coerce_int(entry: SettingSchemaEntry, value: Any) -> int:
-    if isinstance(value, bool):
-        raise _type_error(entry)
-    if isinstance(value, int):
-        return value
-    if isinstance(value, float) and value.is_integer():
-        return int(value)
-    if isinstance(value, str):
-        try:
-            return int(value.strip())
-        except ValueError:
-            pass
-    raise _type_error(entry)
-
-
-def _coerce_number(entry: SettingSchemaEntry, value: Any) -> float:
-    if isinstance(value, bool):
-        raise _type_error(entry)
-    if isinstance(value, (int, float)):
-        number = float(value)
-    elif isinstance(value, str):
-        try:
-            number = float(value.strip())
-        except ValueError:
-            raise _type_error(entry) from None
-    else:
-        raise _type_error(entry)
-    if not math.isfinite(number):
-        raise _type_error(entry)
-    return number
-
-
-def coerce_setting_value(entry: SettingSchemaEntry, value: Any) -> Any:
-    if entry.type == "string":
-        if isinstance(value, str):
-            return value
-        raise _type_error(entry)
-    if entry.type == "boolean":
-        return _coerce_bool(entry, value)
-    if entry.type == "integer":
-        return _coerce_int(entry, value)
-    if entry.type == "number":
-        return _coerce_number(entry, value)
-    if entry.type == "array":
-        if isinstance(value, list):
-            return value
-        raise _type_error(entry)
-    if entry.type == "object":
-        if isinstance(value, dict):
-            return value
-        raise _type_error(entry)
-    raise _type_error(entry)
-
-
-def validate_setting_value(entry: SettingSchemaEntry, value: Any) -> Any:
-    """按条目类型与枚举校验并返回归一化值。"""
-    normalized = coerce_setting_value(entry, value)
-    if entry.enum and not _enum_contains(entry.enum, normalized):
-        raise SettingValueError(f"配置 {entry.key} 的值 {value!r} 不在枚举 {list(entry.enum)} 内")
-    return normalized
-
-
-def mask_setting_value(entry: SettingSchemaEntry, value: Any) -> Any:
-    """密钥条目的出口掩码（复用凭据治理的 MASK / 声明键掩码口径）。"""
-    if not entry.secret:
-        return value
-    from common.core.auth.credentials import MASK, is_sensitive_key, mask_sensitive_config_value
-
-    if is_sensitive_key(entry.key):
-        return mask_sensitive_config_value(entry.key, value)
-    if value is None or value == "" or value == [] or value == {}:
-        return value
-    return MASK
-
-
-def _fallback_default(entry: SettingSchemaEntry) -> Any:
-    if not entry.has_default:
-        return None
-    return validate_setting_value(entry, copy.deepcopy(entry.default))
-
-
-def get_package_setting(
-    schema: PackageSettingsSchema,
-    key: str,
-    *,
-    config: Any = None,
-    mask_secret: bool = False,
-    strict: bool = False,
-) -> Any:
-    """按 Schema 读取配置键的 typed 值（复用 ``SysConfig`` 缓存链）。"""
-    entry = schema.get(key)
-    if entry is None:
-        raise KeyError(f"配置键 {key} 未在配置 Schema 中声明")
-    default = copy.deepcopy(entry.default) if entry.has_default else None
-    if config is None:
-        from common.core.config import SysConfig
-
-        source: Any = SysConfig
-    else:
-        source = config
-    raw = source.get_value(key, default)
-    if raw is None:
-        raw = default
-    try:
-        value = validate_setting_value(entry, raw)
-    except SettingValueError:
-        if strict:
-            raise
-        logger.warning("setting %s value does not match settings schema type %s; fallback to default", key, entry.type)
-        value = _fallback_default(entry)
-    if mask_secret:
-        return mask_setting_value(entry, value)
-    return value
+        return getattr(settings_runtime, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

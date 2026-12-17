@@ -1,0 +1,49 @@
+{
+  "version": 1,
+  "entries": [
+    {
+      "key": "LOGIN_LOG_RETENTION_DAYS",
+      "type": "integer",
+      "title": "登录日志保留天数",
+      "description": "登录日志保留天数（冷归档自动面：归档水位驱动清理；0 = 不自动清理）",
+      "default": 365,
+      "secret": false,
+      "requiresRestart": false,
+      "env": "LOGIN_LOG_RETENTION_DAYS",
+      "module": "core_log"
+    },
+    {
+      "key": "OPERATION_LOG_ERROR_RETENTION_DAYS",
+      "type": "integer",
+      "title": "错误操作日志额外保留天数",
+      "description": "错误操作日志额外保留天数（0 = 跟随全量保留期）",
+      "default": 365,
+      "secret": false,
+      "requiresRestart": false,
+      "env": "OPERATION_LOG_ERROR_RETENTION_DAYS",
+      "module": "core_log"
+    },
+    {
+      "key": "OPERATION_LOG_FIELD_MAX",
+      "type": "integer",
+      "title": "操作日志大字段截断上限",
+      "description": "操作日志大字段（请求体/响应/变更 diff）截断上限（字符，0 = 不落大字段内容）",
+      "default": 4096,
+      "secret": false,
+      "requiresRestart": false,
+      "env": "OPERATION_LOG_FIELD_MAX",
+      "module": "core_log"
+    },
+    {
+      "key": "OPERATION_LOG_RETENTION_DAYS",
+      "type": "integer",
+      "title": "操作日志全量保留天数",
+      "description": "操作日志全量保留天数（超过由清理任务分批删除）",
+      "default": 180,
+      "secret": false,
+      "requiresRestart": false,
+      "env": "OPERATION_LOG_RETENTION_DAYS",
+      "module": "core_log"
+    }
+  ]
+}

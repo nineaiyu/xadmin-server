@@ -1,0 +1,38 @@
+{
+  "version": 1,
+  "entries": [
+    {
+      "key": "CHAT_HISTORY_DAYS",
+      "type": "integer",
+      "title": "聊天消息保留天数",
+      "description": "聊天消息保留天数（0 = 不清理）：超过由每日清理任务分批删除，会话与成员保留",
+      "default": 365,
+      "secret": false,
+      "requiresRestart": false,
+      "env": "CHAT_HISTORY_DAYS",
+      "module": "chat"
+    },
+    {
+      "key": "PUSH_CHAT_MESSAGE",
+      "type": "boolean",
+      "title": "聊天 @ 消息推送开关",
+      "description": "用户聊天@消息推送",
+      "default": true,
+      "secret": false,
+      "requiresRestart": false,
+      "env": "PUSH_CHAT_MESSAGE",
+      "module": "chat"
+    },
+    {
+      "key": "PUSH_MESSAGE_NOTICE",
+      "type": "boolean",
+      "title": "公告通知推送开关",
+      "description": "用户消息公告通知推送",
+      "default": true,
+      "secret": false,
+      "requiresRestart": false,
+      "env": "PUSH_MESSAGE_NOTICE",
+      "module": "chat"
+    }
+  ]
+}

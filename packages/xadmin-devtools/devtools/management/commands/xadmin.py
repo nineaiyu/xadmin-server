@@ -8,6 +8,7 @@
 
     python manage.py xadmin package list --json
     python manage.py xadmin package show identity --json
+    python manage.py xadmin package settings identity --json
     python manage.py xadmin package validate path/to/xadmin.json --host 5.1.1 --json
     python manage.py xadmin package create my-plugin --with-demo-model --json
     python manage.py xadmin package install path/to/my-plugin --dry-run --json
@@ -70,7 +71,7 @@ def _add_json_flag(parser: Any) -> None:
 class Command(BaseCommand):
     help = (
         "Unified plugin CLI: xadmin package "
-        "list|show|validate|create|install|contracts|seeds|build|verify|upgrade|remove|purge|restore, "
+        "list|show|validate|settings|create|install|contracts|seeds|build|verify|upgrade|remove|purge|restore, "
         "xadmin module list|show|clear-override, xadmin distro plan|build|verify, "
         "xadmin runtime list|status|health|enable|disable|reload|install|upgrade, "
         "xadmin dev <plugin_dir>"
@@ -82,7 +83,7 @@ class Command(BaseCommand):
         package_parser = groups.add_parser(
             "package",
             help=(
-                "统一包注册表：list / show / validate / create / install / "
+                "统一包注册表：list / show / validate / settings / create / install / "
                 "contracts / seeds / build / verify / upgrade / remove / purge / restore"
             ),
         )
@@ -90,6 +91,7 @@ class Command(BaseCommand):
         self._add_list_parser(actions)
         self._add_show_parser(actions)
         self._add_validate_parser(actions)
+        self._add_settings_parser(actions)
         self._add_create_parser(actions)
         self._add_install_parser(actions)
         self._add_contracts_parser(actions)
@@ -139,6 +141,11 @@ class Command(BaseCommand):
         parser = actions.add_parser("validate", help="校验单个 xadmin.json 或整个注册表")
         parser.add_argument("path", nargs="?", default=None, help="清单文件 / 包目录 / 分发根（省略则校验注册表）")
         parser.add_argument("--host", default=None, help="覆盖宿主版本（默认 settings.VERSION）")
+        _add_json_flag(parser)
+
+    def _add_settings_parser(self, actions: Any) -> None:
+        parser = actions.add_parser("settings", help="按配置 Schema 展示包配置项与键命名映射诊断（只读）")
+        parser.add_argument("package_id", nargs="?", default=None, metavar="id", help="package id（省略则列出全部包）")
         _add_json_flag(parser)
 
     def _add_create_parser(self, actions: Any) -> None:

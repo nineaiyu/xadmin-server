@@ -1,0 +1,84 @@
+{
+  "version": 1,
+  "entries": [
+    {
+      "key": "EXPORT_ASYNC_MAX_RUNNING",
+      "type": "integer",
+      "title": "异步导出并发上限",
+      "description": "同一用户同时进行中的异步导出任务上限（0 表示不限制）",
+      "default": 3,
+      "secret": false,
+      "requiresRestart": false,
+      "env": "EXPORT_ASYNC_MAX_RUNNING",
+      "module": "task_center"
+    },
+    {
+      "key": "EXPORT_FILE_KEEP_DAYS",
+      "type": "integer",
+      "title": "导出产物保留天数",
+      "description": "异步导出记录与产物保留天数（下载中心）",
+      "default": 7,
+      "secret": false,
+      "requiresRestart": false,
+      "env": "EXPORT_FILE_KEEP_DAYS",
+      "module": "task_center"
+    },
+    {
+      "key": "IMPORT_ASYNC_MAX_RUNNING",
+      "type": "integer",
+      "title": "异步导入并发上限",
+      "description": "同一用户同时进行中的异步导入任务上限（0 表示不限制）",
+      "default": 3,
+      "secret": false,
+      "requiresRestart": false,
+      "env": "IMPORT_ASYNC_MAX_RUNNING",
+      "module": "task_center"
+    },
+    {
+      "key": "IMPORT_FAIL_RATE_LIMIT",
+      "type": "number",
+      "title": "导入失败率中止阈值",
+      "description": "异步导入失败率中止阈值（0 表示不按失败率中止）",
+      "default": 0.5,
+      "secret": false,
+      "requiresRestart": false,
+      "env": "IMPORT_FAIL_RATE_LIMIT",
+      "module": "task_center"
+    },
+    {
+      "key": "IMPORT_RECORD_KEEP_DAYS",
+      "type": "integer",
+      "title": "导入记录保留天数",
+      "description": "异步导入记录/源文件/错误报告保留天数（下载中心）",
+      "default": 30,
+      "secret": false,
+      "requiresRestart": false,
+      "env": "IMPORT_RECORD_KEEP_DAYS",
+      "module": "task_center"
+    },
+    {
+      "key": "IMPORT_VALIDATE_ERROR_LIMIT",
+      "type": "integer",
+      "title": "导入校验错误明细上限",
+      "description": "导入前校验返回的错误行明细上限（超出截断并标记）",
+      "default": 200,
+      "secret": false,
+      "requiresRestart": false,
+      "env": "IMPORT_VALIDATE_ERROR_LIMIT",
+      "module": "task_center"
+    },
+    {
+      "key": "MANUAL_RUNNABLE_TASKS",
+      "type": "array",
+      "title": "可手动执行任务白名单",
+      "description": "可手动执行任务白名单（fnmatch 通配符数组；任务管理页创建周期任务/立即执行仅放行命中项，默认仅演示任务——业务方确认范围后在系统配置页扩容）",
+      "default": [
+        "demo.tasks.auto_off_shelf_books"
+      ],
+      "secret": false,
+      "requiresRestart": false,
+      "env": "MANUAL_RUNNABLE_TASKS",
+      "module": "task_center"
+    }
+  ]
+}

@@ -1,0 +1,128 @@
+{
+  "version": 1,
+  "entries": [
+    {
+      "key": "ACCOUNT_EXPIRY_REMIND_DAYS",
+      "type": "integer",
+      "title": "账号到期提醒天数",
+      "description": "账号到期提醒天数：到期前 N 天站内信 + 邮件提醒；0 = 关闭提醒",
+      "default": 7,
+      "secret": false,
+      "requiresRestart": false,
+      "env": "ACCOUNT_EXPIRY_REMIND_DAYS",
+      "module": "core_auth"
+    },
+    {
+      "key": "OAUTH_PROVIDERS",
+      "type": "array",
+      "title": "第三方登录提供商列表",
+      "description": "第三方登录 provider 列表（JSON 数组，默认空 = 整体休眠）；密钥仅服务端可见，列表接口回传时掩码",
+      "default": [],
+      "secret": true,
+      "requiresRestart": false,
+      "env": "OAUTH_PROVIDERS",
+      "module": "core_auth"
+    },
+    {
+      "key": "PAT_RATE_LIMIT",
+      "type": "string",
+      "title": "个人访问令牌限流速率",
+      "description": "个人访问令牌（PAT）凭证级限流速率（SimpleRateThrottle 速率串；空或 0 = 不限）",
+      "default": "60/min",
+      "secret": false,
+      "requiresRestart": false,
+      "env": "PAT_RATE_LIMIT",
+      "module": "core_open_credential"
+    },
+    {
+      "key": "SCIM_DEFAULT_ROLE_CODE",
+      "type": "string",
+      "title": "SCIM 默认角色编码",
+      "description": "SCIM 新建用户的默认角色 code（默认空 = 不分配角色，由 IdP 分组另行下发）",
+      "default": "",
+      "secret": false,
+      "requiresRestart": false,
+      "env": "SCIM_DEFAULT_ROLE_CODE",
+      "module": "scim"
+    },
+    {
+      "key": "SCIM_ENABLED",
+      "type": "boolean",
+      "title": "SCIM 目录同步开关",
+      "description": "SCIM 用户目录同步总开关（默认关）：开启且配置 SCIM_TOKEN 后 /api/scim/v2 生效",
+      "default": false,
+      "secret": false,
+      "requiresRestart": false,
+      "env": "SCIM_ENABLED",
+      "module": "scim"
+    },
+    {
+      "key": "SCIM_RATE_LIMIT",
+      "type": "string",
+      "title": "SCIM 限流速率",
+      "description": "SCIM 凭证级限流速率（SimpleRateThrottle 速率串；空或 0 = 不限）",
+      "default": "600/min",
+      "secret": false,
+      "requiresRestart": false,
+      "env": "SCIM_RATE_LIMIT",
+      "module": "scim"
+    },
+    {
+      "key": "SCIM_TOKEN",
+      "type": "string",
+      "title": "SCIM 独立 Bearer 令牌",
+      "description": "SCIM 独立 Bearer Token（默认空 = 未配置则任何请求 401；仅服务端可见，不对外回传）",
+      "default": "",
+      "secret": true,
+      "requiresRestart": false,
+      "env": "SCIM_TOKEN",
+      "module": "scim"
+    },
+    {
+      "key": "SENSITIVE_OPERATION_METHODS",
+      "type": "array",
+      "title": "敏感操作告警方法清单",
+      "description": "敏感操作告警的 HTTP 方法清单（ALL 或空表示不按方法过滤）",
+      "default": [
+        "DELETE"
+      ],
+      "secret": false,
+      "requiresRestart": false,
+      "env": "SENSITIVE_OPERATION_METHODS",
+      "module": "core_auth"
+    },
+    {
+      "key": "SENSITIVE_OPERATION_PATHS",
+      "type": "array",
+      "title": "敏感操作告警路径清单",
+      "description": "敏感操作告警的路径正则清单（空表示不按路径过滤）",
+      "default": [],
+      "secret": false,
+      "requiresRestart": false,
+      "env": "SENSITIVE_OPERATION_PATHS",
+      "module": "core_auth"
+    },
+    {
+      "key": "SESSION_ONLINE_TIMEOUT",
+      "type": "integer",
+      "title": "会话在线判定窗口",
+      "description": "纯 HTTP 会话在线判定窗口（秒）：超过无活动视为离线",
+      "default": 300,
+      "secret": false,
+      "requiresRestart": false,
+      "env": "SESSION_ONLINE_TIMEOUT",
+      "module": "core_auth"
+    },
+    {
+      "key": "USER_SESSION_RETENTION_DAYS",
+      "type": "integer",
+      "title": "会话记录保留天数",
+      "description": "已结束会话记录保留天数（在线用户/会话管理）",
+      "default": 30,
+      "secret": false,
+      "requiresRestart": false,
+      "env": "USER_SESSION_RETENTION_DAYS",
+      "module": "core_auth"
+    }
+  ]
+}

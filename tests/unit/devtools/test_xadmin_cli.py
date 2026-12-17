@@ -308,6 +308,114 @@ def test_show_json_includes_settings_schema_summary(tmp_path, monkeypatch):
     assert "配置Schema：settings.schema.json（1 项）" in stdout
 
 
+# ---------------------------------------------------------------- settings
+
+
+def test_settings_json_lists_official_schema_packages():
+    code, stdout, _stderr = _run("package", "settings", "--json")
+
+    payload = json.loads(stdout)
+    assert code == 0
+    assert payload["ok"] is True
+    assert payload["count"] == 8
+    assert payload["problems"] == []
+    assert payload["diagnostics"]["ok"] is True
+    assert payload["diagnostics"]["conflicts"] == []
+    ids = {item["package_id"] for item in payload["packages"]}
+    assert ids == {"audit", "file", "identity", "settings", "system", "task", "approval", "message"}
+    file_item = next(item for item in payload["packages"] if item["package_id"] == "file")
+    assert file_item["settings_schema"]["count"] == 22
+
+
+def test_settings_single_package_json_and_human(monkeypatch):
+    code, stdout, _stderr = _run("package", "settings", "identity", "--json")
+
+    assert code == 0
+    payload = json.loads(stdout)
+    assert payload["ok"] is True
+    assert payload["package_id"] == "identity"
+    assert payload["settings_schema"]["count"] == 11
+    assert payload["diagnostics"]["ok"] is True
+    assert payload["problems"] == []
+
+    code, stdout, _stderr = _run("package", "settings", "identity")
+    assert code == 0
+    assert "配置Schema：settings.schema.json（11 项）" in stdout
+    assert "KEY" in stdout
+    assert "SCIM_TOKEN" in stdout
+
+
+def test_settings_not_found_returns_301():
+    code, stdout, stderr = _run("package", "settings", "ghost-pkg", "--json")
+
+    assert code == 1
+    payload = json.loads(stdout)
+    assert payload["ok"] is False
+    assert payload["package_id"] == "ghost-pkg"
+    assert payload["settings_schema"] is None
+    assert payload["problems"][0]["code"] == "XADM-PKG-301"
+    assert "XADM-PKG-301" in stderr
+
+
+def test_settings_reports_dotted_alias_mapping_and_conflicts(tmp_path, monkeypatch):
+    (tmp_path / "settings.schema.json").write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "entries": [
+                    {
+                        "key": "acme.crm.token",
+                        "type": "string",
+                        "default": "",
+                        "secret": True,
+                        "configKey": "ACME_LEGACY_TOKEN",
+                    }
+                ],
+            },
+        ),
+        encoding="utf-8",
+    )
+    seeds = tmp_path / "seeds"
+    seeds.mkdir()
+    (seeds / "manifest.json").write_text(
+        json.dumps({"version": 1, "app": "acme_crm", "config_keys": ["ACME_LEGACY_TOKEN"]}),
+        encoding="utf-8",
+    )
+    manifest = PackageManifest(
+        id="acme-crm",
+        name="Acme CRM",
+        version="0.1.0",
+        kind="third-party",
+        backend=BackendDeclaration(
+            apps=("acme_crm",),
+            settings_schema="settings.schema.json",
+        ),
+        seeds=("seeds",),
+        root=tmp_path,
+    )
+    record = PackageRecord(
+        manifest=manifest,
+        source="xadmin.json",
+        entry="acme_crm",
+        manifest_path=str(tmp_path / "xadmin.json"),
+    )
+    _patch_registry(monkeypatch, [record])
+
+    code, stdout, _stderr = _run("package", "settings", "acme-crm", "--json")
+    payload = json.loads(stdout)
+    assert code == 0
+    assert payload["ok"] is True
+    assert payload["diagnostics"]["mappings"] == [
+        {
+            "package": "acme-crm",
+            "key": "acme.crm.token",
+            "configKey": "ACME_LEGACY_TOKEN",
+            "storageKey": "ACME_LEGACY_TOKEN",
+        }
+    ]
+    assert payload["settings_schema"]["entries"][0]["configKey"] == "ACME_LEGACY_TOKEN"
+
+
 # ---------------------------------------------------------------- validate
 
 

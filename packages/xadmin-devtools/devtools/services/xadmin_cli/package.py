@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -15,7 +16,9 @@ from common.core.package import (
     PackageManifestError,
     Problem,
     SettingsSchemaError,
+    diagnose_setting_key_mappings,
     discover_package_records,
+    list_package_settings_schemas,
     load_package_manifest,
     package_dict,
     package_settings_schema_summary,
@@ -215,6 +218,136 @@ def run_validate(options: dict[str, Any]) -> CliResult:
     return result
 
 
+def _diagnostic_problems(diagnostics: dict[str, Any]) -> list[Problem]:
+    return [
+        Problem(
+            code=str(item.get("code") or "XADM-PKG-102"),
+            message=str(item.get("message") or ""),
+            package=str(item.get("package") or ""),
+        )
+        for item in diagnostics.get("conflicts") or []
+    ]
+
+
+def _settings_table(entries: list[dict[str, Any]]) -> str:
+    columns = ("KEY", "类型", "默认值", "密钥", "需重启", "模块", "存储键")
+    rows = []
+    for entry in entries:
+        default = json.dumps(entry["default"], ensure_ascii=False) if "default" in entry else "-"
+        if len(default) > 40:
+            default = default[:37] + "..."
+        rows.append(
+            (
+                str(entry["key"]),
+                str(entry["type"]),
+                default,
+                "是" if entry.get("secret") else "否",
+                "是" if entry.get("requiresRestart") else "否",
+                str(entry.get("module") or "-"),
+                str(entry.get("configKey") or entry["key"]),
+            )
+        )
+    return format_table(columns, rows)
+
+
+def _single_settings_result(record: Any, schema: dict[str, Any] | None, diagnostics: dict[str, Any]) -> CliResult:
+    manifest = record.manifest
+    problems = _diagnostic_problems(diagnostics)
+    if isinstance(schema, dict) and isinstance(schema.get("error"), dict):
+        error = schema["error"]
+        problems.append(Problem(code=str(error["code"]), message=str(error["message"]), package=manifest.id))
+    payload: dict[str, Any] = {
+        "ok": not problems,
+        "package_id": manifest.id,
+        "package": {
+            "id": manifest.id,
+            "name": manifest.name,
+            "kind": manifest.kind,
+            "registered": record.registered,
+        },
+        "settings_schema": schema,
+        "diagnostics": diagnostics,
+        "problems": [problem_to_dict(problem) for problem in problems],
+    }
+    result = CliResult(payload=payload, exit_code=0 if not problems else 1)
+    result.error_lines.extend(problems_to_error_lines(problems))
+    return result
+
+
+def _settings_human_lines(package_id: str, schema: Any, diagnostics: dict[str, Any]) -> list[str]:
+    lines = [f"[xadmin package settings] {package_id}"]
+    if not isinstance(schema, dict):
+        lines.append("配置Schema：（未声明）")
+    elif "error" in schema:
+        lines.append(f"配置Schema：{schema.get('path') or '-'}（校验失败：{schema['error']['code']}）")
+    else:
+        lines.append(f"配置Schema：{schema.get('path') or '-'}（{schema.get('count', 0)} 项）")
+        entries = schema.get("entries") or []
+        if entries:
+            lines.append(_settings_table(entries))
+    conflicts = diagnostics.get("conflicts") or []
+    if conflicts:
+        lines.append(f"键映射冲突：{len(conflicts)} 项")
+        lines.extend(f"  [{item.get('code')}] {item.get('message')}" for item in conflicts)
+    return lines
+
+
+def run_settings(options: dict[str, Any]) -> CliResult:
+    records = discover_package_records()
+    package_id = str(options.get("package_id") or "")
+    if package_id:
+        record = next((item for item in records if item.manifest.id == package_id), None)
+        if record is None:
+            problem = _not_found_problem(package_id)
+            missing_payload: dict[str, Any] = {
+                "ok": False,
+                "package_id": package_id,
+                "package": None,
+                "settings_schema": None,
+                "diagnostics": None,
+                "problems": [problem_to_dict(problem)],
+            }
+            result = CliResult(payload=missing_payload, exit_code=1)
+            result.error_lines.append(format_problem(problem))
+            return result
+        schema = _settings_schema_summary(record)
+        diagnostics = diagnose_setting_key_mappings([record])
+        result = _single_settings_result(record, schema, diagnostics)
+        if not options.get("json_output"):
+            result.lines = _settings_human_lines(package_id, schema, diagnostics)
+        return result
+    items = list_package_settings_schemas(records)
+    diagnostics = diagnose_setting_key_mappings(records)
+    problems = _diagnostic_problems(diagnostics)
+    payload: dict[str, Any] = {
+        "ok": not problems,
+        "count": len(items),
+        "packages": items,
+        "diagnostics": diagnostics,
+        "problems": [problem_to_dict(problem) for problem in problems],
+    }
+    result = CliResult(payload=payload, exit_code=0 if not problems else 1)
+    result.error_lines.extend(problems_to_error_lines(problems))
+    if not options.get("json_output"):
+        result.lines.append(f"[xadmin package settings] 发现 {len(items)} 个声明配置 Schema 的包")
+        if items:
+            rows = [
+                (
+                    str(item["package_id"]),
+                    str(item["name"]),
+                    str((item.get("settings_schema") or {}).get("path") or "-"),
+                    str((item.get("settings_schema") or {}).get("count", 0)),
+                )
+                for item in items
+            ]
+            result.lines.append(format_table(("ID", "名称", "Schema", "条目数"), rows))
+        result.lines.append(
+            f"键映射：别名 {len(diagnostics['mappings'])} 项，新增键 {len(diagnostics['new_keys'])} 项，"
+            f"未建别名存量键 {len(diagnostics['legacy_without_alias'])} 项，冲突 {len(diagnostics['conflicts'])} 项"
+        )
+    return result
+
+
 def run_contracts(options: dict[str, Any]) -> CliResult:
     from .contracts import run_contracts_command
 
@@ -267,6 +400,7 @@ _HANDLERS: dict[str, Callable[[dict[str, Any]], CliResult]] = {
     "list": run_list,
     "show": run_show,
     "validate": run_validate,
+    "settings": run_settings,
     "create": run_create,
     "contracts": run_contracts,
     "seeds": run_seeds,
