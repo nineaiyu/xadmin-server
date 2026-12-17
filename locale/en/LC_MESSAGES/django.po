@@ -14630,3 +14630,11 @@ msgstr ""
 #: task/views/webhook.py:144
 msgid "Delivery re-dispatched"
 msgstr ""
+
+#: packages/xadmin-devtools/devtools/views/plugin_runtime_upload.py:1
+msgid "The uploaded archive exceeds the size limit"
+msgstr ""
+
+#: packages/xadmin-devtools/devtools/views/plugin_runtime_upload.py:2
+msgid "The uploaded archive is empty"
+msgstr ""

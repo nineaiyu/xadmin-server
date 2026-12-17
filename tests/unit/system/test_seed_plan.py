@@ -370,10 +370,11 @@ class TestValidate:
         # 2026-12 全量菜单分组：审批中心 / 集成中心 / 系统设置各增 2 个分组目录（菜单 +6）
         # 2026-12 外部身份源与平台能力补点：LDAP 同步状态/触发、SCIM 示例调用、报表投递计划、
         # 验证码风控策略/演练共 6 个权限点（菜单 +6、权限点 +6）
-        assert summary.totals["menu"] == 770
+        # 2026-12 运行时插件管理：复用 SystemCodeGen 页面挂 8 个端点权限点（菜单 +8、权限点 +8）
+        assert summary.totals["menu"] == 778
         assert summary.totals["field"] == 2217
         assert summary.totals["grant"] == 252
-        assert summary.permission_total == 681
+        assert summary.permission_total == 689
 
 
 class TestRows:

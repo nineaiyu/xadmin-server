@@ -28,10 +28,11 @@
       ],
       "permissions": [],
       "routes": [
-        "^/api/system/codegen"
+        "^/api/system/codegen",
+        "^/api/xadmin/plugins"
       ],
       "ws": [],
-      "note": "只裁剪页面与 HTTP 端点（含代码生成方案）；generate_crud 等 CLI 生成器不受影响",
+      "note": "只裁剪页面与 HTTP 端点（含代码生成方案与运行时插件管理）；generate_crud 等 CLI 生成器不受影响",
       "owner": "devtools",
       "frontend": {
         "views": [

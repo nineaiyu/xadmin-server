@@ -476,6 +476,47 @@ class TestWatcher:
             thread.name == "xadmin-plugin-runtime-watcher" and thread.is_alive() for thread in threading.enumerate()
         )
 
+    def test_watcher_multicycle_reload_disable_enable_and_remove(self, tmp_path):
+        """连续热更新 / 状态文件停启 / 目录移除的多轮轮询闭环。"""
+
+        plugin_dir = write_plugin(tmp_path, "acme_p", source=plugin_source("v1", search=True))
+        write_state(tmp_path, ["acme_p"])
+        host = RuntimePluginHost(tmp_path)
+        host.sync()
+        try:
+            assert host.start_watcher(interval=0.02) is True
+            for version in ("v2", "v3"):
+                (plugin_dir / "plugin.py").write_text(plugin_source(version, search=True), encoding="utf-8")
+                assert _wait_until(
+                    lambda expected=version: (
+                        host.manager.extension_registry.call("core.search.provider", "q").results
+                        == ([{"value": f"{expected}:q"}],)
+                    )
+                )
+
+            write_state(tmp_path, [])
+            assert _wait_until(
+                lambda: (
+                    host.manager.get("acme_p") is not None
+                    and host.manager.get("acme_p").state is PluginState.DISCOVERED
+                )
+            )
+
+            write_state(tmp_path, ["acme_p"])
+            assert _wait_until(
+                lambda: (
+                    host.manager.get("acme_p") is not None and host.manager.get("acme_p").state is PluginState.ENABLED
+                )
+            )
+
+            plugin_dir.rename(tmp_path.parent / f"{tmp_path.name}-removed-cycle")
+            assert _wait_until(lambda: host.manager.get("acme_p") is None)
+        finally:
+            assert host.stop_watcher() is True
+        assert not any(
+            thread.name == "xadmin-plugin-runtime-watcher" and thread.is_alive() for thread in threading.enumerate()
+        )
+
     def test_watcher_invalid_interval_raises(self, tmp_path):
         host = RuntimePluginHost(tmp_path)
         with pytest.raises(ValueError):

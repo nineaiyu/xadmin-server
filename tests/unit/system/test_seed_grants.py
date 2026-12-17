@@ -47,11 +47,12 @@ pytestmark = pytest.mark.django_db
 #  2026-11 改密口令加密挑战端点：admin/default 补 passwordChallenge:UserInfo（338 → 339 / 33 → 34）
 #  2026-12 外部身份源与平台能力补点：LDAP 同步状态/触发、SCIM 示例调用、报表投递计划、
 #  验证码风控策略/演练共 6 个权限点（admin 763 → 769）
-EXPECTED_ROLE_MENUS = {"admin": 769, "test": 109, "default": 35, "demo": 60}
+#  2026-12 运行时插件管理 8 个端点权限点（admin 769 → 777）
+EXPECTED_ROLE_MENUS = {"admin": 777, "test": 109, "default": 35, "demo": 60}
 
 #: 装载后的库内授权规模：种子声明 + 菜单分组后自动补齐的祖先目录
 #: （admin 声明即全量活跃菜单、test +5、demo +4、default +2——分组目录按角色实际持有的页面补齐）
-EXPECTED_ROLE_MENUS_AFTER_SEED = {"admin": 769, "test": 114, "default": 37, "demo": 64}
+EXPECTED_ROLE_MENUS_AFTER_SEED = {"admin": 777, "test": 114, "default": 37, "demo": 64}
 
 
 class TestAncestorRepair:

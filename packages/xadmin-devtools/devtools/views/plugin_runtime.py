@@ -1,0 +1,253 @@
+#!/usr/bin/env python
+# -*- coding:utf-8 -*-
+"""运行时插件托管 HTTP 管理端点（与 ``xadmin runtime`` CLI 能力对齐）。
+
+路由（无尾斜杠，遵循项目 DRF 路由惯例，统一挂在 ``/api/xadmin/plugins`` 下）：
+
+- ``GET  /api/xadmin/plugins`` 列表（``id`` / ``version`` / ``state`` / ``enabled`` /
+  ``path`` / ``error`` 等，附 ``order`` 与宿主问题）；
+- ``GET  /api/xadmin/plugins/health`` 健康摘要（计数 / 轮询 / 管理器健康）；
+- ``GET  /api/xadmin/plugins/<id>`` 单插件状态与扩展贡献；
+- ``POST /api/xadmin/plugins/<id>/enable|disable|reload`` 启停 / 热重载；
+- ``POST /api/xadmin/plugins/install`` 上传 ``.xadminpkg`` 安装（可选 ``enable`` / ``force``）；
+- ``POST /api/xadmin/plugins/upgrade`` 上传 ``.xadminpkg`` 升级（保留启用状态）。
+
+鉴权：走项目默认 DRF 权限链（``IsAuthenticated`` + 菜单权限点），权限点由
+``system/seeds/menu.json`` 手工维护在 ``SystemCodeGen`` 页面下（``api/xadmin/plugins``
+不在 ``PERMISSION_SHOW_PREFIX`` 的自动生成面内，口径同聊天室）；
+运行时根目录取进程级默认宿主（尊重 ``XADMIN_PLUGIN_RUNTIME_DIR``），
+上传落盘到独立临时目录并随请求结束清理。
+"""
+
+from __future__ import annotations
+
+import tempfile
+from pathlib import Path
+from typing import Any
+
+from django.utils.translation import gettext_lazy as _
+from drf_spectacular.plumbing import build_basic_type, build_object_type
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import OpenApiRequest, extend_schema
+from rest_framework import viewsets
+from rest_framework.decorators import action
+from rest_framework.parsers import MultiPartParser
+from rest_framework.response import Response
+from rest_framework.routers import SimpleRouter
+
+from common.core.response import ApiResponse
+from common.swagger.utils import get_default_response_schema
+from devtools.services.plugin_runtime_host import RuntimePluginHost, get_runtime_host
+from devtools.services.plugin_runtime_store import problem_dict
+from devtools.views.plugin_runtime_upload import UploadRejected, save_uploaded_archive
+
+__all__ = ["PluginRuntimeViewSet", "router", "urlpatterns"]
+
+#: 上传请求校验失败（缺文件 / 过大 / 空文件）使用的通用问题码
+UPLOAD_PROBLEM_CODE = "XADM-PKG-001"
+_TRUE_VALUES = frozenset({"1", "true", "yes", "on"})
+
+_ARCHIVE_FILE_PROPERTY = {"file": build_basic_type(OpenApiTypes.BINARY)}
+_INSTALL_REQUEST = OpenApiRequest(
+    build_object_type(
+        properties={
+            **_ARCHIVE_FILE_PROPERTY,
+            "enable": build_basic_type(OpenApiTypes.BOOL),
+            "force": build_basic_type(OpenApiTypes.BOOL),
+        },
+        required=["file"],
+    )
+)
+_UPGRADE_REQUEST = OpenApiRequest(build_object_type(properties=_ARCHIVE_FILE_PROPERTY, required=["file"]))
+
+
+def _as_bool(value: Any) -> bool:
+    if isinstance(value, bool):
+        return value
+    return str(value or "").strip().lower() in _TRUE_VALUES
+
+
+def _list_payload(host: RuntimePluginHost) -> dict[str, Any]:
+    """列表响应载荷（与 CLI ``runtime list --json`` 同口径）。"""
+
+    plugins = host.list_plugins()
+    problems = [problem_dict(item) for item in host.problems]
+    return {
+        "ok": not problems,
+        "dir": str(host.root),
+        "order": list(host.order),
+        "plugins": plugins,
+        "problems": problems,
+    }
+
+
+def _failure_codes(payload: dict[str, Any]) -> set[str]:
+    return {str(item.get("code") or "") for item in payload.get("problems") or [] if isinstance(item, dict)}
+
+
+def _failure_status(payload: dict[str, Any]) -> int:
+    """问题码 → HTTP 状态：未找到 404、冲突 / 写入失败 409，其余按请求 / 操作失败 400。"""
+
+    codes = _failure_codes(payload)
+    if "XADM-PKG-301" in codes:
+        return 404
+    if "XADM-PKG-409" in codes:
+        return 409
+    return 400
+
+
+def _failure_detail(payload: dict[str, Any]) -> str:
+    error = str(payload.get("error") or "").strip()
+    if error:
+        return error
+    for item in payload.get("problems") or []:
+        if isinstance(item, dict) and item.get("message"):
+            return str(item["message"])
+    return str(_("Operation failed"))
+
+
+def _operation_response(payload: dict[str, Any]) -> Response:
+    """宿主操作结果 → 统一信封：成功 200 / 失败按问题码映射 HTTP 状态。"""
+
+    if payload.get("ok"):
+        return ApiResponse(data=payload)
+    return ApiResponse(
+        code=1001,
+        detail=_failure_detail(payload),
+        data=payload,
+        status=_failure_status(payload),
+    )
+
+
+def _upload_rejection_response(rejected: UploadRejected) -> Response:
+    payload = {
+        "ok": False,
+        "error": rejected.detail,
+        "problems": [{"code": UPLOAD_PROBLEM_CODE, "message": rejected.detail}],
+    }
+    return ApiResponse(code=1001, detail=rejected.detail, data=payload, status=rejected.status)
+
+
+class PluginRuntimeViewSet(viewsets.ViewSet):
+    """运行时插件管理
+
+    进程内运行时插件的只读查询、启停 / 热重载与 ``.xadminpkg`` 离线包安装升级。
+    """
+
+    @extend_schema(responses=get_default_response_schema())
+    def list(self, request: Any, *args: Any, **kwargs: Any) -> Any:
+        """运行时插件列表
+
+        只读扫描运行时根目录，返回插件条目、依赖加载顺序与宿主问题。
+        """
+        return ApiResponse(data=_list_payload(get_runtime_host()))
+
+    @extend_schema(responses=get_default_response_schema())
+    @action(methods=["get"], detail=False, url_path="health")  # type: ignore[untyped-decorator]  # 第三方装饰器（celery / django / DRF）无类型存根：函数自身标注完整，此处不因装饰器降级
+    def health(self, request: Any, *args: Any, **kwargs: Any) -> Any:
+        """运行时插件健康
+
+        返回插件计数、轮询状态、管理顺序、宿主问题与管理器健康快照；
+        宿主存在插件问题时仍返回 200（由载荷 ``ok`` 反映健康状态）。
+        """
+        return ApiResponse(data=get_runtime_host().health())
+
+    @extend_schema(responses=get_default_response_schema())
+    def retrieve(self, request: Any, *args: Any, **kwargs: Any) -> Any:
+        """运行时插件详情
+
+        返回单插件清单摘要、启用态、管理器状态、扩展贡献、能力与健康快照；
+        未知插件返回 404（问题码 ``XADM-PKG-301``）。
+        """
+        payload = get_runtime_host().status(str(kwargs.get("pk") or ""))
+        return _operation_response(payload)
+
+    @extend_schema(request=None, responses=get_default_response_schema())
+    @action(methods=["post"], detail=True, url_path="enable")  # type: ignore[untyped-decorator]  # 第三方装饰器（celery / django / DRF）无类型存根：函数自身标注完整，此处不因装饰器降级
+    def enable(self, request: Any, *args: Any, **kwargs: Any) -> Any:
+        """启用运行时插件
+
+        校验存在与依赖后持久化启用意图并加载；失败回滚状态文件。
+        """
+        payload = get_runtime_host().enable(str(kwargs.get("pk") or ""))
+        return _operation_response(payload)
+
+    @extend_schema(request=None, responses=get_default_response_schema())
+    @action(methods=["post"], detail=True, url_path="disable")  # type: ignore[untyped-decorator]  # 第三方装饰器（celery / django / DRF）无类型存根：函数自身标注完整，此处不因装饰器降级
+    def disable(self, request: Any, *args: Any, **kwargs: Any) -> Any:
+        """禁用运行时插件
+
+        持久化移除启用意图并停用 / 卸载；未知插件返回 404（``XADM-PKG-301``）。
+        """
+        payload = get_runtime_host().disable(str(kwargs.get("pk") or ""))
+        return _operation_response(payload)
+
+    @extend_schema(request=None, responses=get_default_response_schema())
+    @action(methods=["post"], detail=True, url_path="reload")  # type: ignore[untyped-decorator]  # 第三方装饰器（celery / django / DRF）无类型存根：函数自身标注完整，此处不因装饰器降级
+    def reload(self, request: Any, *args: Any, **kwargs: Any) -> Any:
+        """重载运行时插件
+
+        热重载保留启用状态；未注册时先按磁盘清单同步注册，失败由管理器回滚旧版本。
+        """
+        payload = get_runtime_host().reload(str(kwargs.get("pk") or ""))
+        return _operation_response(payload)
+
+    @extend_schema(request=_INSTALL_REQUEST, responses=get_default_response_schema())
+    @action(  # type: ignore[untyped-decorator]  # 第三方装饰器（celery / django / DRF）无类型存根：函数自身标注完整，此处不因装饰器降级
+        methods=["post"],
+        detail=False,
+        url_path="install",
+        parser_classes=(MultiPartParser,),
+    )
+    def install(self, request: Any, *args: Any, **kwargs: Any) -> Any:
+        """安装运行时插件
+
+        ``multipart/form-data`` 上传 ``file``（``.xadminpkg``，默认上限 20 MB）：
+        校验归档（``401``/``402``/``403``）→ 安全解包 → 清单兼容校验 → 原子替换
+        ``<root>/<package_id>/``；已存在且未传 ``force=true`` 返回 409（``XADM-PKG-409``），
+        ``enable=true`` 时安装后启用（失败回滚状态文件）。
+        """
+        return self._archive_operation(request, upgrade=False)
+
+    @extend_schema(request=_UPGRADE_REQUEST, responses=get_default_response_schema())
+    @action(  # type: ignore[untyped-decorator]  # 第三方装饰器（celery / django / DRF）无类型存根：函数自身标注完整，此处不因装饰器降级
+        methods=["post"],
+        detail=False,
+        url_path="upgrade",
+        parser_classes=(MultiPartParser,),
+    )
+    def upgrade(self, request: Any, *args: Any, **kwargs: Any) -> Any:
+        """升级运行时插件
+
+        ``multipart/form-data`` 上传 ``file``（``.xadminpkg``，默认上限 20 MB）：
+        覆盖落盘到 ``<root>/<package_id>/`` 并保留原启用状态；版本变化由管理器热更新，
+        同版本重装触发热重载。
+        """
+        return self._archive_operation(request, upgrade=True)
+
+    @staticmethod
+    def _archive_operation(request: Any, *, upgrade: bool) -> Response:
+        uploaded = request.FILES.get("file")
+        if uploaded is None:
+            return _upload_rejection_response(UploadRejected(_("No file uploaded"), status=400))
+        data = request.data or {}
+        try:
+            with tempfile.TemporaryDirectory(prefix="xadmin-plugin-upload-") as temp_dir:
+                archive_path = save_uploaded_archive(uploaded, Path(temp_dir))
+                host = get_runtime_host()
+                if upgrade:
+                    payload = host.upgrade_archive(archive_path)
+                else:
+                    payload = host.install_archive(
+                        archive_path,
+                        enable=_as_bool(data.get("enable")),
+                        overwrite=_as_bool(data.get("force")),
+                    )
+        except UploadRejected as rejected:
+            return _upload_rejection_response(rejected)
+        return _operation_response(payload)
+
+
+router = SimpleRouter(False)
+router.register("plugins", PluginRuntimeViewSet, basename="plugin_runtime")
+urlpatterns = router.urls

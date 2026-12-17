@@ -5,7 +5,8 @@
   "url_prefixes": [
     "api/system/",
     "api/flower/",
-    "api-docs/"
+    "api-docs/",
+    "api/xadmin/plugins"
   ],
   "config_keys": [
     "BACKUP_ALERT_TOKEN",

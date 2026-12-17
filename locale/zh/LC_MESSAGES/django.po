@@ -14854,3 +14854,11 @@ msgstr "浏览全量操作日志需要操作日志权限；按行查看变更历
 #: ai/services/daily_report.py:1
 msgid "Metrics summary unavailable"
 msgstr "指标摘要暂不可用"
+
+#: packages/xadmin-devtools/devtools/views/plugin_runtime_upload.py:1
+msgid "The uploaded archive exceeds the size limit"
+msgstr "上传的归档超过大小上限"
+
+#: packages/xadmin-devtools/devtools/views/plugin_runtime_upload.py:2
+msgid "The uploaded archive is empty"
+msgstr "上传的归档为空"

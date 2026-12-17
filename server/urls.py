@@ -25,6 +25,7 @@ from common.core.url_inventory import auto_register_app_url
 from common.swagger.views import ApiLogin, ApiLogout, JsonApi, Redoc, SwaggerUI
 from common.utils.media import media_serve
 from devtools.views.extensions import runtime_extension_asset, runtime_extension_index
+from devtools.views.plugin_runtime import urlpatterns as plugin_runtime_urlpatterns
 
 swagger_apis = [
     re_path("^api-docs/schema/", JsonApi.as_view(), name="schema"),
@@ -70,6 +71,9 @@ urlpatterns = [
         runtime_extension_asset,
         name="xadmin-extensions-asset",
     ),
+    # 运行时插件托管管理端点（DRF ViewSet + 菜单权限点；权限点手工维护在
+    # devtools/seeds/menu.json，路由不在 PERMISSION_SHOW_PREFIX 的自动生成面内）
+    re_path("^api/xadmin/", include(plugin_runtime_urlpatterns), name="xadmin-plugins"),
     re_path("^api/flower/(?P<path>.*)$", CeleryFlowerAPIView.as_view(), name="flower-view"),
     # media路径配置 开发环境可以启动下面配置，正式环境需要让nginx读取资源，无需进行转发
     re_path("^media/(?P<path>.*)$", media_serve, {"document_root": settings.MEDIA_ROOT}),

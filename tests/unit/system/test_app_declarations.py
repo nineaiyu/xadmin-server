@@ -120,6 +120,7 @@ class TestMigrationParity:
     def test_audit_skip_prefixes(self):
         assert set(sync.AUDIT_SKIP_PREFIXES) == {
             "api/chat/",
+            "api/xadmin/plugins",
             "api-docs/",
             "api/flower/",
             "api/system/global-search",
