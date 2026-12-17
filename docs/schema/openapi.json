@@ -96380,6 +96380,411 @@
           "WebhookSubscriptionViewSet"
         ]
       }
+    },
+    "/api/xadmin/plugins": {
+      "get": {
+        "description": "运行时插件列表\n\n只读扫描运行时根目录，返回插件条目、依赖加载顺序与宿主问题。",
+        "operationId": "api_xadmin_plugins_list",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "properties": {
+                      "code": {
+                        "type": "number"
+                      },
+                      "detail": {
+                        "type": "string"
+                      },
+                      "requestId": {
+                        "type": "string"
+                      },
+                      "timestamp": {
+                        "type": "string"
+                      }
+                    },
+                    "type": "object"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "CookieJWTAuthentication": []
+          }
+        ],
+        "tags": [
+          "PluginRuntimeViewSet"
+        ]
+      }
+    },
+    "/api/xadmin/plugins/health": {
+      "get": {
+        "description": "运行时插件健康\n\n返回插件计数、轮询状态、管理顺序、宿主问题与管理器健康快照；\n宿主存在插件问题时仍返回 200（由载荷 ``ok`` 反映健康状态）。",
+        "operationId": "api_xadmin_plugins_health_retrieve",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "number"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requestId": {
+                      "type": "string"
+                    },
+                    "timestamp": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "CookieJWTAuthentication": []
+          }
+        ],
+        "tags": [
+          "PluginRuntimeViewSet"
+        ]
+      }
+    },
+    "/api/xadmin/plugins/install": {
+      "post": {
+        "description": "安装运行时插件\n\n``multipart/form-data`` 上传 ``file``（``.xadminpkg``，默认上限 20 MB）：\n校验归档（``401``/``402``/``403``）→ 安全解包 → 清单兼容校验 → 原子替换\n``<root>/<package_id>/``；已存在且未传 ``force=true`` 返回 409（``XADM-PKG-409``），\n``enable=true`` 时安装后启用（失败回滚状态文件）。",
+        "operationId": "api_xadmin_plugins_install_create",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "properties": {
+                  "enable": {
+                    "type": "boolean"
+                  },
+                  "file": {
+                    "format": "binary",
+                    "type": "string"
+                  },
+                  "force": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "file"
+                ],
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "number"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requestId": {
+                      "type": "string"
+                    },
+                    "timestamp": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "CookieJWTAuthentication": []
+          }
+        ],
+        "tags": [
+          "PluginRuntimeViewSet"
+        ]
+      }
+    },
+    "/api/xadmin/plugins/upgrade": {
+      "post": {
+        "description": "升级运行时插件\n\n``multipart/form-data`` 上传 ``file``（``.xadminpkg``，默认上限 20 MB）：\n覆盖落盘到 ``<root>/<package_id>/`` 并保留原启用状态；版本变化由管理器热更新，\n同版本重装触发热重载。",
+        "operationId": "api_xadmin_plugins_upgrade_create",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "properties": {
+                  "file": {
+                    "format": "binary",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "file"
+                ],
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "number"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requestId": {
+                      "type": "string"
+                    },
+                    "timestamp": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "CookieJWTAuthentication": []
+          }
+        ],
+        "tags": [
+          "PluginRuntimeViewSet"
+        ]
+      }
+    },
+    "/api/xadmin/plugins/{id}": {
+      "get": {
+        "description": "运行时插件详情\n\n返回单插件清单摘要、启用态、管理器状态、扩展贡献、能力与健康快照；\n未知插件返回 404（问题码 ``XADM-PKG-301``）。",
+        "operationId": "api_xadmin_plugins_retrieve",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "number"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requestId": {
+                      "type": "string"
+                    },
+                    "timestamp": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "CookieJWTAuthentication": []
+          }
+        ],
+        "tags": [
+          "PluginRuntimeViewSet"
+        ]
+      }
+    },
+    "/api/xadmin/plugins/{id}/disable": {
+      "post": {
+        "description": "禁用运行时插件\n\n持久化移除启用意图并停用 / 卸载；未知插件返回 404（``XADM-PKG-301``）。",
+        "operationId": "api_xadmin_plugins_disable_create",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "number"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requestId": {
+                      "type": "string"
+                    },
+                    "timestamp": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "CookieJWTAuthentication": []
+          }
+        ],
+        "tags": [
+          "PluginRuntimeViewSet"
+        ]
+      }
+    },
+    "/api/xadmin/plugins/{id}/enable": {
+      "post": {
+        "description": "启用运行时插件\n\n校验存在与依赖后持久化启用意图并加载；失败回滚状态文件。",
+        "operationId": "api_xadmin_plugins_enable_create",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "number"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requestId": {
+                      "type": "string"
+                    },
+                    "timestamp": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "CookieJWTAuthentication": []
+          }
+        ],
+        "tags": [
+          "PluginRuntimeViewSet"
+        ]
+      }
+    },
+    "/api/xadmin/plugins/{id}/reload": {
+      "post": {
+        "description": "重载运行时插件\n\n热重载保留启用状态；未注册时先按磁盘清单同步注册，失败由管理器回滚旧版本。",
+        "operationId": "api_xadmin_plugins_reload_create",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "number"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requestId": {
+                      "type": "string"
+                    },
+                    "timestamp": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "CookieJWTAuthentication": []
+          }
+        ],
+        "tags": [
+          "PluginRuntimeViewSet"
+        ]
+      }
     }
   }
 }

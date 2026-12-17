@@ -66,7 +66,8 @@ Token 仅接受非空 `str` 或 `type`；工厂异常包装为 `ServiceResolutio
 `^[a-z0-9][a-z0-9_.:-]*$`；`version` 匹配 `^\d+(?:\.\d+)*$`；`error_policy` 取 `isolate` / `collect` / `fail`。
 `ExtensionPointError.code`：`invalid_point_id`、`invalid_contribution_id`、`invalid_version`、`unknown_point`、
 `point_exists`、`alias_cycle`、`alias_conflict`、`alias_exists`、`invalid_error_policy`、`adapter_exists`、
-`version_incompatible`、`duplicate_contribution`、`invalid_package`、`provider_failed`。
+`version_incompatible`、`duplicate_contribution`、`invalid_package`、`provider_failed`、
+`standard_point`、`point_has_contributions`。
 
 ### `ExtensionPointRegistry`
 
@@ -87,6 +88,7 @@ Token 仅接受非空 `str` 或 `type`；工厂异常包装为 `ServiceResolutio
 | `call_first` | `call_first(point_id, *args, default=None, **kwargs) -> Any`；首个非 `None` 结果，异常跳过 |
 | `chain` | `chain(point_id, initial, *args, **kwargs) -> tuple[value, ExtensionCallReport]`；值依次经各贡献转换，出错保留上一值并继续 |
 | `clear_all` / `reset_to_builtins` / `reset` / `reset_point` | `reset()` 清空自定义内容并重新登记标准点；`reset_point(point_id)` 移除该点贡献/别名/适配器并恢复标准点 |
+| `remove_point` | `remove_point(point_id, *, remove_contributions=False, allow_standard=False) -> bool`；移除点声明并清理其别名/适配器，点不存在幂等返回 `False`；标准点默认拒绝（`standard_point`），仍有贡献未传 `remove_contributions=True` 时拒绝（`point_has_contributions`）；在途 `call` 使用快照不受影响 |
 
 **进程级默认注册表**：`get_extension_registry()`、`reset_extension_points()`。
 
@@ -126,7 +128,7 @@ print(report.results, report.failures, report.degraded, report.skipped)
 | `STAT_KEYS` | `("executed","succeeded","failed","timed_out","circuit_open","busy","degraded")` |
 | `SandboxError(RuntimeError)` | 参数 / 协议错误（非法目标、payload 不可 JSON 序列化等） |
 | `InProcessSandbox` | `(policy=None, *, breaker=None, clock=None)`；属性 `policy` / `breaker`；`execute(fn, *args, policy=None, key="", fallback=<未传>, **kwargs)`；`stats(key=None)`；`reset(key=None)`；`shutdown(wait=True)` |
-| `SubprocessSandbox` | `(policy=None, *, breaker=None, clock=None)`；属性 `policy` / `breaker`；`execute(target, payload=None, *, policy=None, key="", fallback=<未传>, extra_env=None)`；`stats(key=None)`；`reset(key=None)` |
+| `SubprocessSandbox` | `(policy=None, *, breaker=None, clock=None)`；属性 `policy` / `breaker`；`execute(target, payload=None, *, args=None, kwargs=None, policy=None, key="", fallback=<未传>, extra_env=None)`（`payload` 非 `None` 与 `args` / `kwargs` 互斥，冲突抛 `SandboxError`）；`stats(key=None)`；`reset(key=None)` |
 | `SandboxManager` | `(policy=None, *, clock=None)`；属性 `policy` / `breaker`；`execute(plugin_id, fn, *args, policy=None, fallback=<未传>, **kwargs)`；`execute_subprocess(plugin_id, target, payload=None, *, policy=None, fallback=<未传>, extra_env=None)`；`health_snapshot()`；`reset(plugin_id=None)`；`shutdown(wait=True)` |
 | 单例 | `get_sandbox_manager(policy=None)`（`policy` 仅首次生效）、`reset_sandbox_manager()` |
 
@@ -139,10 +141,12 @@ print(report.results, report.failures, report.degraded, report.skipped)
 
 ```text
 stdin  JSON: {"target": "module.path:function", "payload": <JSON>, "memoryMb": 0, "cpuSeconds": 0}
+         或: {"target": "module.path:function", "args": [<JSON>, ...], "kwargs": {"name": <JSON>},
+              "memoryMb": 0, "cpuSeconds": 0}
 stdout JSON: {"ok": true, "value": <JSON>} 或 {"ok": false, "error": "...", "errorType": "..."}
 ```
 
-`target` 支持 `module:Attr` / `module:Class.method`；`payload=null` 不传参；返回值不可序列化时按 `str(value)`；
+`target` 支持 `module:Attr` / `module:Class.method`；请求含 `args` / `kwargs` 任一字段时按 `fn(*args, **kwargs)` 调用（旧 `payload` 形态保持兼容，`payload=null` 不传参）；返回值不可序列化时按 `str(value)`；
 目标普通异常退出码 0（`ok=false`）→ 失败结果；进程崩溃 / 非法 JSON → `error_type="SubprocessProtocolError"`。
 `extra_env` 追加/覆盖环境变量；宿主 `sys.path` 并入 `PYTHONPATH`；资源限制为 POSIX `RLIMIT_AS` / `RLIMIT_CPU` best-effort。
 
@@ -397,3 +401,27 @@ errors: [{pointId, contributionId, extensionId, error}]}`。
 返回部分字段与贡献合并或 `null` 跳过，抛错也跳过并告警）；无适配器则告警跳过，不抛错不阻断其它贡献。
 扩展注销（`unregisterExtension` / `resetExtensions`）时其 `extensionPoints` / `shellSlots` 贡献一并消失；
 `resetExtensions` 同时清空扩展点定义（不清 RePlusPage 渲染器表）。
+
+## 十二、HTTP 管理端点（`/api/xadmin/plugins`）
+
+与 `xadmin runtime` CLI 对齐；路径无尾斜杠，走默认 DRF 权限链（`IsAuthenticated` + 菜单权限点），
+权限点手工维护在 `system/seeds/menu.json` 的 `SystemCodeGen` 页面下（`<动作>:SystemCodeGen`；`admin` 默认授予，超管可访问）。
+运行时根取 `XADMIN_PLUGIN_RUNTIME_DIR`（缺省 `<PROJECT_DIR>/plugins_runtime`），上传经独立临时目录落盘并随请求清理。
+响应信封 `{code, detail, requestId, timestamp, data}`：成功 `code=1000`/HTTP 200；失败 `code=1001`、
+`data.problems[]` 含问题码，HTTP 状态：`XADM-PKG-301` → 404、`XADM-PKG-409` → 409，其余失败 → 400。
+
+| 方法与路径 | 权限码 | 参数 / 行为 | 成功 `data` 要点 |
+| --- | --- | --- | --- |
+| `GET /api/xadmin/plugins` | `list:SystemCodeGen` | 只读扫描 | `{ok, dir, order, plugins[], problems[]}`；条目含 `id/version/state/enabled/available/path/error` |
+| `GET /api/xadmin/plugins/health` | `health:SystemCodeGen` | 健康快照；有插件问题时仍 200 | `{ok, root, watching, order, counts, plugins, problems, manager}` |
+| `GET /api/xadmin/plugins/<id>` | `retrieve:SystemCodeGen` | 单插件详情；未知插件 404 | `status` 载荷（清单 / 状态 / 扩展贡献 / 能力 / 健康） |
+| `POST /api/xadmin/plugins/<id>/enable` | `enable:SystemCodeGen` | 校验存在/依赖 → 持久化并加载；失败回滚状态文件 | `{ok, action:"enable", id, plugin, error, problems, order, plugins}`；阻塞依赖问题 400 |
+| `POST /api/xadmin/plugins/<id>/disable` | `disable:SystemCodeGen` | 移除启用意图并停用/卸载；未知插件 404 | 同上，`action:"disable"` |
+| `POST /api/xadmin/plugins/<id>/reload` | `reload:SystemCodeGen` | 热重载（保留启用状态；未注册先同步注册）；失败回滚旧版本 | 同上，`action:"reload"`，另含 `state`、`version` |
+| `POST /api/xadmin/plugins/install` | `install:SystemCodeGen` | `multipart`：`file`（必填 `.xadminpkg`）、`enable`、`force`（真值 `1/true/yes/on`）；已存在且未 `force` → 409 | `{ok, action:"install", package_id, version, path, enabled, plugin, error, problems, order, plugins}` |
+| `POST /api/xadmin/plugins/upgrade` | `upgrade:SystemCodeGen` | `multipart`：`file`（必填）；覆盖落盘并保留启用状态（热更新 / 同版本重载） | 同上，`action:"upgrade"` |
+
+**上传与错误码**：归档默认上限 20 MB（`XADMIN_PLUGIN_UPLOAD_MAX_BYTES` 字节数可覆盖）；缺 `file`/空文件
+→ 400、超限 → 413（`XADM-PKG-001`）；归档损坏/校验和或签名失败 → 400（`XADM-PKG-401/402/403`）；
+冲突或写盘失败 → 409（`XADM-PKG-409`）；未知插件 → 404（`XADM-PKG-301`）。未登录 401，无权限点 403。
+签名归档的 `--key` 校验仅 CLI 支持（HTTP 不接受本地公钥路径）。

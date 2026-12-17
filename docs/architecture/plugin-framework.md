@@ -66,7 +66,8 @@
 | 模块 | 源码路径 | 职责 | 依赖 |
 | --- | --- | --- | --- |
 | DI 容器 | `packages/xadmin-common/common/core/plugin/container.py` | 线程安全服务容器、生命周期、自动注入、循环依赖检测、`override` 热替换、scope 逆序释放 | 仅标准库与日志 |
-| 扩展点 | `packages/xadmin-common/common/core/plugin/extension_points.py` | 扩展点定义/贡献注册/别名/适配器/调用报告/异常隔离 | 仅标准库与日志 |
+| 扩展点 | `packages/xadmin-common/common/core/plugin/extension_points.py` | 扩展点定义/贡献注册/别名/适配器/移除（`remove_point`）/调用报告/异常隔离 | 扩展点模型、日志 |
+| 扩展点模型 | `packages/xadmin-common/common/core/plugin/extension_point_models.py` | 异常、声明 / 贡献 / 报告数据类型、校验与适配包装（由 `extension_points` 再导出） | 仅标准库 |
 | 标准扩展点 | `packages/xadmin-common/common/core/plugin/standard_points.py` | 9 个标准点声明与幂等登记、目录摘要 | `extension_points` |
 | 沙箱原语 | `packages/xadmin-common/common/core/plugin/sandbox_core.py` | `SandboxPolicy` / `SandboxResult` / `CircuitBreaker` / 统计 / 并发闸门 | 仅标准库 |
 | 进程内沙箱 | `packages/xadmin-common/common/core/plugin/sandbox_inprocess.py` | 并发上限、超时、异常归一化、熔断 | `sandbox_core` |
@@ -79,7 +80,8 @@
 | 生命周期模型 | `packages/xadmin-common/common/core/plugin/lifecycle_errors.py` | 状态枚举、迁移表、异常类型、问题码提取 | `common.core.package` |
 | 生命周期模型 | `packages/xadmin-common/common/core/plugin/lifecycle_models.py` | `PluginDescriptor` / `PluginStatus` / `PluginRecord` | `context`、`package` |
 | 生命周期加载器 | `packages/xadmin-common/common/core/plugin/lifecycle_loader.py` | `plugin.py` 查找顺序、唯一模块名动态导入、卸载与回调读取 | 标准库 |
-| 热更新 | `packages/xadmin-common/common/core/plugin/lifecycle_hotswap.py` | `reload` / `update` 先暂存后切换、失败回滚旧模块 | 加载器、模型 |
+| 热更新 | `packages/xadmin-common/common/core/plugin/lifecycle_hotswap.py` | `reload` / `update` 先暂存后切换、失败用源码快照重建旧版本回滚 | 加载器、快照、模型 |
+| 热切换快照 | `packages/xadmin-common/common/core/plugin/lifecycle_snapshot.py` | 旧入口源码快照捕获与按快照 `compile + exec` 重建全新 generation 模块 | 加载器 |
 | 生命周期观测 | `packages/xadmin-common/common/core/plugin/lifecycle_events.py` | 扩展点钩子 / `handle_hook` / 审计回调 / 领域事件广播（全部故障隔离） | 事件、扩展点 |
 | 生命周期观测 | `packages/xadmin-common/common/core/plugin/lifecycle_observability.py` | 单插件描述与健康快照（JSON 友好） | 模型、错误 |
 | 生命周期管理器 | `packages/xadmin-common/common/core/plugin/lifecycle_runtime.py` | `PluginRuntimeManager`：注册、加载、启用、禁用、卸载、reload、update、查询与健康 | 上述全部 |
@@ -164,10 +166,12 @@ discovered ──load──▶ loaded ──enable──▶ enabled ──disabl
 7. **热重载 / 热更新**（`reload` / `update`）：
    - `reload`：从磁盘重读清单（id 必须与已注册一致）→ 校验 → 热切换；
    - `update(new_source)`：加载新清单并校验（不允许改 package id）→ 热切换；
-   - **先暂存、再切换**：新版本模块导入在旧版本仍运行时完成；任一前置步骤失败不触碰旧版本；
+   - **先暂存、再切换**：切换前把旧入口模块源码固化为快照（优先加载时保留的源码，其次
+     `inspect.getsource` / 入口文件文本）；新版本模块导入在旧版本仍运行时完成；任一前置步骤失败不触碰旧版本；
    - 切换：`on_disable`（若原状态为 `enabled`）+ `on_unload` + `cleanup` + 卸载旧模块 →
      新上下文 + `on_load`（若原为 `enabled` 再调 `register` + `on_enable`）；
-   - 切换失败：清理新产物，恢复内存中的旧模块对象并重新装配；回滚也失败才置 `failed`；
+   - 切换失败：清理新尝试的上下文 / 模块注册，用旧源码快照 `compile + exec` 出全新 generation
+     模块并重新装配旧版本（不复用内存旧模块对象）；快照不可重建或回滚也失败才置 `failed` 并记录 `last_error`；
    - 成功：保留原状态，`restart_count += 1`，广播通知；其他插件不受影响。
    - `discovered` 状态热更新只刷新描述符与状态快照；`failed` 状态热更新后尝试重新 `load`。
 

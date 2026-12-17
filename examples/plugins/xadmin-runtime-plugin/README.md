@@ -36,6 +36,8 @@ python manage.py xadmin runtime disable xadmin_runtime_plugin --dir /tmp/xadmin-
 
 - 清单声明最小权限 `service.register` / `extension.register` / `event.subscribe` 与默认沙箱声明
   （inprocess / 5000ms / 4 并发）；缺失权限时插件内受控注册面会抛 `XADM-PKG-410`。
-- 启动期自动热加载默认关闭：设置 `XADMIN_PLUGIN_RUNTIME_WATCH=1` 后，Django 应用就绪时
-  `DevtoolsConfig.ready()` 会 `sync()` 并启动文件轮询（pytest / migrate 等命令自动跳过）。
+- 启动期自动热加载默认开启（显式设置 `XADMIN_PLUGIN_RUNTIME_WATCH=0/false/no/off` 可关闭）：
+  Django 应用就绪时 `DevtoolsConfig.ready()` 会 `sync()` 并启动文件轮询，服务运行中执行
+  `xadmin runtime enable/disable/reload/install/upgrade` 或修改 `plugins_runtime` 文件后自动热生效
+  （pytest / migrate / test / xadmin / load_init_json 等命令自动跳过）。
 - 插件内只依赖 `common.plugin_sdk` 稳定面（或 `xadmin.sdk` 门面），不依赖宿主内部实现路径。
