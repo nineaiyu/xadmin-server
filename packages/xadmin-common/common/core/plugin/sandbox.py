@@ -148,8 +148,12 @@ class SandboxManager:
         extra_env: Mapping[str, str] | None = None,
         args: Sequence[Any] | None = None,
         kwargs: Mapping[str, Any] | None = None,
+        module_file: str | None = None,
+        module_source: str | None = None,
+        module_root: str | None = None,
+        adapt_arity: bool = False,
     ) -> SandboxResult:
-        """以 ``plugin_id`` 为键在子进程沙箱执行 ``target``（支持 args/kwargs 多参数协议）。"""
+        """以 ``plugin_id`` 为键在子进程沙箱执行 ``target``（支持 args/kwargs 与源码加载协议）。"""
 
         return self._subprocess.execute(
             target,
@@ -160,6 +164,10 @@ class SandboxManager:
             extra_env=extra_env,
             args=args,
             kwargs=kwargs,
+            module_file=module_file,
+            module_source=module_source,
+            module_root=module_root,
+            adapt_arity=adapt_arity,
         )
 
     def health_snapshot(self) -> dict[str, Any]:

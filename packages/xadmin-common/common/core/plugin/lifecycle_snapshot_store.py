@@ -1,0 +1,79 @@
+#!/usr/bin/env python
+# -*- coding:utf-8 -*-
+"""插件源码快照的临时目录物化与清理（热回滚隔离加载）."""
+
+from __future__ import annotations
+
+import shutil
+import tempfile
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+from common.utils import get_logger
+
+if TYPE_CHECKING:
+    from common.core.plugin.lifecycle_snapshot import ModuleSnapshot
+
+logger = get_logger(__name__)
+
+#: 快照临时目录前缀（便于观测与清理核对）
+SNAPSHOT_DIR_PREFIX = "xadmin_plugin_snapshot_"
+
+
+def snapshot_entry_name(snapshot: ModuleSnapshot) -> str:
+    """入口模块在快照目录中的相对路径（缺省回落文件名 / ``plugin.py``）。"""
+
+    if snapshot.entry:
+        return snapshot.entry
+    return snapshot.module_file.name or "plugin.py"
+
+
+def _safe_relative(relative: str) -> Path | None:
+    path = Path(relative)
+    if not relative or path.is_absolute() or any(part in ("..", "") for part in path.parts):
+        return None
+    return path
+
+
+def materialize_snapshot(snapshot: ModuleSnapshot) -> Path:
+    """把快照源码写入独立临时目录并返回根路径（入口与辅助模块保持相对布局）。"""
+
+    root = Path(tempfile.mkdtemp(prefix=SNAPSHOT_DIR_PREFIX))
+    try:
+        files: dict[str, str] = {str(rel): text for rel, text in (snapshot.files or {}).items()}
+        entry = snapshot_entry_name(snapshot)
+        if not files:
+            files = {entry: snapshot.source}
+        else:
+            files.setdefault(entry, snapshot.source)
+        for relative, text in files.items():
+            safe = _safe_relative(relative)
+            if safe is None:
+                continue
+            target = root / safe
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(text, encoding="utf-8")
+    except Exception:  # noqa: BLE001 物化失败必须清理半成品临时目录后上抛
+        cleanup_snapshot_dir(root)
+        raise
+    return root
+
+
+def snapshot_entry_path(snapshot: ModuleSnapshot, root: Path) -> Path:
+    """快照临时目录中的入口文件路径。"""
+
+    safe = _safe_relative(snapshot_entry_name(snapshot))
+    if safe is None:
+        safe = Path(snapshot.module_file.name or "plugin.py")
+    return root / safe
+
+
+def cleanup_snapshot_dir(path: Path | None) -> None:
+    """尽力清理快照临时目录（幂等；异常隔离，不阻塞生命周期主流程）。"""
+
+    if path is None:
+        return
+    try:
+        shutil.rmtree(path, ignore_errors=True)
+    except Exception:  # noqa: BLE001 快照目录清理故障隔离：不得影响状态迁移
+        logger.warning("清理插件快照临时目录失败：%s", path)

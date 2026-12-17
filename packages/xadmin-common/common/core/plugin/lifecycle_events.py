@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Any
 from common.core.events import emit_event
 from common.core.plugin.lifecycle_errors import PluginState
 from common.core.plugin.lifecycle_loader import get_callback
+from common.core.plugin.lifecycle_subprocess import run_subprocess_hook
 from common.core.plugin.standard_points import LIFECYCLE_HOOK_POINT
 from common.utils import get_logger
 
@@ -38,6 +39,15 @@ def _call_hook_point(manager: PluginRuntimeManager, payload: dict[str, Any]) -> 
 
 
 def _call_plugin_hook(record: PluginRecord, payload: dict[str, Any]) -> None:
+    if record.status.mode == "subprocess" and record.module is None:
+        try:
+            result = run_subprocess_hook(record, payload)
+        except Exception:  # noqa: BLE001 子进程 handle_hook 异常隔离
+            logger.exception("插件 handle_hook 子进程调用失败：%s", payload)
+            return
+        if result is not None and not result.ok:
+            logger.warning("插件 handle_hook 失败（已隔离）：package=%s error=%s", payload["package_id"], result.error)
+        return
     callback = get_callback(record.module, "handle_hook")
     if callback is None or record.context is None:
         return

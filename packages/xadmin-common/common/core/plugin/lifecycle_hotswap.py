@@ -3,11 +3,11 @@
 """插件热重载 / 热更新实现（由运行时管理器委托调用）.
 
 热更新采用「先暂存新版本、再切换」策略：新清单校验与新模块导入在旧版本仍运行时完成，
-任一前置步骤失败都不触碰旧版本；切换前把旧版本入口源码固化为快照
-（:mod:`lifecycle_snapshot`），切换阶段（旧版本回调 / 清理、新版本装配）若失败，则清理
-新产物并用**旧源码快照重新编译出全新 generation 模块**再装配旧版本（``_rollback``），
-不再复用内存中的旧模块对象；回滚也失败才把状态降级为 ``failed``。整个过程只影响目标
-插件，其他插件不受影响。
+任一前置步骤失败都不触碰旧版本；切换前把旧版本全量插件源码固化为快照
+（:mod:`lifecycle_snapshot`），子进程模式还会先物化旧快照，使旧版本回调在磁盘被覆盖后
+仍按旧源码执行。切换阶段（旧版本回调 / 清理、新版本装配）若失败，则清理新产物并用
+**旧源码快照物化出隔离目录重新装配旧版本**（``_rollback``）；回滚也失败才把状态降级
+为 ``failed``。整个过程只影响目标插件，其他插件不受影响。
 """
 
 from __future__ import annotations
@@ -18,6 +18,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from common.core.package import PackageManifest, load_package_manifest
+from common.core.plugin.context import sandbox_policy_from_manifest
+from common.core.plugin.lifecycle_callbacks import ensure_subprocess_snapshot
 from common.core.plugin.lifecycle_errors import (
     PluginLoadError,
     PluginState,
@@ -34,8 +36,15 @@ from common.core.plugin.lifecycle_models import (
 from common.core.plugin.lifecycle_snapshot import (
     ModuleSnapshot,
     capture_module_snapshot,
+    capture_record_sources,
     load_snapshot_module,
 )
+from common.core.plugin.lifecycle_snapshot_store import (
+    cleanup_snapshot_dir,
+    materialize_snapshot,
+    snapshot_entry_path,
+)
+from common.core.plugin.lifecycle_subprocess import exported_callback_names
 
 if TYPE_CHECKING:
     from common.core.plugin.lifecycle_runtime import PluginRuntimeManager
@@ -61,6 +70,16 @@ def _descriptor_from_disk(manager: PluginRuntimeManager, descriptor: PluginDescr
     )
 
 
+def _activate_old_snapshot(record: PluginRecord) -> None:
+    """子进程模式旧版本在磁盘被覆盖后切换到快照目录执行（进程内模块无需处理）。"""
+
+    if record.module is not None:
+        return
+    snapshot = capture_module_snapshot(record)
+    if snapshot is not None:
+        ensure_subprocess_snapshot(record, snapshot)
+
+
 def reload_plugin(manager: PluginRuntimeManager, package_id: str) -> PluginStatus:
     """重新读取磁盘清单与 ``plugin.py``，成功后保留原状态，失败保留 / 回滚旧版本。"""
     with manager._lock:  # noqa: SLF001 与注册表操作共用可重入锁
@@ -70,6 +89,7 @@ def reload_plugin(manager: PluginRuntimeManager, package_id: str) -> PluginStatu
             descriptor = _descriptor_from_disk(manager, record.descriptor)
         except Exception as exc:  # noqa: BLE001 清单重读失败保留旧版本并记录错误
             message = error_message(exc)
+            _activate_old_snapshot(record)
             record.status.last_error = message
             manager._notify(record, "reload", old_state, error=message)  # noqa: SLF001 生命周期观测入口
             raise PluginLoadError(package_id, message, stage="reload") from exc
@@ -108,6 +128,7 @@ def update_plugin(
             )
         except Exception as exc:  # noqa: BLE001 新版本清单校验失败保留旧版本并记录错误
             message = error_message(exc)
+            _activate_old_snapshot(record)
             record.status.last_error = message
             manager._notify(record, "update", old_state, error=message)  # noqa: SLF001 生命周期观测入口
             raise PluginLoadError(package_id, message, stage="update") from exc
@@ -138,10 +159,16 @@ def _hot_swap(
     old_module_file = record.module_file
     require_module = old_module is not None or old_module_file is not None
     snapshot = capture_module_snapshot(record)
+    if old_module is None and snapshot is not None:
+        ensure_subprocess_snapshot(record, snapshot)
+        old_module_file = record.module_file
     try:
         new_module, new_module_file = manager._stage_module(descriptor, require_module=require_module)  # noqa: SLF001
+        new_snapshot = capture_record_sources(descriptor, new_module_file, new_module)
     except Exception as exc:  # noqa: BLE001 新版本模块导入失败保留旧版本运行态
         message = error_message(exc)
+        if old_module is None and snapshot is not None:
+            ensure_subprocess_snapshot(record, snapshot)
         record.status.last_error = message
         manager._notify(record, action, old_state, error=message)  # noqa: SLF001 生命周期观测入口
         raise PluginLoadError(package_id, message, stage=action) from exc
@@ -149,12 +176,25 @@ def _hot_swap(
     try:
         record.module = new_module
         record.module_file = new_module_file
+        record.source_snapshot = new_snapshot
         context = manager._create_context(descriptor)  # noqa: SLF001 创建新版本上下文
         record.context = context
-        manager._run_callback(context, new_module, "on_load")  # noqa: SLF001 新版本加载回调
+        manager._run_callback(descriptor, context, new_module, "on_load", module_file=new_module_file)  # noqa: SLF001
         if old_state is PluginState.ENABLED:
-            manager._run_callback(context, new_module, "register")  # noqa: SLF001 新版本装配回调
-            manager._run_callback(context, new_module, "on_enable")  # noqa: SLF001 新版本启用回调
+            manager._run_callback(
+                descriptor,
+                context,
+                new_module,
+                "register",
+                module_file=new_module_file,
+            )  # noqa: SLF001 新版本装配回调
+            manager._run_callback(
+                descriptor,
+                context,
+                new_module,
+                "on_enable",
+                module_file=new_module_file,
+            )  # noqa: SLF001 新版本启用回调
     except Exception as exc:  # noqa: BLE001 新版本装配失败清理并回滚旧版本
         message = f"{action} 装配失败：{error_message(exc)}"
         restore_error = _rollback(
@@ -163,7 +203,7 @@ def _hot_swap(
             old_descriptor,
             snapshot,
             old_module_file,
-            expect_module=old_module is not None,
+            expect_module=require_module,
             state=old_state,
         )
         if restore_error:
@@ -178,6 +218,7 @@ def _hot_swap(
     record.status.state = old_state
     record.status.module_name = new_module.__name__ if new_module is not None else ""
     record.status.module_path = str(new_module_file) if new_module_file is not None else ""
+    record.status.callbacks = exported_callback_names(descriptor, new_module_file, new_module)
     record.status.loaded_at = manager.now()  # noqa: SLF001 统一时间戳口径
     record.status.last_error = ""
     record.status.restart_count += 1
@@ -186,7 +227,7 @@ def _hot_swap(
 
 
 def _discard_runtime_state(record: PluginRecord) -> None:
-    """清理记录上失败尝试留下的上下文 / 注册 / 生成模块缓存。"""
+    """清理记录上失败尝试留下的上下文 / 注册 / 生成模块缓存 / 快照目录。"""
     if record.context is not None:
         record.context.cleanup()
     current = record.module
@@ -194,9 +235,12 @@ def _discard_runtime_state(record: PluginRecord) -> None:
         unload_plugin_module(current.__name__)
     if record.status.module_name:
         unload_plugin_module(record.status.module_name)
+    cleanup_snapshot_dir(record.snapshot_dir)
     record.context = None
     record.module = None
     record.module_file = None
+    record.snapshot_dir = None
+    record.source_snapshot = None
 
 
 def _rebuild_old_module(
@@ -218,6 +262,26 @@ def _rebuild_old_module(
     return load_snapshot_module(snapshot, manager._next_generation())  # noqa: SLF001 generation 与加载共用管理器计数
 
 
+def _prepare_subprocess_rollback(
+    record: PluginRecord,
+    snapshot: ModuleSnapshot | None,
+    *,
+    expect_module: bool,
+) -> tuple[Path | None, Path | None]:
+    """子进程模式回滚：把旧源码快照物化到临时目录并返回入口路径与根目录。"""
+    if snapshot is None:
+        if expect_module:
+            raise PluginLoadError(
+                record.descriptor.package_id,
+                "旧版本源码快照不可用，无法重建入口模块",
+                stage="rollback",
+            )
+        return None, None
+    snapshot_dir = materialize_snapshot(snapshot)
+    record.snapshot_dir = snapshot_dir
+    return snapshot_entry_path(snapshot, snapshot_dir), snapshot_dir
+
+
 def _rollback(
     manager: PluginRuntimeManager,
     record: PluginRecord,
@@ -230,28 +294,62 @@ def _rollback(
 ) -> str:
     """清理失败的新产物并用旧源码快照重新装配旧版本；成功返回空串，失败返回错误描述。"""
     _discard_runtime_state(record)
-    rebuilt_file = snapshot.module_file if snapshot is not None else module_file
+    mode = sandbox_policy_from_manifest(descriptor.manifest).mode
     try:
-        module = _rebuild_old_module(manager, record, snapshot, expect_module=expect_module)
+        module: types.ModuleType | None = None
+        module_root: Path | None = None
+        if mode == "subprocess":
+            rebuilt_file, module_root = _prepare_subprocess_rollback(
+                record,
+                snapshot,
+                expect_module=expect_module,
+            )
+        else:
+            rebuilt_file = snapshot.module_file if snapshot is not None else module_file
+            module = _rebuild_old_module(manager, record, snapshot, expect_module=expect_module)
         record.module = module
         record.module_file = rebuilt_file
+        record.source_snapshot = snapshot
         context = manager._create_context(descriptor)  # noqa: SLF001 旧版本上下文重建
         record.context = context
-        manager._run_callback(context, module, "on_load")  # noqa: SLF001 旧版本加载回调
+        manager._run_callback(
+            descriptor,
+            context,
+            module,
+            "on_load",
+            module_file=rebuilt_file,
+            module_root=module_root,
+        )  # noqa: SLF001 旧版本加载回调
         if state is PluginState.ENABLED:
-            manager._run_callback(context, module, "register")  # noqa: SLF001 旧版本装配回调
-            manager._run_callback(context, module, "on_enable")  # noqa: SLF001 旧版本启用回调
+            manager._run_callback(
+                descriptor,
+                context,
+                module,
+                "register",
+                module_file=rebuilt_file,
+                module_root=module_root,
+            )  # noqa: SLF001 旧版本装配回调
+            manager._run_callback(
+                descriptor,
+                context,
+                module,
+                "on_enable",
+                module_file=rebuilt_file,
+                module_root=module_root,
+            )  # noqa: SLF001 旧版本启用回调
     except Exception as exc:  # noqa: BLE001 旧版本回滚失败降级记录错误
         _discard_runtime_state(record)
         record.descriptor = descriptor
         apply_descriptor_status(record.status, descriptor)
         record.status.module_name = ""
         record.status.module_path = ""
+        record.status.callbacks = ()
         return error_message(exc)
     record.descriptor = descriptor
     apply_descriptor_status(record.status, descriptor)
     record.status.state = state
     record.status.module_name = module.__name__ if module is not None else ""
     record.status.module_path = str(rebuilt_file) if rebuilt_file is not None else ""
+    record.status.callbacks = exported_callback_names(descriptor, rebuilt_file, module)
     record.status.loaded_at = manager.now()  # noqa: SLF001 统一时间戳口径
     return ""

@@ -50,9 +50,10 @@ class PluginStatus:
     permissions: tuple[str, ...] = ()
     sandbox: dict[str, Any] = field(default_factory=dict)
     metadata: dict[str, Any] = field(default_factory=dict)
+    callbacks: tuple[str, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
-        """JSON 友好字典（状态为字符串、权限为列表、沙箱 / 元数据为拷贝）。"""
+        """JSON 友好字典（状态为字符串、权限 / 回调为列表、沙箱 / 元数据为拷贝）。"""
         return {
             "package_id": self.package_id,
             "version": self.version,
@@ -67,18 +68,21 @@ class PluginStatus:
             "permissions": list(self.permissions),
             "sandbox": dict(self.sandbox),
             "metadata": dict(self.metadata),
+            "callbacks": list(self.callbacks),
         }
 
 
 @dataclass
 class PluginRecord:
-    """管理器内部记录：描述符 + 状态快照 + 运行中的上下文 / 模块。"""
+    """管理器内部记录：描述符 + 状态快照 + 运行中的上下文 / 模块 / 源码快照。"""
 
     descriptor: PluginDescriptor
     status: PluginStatus
     context: PluginContext | None = None
     module: types.ModuleType | None = None
     module_file: Path | None = None
+    source_snapshot: Any | None = None
+    snapshot_dir: Path | None = None
 
 
 def copy_status(status: PluginStatus) -> PluginStatus:

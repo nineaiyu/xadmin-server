@@ -631,6 +631,61 @@ class TestSubprocessSandbox:
         with pytest.raises(SandboxError, match="JSON"):
             sandbox.execute(_target("echo"), object())
 
+    def test_module_file_target_supports_helpers_and_adapt_arity(self, tmp_path):
+        root = tmp_path / "plugin_root"
+        root.mkdir()
+        (root / "helper.py").write_text("VALUE = 'helper'\n", encoding="utf-8")
+        entry = root / "plugin.py"
+        entry.write_text(
+            "from .helper import VALUE\n\n"
+            "def with_ctx(ctx):\n"
+            "    return {'value': VALUE, 'ctx': ctx}\n\n"
+            "def no_args():\n"
+            "    return VALUE\n",
+            encoding="utf-8",
+        )
+        sandbox = SubprocessSandbox()
+        with_ctx = sandbox.execute(
+            "with_ctx",
+            module_file=entry,
+            module_root=root,
+            args=[{"k": 1}],
+            adapt_arity=True,
+            key="quote",
+        )
+        assert with_ctx.ok is True
+        assert with_ctx.value == {"value": "helper", "ctx": {"k": 1}}
+        no_args = sandbox.execute(
+            "no_args",
+            module_file=entry,
+            module_root=root,
+            args=[{"ignored": True}],
+            adapt_arity=True,
+            key="quote",
+        )
+        assert no_args.ok is True
+        assert no_args.value == "helper"
+
+        inline = sandbox.execute(
+            "inline",
+            module_file=str(entry),
+            module_source="from .helper import VALUE\n\ndef inline(ctx):\n    return VALUE + ':' + str(ctx['x'])\n",
+            module_root=str(root),
+            args=[{"x": 9}],
+            key="quote",
+        )
+        assert inline.ok is True
+        assert inline.value == "helper:9"
+
+    def test_module_file_invalid_types_raise_sandbox_error(self):
+        sandbox = SubprocessSandbox()
+        with pytest.raises(SandboxError, match="module_file"):
+            sandbox.execute("func", module_file=123)  # type: ignore[arg-type]
+        with pytest.raises(SandboxError, match="module_source"):
+            sandbox.execute("func", module_file="plugin.py", module_source=123)  # type: ignore[arg-type]
+        with pytest.raises(SandboxError, match="目标属性"):
+            sandbox.execute("mod:func", module_file="plugin.py")
+
 
 class TestSandboxManager:
     def test_execute_and_health_snapshot(self):

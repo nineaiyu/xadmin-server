@@ -33,6 +33,7 @@ from common.core.plugin.lifecycle import (
     get_plugin_manager,
     reset_plugin_manager,
 )
+from common.core.plugin.lifecycle_loader import unload_plugin_module
 from common.core.plugin.lifecycle_models import apply_descriptor_status, status_from_descriptor
 from common.core.plugin.permissions import reset_permission_audit_hooks
 from common.core.plugin.sandbox import reset_sandbox_manager
@@ -54,9 +55,8 @@ PACKAGE_ID = "acme_rt"
 
 
 def _drop_runtime_modules():
-    for name in list(sys.modules):
-        if name.startswith("_xadmin_runtime_plugin_"):
-            sys.modules.pop(name, None)
+    for name in [item for item in list(sys.modules) if item.startswith("_xadmin_runtime_plugin_")]:
+        unload_plugin_module(name)
 
 
 @pytest.fixture(autouse=True)

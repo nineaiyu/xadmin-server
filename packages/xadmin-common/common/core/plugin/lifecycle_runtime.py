@@ -21,7 +21,7 @@ from __future__ import annotations
 import itertools
 import threading
 import types
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -35,8 +35,12 @@ from common.core.package import (
 from common.core.package import host_version as package_host_version
 from common.core.plugin.container import ServiceContainer, get_container
 from common.core.plugin.context import PluginContext, create_plugin_context, sandbox_policy_from_manifest
-from common.core.plugin.dependencies import DependencyResolution, resolve_plugin_order
 from common.core.plugin.extension_points import ExtensionPointRegistry, get_extension_registry
+from common.core.plugin.lifecycle_callbacks import (
+    module_root_for_record,
+    run_plugin_callback,
+    safe_plugin_callback,
+)
 from common.core.plugin.lifecycle_errors import (
     PluginLoadError,
     PluginNotFoundError,
@@ -50,7 +54,6 @@ from common.core.plugin.lifecycle_events import LIFECYCLE_EVENT_NAME as LIFECYCL
 from common.core.plugin.lifecycle_events import notify_lifecycle
 from common.core.plugin.lifecycle_hotswap import reload_plugin, update_plugin
 from common.core.plugin.lifecycle_loader import (
-    get_callback,
     load_plugin_module,
     resolve_module_file,
     unload_plugin_module,
@@ -62,13 +65,13 @@ from common.core.plugin.lifecycle_models import (
     copy_status,
     status_from_descriptor,
 )
-from common.core.plugin.lifecycle_observability import describe_plugin, health_snapshot
+from common.core.plugin.lifecycle_queries import LifecycleQueryMixin
+from common.core.plugin.lifecycle_snapshot import capture_record_sources
+from common.core.plugin.lifecycle_snapshot_store import cleanup_snapshot_dir
+from common.core.plugin.lifecycle_subprocess import exported_callback_names, probe_entry_callbacks
 from common.core.plugin.permissions import PermissionPolicy
 from common.core.plugin.sandbox import SandboxManager, get_sandbox_manager
 from common.core.plugin.standard_points import LIFECYCLE_HOOK_POINT, restore_standard_point
-from common.utils import get_logger
-
-logger = get_logger(__name__)
 
 
 def _now() -> str:
@@ -88,7 +91,7 @@ def _manifest_root(manifest: PackageManifest, fallback: Path | None = None) -> P
     return fallback if fallback is not None else Path()
 
 
-class PluginRuntimeManager:
+class PluginRuntimeManager(LifecycleQueryMixin):
     """线程安全的插件运行时管理器（注册 / 加载 / 启用 / 禁用 / 卸载 / 热重载 / 热更新）。"""
 
     def __init__(
@@ -225,28 +228,33 @@ class PluginRuntimeManager:
 
     def _run_callback(
         self,
+        descriptor: PluginDescriptor,
         context: PluginContext,
         module: types.ModuleType | None,
         name: str,
         *args: Any,
+        module_file: Path | None = None,
+        module_root: Path | None = None,
     ) -> Any:
-        callback = get_callback(module, name)
-        if callback is None:
-            return None
-        result = context.execute(callback, context, *args)
-        if not result.ok:
-            raise PluginLoadError(context.package_id, f"回调 {name} 执行失败：{result.error}", stage=name)
-        return result.value
+        return run_plugin_callback(
+            descriptor,
+            module_file,
+            context,
+            module,
+            name,
+            *args,
+            module_root=module_root,
+        )
 
-    def _safe_callback(self, context: PluginContext | None, module: types.ModuleType | None, name: str) -> str:
-        callback = get_callback(module, name)
-        if callback is None or context is None:
-            return ""
-        result = context.execute(callback, context)
-        if result.ok:
-            return ""
-        logger.warning("插件回调 %s 失败（已隔离）：package=%s error=%s", name, context.package_id, result.error)
-        return f"回调 {name} 失败：{result.error}"
+    def _safe_callback(self, record: PluginRecord, context: PluginContext | None, module: Any, name: str) -> str:
+        return safe_plugin_callback(
+            record.descriptor,
+            record.module_file,
+            context,
+            module,
+            name,
+            module_root=module_root_for_record(record),
+        )
 
     def _notify(self, record: PluginRecord, action: str, state: PluginState, *, error: str = "") -> dict[str, Any]:
         return notify_lifecycle(self, record, action, state, error=error)
@@ -271,28 +279,37 @@ class PluginRuntimeManager:
                 raise PluginLoadError(descriptor.package_id, "插件入口模块文件不存在", stage="resolve")
             return None, None
         if policy.mode == "subprocess":
+            probe_entry_callbacks(descriptor.package_id, module_file)
             return None, module_file
-        module = load_plugin_module(module_file, descriptor.package_id, self._next_generation())
+        module = load_plugin_module(
+            module_file,
+            descriptor.package_id,
+            self._next_generation(),
+            plugin_root=descriptor.path,
+        )
         return module, module_file
 
     def _teardown(self, record: PluginRecord, *, call_disable: bool, run_callbacks: bool) -> list[str]:
         errors: list[str] = []
         context, module = record.context, record.module
-        if context is not None and module is not None and run_callbacks:
+        if context is not None and run_callbacks:
             if call_disable:
-                message = self._safe_callback(context, module, "on_disable")
+                message = self._safe_callback(record, context, module, "on_disable")
                 if message:
                     errors.append(message)
-            message = self._safe_callback(context, module, "on_unload")
+            message = self._safe_callback(record, context, module, "on_unload")
             if message:
                 errors.append(message)
         if context is not None:
             errors.extend(context.cleanup())
         if record.status.module_name:
             unload_plugin_module(record.status.module_name)
+        cleanup_snapshot_dir(record.snapshot_dir)
         record.context = None
         record.module = None
         record.module_file = None
+        record.snapshot_dir = None
+        record.source_snapshot = None
         return errors
 
     def _mark_failed(self, record: PluginRecord, message: str) -> None:
@@ -312,6 +329,7 @@ class PluginRuntimeManager:
         record.status.module_name = ""
         record.status.module_path = ""
         record.status.loaded_at = ""
+        record.status.callbacks = ()
         self._mark_failed(record, message)
         return message
 
@@ -336,9 +354,11 @@ class PluginRuntimeManager:
                 record.context = context
                 record.module = module
                 record.module_file = module_file
+                record.source_snapshot = capture_record_sources(record.descriptor, module_file, module)
                 record.status.module_name = module.__name__ if module is not None else ""
                 record.status.module_path = str(module_file) if module_file is not None else ""
-                self._run_callback(context, module, "on_load")
+                self._run_callback(record.descriptor, context, module, "on_load", module_file=module_file)
+                record.status.callbacks = exported_callback_names(record.descriptor, module_file, module)
             except Exception as exc:  # noqa: BLE001 插件加载失败统一清理并置 failed
                 self._fail_with_cleanup(record, exc)
                 raise PluginLoadError(package_id, error_message(exc), stage="load") from exc
@@ -361,8 +381,21 @@ class PluginRuntimeManager:
             try:
                 context = record.context or self._create_context(record.descriptor)
                 record.context = context
-                self._run_callback(context, record.module, "register")
-                self._run_callback(context, record.module, "on_enable")
+                self._run_callback(
+                    record.descriptor,
+                    context,
+                    record.module,
+                    "register",
+                    module_file=record.module_file,
+                )
+                self._run_callback(
+                    record.descriptor,
+                    context,
+                    record.module,
+                    "on_enable",
+                    module_file=record.module_file,
+                    module_root=module_root_for_record(record),
+                )
             except Exception as exc:  # noqa: BLE001 启用回调失败回滚并置 failed
                 self._fail_with_cleanup(record, exc)
                 raise PluginLoadError(package_id, error_message(exc), stage="enable") from exc
@@ -380,7 +413,7 @@ class PluginRuntimeManager:
             ensure_transition(package_id, record.status.state, PluginState.DISABLED)
             errors: list[str] = []
             if record.context is not None:
-                message = self._safe_callback(record.context, record.module, "on_disable")
+                message = self._safe_callback(record, record.context, record.module, "on_disable")
                 if message:
                     errors.append(message)
                 errors.extend(record.context.cleanup())
@@ -401,6 +434,7 @@ class PluginRuntimeManager:
             record.status.module_name = ""
             record.status.module_path = ""
             record.status.loaded_at = ""
+            record.status.callbacks = ()
             record.status.last_error = "; ".join(errors)
             self._notify(record, "unload", PluginState.DISCOVERED, error=record.status.last_error)
             return copy_status(record.status)
@@ -437,58 +471,4 @@ class PluginRuntimeManager:
         """热更新到新版本 / 新目录；失败回滚旧目录 / 旧版本与状态。"""
         return update_plugin(self, package_id, new_source, module=module, metadata=metadata)
 
-    # ------------------------------------------------------------ 查询与观测
-
-    def get(self, package_id: str) -> PluginStatus | None:
-        with self._lock:
-            record = self._records.get(package_id)
-            return copy_status(record.status) if record is not None else None
-
-    def list_plugins(self) -> list[PluginStatus]:
-        with self._lock:
-            return [copy_status(self._records[key].status) for key in sorted(self._records)]
-
-    def status_map(self) -> dict[str, PluginStatus]:
-        with self._lock:
-            return {key: copy_status(self._records[key].status) for key in sorted(self._records)}
-
-    def describe(self, package_id: str) -> dict[str, Any]:
-        return describe_plugin(self, package_id)
-
-    def health(self) -> dict[str, Any]:
-        return health_snapshot(self)
-
-    def resolve_order(
-        self,
-        manifests: Iterable[PackageManifest | Mapping[str, Any] | str | Path] | None = None,
-        *,
-        host_version: str = "",
-        sdk_version: str = "",
-    ) -> DependencyResolution:
-        with self._lock:
-            if manifests is None:
-                sources: list[PackageManifest | Mapping[str, Any] | str | Path] = [
-                    self._records[key].descriptor.manifest for key in sorted(self._records)
-                ]
-            else:
-                sources = list(manifests)
-        return resolve_plugin_order(sources, host_version=host_version, sdk_version=sdk_version)
-
-    def register_lifecycle_audit_hook(
-        self, callback: Callable[[dict[str, Any]], None]
-    ) -> Callable[[dict[str, Any]], None]:
-        """登记生命周期转换审计回调（入参为转换载荷拷贝）。"""
-        if not callable(callback):
-            raise TypeError(f"lifecycle audit hook must be callable, got {type(callback).__name__}")
-        with self._lock:
-            if callback in self._audit_hooks:
-                raise ValueError("lifecycle audit hook already registered（重复登记）")
-            self._audit_hooks.append(callback)
-        return callback
-
-    def unregister_lifecycle_audit_hook(self, callback: Callable[[dict[str, Any]], None]) -> bool:
-        with self._lock:
-            if callback in self._audit_hooks:
-                self._audit_hooks.remove(callback)
-                return True
-        return False
+    # ------------------------------------------------------------ 查询与观测（见 LifecycleQueryMixin）

@@ -18,6 +18,11 @@
 - 请求带 ``args`` / ``kwargs`` 任一字段时按 ``fn(*args, **kwargs)`` 调用（缺省一侧视为空）；
   否则回落旧单参数协议：``payload`` 为 JSON 值，作为唯一位置参数传入，``payload`` 缺省 /
   ``null`` 时不传参（目标须无参可调用）；
+- 可选 ``moduleFile`` / ``moduleSource`` / ``moduleRoot``：按插件入口源码加载目标函数，
+  此时 ``target`` 为属性路径（``on_load`` / ``Class.method``）；入口目录与插件根目录
+  临时加入 ``sys.path``，入口模块以带 ``__path__`` 的独立 package 名称执行，支持
+  ``from .helper import ...`` 与 ``import helper``。``adaptArity=true`` 时按签名适配：
+  实参无法绑定时回退无参调用；
 - 返回值必须是 JSON 可序列化值；不可序列化值按 ``str(value)`` 落盘（``json.dumps``
   的 ``default=str``），父进程据此拿到字符串表示；
 - worker 在调用目标前尽力施加资源限制（POSIX ``resource``：``RLIMIT_AS`` 按
@@ -33,9 +38,14 @@ worker 以脚本路径直接执行（不经 ``common.core.plugin`` 包导入）�
 from __future__ import annotations
 
 import importlib
+import importlib.util
+import inspect
 import json
+import os
 import sys
+import types
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any, cast
 
 _resource: Any
@@ -73,6 +83,22 @@ def _split_target(target: str) -> tuple[str, str]:
     return module_name, attr_path
 
 
+def _resolve_attr(module: Any, attr_path: str, label: str) -> Callable[..., Any]:
+    """按属性链解析可调用对象；中途遇到类先无参构造实例再继续取绑定方法。"""
+
+    parts = attr_path.split(".")
+    current: Any = module
+    for index, part in enumerate(parts):
+        if not part.isidentifier():
+            raise ValueError(f"target {label!r} 的属性段 {part!r} 不是合法标识符")
+        current = getattr(current, part)
+        if isinstance(current, type) and index + 1 < len(parts):
+            current = current()
+    if not callable(current):
+        raise TypeError(f"target {label!r} 解析结果不可调用：{type(current).__name__}")
+    return cast(Callable[..., Any], current)
+
+
 def resolve_target(target: str) -> Callable[..., Any]:
     """解析 ``module.path:Attr`` / ``module.path:Class.method`` 为可调用对象。
 
@@ -82,17 +108,99 @@ def resolve_target(target: str) -> Callable[..., Any]:
 
     module_name, attr_path = _split_target(target)
     module = importlib.import_module(module_name)
-    parts = attr_path.split(".")
-    current: Any = module
-    for index, part in enumerate(parts):
-        if not part.isidentifier():
-            raise ValueError(f"target {target!r} 的属性段 {part!r} 不是合法标识符")
-        current = getattr(current, part)
-        if isinstance(current, type) and index + 1 < len(parts):
-            current = current()
-    if not callable(current):
-        raise TypeError(f"target {target!r} 解析结果不可调用：{type(current).__name__}")
-    return cast(Callable[..., Any], current)
+    return _resolve_attr(module, attr_path, target)
+
+
+def _optional_text(request: dict[str, Any], field: str) -> str | None:
+    value = request.get(field)
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise ValueError(f"请求字段 {field} 必须是字符串")
+    return value
+
+
+def _insert_search_dirs(dirs: list[str]) -> None:
+    ordered: list[str] = []
+    for entry in dirs:
+        if entry and entry not in ordered:
+            ordered.append(entry)
+    for entry in reversed(ordered):
+        if entry not in sys.path:
+            sys.path.insert(0, entry)
+
+
+def _load_request_module(request: dict[str, Any]) -> types.ModuleType:
+    """按 ``moduleFile`` / ``moduleSource`` 载入插件入口模块（独立 package，支持相对导入）。"""
+
+    sys.dont_write_bytecode = True
+    module_file = _optional_text(request, "moduleFile") or "plugin.py"
+    module_source = _optional_text(request, "moduleSource")
+    module_root = _optional_text(request, "moduleRoot")
+    root = Path(module_root) if module_root else None
+    path = Path(module_file)
+    if not path.is_absolute() and root is not None and not path.exists():
+        path = root / path
+    entry_dir = path.parent if str(path.parent) not in ("", ".") else Path.cwd()
+    root_dir = root if root is not None else entry_dir
+    _insert_search_dirs([str(entry_dir), str(root_dir)])
+    try:
+        text = module_source if module_source is not None else path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise ValueError(f"无法读取插件模块 {path}：{exc}") from exc
+    module_name = f"_xadmin_sandbox_plugin_{os.getpid()}_{abs(hash(str(path))) % 100000}"
+    spec = importlib.util.spec_from_file_location(
+        module_name,
+        str(path),
+        submodule_search_locations=[str(entry_dir)],
+    )
+    module = importlib.util.module_from_spec(spec) if spec is not None else types.ModuleType(module_name)
+    module.__file__ = str(path)
+    module.__package__ = module_name
+    module.__path__ = [str(entry_dir)]
+    sys.modules[module_name] = module
+    try:
+        exec(compile(text, str(path), "exec"), module.__dict__)  # noqa: S102 插件源码按约定动态加载
+    except Exception:  # noqa: BLE001 worker 边界：清理半初始化模块后上抛由 main 归一
+        for name in [item for item in list(sys.modules) if item == module_name or item.startswith(f"{module_name}.")]:
+            sys.modules.pop(name, None)
+        raise
+    return module
+
+
+def _loads_from_request(request: dict[str, Any]) -> bool:
+    return request.get("moduleFile") is not None or request.get("moduleSource") is not None
+
+
+def resolve_request_target(request: dict[str, Any], target: str) -> Callable[..., Any]:
+    """解析请求目标：携带 ``moduleFile`` / ``moduleSource`` 时按源码加载后取属性。"""
+
+    if not _loads_from_request(request):
+        return resolve_target(target)
+    module = _load_request_module(request)
+    return _resolve_attr(module, target, target)
+
+
+def _adapt_arguments(
+    function: Callable[..., Any],
+    args: list[Any],
+    kwargs: dict[str, Any],
+) -> tuple[list[Any], dict[str, Any]]:
+    """按签名适配实参：传入参数无法绑定时尝试无参调用（否则保持原样让真实 TypeError 暴露）。"""
+
+    try:
+        signature = inspect.signature(function)
+    except (TypeError, ValueError):
+        return args, kwargs
+    try:
+        signature.bind(*args, **kwargs)
+        return args, kwargs
+    except TypeError:
+        try:
+            signature.bind()
+        except TypeError:
+            return args, kwargs
+        return [], {}
 
 
 def _non_negative_int(value: Any, label: str) -> int:
@@ -136,8 +244,10 @@ def run_request(request: dict[str, Any]) -> dict[str, Any]:
     memory_mb = _non_negative_int(request.get("memoryMb"), "memoryMb")
     cpu_seconds = _non_negative_int(request.get("cpuSeconds"), "cpuSeconds")
     apply_limits(memory_mb, cpu_seconds)
-    function = resolve_target(target.strip())
+    function = resolve_request_target(request, target.strip())
     call_args, call_kwargs = _extract_arguments(request)
+    if request.get("adaptArity"):
+        call_args, call_kwargs = _adapt_arguments(function, call_args, call_kwargs)
     value = function(*call_args, **call_kwargs)
     return {"ok": True, "value": value}
 

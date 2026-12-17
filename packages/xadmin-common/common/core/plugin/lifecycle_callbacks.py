@@ -1,0 +1,151 @@
+#!/usr/bin/env python
+# -*- coding:utf-8 -*-
+"""生命周期回调执行适配：进程内沙箱与子进程硬隔离两条路径的公共入口."""
+
+from __future__ import annotations
+
+import types
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+from common.core.plugin.context import PluginContext
+from common.core.plugin.lifecycle_errors import PluginLoadError
+from common.core.plugin.lifecycle_loader import get_callback
+from common.core.plugin.lifecycle_snapshot_store import (
+    cleanup_snapshot_dir,
+    materialize_snapshot,
+    snapshot_entry_path,
+)
+from common.core.plugin.lifecycle_subprocess import (
+    SUBPROCESS_CALLBACKS,
+    effective_module_root,
+    invoke_lifecycle_callback,
+)
+from common.utils import get_logger
+
+if TYPE_CHECKING:
+    from common.core.plugin.lifecycle_models import PluginDescriptor, PluginRecord
+    from common.core.plugin.lifecycle_snapshot import ModuleSnapshot
+
+logger = get_logger(__name__)
+
+
+def _is_subprocess(descriptor: PluginDescriptor, module: types.ModuleType | None, context: PluginContext) -> bool:
+    return context.sandbox_policy.mode == "subprocess" and module is None
+
+
+def run_plugin_callback(
+    descriptor: PluginDescriptor,
+    module_file: Path | None,
+    context: PluginContext,
+    module: types.ModuleType | None,
+    name: str,
+    *args: Any,
+    module_root: Path | None = None,
+) -> Any:
+    """按插件沙箱模式执行回调；失败 / 超时统一转 ``PluginLoadError``。"""
+
+    if _is_subprocess(descriptor, module, context):
+        if name not in SUBPROCESS_CALLBACKS:
+            return None
+        try:
+            result = invoke_lifecycle_callback(
+                sandbox_manager=context.sandbox_manager,
+                descriptor=descriptor,
+                entry_file=module_file,
+                module_root=module_root,
+                name=name,
+                policy=context.sandbox_policy,
+            )
+        except Exception as exc:  # noqa: BLE001 子进程回调协议 / 预检异常统一包装为生命周期失败
+            raise PluginLoadError(descriptor.package_id, f"回调 {name} 执行失败：{exc}", stage=name) from exc
+        if result is None:
+            return None
+        if not result.ok:
+            raise PluginLoadError(descriptor.package_id, f"回调 {name} 执行失败：{result.error}", stage=name)
+        return result.value
+    callback = get_callback(module, name)
+    if callback is None:
+        return None
+    result = context.execute(callback, context, *args)
+    if not result.ok:
+        raise PluginLoadError(descriptor.package_id, f"回调 {name} 执行失败：{result.error}", stage=name)
+    return result.value
+
+
+def safe_plugin_callback(
+    descriptor: PluginDescriptor,
+    module_file: Path | None,
+    context: PluginContext | None,
+    module: types.ModuleType | None,
+    name: str,
+    *,
+    module_root: Path | None = None,
+) -> str:
+    """隔离执行禁用 / 卸载回调；失败返回错误描述（空串表示成功或无回调）。"""
+
+    if context is None:
+        return ""
+    if _is_subprocess(descriptor, module, context):
+        if name not in SUBPROCESS_CALLBACKS:
+            return ""
+        try:
+            result = invoke_lifecycle_callback(
+                sandbox_manager=context.sandbox_manager,
+                descriptor=descriptor,
+                entry_file=module_file,
+                module_root=module_root,
+                name=name,
+                policy=context.sandbox_policy,
+            )
+        except Exception as exc:  # noqa: BLE001 子进程回调异常隔离：卸载 / 禁用继续清理
+            logger.warning("插件回调 %s 失败（已隔离）：package=%s error=%s", name, descriptor.package_id, exc)
+            return f"回调 {name} 失败：{exc}"
+        if result is None or result.ok:
+            return ""
+        logger.warning("插件回调 %s 失败（已隔离）：package=%s error=%s", name, descriptor.package_id, result.error)
+        return f"回调 {name} 失败：{result.error}"
+    callback = get_callback(module, name)
+    if callback is None:
+        return ""
+    result = context.execute(callback, context)
+    if result.ok:
+        return ""
+    logger.warning("插件回调 %s 失败（已隔离）：package=%s error=%s", name, descriptor.package_id, result.error)
+    return f"回调 {name} 失败：{result.error}"
+
+
+def ensure_subprocess_snapshot(record: PluginRecord, snapshot: ModuleSnapshot | None) -> bool:
+    """子进程模式在磁盘源码被覆盖后让旧版本改由源码快照临时目录执行（失败返回 ``False``）。"""
+
+    if snapshot is None:
+        return False
+    current_dir = record.snapshot_dir
+    current_file = record.module_file
+    if current_dir is not None and current_file is not None:
+        try:
+            if Path(current_file).is_file() and Path(current_file).resolve().is_relative_to(
+                Path(current_dir).resolve()
+            ):
+                return True
+        except OSError:
+            pass
+    try:
+        snapshot_dir = materialize_snapshot(snapshot)
+    except Exception:  # noqa: BLE001 快照物化失败保留旧记录（不改变原 module_file）
+        logger.warning("插件 %s 快照物化失败，保留原路径", record.descriptor.package_id)
+        return False
+    entry = snapshot_entry_path(snapshot, snapshot_dir)
+    previous_dir = record.snapshot_dir
+    record.snapshot_dir = snapshot_dir
+    record.module_file = entry
+    record.status.module_path = str(entry)
+    if previous_dir is not None and previous_dir != snapshot_dir:
+        cleanup_snapshot_dir(previous_dir)
+    return True
+
+
+def module_root_for_record(record: PluginRecord) -> Path:
+    """记录当前版本回调使用的根目录（快照回退时为快照目录）。"""
+
+    return effective_module_root(record)

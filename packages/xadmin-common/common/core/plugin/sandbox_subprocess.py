@@ -31,6 +31,8 @@ from .sandbox_core import (
 _TARGET_PATTERN = re.compile(
     r"^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*:[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*$"
 )
+#: 按源码文件加载目标函数时的属性路径：``func`` / ``Class.method``
+_ATTR_PATTERN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*$")
 _WORKER_SCRIPT = Path(__file__).with_name("sandbox_worker.py")
 
 
@@ -38,6 +40,21 @@ def _validate_target(target: str) -> str:
     if not isinstance(target, str) or not _TARGET_PATTERN.match(target):
         raise SandboxError(f"非法子进程目标：{target!r}（应形如 module.path:function）")
     return target
+
+
+def _validate_attr_target(target: str) -> str:
+    if not isinstance(target, str) or not _ATTR_PATTERN.match(target):
+        raise SandboxError(f"非法子进程目标属性：{target!r}（按源码加载时应形如 function / Class.method）")
+    return target
+
+
+def _as_path_text(value: Any, label: str) -> str:
+    if not isinstance(value, (str, os.PathLike)):
+        raise SandboxError(f"{label} 必须是路径字符串或 PathLike，得到 {type(value).__name__}")
+    text = os.fspath(value)
+    if not isinstance(text, str):
+        raise SandboxError(f"{label} 必须解析为字符串路径")
+    return text
 
 
 def _normalize_args(args: Sequence[Any] | None) -> list[Any]:
@@ -67,10 +84,27 @@ def _encode_request(
     args: Sequence[Any] | None,
     kwargs: Mapping[str, Any] | None,
     policy: SandboxPolicy,
+    *,
+    module_file: str | os.PathLike[str] | None,
+    module_source: str | None,
+    module_root: str | os.PathLike[str] | None,
+    adapt_arity: bool,
 ) -> bytes:
     if payload is not None and (args is not None or kwargs is not None):
         raise SandboxError("payload 与 args/kwargs 不能同时传入：单参数用 payload，多参数用 args/kwargs")
-    body: dict[str, Any] = {"target": target}
+    loaded_by_file = module_file is not None or module_source is not None
+    normalized = _validate_attr_target(target) if loaded_by_file else _validate_target(target)
+    body: dict[str, Any] = {"target": normalized}
+    if loaded_by_file:
+        if module_source is not None and not isinstance(module_source, str):
+            raise SandboxError(f"module_source 必须是源码字符串，得到 {type(module_source).__name__}")
+        body["moduleFile"] = _as_path_text(module_file, "module_file") if module_file is not None else ""
+        if module_source is not None:
+            body["moduleSource"] = module_source
+        if module_root is not None:
+            body["moduleRoot"] = _as_path_text(module_root, "module_root")
+    if adapt_arity:
+        body["adaptArity"] = True
     if args is not None or kwargs is not None:
         body["args"] = _normalize_args(args)
         body["kwargs"] = _normalize_kwargs(kwargs)
@@ -113,6 +147,10 @@ class SubprocessSandbox:
     否则按 ``str(value)`` 返回。``extra_env`` 覆盖 / 追加子进程环境变量（默认继承当前环境，
     并把宿主 ``sys.path`` 并入 ``PYTHONPATH`` 以便导入插件模块）。
 
+    可选 ``module_file`` / ``module_source`` / ``module_root`` 支持不经 ``import`` 而直接按
+    插件入口源码加载目标函数（生命周期回调与快照回滚用），``adapt_arity=True`` 时按函数
+    签名适配无参回调。
+
     超时立即 ``kill`` 子进程并回收；资源限制由 worker 按策略施加（非 POSIX 静默跳过）；
     降级语义见 ``common.core.plugin.sandbox`` 模块 docstring。
     """
@@ -152,18 +190,37 @@ class SubprocessSandbox:
         key: str = "",
         fallback: Any = _MISSING,
         extra_env: Mapping[str, str] | None = None,
+        module_file: str | os.PathLike[str] | None = None,
+        module_source: str | None = None,
+        module_root: str | os.PathLike[str] | None = None,
+        adapt_arity: bool = False,
     ) -> SandboxResult:
         """在子进程中执行 ``target``；失败 / 超时 / 熔断 / 忙碌统一返回 :class:`SandboxResult`。
 
         ``payload`` 非 ``None`` 时按旧单参数协议传参（``None`` 表示无参），与 ``args`` /
         ``kwargs`` 互斥；传 ``args`` / ``kwargs`` 时按 ``fn(*args, **kwargs)`` 调用。
         参数形态 / 序列化非法抛 :class:`SandboxError`。
+
+        ``module_file`` / ``module_source`` 非空时改为按插件源码加载目标函数：``target`` 为
+        属性路径（如 ``on_load`` / ``Class.method``）；``module_file`` 为入口文件路径（
+        ``module_source`` 给定时作为逻辑路径与编译文件名），``module_source`` 为源码内容，
+        ``module_root`` 为插件根目录（加入 worker 导入搜索路径）。``adapt_arity=True`` 时
+        worker 按目标签名适配：传入实参无法绑定时回退无参调用。
         """
 
         start = time.perf_counter()
         effective = policy or self._policy
-        normalized = _validate_target(target)
-        request = _encode_request(normalized, payload, args, kwargs, effective)
+        request = _encode_request(
+            target,
+            payload,
+            args,
+            kwargs,
+            effective,
+            module_file=module_file,
+            module_source=module_source,
+            module_root=module_root,
+            adapt_arity=adapt_arity,
+        )
         self._stats.incr(key, "executed")
         if not self._breaker.allow(key):
             return self._finish(
