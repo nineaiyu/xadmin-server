@@ -298,3 +298,43 @@ class TestSoakScript:
         assert root.is_dir()
         assert not (root / PLUGIN_ID).exists()
         assert not state_file(root).exists()
+
+    def test_script_help_and_invalid_workers(self):
+        helped = self._run("--help")
+        assert helped.returncode == 0
+        assert "--workers" in helped.stdout
+        invalid = self._run("--workers", "0")
+        assert invalid.returncode == 2
+
+    def test_script_workers_multiprocess_json_summary(self):
+        result = self._run(
+            "--workers",
+            "2",
+            "--cycles",
+            "6",
+            "--interval",
+            "0.02",
+            "--json",
+            timeout=90.0,
+        )
+        assert result.returncode == 0, result.stderr
+        payload = json.loads(result.stdout)
+        assert payload["ok"] is True
+        assert payload["workers"] == 2
+        assert payload["cycles"] == 6
+        assert payload["failures"] == 0
+        assert payload["watcher_alive"] is True
+        assert payload["watcher_threads_after_stop"] == 0
+        assert payload["module_count"] == 1
+        assert payload["module_growth"] == 0
+        assert payload["cleanup"] is True
+        assert not Path(payload["root"]).exists()
+        assert len(payload["worker_results"]) == 2
+        for item in payload["worker_results"]:
+            assert item["ok"] is True
+            assert item["converged"] is True
+            assert item["failures"] == 0
+            assert item["polls"] > 0 and item["changes"] > 0 and item["reloads"] > 0
+            assert item["module_count"] == 1 and item["module_growth"] == 0
+            assert item["watcher_threads_after_stop"] == 0
+        assert payload["worker_summary"]["min_reloads"] >= 1

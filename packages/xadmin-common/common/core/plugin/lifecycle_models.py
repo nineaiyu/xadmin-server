@@ -51,9 +51,10 @@ class PluginStatus:
     sandbox: dict[str, Any] = field(default_factory=dict)
     metadata: dict[str, Any] = field(default_factory=dict)
     callbacks: tuple[str, ...] = ()
+    worker: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
-        """JSON 友好字典（状态为字符串、权限 / 回调为列表、沙箱 / 元数据为拷贝）。"""
+        """JSON 友好字典（状态为字符串、权限 / 回调为列表、沙箱 / 元数据 / worker 为拷贝）。"""
         return {
             "package_id": self.package_id,
             "version": self.version,
@@ -69,12 +70,13 @@ class PluginStatus:
             "sandbox": dict(self.sandbox),
             "metadata": dict(self.metadata),
             "callbacks": list(self.callbacks),
+            "worker": dict(self.worker),
         }
 
 
 @dataclass
 class PluginRecord:
-    """管理器内部记录：描述符 + 状态快照 + 运行中的上下文 / 模块 / 源码快照。"""
+    """管理器内部记录：描述符 + 状态快照 + 运行中的上下文 / 模块 / 源码快照 / 持久 worker。"""
 
     descriptor: PluginDescriptor
     status: PluginStatus
@@ -83,11 +85,17 @@ class PluginRecord:
     module_file: Path | None = None
     source_snapshot: Any | None = None
     snapshot_dir: Path | None = None
+    worker: Any | None = None
 
 
 def copy_status(status: PluginStatus) -> PluginStatus:
     """复制状态快照（隔离外部修改）。"""
-    return replace(status, sandbox=dict(status.sandbox), metadata=dict(status.metadata))
+    return replace(
+        status,
+        sandbox=dict(status.sandbox),
+        metadata=dict(status.metadata),
+        worker=dict(status.worker),
+    )
 
 
 def apply_descriptor_status(status: PluginStatus, descriptor: PluginDescriptor) -> None:

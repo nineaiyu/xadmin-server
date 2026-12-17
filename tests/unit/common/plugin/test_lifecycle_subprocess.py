@@ -226,6 +226,7 @@ def test_no_arg_callback_is_adapted_in_subprocess(tmp_path):
     assert status.state is PluginState.LOADED
     payload = json.loads(log.read_text(encoding="utf-8"))
     assert payload["pid"] != os.getpid()
+    manager.unload(package_id)
 
 
 def test_callback_exception_marks_failed_and_isolates_host(tmp_path):
@@ -270,6 +271,7 @@ def test_callback_exception_marks_failed_and_isolates_host(tmp_path):
     manager.register(root_ok)
     assert manager.enable("sub_ok").state is PluginState.ENABLED
     assert _kinds(_read_log(log_ok)).count("on_enable") == 1
+    manager.unload("sub_ok")
 
 
 def test_callback_timeout_kills_subprocess_and_marks_failed(tmp_path):
@@ -327,6 +329,7 @@ def test_callback_timeout_kills_subprocess_and_marks_failed(tmp_path):
     manager.register(root_ok)
     assert manager.enable("sub_healthy").state is PluginState.ENABLED
     assert "on_enable" in _kinds(_read_log(log_ok))
+    manager.unload("sub_healthy")
 
 
 def test_subprocess_lifecycle_callbacks_and_version_switch(tmp_path):
@@ -428,6 +431,7 @@ def test_subprocess_hot_reload_failure_rolls_back_old_helper_and_recovers(tmp_pa
     assert list(snapshot_root.iterdir()) == []
     assert record.snapshot_dir is None
     assert record.module_file == root / "plugin.py"
+    manager.unload(package_id)
 
 
 def test_subprocess_reload_failure_for_syntax_or_manifest_keeps_old_version(tmp_path):

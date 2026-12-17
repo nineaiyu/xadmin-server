@@ -18,8 +18,12 @@ from common.core.plugin.lifecycle_snapshot_store import (
 )
 from common.core.plugin.lifecycle_subprocess import (
     SUBPROCESS_CALLBACKS,
+    build_context_payload,
+    defined_subprocess_callbacks,
     effective_module_root,
+    ensure_record_worker,
     invoke_lifecycle_callback,
+    sync_record_worker,
 )
 from common.utils import get_logger
 
@@ -34,6 +38,34 @@ def _is_subprocess(descriptor: PluginDescriptor, module: types.ModuleType | None
     return context.sandbox_policy.mode == "subprocess" and module is None
 
 
+def _run_persistent_callback(
+    record: PluginRecord,
+    descriptor: PluginDescriptor,
+    context: PluginContext,
+    module_file: Path | None,
+    module_root: Path | None,
+    name: str,
+) -> Any:
+    """经记录的持久 worker 执行子进程回调；无对应回调返回 ``None``。"""
+    if name not in SUBPROCESS_CALLBACKS:
+        return None
+    if name not in defined_subprocess_callbacks(descriptor.package_id, module_file):
+        return None
+    root = Path(module_root) if module_root is not None else effective_module_root(record)
+    worker = ensure_record_worker(record, descriptor, module_file, root, context.sandbox_policy)
+    if worker is None or name not in worker.callbacks:
+        return None
+    payload = build_context_payload(descriptor, root=root)
+    try:
+        result = worker.call(name, [payload], adapt_arity=True)
+        context.sandbox_manager.record_subprocess_result(descriptor.package_id, result)
+    finally:
+        sync_record_worker(record)
+    if not result.ok:
+        raise PluginLoadError(descriptor.package_id, f"回调 {name} 执行失败：{result.error}", stage=name)
+    return result.value
+
+
 def run_plugin_callback(
     descriptor: PluginDescriptor,
     module_file: Path | None,
@@ -42,12 +74,20 @@ def run_plugin_callback(
     name: str,
     *args: Any,
     module_root: Path | None = None,
+    record: PluginRecord | None = None,
 ) -> Any:
     """按插件沙箱模式执行回调；失败 / 超时统一转 ``PluginLoadError``。"""
 
     if _is_subprocess(descriptor, module, context):
         if name not in SUBPROCESS_CALLBACKS:
             return None
+        if record is not None:
+            try:
+                return _run_persistent_callback(record, descriptor, context, module_file, module_root, name)
+            except PluginLoadError:
+                raise
+            except Exception as exc:  # noqa: BLE001 持久 worker 启动 / 协议异常统一包装为生命周期失败
+                raise PluginLoadError(descriptor.package_id, f"回调 {name} 执行失败：{exc}", stage=name) from exc
         try:
             result = invoke_lifecycle_callback(
                 sandbox_manager=context.sandbox_manager,
@@ -81,6 +121,7 @@ def safe_plugin_callback(
     name: str,
     *,
     module_root: Path | None = None,
+    record: PluginRecord | None = None,
 ) -> str:
     """隔离执行禁用 / 卸载回调；失败返回错误描述（空串表示成功或无回调）。"""
 
@@ -88,6 +129,16 @@ def safe_plugin_callback(
         return ""
     if _is_subprocess(descriptor, module, context):
         if name not in SUBPROCESS_CALLBACKS:
+            return ""
+        if record is not None:
+            try:
+                _run_persistent_callback(record, descriptor, context, module_file, module_root, name)
+            except PluginLoadError as exc:
+                logger.warning("插件回调 %s 失败（已隔离）：package=%s error=%s", name, descriptor.package_id, exc)
+                return f"回调 {name} 失败：{exc}"
+            except Exception as exc:  # noqa: BLE001 子进程回调异常隔离：卸载 / 禁用继续清理
+                logger.warning("插件回调 %s 失败（已隔离）：package=%s error=%s", name, descriptor.package_id, exc)
+                return f"回调 {name} 失败：{exc}"
             return ""
         try:
             result = invoke_lifecycle_callback(

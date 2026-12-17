@@ -36,23 +36,26 @@ def _safe_relative(relative: str) -> Path | None:
 
 
 def materialize_snapshot(snapshot: ModuleSnapshot) -> Path:
-    """把快照源码写入独立临时目录并返回根路径（入口与辅助模块保持相对布局）。"""
+    """把快照全部文件写入独立临时目录并返回根路径（入口、辅助模块与资源保持相对布局）。"""
 
     root = Path(tempfile.mkdtemp(prefix=SNAPSHOT_DIR_PREFIX))
     try:
-        files: dict[str, str] = {str(rel): text for rel, text in (snapshot.files or {}).items()}
+        files: dict[str, str | bytes] = {str(rel): content for rel, content in (snapshot.files or {}).items()}
         entry = snapshot_entry_name(snapshot)
         if not files:
             files = {entry: snapshot.source}
         else:
             files.setdefault(entry, snapshot.source)
-        for relative, text in files.items():
+        for relative, content in files.items():
             safe = _safe_relative(relative)
             if safe is None:
                 continue
             target = root / safe
             target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text(text, encoding="utf-8")
+            if isinstance(content, (bytes, bytearray)):
+                target.write_bytes(bytes(content))
+            else:
+                target.write_text(str(content), encoding="utf-8")
     except Exception:  # noqa: BLE001 物化失败必须清理半成品临时目录后上抛
         cleanup_snapshot_dir(root)
         raise

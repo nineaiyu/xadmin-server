@@ -170,6 +170,11 @@ class SandboxManager:
             adapt_arity=adapt_arity,
         )
 
+    def record_subprocess_result(self, plugin_id: str, result: SandboxResult, *, busy: bool = False) -> None:
+        """登记持久 worker 等外部子进程执行结果（供统计 / 健康快照口径对齐）。"""
+
+        self._subprocess.record_result(plugin_id, result, busy=busy)
+
     def health_snapshot(self) -> dict[str, Any]:
         """健康快照：当前策略、熔断状态与两层沙箱统计（供插件健康检查 / 运维探针）。"""
 

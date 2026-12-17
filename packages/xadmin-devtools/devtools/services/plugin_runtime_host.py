@@ -14,8 +14,11 @@
   卸载磁盘上已删除的插件；``reload()`` / ``reload_changed()`` 走管理器热重载；
 - **归档安装**：``install_archive()`` / ``upgrade_archive()`` 复用 ``.xadminpkg`` 校验与
   安全解包，落盘到 ``<root>/<package_id>/``，保留启用状态；
-- **文件轮询**：``start_watcher(interval)`` 后台 daemon 线程轮询插件文件与状态文件变化，
-  变化时 ``reload_changed()``；``stop_watcher()`` 以 Event 及时退出并 join。
+- **文件轮询**：``start_watcher(interval, jitter_ratio=None)`` 后台 daemon 线程轮询插件文件与
+  状态文件变化，变化时 ``reload_changed()``；抖动比例缺省读
+  ``XADMIN_PLUGIN_RUNTIME_WATCH_JITTER``（默认 ±10%，0 关闭）错开多进程扫描时刻；
+  ``stop_watcher()`` 以 Event 及时退出并 join；运行统计通过 ``watch_stats()`` /
+  ``health()["watcher"]`` 读取（``start_watcher`` 时清零）。
 
 职责按域拆分到同目录 mixin 模块：``plugin_runtime_query``（列表 / 状态 / 健康）、
 ``plugin_runtime_ops``（启用 / 禁用 / 重载）、``plugin_runtime_archive``（安装 / 升级）、
@@ -70,7 +73,7 @@ from devtools.services.plugin_runtime_store import (
     read_state,
     safe_problem,
 )
-from devtools.services.plugin_runtime_watch import RuntimeWatchMixin
+from devtools.services.plugin_runtime_watch import RuntimeWatchMixin, new_watch_stats
 
 logger = get_logger(__name__)
 
@@ -138,6 +141,7 @@ class RuntimePluginHost(
         self._order: tuple[str, ...] = ()
         self._snapshot: dict[str, Any] | None = None
         self._watcher: Any = None
+        self._watch_stats: dict[str, Any] = new_watch_stats()
 
     # ------------------------------------------------------------ 只读属性
 
@@ -275,6 +279,7 @@ class RuntimePluginHost(
                 removed.append(package_id)
             except Exception as exc:  # noqa: BLE001 移除已删除插件失败隔离，继续其余插件
                 self._sync_problems.append(safe_problem(package_id, exc))
+                self._record_watch_failure(f"remove {package_id}: {exc}")
         return removed
 
     def _sync_payload_locked(self, removed: list[str]) -> dict[str, Any]:
@@ -306,13 +311,17 @@ class RuntimePluginHost(
                         self._deactivate_locked(package_id)
                     except Exception as exc:  # noqa: BLE001 依赖不满足时停用失败隔离，继续其余插件
                         logger.warning("停用存在依赖问题的运行时插件失败：%s", package_id, exc_info=exc)
+                        self._record_watch_failure(f"deactivate {package_id}: {exc}")
                     continue
                 try:
                     self._sync_plugin_locked(package_id, manifest, enabled=package_id in enabled_ids)
                 except Exception as exc:  # noqa: BLE001 单个插件同步失败隔离，不影响其他插件
                     logger.warning("运行时插件同步失败（已隔离）：package=%s error=%s", package_id, exc)
                     self._sync_problems.append(safe_problem(package_id, exc))
-            return self._sync_payload_locked(removed)
+                    self._record_watch_failure(f"sync {package_id}: {exc}")
+            payload = self._sync_payload_locked(removed)
+            self._watch_stats["syncs"] = int(self._watch_stats["syncs"]) + 1
+            return payload
 
 
 __all__ = [

@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from common.core.package import PackageManifest, load_package_manifest
-from common.core.plugin.context import sandbox_policy_from_manifest
+from common.core.plugin.context import PluginContext, sandbox_policy_from_manifest
 from common.core.plugin.lifecycle_callbacks import ensure_subprocess_snapshot
 from common.core.plugin.lifecycle_errors import (
     PluginLoadError,
@@ -44,7 +44,11 @@ from common.core.plugin.lifecycle_snapshot_store import (
     materialize_snapshot,
     snapshot_entry_path,
 )
-from common.core.plugin.lifecycle_subprocess import exported_callback_names
+from common.core.plugin.lifecycle_subprocess import (
+    ensure_callback_worker,
+    exported_callback_names,
+    stop_record_worker,
+)
 
 if TYPE_CHECKING:
     from common.core.plugin.lifecycle_runtime import PluginRuntimeManager
@@ -135,6 +139,28 @@ def update_plugin(
         return _hot_swap(manager, record, descriptor, action="update")
 
 
+def _run_assembly_callbacks(
+    manager: PluginRuntimeManager,
+    record: PluginRecord,
+    descriptor: PluginDescriptor,
+    context: PluginContext,
+    module: types.ModuleType | None,
+    module_file: Path | None,
+    old_state: PluginState,
+) -> None:
+    manager._run_callback(  # noqa: SLF001 新版本加载回调
+        descriptor, context, module, "on_load", module_file=module_file, record=record
+    )
+    if old_state is not PluginState.ENABLED:
+        return
+    manager._run_callback(  # noqa: SLF001 新版本装配回调
+        descriptor, context, module, "register", module_file=module_file, record=record
+    )
+    manager._run_callback(  # noqa: SLF001 新版本启用回调
+        descriptor, context, module, "on_enable", module_file=module_file, record=record
+    )
+
+
 def _hot_swap(
     manager: PluginRuntimeManager,
     record: PluginRecord,
@@ -179,22 +205,8 @@ def _hot_swap(
         record.source_snapshot = new_snapshot
         context = manager._create_context(descriptor)  # noqa: SLF001 创建新版本上下文
         record.context = context
-        manager._run_callback(descriptor, context, new_module, "on_load", module_file=new_module_file)  # noqa: SLF001
-        if old_state is PluginState.ENABLED:
-            manager._run_callback(
-                descriptor,
-                context,
-                new_module,
-                "register",
-                module_file=new_module_file,
-            )  # noqa: SLF001 新版本装配回调
-            manager._run_callback(
-                descriptor,
-                context,
-                new_module,
-                "on_enable",
-                module_file=new_module_file,
-            )  # noqa: SLF001 新版本启用回调
+        ensure_callback_worker(record, descriptor, context, new_module_file)  # 启动新版本持久 worker
+        _run_assembly_callbacks(manager, record, descriptor, context, new_module, new_module_file, old_state)
     except Exception as exc:  # noqa: BLE001 新版本装配失败清理并回滚旧版本
         message = f"{action} 装配失败：{error_message(exc)}"
         restore_error = _rollback(
@@ -223,11 +235,14 @@ def _hot_swap(
     record.status.last_error = ""
     record.status.restart_count += 1
     manager._notify(record, action, old_state)  # noqa: SLF001 生命周期观测入口
+    if old_state is PluginState.DISABLED:
+        stop_record_worker(record)
     return copy_status(record.status)
 
 
 def _discard_runtime_state(record: PluginRecord) -> None:
-    """清理记录上失败尝试留下的上下文 / 注册 / 生成模块缓存 / 快照目录。"""
+    """清理记录上失败尝试留下的上下文 / 注册 / 生成模块缓存 / 持久 worker / 快照目录。"""
+    stop_record_worker(record, drop=True)
     if record.context is not None:
         record.context.cleanup()
     current = record.module
@@ -312,6 +327,7 @@ def _rollback(
         record.source_snapshot = snapshot
         context = manager._create_context(descriptor)  # noqa: SLF001 旧版本上下文重建
         record.context = context
+        ensure_callback_worker(record, descriptor, context, rebuilt_file, module_root)
         manager._run_callback(
             descriptor,
             context,
@@ -319,6 +335,7 @@ def _rollback(
             "on_load",
             module_file=rebuilt_file,
             module_root=module_root,
+            record=record,
         )  # noqa: SLF001 旧版本加载回调
         if state is PluginState.ENABLED:
             manager._run_callback(
@@ -328,6 +345,7 @@ def _rollback(
                 "register",
                 module_file=rebuilt_file,
                 module_root=module_root,
+                record=record,
             )  # noqa: SLF001 旧版本装配回调
             manager._run_callback(
                 descriptor,
@@ -336,6 +354,7 @@ def _rollback(
                 "on_enable",
                 module_file=rebuilt_file,
                 module_root=module_root,
+                record=record,
             )  # noqa: SLF001 旧版本启用回调
     except Exception as exc:  # noqa: BLE001 旧版本回滚失败降级记录错误
         _discard_runtime_state(record)
@@ -352,4 +371,6 @@ def _rollback(
     record.status.module_path = str(rebuilt_file) if rebuilt_file is not None else ""
     record.status.callbacks = exported_callback_names(descriptor, rebuilt_file, module)
     record.status.loaded_at = manager.now()  # noqa: SLF001 统一时间戳口径
+    if state is PluginState.DISABLED:
+        stop_record_worker(record)
     return ""

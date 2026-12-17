@@ -68,7 +68,12 @@ from common.core.plugin.lifecycle_models import (
 from common.core.plugin.lifecycle_queries import LifecycleQueryMixin
 from common.core.plugin.lifecycle_snapshot import capture_record_sources
 from common.core.plugin.lifecycle_snapshot_store import cleanup_snapshot_dir
-from common.core.plugin.lifecycle_subprocess import exported_callback_names, probe_entry_callbacks
+from common.core.plugin.lifecycle_subprocess import (
+    ensure_callback_worker,
+    exported_callback_names,
+    probe_entry_callbacks,
+    stop_record_worker,
+)
 from common.core.plugin.permissions import PermissionPolicy
 from common.core.plugin.sandbox import SandboxManager, get_sandbox_manager
 from common.core.plugin.standard_points import LIFECYCLE_HOOK_POINT, restore_standard_point
@@ -235,6 +240,7 @@ class PluginRuntimeManager(LifecycleQueryMixin):
         *args: Any,
         module_file: Path | None = None,
         module_root: Path | None = None,
+        record: PluginRecord | None = None,
     ) -> Any:
         return run_plugin_callback(
             descriptor,
@@ -244,6 +250,7 @@ class PluginRuntimeManager(LifecycleQueryMixin):
             name,
             *args,
             module_root=module_root,
+            record=record,
         )
 
     def _safe_callback(self, record: PluginRecord, context: PluginContext | None, module: Any, name: str) -> str:
@@ -254,6 +261,7 @@ class PluginRuntimeManager(LifecycleQueryMixin):
             module,
             name,
             module_root=module_root_for_record(record),
+            record=record,
         )
 
     def _notify(self, record: PluginRecord, action: str, state: PluginState, *, error: str = "") -> dict[str, Any]:
@@ -300,6 +308,7 @@ class PluginRuntimeManager(LifecycleQueryMixin):
             message = self._safe_callback(record, context, module, "on_unload")
             if message:
                 errors.append(message)
+        stop_record_worker(record, drop=True)
         if context is not None:
             errors.extend(context.cleanup())
         if record.status.module_name:
@@ -357,8 +366,16 @@ class PluginRuntimeManager(LifecycleQueryMixin):
                 record.source_snapshot = capture_record_sources(record.descriptor, module_file, module)
                 record.status.module_name = module.__name__ if module is not None else ""
                 record.status.module_path = str(module_file) if module_file is not None else ""
-                self._run_callback(record.descriptor, context, module, "on_load", module_file=module_file)
                 record.status.callbacks = exported_callback_names(record.descriptor, module_file, module)
+                ensure_callback_worker(record, record.descriptor, context, module_file)
+                self._run_callback(
+                    record.descriptor,
+                    context,
+                    module,
+                    "on_load",
+                    module_file=module_file,
+                    record=record,
+                )
             except Exception as exc:  # noqa: BLE001 插件加载失败统一清理并置 failed
                 self._fail_with_cleanup(record, exc)
                 raise PluginLoadError(package_id, error_message(exc), stage="load") from exc
@@ -381,12 +398,14 @@ class PluginRuntimeManager(LifecycleQueryMixin):
             try:
                 context = record.context or self._create_context(record.descriptor)
                 record.context = context
+                ensure_callback_worker(record, record.descriptor, context, record.module_file)
                 self._run_callback(
                     record.descriptor,
                     context,
                     record.module,
                     "register",
                     module_file=record.module_file,
+                    record=record,
                 )
                 self._run_callback(
                     record.descriptor,
@@ -395,6 +414,7 @@ class PluginRuntimeManager(LifecycleQueryMixin):
                     "on_enable",
                     module_file=record.module_file,
                     module_root=module_root_for_record(record),
+                    record=record,
                 )
             except Exception as exc:  # noqa: BLE001 启用回调失败回滚并置 failed
                 self._fail_with_cleanup(record, exc)
@@ -420,6 +440,7 @@ class PluginRuntimeManager(LifecycleQueryMixin):
             record.status.state = PluginState.DISABLED
             record.status.last_error = "; ".join(errors)
             self._notify(record, "disable", PluginState.DISABLED, error=record.status.last_error)
+            stop_record_worker(record)
             return copy_status(record.status)
 
     def unload(self, package_id: str) -> PluginStatus:

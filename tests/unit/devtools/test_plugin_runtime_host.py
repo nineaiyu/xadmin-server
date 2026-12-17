@@ -407,6 +407,54 @@ class TestArchiveInstall:
         with_key = host.install_archive(archive, key_path=public_path)
         assert with_key["ok"] is True
 
+    def test_upgrade_signed_archive_rejects_wrong_key_and_keeps_version(self, tmp_path):
+        pytest.importorskip("cryptography")
+        from cryptography.hazmat.primitives import serialization
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+        def keypair(prefix):
+            private_key = Ed25519PrivateKey.generate()
+            private_path = tmp_path / f"{prefix}.key"
+            private_path.write_bytes(
+                private_key.private_bytes(
+                    serialization.Encoding.Raw,
+                    serialization.PrivateFormat.Raw,
+                    serialization.NoEncryption(),
+                )
+            )
+            public_path = tmp_path / f"{prefix}.pub"
+            public_path.write_bytes(
+                private_key.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+            )
+            return private_path, public_path
+
+        private_a, public_a = keypair("a")
+        _private_b, public_b = keypair("b")
+        staging = tmp_path / "staging"
+        v1 = write_plugin(staging, "signed_p", version="0.1.0", source=plugin_source("v1"))
+        archive_v1 = build_plugin_archive(v1, tmp_path / "archives" / "signed_p-0.1.0.xadminpkg", sign_key=private_a)
+        host = RuntimePluginHost(tmp_path / "runtime")
+        assert host.install_archive(archive_v1, key_path=public_a)["ok"] is True
+
+        v2 = write_plugin(staging, "signed_p_v2", version="0.2.0", source=plugin_source("v2"))
+        (v2 / "xadmin.json").write_text(
+            (v2 / "xadmin.json").read_text(encoding="utf-8").replace('"signed_p_v2"', '"signed_p"'),
+            encoding="utf-8",
+        )
+        archive_v2 = build_plugin_archive(v2, tmp_path / "archives" / "signed_p-0.2.0.xadminpkg", sign_key=private_a)
+
+        wrong = host.upgrade_archive(archive_v2, key_path=public_b)
+        assert wrong["ok"] is False
+        assert wrong["problems"][0]["code"] == "XADM-PKG-403"
+        missing = host.upgrade_archive(archive_v2)
+        assert missing["ok"] is False
+        assert missing["problems"][0]["code"] == "XADM-PKG-403"
+        assert host.manager.get("signed_p").version == "0.1.0"
+
+        upgraded = host.upgrade_archive(archive_v2, key_path=public_a)
+        assert upgraded["ok"] is True
+        assert host.manager.get("signed_p").version == "0.2.0"
+
 
 class TestWatcher:
     def test_scan_changes_and_reload_changed_hot_reloads_modified_plugin(self, tmp_path):

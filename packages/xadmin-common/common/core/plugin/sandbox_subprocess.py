@@ -338,6 +338,15 @@ class SubprocessSandbox:
         _record_stats(self._stats, key, result, busy=busy)
         return result
 
+    def record_result(self, key: str, result: SandboxResult, *, busy: bool = False) -> None:
+        """登记外部子进程执行器（如持久 worker）产生的结果，保持统计与熔断口径一致。"""
+        self._stats.incr(key, "executed")
+        if result.ok:
+            self._breaker.record_success(key)
+        else:
+            self._breaker.record_failure(key)
+        self._finish(key, result, busy=busy)
+
     def stats(self, key: str | None = None) -> dict[str, int]:
         """执行统计快照（``key`` 为空返回聚合值）。"""
 

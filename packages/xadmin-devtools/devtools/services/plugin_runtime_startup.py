@@ -5,7 +5,8 @@
 默认开启热加载托管（显式设置 ``XADMIN_PLUGIN_RUNTIME_WATCH=0/false/no/off`` 可关闭）：
 
 - 服务进程启动时先 ``sync()`` 再 ``start_watcher()``，插件目录变化与状态文件变化
-  自动热加载/热卸载/热更新，无需重启主进程；
+  自动热加载/热卸载/热更新，无需重启主进程；多进程共享同一运行时根时默认按
+  ``XADMIN_PLUGIN_RUNTIME_WATCH_JITTER``（默认 ±10%，0 关闭）错开轮询时刻；
 - pytest 进程与常见管理命令（migrate / test / xadmin / load_init_json 等）自动跳过；
 - 登记 ``atexit`` 停止线程；任何启动期异常只记录日志，绝不阻断宿主启动。
 """

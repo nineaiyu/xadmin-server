@@ -1,15 +1,24 @@
 #!/usr/bin/env python
-"""运行时插件 watcher 浸泡验证脚本（长期驻留 / 模块泄漏 / 线程稳定）.
+"""运行时插件 watcher 浸泡验证脚本（长期驻留 / 模块泄漏 / 线程稳定 / 多进程共享根）.
 
 在临时目录创建最小运行时插件，启动 ``RuntimePluginHost`` 的文件轮询 watcher，
 循环执行「热更新 plugin.py → 状态文件停用 / 启用 → 定期手动 reload」并逐轮校验
 extension 值与插件状态，汇总耗时、轮次、重载次数、残留 generation 模块数、
-watcher 线程数与内存峰值。默认自动创建并清理临时目录，不触碰工作区数据。
+watcher 线程数与内存峰值。
+
+- 默认单进程（``--workers 1``）：驱动与 watcher 在同一进程；
+- 多进程（``--workers N``，N > 1）：派生 N 个独立 Python 子进程各自运行
+  ``RuntimePluginHost`` watcher 共享同一运行时根与状态文件，主进程只负责驱动
+  插件更新 / 状态切换并汇总各子进程最差指标与失败数。
+  每个子进程运行前需能独立导入项目依赖（脚本会自行补 ``sys.path``）。
+
+默认自动创建并清理临时目录与全部子进程，不触碰工作区数据。
 
 用法::
 
     python scripts/plugin_runtime_watch_soak.py --duration 60 --interval 0.05 --json
     python scripts/plugin_runtime_watch_soak.py --cycles 100 --interval 0.02 --dir /tmp/soak
+    python scripts/plugin_runtime_watch_soak.py --workers 3 --duration 60 --interval 0.05 --json
 
 退出码：0 = 全部通过；1 = 存在失败 / 残留线程 / 模块泄漏 / 清理失败。
 """
@@ -18,148 +27,28 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
-import resource
-import shutil
-import sys
-import tempfile
 import threading
 import time
 from pathlib import Path
 from typing import Any
 
-REPO_ROOT = Path(__file__).resolve().parent.parent
-PLUGIN_ID = "soak_plugin"
-WATCHER_THREAD_NAME = "xadmin-plugin-runtime-watcher"
-MODULE_PREFIX = "_xadmin_runtime_plugin_"
+from plugin_runtime_watch_soak_common import PLUGIN_ID
+from plugin_runtime_watch_soak_common import cleanup_root as _cleanup_root
+from plugin_runtime_watch_soak_common import configure_environment as _configure_environment
+from plugin_runtime_watch_soak_common import module_count as _module_count
+from plugin_runtime_watch_soak_common import peak_memory_mb as _peak_memory_mb
+from plugin_runtime_watch_soak_common import prepare_root as _prepare_root
+from plugin_runtime_watch_soak_common import record_failure as _record_failure
+from plugin_runtime_watch_soak_common import resolve_root as _resolve_root
+from plugin_runtime_watch_soak_common import search_values as _search_values
+from plugin_runtime_watch_soak_common import setup_django as _setup_django
+from plugin_runtime_watch_soak_common import wait_until as _wait_until
+from plugin_runtime_watch_soak_common import wait_value as _wait_value
+from plugin_runtime_watch_soak_common import watcher_thread_count as _watcher_thread_count
+from plugin_runtime_watch_soak_common import write_plugin_source as _write_plugin_source
+from plugin_runtime_watch_soak_mp import run_multiprocess, run_worker, write_worker_fatal
 
-
-def _ensure_sys_path() -> None:
-    """把仓库根与工作区成员源码目录加入 ``sys.path``（容器内不依赖外部 PYTHONPATH）."""
-
-    candidates = [REPO_ROOT, *sorted((REPO_ROOT / "packages").glob("*"))]
-    for path in reversed(candidates):
-        text = str(path)
-        if path.is_dir() and text not in sys.path:
-            sys.path.insert(0, text)
-
-
-def _configure_environment(root: Path) -> None:
-    """在导入 Django 前固定环境变量，避免服务端启动期自动拉起全局 watcher."""
-
-    os.environ["XADMIN_PLUGIN_RUNTIME_WATCH"] = "0"
-    os.environ["XADMIN_PLUGIN_RUNTIME_DIR"] = str(root)
-    os.environ.setdefault("DJANGO_SETTINGS_MODULE", "server.settings")
-
-
-def _setup_django() -> None:
-    _ensure_sys_path()
-    import django
-
-    django.setup()
-
-
-def _plugin_source(value: str) -> str:
-    """生成最小运行时插件入口（注册一个 ``core.search.provider`` 搜索贡献）."""
-
-    return (
-        "\n".join(
-            [
-                f"VALUE = {value!r}",
-                "",
-                "def register(ctx):",
-                "    ctx.register_extension(",
-                "        'core.search.provider',",
-                "        f'{ctx.package_id}.search',",
-                "        lambda query, context=None: [{'value': f'{VALUE}:{query}'}],",
-                "        priority=0,",
-                "        replace=True,",
-                "    )",
-                "",
-                "def on_enable(ctx):",
-                "    pass",
-            ]
-        )
-        + "\n"
-    )
-
-
-def _write_plugin_source(root: Path, plugin_dir: Path, value: str) -> None:
-    """原子替换 ``plugin.py``，避免轮询线程读到写了一半的文件."""
-
-    tmp = root / ".soak-plugin.tmp"
-    tmp.write_text(_plugin_source(value), encoding="utf-8")
-    os.replace(tmp, plugin_dir / "plugin.py")
-
-
-def _write_manifest(plugin_dir: Path) -> None:
-    plugin_dir.mkdir(parents=True, exist_ok=True)
-    data = {
-        "schemaVersion": 2,
-        "id": PLUGIN_ID,
-        "name": "Soak Plugin",
-        "version": "1.0.0",
-        "kind": "third-party",
-        "permissions": ["service.register", "extension.register", "event.subscribe", "capability.register"],
-    }
-    (plugin_dir / "xadmin.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
-
-
-def _prepare_root(root: Path) -> Path:
-    from devtools.services.plugin_runtime_store import write_state
-
-    plugin_dir = root / PLUGIN_ID
-    _write_manifest(plugin_dir)
-    _write_plugin_source(root, plugin_dir, "v0")
-    write_state(root, [PLUGIN_ID])
-    return plugin_dir
-
-
-def _search_values(host: Any, query: str = "q") -> list[str]:
-    """读取 ``core.search.provider`` 扩展点当前返回值（无贡献时为空列表）."""
-
-    report = host.manager.extension_registry.call("core.search.provider", query)
-    values: list[str] = []
-    for batch in report.results:
-        for item in batch:
-            if isinstance(item, dict):
-                values.append(str(item.get("value", "")))
-    return values
-
-
-def _wait_until(predicate: Any, timeout: float) -> bool:
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        if predicate():
-            return True
-        time.sleep(0.005)
-    return bool(predicate())
-
-
-def _wait_value(host: Any, version: str, timeout: float) -> bool:
-    return _wait_until(lambda: _search_values(host) == [f"{version}:q"], timeout)
-
-
-def _module_count() -> int:
-    return sum(1 for name in sys.modules if name.startswith(MODULE_PREFIX))
-
-
-def _watcher_thread_count() -> int:
-    return sum(1 for thread in threading.enumerate() if thread.name == WATCHER_THREAD_NAME and thread.is_alive())
-
-
-def _peak_memory_mb() -> float:
-    raw = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
-    # macOS 的 ru_maxrss 单位是字节，Linux 是 KiB
-    peak = raw / (1024 * 1024) if sys.platform == "darwin" else raw / 1024
-    return round(float(peak), 2)
-
-
-def _record_failure(stats: dict[str, Any], cycle: int, reason: str) -> None:
-    stats["failures"] = int(stats["failures"]) + 1
-    samples: list[str] = stats["failure_samples"]
-    if len(samples) < 10:
-        samples.append(f"cycle {cycle}: {reason}")
+__all__ = ["build_parser", "main"]
 
 
 def _state_is(host: Any, state: str) -> bool:
@@ -273,7 +162,29 @@ def _new_stats() -> dict[str, Any]:
         "thread_count_after_stop": 0,
         "memory_peak_mb": 0.0,
         "loop_elapsed": 0.0,
+        "polls": 0,
+        "changes": 0,
+        "syncs": 0,
+        "last_error": "",
+        "watch_stats": {},
+        "workers": 1,
+        "worker_results": [],
     }
+
+
+def _merge_watch_stats(host: Any, stats: dict[str, Any]) -> None:
+    watch_stats = host.watch_stats()
+    stats["watch_stats"] = watch_stats
+    stats["polls"] = int(watch_stats.get("polls", 0))
+    stats["changes"] = int(watch_stats.get("changes", 0))
+    stats["syncs"] = int(watch_stats.get("syncs", 0))
+    stats["last_error"] = str(watch_stats.get("last_error") or "")
+    watcher_failures = int(watch_stats.get("failures", 0))
+    if watcher_failures:
+        stats["failures"] = int(stats["failures"]) + watcher_failures
+        samples: list[str] = stats["failure_samples"]
+        if len(samples) < 10:
+            samples.append(f"watcher failures={watcher_failures}: {stats['last_error']}")
 
 
 def _soak(root: Path, args: argparse.Namespace) -> dict[str, Any]:
@@ -296,6 +207,7 @@ def _soak(root: Path, args: argparse.Namespace) -> dict[str, Any]:
         else:
             _record_failure(stats, 0, "watcher 未启动（start_watcher 返回 False）")
     finally:
+        _merge_watch_stats(host, stats)
         stats["watcher_alive"] = bool(host.is_watching())
         stats["watcher_threads"] = _watcher_thread_count()
         stats["thread_count"] = threading.active_count()
@@ -310,35 +222,6 @@ def _soak(root: Path, args: argparse.Namespace) -> dict[str, Any]:
     return stats
 
 
-def _cleanup_root(root: Path, remove_root: bool) -> bool:
-    from devtools.services.plugin_runtime_store import state_file
-
-    try:
-        if remove_root:
-            shutil.rmtree(root)
-        else:
-            plugin_dir = root / PLUGIN_ID
-            if plugin_dir.exists():
-                shutil.rmtree(plugin_dir)
-            for path in (state_file(root), root / ".soak-plugin.tmp"):
-                if path.exists():
-                    path.unlink()
-    except OSError:
-        return False
-    return True
-
-
-def _resolve_root(raw: str) -> tuple[Path, bool]:
-    if not raw:
-        return Path(tempfile.mkdtemp(prefix="xadmin-plugin-soak-")), True
-    root = Path(raw).expanduser().resolve()
-    if root.exists() and not root.is_dir():
-        raise ValueError(f"--dir 不是目录：{root}")
-    created = not root.exists()
-    root.mkdir(parents=True, exist_ok=True)
-    return root, created
-
-
 def _empty_result(root: Path, args: argparse.Namespace) -> dict[str, Any]:
     result: dict[str, Any] = {
         "ok": False,
@@ -347,8 +230,10 @@ def _empty_result(root: Path, args: argparse.Namespace) -> dict[str, Any]:
         "interval": args.interval,
         "cycles_limit": args.cycles,
         "cleanup": False,
+        "workers": args.workers,
     }
     result.update(_new_stats())
+    result["workers"] = args.workers
     return result
 
 
@@ -373,7 +258,8 @@ def _emit(result: dict[str, Any], as_json: bool) -> None:
     print(
         "plugin runtime watcher soak: "
         f"ok={result['ok']} cycles={result['cycles']} reloads={result['reloads']} "
-        f"failures={result['failures']} elapsed={result['elapsed']}s "
+        f"polls={result.get('polls', 0)} changes={result.get('changes', 0)} "
+        f"workers={result.get('workers', 1)} failures={result['failures']} elapsed={result['elapsed']}s "
         f"modules={result['module_count']} (growth={result['module_growth']}) "
         f"watcher_alive={result['watcher_alive']} peak_mb={result['memory_peak_mb']}"
     )
@@ -387,8 +273,17 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--duration", type=float, default=30.0, help="浸泡时长秒（默认 30；与 --cycles 先到先停）")
     parser.add_argument("--interval", type=float, default=0.05, help="watcher 轮询间隔秒（默认 0.05）")
     parser.add_argument("--cycles", type=int, default=0, help="最大轮次（默认 0 表示不限，仅受 --duration 约束）")
+    parser.add_argument(
+        "--workers",
+        type=int,
+        default=1,
+        help="独立 watcher 子进程数（默认 1 单进程；>1 时多进程共享同一 root，主进程只驱动更新）",
+    )
     parser.add_argument("--json", action="store_true", help="仅向 stdout 输出 JSON 结果")
     parser.add_argument("--tracemalloc", action="store_true", help="附加 tracemalloc 内存峰值统计（有开销）")
+    parser.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--control-dir", default="", help=argparse.SUPPRESS)
+    parser.add_argument("--worker-id", type=int, default=-1, help=argparse.SUPPRESS)
     return parser
 
 
@@ -399,13 +294,33 @@ def _parse_args(argv: list[str] | None) -> tuple[argparse.ArgumentParser, argpar
         parser.error("--interval 必须为正数")
     if args.duration < 0 or args.cycles < 0:
         parser.error("--duration / --cycles 不能为负数")
-    if args.duration == 0 and args.cycles == 0:
+    if args.duration == 0 and args.cycles == 0 and not args.worker:
         parser.error("--duration 与 --cycles 不能同时为 0")
+    if not args.worker:
+        if args.workers < 1:
+            parser.error("--workers 必须 ≥ 1")
+        if args.workers > 16:
+            parser.error("--workers 上限为 16")
     return parser, args
+
+
+def _run_worker_main(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
+    if not args.dir or not args.control_dir or args.worker_id < 0:
+        parser.error("--worker 需要 --dir / --control-dir / --worker-id")
+    root = Path(args.dir).expanduser().resolve()
+    try:
+        _configure_environment(root)
+        _setup_django()
+    except Exception as exc:  # noqa: BLE001 子进程启动边界：落结果文件供父进程诊断
+        write_worker_fatal(Path(args.control_dir), args.worker_id, exc)
+        return 1
+    return run_worker(root, args)
 
 
 def main(argv: list[str] | None = None) -> int:
     parser, args = _parse_args(argv)
+    if args.worker:
+        return _run_worker_main(parser, args)
     started = time.monotonic()
     try:
         root, remove_root = _resolve_root(args.dir)
@@ -419,7 +334,10 @@ def main(argv: list[str] | None = None) -> int:
             import tracemalloc
 
             tracemalloc.start()
-        result.update(_soak(root, args))
+        if args.workers > 1:
+            run_multiprocess(root, args, result)
+        else:
+            result.update(_soak(root, args))
     except Exception as exc:  # noqa: BLE001 脚本顶层边界：统一收敛为失败结果与退出码
         stats = result
         stats["failures"] = int(stats["failures"]) + 1

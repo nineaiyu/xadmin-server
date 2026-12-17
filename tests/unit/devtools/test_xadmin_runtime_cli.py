@@ -111,11 +111,16 @@ class TestListStatusHealth:
         assert payload["watching"] is False
         assert payload["counts"]["total"] == 1
         assert "manager" in payload
+        watcher = payload["watcher"]
+        assert watcher["interval"] is None
+        assert watcher["polls"] == 0 and watcher["failures"] == 0
+        assert watcher["watcher_alive"] is False and watcher["watcher_threads"] == 0
 
         code, stdout, _stderr = _run("runtime", "health", "--dir", str(tmp_path))
         assert code == 0
         assert "[xadmin runtime health]" in stdout
         assert "插件：总数 1" in stdout
+        assert "轮询统计" in stdout
 
 
 class TestEnableDisableReload:

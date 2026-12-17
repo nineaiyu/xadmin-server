@@ -7,18 +7,27 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 from common.core.plugin.lifecycle_errors import state_counts
-from common.core.plugin.lifecycle_models import copy_status
+from common.core.plugin.lifecycle_models import PluginRecord, PluginStatus, copy_status
+from common.core.plugin.lifecycle_worker import PersistentPluginWorker
 from common.core.plugin.standard_points import LIFECYCLE_HOOK_POINT
 
 if TYPE_CHECKING:
     from common.core.plugin.lifecycle_runtime import PluginRuntimeManager
 
 
+def _status_snapshot(record: PluginRecord) -> PluginStatus:
+    status = copy_status(record.status)
+    worker = record.worker
+    if isinstance(worker, PersistentPluginWorker):
+        status.worker = worker.info()
+    return status
+
+
 def describe_plugin(manager: PluginRuntimeManager, package_id: str) -> dict[str, Any]:
-    """单插件描述：状态快照 + 上下文累计登记计数。"""
+    """单插件描述：状态快照 + 上下文累计登记计数 + 持久 worker 状态。"""
     with manager._lock:  # noqa: SLF001 与状态迁移共用管理器可重入锁
         record = manager._require(package_id)  # noqa: SLF001 管理器内部查询
-        data = copy_status(record.status).to_dict()
+        data = _status_snapshot(record).to_dict()
         if record.context is not None:
             data["registered"] = record.context.registered
         return data
@@ -27,7 +36,7 @@ def describe_plugin(manager: PluginRuntimeManager, package_id: str) -> dict[str,
 def health_snapshot(manager: PluginRuntimeManager) -> dict[str, Any]:
     """运行时健康快照：插件状态、错误、沙箱统计 / 熔断与最近一次转换。"""
     with manager._lock:  # noqa: SLF001 与状态迁移共用管理器可重入锁
-        statuses = [copy_status(manager._records[key].status) for key in sorted(manager._records)]  # noqa: SLF001
+        statuses = [_status_snapshot(manager._records[key]) for key in sorted(manager._records)]  # noqa: SLF001
         last_transition = dict(manager._last_transition) if manager._last_transition is not None else None  # noqa: SLF001
         hook_count = len(manager.extension_registry.list_contributions(LIFECYCLE_HOOK_POINT))
     return {

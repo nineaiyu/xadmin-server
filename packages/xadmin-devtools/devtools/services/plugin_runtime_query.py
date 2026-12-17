@@ -34,6 +34,8 @@ class RuntimeQueryMixin:
 
         def is_watching(self) -> bool: ...
 
+        def watch_stats(self) -> dict[str, Any]: ...
+
     def _plugin_error(self, package_id: str, status: Any) -> str:
         messages: list[str] = []
         if status is not None and status.last_error:
@@ -161,11 +163,12 @@ class RuntimeQueryMixin:
                 "extensions": self._plugin_extensions_locked(plugin_id),
                 "capabilities": capabilities,
                 "health": self._manager.health(),
+                "watcher": self.watch_stats(),
                 "problems": [],
             }
 
     def health(self) -> dict[str, Any]:
-        """宿主健康快照：插件计数 / 顺序 / 错误 / 轮询状态 / 管理器健康。"""
+        """宿主健康快照：插件计数 / 顺序 / 错误 / 轮询状态与统计 / 管理器健康。"""
 
         with self._lock:
             self._discover_locked()
@@ -181,6 +184,7 @@ class RuntimeQueryMixin:
                 "ok": not problems and counts["errors"] == 0,
                 "root": str(self._root),
                 "watching": self.is_watching(),
+                "watcher": self.watch_stats(),
                 "order": list(self._order),
                 "counts": counts,
                 "plugins": plugins,

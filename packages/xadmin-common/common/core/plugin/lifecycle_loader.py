@@ -14,11 +14,12 @@
 
 模块导入使用 ``importlib.util.spec_from_file_location`` + 每次递增 generation 的
 唯一模块名（``_xadmin_runtime_plugin_<id>_<generation>``），保证热更新重新读取磁盘
-代码且不污染其他版本；入口模块以独立 package 形式执行（带 ``__path__`` 指向入口目录），
-并把入口目录 / 插件根目录在加载期间临时加入 ``sys.path``，因此同目录辅助模块的
-``from .helper import ...`` 与 ``import helper`` 都能在进程内与子进程解析；已导入的
-辅助模块随生成模块一起在卸载 / 重载时清理（绝对导入的顶层模块按对象身份清理，避免
-新版本同名辅助模块被旧版本卸载误删）。加载时把入口源码文本挂在模块属性
+代码且不污染其他版本；入口模块以独立 package 形式执行（带 ``__path__`` 指向入口目录）。
+导入通过 :class:`~common.core.plugin.lifecycle_imports.PluginImportContext` 在私有模块
+命名空间内解析同目录 / 插件根辅助模块（``from .helper import ...`` 与 ``import helper``
+均可用）：不修改全局 ``sys.path`` / ``sys.meta_path``，插件目录不暴露给宿主其他线程，
+也不与宿主或其他插件的同名顶层模块串扰，且不写 ``.pyc``。已导入的私有辅助模块随生成
+模块一起在卸载 / 重载时按前缀清理。加载时把入口源码文本挂在模块属性
 ``MODULE_SOURCE_ATTR`` 上，供热切换回滚按源码快照重建全新 generation 模块。
 """
 
@@ -34,6 +35,7 @@ from pathlib import Path
 from typing import Any, cast
 
 from common.core.plugin.lifecycle_errors import PluginLoadError
+from common.core.plugin.lifecycle_imports import PluginImportContext
 
 #: 默认入口文件名
 PLUGIN_MODULE_FILENAME = "plugin.py"
@@ -45,14 +47,12 @@ RUNTIME_MODULE_PREFIX = "_xadmin_runtime_plugin_"
 MODULE_SOURCE_ATTR = "__xadmin_plugin_source__"
 #: 快照加载时挂在模块上的物化临时目录属性名（卸载时清理）
 MODULE_SNAPSHOT_DIR_ATTR = "__xadmin_snapshot_dir__"
-#: 加载时挂在模块上的所属 package id / 顶层辅助模块属性名
+#: 加载时挂在模块上的所属 package id / 私有辅助模块属性名
 _MODULE_PACKAGE_ATTR = "__xadmin_plugin_package_id__"
 _MODULE_HELPERS_ATTR = "__xadmin_plugin_helpers__"
 
-#: 导入隔离状态（按 package 记录绝对导入的顶层辅助模块；按模块记录对象身份）
+#: 导入隔离锁（私有命名空间唯一，串行化同一进程内的插件加载）
 _IMPORT_LOCK = threading.RLock()
-_PACKAGE_MODULES: dict[str, list[str]] = {}
-_MODULE_HELPERS: dict[str, list[tuple[str, types.ModuleType]]] = {}
 
 
 def module_name_for(package_id: str, generation: int) -> str:
@@ -102,76 +102,12 @@ def _drop_sys_modules(module_name: str) -> int:
     return len(names)
 
 
-def _drop_name_tree(name: str) -> int:
-    return _drop_sys_modules(name)
-
-
-def _module_under(module: object, dirs: list[Path]) -> bool:
-    """模块文件 / 包路径是否位于给定插件目录下（辅助模块识别与冲突清理）。"""
-    candidates: list[str] = []
-    file_value = getattr(module, "__file__", None)
-    if isinstance(file_value, str) and file_value:
-        candidates.append(file_value)
-    path_value = getattr(module, "__path__", None)
-    if path_value:
-        try:
-            candidates.extend(str(item) for item in path_value)
-        except TypeError:
-            pass
-    if not candidates:
-        return False
-    for candidate in candidates:
-        try:
-            resolved = Path(candidate).resolve()
-        except OSError:
-            continue
-        for directory in dirs:
-            try:
-                if resolved.is_relative_to(directory.resolve()):
-                    return True
-            except OSError:
-                continue
-    return False
-
-
-def _pop_package_modules(package_id: str, search_dirs: list[Path]) -> dict[str, types.ModuleType]:
-    """弹出上一版本该插件导入的顶层辅助模块（保留对象供失败恢复）。"""
-    saved: dict[str, types.ModuleType] = {}
-    for name in list(_PACKAGE_MODULES.get(package_id, ())):
-        module = sys.modules.pop(name, None)
-        if module is not None:
-            saved[name] = module
-    for name, module in list(sys.modules.items()):
-        if name in saved or name.startswith(RUNTIME_MODULE_PREFIX):
-            continue
-        if _module_under(module, search_dirs):
-            saved[name] = sys.modules.pop(name)
-    return saved
-
-
-def _collect_new_modules(before: set[str], search_dirs: list[Path]) -> list[str]:
-    helpers: list[str] = []
-    for name, module in list(sys.modules.items()):
-        if name in before or name.startswith(RUNTIME_MODULE_PREFIX):
-            continue
-        if _module_under(module, search_dirs):
-            helpers.append(name)
-    return sorted(helpers)
-
-
-def _restore_failed_load(
-    package_id: str,
-    module_name: str,
-    saved: dict[str, types.ModuleType],
-    old_tracked: list[str],
-    new_helper_names: list[str],
-) -> None:
-    _drop_sys_modules(module_name)
-    for name in new_helper_names:
-        _drop_name_tree(name)
-    sys.modules.update(saved)
-    _PACKAGE_MODULES[package_id] = old_tracked
-    _MODULE_HELPERS.pop(module_name, None)
+def _private_module_names(module_name: str) -> list[str]:
+    return [
+        name
+        for name in sys.modules
+        if (name == module_name or name.startswith(f"{module_name}.")) and name != module_name
+    ]
 
 
 def load_plugin_module(
@@ -196,15 +132,8 @@ def load_plugin_module(
     for directory in (path.parent, root):
         if directory not in search_dirs:
             search_dirs.append(directory)
+    context = PluginImportContext(package_id, module_name, path, search_dirs)
     with _IMPORT_LOCK:
-        old_tracked = list(_PACKAGE_MODULES.get(package_id, ()))
-        saved = _pop_package_modules(package_id, search_dirs)
-        before = set(sys.modules)
-        inserted = [str(directory) for directory in search_dirs if str(directory) not in sys.path]
-        sys.path[0:0] = inserted
-        previous_dont_write_bytecode = sys.dont_write_bytecode
-        sys.dont_write_bytecode = True
-        restored = False
         try:
             try:
                 text = source if source is not None else path.read_text(encoding="utf-8")
@@ -218,52 +147,36 @@ def load_plugin_module(
             if spec is None or spec.loader is None:
                 raise PluginLoadError(package_id, f"无法创建模块规范：{path}", stage="import")
             module = importlib.util.module_from_spec(spec)
+            module.__dict__["__builtins__"] = context.custom_builtins()
             sys.modules[module_name] = module
             try:
                 exec(compile(text, str(path), "exec"), module.__dict__)  # noqa: S102 插件源码按约定动态加载
             except Exception as exc:  # noqa: BLE001 第三方插件模块导入边界：统一包装为可回滚的加载失败
-                helpers = _collect_new_modules(before, search_dirs)
-                _restore_failed_load(package_id, module_name, saved, old_tracked, helpers)
-                restored = True
+                _drop_sys_modules(module_name)
+                context.cleanup()
                 raise PluginLoadError(
                     package_id,
                     f"模块 {path} 导入失败：{type(exc).__name__}: {exc}",
                     stage="import",
                 ) from exc
-            helpers = _collect_new_modules(before, search_dirs)
-            helper_objects = [(name, sys.modules[name]) for name in helpers if name in sys.modules]
-            _MODULE_HELPERS[module_name] = helper_objects
-            _PACKAGE_MODULES[package_id] = helpers
+            helpers = tuple(_private_module_names(module_name))
             setattr(module, MODULE_SOURCE_ATTR, text)
             setattr(module, _MODULE_PACKAGE_ATTR, package_id)
-            setattr(module, _MODULE_HELPERS_ATTR, tuple(helpers))
+            setattr(module, _MODULE_HELPERS_ATTR, helpers)
             return module
         except BaseException:
-            if not restored:
-                _restore_failed_load(
-                    package_id, module_name, saved, old_tracked, _collect_new_modules(before, search_dirs)
-                )
+            _drop_sys_modules(module_name)
+            context.cleanup()
             raise
-        finally:
-            sys.dont_write_bytecode = previous_dont_write_bytecode
-            for text_entry in inserted:
-                try:
-                    sys.path.remove(text_entry)
-                except ValueError:
-                    pass
 
 
 def unload_plugin_module(module_name: str) -> int:
-    """移除生成模块及其子模块 / 辅助模块缓存，并清理快照临时目录（幂等；返回移除数）。"""
+    """移除生成模块及其私有子模块 / 辅助模块缓存，并清理快照临时目录（幂等；返回移除数）。"""
     if not module_name:
         return 0
     module = sys.modules.get(module_name)
     snapshot_dir = getattr(module, MODULE_SNAPSHOT_DIR_ATTR, "") if module is not None else ""
     removed = _drop_sys_modules(module_name)
-    with _IMPORT_LOCK:
-        for name, helper in _MODULE_HELPERS.pop(module_name, []):
-            if sys.modules.get(name) is helper:
-                removed += _drop_name_tree(name)
     if isinstance(snapshot_dir, str) and snapshot_dir:
         from common.core.plugin.lifecycle_snapshot_store import cleanup_snapshot_dir
 

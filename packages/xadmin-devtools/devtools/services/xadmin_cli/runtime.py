@@ -143,6 +143,14 @@ def _health_lines(data: dict[str, Any]) -> list[str]:
     manager = data.get("manager") or {}
     manager_counts = manager.get("counts") or {}
     lines.append(f"  管理器插件数：{manager_counts.get('total', 0)}")
+    watcher = data.get("watcher") or {}
+    interval = watcher.get("interval")
+    lines.append(
+        f"  轮询统计：间隔 {f'{interval}s' if interval is not None else '-'}，"
+        f"polls {watcher.get('polls', 0)}，变化 {watcher.get('changes', 0)}，"
+        f"重载 {watcher.get('reloads', 0)}，同步 {watcher.get('syncs', 0)}，"
+        f"失败 {watcher.get('failures', 0)}"
+    )
     return lines
 
 
