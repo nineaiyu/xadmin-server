@@ -309,6 +309,7 @@ uv run python manage.py xadmin runtime upgrade /tmp/my_notes-0.2.0.xadminpkg --j
 | **本文** `plugin-quickstart.md` | 三步接入指南：模板创建 → 本地调试 → 安装/托管启用、权限沙箱、热更新与排障 | 第一次接入 / 新插件起手 |
 | [plugin-15min.md](plugin-15min.md) | **15 分钟全流程**：装包落库、`generate_crud --plugin`、前端页、审批终态回写、AI 受限动作、仓外插件安装与回滚 | 需要完整 CRUD / 业务模板 / 上架 |
 | [plugin-development.md](plugin-development.md) | **机制与边界**：契约注入、应用级扩展点、模块声明与六层裁剪、发行预设、种子决策树 | 要理解「为什么这么设计」 |
+| [plugin-limitations-and-roadmap.md](plugin-limitations-and-roadmap.md) | **已知限制、验证边界与遗留待办**：能力边界、专项实机验证结论、待决策项与复跑命令 | 评估限制 / 查未验证面与待办 |
 | [plugin-framework.md](../architecture/plugin-framework.md) | **架构设计**：内核五层、关键流程、安全边界、兼容策略 | 二次开发框架 / 排障定位层 |
 | [plugin-api-reference.md](plugin-api-reference.md) / [plugin-api-reference-lifecycle.md](plugin-api-reference-lifecycle.md) / [plugin-api-reference-cli.md](plugin-api-reference-cli.md) / [plugin-api-reference-frontend.md](plugin-api-reference-frontend.md) | **API 与命令参考**（四篇）：后端 SDK 签名、沙箱 / 权限 / 清单 / 问题码；生命周期、隔离导入、持久 worker 与全文件快照；CLI（含独立 `xadmin-cli`）、HTTP 管理端点、环境变量 / watcher 指标与浸泡脚本；前端 `@xadmin/sdk`、取消语义、词条与动态扩展点 | 查参数 / 查签名 / 查错误码 |
 | [recipes.md](recipes.md) / [secondary-dev-quickref.md](secondary-dev-quickref.md) | 逐条任务处方 / 场景到权威入口索引 | 做具体改造时 |

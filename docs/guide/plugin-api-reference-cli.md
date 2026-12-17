@@ -2,7 +2,8 @@
 
 > 插件运行时框架的**命令行、HTTP 管理端点、环境变量与 watcher 浸泡脚本**参考，签名 / 字段 / 问题码以代码为准。
 > 后端 SDK 核心见 [plugin-api-reference.md](plugin-api-reference.md)；前端 SDK 见 [plugin-api-reference-frontend.md](plugin-api-reference-frontend.md)；
-> 架构与流程见 [plugin-framework.md](../architecture/plugin-framework.md)；上手见 [plugin-quickstart.md](plugin-quickstart.md)。
+> 架构与流程见 [plugin-framework.md](../architecture/plugin-framework.md)；上手见 [plugin-quickstart.md](plugin-quickstart.md)；
+> 能力边界、专项验证与遗留待办见 [plugin-limitations-and-roadmap.md](plugin-limitations-and-roadmap.md)。
 
 ## 一、CLI 参考
 

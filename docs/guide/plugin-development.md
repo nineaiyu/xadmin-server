@@ -230,8 +230,8 @@ pytest 与 `migrate` / `test` / `xadmin` / `load_init_json` 等管理命令自�
 **watcher 浸泡脚本**：`python scripts/plugin_runtime_watch_soak.py`（参数见 [CLI 参考 §三](plugin-api-reference-cli.md#三watcher-浸泡脚本)）循环
 「原子替换 `plugin.py` 热更新 → 每 5 轮状态文件停启用 → 每 7 轮手动 reload」，校验扩展值 / 状态 / 模块数 / watcher 线程 / 内存；
 脚本 `workers` 参数（1~16）派生 N 个独立 watcher 子进程共享同一根并汇总收敛结果 / 最差指标；退出码 0=全绿。
-**实测**：1 秒轮询 120 秒单进程 `cycles=85`；3 进程共享根 60 秒 `cycles=1032`、`failures=0`、全部收敛且无模块 / 线程泄漏
-（0.05 秒轮询单进程 60 秒 `cycles=255`）。**局限**：未覆盖天级驻留与子进程插件；轮询非 inotify。
+**实测**：单进程 1 秒轮询 120 秒 `cycles=85`；3 进程共享根 60 秒 `cycles=1032`、0 失败（其余见 CLI 参考 §三）。
+**局限**：未覆盖天级驻留与子进程插件；轮询非 inotify（验证与待办见下方链接页）。
 
 **前端 runtime 扩展摘要**：`reloadRuntimeExtension(id, options?)` 取索引最高版本或 `options.manifest`，失败保留旧版本，同 id 串行；
 `unloadRuntimeExtension` / `resetRuntimeExtensions` 递增代次，使在途 / 排队操作返回 `{ok:false, code:"XADM-EXT-009", cancelled:true}` 且无副作用；
@@ -240,7 +240,7 @@ pytest 与 `migrate` / `test` / `xadmin` / `load_init_json` 等管理命令自�
 （`options.timeoutMs` 可覆盖），失败 / 超时 / 冲突保留旧词条，取消时中止在途请求且不写入。全量导出与签名见
 [前端 SDK API 参考](plugin-api-reference-frontend.md)；宿主接入默认关闭（`VITE_RUNTIME_EXTENSIONS=1` 时拉取索引加载）。
 
-**客观限制**：
+**客观限制**（专项验证与遗留待办见 [plugin-limitations-and-roadmap.md](plugin-limitations-and-roadmap.md)）：
 
 | 边界 / 限制 | 说明与处置 |
 | --- | --- |

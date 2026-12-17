@@ -334,17 +334,19 @@ discovered ──load──▶ loaded ──enable──▶ enabled ──disabl
 
 ## 四、安全边界与已知限制
 
+> 边界、验证结论与遗留待办见 [plugin-limitations-and-roadmap.md](../guide/plugin-limitations-and-roadmap.md)。
+
 | 边界 / 限制 | 说明 |
 | --- | --- |
 | 进程内超时不能强杀线程 | 超时 `cancel()` 并立即返回，Python 线程无法强制终止；并发名额在任务真正结束时归还 |
 | 子进程硬超时与平台限制 | 一次性 `SubprocessSandbox` 超时 `kill` 回收；持久 worker 超时 POSIX 按进程组 `SIGKILL`，非 POSIX 仅 `proc.kill()`；资源限制 best-effort（POSIX `RLIMIT_AS` / `RLIMIT_CPU`，0 不设） |
 | 子进程模式下的回调 | 清单 `sandbox.mode` 为 `subprocess` 时，运行时管理器**不在进程内导入** `plugin.py`；`on_load`/`on_enable`/`on_disable`/`on_unload`/`handle_hook` 经**持久 worker**执行（同启用周期复用进程 / 模块状态，`disable` / `unload` 关闭，再次 `enable` 新 `generation` / `pid`），超时强杀、POSIX 资源限制生效；`register(ctx)` 不调用且不支持宿主 `PluginContext` 注册面，需注册能力用 `inprocess` |
-| 快照与临时目录 | 快照含插件根全部常规文件（`.py` 文本 + 资源 bytes；单文件 2 MB / 1000 个 / 总 16 MB 上限；跳过隐藏 / 缓存 / 符号链接 / 快照目录）；物化到 `tempfile.mkdtemp(prefix="xadmin_plugin_snapshot_")`，不写入插件源码目录；成功切换 / 卸载清理，重复失败不泄漏 |
-| 官方包隐式权限 | `kind == "official"` 策略层授予 `*`（兼容内置官方包）；第三方包仅清单 `permissions` + 宿主 `trusted_permissions` |
+| 快照与临时目录 | 快照含插件根全部常规文件（`.py` 文本 + 资源 bytes；单文件 2 MB / 1000 个 / 总 16 MB 上限；跳过隐藏 / 缓存 / 符号链接 / 快照目录）；物化到独立临时目录（不写入插件源码目录），成功切换 / 卸载清理 |
+| 官方包隐式权限 | `kind == "official"` 策略层授予 `*`；第三方包仅清单 `permissions` + 宿主 `trusted_permissions` |
 | 权限拒绝 | fail-closed：`XADM-PKG-410`；宿主上下文直接放行；`dev_mode` 不自动提权 |
 | 清单校验 | 登记 / 加载 / 热更新 / 归档安装前均校验清单（含 `permissions` / `sandbox`）；未知字段拒收（`XADM-PKG-102`） |
 | 归档与签名 | `.xadminpkg` 安装前校验条目路径安全、sbom/校验和、清单兼容与可选 Ed25519 签名；解包写入临时目录后原子替换，失败不破坏旧目录 |
-| 启动期热加载默认开启 | watcher 为 daemon 线程（默认 1s 轮询 + ±10% 抖动，根目录不存在时空转），`atexit` 停止；`XADMIN_PLUGIN_RUNTIME_WATCH=0` 可关闭，pytest 与管理命令自动跳过 |
+| 启动期热加载默认开启 | watcher 为 daemon 线程（1s 轮询 + ±10% 抖动），`atexit` 停止；`XADMIN_PLUGIN_RUNTIME_WATCH=0` 可关闭，pytest 与管理命令自动跳过 |
 | 状态文件容错 | 损坏 / 缺失回退空启用列表；写入失败返回 `XADM-PKG-409` 并回滚；未知 id 保留 |
 | 前端 runtime 扩展 | 清单严格白名单、安全相对路径、同源 URL、SHA-256 校验和；热重载失败保留旧版本；同 id 串行；外部 `options.signal` / 卸载 / 重置取消返回 `XADM-EXT-009` 且无副作用、取消不堵塞队列 |
 

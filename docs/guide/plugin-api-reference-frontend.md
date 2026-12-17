@@ -3,7 +3,8 @@
 > 前端插件 SDK（`@xadmin/sdk`，兼容别名 `@/sdk/plugin`）的**全量导出、runtime 扩展协议、热重载 / 代次取消、
 > runtime 词条与动态扩展点**参考；类型与行为以源码为准（门面文件 `xadmin-client/src/sdk/plugin/index.ts`）。
 > 后端 SDK 见 [plugin-api-reference.md](plugin-api-reference.md)；CLI / HTTP 见 [plugin-api-reference-cli.md](plugin-api-reference-cli.md)；
-> 页面侧约定见 `xadmin-client/src/extensions/README.md`。
+> 页面侧约定见 `xadmin-client/src/extensions/README.md`；能力边界与遗留待办见
+> [plugin-limitations-and-roadmap.md](plugin-limitations-and-roadmap.md)（§1.6 前端取消与词条边界）。
 
 ## 一、导入面与导出清单
 
