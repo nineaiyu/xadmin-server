@@ -365,6 +365,38 @@ def test_bad_sign_key_reports_403(tmp_path):
     assert json.loads(stdout)["problems"][0]["code"] == "XADM-PKG-403"
 
 
+def test_signed_archive_tamper_detection(tmp_path):
+    package = _make_package(tmp_path / "pkg")
+    keys = _write_keypair(tmp_path)
+    signed = tmp_path / "signed.xadminpkg"
+
+    code, _stdout, _stderr = _run(
+        "package", "build", str(package), "--output", str(signed), "--sign-key", str(keys["private_raw"]), "--json"
+    )
+    assert code == 0
+
+    tampered_file = _rewrite_zip(
+        signed, tmp_path / "tampered-file.xadminpkg", lambda entries: entries.__setitem__("files/app.py", b"evil\n")
+    )
+    code, stdout, _stderr = _run("package", "verify", str(tampered_file), "--key", str(keys["public_raw"]), "--json")
+    assert code == 1
+    payload = json.loads(stdout)
+    assert payload["ok"] is False
+    assert payload["signature_ok"] is True
+    assert "XADM-PKG-402" in {item["code"] for item in payload["problems"]}
+
+    def tamper_signature(entries):
+        entries["signature.ed25519"] = b"AAAA" + entries["signature.ed25519"][4:]
+
+    tampered_sig = _rewrite_zip(signed, tmp_path / "tampered-sig.xadminpkg", tamper_signature)
+    code, stdout, _stderr = _run("package", "verify", str(tampered_sig), "--key", str(keys["public_raw"]), "--json")
+    assert code == 1
+    payload = json.loads(stdout)
+    assert payload["ok"] is False
+    assert payload["signature_ok"] is False
+    assert payload["problems"][0]["code"] == "XADM-PKG-403"
+
+
 def test_bad_manifest_and_missing_input_codes(tmp_path):
     output = tmp_path / "demo.xadminpkg"
 
