@@ -225,49 +225,75 @@ Django 内置键中的身份、媒体与本地化配置（密钥、用户模型�
 
 - 顶层只允许 `version` / `entries`，`entries` 为非空数组；条目只允许 `key` / `type` /
   `title` / `description` / `default` / `enum` / `secret` / `requiresRestart` / `env` /
-  `module`，未知字段、重复 `key` 一律拒绝（`XADM-PKG-102`）。
+  `module` / `configKey`，未知字段、重复 `key`、重复存储键映射一律拒绝（`XADM-PKG-102`）。
 - `key` 支持存量键（`^[A-Z][A-Z0-9_]*$`）或新增键的点分形式
   `<package>.<module>.<key>`；`type` 取 `string` / `integer` / `number` / `boolean` /
   `array` / `object`。
+- `configKey`（可选）仅用于点分新键：声明其对应的存量扁平存储键（必须匹配存量键形态且已在
+  `seeds/manifest.json` 的 `config_keys` 或内核 settings 契约登记）；存量条目本身即存储键，
+  不得用 `configKey` 指向其他键。运行期读写始终落在存储键（`entry.storage_key`），Schema
+  检索同时接受 `key` 与 `configKey`（别名兼容）。
 - `default` 必须匹配 `type`（布尔不算整数，`number` 拒绝 `NaN` / `Infinity`）；
   `enum` 必须是非空且无重复的同类值数组，存在 `default` 时须落在 `enum` 内。
 - `secret` 表示敏感配置（运行期掩码）；`requiresRestart` 表示变更是否需重启进程；
   `env` 为同名环境变量名（`^[A-Z][A-Z0-9_]*$`，按宿主 `Config` 的环境变量兜底口径）；
-  `module` 必须是清单 `modules` 中已声明的模块 id。
+  `module` 必须是清单 `modules` 中已声明的模块 id（未声明模块的包留空）。
 
 清单校验接入 `validate_package_manifest` / `validate_package_registry`（启动期官方包加载、
 `xadmin package validate`、`xadmin package list` 同源）：声明了 `backend.settingsSchema` 时校验
 路径安全（`XADM-PKG-105`）、文件存在且为合法 JSON（`XADM-PKG-101`）、Schema 结构合法
-（`XADM-PKG-102`）、存量键必须出现在包 `seeds/manifest.json` 的 `config_keys` 或内核
+（`XADM-PKG-102`）、存储键必须出现在包 `seeds/manifest.json` 的 `config_keys` 或内核
 settings 契约中、条目 `module` 必须在清单模块内（后两者 `XADM-PKG-102`）。
-`xadmin package show <id> --json` 新增只读字段 `settings_schema`（含 `path` / `version` /
-`count` / `entries` 摘要；无声明为 `null`），人类输出同步显示「配置Schema」行。
+`xadmin package show <id> --json` 与 `xadmin package settings <id> --json` 均透出只读
+`settings_schema` 摘要（含 `path` / `version` / `count` / `entries`；无声明为 `null`）。
 
-运行期读取（复用既有缓存与凭据链路）：
+运行期读写（复用既有缓存与凭据链路）：
 
 ```python
 from common.core.package import get_package_setting, load_package_settings_schema
+from system.contracts import read_package_setting, save_package_setting
 
 schema = load_package_settings_schema(manifest)
 limit = get_package_setting(schema, "FILE_UPLOAD_SIZE", strict=False)  # 类型/枚举收敛，坏值回落默认
 masked = get_package_setting(schema, "FILE_S3_SECRET_KEY", mask_secret=True)  # 敏感键出口掩码
+save_package_setting(schema, "FILE_STORAGE_BACKEND", "s3")  # 按 Schema 校验后写 SystemConfig
 ```
 
-- `get_package_setting` 默认经 `SysConfig.get_value(key, default)` 读取（享受既有缓存与
-  DB 行覆盖、敏感字段解密链路）；值不符合类型/枚举时默认告警并回落 Schema 默认值，
-  `strict=True` 抛 `SettingValueError`；`mask_secret=True` 时 `secret` 条目返回掩码
-  （命中 `SENSITIVE_SETTING_KEYS` 的键走既有 `mask_sensitive_config_value`，其余用同一
-  `MASK` 占位）。
+- `get_package_setting` 默认经 `SysConfig.get_value(entry.storage_key, default)` 读取（享受既有
+  缓存与 DB 行覆盖、敏感字段解密链路），入参可写 Schema `key` 或存量 `configKey` 别名；
+  值不符合类型/枚举时默认告警并回落 Schema 默认值，`strict=True` 抛 `SettingValueError`；
+  `mask_secret=True` 时 `secret` 条目返回掩码（命中 `SENSITIVE_SETTING_KEYS` 的存储键走既有
+  `mask_sensitive_config_value`，其余用同一 `MASK` 占位）。
 - `validate_setting_value(entry, value)` / `mask_setting_value(entry, value)` 供调用方单独
-  做值校验与掩码；`package_settings_schema_summary(manifest)` 返回只读元数据摘要。
+  做值校验与掩码；`package_settings_schema_summary(manifest)` 返回只读元数据摘要；
+  `list_package_settings_schemas()` 列出全部声明 Schema 的包摘要（供后台按 Schema 渲染/CLI）；
+  `diagnose_setting_key_mappings()` 只读诊断点分新键与存量键的映射冲突 / 未建别名存量键。
+- `system.contracts.save_package_setting` / `read_package_setting` 是配置写入与读取服务入口：
+  写前按 Schema 类型与枚举收敛，再走 `save_system_config_value`（`SystemConfigSerializer`
+  校验 / 敏感键加密 / `SysConfig` 缓存失效同源），不新建第二套存储；未声明 Schema 的键拒绝。
 
-**试点包 `file`**：`file/xadmin.json` 声明 `backend.settingsSchema: "settings.schema.json"`，
-`file/settings.schema.json` 覆盖 `file/seeds/manifest.json` 声明的全部 22 个配置键（默认值与
-`server/conf/settings_defaults_product.py` 的 `Config.defaults` 一致；`FILE_S3_ACCESS_KEY` /
-`FILE_S3_SECRET_KEY` 标记 `secret: true` 并对应既有 `SENSITIVE_SETTING_KEYS`；这些键均经
-`SysConfig` 缓存或存储委托指纹动态生效，故 `requiresRestart` 均为 `false`；`env` 为同名
-环境变量兜底）。后续新增配置键按 `<package>.<module>.<key>` 命名，存量键不重命名、不迁移，
-Schema 直接以原键映射。守护测试见 `tests/unit/common/test_package_settings_schema.py`。
+**官方包全量覆盖**：8 个声明了 `config_keys` 的官方包均已提供 `settings.schema.json`（**合计 68 键**），并在
+`xadmin.json` 的 `backend.settingsSchema` 声明——`file`（22 键，`core_file`）、`identity`
+（11 键，`core_auth` / `core_open_credential` / `scim`）、`approval`（10 键，`approval` /
+`approval_flow`）、`system`（9 键，`core_config` / `ops` / `search`）、`task`（7 键，
+`task_center`）、`audit`（4 键，`core_log`）、`message`（3 键，`chat`）、`settings`（2 键，
+包未声明模块故 `module` 留空）。默认值与 `Config.defaults`（`WEB_SITE_CONFIG` 取
+`settings/seeds/systemconfig.json` 种子默认对象）一致，`secret` 与 `SENSITIVE_SETTING_KEYS`
+严格一致，所有键均经 `SysConfig` 缓存 / 存储委托指纹动态生效故 `requiresRestart: false`，
+`env` 为同名环境变量兜底（`WEB_SITE_CONFIG` 无 `SysConfig` property，不设 `env`）。
+其余 10 个官方包（`ai` / `captcha` / `dataset` / `demo` / `demo_seed` / `devtools` /
+`integrations` / `mfa` / `notifications` / `open_platform`）在 `seeds/manifest.json` 未声明
+`config_keys`，不提供 Schema；其配置仍走既有 `Setting` / `SysConfig` 机制（豁免清单见守护
+测试 `tests/unit/common/test_package_settings_schema_official.py`）。
+
+**键命名与存量兼容**：存量配置键（如 `FILE_UPLOAD_SIZE`）不重命名、不迁移数据库行，Schema
+直接以原键映射；新增配置键按 `<package>.<module>.<key>` 点分命名，落地到既有存储键时用
+`configKey` 声明别名（无 `configKey` 的点分键视为新存储键）。`xadmin package settings
+[<id>] [--json]` 只读输出各包 Schema 条目与键映射诊断：`mappings`（点分键 → `configKey`）、
+`new_keys`、`legacy_without_alias`（尚未建立点分别名的存量键，仅供迁移规划）、`conflicts`
+（同一存储键被重复映射 / 别名未登记 / Schema 加载失败）。诊断不修改任何配置或数据库行。
+守护测试见 `tests/unit/common/test_package_settings_schema.py` 与
+`tests/unit/common/test_package_settings_schema_official.py`。
 
 ## 六、前端贡献声明与前端模块清单单源
 

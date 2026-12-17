@@ -16,6 +16,12 @@
 管理员在 `系统设置 → 开放平台` 配置 SCIM 与第三方登录（见
 [open-platform-console.md](../architecture/open-platform-console.md)）。
 
+实现归属：开放平台（API 应用 / OAuth 授权码 / 凭证签发 / 出站 Webhook）代码位于
+`packages/xadmin-open-platform/open_platform`（无模型 app，模型仍留 `identity`/`task`）；
+跨域调用统一经 `open_platform.contracts`（如 `emit_webhook_event`、`issue_access_token`），
+`task.contracts` / `task.services` 保留兼容再导出；旧 `identity.services.{open_platform,open_oauth,token_issue}`
+与 `task.utils.webhook` shim 已移除。
+
 ## 2. 快速开始（client-credentials）
 
 1. 平台管理员在 `集成管理 → API 应用` 创建应用，登记：

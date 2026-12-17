@@ -16,6 +16,11 @@
 | 第三方登录 | 系统设置 → 开放平台 → 第三方登录 | `SystemConfig.OAUTH_PROVIDERS` | 同一份 `validate_providers` + 字段级加密 |
 | 已授权应用 | 系统设置 → 开放平台 → 已授权应用（管理员审计）/ 账户设置 → 已授权应用（用户自助） | `OAuthRefreshToken` / `PersonalAccessToken` | 撤销动作（不新增配置写路径） |
 
+开放平台协议实现（API 应用 / OAuth 授权码 / 凭证签发 / 出站 Webhook）归属
+`packages/xadmin-open-platform/open_platform`；SCIM 与第三方登录仍属 `identity`
+（`settings/views/scim.py`、`settings/views/oauth.py`，见 §2/§3）。模型保留在
+`identity`/`task`，跨域消费统一经 `open_platform.contracts`。
+
 ## 2. SCIM 页签
 
 - 字段：`SCIM_ENABLED` / `SCIM_TOKEN` / `SCIM_RATE_LIMIT` / `SCIM_DEFAULT_ROLE_CODE`；

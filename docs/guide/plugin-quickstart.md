@@ -4,8 +4,9 @@
 > 本文是「最短闭环」；完整 CRUD / 审批 / AI 模板与发布流程见 [plugin-15min.md](plugin-15min.md)，
 > 机制与边界见 [plugin-development.md](plugin-development.md)，
 > 架构设计见 [plugin-framework.md](../architecture/plugin-framework.md)，
-> 全量 API 见 [plugin-api-reference.md](plugin-api-reference.md)，CLI / HTTP 管理端点与环境变量见
-> [plugin-api-reference-cli.md](plugin-api-reference-cli.md)，前端 SDK 见 [plugin-api-reference-frontend.md](plugin-api-reference-frontend.md)。
+> 全量 API 见 [plugin-api-reference.md](plugin-api-reference.md) 与 [plugin-api-reference-lifecycle.md](plugin-api-reference-lifecycle.md)，
+> CLI / HTTP 管理端点与环境变量见 [plugin-api-reference-cli.md](plugin-api-reference-cli.md)，前端 SDK 见
+> [plugin-api-reference-frontend.md](plugin-api-reference-frontend.md)。
 
 ## 零、前置条件（约 1 分钟）
 
@@ -17,7 +18,7 @@
 | 前端仓 | 与后端同工作区（同级 `xadmin-client`），否则 `--frontend-root` 或 `XADMIN_CLIENT_DIR` | `ls ../xadmin-client/package.json` |
 
 以下命令默认在 `xadmin-server/` 目录执行；用 `uv run python manage.py xadmin ...` 或已安装的 `xadmin ...`
-console script（两者共用同一实现与参数解析）。`xadmin package create` 把 `my-notes` / `my_notes` 归一为：
+console script（由独立分发包 `xadmin-cli` 唯一声明，实现与 `manage.py xadmin` 同源）。`xadmin package create` 把 `my-notes` / `my_notes` 归一为：
 包 id `my_notes`、组件名 `MyNotes`、前端目录 `my-notes`，缺省输出到 `plugins/my-notes`。
 
 ## 一、三步主路径
@@ -309,5 +310,5 @@ uv run python manage.py xadmin runtime upgrade /tmp/my_notes-0.2.0.xadminpkg --j
 | [plugin-15min.md](plugin-15min.md) | **15 分钟全流程**：装包落库、`generate_crud --plugin`、前端页、审批终态回写、AI 受限动作、仓外插件安装与回滚 | 需要完整 CRUD / 业务模板 / 上架 |
 | [plugin-development.md](plugin-development.md) | **机制与边界**：契约注入、应用级扩展点、模块声明与六层裁剪、发行预设、种子决策树 | 要理解「为什么这么设计」 |
 | [plugin-framework.md](../architecture/plugin-framework.md) | **架构设计**：内核五层、关键流程、安全边界、兼容策略 | 二次开发框架 / 排障定位层 |
-| [plugin-api-reference.md](plugin-api-reference.md) / [plugin-api-reference-cli.md](plugin-api-reference-cli.md) / [plugin-api-reference-frontend.md](plugin-api-reference-frontend.md) | **API 与命令参考**（三篇）：后端 SDK 签名与清单 / 问题码；CLI、HTTP 管理端点、环境变量与浸泡脚本；前端 `@xadmin/sdk` runtime 扩展与动态扩展点 | 查参数 / 查签名 / 查错误码 |
+| [plugin-api-reference.md](plugin-api-reference.md) / [plugin-api-reference-lifecycle.md](plugin-api-reference-lifecycle.md) / [plugin-api-reference-cli.md](plugin-api-reference-cli.md) / [plugin-api-reference-frontend.md](plugin-api-reference-frontend.md) | **API 与命令参考**（四篇）：后端 SDK 签名、沙箱 / 权限 / 清单 / 问题码；生命周期、隔离导入、持久 worker 与全文件快照；CLI（含独立 `xadmin-cli`）、HTTP 管理端点、环境变量 / watcher 指标与浸泡脚本；前端 `@xadmin/sdk`、取消语义、词条与动态扩展点 | 查参数 / 查签名 / 查错误码 |
 | [recipes.md](recipes.md) / [secondary-dev-quickref.md](secondary-dev-quickref.md) | 逐条任务处方 / 场景到权威入口索引 | 做具体改造时 |

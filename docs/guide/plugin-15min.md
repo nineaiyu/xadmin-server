@@ -10,15 +10,17 @@
 > 安装/托管，含最小权限与沙箱声明、热更新与排障）；
 > [plugin-framework.md](../architecture/plugin-framework.md) 是**运行时框架架构**（DI 容器 / 扩展点 /
 > 沙箱隔离与熔断降级 / 权限管控 / 生命周期与热更新 / 运行时托管与 watcher）；
-> [plugin-api-reference.md](plugin-api-reference.md) 是**全量 API 与命令参考**（稳定面签名、清单字段、问题码、CLI）；
+> [plugin-api-reference.md](plugin-api-reference.md) 与 [plugin-api-reference-lifecycle.md](plugin-api-reference-lifecycle.md)
+> 是**后端 API 参考**（稳定面签名、清单字段、问题码、生命周期 / 持久 worker / 全文件快照），CLI / HTTP 见
+> [plugin-api-reference-cli.md](plugin-api-reference-cli.md)，前端见 [plugin-api-reference-frontend.md](plugin-api-reference-frontend.md)；
 > [secondary-dev-quickref.md](secondary-dev-quickref.md) 是「场景 → 权威入口」索引；
 > [recipes.md](recipes.md) 是逐条任务处方（加字段 / 加按钮 / 审批 / AI 动作…）。
 >
 > **统一 CLI**：包管理使用 `python manage.py xadmin package create` / `xadmin package install` /
 > `xadmin package list` / `xadmin package validate`，模块管理使用
 > `python manage.py xadmin module list` / `show` / `clear-override`；清单统一为 v2 `xadmin.json`
-> （schemaVersion 2）。`uv sync` 安装后的环境可直接用等价的 `xadmin ...` console script
-> （默认 `DJANGO_SETTINGS_MODULE=server.settings`，`--json` 时 stdout 只输出单个合法 JSON，
+> （schemaVersion 2）。`uv sync` 安装后的环境可直接用等价的 `xadmin ...` console script（由独立分发包
+> `xadmin-cli` 唯一声明，默认 `DJANGO_SETTINGS_MODULE=server.settings`，`--json` 时 stdout 只输出单个合法 JSON，
 > 退出码与 `manage.py xadmin` 一致），容器内仍用 `python manage.py xadmin ...`。
 >
 > **运行时框架新增入口（与既有主路径并行，原命令仍有效）**：

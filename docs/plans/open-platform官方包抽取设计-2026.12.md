@@ -22,7 +22,7 @@
 
 ### 2.1 清单与模块
 
-- `identity/xadmin.json`：`contracts.provides` 14 条（`:14-74`，与 `common/contracts.py` 中提供方 `identity.services` 的名字严格对应，`test_package_official.py:147-154`）；模块 `core_open_credential`（`:103-117`，PAT）、`open_platform`（`:140-161`，optional，depends `core_auth/core_log/core_open_credential/core_rbac`，menus `["IntegrationApiApp"]`，routes `["^/api/identity/api-applications","^/api/identity/open/"]`，`owner:"identity"`）；`backend` apps `["identity"]`/appConfigs `["identity.apps.IdentityConfig"]`/assembly `core`/order `10`（`:182-199`）；`seeds ["seeds"]`。
+- `identity/xadmin.json`：`contracts.provides` 14 条（`:14-74`，与 `common/contracts.py` 的 `identity.services` 提供方名对应，`test_package_official.py:147-154`）；模块 `core_open_credential`（PAT）与 `open_platform`（`:140-161`，optional，depends `core_auth/core_log/core_open_credential/core_rbac`，menus `["IntegrationApiApp"]`，routes `["^/api/identity/api-applications","^/api/identity/open/"]`，`owner:"identity"`）；assembly `core`/order `10`；`seeds ["seeds"]`。
 - `task/xadmin.json`：`contracts.provides` `emit_webhook_event`（`:14-20`）；模块 `webhook`（`:55-75`，optional，depends `core_config/core_notify/core_rbac`，menus `["WebhookSubscription","WebhookDelivery"]`，routes `["^/api/task/webhooks/"]`，`owner:"task"`）；`task_center`（`:25-53`）。
 - 官方清单现状 17 个 official 包、23 个模块（`packages/xadmin-chat/message/xadmin.json`：目录 `xadmin-chat`、app/清单 id=`message`）。
 
@@ -75,7 +75,7 @@
 - 内核消费：`common/core/auth/authentication.py:21,79,145,353,388,420-426`（配额/应用限流/PAT 认证/`apps.get_model("identity","PersonalAccessToken")`/`api_application`）；`common/core/permission.py:26,322`、`permission_pat.py:55`、`throttle.py:126,303,355`（`OAuthClientThrottle`/PAT 限流）、`oplog_recorder.py:13,214-223`、`filter.py:27,292`、`serializers.py:19,146`、`modelset/metadata.py:22,60`。
 - 配置：`server/settings/libs.py:43`；`server/conf/defaults.py:120`+`server/settings/base.py:36`（`WEBHOOK_ALLOW_LOOPBACK`）；`PAT_RATE_LIMIT`/`OUTBOUND_ALLOWED_HOSTS` 见 `settings_defaults_product.py:82,134`、`server/settings/setting.py:409-410`、`common/core/config/conf_security.py:150-171`、`common/settings_contract_entries.py:400`、`common/utils/outbound.py:368-393`。
 - `system`：`system/services/credential.py:68-86`（两个 model 凭据的 app_label `task`/`identity`）；`credential_rotate.py:131`；`system/tasks/__init__.py:45-46`（import `task.webhook_tasks` 注册 beat）、`:155`（PAT 清理）；`migrate_api_prefixes.py:51,66,103`。
-- `audit`/`demo_seed`/脚本/文档：`audit/notifications_alert.py:89-91`（`emit_webhook_event("security.sensitive_operation")`）；`identity/services/open_platform.py:141` 用 `audit.contracts.OperationLog`；`demo_seed/management/commands/seed_demo_content.py:40,44,370`（在 `ALLOWLIST`）；`scripts/open_platform_demo.py`、`check_captcha_coverage.py:40-42`；文档 `docs/open-platform/{README,events}.md`、`docs/architecture/open-platform-console.md`、`模块化与功能裁剪.md:57,64`、`permission.md:24,70-71`、`oauth-login.md`、`scim.md`、`ADR-022/030/039/045/085`、`docs/schema/openapi.json`。
+- `audit`/`demo_seed`/脚本/文档：`audit/notifications_alert.py:89-91`（敏感操作事件）；`identity/services/open_platform.py:141` 用 `audit.contracts.OperationLog`；`demo_seed/.../seed_demo_content.py:40,44,370`（`ALLOWLIST`）；`scripts/open_platform_demo.py`、`check_captcha_coverage.py:40-42`；文档 `docs/open-platform/*`、`docs/architecture/open-platform-console.md`、`模块化与功能裁剪.md`、`permission.md`、`oauth-login.md`、`scim.md`、ADR-022/030/039/045/085、`docs/schema/openapi.json`。
 
 ### 2.5 易混边界（不属于 xadmin-open-platform）
 
@@ -93,7 +93,7 @@
 - `tests/integration/system/test_oauth_authorize.py:172,249,259,270`：`identity.services.open_oauth.consume_authorize_code` patch。
 - `tests/unit/identity/test_oauth_invariants.py:32-33`：`identity.services.open_oauth` 五函数 + 两模型。
 - 其余开放平台：`test_api_grant.py:14,340`、`test_authorized_app.py:6`、`test_credential_revocation.py:7-8`、`test_pat.py:674-686`（`identity.views.open.open.ApiApplicationViewSet`）、`test_core_permission.py:180-182`、`test_seed_demo_commands.py:30,35,146-163`、`test_migrate_api_prefixes.py:13`、`test_ai_action.py:948-965`、`test_ai_mcp_scope.py:13`、`test_password_change_revocation.py:12`。
-- Webhook：`test_webhook_contract.py:11,51-76,153`（`task.services.webhook.delivery.connection`）；`test_webhook_delivery_dispatch.py:15,58,76,123,124,140,280-325`（`task.webhook_tasks._post`/`deliver_webhook`/`dispatch_deliver_webhook`/`sweep_expired_webhook_retries`）；`test_webhook_api.py:20-24,247`（`task.models.webhook.WebhookSubscription.objects`）；`test_api_quota.py:15-16`；`test_credential_api.py:62,148-210`；`test_credential_rotate_service.py:19-46`；`test_approval_flow.py:1208`（`task.services.emit_webhook_event`）。`test_api_application`/`test_oauth_authorize` 的 patch 目标见上。
+- Webhook：`test_webhook_contract.py:11,51-76,153`（`task.services.webhook.delivery.connection`）；`test_webhook_delivery_dispatch.py:15,58,76,123-145,280-331`（`task.webhook_tasks._post`/`deliver_webhook`/`dispatch_deliver_webhook`/`sweep_expired_webhook_retries`）；`test_webhook_api.py:20-24,247`；`test_api_quota.py:15-16`；`test_credential_api.py:62,148-210`；`test_credential_rotate_service.py:19-46`；`test_approval_flow.py:1208`；`test_api_application`/`test_oauth_authorize` patch 目标见上。
 - 模块/包/种子守卫：`test_module_seed.py:66,78,129,175`；`test_modules.py:293,299-338,474-484`；`test_xadmin_module_cli.py:256`；`test_package_official.py:29,90-154,168-202`（17 包/23 模块/`apps==(id,)`/`_class_name`/core 顺序/`provides`）；`test_seed_manifest_coverage.py:50-56`；`test_module_dependencies.py:46-54`；`test_app_contracts_reexport.py:14-28,59-107`；`test_dependency_manifest.py:49-57`。
 
 ## 3. 目标包布局与清单设计
@@ -132,7 +132,7 @@ packages/xadmin-open-platform/
 }
 ```
 
-阶段 2：`modules` 放入从 `identity`/`task` 迁来的 `open_platform`、`webhook` 声明（字段照抄，`owner` 改 `open_platform`）；`seeds` 改 `["seeds"]`（`test_package_official.py:142-145`）。`contracts.provides` 保持 `[]` 合规：`test_package_official.py:147-154` 要求 `provides` 精确等于 `common/contracts._CONTRACT_PROVIDERS` 中提供方前缀归属该包的名字，而应用级 `*.contracts` 导出远多于白名单（如 `identity.contracts` ~50 个、清单只列 14 个）。`requires` 留空避免包级依赖环。类名必须 `OpenPlatformConfig`（`_class_name("open_platform")`，`test_package_official.py:32-37,115`）。`order=45` 位于 task(40) 与 system(50) 之间，无模型不影响迁移顺序。
+阶段 2：`modules` 放入从 `identity`/`task` 迁来的 `open_platform`、`webhook` 声明（字段照抄，`owner` 改 `open_platform`）；`seeds` 改 `["seeds"]`（`test_package_official.py:142-145`）。`contracts.provides` 须精确等于 `_CONTRACT_PROVIDERS` 中提供方归属该包的名字，`requires` 留空避免依赖环；类名 `OpenPlatformConfig`（`test_package_official.py:32-37,115`）。`order=45` 位于 task(40) 与 system(50) 之间。
 
 ### 3.3 工作区与运行期接入清单（阶段 1 必改）
 
@@ -245,7 +245,7 @@ common.contracts（提供方路径阶段 0~1 不动）──> identity.services 
   只断言非空）——建议改 `open_platform` 反映归属，若要求字面不变可保留旧值（无运行期/门禁影响）。
   模块总数仍 23；`order=45` 会使两模块排到 `task_center` 后、system 模块前（`test_package_official.py:158-168`
   按清单排序推导，不需写死顺序；要最小化顺序变化可 order=41 或阶段 3 再搬声明）。
-- `oauth_server` 模块**首批不新增**：现 `open_platform` 的 routes 已含 `^/api/identity/open/`（覆盖 `open/oauth/*`）；新增模块需改 23→24 的多处断言与模块文档表，且裁剪语义要抉择（收窄 `open_platform` 正则并让 `oauth_server` 依赖它会使停用前置模块保留依赖方启动 fail-fast；保留宽正则再叠加 `oauth_server: ["^/api/identity/open/oauth/"]` 即方案 A，可单停 OAuth 端点且旧停用语义不变）。建议列为阶段 3 可选增量单独立项。
+- `oauth_server` 模块**首批不新增**：现 `open_platform` 的 routes 已含 `^/api/identity/open/`（覆盖 `open/oauth/*`）；新增模块需改 23→24 的多处断言与模块文档表，且裁剪语义要抉择（收窄正则并依赖前置模块会致停机 fail-fast；保留宽正则再叠加 `oauth_server: ["^/api/identity/open/oauth/"]` 即方案 A，可单停 OAuth 端点且旧停用语义不变）。建议列为阶段 3 可选增量单独立项。
 
 ## 6. 模型与迁移不变量边界、`oauth_server` / `webhook` 拆出
 
@@ -311,7 +311,7 @@ common.contracts（提供方路径阶段 0~1 不动）──> identity.services 
 | 风险 | 触发点 | 应对 |
 | --- | --- | --- |
 | 循环导入 | `common.contracts`→`identity.services`→`open_platform.contracts`→`identity.contracts`→模型；实现双迁回环 | `contracts.py` 顶层零业务 import；服务函数内惰性取模型；阶段 1 `api_grant` 留 identity、依赖单向；空进程导入顺序测试 |
-| 测试 patch 路径失效 | `identity.services.open_platform.hmac.compare_digest`、`identity.services.open_oauth.consume_authorize_code`、`task.webhook_tasks._post/deliver_webhook/dispatch_deliver_webhook`、`task.services.webhook.delivery.connection`、`identity.views.open.open.ApiApplicationViewSet`、`task.services.emit_webhook_event`、`task.models.webhook.WebhookSubscription.objects` | 函数名 patch 指向实现模块（shim 属性 patch 不可靠）；模型 patch 不改；按 §2.6 逐项验收 |
+| 测试 patch 路径失效 | §2.6 所列旧路径（HMAC/授权码/任务/连接/视图/事件/模型） | 函数名 patch 指向实现模块；模型 patch 不改；按 §2.6 逐项验收 |
 | 权限/菜单归属漂移 | §5.2 前缀缺口；`--update-seed` 回写旧层；页面众数落平台层 | 阶段 2 前置裸前缀+精确匹配修正并补单测；`row_owners`/`--dry-run` 缺口 0；`--update-seed` diff 为空 |
 | 模块裁剪回归 | 声明搬迁/新增、routes 重叠/依赖变化、预设 core/standard/full | 阶段 2 只搬声明不改字段；模块/裁剪/CLI 用例全绿；`oauth_server` 单独评审 |
 | AI 动作声明 | 声明留原 app 或两处重复致 `ImproperlyConfigured`；`doctor` 报警 | 按 key 拆 `open_platform/ai_declarations.py` 并删旧；键名/path/`modules` 不变；跑 `test_ai_action`/`doctor` |
@@ -327,5 +327,12 @@ common.contracts（提供方路径阶段 0~1 不动）──> identity.services 
 - 实施前复核 `git -C xadmin-server status --short`（不覆盖他人改动）与基线：`xadmin package validate`（17 包）、
   `xadmin module list`（23 模块）、`load_init_json --check`、`makemigrations --check --dry-run`。
 - 阶段 0：`check_cross_app_imports.py`、`check_package_dependencies.py`、`ruff`、`mypy`、§7.1 定向 pytest。
-- 阶段 1/2 追加：`uv run pytest -n auto`、`check_file_length.py`、`check_function_length.py`、`check_broad_exceptions.py`、`check_cache_keys.py --strict`、`check_task_acks.py`、`check_menu_titles.py`、`check_i18n_catalog.py`、`check_ledger_ids.py`、§7.2/7.3 迁移/种子/模块/包校验与容器冒烟。
+- 阶段 1/2 追加：`uv run pytest -n auto`、`check_file_length.py`、`check_function_length.py`、`check_broad_exceptions.py`、`check_cache_keys.py --strict`、`check_task_acks.py`、`check_menu_titles.py`、`check_i18n_catalog.py`、`check_ledger_ids.py`、迁移/种子/模块/包校验与容器冒烟。
 - 本次文档门禁：`check_doc_index.py`、`check_doc_paths.py`、`check_doc_size.py`、`check_doc_facts.py`、`check_docs_site_nav.py`。
+
+## 10. 阶段 3 执行状态（2026-12-17）
+
+- 清理 shim：`identity/services/{open_platform,open_oauth,token_issue}.py`、`task/utils/webhook.py` 移入 `_delete/20261217-open-platform-phase3/`；调用方改从 `open_platform.contracts` 导入；`task.contracts`/`task.services` 保留兼容（`is` 恒等）。
+- 契约切换：`common/contracts._CONTRACT_PROVIDERS["emit_webhook_event"]` 切至 `open_platform.contracts` 并同步 `CONTRACT_SEAMS`；`open_platform/xadmin.json` provides 登记 `emit_webhook_event@1`，`task/xadmin.json` provides 清空；`apply_grant_*`/`publish_api_quota_warning` 仍留 `identity`。
+- `oauth_server` 按 §5.5 方案 A 单独立项，不新增模块（23 不变）；活跃文档已无旧 shim 路径。
+- 验证：定向 pytest、`xadmin package validate --json`（18/0）、`xadmin module list`（23）、`makemigrations --check --dry-run`、`load_init_json --check`、ruff/mypy/check_* 通过。

@@ -12,6 +12,14 @@
 扩展代码只允许三类导入（`pnpm check:extension-boundary`）：扩展目录内相对路径、`@xadmin/sdk`（或 `@/sdk/plugin`）、
 白名单共享依赖（`vue`、`vue-router`、`pinia`、`element-plus`、`@element-plus/icons-vue`）。
 
+**独立分发包（`xadmin-client/packages/xadmin-sdk/`）**：同名 npm 包 `@xadmin/sdk`（`version 1.0.0`、`type: module`、
+`exports` / `types` / `files`、`sideEffects: false`，`vue` 为可选 peer）。`pnpm build:sdk`（`scripts/build-sdk-package.mjs`）
+从宿主门面导出面生成入口 `src/index.ts`（显式再导出、不复制实现），产出 `dist/index.js`（ESM）与 `dist/index.d.ts`
+（含 `defineExtension` / `invokeExtensionPoint` / `reloadRuntimeExtension` 等全部稳定符号）；宿主耦合模块（`@/...`）与
+共享运行时（`vue` 等）构建时外置，不把 Vue / Element Plus / 宿主业务代码打入包体，产物 `dist/` 不入库。
+`pnpm check:sdk` 校验包清单与入口是否与宿主门面同步；宿主内 `@xadmin/sdk` 别名与运行时 import map 保持原样，
+扩展产物应继续把 `@xadmin/sdk` 置为 external。
+
 **门面导出（只增不删）**：
 
 | 分组 | 导出名 |
@@ -25,10 +33,22 @@
 | 动态扩展点 | `defineExtensionPoint`、`registerExtensionPoint`、`unregisterExtensionPoint`、`getExtensionPointContributions`、`invokeExtensionPoint`（类型 `ExtensionPointDefinition`、`ExtensionPointContribution`、`ResolvedExtensionPointContribution`、`ExtensionPointHandler`、`ExtensionPointAdapter`、`ExtensionPointAdapterContext`、`ExtensionPointInvokeResult`、`ExtensionPointInvokeSuccess`、`ExtensionPointInvokeError`） |
 | runtime 扩展加载器 | `parseRuntimeExtensionManifest`、`loadRuntimeExtension`、`reloadRuntimeExtension`、`unloadRuntimeExtension`、`resetRuntimeExtensions`、`getLoadedRuntimeExtension`、`isRuntimeExtensionLoaded`、`listLoadedRuntimeExtensions`、`listRuntimeExtensions`（类型 `RuntimeExtensionManifest`、`RuntimeExtensionSignature`、`RuntimeExtensionLoadOptions`、`RuntimeExtensionReloadOptions`、`RuntimeExtensionLoadResult`、`LoadedRuntimeExtension`） |
 
-**模块级导出（`xadmin-client/src/sdk/plugin/runtime.ts` 再导出，不在门面清单内）**：`RUNTIME_EXTENSION_ERROR_CODES`、
-`RuntimeExtensionError`、`RuntimeExtensionErrorCode`、`RUNTIME_EXTENSION_ID_PATTERN`、`RUNTIME_EXTENSION_VERSION_PATTERN`、
-`DEFAULT_RUNTIME_EXTENSION_BASE_URL`（`"/api/xadmin/extensions"`）、`DEFAULT_RUNTIME_EXTENSION_TIMEOUT_MS`（`15000`）、
-`normalizeRuntimeExtensionBaseUrl`、`resolveRuntimeExtensionAssetUrl`。
+**模块级导出（不在门面清单内，深路径导入属实现路径）**：
+- `xadmin-client/src/sdk/plugin/runtime.ts` 再导出：`RUNTIME_EXTENSION_ERROR_CODES`、`RuntimeExtensionError`、
+  `RuntimeExtensionErrorCode`、`RUNTIME_EXTENSION_ID_PATTERN`、`RUNTIME_EXTENSION_VERSION_PATTERN`、
+  `DEFAULT_RUNTIME_EXTENSION_BASE_URL`（`"/api/xadmin/extensions"`）、`DEFAULT_RUNTIME_EXTENSION_TIMEOUT_MS`（`15000`）、
+  `normalizeRuntimeExtensionBaseUrl`、`resolveRuntimeExtensionAssetUrl`、`cancelRuntimeExtensionOperations`、
+  `cancelAllRuntimeExtensionOperations`、`createRuntimeExtensionCancelScope`、`enqueueRuntimeExtensionTask`。
+- `xadmin-client/src/sdk/plugin/runtimeCancellation.ts`：`createRuntimeExtensionCancelScope`、`enqueueRuntimeExtensionTask`、
+  `cancelRuntimeExtensionOperations`、`cancelAllRuntimeExtensionOperations`（及类型 `RuntimeExtensionCancelScope` /
+  `RuntimeExtensionTaskContext`）；`runtimeLoader.ts` 亦再导出同一组取消函数。
+- `xadmin-client/src/sdk/plugin/runtimeAbort.ts`：`createLinkedAbortScope`、`raceWithCancellation`、`abortSignalPromise`
+  与 `LinkedAbortScope` 类型（请求级 AbortController 与取消竞速内部辅助）。
+- `xadmin-client/src/plugins/runtimeExtensionLocales.ts`：`DEFAULT_RUNTIME_EXTENSION_LOCALE_TIMEOUT_MS`（`5000`）与
+  `syncRuntimeExtensionLocales`（见 §四）。
+
+**门面导出核对**：`xadmin-client/src/sdk/plugin/index.ts` 当前导出与上表一致；取消辅助、错误码常量与词条 API 均
+**未**进入门面（保持深路径说明，不擅自扩大稳定面）。
 
 ## 二、runtime 扩展：清单、加载、热重载与取消
 
@@ -66,14 +86,16 @@
 | `XADM-EXT-006` | 入口默认导出定义非法（缺默认导出、`defineExtension` 失败、id / version 与清单不一致） |
 | `XADM-EXT-007` | 注册或样式注入冲突（同 id 非 runtime 扩展已注册、注册 / 样式失败） |
 | `XADM-EXT-008` | 单阶段超时（拉取 / 解析 / 校验 / 动态加载） |
-| `XADM-EXT-009` | 操作因扩展卸载 / 重置而失效（代次过期），结果已丢弃且无任何副作用（`cancelled: true`） |
+| `XADM-EXT-009` | 操作因扩展卸载 / 重置（代次过期）或外部 `options.signal` 中止而取消，结果已丢弃且无任何副作用（`cancelled: true`） |
 
 **结果形状 `RuntimeExtensionLoadResult`**：`{ok, id, version, definition?, code?, error?, cancelled?}`；失败时 `code` 为 `XADM-EXT-xxx`，
 `XADM-EXT-009` 时 `cancelled = true`。加载 / 重载**不向顶层抛错**，所有失败转为该结果。
 
 **选项 `RuntimeExtensionLoadOptions`**：`baseUrl`（默认 `/api/xadmin/extensions`）、`fetchImpl`（默认 `globalThis.fetch`）、
 `loadModule`（默认 `import(url)`）、`verifyChecksums`（默认 `true`）、`injectStyle`、`removeStyle`、`hostVersion`（默认 `"5.1.1"`）、
-`sdkVersion`（默认 `PLUGIN_SDK_VERSION` = `"1"`）、`timeoutMs`（默认 `15000`，单阶段超时；负数 / 非有限值回退默认）。
+`sdkVersion`（默认 `PLUGIN_SDK_VERSION` = `"1"`）、`timeoutMs`（默认 `15000`，单阶段超时；负数 / 非有限值回退默认）、
+`signal`（可选外部 `AbortSignal`：已中止或后续中止时操作尽快返回 `{ok:false, code:"XADM-EXT-009", cancelled:true}`，
+不提交注册 / 样式 / 词条 / 已加载表，旧版本保持可用）。
 `RuntimeExtensionReloadOptions` 额外含 `manifest`（已知目标清单时跳过索引拉取，仍走完整校验）。
 
 `loadRuntimeExtension(manifest, options?)` 流程：清单解析 → 按 id 入串行队列 → host/sdk 兼容检查 → URL 解析 →
@@ -94,10 +116,21 @@
 | `listLoadedRuntimeExtensions` | `() -> LoadedRuntimeExtension[]`；按 id 升序，仅当前生效版本，返回副本 |
 | `listRuntimeExtensions` | `() -> Array<{id, version, manifest}>`；按 id 升序轻量快照 |
 
-**代次取消（`XADM-EXT-009`）语义**：每个 id 维护独立代次 + 全局代次；任务入队时捕获当前代次，在开始前、每个异步阶段后、
-注册前、提交样式 / 表前、返回前校验。`unloadRuntimeExtension(id)` 使该 id 此前在途 / 排队操作全部失效，`resetRuntimeExtensions()`
-使所有操作失效；失效任务返回 `{ok: false, id, version, code: "XADM-EXT-009", cancelled: true, error: "扩展操作已取消：..."}`，
-**不注册、不写样式、不写已加载表、不写词条**；卸载之后入队的新操作按新代次正常执行。
+**代次取消与外部信号（`XADM-EXT-009`）语义**：每个 id 维护独立代次 + 全局代次；任务入队时捕获当前代次与外部
+`options.signal`，在开始前、每个异步阶段后、注册前、提交样式 / 表前、返回前校验。`unloadRuntimeExtension(id)` 使该 id 此前
+在途 / 排队操作全部失效，`resetRuntimeExtensions()` 使所有操作失效，外部 `options.signal` 中止使该次操作失效；失效任务返回
+`{ok: false, id, version, code: "XADM-EXT-009", cancelled: true, error: "扩展操作已取消：..."}`，**不注册、不写样式、不写已加载表、
+不写词条**，旧版本与旧词条保留；取消后不再等待前序未结束的 Promise。卸载 / 中止之后入队的新操作按新代次正常执行。
+
+**取消实现与队列行为（`runtimeAbort.ts` / `runtimeCancellation.ts`）**：
+
+- 每个取消作用域创建请求级 `AbortController`（`createLinkedAbortScope` 链接外部 / 任务级信号，兼容无 `AbortSignal.any` 环境；
+  运行时无 `AbortController` 时降级为空操作，退回按代次丢弃结果）并把其 `signal` 传给 `fetch` / 内部请求，外部中止可中止在途网络请求。
+- `raceWithCancellation(task, cancelled, createCancelError)` 让任务与取消信号竞速：取消先到以取消错误拒绝，同时**吸收被放弃任务的
+  后续 rejection**（不产生未处理 Promise rejection）；`abortSignalPromise` 把信号转成一次性取消 Promise。
+- **队列不悬挂**：同 id 任务按 FIFO 队列串行；若前序任务已取消则跳过等待；若当前任务 / 外部信号在排队或等待期间取消，立即结束并返回
+  取消结果而**不等待前序永不 resolve 的 Promise**；**永不 resolve 的 `loadModule` 在取消后立即结束且不堵塞后续操作**（已有守护单测）。
+  重载时前序取消作用域失效，后续同 id 操作按新代次正常进入队列。
 
 ## 三、扩展贡献与动态扩展点
 
@@ -153,7 +186,8 @@ runtime 扩展词条由宿主侧管理，**不属于 `@xadmin/sdk` 门面导出*
 
 | 模块 / 导出 | 签名 / 行为 |
 | --- | --- |
-| `xadmin-client/src/plugins/runtimeExtensionLocales.ts` → `syncRuntimeExtensionLocales` | `(manifest, options?: {baseUrl?, fetchImpl?, isCancelled?}) -> Promise<boolean>`；按清单 `locales` 逐个 `fetch` JSON 并校验为普通对象后**原子替换**该扩展词条；清单未声明 `locales` 时清空该扩展旧词条；任一语言拉取失败 / 注册冲突只 `console.warn` 并保留旧词条；`isCancelled?.()` 为真时不写入任何词条并返回 `false` |
+| `xadmin-client/src/plugins/runtimeExtensionLocales.ts` → `syncRuntimeExtensionLocales` | `(manifest, options?: {baseUrl?, fetchImpl?, timeoutMs?, signal?, isCancelled?}) -> Promise<boolean>`；按清单 `locales` 逐个 `fetch` JSON 并校验为普通对象后**原子替换**该扩展词条；清单未声明 `locales` 时清空该扩展旧词条；任一语言拉取失败 / 超时 / 注册冲突只 `console.warn` 并保留旧词条；`isCancelled?.()` 或 `signal.aborted` 为真时中止在途请求、不写入任何词条并返回 `false` |
+| `xadmin-client/src/plugins/runtimeExtensionLocales.ts` → `DEFAULT_RUNTIME_EXTENSION_LOCALE_TIMEOUT_MS` | 词条 JSON 拉取默认单阶段超时 `5000`（毫秒）；未传 `timeoutMs` 或值非法 / 负数时回落该默认值；传了 `options.timeoutMs` 则复用该值 |
 | `xadmin-client/src/plugins/i18n.ts` → `registerRuntimeExtensionLocale` | `(dir, lang, messages) -> void`；语言归一 `zh-CN` / `zh` → `zh-CN`、`en` → `en`，其它抛错；顶层命名空间与宿主 / 静态扩展 / 已加载模块 / 其它 runtime 扩展冲突 fail-fast；同 dir + 同语言相同内容幂等、不同内容抛冲突错；zh 即时生效，en 未懒加载时先登记、宿主 en 合并时并入 |
 | `xadmin-client/src/plugins/i18n.ts` → `replaceRuntimeExtensionLocales` | `(extensionId, entries: readonly {lang, messages}[]) -> void`；`extensionId` 可传扩展 id 或 `runtime:` 前缀（内部归一到 `runtime:<id>`）；先完整校验（语言 / 词条值 / 顶层键冲突）再原子切换登记表与归属；**仅移除该扩展注入且归属未变的键**（宿主 / 其它扩展同名键不受影响）；按语言刷新 i18n 语料与响应式版本（en 仅在宿主 en 已加载时写入，否则只登记）；校验失败不留下变更 |
 | `xadmin-client/src/plugins/i18n.ts` → `unregisterRuntimeExtensionLocales` | `(extensionId) -> void`；等价 `replaceRuntimeExtensionLocales(extensionId, [])`，清空该扩展注入的全部词条 |
@@ -173,4 +207,7 @@ runtime 扩展词条由宿主侧管理，**不属于 `@xadmin/sdk` 门面导出*
 - 清单 `signature` 前端只做结构校验（`algorithm="ed25519"`、`keyId`、base64 `value`），**验签以服务端信任策略为准**。
 - 版本兼容：`hostVersion` 默认与前端包版本对齐（当前 `"5.1.1"`），`sdkVersion` 默认 `PLUGIN_SDK_VERSION`；`host` / `sdk` 范围在加载前校验，
   不满足返回 `XADM-EXT-003`。
-- 超时：`timeoutMs` 为**单阶段**超时（拉取资源、读取响应体、校验和、动态加载解析、索引拉取均有各自计时），非整个加载总时长。
+- 超时：`timeoutMs` 为**单阶段**超时（拉取资源、读取响应体、校验和、动态加载解析、索引拉取均有各自计时），非整个加载总时长；
+  `loadRuntimeExtension` / `reloadRuntimeExtension` 默认 `15000`，`runtimeExtensionLocales` 未指定时默认 `5000`（`options.timeoutMs` 可覆盖两者）。
+- 取消：`options.signal` 中止或 `unloadRuntimeExtension` / `resetRuntimeExtensions` 触发代次取消时返回 `XADM-EXT-009`（`cancelled: true`），
+  不提交状态、保留旧版本与旧词条；在途请求通过链接后的 `AbortController.signal` 中止，永不 resolve 的 `loadModule` 取消后立即结束不堵塞队列。

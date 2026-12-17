@@ -69,8 +69,10 @@ python manage.py load_init_json
 
 ### 统一 CLI 独立入口（`xadmin`）
 
-宿主按 `uv sync` 安装依赖后，`xadmin` 是可执行的 console script（由 `xadmin-devtools` 的
-`pyproject.toml` 提供，入口模块 `packages/xadmin-devtools/devtools/services/xadmin_cli/entrypoint.py`），
+`uv sync` 后 `xadmin` 是可执行 console script：由独立工作区成员 `packages/xadmin-cli`（分发名 `xadmin-cli`，
+薄入口 `xadmin_cli.entrypoint:main`）**唯一声明**并依赖 `xadmin-devtools`（CLI 实现
+`packages/xadmin-devtools/devtools/services/xadmin_cli/entrypoint.py`）；`xadmin-devtools` 不再声明同名 script。
+可离线构建：在 `packages/xadmin-cli` 下执行 `uv build`（wheel 只含 `xadmin_cli` 入口包与 `entry_points.txt`）。
 与 `python manage.py xadmin ...` **共用同一命令实现与参数解析**：
 
 - 子命令一致：`xadmin package ...` / `xadmin module ...` / `xadmin distro ...` / `xadmin runtime ...` / `xadmin dev ...`；
@@ -117,12 +119,10 @@ GUI 适配层 `devtools/services/codegen/gui.py` 直接实例化 CLI 命令类
 
 ### 后端稳定命名空间 `xadmin.sdk`
 
-- 位置：`packages/xadmin-common/xadmin/sdk/__init__.py`，随 `xadmin-common` wheel 分发，
-  并携带 `packages/xadmin-common/xadmin/py.typed` 类型标记（PEP 561）。
-- 它是 `common.plugin_sdk` 的命名空间门面：每个导出名与 `common.plugin_sdk` 的同名对象
-  **同一引用**（`is` 判定成立，不复制实现）；按需解析，仅 `import xadmin.sdk` 不提前加载
-  Django 模型与业务域符号。
-- 旧路径 `common.plugin_sdk` 保持可用；新插件代码建议统一从 `xadmin.sdk` 导入：
+- 位置：`packages/xadmin-common/xadmin/sdk/__init__.py`（随 `xadmin-common` wheel 分发，带
+  `packages/xadmin-common/xadmin/py.typed` PEP 561 标记）；是 `common.plugin_sdk` 的命名空间门面：导出名与
+  `common.plugin_sdk` 同名对象**同一引用**（`is` 成立）、按需解析（仅 `import` 不加载 Django 模型与业务域符号）。
+- 旧路径 `common.plugin_sdk` 仍可用；新插件代码建议统一从 `xadmin.sdk` 导入：
 
 ```python
 from xadmin.sdk import BaseModelSet, BaseModelSerializer, DbAuditModel, capability
@@ -135,25 +135,17 @@ from xadmin.sdk import BaseModelSet, BaseModelSerializer, DbAuditModel, capabili
 
 ```python
 from pathlib import Path
+from xadmin.testing import assert_package_manifest, assert_package_registry
 
-from xadmin.testing import assert_package_manifest, assert_package_registry, build_test_registry
+ROOT = Path(__file__).parents[1] / "xadmin.json"
 
 
 def test_manifest():
-    manifest = assert_package_manifest(
-        Path(__file__).parents[1] / "xadmin.json",
-        host_version="5.1.1",
-        sdk_backend_version="1",
-    )
-    assert manifest.id == "my-notes"
+    assert assert_package_manifest(ROOT, host_version="5.1.1", sdk_backend_version="1").id == "my-notes"
 
 
 def test_registry():
-    assert_package_registry(
-        [Path(__file__).parents[1] / "xadmin.json"],
-        host_version="5.1.1",
-        sdk_backend_version="1",
-    )
+    assert_package_registry([ROOT], host_version="5.1.1", sdk_backend_version="1")
 ```
 
 | 助手 | 行为 |
@@ -162,8 +154,7 @@ def test_registry():
 | `build_test_registry(manifests, source="test", registered=True)` | 把清单列表组装成 `PackageRecord` 注册表（不校验、不触库） |
 | `assert_package_registry(entries, host_version="", sdk_backend_version="")` | 组装并校验注册表（重复 id / 依赖缺失 / 模块环 / 契约冲突），通过返回记录列表 |
 
-版本参数留空时跳过对应版本区间比对（与内核 `validate_package_manifest` 同口径），
-不隐式读取宿主 settings。
+版本参数留空时跳过对应区间比对（与内核 `validate_package_manifest` 同口径），不隐式读取宿主 settings。
 
 ### 前端 `@xadmin/sdk`（兼容别名 `@/sdk/plugin`）
 
@@ -174,11 +165,15 @@ def test_registry():
   与 `@/sdk/plugin`，其余导入仍禁止穿透宿主内部路径；
 - 新插件前端页面推荐从 `@xadmin/sdk` 导入（`RePlusPage` / `BaseApi` / `defineExtension` /
   `loadRuntimeExtension` 等），既有页面继续使用 `@/sdk/plugin` 无需改动。
+- 独立分发包在 `xadmin-client/packages/xadmin-sdk/`（`@xadmin/sdk`，ESM + `.d.ts`）：`pnpm build:sdk`
+  从宿主门面导出面生成入口并构建 `dist/`（宿主耦合模块与 `vue` 等运行时外置），`pnpm check:sdk` 做同步门禁；
+  产物 `dist/` 不入库，导出清单见 [前端 SDK API 参考](plugin-api-reference-frontend.md)。
 - 约定与边界细节见 `xadmin-client/src/extensions/README.md`。
 
 ### 插件运行时框架（DI / 扩展点 / 沙箱 / 权限 / 生命周期 / 热更新 / 运行时托管）
 
-`xadmin.sdk` / `common.plugin_sdk` 提供生产级插件运行时框架稳定面；全量签名 / 字段 / 问题码见 [plugin-api-reference.md](plugin-api-reference.md)，
+`xadmin.sdk` / `common.plugin_sdk` 提供生产级插件运行时框架稳定面；全量签名 / 字段 / 问题码见
+[plugin-api-reference.md](plugin-api-reference.md) 与 [生命周期与上下文 API](plugin-api-reference-lifecycle.md)，
 CLI / HTTP / 浸泡脚本见 [plugin-api-reference-cli.md](plugin-api-reference-cli.md)，前端 SDK 见 [plugin-api-reference-frontend.md](plugin-api-reference-frontend.md)，
 分层架构与流程见 [plugin-framework.md](../architecture/plugin-framework.md)。
 
@@ -188,74 +183,72 @@ CLI / HTTP / 浸泡脚本见 [plugin-api-reference-cli.md](plugin-api-reference-
 | 扩展点与标准目录 | `get_extension_registry`、`ExtensionPointRegistry`（含 `remove_point`）、`ExtensionPointSpec` / `ExtensionContribution`、`STANDARD_EXTENSION_POINTS` 与 9 个标准点常量 |
 | 沙箱隔离与熔断降级 | `SandboxPolicy`、`SandboxResult`、`CircuitBreaker`、`InProcessSandbox`、`SubprocessSandbox`、`SandboxManager`、`get_sandbox_manager` |
 | 权限管控 | 14 个权限常量、`PluginSecurityContext`、`PermissionPolicy`、`security_scope`、`require_permission`、`permission_guard`、审计回调 |
-| 生命周期与热更新 | `PluginRuntimeManager`、`PluginContext`、`PluginState`、`PluginStatus`（含 `mode` / `callbacks`）、`get_plugin_manager`、生命周期异常族、`resolve_plugin_order` |
-| 托管与管理面（`devtools`） | `RuntimePluginHost`、`XADMIN_PLUGIN_RUNTIME_DIR` / `XADMIN_PLUGIN_RUNTIME_WATCH`、`/api/xadmin/plugins` 8 个端点、`xadmin dev` / `xadmin runtime` |
+| 生命周期与热更新 | `PluginRuntimeManager`、`PluginContext`、`PluginState`、`PluginStatus`（含 `mode` / `callbacks` / `worker`）、`get_plugin_manager`、生命周期异常族、`resolve_plugin_order` |
+| 托管与管理面（`devtools`） | `RuntimePluginHost`、`XADMIN_PLUGIN_RUNTIME_DIR` / `XADMIN_PLUGIN_RUNTIME_WATCH` / `XADMIN_PLUGIN_RUNTIME_WATCH_JITTER`、`watcher` 统计、`/api/xadmin/plugins`、`xadmin dev` / `xadmin runtime` |
 
-**插件作者契约**：`plugin.py` 查找序为 显式 `module` → `<root>/plugin.py` → `<root>/<package-id>/plugin.py` → `<root>/<backend.apps[0]>/plugin.py`
-（均无则声明式插件，无运行时模块）；可选导出 `register(ctx)` / `on_load(ctx)` / `on_enable(ctx)` / `on_disable(ctx)` / `on_unload(ctx)` /
-`handle_hook(event, payload)`。`inprocess` 下模块按唯一 generation 名动态导入为独立 package，
-回调经权限作用域 + 沙箱执行，禁用 / 卸载自动逆序撤销注册。`PluginStatus.callbacks` 记录入口回调名（`inprocess` 取模块可调用导出；
-`subprocess` 取 AST 顶层定义，含 `register` 但子进程模式不调用），装载 / 热切换 / 回滚后刷新、卸载 / 失败清空。
+**插件作者契约与隔离导入**：`plugin.py` 查找序为 显式 `module` → `<root>/plugin.py` → `<root>/<package-id>/plugin.py` → `<root>/<backend.apps[0]>/plugin.py`
+（均无则声明式插件）；可选导出 `register(ctx)` / `on_load(ctx)` / `on_enable(ctx)` / `on_disable(ctx)` / `on_unload(ctx)` /
+`handle_hook(event, payload)`，`inprocess` 回调经权限作用域 + 沙箱执行，禁用 / 卸载逆序撤销注册。
+入口模块以唯一 generation 名 `_xadmin_runtime_plugin_<safe_id>_<generation>` 由 `PluginImportContext` 在**私有命名空间** `compile + exec`
+为独立 package（不写 `.pyc`）：自定义 `__import__` 优先解析插件根 / 入口目录的绝对导入，相对导入在同一私有命名空间解析；
+**不改全局 `sys.path` / `sys.meta_path`**，插件同名顶层模块不与宿主或其他插件共享 `sys.modules`，卸载 / 重载 / 失败按前缀清理。
+**残余边界**：插件内显式 `importlib.import_module(...)` 仍走宿主标准导入。
+`PluginStatus.callbacks`：`inprocess` 取模块可调用导出，`subprocess` 取 AST 顶层定义（含 `register` 但子进程不调用），
+worker 的 `worker["callbacks"]` 不含 `register`；装载 / 热切换 / 回滚后刷新，卸载 / 失败清空。
 
-**全量源码快照回滚**：热重载 / 热更新先暂存新版本（新清单校验、新模块导入 / AST 预检在旧版本运行时完成，失败不触碰旧运行态），
-切换前把旧版本插件根 / 包目录下**全部 `.py`**（入口 + 辅助模块，跳过 `__pycache__` / 隐藏目录）固化为 `ModuleSnapshot`，入口源码优先取内存保留文本；
-装载成功时也固化一份。切换阶段（旧回调 / 清理、新版本装配）失败时清理新产物，把旧不可变快照物化到独立临时目录
-（`tempfile.mkdtemp(prefix="xadmin_plugin_snapshot_")`，保持相对布局）并以 `compile + exec` 重建全新 generation 模块，入口对辅助模块的相对 /
-绝对导入均取快照内容——因此**辅助 `.py` 被改坏、删除或覆盖后回滚，旧版本仍按旧 helper 行为恢复**；`subprocess` 以快照入口执行旧回调。
-快照不可用或回滚再失败才置 `failed`；旧入口语法错误 / 清单损坏时保留旧版本。快照临时目录在后续成功热切换、卸载、`teardown` 时清理
-（清理异常隔离、不阻塞迁移），重复失败只保留一份，成功切换 / 卸载后不残留。
+**全文件快照回滚**：热重载 / 热更新先暂存新版本（校验 / 导入在旧版本运行时完成），切换前固化旧版本插件根**全部常规文件**
+（`.py` 为 `str`、清单 / 配置 / 模板 / 词条 JSON 等资源为 `bytes`；跳过符号链接 / `__pycache__` / `node_modules` / 隐藏项 /
+`xadmin_plugin_snapshot_*` / `.pyc` / `.pyo`；上限单文件 2 MB / 1000 个 / 总 16 MB）。切换失败清理新产物并把快照物化到
+`tempfile.mkdtemp(prefix="xadmin_plugin_snapshot_")` 重建全新 generation 模块（`subprocess` 启动快照目录 worker，`cwd` / `__file__` /
+上下文 `path` 指向快照根），**helper 或资源被改坏 / 删除也按旧内容恢复**；快照不可用或回滚再失败才置 `failed`，成功切换 / 卸载清理。
 
-**`sandbox.mode="subprocess"` 契约**：插件源码**永不导入宿主**，`load` 只做入口 AST 预检（读取 / 语法错误抛 `PluginLoadError(stage="resolve")`）；
-每次回调在独立子进程按入口源码加载执行，仅支持 `on_load` / `on_enable` / `on_disable` / `on_unload` / `handle_hook`（缺入口或该回调视为成功、不派生子进程）。
-**不调用 `register(ctx)`**，不支持宿主 `PluginContext` 的注册面，也无跨回调进程内状态——需注册能力或高频回调用 `inprocess`。
-`on_*` 收只读 JSON 上下文（`package_id` / `version` / `permissions` / `mode` / `path` / `metadata` / `manifest` 摘要 / `sandbox`），
-按签名适配无参调用；`handle_hook(event, payload)` 收事件名与载荷；返回值需 JSON 可序列化（否则父进程得 `str`）。
-超时即 `kill` 并回收子进程（在 `timeoutMs` 附近返回），POSIX 资源限制（`memoryMb` / `cpuSeconds`）best-effort。
-回调异常 / 超时 / 崩溃转 `PluginLoadError`：`load` / `enable` 失败清理置 `failed`，`disable` / `unload` 失败隔离写 `last_error`；
-热切换先物化旧快照、失败回滚到旧快照目录；状态呈 `mode="subprocess"`、`module_name=""`、`module_path` 指向入口或快照入口。
+**`sandbox.mode="subprocess"` 契约（持久 worker）**：源码永不导入宿主（仅 AST 预检）；仅 `on_load` / `on_enable` / `on_disable` /
+`on_unload` / `handle_hook`，**不调用 `register(ctx)`**、无 `PluginContext` 注册面（需注册能力用 `inprocess`）。同启用周期复用持久 worker
+进程与模块对象（跨回调模块级状态保留）：`load` 启动并 `on_load`，`enable` 复用并 `on_enable`，`disable` / `unload` 关闭 worker
+（再次 `enable` 启动新 worker：新 `pid` / `generation`、模块状态重置，`restarts = generation - 1`），`reload` / `update` 启动新 worker、
+失败回滚到旧快照 worker。每次 RPC 受 `timeoutMs` 硬超时：POSIX 按进程组 `SIGKILL`（非 POSIX 仅 `proc.kill()`），超时 / 崩溃 /
+非法输出 / 协议不匹配转失败并置 `failed` 或回滚；`on_*` 收只读 JSON 上下文、`handle_hook(event, payload)` 收载荷，返回值需可 JSON 序列化；
+POSIX 资源限制 best-effort。状态 `mode="subprocess"`、`module_name=""`、`module_path` 指向入口 / 快照入口，
+`PluginStatus.worker = {mode:"persistent", active, alive, pid, generation, restarts, exit_code, callbacks}`（默认 `{}`，`describe()` / `health()` 实时覆盖）。
 
 **扩展点 `remove_point` 与标准点**：`remove_point(point_id, *, remove_contributions=False, allow_standard=False) -> bool` 移除点声明并清理别名 / 适配器；
-未定义返回 `False`，非法 id 抛 `ExtensionPointError`；标准点默认拒绝（`standard_point`），有贡献未传 `remove_contributions=True` 拒绝（`point_has_contributions`）；
-在途 `call` 用快照不受影响。`PluginContext.define_extension_point` 清理时以 `remove_contributions=True, allow_standard=True` 撤销新建点，覆盖既有定义则恢复原定义。
-标准点 9 个：`core.lifecycle.hook`、`core.auth.policy`、`core.search.provider`、`core.data.export_formatter`、`core.notification.channel`、
-`core.ai.action`、`core.approval.biz_renderer`、`core.menu.provider`、`core.http.interceptor`。
+未定义返回 `False`，非法 id 抛 `ExtensionPointError`；标准点默认拒绝（`standard_point`），有贡献未传 `remove_contributions=True` 拒绝
+（`point_has_contributions`）；在途 `call` 用快照不受影响。`PluginContext.define_extension_point` 清理新建点时
+`remove_contributions=True, allow_standard=True`，覆盖既有定义则恢复原定义。标准点 9 个：`core.lifecycle.hook`、`core.auth.policy`、
+`core.search.provider`、`core.data.export_formatter`、`core.notification.channel`、`core.ai.action`、`core.approval.biz_renderer`、
+`core.menu.provider`、`core.http.interceptor`。
 
-**运行时托管与 HTTP 端点**：根目录 = 显式 `root` / `xadmin runtime --dir` > `XADMIN_PLUGIN_RUNTIME_DIR` > `<PROJECT_DIR>/plugins_runtime`；
-启用意图存 `<root>/.runtime-state.json`（原子写、损坏回退空、未知 id 保留）；`RuntimePluginHost.sync()` 按依赖拓扑序对账；归档安装失败不破坏旧目录。
-**watcher 默认开启**：`DevtoolsConfig.ready()` 调 `maybe_start_runtime_watch()` 执行 `sync()` + 后台 daemon 轮询（默认 1 秒）；
-`XADMIN_PLUGIN_RUNTIME_WATCH=0/false/no/off` 关闭；pytest 与 `migrate` / `test` / `xadmin` / `load_init_json` 等管理命令自动跳过（完整清单见 API 参考）；
-`atexit` 停止线程、异常不阻断启动；轮询忽略 `__pycache__` / `.git` / `node_modules` / `*.pyc` / `.DS_Store` / 符号链接，
-变化时同步并重载变更插件、移除已删插件。
-HTTP `/api/xadmin/plugins` 的 8 个端点（权限码挂 `SystemCodeGen`：`list` / `health` / `retrieve` / `enable` / `disable` / `reload` / `install` / `upgrade`）走默认 DRF 鉴权
-（未登录 401、无权限点 403）；权限点手工维护在 `system/seeds/menu.json` 的 `SystemCodeGen` 下（`admin` 默认授予）。
-成功 `code=1000` / 200，失败 `code=1001` + `data.problems[]`；HTTP 映射 `XADM-PKG-301`→404、`409`→409、其余→400（健康端点有问题仍 200）。
-`install` / `upgrade` 为 `multipart` 上传 `file`（`enable` / `force` 真值 `1/true/yes/on`），上限 **20 MB**（`XADMIN_PLUGIN_UPLOAD_MAX_BYTES` 正整数字节覆盖）：
-缺文件 / 空文件 400、超限 413（`XADM-PKG-001`），归档错误 401/402/403→400；`--key` 验签仅 CLI。端点表、载荷字段与错误映射全量见
-[CLI 与 HTTP 管理端点参考](plugin-api-reference-cli.md)。
+**运行时托管、watcher 与 HTTP**：根目录 = 显式 `root` / `xadmin runtime --dir` > `XADMIN_PLUGIN_RUNTIME_DIR` > `<PROJECT_DIR>/plugins_runtime`；
+启用意图存 `<root>/.runtime-state.json`（原子写、损坏回退空、未知 id 保留）；`sync()` 按拓扑序对账；归档安装失败不破坏旧目录。
+watcher 默认开启（`DevtoolsConfig.ready()` 执行 `sync()` + 后台 daemon 轮询，默认 1 秒）：`XADMIN_PLUGIN_RUNTIME_WATCH=0/false/no/off` 关闭，
+pytest 与 `migrate` / `test` / `xadmin` / `load_init_json` 等管理命令自动跳过，`atexit` 停止线程、异常不阻断启动；轮询忽略
+`__pycache__` / `.git` / `node_modules` / `*.pyc` / `.DS_Store` / 符号链接，变化时同步并重载变更插件、移除已删插件。
+`start_watcher(interval, jitter_ratio=None)` 缺省读 `XADMIN_PLUGIN_RUNTIME_WATCH_JITTER`（默认 `0.1`，每轮 ±10%；`0` 关闭）错开多进程扫描；
+`reset_watch_stats()` 清零统计；`health()` / `status()` 的 `watcher` 统计字段与 HTTP `/api/xadmin/plugins` 8 端点（权限码 `SystemCodeGen`、
+默认 DRF 鉴权、20 MB 上传上限、`--key` 验签仅 CLI）全量说明见 [CLI 与 HTTP 管理端点参考](plugin-api-reference-cli.md)。
 
-**watcher 浸泡脚本**：`python scripts/plugin_runtime_watch_soak.py`（临时目录自动创建 / 清理；参数见
-[CLI 参考 §三](plugin-api-reference-cli.md#三watcher-浸泡脚本)）循环「原子替换 `plugin.py` 热更新 → 每 5 轮状态文件停启用 → 每 7 轮手动 reload」，
-校验扩展值 / 状态 / 模块数 / watcher 线程 / 内存；退出码 0=全绿（0 失败、watcher 存活、模块数 1 且增长 0、停后线程 0、清理成功）。
-**60 秒实测**（间隔 0.05s）：`ok=true`、`cycles=255`、`reloads=255`、`state_toggles=51`、`manual_reloads=36`、`failures=0`、模块数 1（增长 0）、
-watcher 线程峰值 1 / 停后 0、内存峰值 166.53 MB、耗时 60.94s、清理成功。**局限**：单进程短时浸泡，不覆盖多 worker / 跨天驻留（未做天级验证）/ 子进程插件；
-轮询为 1 秒级非 inotify；无数据库时 Django 启动日志可能打印连接池告警（脚本不访问数据库，不影响结论）。
+**watcher 浸泡脚本**：`python scripts/plugin_runtime_watch_soak.py`（参数见 [CLI 参考 §三](plugin-api-reference-cli.md#三watcher-浸泡脚本)）循环
+「原子替换 `plugin.py` 热更新 → 每 5 轮状态文件停启用 → 每 7 轮手动 reload」，校验扩展值 / 状态 / 模块数 / watcher 线程 / 内存；
+脚本 `workers` 参数（1~16）派生 N 个独立 watcher 子进程共享同一根并汇总收敛结果 / 最差指标；退出码 0=全绿。
+**实测**：1 秒轮询 120 秒单进程 `cycles=85`；3 进程共享根 60 秒 `cycles=1032`、`failures=0`、全部收敛且无模块 / 线程泄漏
+（0.05 秒轮询单进程 60 秒 `cycles=255`）。**局限**：未覆盖天级驻留与子进程插件；轮询非 inotify。
 
-**前端 runtime 扩展摘要**：`reloadRuntimeExtension(id, options?)` 从 `${baseUrl}/index.json` 取最高版本或 `options.manifest`，完整校验加载，失败保留旧版本，同 id 串行，
-成功后同步替换词条；`unloadRuntimeExtension` / `resetRuntimeExtensions` 递增代次，使在途 / 排队操作返回
-`{ok:false, code:"XADM-EXT-009", cancelled:true}` 且无副作用；`resetRuntimeExtensions` 已正式导出；
-`getLoadedRuntimeExtension` / `isRuntimeExtensionLoaded` / `listLoadedRuntimeExtensions` / `listRuntimeExtensions` 返回只读副本；
-卸载同步注销词条；词条内部 API（`xadmin-client/src/plugins/i18n.ts`）与动态扩展点 API 全量签名见 [前端 SDK API 参考](plugin-api-reference-frontend.md)。
-宿主接入默认关闭，仅 `VITE_RUNTIME_EXTENSIONS=1` 时拉取索引逐个加载，单条失败只告警。
+**前端 runtime 扩展摘要**：`reloadRuntimeExtension(id, options?)` 取索引最高版本或 `options.manifest`，失败保留旧版本，同 id 串行；
+`unloadRuntimeExtension` / `resetRuntimeExtensions` 递增代次，使在途 / 排队操作返回 `{ok:false, code:"XADM-EXT-009", cancelled:true}` 且无副作用；
+外部 `options.signal` 中止同样返回取消且不提交状态、保留旧版本与旧词条。请求经 AbortController 链接信号，`raceWithCancellation`
+吸收被放弃任务的 rejection；**永不 resolve 的 `loadModule` 取消后立即结束且不堵塞后续队列**。词条同步默认单阶段 5000ms 超时
+（`options.timeoutMs` 可覆盖），失败 / 超时 / 冲突保留旧词条，取消时中止在途请求且不写入。全量导出与签名见
+[前端 SDK API 参考](plugin-api-reference-frontend.md)；宿主接入默认关闭（`VITE_RUNTIME_EXTENSIONS=1` 时拉取索引加载）。
 
 **客观限制**：
 
 | 边界 / 限制 | 说明与处置 |
 | --- | --- |
-| 进程内超时不能强杀线程 | `InProcessSandbox` 超时立即返回但无法终止线程，并发名额在任务真正结束时归还；需硬超时选 `subprocess` |
-| 子进程模式无注册面 / 无跨回调状态 | 源码不导入宿主、不调 `register(ctx)`、不能用 `PluginContext`，每次回调独立子进程且仅传 JSON、返回值需可序列化；资源限制 POSIX best-effort；需注册能力或高频回调用 `inprocess` |
-| 宿主导入窗口 | `inprocess` 模块在 load 阶段由宿主导入，模块顶层副作用在宿主进程执行（沙箱包住回调与受控注册面，不隔离顶层代码）；不受信代码用 `subprocess` |
-| 快照 / 上传 / 前端边界 | 快照仅含插件根 `.py`（不含静态资源与外部配置）；HTTP 上传 20 MB 上限、验签仅 CLI；前端只做 `signature` 结构校验，词条顶层命名空间冲突 fail-fast |
-| watcher 轮询 / 多进程 / 浸泡边界 | 每进程各起 watcher、默认 1 秒轮询（非 inotify）；多 worker 各自监听加载；60 秒浸泡仅单进程短时，天级 / 生产长稳未验证 |
+| 进程内超时不能强杀线程 | 超时立即返回但无法终止线程，并发名额在任务真正结束时归还；需硬超时选 `subprocess` |
+| 子进程持久 worker 边界 | 只经 JSON RPC 交互：不调 `register(ctx)`、无 `PluginContext` 注册面，返回值需可序列化；进程组 SIGKILL 与 `rlimit` 仅 POSIX 生效（非 POSIX 退化单进程 kill） |
+| 宿主导入窗口 | `inprocess` 模块在 load 阶段由宿主导入，模块顶层副作用在宿主进程执行（沙箱只包回调与受控注册面）；不受信代码用 `subprocess` |
+| 快照 / 上传 / 前端边界 | 快照含插件根全部常规文件（单文件 2 MB / 1000 个 / 总 16 MB 上限；跳过隐藏 / 缓存 / 符号链接 / 超限）；HTTP 上传 20 MB、验签仅 CLI；前端仅结构校验 `signature` |
+| watcher / 多进程边界 | 每进程独立 watcher、1 秒轮询（非 inotify）+ ±10% 抖动；多进程共享根各自收敛（3 进程 60 秒 0 失败）；天级 / 生产长稳未验证 |
 
 ## 三、契约注入（`register_contract`）
 
@@ -432,11 +425,13 @@ class YourAnonymousAPIView(GenericAPIView):
 
 插件使用宿主 `SystemConfig` / `SysConfig` 配置键时，可在清单 `backend.settingsSchema` 声明
 包根下的 `settings.schema.json`（`version: 1`，`entries` 描述 `key` / `type` / `default` /
-`enum` / `secret` / `requiresRestart` / `env` / `module`），用 `xadmin package validate` 在
-安装/升级前校验声明项与种子 `config_keys`（或内核 settings 契约）一致；`xadmin package show <id> --json`
-透出只读 `settings_schema` 摘要。运行期用 `common.core.package.get_package_setting(schema, key)`
-按 Schema 读取 typed 值并复用既有 `SysConfig` 缓存、敏感键加密/掩码链路；存量键不重命名，
-新增键按 `<package>.<module>.<key>` 命名。完整字段约束与试点（`file/settings.schema.json`）
+`enum` / `secret` / `requiresRestart` / `env` / `module` / `configKey`），用 `xadmin package validate` 在
+安装/升级前校验声明项与种子 `config_keys`（或内核 settings 契约）一致；`xadmin package show <id> --json` 与
+`xadmin package settings [<id>] [--json]` 透出只读 Schema 摘要与键映射诊断（`mappings` / `new_keys` /
+`legacy_without_alias` / `conflicts`）。运行期用 `common.core.package.get_package_setting(schema, key)`（或
+`system.contracts.read_package_setting`）读取 typed 值、`system.contracts.save_package_setting` 按 Schema 校验写入，
+均复用既有 `SysConfig` 缓存与敏感键加密/掩码链路；存量键不重命名、不迁移，新增键按 `<package>.<module>.<key>` 命名
+（`configKey` 可别名到存量键）。8 个声明 `config_keys` 的官方包已全量覆盖（合计 68 键），完整字段约束与清单
 见 [内核包文档 §五](../architecture/kernel-package.md)。
 
 ## 五、功能模块声明与发行预设
@@ -521,8 +516,8 @@ python manage.py xadmin runtime health --json
 | 迁移报依赖缺失 | 插件迁移引用了宿主 app 的中间状态迁移 | 依赖写到宿主**已发布**的迁移上，或改用抽象基类字段 |
 | 周期任务停用后仍在跑 | 装饰器漏写 `module=` | 补 `module="<id>"` 并重启 beat |
 | 子进程模式插件回调里调 `register` 无效 / 缺少 `PluginContext` | `sandbox.mode="subprocess"` 不调用 `register` 且不提供宿主注册面 | 改用 `inprocess`，或把回调收敛为 JSON 上下文 + 返回值 |
-| 热更新失败后旧版本报缺 helper / 行为回退异常 | 旧快照未捕获或磁盘 helper 被删 / 改坏，依赖管理端回滚 | 依赖管理器全量 `.py` 快照回滚；持续失败检查 `last_error` 与快照临时目录 |
-| 前端 runtime 扩展加载返回 `XADM-EXT-009` | 加载 / 重载期间触发了卸载或 `resetRuntimeExtensions`（代次取消） | 属于预期取消，不写任何状态；按需在新代次重新发起加载 |
+| 热更新失败后旧版本报缺 helper / 资源读取失败 | 旧快照未捕获或磁盘 helper / 资源被删 / 改坏 | 依赖管理器全文件快照回滚；持续失败检查 `last_error` 与快照临时目录 |
+| 前端 runtime 扩展加载返回 `XADM-EXT-009` | 加载 / 重载期间触发了卸载、`resetRuntimeExtensions`（代次取消）或外部 `options.signal` 中止 | 属于预期取消，不写任何状态；按需在新代次重新发起加载 |
 
 ## 八、前端页面配套（`xadmin-client/src/extensions/`）
 

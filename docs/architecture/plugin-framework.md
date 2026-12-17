@@ -72,19 +72,22 @@
 | 标准扩展点 | `packages/xadmin-common/common/core/plugin/standard_points.py` | 9 个标准点声明与幂等登记、目录摘要 | `extension_points` |
 | 沙箱原语 | `packages/xadmin-common/common/core/plugin/sandbox_core.py` | `SandboxPolicy` / `SandboxResult` / `CircuitBreaker` / 统计 / 并发闸门 | 仅标准库 |
 | 进程内沙箱 | `packages/xadmin-common/common/core/plugin/sandbox_inprocess.py` | 并发上限、超时、异常归一化、熔断 | `sandbox_core` |
-| 子进程沙箱 | `packages/xadmin-common/common/core/plugin/sandbox_subprocess.py` | 真子进程 JSON 协议、硬超时 kill、POSIX 资源限制；可按 `moduleFile`/`moduleSource` 源码加载目标 | `sandbox_core` |
-| 沙箱子进程入口 | `packages/xadmin-common/common/core/plugin/sandbox_worker.py` | 独立脚本：stdin/stdout JSON 执行 `module:function` 或插件入口源码属性；入口目录/插件根临时入 `sys.path` | 标准库（不经包导入） |
+| 子进程沙箱 | `packages/xadmin-common/common/core/plugin/sandbox_subprocess.py` | **一次性子进程** JSON 协议、硬超时 kill、POSIX 资源限制、按 `moduleFile`/`moduleSource` 源码加载；`record_result` 登记持久 worker 结果 | `sandbox_core` |
+| 沙箱子进程入口 | `packages/xadmin-common/common/core/plugin/sandbox_worker.py` | 一次性脚本：stdin/stdout JSON 执行 `module:function` 或插件入口源码属性（自身进程内调整搜索路径）；生命周期持久 worker 见 `lifecycle_worker*` | 标准库（不经包导入） |
 | 沙箱门面 | `packages/xadmin-common/common/core/plugin/sandbox.py` | 再导出 + `SandboxManager`（按 `plugin_id` 隔离熔断/统计）+ 单例 | 上述沙箱模块 |
 | 权限 | `packages/xadmin-common/common/core/plugin/permissions.py` | 权限常量、安全上下文、`PermissionPolicy`、通配匹配、`contextvars` 作用域、审计回调、`XADM-PKG-410` | `package.models` |
 | 依赖求解 | `packages/xadmin-common/common/core/plugin/dependencies.py` | 包级 `requires` 求解、拓扑排序（Kahn + 最小堆）、缺失/环/兼容问题 | `common.core.package` |
 | 插件上下文 | `packages/xadmin-common/common/core/plugin/context.py` | 本地容器 + 权限作用域 + 受控注册面 + 撤销回调 + 沙箱执行 | 容器/扩展点/权限/沙箱/能力/事件 |
 | 生命周期模型 | `packages/xadmin-common/common/core/plugin/lifecycle_errors.py` | 状态枚举、迁移表、异常类型、问题码提取 | `common.core.package` |
 | 生命周期模型 | `packages/xadmin-common/common/core/plugin/lifecycle_models.py` | `PluginDescriptor` / `PluginStatus` / `PluginRecord` | `context`、`package` |
-| 生命周期加载器 | `packages/xadmin-common/common/core/plugin/lifecycle_loader.py` | `plugin.py` 查找顺序、唯一模块名动态导入（独立 package 语义支持相对/同目录辅助模块导入与卸载清理）、回调读取 | 标准库 |
-| 热更新 | `packages/xadmin-common/common/core/plugin/lifecycle_hotswap.py` | `reload` / `update` 先暂存后切换、失败用全量源码快照物化回滚旧版本 | 加载器、快照、子进程 |
-| 热切换快照 | `packages/xadmin-common/common/core/plugin/lifecycle_snapshot.py` | 全量插件源码快照捕获与按快照物化目录重建全新 generation 模块 | 加载器、快照存储 |
-| 快照存储 | `packages/xadmin-common/common/core/plugin/lifecycle_snapshot_store.py` | 快照物化到独立临时目录、入口路径解析与失败隔离清理 | 标准库 |
-| 子进程回调 | `packages/xadmin-common/common/core/plugin/lifecycle_subprocess.py` | subprocess 模式回调预检（AST 不执行）、上下文 payload、子进程回调调用与 `handle_hook` | 错误、沙箱 |
+| 生命周期加载器 | `packages/xadmin-common/common/core/plugin/lifecycle_loader.py` | `plugin.py` 查找顺序、唯一 generation 模块名加载、`PluginImportContext` 隔离导入、回调读取与私有模块清理 | 标准库、隔离导入 |
+| 隔离导入 | `packages/xadmin-common/common/core/plugin/lifecycle_imports.py` | 私有命名空间 `compile + exec`、自定义 `__import__`、不修改全局 `sys.path`/`meta_path`、同名模块隔离、无 `.pyc` | 标准库 |
+| 热更新 | `packages/xadmin-common/common/core/plugin/lifecycle_hotswap.py` | `reload` / `update` 先暂存后切换、失败用全文件快照物化回滚旧版本（含子进程 worker） | 加载器、快照、配套 worker |
+| 全文件快照 | `packages/xadmin-common/common/core/plugin/lifecycle_snapshot.py` | 插件根全部常规文件（`.py` 文本 + 资源 bytes；忽略规则 / 上限）捕获与回滚物化 | 加载器、快照存储 |
+| 快照存储 | `packages/xadmin-common/common/core/plugin/lifecycle_snapshot_store.py` | 快照物化到独立临时目录（相对布局、路径安全）、入口路径解析与失败隔离清理 | 标准库 |
+| 子进程回调 | `packages/xadmin-common/common/core/plugin/lifecycle_subprocess.py` | subprocess 预检（AST）、上下文 payload、持久 worker 管理（`ensure_*` / `stop_record_worker` / `run_subprocess_hook`） | 错误、worker |
+| 持久 worker 宿主 | `packages/xadmin-common/common/core/plugin/lifecycle_worker.py` | 持久子进程句柄：JSON lines RPC、同启用周期复用、超时按进程组 SIGKILL、pid/generation/restarts 状态 | 沙箱核心 |
+| 持久 worker 服务端 | `packages/xadmin-common/common/core/plugin/lifecycle_worker_server.py` | 子进程侧脚本：保留入口模块对象、跨回调模块状态、POSIX rlimit、stdout 重定向 stderr | 标准库（脚本执行） |
 | 回调适配 | `packages/xadmin-common/common/core/plugin/lifecycle_callbacks.py` | 进程内 / 子进程回调执行、失败隔离与旧快照激活 | 加载器、子进程、快照存储 |
 | 查询 mixin | `packages/xadmin-common/common/core/plugin/lifecycle_queries.py` | 管理器只读查询、依赖求解与审计回调登记 | 模型、观测 |
 | 生命周期观测 | `packages/xadmin-common/common/core/plugin/lifecycle_events.py` | 扩展点钩子 / `handle_hook` / 审计回调 / 领域事件广播（全部故障隔离） | 事件、扩展点 |
@@ -98,17 +101,20 @@
 | 运行时托管 mixin | `packages/xadmin-devtools/devtools/services/plugin_runtime_query.py` | 列表 / 单插件状态 / 健康快照 | 内核 + 存储 |
 | 运行时托管 mixin | `packages/xadmin-devtools/devtools/services/plugin_runtime_ops.py` | 启用 / 禁用 / 重载（状态文件失败回滚） | 内核 + 存储 |
 | 运行时托管 mixin | `packages/xadmin-devtools/devtools/services/plugin_runtime_archive.py` | `.xadminpkg` 校验、安全解包、原子替换目录 | 内核 + CLI 归档校验 |
-| 运行时托管 mixin | `packages/xadmin-devtools/devtools/services/plugin_runtime_watch.py` | 文件快照比较、`RuntimeWatcher` daemon 轮询线程 | 存储 |
+| 运行时托管 mixin | `packages/xadmin-devtools/devtools/services/plugin_runtime_watch.py` | 文件快照比较、`RuntimeWatcher` daemon 轮询（可选间隔抖动）、`watch_stats` 统计与 `reset_watch_stats` | 存储 |
 | 运行时托管存储 | `packages/xadmin-devtools/devtools/services/plugin_runtime_store.py` | 根目录解析、状态文件原子读写、文件快照与问题序列化 | 标准库 + package |
 | 启动期接入 | `packages/xadmin-devtools/devtools/services/plugin_runtime_startup.py` | `XADMIN_PLUGIN_RUNTIME_WATCH` 门控、单例宿主、atexit 清理 | 宿主 |
 | CLI | `packages/xadmin-devtools/devtools/services/xadmin_cli/dev.py` | `xadmin dev`：校验 → 独立管理器加载 → 观测 → 可选热重载 | 内核 + 存储 |
 | CLI | `packages/xadmin-devtools/devtools/services/xadmin_cli/runtime.py` | `xadmin runtime ...` 动作实现（JSON / 人类输出、退出码） | 托管宿主 |
 | CLI 参数 | `packages/xadmin-devtools/devtools/services/xadmin_cli/runtime_cli.py` | `runtime` 子命令参数注册 | `runtime` |
 | CLI 入口 | `packages/xadmin-devtools/devtools/management/commands/xadmin.py` | `package` / `module` / `distro` / `runtime` / `dev` 统一分发 | 各 CLI 实现 |
+| 独立 CLI 分发 | `packages/xadmin-cli/xadmin_cli/entrypoint.py` | `xadmin-cli` 分发包唯一声明 `xadmin` console script（薄桥接 `devtools...xadmin_cli.entrypoint:main`） | devtools |
 | 脚手架 | `packages/xadmin-devtools/devtools/services/plugins/templates_runtime.py` | `plugin.py` / `adapter.py` / widget 前端扩展模板 | 脚手架 |
 | 脚手架 | `packages/xadmin-devtools/devtools/services/plugins/package_scaffold.py` | 按 `--template` 生成清单（含权限/沙箱默认声明）与产物 | 模板 |
 | 前端 | `xadmin-client/src/sdk/plugin/runtime.ts` | runtime 扩展加载/卸载/查询 | 前端加载器 |
 | 前端 | `xadmin-client/src/sdk/plugin/runtimeReload.ts` | `reloadRuntimeExtension` 热重载（失败保留旧版本） | 前端加载器 |
+| 前端 | `xadmin-client/src/sdk/plugin/runtimeAbort.ts` / `runtimeCancellation.ts` | AbortController 链接信号、取消竞速、代次与同 id 串行队列（取消不悬挂）；`XADM-EXT-009` | 前端加载器 |
+| 前端 | `xadmin-client/src/sdk/plugin/runtimeLoader.ts` | 单阶段超时、校验和、动态加载与取消检查；词条默认 5000ms 见 `runtimeExtensionLocales.ts` | 前端加载器、词条 |
 | 前端 | `xadmin-client/src/sdk/plugin/extensionPoints.ts` | 动态扩展点定义/注册/贡献查询/隔离调用/版本适配 | 前端扩展注册表 |
 
 **依赖方向**：`package`（清单）→ `plugin`（容器/扩展点/权限/沙箱/生命周期）→ `devtools`（CLI / 托管）。
@@ -155,42 +161,23 @@ discovered ──load──▶ loaded ──enable──▶ enabled ──disabl
    不阻断其它插件。
 2. **登记**（`register`）：再次校验清单（宿主版本 + 后端 SDK 版本），构造 `PluginDescriptor`，
    初始状态 `discovered`；重复 package id 抛 `PluginRegistrationError`（`XADM-PKG-201`）。
-3. **装载**（`load`）：
-   - `disabled → loaded`：仅恢复状态并广播，不重新导入模块；
-   - `failed → loaded`：先清理旧上下文/模块；
-   - 解析入口模块（见 3.1.1）；`sandbox.mode == "subprocess"` 时**不在进程内导入** `plugin.py`，
-     仅做 AST 预检（语法错误 / 读取失败抛 `PluginLoadError`）；
-   - 创建 `PluginContext`（本地容器 + 权限快照 + 沙箱策略 + 自动撤销表）；
-   - 调用可选 `on_load(ctx)`（进程内经权限作用域 + 沙箱；subprocess 模式在独立子进程按源码加载执行，
-     详见 3.3）；
-   - 成功装载后固化当前版本全量源码快照（入口 + 插件根/包目录全部 `.py`），并刷新
-     `PluginStatus.callbacks`；失败：清理并置 `failed`，抛 `PluginLoadError(stage="load")`。
-4. **启用**（`enable`）：`discovered` 先自动 `load`；依次调用 `register(ctx)`、`on_enable(ctx)`
-   （subprocess 模式跳过 `register`，仅执行 `on_enable` 子进程回调）；失败清理并置 `failed`（`stage="enable"`）。
-5. **禁用**（`disable`）：调用 `on_disable(ctx)`（异常隔离），执行 `context.cleanup()`
-   逆序撤销全部注册并释放本地容器；状态 `disabled`（模块仍保留在内存 / 子进程回调仍按源码执行，便于快速重新启用）。
-6. **卸载**（`unload`）：`on_unload(ctx)` 隔离执行 → `context.cleanup()` → 从 `sys.modules`
-   移除生成模块及子模块 → 清理快照临时目录（异常隔离）；状态回到 `discovered`，`callbacks` 清空。
-   `remove` / `unregister` 在卸载后移除记录（幂等）。
-7. **热重载 / 热更新**（`reload` / `update`）：
-   - `reload`：从磁盘重读清单（id 必须与已注册一致）→ 校验 → 热切换；
-   - `update(new_source)`：加载新清单并校验（不允许改 package id）→ 热切换；
-   - **先暂存、再切换**：切换前把旧版本**全量插件源码**固化为快照（`ModuleSnapshot.files`：
-     插件根/包目录全部 `.py` 相对路径 -> 源码，排除 `__pycache__`/隐藏目录；`entry` 记录入口相对
-     路径；入口源码优先取加载时保留文本，辅助模块取装载成功后固化副本，避免磁盘被覆盖后丢旧逻辑）；
-     subprocess 模式先物化旧快照让旧版本回调在磁盘已变时仍按旧源码执行；新版本模块导入 / AST 预检在
-     旧版本仍运行时完成；任一前置步骤失败不触碰旧版本运行态（仅记录 `last_error` 并广播）；
-   - 切换：`on_disable`（若原状态为 `enabled`）+ `on_unload` + `cleanup` + 卸载旧模块 →
-     新上下文 + `on_load`（若原为 `enabled` 再调 `register` + `on_enable`）；
-   - 切换失败：清理新尝试的上下文 / 模块注册，把旧源码快照**物化到独立临时目录**（保留相对布局），
-     按入口相对路径加载（进程内 `compile + exec` 全新 generation 模块；subprocess 以快照入口为
-     `moduleFile` / `moduleRoot` 执行回调），入口对同目录辅助模块的相对导入与绝对导入均取快照内容；
-     快照不可重建或回滚也失败才置 `failed` 并记录 `last_error`；
-   - 快照临时目录生命期：回滚期间及回滚后可用，后续成功热切换 / 卸载时清理（失败清理异常隔离，
-     不阻塞主流程）；重复失败 / 成功切换不泄漏目录；
-   - 成功：保留原状态，`restart_count += 1`，刷新描述符 / 状态 / 回调清单 / 源码快照，广播通知；
-     其他插件不受影响。
-   - `discovered` 状态热更新只刷新描述符与状态快照；`failed` 状态热更新后尝试重新 `load`。
+3. **装载**（`load`）：`disabled → loaded` 仅恢复状态不重新导入；`failed → loaded` 先清理旧上下文/模块；解析入口（3.1.1）；
+   `subprocess` **不在进程内导入**（仅 AST 预检）；创建 `PluginContext`；调用 `on_load`（subprocess 经持久 worker）；成功后固化
+   **全文件快照**并刷新 `callbacks`，`subprocess` 且入口声明回调时启动持久 worker 并写 `status.worker`；失败清理置 `failed`（`stage="load"`）。
+4. **启用**（`enable`）：`discovered` 先自动 `load`；`inprocess` 依次 `register(ctx)`、`on_enable(ctx)`；`subprocess` 跳 `register`，
+   复用 / 启动持久 worker 后执行 `on_enable`；失败清理置 `failed`（`stage="enable"`）。
+5. **禁用**（`disable`）：`on_disable(ctx)`（异常隔离）+ `context.cleanup()` 逆序撤销；`subprocess` 持久 worker 优雅关闭并保留句柄
+   （`status.worker.alive=false`）；状态 `disabled`（进程内模块 / 上下文保留便于重新启用）。
+6. **卸载**（`unload`）：`on_unload(ctx)` → `context.cleanup()` → 关闭并丢弃持久 worker → 移除生成模块及私有辅助模块 → 清理快照临时目录；
+   回到 `discovered`，`callbacks` 清空；`remove` / `unregister` 再移除记录（幂等）。
+7. **热重载 / 热更新**（`reload` / `update`）：重读 / 加载并校验新清单（id 不变）→ **先暂存再切换**：切换前固化旧版本插件根
+   **全部常规文件**（`ModuleSnapshot.files`：`.py` 为 `str`、清单 / 配置 / 模板 / 词条 JSON 等资源为 `bytes`；跳过符号链接 /
+   `__pycache__` / `node_modules` / 隐藏项 / `xadmin_plugin_snapshot_*` / `.pyc` / `.pyo`；单文件 2 MB / 1000 个 / 总 16 MB 上限），
+   `subprocess` 先物化旧快照；新版本模块导入 / AST 预检在旧版本运行时完成，前置失败不触碰旧运行态；切换清理旧上下文 / 模块 / worker
+   后装配新版本（原为 `enabled` 再调 `register` + `on_enable`，`subprocess` 启动新 worker）；切换失败清理新产物并把快照物化到
+   独立临时目录（`tempfile.mkdtemp(prefix="xadmin_plugin_snapshot_")`）重建全新 generation 模块 / 旧快照目录 worker（`cwd` /
+   `__file__` / 上下文 `path` 指向快照根，资源与 helper 按旧内容恢复），回滚再失败才置 `failed`；临时目录在成功切换 / 卸载清理；
+   成功保留原状态、`restart_count += 1` 并刷新描述符 / 状态 / 回调 / 快照；`discovered` 仅刷新描述符，`failed` 重新 `load`。
 
 **生命周期广播（每次转换，全部故障隔离）**：
 
@@ -212,11 +199,12 @@ discovered ──load──▶ loaded ──enable──▶ enabled ──disabl
 4. `<root>/<backend.apps[0]>/plugin.py`。
 
 自动候选都不存在时返回 `None`：声明式插件允许没有运行时模块，以空上下文完成 load / enable。
-模块导入使用唯一模块名 `_xadmin_runtime_plugin_<safe_id>_<generation>`，以独立 package 语义执行
-（`spec_from_file_location(..., submodule_search_locations=[入口目录])`）并在加载期间把入口目录 / 插件根
-临时加入 `sys.path`（同时禁用 `.pyc` 写入避免同秒同大小更新读到陈旧字节码）。因此入口对同目录 / 包内
-辅助模块的 `from .helper import ...` 与 `import helper` 在进程内与快照加载下均可解析；卸载 / 重载按
-前缀清理相对子模块、按对象身份清理绝对导入的顶层辅助模块（避免新版本同名辅助模块被旧版本卸载误删）。
+模块导入使用唯一 generation 名 `_xadmin_runtime_plugin_<safe_id>_<generation>`，由 `PluginImportContext` 在**私有命名空间**
+`compile + exec` 为独立 package（`spec_from_file_location(..., submodule_search_locations=[入口目录])`；**不写 `.pyc`**）：
+自定义 `__builtins__.__import__` 优先在入口目录 / 插件根解析绝对导入（命中则加载私有副本 `<module>.__xadmin_abs__.<name>`），
+未命中回落宿主标准导入；相对导入在同一私有命名空间解析（含子包与辅助模块内部导入）。**不修改全局 `sys.path` / `sys.meta_path`**，
+插件目录不暴露给宿主线程，插件同名顶层模块不与宿主或其他插件共享 `sys.modules`（宿主 `import` 仍命中宿主模块）；
+卸载 / 重载 / 失败按前缀清理私有模块。**残余边界**：插件内显式 `importlib.import_module(...)` 仍走宿主标准导入。
 
 ### 3.2 扩展点调用与异常隔离
 
@@ -239,64 +227,53 @@ discovered ──load──▶ loaded ──enable──▶ enabled ──disabl
 
 ### 3.3 沙箱执行与降级语义
 
-| 维度 | `InProcessSandbox` | `SubprocessSandbox` |
+| 维度 | `InProcessSandbox` | `SubprocessSandbox`（一次性） |
 | --- | --- | --- |
 | 隔离方式 | 独立线程池执行，共享进程内存 | `sys.executable` 启动 `sandbox_worker.py`，stdin/stdout JSON |
 | 超时 | `Future.result(timeout)`；超时 `cancel()` 并立即返回，**无法强杀线程** | `proc.communicate(timeout)`；超时 `kill()` 并回收，不遗留子进程 |
 | 并发上限 | 非阻塞并发闸门，满则拒绝（`busy`） | 同左 |
 | 资源限制 | 无 | 可选 `memoryMb`（`RLIMIT_AS`）/ `cpuSeconds`（`RLIMIT_CPU`），POSIX 且设置成功才生效，非 POSIX 安静跳过 |
-| 调用约定 | `fn(*args, **kwargs)` | `target="module:function"`（支持 `Class.method`），`payload` 作为唯一位置参数；返回值须 JSON 可序列化，否则 `str(value)` |
-| 统计 | `stats()` 含 `executed/succeeded/failed/timed_out/circuit_open/busy/degraded` | 同左 |
+| 调用约定 | `fn(*args, **kwargs)` | `target="module:function"`（支持 `Class.method`），`payload` 单参数或 `args` / `kwargs`；返回值须 JSON 可序列化，否则 `str(value)` |
+| 统计 | `stats()` 含 `executed/succeeded/failed/timed_out/circuit_open/busy/degraded` | 同左；持久 worker 回调经 `record_subprocess_result` 计入同口径统计 / 熔断 |
 
 **熔断器**（`CircuitBreaker`，按 `key`；管理器按 `plugin_id` 分键）：
 `closed` →（连续失败达到 `threshold`）→ `open` →（经过 `reset_ms`）→ `half_open`（仅放行一次试探）→
 成功回 `closed`，试探失败立即回 `open` 并重新计时。
 
-**降级语义**（两层一致）：
+**降级语义**（两层一致）：正常 `ok=True, degraded=False`；异常 `ok=False`；超时 `ok=False, timed_out=True`；
+熔断打开 `ok=False, degraded=True, circuit_open=True`；并发已满 `ok=False, degraded=True`；任一失败提供 `fallback`
+则 `ok=True, value=fallback, degraded=True` 并保留原因字段。`SandboxManager.health_snapshot()` 输出策略、
+熔断状态与两层统计，供健康检查与运维探针。
 
-| 场景 | `ok` | `degraded` | `timed_out` | `circuit_open` |
-| --- | --- | --- | --- | --- |
-| 正常返回 | True | False | False | False |
-| 函数抛异常（无 fallback） | False | False | False | False |
-| 函数超时（无 fallback） | False | False | True | False |
-| 熔断打开拒绝（无 fallback） | False | True | False | True |
-| 并发已满拒绝（无 fallback） | False | True | False | False |
-| 上述任一失败且提供 `fallback` | True | True | 保留原因 | 保留原因 |
+**子进程协议扩展（源码加载）**：请求可选 `moduleFile` / `moduleSource` / `moduleRoot`；一次性 `sandbox_worker.py`
+在自身进程把入口以独立 package 载入（入口目录 / 插件根加入其进程搜索路径，禁用 `.pyc`），`adaptArity=true` 时用
+`inspect.signature` 适配无参回调；旧 `module:function` 协议、`payload` / `args` / `kwargs`、超时 kill、POSIX 资源限制
+与非 JSON 返回值 `str(value)` 语义保持不变。子进程 `SandboxManager.execute_subprocess` 用于 `execute_remote` 等通用调用；
+生命周期回调改用**持久 worker**（`lifecycle_worker.py` 宿主侧 + `lifecycle_worker_server.py` 子进程侧）。
 
-`degraded=True` 表示结果不是函数本次正常执行的产物；提供 fallback 时转为 `ok=True, value=fallback,
-degraded=True` 并保留 `error` / `error_type` / `timed_out` / `circuit_open` 说明降级原因。
-`SandboxManager.health_snapshot()` 输出策略、熔断状态与两层统计，供健康检查与运维探针。
+**`sandbox.mode="subprocess"` 插件运行模式（持久 worker）**：
 
-**子进程协议扩展（源码加载）**：请求可选 `moduleFile`（入口路径）/ `moduleSource`（源码内容）/
-`moduleRoot`（插件根）；此时 `target` 为属性路径（`on_load` / `Class.method`），worker 将入口模块以带
-`__path__` 的独立 package 载入并把入口目录 / 插件根临时加入 `sys.path`（支持 `from .helper import` 与
-`import helper`，禁用 `.pyc` 写入）。`adaptArity=true` 时 worker 用 `inspect.signature` 绑定实参，失败则
-回退无参调用。旧 `module:function` 协议、`payload` / `args` / `kwargs`、超时 kill、POSIX 资源限制与
-非 JSON 返回值 `str(value)` 语义保持不变。
-
-**`sandbox.mode="subprocess"` 插件运行模式**：
-
-- **契约**：插件源码永不导入宿主进程。每次生命周期回调都在**独立子进程**中按入口源码加载并调用；
-  入口可选导出 `on_load` / `on_enable` / `on_disable` / `on_unload` / `handle_hook`（其余导出如
-  `register` 不调用）；无入口文件或无对应回调视为成功且不派生多余子进程（AST 预检，不执行模块）。
-- **回调签名**：`on_load` / `on_enable` / `on_disable` / `on_unload` 可声明一个位置参数接收只读
-  JSON 上下文 dict，或声明无参（`adaptArity` 自动适配）；`handle_hook(event, payload)` 接收事件名与
-  生命周期载荷 dict。上下文 dict 字段：`package_id`、`version`、`permissions`、`mode`（恒为 `"subprocess"`）、
-  `path`（插件根）、`metadata`、`manifest`（`id`/`name`/`version`/`kind`/`description`/`requires`/
-  `backend.apps` 摘要）、`sandbox`（`mode`/`timeout_ms`）；调用方应视为只读，修改不回写宿主。
-- **限制与选择**：子进程模式不调用 `register(ctx)`，不能使用宿主 `PluginContext` 注册扩展点 / 服务 /
-  事件 / 能力，也没有跨回调的进程内状态；需要注册能力或直接操作宿主的插件应使用 `inprocess`。
-  外部函数调用仍可经 `PluginContext.execute_remote`（要求 `sandbox.spawn` 权限）。子进程回调返回仅
-  接受 JSON 可序列化值（否则父进程拿到 `str(value)`）。
-- **失败与超时**：回调异常 / 协议崩溃 / 超时统一转 `PluginLoadError`（记录含 `超时` / 异常信息）；
-  `load` / `enable` 失败按状态机清理并置 `failed`，不影响其他插件与宿主；`disable` / `unload` 回调
-  失败隔离写入 `last_error` 不阻断清理。超时由 `SubprocessSandbox` 立即 `kill` 并回收子进程，宿主调用
-  在策略 `timeoutMs` 附近返回；POSIX 资源限制（`memoryMb` / `cpuSeconds`）由 worker best-effort 施加。
-- **热切换与回滚**：切换前物化旧版本全量源码快照到临时目录，旧版本 `on_disable` / `on_unload` 与新
-  版本暂存分别按快照 / 磁盘源码执行；切换失败回滚到旧快照目录执行，后续成功切换 / 卸载清理临时目录；
-  磁盘语法错误 / 清单损坏时保留旧版本可用。
-- **状态观测**：`PluginStatus.mode == "subprocess"`、`module_name == ""`、`module_path` 指向入口
-  （回滚后指向快照入口）、`callbacks` 列出入口导出的回调名；`describe()` / `health()` 同步展示。
+- **契约**：插件源码永不导入宿主进程（仅 AST 预检）；入口仅 `on_load` / `on_enable` / `on_disable` / `on_unload` /
+  `handle_hook` 被调用，`register(ctx)` 不调用，不提供宿主 `PluginContext` 注册面（外部函数调用仍可经
+  `PluginContext.execute_remote`，需 `sandbox.spawn`）；需注册能力的插件用 `inprocess`。
+- **持久 worker 分工与收敛**：每个启用周期一条 JSON lines RPC 通道；worker `load` 入口一次并保留模块对象，
+  `on_*` / `handle_hook` 复用同一对象、**跨回调模块级状态保留**（插件 stdout 重定向到 stderr）；`disable` / `unload`
+  优雅 `shutdown` 关闭进程（`unload` / `teardown` 丢弃句柄），再次 `enable` 启动新 worker（新 `pid` / `generation`、
+  模块状态重置，`restarts = generation - 1`，只执行 `on_enable`）；`reload` / `update` 装配新 worker，失败回滚用旧快照
+  目录启动新 worker。**一次性 `sandbox_worker.py`** 仅用于通用 `SubprocessSandbox` / `execute_remote`，二者职责分离。
+- **硬超时与崩溃**：每次 RPC 受 `timeoutMs` 硬超时约束；POSIX 下 worker 以 `start_new_session=True` 启动，超时 /
+  中止用 `os.killpg(pid, SIGKILL)` 回收整个进程组（非 POSIX 仅 `proc.kill()`，孙进程不保证回收且 `rlimit` 跳过）；
+  崩溃 / 非法 JSON / 响应 id 不匹配 / 启动失败转失败结果或 `PluginLoadError`。回调异常在 worker 内转失败响应不终止
+  worker；生命周期层按 `load` / `enable` 失败清理置 `failed`、`disable` / `unload` 失败隔离写 `last_error`、
+  `handle_hook` 失败只告警。POSIX 资源限制（`memoryMb` / `cpuSeconds`）在 worker `load` 时 best-effort 施加。
+- **回调签名与返回**：`on_*` 可声明一个位置参数接收只读 JSON 上下文（`package_id` / `version` / `permissions` /
+  `mode="subprocess"` / `path`（当前根，回滚时指向快照根）/ `metadata` / `manifest` 摘要 / `sandbox`），或无参
+  （`adapt_arity=True` 自动适配）；`handle_hook(event, payload)` 接收事件名与载荷；返回值须 JSON 可序列化（否则 `str`）。
+- **热切换与状态**：切换前物化旧版本全文件快照，旧版本回调 / 回滚 worker 以快照目录为根（`cwd` / `__file__` /
+  上下文 `path`），资源与 helper 按快照内容读取；状态 `mode="subprocess"`、`module_name=""`、`module_path` 指向入口
+  （回滚后指向快照入口）、`callbacks` 为入口 AST 顶层回调名；`PluginStatus.worker = {mode:"persistent", active, alive,
+  pid, generation, restarts, exit_code, callbacks}`（默认 `{}`，`describe()` / `health()` 实时覆盖），`worker["callbacks"]`
+  取 worker `load` 响应（不含 `register`）。
 
 **选择建议**：需要向宿主注册扩展点 / 服务 / 能力、持有内存态或高频回调选 `inprocess`；插件代码不受信、
 需要硬超时强杀或崩溃隔离（如第三方计算 / IO 回调）选 `subprocess`。
@@ -340,30 +317,36 @@ degraded=True` 并保留 `error` / `error_type` / `timed_out` / `circuit_open` �
   （旧目录先改名备份，成功后清理）。任何前置失败不触碰目标目录。
   `install` 目标已存在且未 `--force` / `overwrite` → `XADM-PKG-409`；
   `upgrade` 默认覆盖并保留启用状态：版本变化由 `sync()` 触发管理器 `update`，同版本重装触发 `reload`。
-- **文件轮询**：`start_watcher(interval=1.0)` 启动后台 daemon 线程 `RuntimeWatcher`（`Event.wait(interval)`），
+- **文件轮询**：`start_watcher(interval=1.0, *, jitter_ratio=None)` 启动后台 daemon 线程 `RuntimeWatcher`
+  （`Event.wait(interval * (1 + uniform(-ratio, +ratio)))`）；`jitter_ratio` 缺省读
+  `XADMIN_PLUGIN_RUNTIME_WATCH_JITTER`（默认 `0.1`，每轮 ±10%；`0` 关闭；非法值回落默认，范围 `0~1`）错开多进程扫描时刻。
   比较根目录快照（忽略 `__pycache__` / `.git` / `node_modules` / `*.pyc` / `*.pyo` / `.DS_Store` / 符号链接），
-  有变化时 `reload_changed()`：`sync()` 后对已存在且变更的插件调用 `reload`；单个失败隔离。
-  `stop_watcher()` 以 `Event` 及时退出并 `join`。
-- **启动期接入**：`DevtoolsConfig.ready()` 调用 `maybe_start_runtime_watch()`；**默认开启**
-  （显式 `XADMIN_PLUGIN_RUNTIME_WATCH=0/false/no/off` 关闭）、非 pytest、非命令跳过清单（`migrate` / `test` /
-  `xadmin` / `load_init_json` 等）时执行 `sync()` + `start_watcher()`，并登记 `atexit` 停止线程；
-  任何启动期异常只记日志，绝不阻断宿主启动。
+  有变化时 `reload_changed()`：`sync()` 后对已存在且变更的插件调用 `reload`、移除已删插件；单个失败隔离并计入 `failures`。
+  `stop_watcher()` 以 `Event` 及时退出并 `join`；每次启动 / `reset_watch_stats()` 清零统计。
+- **watcher 可观测**：`health()`（`watching` + `watcher`）与 `status(id)`（`watcher`）输出统计：`interval` /
+  `jitter_ratio` / `started_at` / `stopped_at` / `last_poll_at` / `last_change_at` / `polls` / `changes` /
+  `reloads` / `syncs` / `failures` / `last_error` / `watcher_alive` / `watcher_threads`。多进程共享同一 root 与状态文件时
+  各自独立 watcher，最终收敛到一致状态（`--workers` 浸泡：3 进程 60 秒 `cycles=1032`、0 失败、全部收敛、无泄漏；
+  单进程 1 秒轮询 120 秒 `cycles=85`）。
+- **启动期接入**：`DevtoolsConfig.ready()` 调用 `maybe_start_runtime_watch()`；**默认开启**（`XADMIN_PLUGIN_RUNTIME_WATCH=0/false/no/off`
+  关闭）、非 pytest、非命令跳过清单（`migrate` / `test` / `xadmin` / `load_init_json` 等）时执行 `sync()` + `start_watcher()`，
+  并登记 `atexit` 停止线程；任何启动期异常只记日志，不阻断宿主启动。
 
 ## 四、安全边界与已知限制
 
 | 边界 / 限制 | 说明 |
 | --- | --- |
-| 进程内超时不能强杀线程 | `InProcessSandbox` 超时后 `cancel()` 并立即返回，但 Python 线程无法被强制终止；被超时任务占用的并发名额在任务真正结束（或取消）时归还 |
-| 子进程硬超时 | `SubprocessSandbox` 超时立即 `kill` 并 `communicate(timeout=2)` 回收；资源限制为 best-effort（POSIX `RLIMIT_AS` / `RLIMIT_CPU`，0 表示不设，非 POSIX 或设置失败静默跳过） |
-| 子进程模式下的回调 | 清单 `sandbox.mode` 为 `subprocess` 时，运行时管理器**不在进程内导入** `plugin.py`；`on_load`/`on_enable`/`on_disable`/`on_unload`/`handle_hook` 各自在独立子进程中按入口源码执行（超时强杀、POSIX 资源限制生效），`register(ctx)` 不调用且不支持宿主 `PluginContext` 注册能力/扩展点；需要注册能力的插件应使用 `inprocess` 模式 |
-| 快照临时目录 | 热回滚临时目录由 `tempfile.mkdtemp(prefix="xadmin_plugin_snapshot_")` 创建，不写入插件源码目录；回滚期间及回滚后可用，后续成功热切换 / 卸载时清理（清理异常隔离不阻塞主流程），重复失败 / 成功切换不泄漏 |
-| 官方包隐式权限 | `kind == "official"` 的包策略层授予 `*`（兼容内置官方包），清单无需声明权限；第三方包默认最小权限，只获得清单 `permissions` + 宿主 `trusted_permissions` |
-| 权限拒绝 | fail-closed：`XADM-PKG-410`；宿主上下文（无插件安全上下文）直接放行；`dev_mode` 不自动提权 |
-| 清单校验 | 登记、加载、热更新、归档安装前均校验清单（含 `permissions` / `sandbox`）；未知顶层/子字段仍拒收（`XADM-PKG-102`） |
-| 归档与签名 | `.xadminpkg` 安装前校验条目路径安全、sbom/校验和、清单兼容与可选 Ed25519 签名（`--key`）；解包写入临时目录后原子替换，失败不破坏旧目录 |
-| 启动期热加载默认开启 | watcher 为后台 daemon 线程（默认 1s 轮询，根目录不存在时空转），退出经 `atexit` 停止；显式 `XADMIN_PLUGIN_RUNTIME_WATCH=0` 可关闭，pytest 与管理命令自动跳过 |
-| 状态文件容错 | 损坏/缺失回退空启用列表；写入失败返回 `XADM-PKG-409` 并回滚；未知 id 不删除 |
-| 前端 runtime 扩展 | 清单严格白名单、安全相对路径、同源 URL、SHA-256 校验和；热重载失败保留旧版本；同 id 加载/重载串行执行 |
+| 进程内超时不能强杀线程 | 超时 `cancel()` 并立即返回，Python 线程无法强制终止；并发名额在任务真正结束时归还 |
+| 子进程硬超时与平台限制 | 一次性 `SubprocessSandbox` 超时 `kill` 回收；持久 worker 超时 POSIX 按进程组 `SIGKILL`，非 POSIX 仅 `proc.kill()`；资源限制 best-effort（POSIX `RLIMIT_AS` / `RLIMIT_CPU`，0 不设） |
+| 子进程模式下的回调 | 清单 `sandbox.mode` 为 `subprocess` 时，运行时管理器**不在进程内导入** `plugin.py`；`on_load`/`on_enable`/`on_disable`/`on_unload`/`handle_hook` 经**持久 worker**执行（同启用周期复用进程 / 模块状态，`disable` / `unload` 关闭，再次 `enable` 新 `generation` / `pid`），超时强杀、POSIX 资源限制生效；`register(ctx)` 不调用且不支持宿主 `PluginContext` 注册面，需注册能力用 `inprocess` |
+| 快照与临时目录 | 快照含插件根全部常规文件（`.py` 文本 + 资源 bytes；单文件 2 MB / 1000 个 / 总 16 MB 上限；跳过隐藏 / 缓存 / 符号链接 / 快照目录）；物化到 `tempfile.mkdtemp(prefix="xadmin_plugin_snapshot_")`，不写入插件源码目录；成功切换 / 卸载清理，重复失败不泄漏 |
+| 官方包隐式权限 | `kind == "official"` 策略层授予 `*`（兼容内置官方包）；第三方包仅清单 `permissions` + 宿主 `trusted_permissions` |
+| 权限拒绝 | fail-closed：`XADM-PKG-410`；宿主上下文直接放行；`dev_mode` 不自动提权 |
+| 清单校验 | 登记 / 加载 / 热更新 / 归档安装前均校验清单（含 `permissions` / `sandbox`）；未知字段拒收（`XADM-PKG-102`） |
+| 归档与签名 | `.xadminpkg` 安装前校验条目路径安全、sbom/校验和、清单兼容与可选 Ed25519 签名；解包写入临时目录后原子替换，失败不破坏旧目录 |
+| 启动期热加载默认开启 | watcher 为 daemon 线程（默认 1s 轮询 + ±10% 抖动，根目录不存在时空转），`atexit` 停止；`XADMIN_PLUGIN_RUNTIME_WATCH=0` 可关闭，pytest 与管理命令自动跳过 |
+| 状态文件容错 | 损坏 / 缺失回退空启用列表；写入失败返回 `XADM-PKG-409` 并回滚；未知 id 保留 |
+| 前端 runtime 扩展 | 清单严格白名单、安全相对路径、同源 URL、SHA-256 校验和；热重载失败保留旧版本；同 id 串行；外部 `options.signal` / 卸载 / 重置取消返回 `XADM-EXT-009` 且无副作用、取消不堵塞队列 |
 
 ## 五、兼容性与版本策略
 
@@ -376,11 +359,14 @@ degraded=True` 并保留 `error` / `error_type` / `timed_out` / `circuit_open` �
 3. **清单向后兼容**：schemaVersion 2 不变；`permissions`（非空时输出）与 `sandbox`（仅非默认字段时稀疏输出）
    为可选扩展，既有清单的反序列化/序列化往返结果不变；未知字段仍拒收。
 4. **生命周期与状态兼容**：`PluginStatus.to_dict()` 输出稳定字段（`package_id/version/state/path/module_name/
-   module_path/loaded_at/last_error/restart_count/mode/permissions/sandbox/metadata/callbacks`）；新增字段只增不删。
+   module_path/loaded_at/last_error/restart_count/mode/permissions/sandbox/metadata/callbacks/worker`）；新增字段只增不删。
    `SubprocessSandbox.execute` / `SandboxManager.execute_subprocess` 仅追加可选关键字参数
    （`module_file` / `module_source` / `module_root` / `adapt_arity`），旧调用形态与返回值语义不变。
-5. **前端协议**：runtime 扩展错误码 `XADM-EXT-001~009` 与清单 `schemaVersion: 1` 协议保持不变（`009` 为卸载 / 重置触发的代次取消）；
-   动态扩展点贡献主版本兼容规则与后端一致（`apiVersion ?? version`，缺省 `1`）。
+5. **前端协议**：runtime 扩展错误码 `XADM-EXT-001~009` 与清单 `schemaVersion: 1` 协议保持不变（`009` 为卸载 / 重置 / 外部
+   `options.signal` 触发的取消）；动态扩展点贡献主版本兼容规则与后端一致（`apiVersion ?? version`，缺省 `1`）。
+6. **独立分发包位置**：后端 `xadmin-cli`（`packages/xadmin-cli`，唯一声明 `xadmin` console script，实现仍在
+   `xadmin-devtools`）、`xadmin-common`、官方 app 均为 uv 工作区成员；前端 `@xadmin/sdk` 分发包在
+   `xadmin-client/packages/xadmin-sdk/`（`pnpm build:sdk` 生成入口与 `dist/`，`pnpm check:sdk` 门禁）。
 
 ## 六、参考
 
