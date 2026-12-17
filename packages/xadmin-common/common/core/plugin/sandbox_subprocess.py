@@ -10,7 +10,7 @@ import re
 import subprocess
 import sys
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -40,19 +40,48 @@ def _validate_target(target: str) -> str:
     return target
 
 
-def _encode_request(target: str, payload: Any, policy: SandboxPolicy) -> bytes:
+def _normalize_args(args: Sequence[Any] | None) -> list[Any]:
+    if args is None:
+        return []
+    if isinstance(args, (str, bytes, bytearray)) or not isinstance(args, Sequence):
+        raise SandboxError(f"args 必须是位置参数序列（不能是 str / bytes / 映射），得到 {type(args).__name__}")
+    return list(args)
+
+
+def _normalize_kwargs(kwargs: Mapping[str, Any] | None) -> dict[str, Any]:
+    if kwargs is None:
+        return {}
+    if not isinstance(kwargs, Mapping):
+        raise SandboxError(f"kwargs 必须是关键字参数映射，得到 {type(kwargs).__name__}")
+    normalized: dict[str, Any] = {}
+    for name, value in kwargs.items():
+        if not isinstance(name, str):
+            raise SandboxError(f"kwargs 的键必须是字符串，得到 {name!r}")
+        normalized[name] = value
+    return normalized
+
+
+def _encode_request(
+    target: str,
+    payload: Any,
+    args: Sequence[Any] | None,
+    kwargs: Mapping[str, Any] | None,
+    policy: SandboxPolicy,
+) -> bytes:
+    if payload is not None and (args is not None or kwargs is not None):
+        raise SandboxError("payload 与 args/kwargs 不能同时传入：单参数用 payload，多参数用 args/kwargs")
+    body: dict[str, Any] = {"target": target}
+    if args is not None or kwargs is not None:
+        body["args"] = _normalize_args(args)
+        body["kwargs"] = _normalize_kwargs(kwargs)
+    else:
+        body["payload"] = payload
+    body["memoryMb"] = policy.memory_mb
+    body["cpuSeconds"] = policy.cpu_seconds
     try:
-        return json.dumps(
-            {
-                "target": target,
-                "payload": payload,
-                "memoryMb": policy.memory_mb,
-                "cpuSeconds": policy.cpu_seconds,
-            },
-            ensure_ascii=False,
-        ).encode("utf-8")
+        return json.dumps(body, ensure_ascii=False).encode("utf-8")
     except (TypeError, ValueError) as exc:
-        raise SandboxError(f"子进程沙箱 payload 必须可 JSON 序列化：{exc}") from exc
+        raise SandboxError(f"子进程沙箱 payload / args / kwargs 必须可 JSON 序列化：{exc}") from exc
 
 
 def _worker_env(extra_env: Mapping[str, str] | None) -> dict[str, str]:
@@ -72,9 +101,16 @@ class SubprocessSandbox:
     """子进程沙箱：经 ``sandbox_worker.py`` 以 stdin/stdout JSON 协议隔离执行目标函数。
 
     调用约定：``target`` 形如 ``"module.path:function"``（支持 ``module:Class.method``，
-    worker 无参构造后取绑定方法）；``payload`` 为 JSON 值，作为唯一位置参数传入
-    （``payload is None`` 时不传参）。目标返回值须 JSON 可序列化，否则按
-    ``str(value)`` 返回。``extra_env`` 覆盖 / 追加子进程环境变量（默认继承当前环境，
+    worker 无参构造后取绑定方法）。参数两种互斥形态：
+
+    - 旧单参数形态：位置参数 ``payload`` 为 JSON 值，作为唯一位置参数传入
+      （``payload is None`` 时不传参）；
+    - 多参数形态：仅传关键字参数 ``args``（位置参数序列）与 / 或 ``kwargs``（字符串键映射），
+      在子进程中按 ``fn(*args, **kwargs)`` 调用（未传的一侧按空序列 / 空映射处理）。
+
+    ``payload`` 非 ``None`` 且同时传入 ``args`` / ``kwargs`` 时抛 :class:`SandboxError`；
+    参数不可 JSON 序列化或形态非法同样抛 :class:`SandboxError`。目标返回值须 JSON 可序列化，
+    否则按 ``str(value)`` 返回。``extra_env`` 覆盖 / 追加子进程环境变量（默认继承当前环境，
     并把宿主 ``sys.path`` 并入 ``PYTHONPATH`` 以便导入插件模块）。
 
     超时立即 ``kill`` 子进程并回收；资源限制由 worker 按策略施加（非 POSIX 静默跳过）；
@@ -110,17 +146,24 @@ class SubprocessSandbox:
         target: str,
         payload: Any = None,
         *,
+        args: Sequence[Any] | None = None,
+        kwargs: Mapping[str, Any] | None = None,
         policy: SandboxPolicy | None = None,
         key: str = "",
         fallback: Any = _MISSING,
         extra_env: Mapping[str, str] | None = None,
     ) -> SandboxResult:
-        """在子进程中执行 ``target``；失败 / 超时 / 熔断 / 忙碌统一返回 :class:`SandboxResult`。"""
+        """在子进程中执行 ``target``；失败 / 超时 / 熔断 / 忙碌统一返回 :class:`SandboxResult`。
+
+        ``payload`` 非 ``None`` 时按旧单参数协议传参（``None`` 表示无参），与 ``args`` /
+        ``kwargs`` 互斥；传 ``args`` / ``kwargs`` 时按 ``fn(*args, **kwargs)`` 调用。
+        参数形态 / 序列化非法抛 :class:`SandboxError`。
+        """
 
         start = time.perf_counter()
         effective = policy or self._policy
         normalized = _validate_target(target)
-        request = _encode_request(normalized, payload, effective)
+        request = _encode_request(normalized, payload, args, kwargs, effective)
         self._stats.incr(key, "executed")
         if not self._breaker.allow(key):
             return self._finish(

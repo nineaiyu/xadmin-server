@@ -1,14 +1,17 @@
 #!/usr/bin/env python
 # -*- coding:utf-8 -*-
-"""进程内沙箱：并发闸门 + 超时 + 异常归一化 + 熔断（公共入口见 ``sandbox.py``）。"""
+"""进程内沙箱：并发闸门 + 超时 + 异常归一化 + 熔断（公共入口见 ``sandbox.py``）。
+
+后台执行使用内部管理的 **daemon 线程**：超时后调用线程立即返回，目标线程继续在后台
+运行直至自然结束（Python 线程无法被强杀）；daemon 线程不会阻塞解释器退出。并发名额
+由目标线程在结束（含超时后的自然结束）时归还。
+"""
 
 from __future__ import annotations
 
 import threading
 import time
 from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor
-from concurrent.futures import TimeoutError as FuturesTimeoutError
 from typing import Any
 
 from .sandbox_core import (
@@ -23,16 +26,16 @@ from .sandbox_core import (
     _Stats,
 )
 
-_MIN_POOL_WORKERS = 4
 
+class _Task:
+    """一次后台执行的完成槽：结果 / 异常与完成事件。"""
 
-def _release_after_done(semaphore: threading.BoundedSemaphore) -> Callable[[Any], None]:
-    """future 完成（含取消）回调：归还并发名额。"""
+    __slots__ = ("done", "value", "error")
 
-    def _callback(_done: Any) -> None:
-        semaphore.release()
-
-    return _callback
+    def __init__(self) -> None:
+        self.done = threading.Event()
+        self.value: Any = None
+        self.error: BaseException | None = None
 
 
 class InProcessSandbox:
@@ -59,8 +62,7 @@ class InProcessSandbox:
         self._stats = _Stats()
         self._gate = _ConcurrencyGate()
         self._lock = threading.Lock()
-        self._executor: ThreadPoolExecutor | None = None
-        self._executor_workers = 0
+        self._threads: set[threading.Thread] = set()
 
     @property
     def policy(self) -> SandboxPolicy:
@@ -70,18 +72,38 @@ class InProcessSandbox:
     def breaker(self) -> CircuitBreaker:
         return self._breaker
 
-    def _executor_for(self, workers: int) -> ThreadPoolExecutor:
+    def _start_task(
+        self,
+        fn: Callable[..., Any],
+        args: tuple[Any, ...],
+        kwargs: dict[str, Any],
+        semaphore: threading.BoundedSemaphore,
+    ) -> _Task:
+        """启动 daemon 线程执行目标；结束时归还名额、置完成事件并清理线程引用。"""
+
+        task = _Task()
+
+        def _target() -> None:
+            try:
+                task.value = fn(*args, **kwargs)
+            except BaseException as exc:  # noqa: BLE001 沙箱边界：把插件抛出的任意异常（含 SystemExit）带回调用方
+                task.error = exc
+            finally:
+                semaphore.release()
+                task.done.set()
+                with self._lock:
+                    self._threads.discard(threading.current_thread())
+
         with self._lock:
-            executor = self._executor
-            if executor is not None and self._executor_workers >= workers:
-                return executor
-            if executor is not None:
-                executor.shutdown(wait=False)
-            size = max(workers, self._executor_workers, _MIN_POOL_WORKERS)
-            executor = ThreadPoolExecutor(max_workers=size, thread_name_prefix="xadmin-sandbox")
-            self._executor = executor
-            self._executor_workers = size
-            return executor
+            thread = threading.Thread(target=_target, name="xadmin-sandbox", daemon=True)
+            self._threads.add(thread)
+            try:
+                thread.start()
+            except RuntimeError:
+                self._threads.discard(thread)
+                semaphore.release()
+                raise
+        return task
 
     def execute(
         self,
@@ -137,9 +159,8 @@ class InProcessSandbox:
         semaphore: threading.BoundedSemaphore,
     ) -> SandboxResult:
         try:
-            future = self._executor_for(policy.max_concurrency).submit(fn, *args, **kwargs)
+            task = self._start_task(fn, args, kwargs, semaphore)
         except RuntimeError as exc:
-            semaphore.release()
             self._breaker.record_failure(key)
             return _failure_result(
                 error=f"提交执行失败：{exc}",
@@ -148,11 +169,7 @@ class InProcessSandbox:
                 runner="inprocess",
                 fallback=fallback,
             )
-        future.add_done_callback(_release_after_done(semaphore))
-        try:
-            value = future.result(timeout=policy.timeout_ms / 1000.0)
-        except FuturesTimeoutError:
-            future.cancel()
+        if not task.done.wait(policy.timeout_ms / 1000.0):
             self._breaker.record_failure(key)
             return _failure_result(
                 error=f"执行超时：超过 {policy.timeout_ms} ms",
@@ -162,17 +179,19 @@ class InProcessSandbox:
                 fallback=fallback,
                 timed_out=True,
             )
-        except Exception as exc:  # noqa: BLE001 沙箱边界：插件函数异常统一转为失败结果
+        if task.error is not None:
+            if not isinstance(task.error, Exception):
+                raise task.error
             self._breaker.record_failure(key)
             return _failure_result(
-                error=f"{type(exc).__name__}: {exc}",
-                error_type=type(exc).__name__,
+                error=f"{type(task.error).__name__}: {task.error}",
+                error_type=type(task.error).__name__,
                 elapsed_ms=_elapsed_ms(start),
                 runner="inprocess",
                 fallback=fallback,
             )
         self._breaker.record_success(key)
-        return SandboxResult(ok=True, value=value, elapsed_ms=_elapsed_ms(start), runner="inprocess")
+        return SandboxResult(ok=True, value=task.value, elapsed_ms=_elapsed_ms(start), runner="inprocess")
 
     def _finish(self, key: str, result: SandboxResult, *, busy: bool = False) -> SandboxResult:
         _record_stats(self._stats, key, result, busy=busy)
@@ -190,11 +209,13 @@ class InProcessSandbox:
         self._breaker.reset(key)
 
     def shutdown(self, wait: bool = True) -> None:
-        """关闭内部线程池（不留后台线程）。"""
+        """等待在途后台线程结束（daemon 线程不阻塞进程退出；``wait=False`` 立即返回）。"""
 
+        if not wait:
+            return
         with self._lock:
-            executor = self._executor
-            self._executor = None
-            self._executor_workers = 0
-        if executor is not None:
-            executor.shutdown(wait=wait)
+            threads = list(self._threads)
+        current = threading.current_thread()
+        for thread in threads:
+            if thread is not current:
+                thread.join()

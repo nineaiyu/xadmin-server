@@ -6,14 +6,18 @@
 
     stdin  JSON: {"target": "module.path:function", "payload": <JSON>,
                   "memoryMb": 0, "cpuSeconds": 0}
+             或 {"target": "module.path:function", "args": [<JSON>, ...],
+                  "kwargs": {"name": <JSON>}, "memoryMb": 0, "cpuSeconds": 0}
     stdout JSON: {"ok": true, "value": <JSON>}
                  或 {"ok": false, "error": "...", "errorType": "..."}
 
 调用约定：
 
 - ``target`` 形如 ``module.path:function``（属性链可点分，如 ``module:Class.method``）；
-  ``Class.method`` 由 worker 无参构造实例后取绑定方法；``payload`` 为 JSON 值，作为
-  唯一位置参数传入，``payload`` 缺省 / ``null`` 时不传参（目标须无参可调用）；
+  ``Class.method`` 由 worker 无参构造实例后取绑定方法；
+- 请求带 ``args`` / ``kwargs`` 任一字段时按 ``fn(*args, **kwargs)`` 调用（缺省一侧视为空）；
+  否则回落旧单参数协议：``payload`` 为 JSON 值，作为唯一位置参数传入，``payload`` 缺省 /
+  ``null`` 时不传参（目标须无参可调用）；
 - 返回值必须是 JSON 可序列化值；不可序列化值按 ``str(value)`` 落盘（``json.dumps``
   的 ``default=str``），父进程据此拿到字符串表示；
 - worker 在调用目标前尽力施加资源限制（POSIX ``resource``：``RLIMIT_AS`` 按
@@ -99,6 +103,30 @@ def _non_negative_int(value: Any, label: str) -> int:
     return value
 
 
+def _extract_arguments(request: dict[str, Any]) -> tuple[list[Any], dict[str, Any]]:
+    """解析调用参数：``args`` / ``kwargs`` 形态优先，否则回落旧单 ``payload`` 形态。"""
+
+    if "args" in request or "kwargs" in request:
+        raw_args = request.get("args")
+        raw_kwargs = request.get("kwargs")
+        if raw_args is None:
+            raw_args = []
+        if raw_kwargs is None:
+            raw_kwargs = {}
+        if not isinstance(raw_args, list):
+            raise ValueError("请求字段 args 必须是 JSON 数组")
+        if not isinstance(raw_kwargs, dict):
+            raise ValueError("请求字段 kwargs 必须是 JSON 对象")
+        for name in raw_kwargs:
+            if not isinstance(name, str):
+                raise ValueError("请求字段 kwargs 的键必须是字符串")
+        return raw_args, raw_kwargs
+    payload = request.get("payload")
+    if payload is None:
+        return [], {}
+    return [payload], {}
+
+
 def run_request(request: dict[str, Any]) -> dict[str, Any]:
     """执行一次协议请求，返回 ``{"ok": True, "value": ...}``（异常向上抛出由 ``main`` 归一）。"""
 
@@ -109,8 +137,8 @@ def run_request(request: dict[str, Any]) -> dict[str, Any]:
     cpu_seconds = _non_negative_int(request.get("cpuSeconds"), "cpuSeconds")
     apply_limits(memory_mb, cpu_seconds)
     function = resolve_target(target.strip())
-    payload = request.get("payload")
-    value = function() if payload is None else function(payload)
+    call_args, call_kwargs = _extract_arguments(request)
+    value = function(*call_args, **call_kwargs)
     return {"ok": True, "value": value}
 
 

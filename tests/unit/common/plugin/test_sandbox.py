@@ -2,11 +2,15 @@
 """插件沙箱守护：策略校验、熔断器、进程内 / 子进程沙箱与降级语义。"""
 
 import os
+import subprocess
+import sys
 import threading
 import time
+from pathlib import Path
 
 import pytest
 
+import common
 from common.core.plugin.sandbox import (
     STAT_KEYS,
     CircuitBreaker,
@@ -21,6 +25,7 @@ from common.core.plugin.sandbox import (
 )
 
 TARGET_MODULE = "tests.unit.common.plugin._sandbox_targets"
+PACKAGES_ROOT = str(Path(common.__file__).resolve().parents[1])
 
 
 def _target(name):
@@ -375,6 +380,71 @@ class TestInProcessSandbox:
         sandbox.shutdown(wait=True)
         assert sandbox.execute(lambda: 2).value == 2
 
+    def test_runs_in_background_daemon_thread(self, inprocess_factory):
+        sandbox = inprocess_factory()
+
+        result = sandbox.execute(
+            lambda: (
+                threading.current_thread().daemon,
+                threading.current_thread() is not threading.main_thread(),
+            )
+        )
+
+        assert result.ok is True
+        assert result.value == (True, True)
+
+    def test_timeout_thread_is_daemon_and_does_not_block_process_exit(self):
+        script = (
+            "import time\n"
+            "from common.core.plugin.sandbox import InProcessSandbox, SandboxPolicy\n"
+            "sandbox = InProcessSandbox()\n"
+            "result = sandbox.execute(time.sleep, 30, policy=SandboxPolicy(timeout_ms=50))\n"
+            "assert result.timed_out, result\n"
+            "print('exited')\n"
+        )
+        env = os.environ.copy()
+        env["PYTHONPATH"] = PACKAGES_ROOT + os.pathsep + env.get("PYTHONPATH", "")
+        started = time.perf_counter()
+        proc = subprocess.run(
+            [sys.executable, "-c", script],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            env=env,
+        )
+        elapsed = time.perf_counter() - started
+        assert proc.returncode == 0, proc.stderr
+        assert "exited" in proc.stdout
+        assert elapsed < 5.0
+
+    def test_timeout_releases_concurrency_slot_after_background_task_finishes(self, inprocess_factory):
+        sandbox = inprocess_factory()
+        policy = SandboxPolicy(max_concurrency=1, timeout_ms=50)
+        release = threading.Event()
+
+        def blocker():
+            release.wait(5)
+            return "late"
+
+        timed_out = sandbox.execute(blocker, policy=policy, key="demo")
+        assert timed_out.ok is False
+        assert timed_out.timed_out is True
+
+        busy = sandbox.execute(lambda: "second", policy=policy, key="demo")
+        assert busy.ok is False
+        assert busy.error_type == "ConcurrencyLimit"
+
+        release.set()
+        deadline = time.monotonic() + 2.0
+        result = None
+        while time.monotonic() < deadline:
+            result = sandbox.execute(lambda: "recovered", policy=policy, key="demo")
+            if result.ok:
+                break
+            time.sleep(0.02)
+        assert result is not None and result.ok is True
+        assert result.value == "recovered"
+
 
 class TestSubprocessSandbox:
     def test_json_round_trip_and_no_payload(self):
@@ -400,6 +470,71 @@ class TestSubprocessSandbox:
         result = sandbox.execute(_target("Calculator.double"), 21, key="demo")
         assert result.ok is True
         assert result.value == 42
+
+    def test_multiple_positional_args(self):
+        sandbox = SubprocessSandbox()
+        result = sandbox.execute(_target("sum_values"), args=[1, 2, 3, 4], key="demo")
+        assert result.ok is True
+        assert result.value == {"total": 10, "count": 4}
+
+        empty = sandbox.execute(_target("sum_values"), args=[], key="demo")
+        assert empty.ok is True
+        assert empty.value == {"total": 0, "count": 0}
+
+    def test_keyword_args(self):
+        sandbox = SubprocessSandbox()
+        result = sandbox.execute(_target("keyword_sum"), kwargs={"first": 4, "second": 5}, key="demo")
+        assert result.ok is True
+        assert result.value == 9
+
+    def test_positional_and_keyword_args_together(self):
+        sandbox = SubprocessSandbox()
+        result = sandbox.execute(
+            _target("join_parts"),
+            args=["left"],
+            kwargs={"right": "right", "sep": "+"},
+            key="demo",
+        )
+        assert result.ok is True
+        assert result.value == "left+right"
+
+        implicit_none = sandbox.execute(_target("join_parts"), None, args=["a"], kwargs={"right": "b"})
+        assert implicit_none.ok is True
+        assert implicit_none.value == "a-b"
+
+    def test_class_method_with_args_and_kwargs(self):
+        sandbox = SubprocessSandbox()
+        result = sandbox.execute(
+            _target("Calculator.combine"),
+            args=[2],
+            kwargs={"addend": 3, "factor": 4},
+            key="demo",
+        )
+        assert result.ok is True
+        assert result.value == 20
+
+    def test_payload_conflicts_with_args_or_kwargs(self):
+        sandbox = SubprocessSandbox()
+        with pytest.raises(SandboxError, match="不能同时"):
+            sandbox.execute(_target("echo"), {"a": 1}, args=[{"a": 1}])
+        with pytest.raises(SandboxError, match="不能同时"):
+            sandbox.execute(_target("echo"), {"a": 1}, kwargs={"payload": {"a": 1}})
+
+    def test_invalid_args_or_kwargs_shape_raises_sandbox_error(self):
+        sandbox = SubprocessSandbox()
+        with pytest.raises(SandboxError, match="args"):
+            sandbox.execute(_target("echo"), args="abc")
+        with pytest.raises(SandboxError, match="kwargs"):
+            sandbox.execute(_target("echo"), kwargs=[("first", 1)])
+        with pytest.raises(SandboxError, match="字符串"):
+            sandbox.execute(_target("echo"), kwargs={1: "value"})
+
+    def test_non_json_args_and_kwargs_raise_sandbox_error(self):
+        sandbox = SubprocessSandbox()
+        with pytest.raises(SandboxError, match="JSON"):
+            sandbox.execute(_target("echo"), args=[object()])
+        with pytest.raises(SandboxError, match="JSON"):
+            sandbox.execute(_target("echo"), kwargs={"value": object()})
 
     def test_non_json_return_value_is_stringified(self):
         sandbox = SubprocessSandbox()
@@ -515,6 +650,17 @@ class TestSandboxManager:
             assert snapshot["inprocess"]["succeeded"] == 1
             assert snapshot["subprocess"]["succeeded"] == 1
             assert snapshot["circuits"]["plugin.a"]["state"] == "closed"
+        finally:
+            manager.shutdown(wait=False)
+
+    def test_execute_subprocess_forwards_args_and_kwargs(self):
+        manager = SandboxManager()
+        try:
+            joined = manager.execute_subprocess(
+                "plugin.multi", _target("join_parts"), args=("a", "b"), kwargs={"sep": "/"}
+            )
+            assert joined.ok is True
+            assert joined.value == "a/b"
         finally:
             manager.shutdown(wait=False)
 

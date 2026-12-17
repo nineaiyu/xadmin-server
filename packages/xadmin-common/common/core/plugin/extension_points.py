@@ -10,71 +10,45 @@
 ``context`` 或 ``**kwargs`` 时透传；``reset`` 清空并恢复标准扩展点，``clear_all`` 全清。
 """
 
-import inspect
 import itertools
-import re
 import sys
 import threading
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from dataclasses import replace as dataclass_replace
 from typing import Any
 
+from common.core.plugin.extension_point_models import (
+    _ERROR_POLICIES,
+    _OPTIONAL_KEYS,
+    _accepts_context,
+    _major,
+    _validate_contribution_id,
+    _validate_metadata,
+    _validate_point_id,
+    _validate_version,
+    _wrap_adapter,
+)
+from common.core.plugin.extension_point_models import (
+    ExtensionCallReport as ExtensionCallReport,
+)
+from common.core.plugin.extension_point_models import (
+    ExtensionContribution as ExtensionContribution,
+)
+from common.core.plugin.extension_point_models import (
+    ExtensionFailure as ExtensionFailure,
+)
+from common.core.plugin.extension_point_models import (
+    ExtensionPointError as ExtensionPointError,
+)
+from common.core.plugin.extension_point_models import (
+    ExtensionPointSpec as ExtensionPointSpec,
+)
 from common.utils import get_logger
 
 logger = get_logger(__name__)
 
-_POINT_ID_RE = re.compile(r"^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)+$")
-_CONTRIBUTION_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_.:-]*$")
-_VERSION_RE = re.compile(r"^\d+(?:\.\d+)*$")
-_ERROR_POLICIES = frozenset({"isolate", "collect", "fail"})
-_OPTIONAL_KEYS = ("version", "priority", "package", "metadata", "replace")
 _Caller = Callable[..., Any]
-
-
-class ExtensionPointError(ValueError):
-    """扩展点注册 / 校验 / 调用错误（可携带稳定 ``code``）。"""
-
-    def __init__(self, message: str, code: str | None = None) -> None:
-        super().__init__(message)
-        self.code = code
-
-
-@dataclass(frozen=True)
-class ExtensionPointSpec:
-    point_id: str
-    version: str = "1"
-    category: str = ""
-    description: str = ""
-    error_policy: str = "isolate"
-    metadata: Mapping[str, Any] = field(default_factory=dict)
-
-
-@dataclass(frozen=True)
-class ExtensionContribution:
-    point_id: str
-    contribution_id: str
-    provider: Callable[..., Any]
-    version: str = "1"
-    priority: int = 0
-    package: str = ""
-    metadata: Mapping[str, Any] = field(default_factory=dict)
-
-
-@dataclass(frozen=True)
-class ExtensionFailure:
-    contribution_id: str
-    error_type: str
-    message: str
-
-
-@dataclass(frozen=True)
-class ExtensionCallReport:
-    point_id: str
-    results: tuple[Any, ...] = ()
-    failures: tuple[ExtensionFailure, ...] = ()
-    degraded: bool = False
-    skipped: int = 0
 
 
 @dataclass
@@ -82,52 +56,6 @@ class _Entry:
     contribution: ExtensionContribution
     sequence: int
     original_provider: Callable[..., Any]
-
-
-def _validate_id(value: Any, label: str, pattern: re.Pattern[str]) -> str:
-    if not isinstance(value, str) or not pattern.match(value):
-        raise ExtensionPointError(f"{label} {value!r} invalid", f"invalid_{label}")
-    return value
-
-
-def _validate_point_id(value: Any) -> str:
-    return _validate_id(value, "point_id", _POINT_ID_RE)
-
-
-def _validate_contribution_id(value: Any) -> str:
-    return _validate_id(value, "contribution_id", _CONTRIBUTION_ID_RE)
-
-
-def _validate_version(value: Any) -> str:
-    return _validate_id(value, "version", _VERSION_RE)
-
-
-def _validate_metadata(metadata: Any) -> dict[str, Any]:
-    if metadata is None:
-        return {}
-    if not isinstance(metadata, Mapping):
-        raise TypeError(f"extension metadata must be a mapping, got {type(metadata).__name__}")
-    return dict(metadata)
-
-
-def _major(version: str) -> int:
-    return int(version.split(".", 1)[0])
-
-
-def _wrap_adapter(provider: Callable[..., Any], adapter: Callable[..., Any]) -> Callable[..., Any]:
-    def wrapped(*args: Any, **kwargs: Any) -> Any:
-        return adapter(provider, *args, **kwargs)
-
-    setattr(wrapped, "__wrapped__", provider)  # noqa: B010 动态附加 __wrapped__ 供 inspect.signature 追踪原始签名
-    return wrapped
-
-
-def _accepts_context(provider: Callable[..., Any]) -> bool:
-    try:
-        params = inspect.signature(provider).parameters.values()
-        return any(p.name == "context" or p.kind is inspect.Parameter.VAR_KEYWORD for p in params)
-    except (TypeError, ValueError):
-        return False
 
 
 class ExtensionPointRegistry:
@@ -311,6 +239,54 @@ class ExtensionPointRegistry:
                 if not entries:
                     self._entries.pop(pid, None)
         return removed
+
+    @staticmethod
+    def _is_standard_point(point_id: str) -> bool:
+        from common.core.plugin.standard_points import STANDARD_EXTENSION_POINTS
+
+        return point_id in STANDARD_EXTENSION_POINTS
+
+    def remove_point(
+        self,
+        point_id: Any,
+        *,
+        remove_contributions: bool = False,
+        allow_standard: bool = False,
+    ) -> bool:
+        """移除扩展点声明（连同别名与适配器）；点不存在时幂等返回 ``False``。
+
+        语义约定：
+
+        - 标准扩展点默认拒绝移除（``ExtensionPointError(code="standard_point")``），
+          标准点由 ``reset_point`` / ``reset_to_builtins`` 恢复契约声明，避免误删框架契约点；
+          仅当调用方显式传 ``allow_standard=True``（如插件上下文回滚自己刚新建的点）才允许移除；
+        - 点下仍有贡献且未传 ``remove_contributions=True`` 时拒绝
+          （``ExtensionPointError(code="point_has_contributions")``），避免静默丢弃他人贡献；
+        - 指向该点的别名与适配器一并清理；``call`` 等在途调用持有快照，不受并发移除影响；
+        - 非法 ``point_id`` 抛 ``ExtensionPointError``，未定义的合法点返回 ``False``。
+        """
+        pid = _validate_point_id(point_id)
+        with self._lock:
+            canonical = self._canonical(pid)
+            if canonical not in self._points:
+                return False
+            if not allow_standard and self._is_standard_point(canonical):
+                raise ExtensionPointError(
+                    f"standard extension point {canonical!r} cannot be removed",
+                    "standard_point",
+                )
+            entries = self._entries.get(canonical, {})
+            if entries and not remove_contributions:
+                raise ExtensionPointError(
+                    f"extension point {canonical!r} still has {len(entries)} contributions; "
+                    "unregister them first or pass remove_contributions=True",
+                    "point_has_contributions",
+                )
+            self._points.pop(canonical, None)
+            self._entries.pop(canonical, None)
+            self._aliases = {alias: target for alias, target in self._aliases.items() if target != canonical}
+            self._adapters = {key: value for key, value in self._adapters.items() if key[0] != canonical}
+            return True
 
     def get(self, point_id: Any, contribution_id: Any = None) -> ExtensionPointSpec | ExtensionContribution | None:
         with self._lock:

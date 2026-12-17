@@ -20,7 +20,7 @@
 from __future__ import annotations
 
 import threading
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Literal, cast
@@ -252,11 +252,8 @@ class PluginContext:
         return spec
 
     def _drop_defined_point(self, point_id: str) -> None:
-        """清理本上下文新建的扩展点（注册表未提供删除入口，清空贡献后移除声明）。"""
-        registry = self.extensions
-        registry.reset_point(point_id)
-        with registry._lock:  # noqa: SLF001 扩展点注册表无 remove_point 公共 API，需移除自定义点声明
-            registry._points.pop(point_id, None)
+        """清理本上下文新建的扩展点（经注册表正式移除 API；点已不存在时幂等）。"""
+        self.extensions.remove_point(point_id, remove_contributions=True, allow_standard=True)
 
     def on_event(self, event_name: str, handler: Callable[..., Any], *, priority: int = 0) -> Callable[..., Any]:
         """订阅领域事件（权限 ``event.subscribe``），清理时自动撤销。"""
@@ -369,10 +366,18 @@ class PluginContext:
         fallback: Any = _MISSING,
         key: str = "",
         extra_env: Mapping[str, str] | None = None,
+        *,
+        args: Sequence[Any] | None = None,
+        kwargs: Mapping[str, Any] | None = None,
     ) -> SandboxResult:
-        """在子进程沙箱执行外部目标 ``module:function``（权限 ``sandbox.spawn``）。"""
+        """在子进程沙箱执行外部目标 ``module:function``（权限 ``sandbox.spawn``，支持 args/kwargs）。"""
         with self._permission(SANDBOX_SPAWN):
-            call_kwargs: dict[str, Any] = {"policy": self.sandbox_policy, "extra_env": extra_env}
+            call_kwargs: dict[str, Any] = {
+                "policy": self.sandbox_policy,
+                "extra_env": extra_env,
+                "args": args,
+                "kwargs": kwargs,
+            }
             if fallback is not _MISSING:
                 call_kwargs["fallback"] = fallback
             return self.sandbox_manager.execute_subprocess(

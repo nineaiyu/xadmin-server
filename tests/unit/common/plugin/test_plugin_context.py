@@ -366,6 +366,41 @@ class TestRegistrationAndCleanup:
         restored = registry.get("acme.ctx.sharedh")
         assert restored == original
 
+    def test_defined_point_cleanup_removes_point_and_leftover_contributions(self):
+        registry = get_extension_registry()
+        context = create_plugin_context(_manifest(permissions=ALL_PERMISSIONS))
+        context.define_extension_point("acme.ctx.created", category="test")
+        registry.register("acme.ctx.created", "external.contrib", lambda: "x")
+        assert registry.get("acme.ctx.created") is not None
+        assert registry.get("acme.ctx.created", "external.contrib") is not None
+
+        assert context.cleanup() == []
+        assert registry.get("acme.ctx.created") is None
+        assert registry.get("acme.ctx.created", "external.contrib") is None
+        assert registry.list_contributions("acme.ctx.created") == []
+        assert context.cleanup() == []
+
+    def test_defined_point_cleanup_cleans_aliases_and_adapters(self):
+        registry = ExtensionPointRegistry()
+        context = create_plugin_context(_manifest(permissions=ALL_PERMISSIONS), registry=registry)
+        context.define_extension_point("acme.ctx.aliaspoint", version="2")
+        registry.define_alias("acme.ctx.legacy", "acme.ctx.aliaspoint")
+        registry.register_adapter("acme.ctx.aliaspoint", 1, lambda provider, *args, **kwargs: provider(*args, **kwargs))
+
+        assert context.cleanup() == []
+        assert registry.get("acme.ctx.aliaspoint") is None
+        assert registry.get("acme.ctx.legacy") is None
+        assert registry.list_aliases() == {}
+        assert registry.list_points() == []
+
+    def test_defined_standard_point_cleanup_restores_custom_registry_state(self):
+        registry = ExtensionPointRegistry()
+        context = create_plugin_context(_manifest(permissions=ALL_PERMISSIONS), registry=registry)
+        context.define_extension_point(LIFECYCLE_HOOK_POINT, category="custom")
+        assert registry.get(LIFECYCLE_HOOK_POINT) is not None
+        assert context.cleanup() == []
+        assert registry.get(LIFECYCLE_HOOK_POINT) is None
+
     def test_register_lifecycle_hook_on_custom_registry_defines_point(self):
         registry = ExtensionPointRegistry()
         context = create_plugin_context(_manifest(permissions=(EXTENSION_REGISTER,)), registry=registry)
@@ -440,6 +475,13 @@ class TestSandboxExecution:
         result = context.execute_remote(f"{TARGET_MODULE}:add_one", 41)
         assert result.ok is True
         assert result.value == {"value": 42}
+        assert result.runner == "subprocess"
+
+    def test_execute_remote_forwards_args_and_kwargs(self):
+        context = create_plugin_context(_manifest(permissions=(SANDBOX_SPAWN,)))
+        result = context.execute_remote(f"{TARGET_MODULE}:join_parts", args=("x", "y"), kwargs={"sep": ":"})
+        assert result.ok is True
+        assert result.value == "x:y"
         assert result.runner == "subprocess"
 
     def test_execute_remote_denied_without_permission(self):

@@ -82,12 +82,14 @@ _FRAMEWORK_SOURCES: dict[str, tuple[str, ...]] = {
         "get_container",
         "reset_container",
     ),
-    "common.core.plugin.extension_points": (
+    "common.core.plugin.extension_point_models": (
         "ExtensionPointError",
         "ExtensionPointSpec",
         "ExtensionContribution",
         "ExtensionFailure",
         "ExtensionCallReport",
+    ),
+    "common.core.plugin.extension_points": (
         "ExtensionPointRegistry",
         "get_extension_registry",
         "reset_extension_points",

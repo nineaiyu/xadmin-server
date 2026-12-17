@@ -104,6 +104,40 @@ def _plugin_dir(tmp_path, package_id=PACKAGE_ID, *, sub="p1", value="v1", permis
     )
 
 
+def _stateful_source(value, *, raise_in=""):
+    raise_register = "raise RuntimeError('register boom')" if raise_in == "register" else ""
+    raise_enable = "raise RuntimeError('on_enable boom')" if raise_in == "on_enable" else ""
+    return f"""from tests.unit.common.plugin._runtime_plugin_fixtures import record_event
+
+VALUE = {value!r}
+STATE = []
+
+
+def register(ctx):
+    record_event(ctx.package_id, 'register', value=VALUE)
+    {raise_register}
+    STATE.append(VALUE)
+    ctx.provide_capability({DEFAULT_CAPABILITY!r}, lambda: VALUE, replace=True)
+
+
+def on_load(ctx):
+    record_event(ctx.package_id, 'on_load', value=VALUE)
+
+
+def on_enable(ctx):
+    record_event(ctx.package_id, 'on_enable', value=VALUE)
+    {raise_enable}
+
+
+def on_disable(ctx):
+    record_event(ctx.package_id, 'on_disable', value=VALUE)
+
+
+def on_unload(ctx):
+    record_event(ctx.package_id, 'on_unload', value=VALUE)
+"""
+
+
 def _callbacks(package_id=PACKAGE_ID):
     ignored = {"handle_hook", "hook"}
     return [event for event in events_for(package_id) if event not in ignored]
@@ -710,6 +744,172 @@ class TestHotReload:
         assert manager.get(PACKAGE_ID).state is PluginState.ENABLED
         assert manager.get("acme_other").state is PluginState.ENABLED
         assert get_capability(DEFAULT_CAPABILITY)() in {"one", "two"}
+
+
+class TestHotSwapSnapshotRollback:
+    @pytest.mark.parametrize("stage", ["register", "on_enable"])
+    def test_reload_callback_failure_rebuilds_fresh_old_module(self, tmp_path, stage):
+        manager = PluginRuntimeManager()
+        root = _plugin_dir(tmp_path, value="v1", source=_stateful_source("v1"))
+        manager.register(root)
+        manager.enable(PACKAGE_ID)
+        old_name = manager.get(PACKAGE_ID).module_name
+        old_module = sys.modules[old_name]
+        old_module.STATE.append("dirty")
+        assert get_capability(DEFAULT_CAPABILITY)() == "v1"
+
+        write_plugin_source(root, _stateful_source("v2", raise_in=stage))
+        with pytest.raises(PluginLoadError) as exc_info:
+            manager.reload(PACKAGE_ID)
+        assert exc_info.value.stage == "reload"
+        status = manager.get(PACKAGE_ID)
+        assert status.state is PluginState.ENABLED
+        assert status.version == "1.0.0"
+        assert status.last_error
+        assert status.module_name != old_name
+        assert old_name not in sys.modules
+        rebuilt = sys.modules[status.module_name]
+        assert rebuilt is not old_module
+        assert rebuilt.VALUE == "v1"
+        assert rebuilt.STATE == ["v1"]
+        assert get_capability(DEFAULT_CAPABILITY)() == "v1"
+        assert _sys_module_names() == [status.module_name]
+        assert _callbacks()[-3:] == ["on_load", "register", "on_enable"]
+
+    def test_reload_syntax_error_keeps_old_then_recovers_after_fix(self, tmp_path):
+        manager = PluginRuntimeManager()
+        root = _plugin_dir(tmp_path, value="v1")
+        manager.register(root)
+        manager.enable(PACKAGE_ID)
+        old_name = manager.get(PACKAGE_ID).module_name
+
+        write_plugin_source(root, "def broken(:\n")
+        with pytest.raises(PluginLoadError):
+            manager.reload(PACKAGE_ID)
+        status = manager.get(PACKAGE_ID)
+        assert status.state is PluginState.ENABLED
+        assert status.module_name == old_name
+        assert get_capability(DEFAULT_CAPABILITY)() == "v1"
+        assert _sys_module_names() == [old_name]
+
+        write_plugin_source(root, lifecycle_source("v2"))
+        reloaded = manager.reload(PACKAGE_ID)
+        assert reloaded.state is PluginState.ENABLED
+        assert reloaded.module_name != old_name
+        assert reloaded.last_error == ""
+        assert get_capability(DEFAULT_CAPABILITY)() == "v2"
+        assert _sys_module_names() == [reloaded.module_name]
+
+    def test_reload_missing_file_keeps_old_and_recovers_after_restore(self, tmp_path):
+        manager = PluginRuntimeManager()
+        root = _plugin_dir(tmp_path, value="v1")
+        manager.register(root)
+        manager.enable(PACKAGE_ID)
+        old_name = manager.get(PACKAGE_ID).module_name
+        (root / PLUGIN_MODULE_FILENAME).unlink()
+
+        with pytest.raises(PluginLoadError):
+            manager.reload(PACKAGE_ID)
+        status = manager.get(PACKAGE_ID)
+        assert status.state is PluginState.ENABLED
+        assert status.module_name == old_name
+        assert get_capability(DEFAULT_CAPABILITY)() == "v1"
+        assert _sys_module_names() == [old_name]
+
+        write_plugin_source(root, lifecycle_source("v2"))
+        reloaded = manager.reload(PACKAGE_ID)
+        assert reloaded.state is PluginState.ENABLED
+        assert get_capability(DEFAULT_CAPABILITY)() == "v2"
+        assert _sys_module_names() == [reloaded.module_name]
+
+    def test_alternating_reload_success_failure_has_no_module_leak(self, tmp_path):
+        manager = PluginRuntimeManager()
+        root = _plugin_dir(tmp_path, value="v0")
+        manager.register(root)
+        manager.enable(PACKAGE_ID)
+
+        for index in range(1, 4):
+            good_value = f"good{index}"
+            write_plugin_source(root, lifecycle_source(good_value))
+            status = manager.reload(PACKAGE_ID)
+            assert status.state is PluginState.ENABLED
+            assert get_capability(DEFAULT_CAPABILITY)() == good_value
+            assert _sys_module_names() == [status.module_name]
+
+            write_plugin_source(root, lifecycle_source(f"bad{index}", raise_in="register"))
+            with pytest.raises(PluginLoadError):
+                manager.reload(PACKAGE_ID)
+            failed_status = manager.get(PACKAGE_ID)
+            assert failed_status.state is PluginState.ENABLED
+            assert get_capability(DEFAULT_CAPABILITY)() == good_value
+            assert _sys_module_names() == [failed_status.module_name]
+            assert failed_status.last_error
+
+    def test_update_callback_failure_rolls_back_to_fresh_old_directory(self, tmp_path):
+        manager = PluginRuntimeManager()
+        old_root = _plugin_dir(tmp_path, sub="v1", value="v1", source=_stateful_source("v1"))
+        manager.register(old_root)
+        manager.enable(PACKAGE_ID)
+        old_name = manager.get(PACKAGE_ID).module_name
+        old_module = sys.modules[old_name]
+        old_module.STATE.append("dirty")
+
+        bad_root = tmp_path / "bad_callback"
+        write_manifest(bad_root, PACKAGE_ID, version="2.0.0", permissions=DEFAULT_PERMISSIONS)
+        write_plugin_source(bad_root, _stateful_source("bad", raise_in="on_enable"))
+        with pytest.raises(PluginLoadError) as exc_info:
+            manager.update(PACKAGE_ID, bad_root)
+        assert exc_info.value.stage == "update"
+        status = manager.get(PACKAGE_ID)
+        assert status.state is PluginState.ENABLED
+        assert status.version == "1.0.0"
+        assert status.path == str(old_root)
+        assert status.module_path == str(old_root / PLUGIN_MODULE_FILENAME)
+        assert status.restart_count == 0
+        assert status.last_error
+        assert status.module_name != old_name
+        assert old_name not in sys.modules
+        rebuilt = sys.modules[status.module_name]
+        assert rebuilt is not old_module
+        assert rebuilt.VALUE == "v1"
+        assert rebuilt.STATE == ["v1"]
+        assert _sys_module_names() == [status.module_name]
+        assert get_capability(DEFAULT_CAPABILITY)() == "v1"
+
+    def test_rollback_rebuild_failure_marks_failed_with_clear_error(self, tmp_path, monkeypatch):
+        manager = PluginRuntimeManager()
+        root = _plugin_dir(tmp_path, value="v1")
+        manager.register(root)
+        manager.enable(PACKAGE_ID)
+        write_plugin_source(root, lifecycle_source("bad", raise_in="register"))
+
+        def broken_load(snapshot, generation):
+            raise RuntimeError("snapshot rebuild boom")
+
+        monkeypatch.setattr("common.core.plugin.lifecycle_hotswap.load_snapshot_module", broken_load)
+        with pytest.raises(PluginLoadError) as exc_info:
+            manager.reload(PACKAGE_ID)
+        assert "旧版本回滚失败" in str(exc_info.value)
+        status = manager.get(PACKAGE_ID)
+        assert status.state is PluginState.FAILED
+        assert "snapshot rebuild boom" in status.last_error
+        assert _sys_module_names() == []
+
+    def test_rollback_without_source_snapshot_marks_failed(self, tmp_path, monkeypatch):
+        manager = PluginRuntimeManager()
+        root = _plugin_dir(tmp_path, value="v1")
+        manager.register(root)
+        manager.enable(PACKAGE_ID)
+        write_plugin_source(root, lifecycle_source("bad", raise_in="register"))
+        monkeypatch.setattr("common.core.plugin.lifecycle_hotswap.capture_module_snapshot", lambda record: None)
+        with pytest.raises(PluginLoadError) as exc_info:
+            manager.reload(PACKAGE_ID)
+        assert "源码快照不可用" in str(exc_info.value)
+        status = manager.get(PACKAGE_ID)
+        assert status.state is PluginState.FAILED
+        assert "源码快照不可用" in status.last_error
+        assert status.module_name == ""
+        assert _sys_module_names() == []
 
 
 class TestHotUpdate:

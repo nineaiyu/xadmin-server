@@ -5,12 +5,13 @@
 三层能力：
 
 - :class:`InProcessSandbox`：进程内执行插件函数，提供并发上限（超出即忙碌降级）、
-  超时（独立线程池 + ``Future.result(timeout)``，不阻塞调用线程）、异常归一化为
+  超时（内部管理的 daemon 线程 + 完成事件等待，超时即返回且不阻塞进程退出）、异常归一化为
   :class:`SandboxResult` 与熔断保护；
 - :class:`SubprocessSandbox`：真子进程执行（``sys.executable`` 运行
-  ``sandbox_worker.py``，stdin/stdout JSON 协议），提供硬超时（超时即 ``kill``
-  子进程并回收）、可选 POSIX 资源限制（``memory_mb`` / ``cpu_seconds``，由 worker
-  经 ``resource.setrlimit`` 施加，非 POSIX 或设置失败安静跳过）与同样的降级语义；
+  ``sandbox_worker.py``，stdin/stdout JSON 协议；支持单 ``payload`` 旧形态与
+  ``args`` / ``kwargs`` 多参数形态），提供硬超时（超时即 ``kill`` 子进程并回收）、
+  可选 POSIX 资源限制（``memory_mb`` / ``cpu_seconds``，由 worker 经
+  ``resource.setrlimit`` 施加，非 POSIX 或设置失败安静跳过）与同样的降级语义；
 - :class:`SandboxManager`：按 ``plugin_id`` 复用熔断状态与统计的薄封装。
 
 本模块同时是沙箱的公共入口：:class:`SandboxPolicy` / :class:`SandboxResult` /
@@ -40,15 +41,15 @@ fallback）；``timed_out`` / ``circuit_open`` / ``busy`` 为对应原因次数�
 
 超时语义：
 
-- ``InProcessSandbox`` 的 Python 线程无法被强杀，超时后尝试 ``future.cancel()`` 并
-  立即返回；该任务占用的并发名额在任务真正结束（或取消）时归还；
+- ``InProcessSandbox`` 的 Python 线程无法被强杀，超时后立即返回；后台线程是 daemon，
+  解释器退出时不等待其结束；该任务占用的并发名额在任务真正结束时归还（超时期间仍占用）；
 - ``SubprocessSandbox`` 超时直接 ``kill`` 子进程并回收，不遗留子进程。
 """
 
 from __future__ import annotations
 
 import threading
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
 from .sandbox_core import (
@@ -145,8 +146,10 @@ class SandboxManager:
         policy: SandboxPolicy | None = None,
         fallback: Any = _MISSING,
         extra_env: Mapping[str, str] | None = None,
+        args: Sequence[Any] | None = None,
+        kwargs: Mapping[str, Any] | None = None,
     ) -> SandboxResult:
-        """以 ``plugin_id`` 为键在子进程沙箱执行 ``target``。"""
+        """以 ``plugin_id`` 为键在子进程沙箱执行 ``target``（支持 args/kwargs 多参数协议）。"""
 
         return self._subprocess.execute(
             target,
@@ -155,6 +158,8 @@ class SandboxManager:
             key=plugin_id,
             fallback=fallback,
             extra_env=extra_env,
+            args=args,
+            kwargs=kwargs,
         )
 
     def health_snapshot(self) -> dict[str, Any]:
@@ -183,7 +188,7 @@ class SandboxManager:
         self._subprocess.reset(plugin_id)
 
     def shutdown(self, wait: bool = True) -> None:
-        """关闭内部线程池（不留后台线程）。"""
+        """等待在途后台线程结束（daemon 线程不阻塞进程退出）。"""
 
         self._inprocess.shutdown(wait=wait)
 
@@ -203,7 +208,7 @@ def get_sandbox_manager(policy: SandboxPolicy | None = None) -> SandboxManager:
 
 
 def reset_sandbox_manager() -> None:
-    """丢弃进程级默认管理器并关闭其线程池（测试隔离用）。"""
+    """丢弃进程级默认管理器并不等待其在途后台线程（测试隔离用）。"""
 
     global _MANAGER
     with _MANAGER_LOCK:

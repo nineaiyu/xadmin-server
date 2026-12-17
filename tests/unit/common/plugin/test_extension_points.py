@@ -453,6 +453,82 @@ class TestCallFirstAndChain:
         assert report.results == () and report.failures == () and report.degraded is False
 
 
+class TestRemovePoint:
+    def test_remove_custom_point_is_idempotent(self, registry):
+        assert registry.remove_point(POINT) is True
+        assert registry.get(POINT) is None
+        assert registry.list_points() == []
+        assert registry.remove_point(POINT) is False
+        with pytest.raises(ExtensionPointError) as excinfo:
+            registry.remove_point("invalid")
+        assert excinfo.value.code == "invalid_point_id"
+
+    def test_remove_point_with_contributions_requires_explicit_flag(self, registry):
+        registry.register(POINT, "contrib.one", lambda: 1)
+        with pytest.raises(ExtensionPointError) as excinfo:
+            registry.remove_point(POINT)
+        assert excinfo.value.code == "point_has_contributions"
+        assert registry.get(POINT) is not None
+        assert registry.get(POINT, "contrib.one") is not None
+        assert registry.remove_point(POINT, remove_contributions=True) is True
+        assert registry.get(POINT) is None
+        assert registry.get(POINT, "contrib.one") is None
+        assert registry.list_contributions(POINT) == []
+
+    def test_standard_point_removal_is_protected(self):
+        from common.core.plugin.standard_points import LIFECYCLE_HOOK_POINT, register_standard_points
+
+        reg = ExtensionPointRegistry()
+        register_standard_points(reg)
+        with pytest.raises(ExtensionPointError) as excinfo:
+            reg.remove_point(LIFECYCLE_HOOK_POINT)
+        assert excinfo.value.code == "standard_point"
+        assert reg.get(LIFECYCLE_HOOK_POINT) is not None
+        assert reg.remove_point(LIFECYCLE_HOOK_POINT, allow_standard=True) is True
+        assert reg.get(LIFECYCLE_HOOK_POINT) is None
+
+    def test_remove_point_cleans_aliases_and_adapters(self):
+        reg = ExtensionPointRegistry()
+        reg.define(POINT, version="2")
+        reg.define_alias("unit.legacy.point", POINT)
+        reg.register_adapter(POINT, 1, lambda provider, *args, **kwargs: provider(*args, **kwargs))
+        reg.register(POINT, "contrib.v1", lambda value: value, version="1")
+        assert reg.remove_point("unit.legacy.point", remove_contributions=True) is True
+        assert reg.get(POINT) is None
+        assert reg.get("unit.legacy.point") is None
+        assert reg.list_aliases() == {}
+        assert reg.list_points() == []
+        assert reg.list_contributions(POINT) == []
+        # 同名点可重新定义且不再携带旧别名 / 适配器
+        reg.define(POINT, version="2")
+        assert reg.describe(POINT)["aliases"] == []
+        assert reg.describe(POINT)["adapters"] == []
+        contribution = reg.register(POINT, "contrib.v2", lambda value: value, version="2")
+        assert contribution.contribution_id == "contrib.v2"
+
+    def test_remove_point_does_not_break_in_flight_call_snapshot(self, registry):
+        calls = []
+
+        def first():
+            calls.append("first")
+            assert registry.remove_point(POINT, remove_contributions=True) is True
+            return "first"
+
+        registry.register(POINT, "one", first, priority=1)
+        registry.register(POINT, "two", lambda: calls.append("two") or "two", priority=0)
+        report = registry.call(POINT)
+        assert report.results == ("first", "two")
+        assert calls == ["first", "two"]
+        assert registry.get(POINT) is None
+
+    def test_concurrent_remove_point_returns_single_winner(self, registry):
+        registry.register(POINT, "contrib.one", lambda: 1)
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            results = list(pool.map(lambda _: registry.remove_point(POINT, remove_contributions=True), range(8)))
+        assert results.count(True) == 1
+        assert results.count(False) == 7
+
+
 class TestGlobalRegistryAndThreads:
     def test_global_registry_identity_and_reset(self):
         registry = get_extension_registry()

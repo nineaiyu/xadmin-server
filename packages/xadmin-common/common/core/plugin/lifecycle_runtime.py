@@ -149,6 +149,9 @@ class PluginRuntimeManager:
     def now() -> str:
         return _now()
 
+    def _next_generation(self) -> int:
+        return next(self._generation)
+
     @staticmethod
     def _validate_manifest(manifest: PackageManifest) -> None:
         problems: list[Problem] = validate_package_manifest(
@@ -269,7 +272,7 @@ class PluginRuntimeManager:
             return None, None
         if policy.mode == "subprocess":
             return None, module_file
-        module = load_plugin_module(module_file, descriptor.package_id, next(self._generation))
+        module = load_plugin_module(module_file, descriptor.package_id, self._next_generation())
         return module, module_file
 
     def _teardown(self, record: PluginRecord, *, call_disable: bool, run_callbacks: bool) -> list[str]:
