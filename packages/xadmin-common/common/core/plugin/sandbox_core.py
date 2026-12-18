@@ -102,6 +102,8 @@ class _CircuitEntry:
     failures: int = 0
     opened_at: float = 0.0
     probing: bool = False
+    threshold: int = 0
+    reset_seconds: float = 0.0
 
 
 class CircuitBreaker:
@@ -127,16 +129,37 @@ class CircuitBreaker:
         self._clock: Callable[[], float] = clock or time.monotonic
         self._lock = threading.RLock()
         self._entries: dict[str, _CircuitEntry] = {}
+        self._configs: dict[str, tuple[int, float]] = {}
+
+    def configure(self, key: str, *, threshold: int, reset_ms: int) -> None:
+        """为单个键设定点级阈值 / 冷却（``execute(policy=...)`` 每次调用前注入）。
+
+        未单独配置的键沿用构造时的默认值；同一键再次配置立即生效。
+        """
+
+        if isinstance(threshold, bool) or not isinstance(threshold, int) or threshold <= 0:
+            raise ValueError(f"circuit breaker threshold 必须是正整数，得到 {threshold!r}")
+        if isinstance(reset_ms, bool) or not isinstance(reset_ms, int) or reset_ms <= 0:
+            raise ValueError(f"circuit breaker reset_ms 必须是正整数，得到 {reset_ms!r}")
+        reset_seconds = reset_ms / 1000.0
+        with self._lock:
+            self._configs[key] = (threshold, reset_seconds)
+            entry = self._entries.get(key)
+            if entry is not None:
+                entry.threshold = threshold
+                entry.reset_seconds = reset_seconds
 
     def _entry(self, key: str) -> _CircuitEntry:
         entry = self._entries.get(key)
         if entry is None:
-            entry = _CircuitEntry()
+            threshold, reset_seconds = self._configs.get(key, (self._threshold, self._reset_seconds))
+            entry = _CircuitEntry(threshold=threshold, reset_seconds=reset_seconds)
             self._entries[key] = entry
         return entry
 
     def _refresh(self, entry: _CircuitEntry, now: float) -> None:
-        if entry.state == "open" and now - entry.opened_at >= self._reset_seconds:
+        reset_seconds = entry.reset_seconds or self._reset_seconds
+        if entry.state == "open" and now - entry.opened_at >= reset_seconds:
             entry.state = "half_open"
             entry.probing = False
 
@@ -178,7 +201,7 @@ class CircuitBreaker:
             if entry.state == "half_open":
                 entry.state = "open"
                 entry.opened_at = now
-            elif entry.state == "closed" and entry.failures >= self._threshold:
+            elif entry.state == "closed" and entry.failures >= (entry.threshold or self._threshold):
                 entry.state = "open"
                 entry.opened_at = now
 
@@ -214,8 +237,10 @@ class CircuitBreaker:
         with self._lock:
             if key is None:
                 self._entries.clear()
+                self._configs.clear()
             else:
                 self._entries.pop(key, None)
+                self._configs.pop(key, None)
 
 
 class _Stats:
@@ -251,20 +276,25 @@ class _Stats:
 
 
 class _ConcurrencyGate:
-    """按上限复用的非阻塞并发闸门（超限即拒绝，不排队）。"""
+    """按（桶, 上限）分桶的非阻塞并发闸门（超限即拒绝，不排队）。
+
+    ``bucket`` 传调用点的键（扩展点 / 贡献 id / 插件 id）：不同点互不挤占并发额度，
+    同一桶内按上限计数；不再按 ``limit`` 数值跨点共享信号量。
+    """
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
-        self._semaphores: dict[int, threading.BoundedSemaphore] = {}
+        self._semaphores: dict[tuple[str, int], threading.BoundedSemaphore] = {}
 
-    def acquire(self, limit: int) -> threading.BoundedSemaphore | None:
-        """尝试获取一个名额；成功返回已占用的信号量（调用方负责 ``release``），否则 ``None``。"""
+    def acquire(self, limit: int, bucket: str = "") -> threading.BoundedSemaphore | None:
+        """尝试获取 ``bucket`` 桶的一个名额；成功返回已占用的信号量（调用方负责 ``release``），否则 ``None``。"""
 
         with self._lock:
-            semaphore = self._semaphores.get(limit)
+            slot = (bucket, limit)
+            semaphore = self._semaphores.get(slot)
             if semaphore is None:
                 semaphore = threading.BoundedSemaphore(limit)
-                self._semaphores[limit] = semaphore
+                self._semaphores[slot] = semaphore
         return semaphore if semaphore.acquire(blocking=False) else None
 
 

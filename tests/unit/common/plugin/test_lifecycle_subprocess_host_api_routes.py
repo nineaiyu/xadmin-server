@@ -14,6 +14,7 @@ from typing import Any
 import pytest
 from django.http import HttpResponse
 from django.test import RequestFactory
+from rest_framework.test import force_authenticate
 
 from common.core.capability import reset_capabilities
 from common.core.events import reset_event_handlers
@@ -56,7 +57,7 @@ _AUTH_USER = _AuthUser()
 
 
 def _auth(request):
-    request.user = _AUTH_USER
+    force_authenticate(request, user=_AUTH_USER)
     return request
 
 

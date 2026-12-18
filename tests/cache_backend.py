@@ -32,12 +32,22 @@ class FakeRedisClientWrapper:
 
     def __init__(self, server, params, backend):
         self._client = fakeredis.FakeStrictRedis(server=_SHARED_FAKE_SERVER)
+        self._backend = backend
 
     def get_client(self, write=True):
         return self._client
 
     def __getattr__(self, item):
         return getattr(self._client, item)
+
+    def get_many(self, keys):
+        """与 django-redis 的 ``RedisClient.get_many`` 同语义（键前缀由缓存后端统一施加）。
+
+        ``fakeredis.FakeStrictRedis`` 只有 ``mget``；认证吊销热路径按 django-redis 的
+        批量读接口探测并调用 ``client.get_many``，因此测试替身必须补齐这一入口，
+        才能覆盖真实后端走的单次往返分支。
+        """
+        return self._backend.get_many(keys)
 
 
 # 按锁名隔离的进程内互斥锁表：不同 name 之间互不阻塞，同一 name 具备真实互斥语义，

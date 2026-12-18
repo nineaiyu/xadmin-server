@@ -332,6 +332,7 @@ class TestTrafficSoak:
         assert traffic_soak._is_ok({**base, "port_released": False}) is False
         assert traffic_soak._is_ok({**base, "cleanup": False}) is False
 
+    @pytest.mark.django_db
     @pytest.mark.skipif(
         not (_port_open(55433) and _port_open(56379)),
         reason="本地测试栈（PG 55433 / Redis 56379）未启动",
@@ -339,6 +340,18 @@ class TestTrafficSoak:
     def test_script_short_traffic_subprocess_json(self):
         import subprocess
 
+        from django.conf import settings
+
+        # 子进程宿主不能依赖基础库 xadmin_realtest 的预置状态（全新测试栈未迁移）：
+        # 显式指向当前 worker 已迁移的测试库，并同步连接参数，保持用例自洽可独立运行。
+        db = settings.DATABASES["default"]
+        db_overrides = {
+            "DB_DATABASE": db["NAME"],
+            "DB_HOST": db["HOST"],
+            "DB_PORT": int(db["PORT"]),
+            "DB_USER": db["USER"],
+            "DB_PASSWORD": db["PASSWORD"],
+        }
         result = subprocess.run(
             [
                 sys.executable,
@@ -348,6 +361,8 @@ class TestTrafficSoak:
                 "--threads",
                 "2",
                 "--json",
+                "--config-overrides",
+                json.dumps(db_overrides),
             ],
             cwd=str(REPO_ROOT),
             capture_output=True,

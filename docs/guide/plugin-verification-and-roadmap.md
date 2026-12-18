@@ -62,7 +62,7 @@
   §1.1 的签名矩阵为新增开关之前的实测，新增 `--trusted-keys` / `--signature-policy` 与生产默认 `signed-only` 需在发版门禁中复验。
 - `@xadmin-io/sdk` 实际 npm 发布（registry 凭据与包名归属）仍受外部凭据阻塞（`pnpm publish:sdk` 提供 dry-run 预演、凭据校验与离线端到端校验（本地桩 registry / 桩 npm））；`xadmin dev up` 已支持本地宿主、演示账号、`--isolated-db` 独立开发库与 `--container` 独立容器宿主，`xadmin dev clean` 显式清理独立库（限制页 §1.8）。
 - runtime 插件 Django 模型 / 迁移仍走 installed 形态（无迁移持久化由 `context.storage` JSON 存储提供，声明式种子 `runtime.seeds` 与显式清理 `xadmin runtime clear-storage` 已实现；清单 `runtime.capabilities` 显式声明能力且拒绝 `models`/`migrations`，`requiresRestart` 可观测）。
-- DB 控制面（含文件→DB 自动导入 / 租约后台续租 / 批量状态查询）、全部 9 个标准扩展点接线、runtime JSON 存储 / 种子、runtime 路由 / 菜单注册与中间件、后端插件 JSON i18n、前端 runtime 扩展构建工具 / `@xadmin-io/sdk` 自包含 bundle 与自包含类型 / `xadmin dev init` / `dev up`（含 `--isolated-db` / `--container`）/ `dev clean`、深度校验（`validate --deep` / `check` / `why`）、前端 runtime `pages` 动态宿主、报表插件渠道与 `register_backend_msg` / 运行期自定义渠道 code 与 provider / 报表渠道动态标签（`notify_channel_labels` / 动态 `im_notify_channels`）、runtime 路由中间件链与动态菜单缓存修订号、runtime 插件回滚（`.history` + CLI / HTTP）、`xadmin extension list|verify|install|remove|pack|publish` 与 HTTP 上传门户 / 前端扩展管理抽屉、配置 Schema 设置页（`package-schemas` / `package-settings` + 前端抽屉）、安装器 `verify_app_health` 有限重试、subprocess 声明式事件代理（`events`）与 `xadmin_host` 运行期 Host API（含 `register_menu` / `register_route` 代理）、清单 `runtime` 能力声明与 `runtime.seeds` 声明式种子、`xadmin runtime clear-storage`、SDK 发布预演与离线端到端校验均为**新增实现**，已有单测 / 脚本守护覆盖；多容器 DB 控制面 / 租约接管、HTTP 上传门户、`dev up` 独立库实机、容器宿主、watcher 规模 / 真实流量与浏览器回归结论见本文 §1.6 / §1.7。
+- DB 控制面、全部 9 个标准扩展点接线、runtime JSON 存储 / 种子、runtime 路由 / 菜单注册与中间件、前端 runtime 扩展构建工具 / `@xadmin-io/sdk` 自包含 bundle 与自包含类型 / `xadmin dev init` / `dev up`/ `dev clean`、深度校验、runtime 路由中间件链与动态菜单缓存修订号、runtime 插件回滚、`xadmin extension list|verify|install|remove|pack|publish` 与 HTTP 上传门户 / 前端扩展管理抽屉、安装器 `verify_app_health` 有限重试、subprocess 声明式事件代理（`events`）与 `xadmin_host` 运行期 Host API（含 `register_menu` / `register_route` 代理）、清单 `runtime` 能力声明与 `runtime.seeds` 声明式种子、SDK 发布预演与离线端到端校验均为**新增实现**，已有单测 / 脚本守护覆盖；多容器 DB 控制面 / 租约接管、HTTP 上传门户、`dev up` 独立库实机、容器宿主、watcher 规模 / 真实流量与浏览器回归结论见本文 §1.6 / §1.7。
 
 ### 1.6 多进程控制面 / 扩展门户 / `dev up` / 浏览器回归 — PASS
 
@@ -107,7 +107,7 @@
 - `tests/unit/devtools/test_xadmin_package_build.py`：`sbom.json` 顶层 `dependencies`（Python / npm 依赖汇总、去重排序、解析失败忽略）与确定性归档。
 - 既有守护回归：`tests/unit/common/plugin/`（权限 / 路由 / 生命周期 / worker / 沙箱 / hub 等）与 `tests/unit/server/test_middleware.py` 等同步通过。
 
-覆盖边界：以上为定向单测；worker OS 隔离默认 `auto`（有 bwrap 即最小只读绑定 + 断网，缺 bwrap 告警回退；`off` 显式关闭；`XADMIN_PLUGIN_WORKER_WRAPPER` 优先，见 §1.13），macOS 本地仅单测命令构造、Linux 实机见 §1.13；多节点制品分发与事件 outbox / DLQ 已实现（见 §1.10）；零宿主文件命令已可用；`@xadmin-io/sdk` 已公网发布（npm `NPM_TOKEN` 已配置）。
+覆盖边界：以上为定向单测；worker OS 隔离默认 `auto`（bwrap 探测可用即最小只读绑定 + 断网，缺失 / 探测失败告警回退；`off` 显式关闭；`XADMIN_PLUGIN_WORKER_WRAPPER` 优先，见 §1.13），macOS 本地仅单测命令构造、Linux 实机见 §1.13；多节点制品分发与事件 outbox / DLQ 已实现（见 §1.10）；零宿主文件命令已可用；`@xadmin-io/sdk` 已公网发布（npm `NPM_TOKEN` 已配置）。
 
 ### 1.9 统一归档前后端装配 / 准入迁移 / 独立前端工具（2026-12-17）
 
@@ -139,18 +139,19 @@
 
 ### 1.12 watcher 可选事件驱动验证（2026-12-17）
 
-本轮为 `RuntimeWatcher` 增加可选 `watchdog` 事件驱动（可选依赖，不改 `pyproject.toml`）：
+`RuntimeWatcher` 支持事件驱动：`watchdog>=4` 已写入 `pyproject.toml`（`uv.lock` 7.1.1），缺失或初始化失败回退轮询（2026-12-18 校正；旧“可选依赖、不改 pyproject”表述已过时）：
 
 - `tests/unit/devtools/test_plugin_runtime_watch_event.py`（**9 passed**）：无 watchdog 时回退轮询（`driver="polling"`、`watch_events=0`）；注入 fake `watchdog.observers.Observer` / `watchdog.events.FileSystemEventHandler` 时 `driver="watchdog"`，事件在远小于 interval 的时间内唤醒回调并累计 `watch_events`，`stop()` 停止并 join Observer 且无残留线程；`Observer.schedule` 抛 `OSError` 时告警回退轮询；`RuntimeWatchMixin.start_watcher` 传入 root 且 `watch_stats()` 暴露 `driver` / `watch_events`，`reset_watch_stats()` 清零 `watch_events`。
 - 既有 watcher 回归：`test_plugin_runtime_watch_metrics.py` / `test_plugin_runtime_watch_multiprocess.py` / `test_plugin_runtime_host.py` / `test_plugin_runtime_soak.py` 与新增用例合并运行 **64 passed**。
-- 真实依赖验证（2026-12-18）：在 `.venv` 临时安装 `watchdog==7.1.1`（未改 `pyproject.toml` / `uv.lock`）后实测 `RuntimeWatcher(root=...)` → `driver="watchdog"`，写文件触发事件唤醒回调，`stop()` 后线程干净退出；`test_real_watchdog_event_wakeup` 在未安装 watchdog 的环境自动 skip，CI 仍由 fake 模块用例覆盖。
+- 真实依赖验证（2026-12-18 历史实测，本轮未复跑）：在 `.venv` 安装 `watchdog==7.1.1` 后实测 `RuntimeWatcher(root=...)` → `driver="watchdog"`，写文件触发事件唤醒回调，`stop()` 后线程干净退出；`test_real_watchdog_event_wakeup` 在未安装 watchdog 的环境自动 skip，CI 仍由 fake 模块用例覆盖。
 
 ### 1.13 多节点版本强收敛与超大归档目录回退验证（2026-12-18）
 
 - `tests/unit/devtools/test_plugin_artifact_convergence.py` + `test_plugin_artifact_distribution.py` + `test_plugin_runtime_host.py` + `test_plugin_runtime_control.py` + `test_xadmin_runtime_cli.py` + `test_plugin_control_plane.py` → **134 passed**。
 - 覆盖：节点 A 安装/升级后节点 B 按 `PackageInstallation.version` 自动覆盖旧版本（`overwrite=True`，旧版本入 `.history`，`path` 不被 B 覆盖）；`XADMIN_PLUGIN_ARTIFACT_SYNC_VERSION=0` 关闭版本收敛仅补缺失；升级保留最近 2 个制品；rollback 更新安装记录 version/匹配 sha 并暂停自动拉取，节点 B 随后收敛到回滚版本；缺制品/损坏制品保持本地旧版本并产出 `XADM-PKG-404/402`；`XADMIN_PLUGIN_ARTIFACT_DIR` 超限/DB 不可用时原子写 `<dir>/<package_id>/<sha>.xadminpkg`，read 优先 DB 再回退目录；`delete/prune` 同步清理目录文件；路径非法/符号链接拒绝。
 - 静态：改动 5 个服务文件 `ruff` / `mypy` / 行数门禁通过；`makemigrations --check --dry-run` → `No changes detected`。
-- worker 内置 bwrap 隔离：`XADMIN_PLUGIN_WORKER_ISOLATION` 默认 `auto`（有 bwrap 即最小只读绑定：`--tmpfs /` + 系统必要路径 / Python 运行时 / worker 脚本 / `module_root` 只读、数据目录可写 + `--unshare-all`；缺 bwrap 告警回退；`off` 显式关闭），`XADMIN_PLUGIN_WORKER_WRAPPER` 优先；单测覆盖模式解析 / 命令构造 / 缺 bwrap 回退；macOS 本机无 bwrap。Linux 实测（`bubblewrap 0.12.0`）：普通容器非特权 user namespace 报 `No permissions to create a new namespace`；`--privileged` 容器实测成功（新 PID 命名空间、`cwd=<module_root>`、宿主文件不可读、`data_writable=true`、`net_blocked=true`）。部署前提：允许非特权 user namespace（或特权 / 容器包装）。
+- **P1-5 / P1-7（2026-12-18，本轮）**：三个 Dockerfile 已加入 `bubblewrap` 并实际构建 `xadmin-server:verify`（linux/arm64,1.65GB,50s）；默认非特权容器 `uid=1001` 报 `No permissions to create a new namespace`（`seccomp=unconfined` 仍于 `--proc /proc` EPERM），仅 `--privileged` 7/7 PASS。`worker_isolation_status()` 改为真实探测（与 wrapper 同参数 + `/bin/true`，5s 超时，按路径缓存）：失败即 `available=false/effective=none`，`auto/bwrap` 告警回退无隔离、strict fail、第三方 subprocess 被拒；`security_posture_summary()` 给 `isolation{configured,effective,available}`；inprocess 由管理员逐包 `xadmin package inprocess-opt-in <id>`，health 含 `inprocess_opt_in`。
+- worker 内置 bwrap 隔离：`XADMIN_PLUGIN_WORKER_ISOLATION` 默认 `auto`（`--tmpfs /` + 系统必要路径 / Python 运行时 / worker 脚本 / `module_root` 只读、数据目录可写 + `--unshare-all`；`off` 显式关闭），`XADMIN_PLUGIN_WORKER_WRAPPER` 优先；Linux 实测（`bubblewrap 0.12.0`）：普通容器报 `No permissions to create a new namespace`，`--privileged` 下新 PID 命名空间、`cwd=<module_root>`、宿主文件不可读、`data_writable=true`、`net_blocked=true`。部署前提：允许非特权 user namespace（或特权 / 容器包装）。
 
 ## 二、待决策项与后续任务清单
 
@@ -169,7 +170,7 @@
 | --- | --- | --- | --- | --- | --- |
 | 1 | 下一个 web 镜像发布包含仓库 HEAD 的 `default.conf` 修复 | 发布项 | P0 | 待定 | 新镜像 `/web/health/` 返回 `content-type: application/json` 且带完整安全头（无重复 Content-Type）；HTTPS 实测复验 |
 | 2 | ≥5 GiB 磁盘的 Linux 干净机复跑无隔离补丁的 `install` / `upgrade` 端到端，并覆盖 `9_package.sh` 签名包安装链路与历史缺陷修复（`package remove` → `purge` / `upgrade_check`） | 发版门禁 | P0 | 待定 | 干净 Linux 机器按文档 `/dev/null` 非交互完成安装与升级，全容器 healthy、health 全 true、数据保留、回滚指引可用；签名包 verify 矩阵与 remove→purge/upgrade_check 闭环通过；生产默认 `signed-only` 下签名包安装与显式 `allow-unsigned` 兼容路径均复验 |
-| 3 | `@xadmin-io/sdk` 实际 npm 发布（registry 凭据与 `@xadmin-io/sdk` 包名归属确认；独立容器化宿主已由 `xadmin dev up --container` 覆盖） | 分发后续 | P2 | 待定 | 发布包经 `pnpm verify:sdk:package` / `pnpm publish:sdk:dry` 校验后，配置 `NPM_TOKEN` 执行 `pnpm publish:sdk --publish --registry <url>`（离线端到端已由本地桩 registry / 桩 npm 覆盖；评估 4.35 MB bundle + 223 KB 样式分发成本） |
+| 3 | `@xadmin-io/sdk` 实际 npm 发布（独立容器化宿主已由 `xadmin dev up --container` 覆盖） | 分发后续 | P2 | 已发布并确认 latest 1.0.1（CLI 1.0.2）；本地 tarball 已验，npm 包干净消费复验待补 | 2026-12-18 20:05 核对 npmjs latest 1.0.1；bundle 外置 6 个共享包、内联 66 个第三方包（`index.js` 8.69 MB / gzip 2.50 MB + 223 KB 样式） |
 | 4 | watcher 天级驻留 / 多 worker（ASGI / gunicorn）生产形态观察（100 插件 / 1101 文件与真实 HTTP 同进程流量已见 §1.7） | 验证项 | P2 | 待定 | 长时浸泡无模块 / 线程 / 内存泄漏，多进程收敛无失败，多 worker 形态无 watcher 重复托管 / 状态错乱；产出观察记录并回写限制页 §1.5 / 本文 §1.5 |
 | 5 | 双轨插件模型统一（Django app 包 / 运行时插件包）：清单 `runtime.capabilities` / `seeds` / `requiresRestart` 已显式化并拒绝 `models`/`migrations`；runtime 路由 / 菜单 / 存储 / 声明式种子 / 事件代理已可用；Django 模型 / 迁移仍走 Django-app 形态 | 架构后续 | P2 | 待定 | 统一清单与生命周期语义的边界、迁移路径与兼容策略成文并落地；明确 runtime 插件 Django 模型 / 迁移的支持边界；不破坏既有两轨能力 |
 | 6 | 全量双浏览器 E2E 与跨主机多节点并发：跨容器 DB 控制面 / 租约接管 / HTTP 上传门户 / `dev up --isolated-db` / `dev up --container` / Chromium+WebKit 定向 10 spec（96 passed，§1.6）与 9 spec（74 passed，§1.7）；剩余全量 spec×2 双浏览器跑批（CI / 夜间 `pnpm test:e2e:parallel`）与跨主机多节点复验 | 验证项 | P2 | 待定 | CI/夜间执行 `pnpm test:e2e:parallel` 全量双浏览器跑批；跨主机多节点复验 DB 控制面 / 租约接管；结论回写限制页 §1.5 / §1.6 / §1.7 / §1.10 与本文 §1.6 |

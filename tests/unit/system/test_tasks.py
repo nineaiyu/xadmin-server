@@ -23,6 +23,10 @@ def _real_remove_expired(clean_day=None, batch_size=2000):
 
 pytestmark = pytest.mark.django_db
 
+#: 用例专属 module 标签：pytest-xdist 共享测试库，其它用例（插件子进程等）的近期审计行
+#: 可能并发落库；淘汰逻辑的计数断言只统计本用例创建的行，避免跨用例污染。
+AUTO_CLEAN_TEST_MODULE = "test:auto-clean-operation-log"
+
 
 def _ago(days):
     """返回距今 days 天前的时间点（允许复数形式，用于构造未来时间）。"""
@@ -30,7 +34,7 @@ def _ago(days):
 
 
 def _make_operation_log(created_days_ago):
-    obj = OperationLog.objects.create(module="test", method="GET", path="/api/demo")
+    obj = OperationLog.objects.create(module=AUTO_CLEAN_TEST_MODULE, method="GET", path="/api/demo")
     OperationLog.objects.filter(pk=obj.pk).update(created_time=_ago(-created_days_ago))
     return obj
 
@@ -85,7 +89,7 @@ class TestAutoCleanOperationLog:
         deleted = _real_remove_expired(clean_day=180, batch_size=2)
 
         assert deleted == 5
-        assert OperationLog.objects.count() == 0
+        assert OperationLog.objects.filter(module=AUTO_CLEAN_TEST_MODULE).count() == 0
 
     def test_batched_delete_keeps_recent_rows(self):
         for _ in range(3):
@@ -95,7 +99,7 @@ class TestAutoCleanOperationLog:
         deleted = _real_remove_expired(clean_day=180, batch_size=2)
 
         assert deleted == 3
-        assert OperationLog.objects.count() == 1
+        assert OperationLog.objects.filter(module=AUTO_CLEAN_TEST_MODULE).count() == 1
 
     def test_default_clean_day_reads_sys_config(self, monkeypatch):
         """未显式传 clean_day 时读取系统配置 OPERATION_LOG_RETENTION_DAYS"""

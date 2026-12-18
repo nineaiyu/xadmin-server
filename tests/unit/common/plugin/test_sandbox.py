@@ -417,7 +417,7 @@ class TestInProcessSandbox:
         assert "exited" in proc.stdout
         assert elapsed < 5.0
 
-    def test_timeout_releases_concurrency_slot_after_background_task_finishes(self, inprocess_factory):
+    def test_timeout_releases_concurrency_slot_immediately(self, inprocess_factory):
         sandbox = inprocess_factory()
         policy = SandboxPolicy(max_concurrency=1, timeout_ms=50)
         release = threading.Event()
@@ -429,21 +429,68 @@ class TestInProcessSandbox:
         timed_out = sandbox.execute(blocker, policy=policy, key="demo")
         assert timed_out.ok is False
         assert timed_out.timed_out is True
+        assert "不可强杀" in timed_out.error
 
-        busy = sandbox.execute(lambda: "second", policy=policy, key="demo")
-        assert busy.ok is False
-        assert busy.error_type == "ConcurrencyLimit"
-
+        # 超时即归还名额：下一次调用不再被 ConcurrencyLimit 拒绝，补位线程立即可执行。
+        second = sandbox.execute(lambda: "second", policy=policy, key="demo")
+        assert second.ok is True
+        assert second.value == "second"
+        assert second.error_type != "ConcurrencyLimit"
+        assert sandbox.stats("demo")["busy"] == 0
         release.set()
-        deadline = time.monotonic() + 2.0
-        result = None
-        while time.monotonic() < deadline:
-            result = sandbox.execute(lambda: "recovered", policy=policy, key="demo")
-            if result.ok:
-                break
-            time.sleep(0.02)
-        assert result is not None and result.ok is True
-        assert result.value == "recovered"
+
+    def test_concurrency_limit_is_bucketed_per_key(self, inprocess_factory):
+        sandbox = inprocess_factory()
+        policy = SandboxPolicy(max_concurrency=1, timeout_ms=2000)
+        entered = threading.Event()
+        release = threading.Event()
+
+        def blocker():
+            entered.set()
+            release.wait(2)
+            return "done"
+
+        results = []
+        worker = threading.Thread(target=lambda: results.append(sandbox.execute(blocker, policy=policy, key="point.a")))
+        worker.start()
+        try:
+            assert entered.wait(2)
+            same = sandbox.execute(lambda: "same", policy=policy, key="point.a")
+            assert same.error_type == "ConcurrencyLimit"
+            other = sandbox.execute(lambda: "other", policy=policy, key="point.b")
+            assert other.ok is True
+            assert other.value == "other"
+        finally:
+            release.set()
+            worker.join(2)
+        assert results[0].ok is True
+
+    def test_per_call_policy_breaker_threshold_and_reset_apply(self, inprocess_factory):
+        clock = FakeClock()
+        sandbox = inprocess_factory(policy=SandboxPolicy(circuit_breaker_threshold=5, reset_ms=30000), clock=clock)
+        strict = SandboxPolicy(circuit_breaker_threshold=1, reset_ms=100, timeout_ms=1000)
+        calls = []
+
+        def boom():
+            calls.append(1)
+            raise RuntimeError("fail")
+
+        assert sandbox.execute(boom, policy=strict, key="point.x").ok is False
+        assert sandbox.breaker.state("point.x") == "open"
+
+        refused = sandbox.execute(boom, policy=strict, key="point.x")
+        assert refused.circuit_open is True
+        assert len(calls) == 1
+
+        clock.advance(0.1)
+        assert sandbox.breaker.state("point.x") == "half_open"
+        recovered = sandbox.execute(lambda: "ok", policy=strict, key="point.x")
+        assert recovered.ok is True
+        assert sandbox.breaker.state("point.x") == "closed"
+
+        # 另一个键未单独配置：仍按默认阈值 5，一次失败不打开
+        sandbox.execute(boom, policy=SandboxPolicy(), key="point.y")
+        assert sandbox.breaker.state("point.y") == "closed"
 
     def test_timeout_tasks_do_not_grow_worker_threads(self, inprocess_factory):
         sandbox = inprocess_factory()
@@ -463,7 +510,8 @@ class TestInProcessSandbox:
             second = sandbox.execute(slow, policy=policy, key="demo")
             assert first.timed_out is True
             assert second.timed_out is True
-            assert len(sandbox_workers()) <= baseline + 2
+            # 超时泄漏时在 2 × max_concurrency 的硬上限内补位线程（此处 2 × 2 = 4）
+            assert len(sandbox_workers()) <= baseline + 2 * policy.max_concurrency
             deadline = time.monotonic() + 2.0
             recovered = None
             while time.monotonic() < deadline:
@@ -474,7 +522,7 @@ class TestInProcessSandbox:
             assert recovered is not None and recovered.ok is True
             # 等上一轮两个慢任务真正结束，避免下一轮在并发槽位归还竞态下误判为并发已满
             time.sleep(0.15)
-        assert len(sandbox_workers()) <= baseline + 2
+        assert len(sandbox_workers()) <= baseline + 2 * policy.max_concurrency
 
     def test_shutdown_wait_true_waits_for_running_task(self, inprocess_factory):
         sandbox = inprocess_factory()

@@ -222,6 +222,11 @@ class SubprocessSandbox:
             adapt_arity=adapt_arity,
         )
         self._stats.incr(key, "executed")
+        self._breaker.configure(
+            key,
+            threshold=effective.circuit_breaker_threshold,
+            reset_ms=effective.reset_ms,
+        )
         if not self._breaker.allow(key):
             return self._finish(
                 key,
@@ -234,7 +239,7 @@ class SubprocessSandbox:
                     circuit_open=True,
                 ),
             )
-        semaphore = self._gate.acquire(effective.max_concurrency)
+        semaphore = self._gate.acquire(effective.max_concurrency, bucket=key)
         if semaphore is None:
             return self._finish(
                 key,

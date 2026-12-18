@@ -33,6 +33,7 @@ from common.core.events import (
     list_event_handlers,
 )
 from common.utils import get_logger
+from devtools.services import event_outbox_fencing as fencing
 
 logger = get_logger(__name__)
 
@@ -253,6 +254,8 @@ def _empty_stats() -> dict[str, Any]:
         "pending_released": 0,
         "skipped_no_handlers": 0,
         "lease_reclaimed": 0,
+        "cas_conflicts": 0,
+        "conflicts": [],
         "errors": [],
     }
 
@@ -268,51 +271,17 @@ def _retry_delay_seconds(attempts: int) -> int:
 
 
 def _reclaim_expired_leases(model: Any, now: datetime, stats: dict[str, Any]) -> None:
-    cutoff = now - timedelta(seconds=event_outbox_lease_seconds())
-    stale_ids = list(
-        model.objects.filter(status=model.Status.PROCESSING, updated_at__lt=cutoff).values_list("id", flat=True)[:1000]
-    )
-    if not stale_ids:
-        return
-    released = model.objects.filter(pk__in=stale_ids, status=model.Status.PROCESSING).update(
-        status=model.Status.PENDING,
-        next_retry_at=now,
-        updated_at=now,
-    )
-    stats["lease_reclaimed"] += int(released)
+    fencing.reclaim_expired_leases(model, now, stats, lease_seconds=event_outbox_lease_seconds())
 
 
-def _claim_rows(model: Any, handler_names: set[str], limit: int, now: datetime) -> list[Any]:
-    from django.db import transaction
-    from django.db.models import F, Q
-
-    with transaction.atomic():
-        pks = list(
-            model.objects.select_for_update(skip_locked=True)
-            .filter(status=model.Status.PENDING, name__in=handler_names)
-            .filter(Q(next_retry_at__isnull=True) | Q(next_retry_at__lte=now))
-            .order_by("created_at", "id")
-            .values_list("id", flat=True)[: max(int(limit), 0)]
-        )
-        if not pks:
-            return []
-        model.objects.filter(pk__in=pks, status=model.Status.PENDING).update(
-            status=model.Status.PROCESSING,
-            attempts=F("attempts") + 1,
-            updated_at=now,
-        )
-    return list(model.objects.filter(pk__in=pks).order_by("created_at", "id"))
+def _claim_rows(model: Any, handler_names: set[str], limit: int, now: datetime, owner: str) -> list[Any]:
+    return fencing.claim_rows(model, handler_names, limit, now, owner)
 
 
 def _release_unhandled_row(model: Any, row: Any, now: datetime, stats: dict[str, Any]) -> None:
-    model.objects.filter(pk=row.pk).update(
-        status=model.Status.PENDING,
-        attempts=max(int(row.attempts or 0) - 1, 0),
-        next_retry_at=None,
-        updated_at=now,
-    )
-    stats["pending_released"] += 1
-    stats["skipped_no_handlers"] += 1
+    if fencing.release_unhandled(model, row, now, stats):
+        stats["pending_released"] += 1
+        stats["skipped_no_handlers"] += 1
 
 
 def _record_failure(model: Any, row: Any, report: EventDispatchReport, now: datetime, stats: dict[str, Any]) -> None:
@@ -321,22 +290,14 @@ def _record_failure(model: Any, row: Any, report: EventDispatchReport, now: date
     stats["failed"] += 1
     if report.errors:
         stats["errors"].append(f"{row.event_id}: {error_text}")
-    if int(row.attempts or 0) >= int(row.max_attempts or 0):
-        model.objects.filter(pk=row.pk).update(
-            status=model.Status.DEAD,
-            last_error=error_text,
-            next_retry_at=None,
-            updated_at=now,
-        )
-        stats["dead"] += 1
+    dead = int(row.attempts or 0) >= int(row.max_attempts or 0)
+    next_retry_at = None if dead else now + timedelta(seconds=_retry_delay_seconds(int(row.attempts or 1)))
+    if not fencing.finish_failure(
+        model, row, now, stats, error_text=error_text, dead=dead, next_retry_at=next_retry_at
+    ):
         return
-    next_retry_at = now + timedelta(seconds=_retry_delay_seconds(int(row.attempts or 1)))
-    model.objects.filter(pk=row.pk).update(
-        status=model.Status.PENDING,
-        last_error=error_text,
-        next_retry_at=next_retry_at,
-        updated_at=now,
-    )
+    if dead:
+        stats["dead"] += 1
 
 
 def _process_row(model: Any, row: Any, now: datetime, stats: dict[str, Any]) -> None:
@@ -353,14 +314,8 @@ def _process_row(model: Any, row: Any, now: datetime, stats: dict[str, Any]) -> 
     except Exception as exc:  # noqa: BLE001 构造事件非法等异常按投递失败进入重试 / 死信
         report = EventDispatchReport(failed=1, errors=(_summarize_error(exc),))
     if report.failed == 0 and report.delivered > 0:
-        model.objects.filter(pk=row.pk).update(
-            status=model.Status.DELIVERED,
-            delivered_at=now,
-            last_error="",
-            next_retry_at=None,
-            updated_at=now,
-        )
-        stats["delivered"] += 1
+        if fencing.mark_delivered(model, row, now, stats):
+            stats["delivered"] += 1
         return
     if report.failed == 0:
         _release_unhandled_row(model, row, now, stats)
@@ -368,7 +323,7 @@ def _process_row(model: Any, row: Any, now: datetime, stats: dict[str, Any]) -> 
     _record_failure(model, row, report, now, stats)
 
 
-def dispatch_outbox(limit: int = 100, *, now: datetime | None = None) -> dict[str, Any]:
+def dispatch_outbox(limit: int = 100, *, now: datetime | None = None, owner: str | None = None) -> dict[str, Any]:
     """投递出箱事件：领取 → 本地分发 → 标记成功 / 退避重试 / 死信。
 
     仅领取本地已注册订阅方的事件名对应行；无 handler 的行保持 pending，
@@ -389,9 +344,10 @@ def dispatch_outbox(limit: int = 100, *, now: datetime | None = None) -> dict[st
     if not handler_names:
         return stats
     resolved_now = _resolve_now(now)
+    lease_owner = str(owner or "").strip()[: fencing.MAX_LEASE_OWNER_LENGTH] or fencing.new_lease_owner()
     try:
         _reclaim_expired_leases(model, resolved_now, stats)
-        rows = _claim_rows(model, handler_names, limit, resolved_now)
+        rows = _claim_rows(model, handler_names, limit, resolved_now, lease_owner)
     except Exception as exc:  # noqa: BLE001 领取阶段 DB 异常不抛出，返回统计
         stats["ok"] = False
         stats["errors"].append(_summarize_error(exc))
@@ -406,6 +362,21 @@ def dispatch_outbox(limit: int = 100, *, now: datetime | None = None) -> dict[st
             stats["errors"].append(_summarize_error(exc))
             logger.warning("领域事件出箱结果写回失败：event_id=%s error=%s", row.event_id, exc)
     return stats
+
+
+def new_lease_owner() -> str:
+    """生成一轮投递的所有者令牌（供循环命令退出时按租约清理）。"""
+
+    return fencing.new_lease_owner()
+
+
+def release_processing_leases(owner: str, *, now: datetime | None = None) -> int:
+    """仅重置指定租约所有者的 processing 行，不影响其他处理者。"""
+
+    model = _get_outbox_model()
+    if model is None or not str(owner or "").strip():
+        return 0
+    return fencing.release_owner_leases(model, owner, _resolve_now(now))
 
 
 def _serialize_row(row: Any) -> dict[str, Any]:

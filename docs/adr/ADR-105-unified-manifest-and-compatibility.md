@@ -2,6 +2,11 @@
 
 - 状态：**已接受**
 - 日期：2026-12-16
+- 状态变更（2026-12-18，v6.0.0）：**D1 的 v1 兼容条款已被取代**——6.0 只发现 v2 `xadmin.json`
+  （`schemaVersion: 2`），v1 `plugin.json` 不再发现、`legacy.py` 适配器已移除；下文 D1 中
+  「v1 `plugin.json`、无清单的内置 app、`{app}/modules.py` 由 legacy 适配器派生」仅保留为历史决策记录。
+  存量插件迁移：`python manage.py xadmin package migrate-plugin <plugin.json> --output <xadmin.json>`，
+  随后 `python manage.py xadmin package validate <xadmin.json>`；说明见 CHANGELOG 6.0.0 升级注意。
 - 关联：[ADR-104](ADR-104-package-module-architecture.md)、
   [ADR-079](ADR-079-contract-seam-interface.md)（契约缝）、
   [ADR-081](ADR-081-contract-provider-injection.md)（契约提供方注入）、

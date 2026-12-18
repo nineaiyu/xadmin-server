@@ -17,6 +17,15 @@
 
 ### 升级注意
 
+- **BREAKING：v1 `plugin.json` 不再被发现**：6.0 只发现 v2 `xadmin.json`（`schemaVersion: 2`），
+  仅含 `plugin.json` 的存量第三方插件升级后不会加载（启动自检与注册表发现会输出
+  `XADM-PKG-LEGACY-V1` 告警，带迁移命令，不再静默忽略）。迁移步骤：
+  1. `python manage.py xadmin package migrate-plugin /path/to/plugin.json --output /path/to/xadmin.json`
+     （不传 `--output` 仅预览；默认不改写源 `plugin.json`）；
+  2. `python manage.py xadmin package validate /path/to/xadmin.json` 校验产物（`--deep` 可加做导入边界与种子检查）；
+  3. 用新清单重启 / 重新 `runtime install` 使插件重新进入注册表。
+  存量无清单内置 app 与 `{app}/modules.py` 的 legacy 适配同样已移除，内置包统一以 `xadmin.json` 装配；
+  详见 [docs/guide/plugin-development.md](docs/guide/plugin-development.md) 与 ADR-104 / ADR-105 的状态变更说明。
 - **大版本兼容基线**：官方包 / 示例 / 模板的 `host` 约束升级为 `>=6.0,<7`；第三方插件需按
   6.0 宿主版本区间更新 `xadmin.json`（`xadmin package check --host 6.0.0` 可预检）。
 - **新增迁移**：`devtools` 新增控制面迁移（`0003_package_control_plane` / `0004_package_artifact` /

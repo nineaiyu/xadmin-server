@@ -8,6 +8,7 @@ import json
 import threading
 import time
 from datetime import timedelta
+from typing import Any
 
 import pytest
 from django.core.management import call_command
@@ -244,6 +245,43 @@ class TestControlPlaneLock:
         assert row.leader_id == ""
         assert row.lease_expires_at is None
 
+    def test_acquire_returns_fencing_token_and_monotonic_epoch(self):
+        with control_plane_lock("owner-token", lease_seconds=30) as lease:
+            assert lease is not None
+            assert lease.owner == "owner-token"
+            assert len(lease.token) == 32
+            assert lease.epoch == 1
+            row = RuntimePluginControl.objects.get(pk=CONTROL_ROW_PK)
+            assert row.leader_id == "owner-token"
+            assert row.lease_token == lease.token
+            assert row.lease_epoch == lease.epoch
+        row.refresh_from_db()
+        assert row.lease_token == ""
+        assert row.lease_epoch == 1
+
+    def test_old_token_cannot_renew_or_release_new_lease(self):
+        first, _holder = control._try_acquire_lease_once("owner-a", 0.05)
+        assert first is not None
+        RuntimePluginControl.objects.filter(pk=CONTROL_ROW_PK).update(
+            lease_expires_at=timezone.now() - timedelta(seconds=1)
+        )
+        second, _holder = control._try_acquire_lease_once("owner-a", 60)
+        assert second is not None
+        assert second.token != first.token
+        assert second.epoch == first.epoch + 1
+
+        assert control._renew_lease_once(first, 60) is False
+        control._release_lease(first)
+        row = RuntimePluginControl.objects.get(pk=CONTROL_ROW_PK)
+        assert row.leader_id == "owner-a"
+        assert row.lease_token == second.token
+        assert row.lease_expires_at is not None
+
+        control._release_lease(second)
+        row.refresh_from_db()
+        assert row.leader_id == ""
+        assert row.lease_token == ""
+
     def test_busy_owner_raises_after_timeout(self):
         RuntimePluginControl.objects.create(
             pk=CONTROL_ROW_PK,
@@ -314,6 +352,78 @@ class TestLeaseRenewal:
 
 @pytest.mark.django_db(transaction=True)
 class TestControlPlaneLockAcrossConnections:
+    def test_same_owner_on_another_connection_is_excluded(self):
+        entered = threading.Event()
+        release = threading.Event()
+        results: list[str] = []
+
+        def _same_owner_contender():
+            try:
+                entered.wait(timeout=5)
+                try:
+                    with control_plane_lock("same-owner", timeout=0.2):
+                        results.append("acquired")
+                except ControlPlaneBusyError:
+                    results.append("busy")
+            finally:
+                connections.close_all()
+
+        with control_plane_lock("same-owner", lease_seconds=30) as lease:
+            assert lease is not None
+            token = lease.token
+            contender = threading.Thread(target=_same_owner_contender)
+            contender.start()
+            entered.set()
+            try:
+                contender.join(timeout=5)
+                assert results == ["busy"]
+                row = RuntimePluginControl.objects.get(pk=CONTROL_ROW_PK)
+                assert row.leader_id == "same-owner"
+                assert row.lease_token == token
+            finally:
+                release.set()
+                contender.join(timeout=5)
+        assert not contender.is_alive()
+
+    def test_expired_lease_race_has_single_winner(self):
+        RuntimePluginControl.objects.create(
+            pk=CONTROL_ROW_PK,
+            leader_id="stale",
+            lease_token="stale-token",
+            lease_epoch=7,
+            lease_expires_at=timezone.now() - timedelta(seconds=5),
+        )
+        barrier = threading.Barrier(2)
+        winners: list[Any] = []
+        errors: list[BaseException] = []
+
+        def _racer():
+            try:
+                barrier.wait(timeout=5)
+                lease, _holder = control._try_acquire_lease_once("racer", 30)
+                if lease is not None:
+                    winners.append(lease)
+            except BaseException as exc:  # noqa: BLE001 线程内异常带回主线程断言
+                errors.append(exc)
+            finally:
+                connections.close_all()
+
+        threads = [threading.Thread(target=_racer) for _ in range(2)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=10)
+
+        assert not errors
+        assert len(winners) == 1
+        winner = winners[0]
+        assert winner.epoch == 8
+        row = RuntimePluginControl.objects.get(pk=CONTROL_ROW_PK)
+        assert row.leader_id == "racer"
+        assert row.lease_token == winner.token
+        assert row.lease_epoch == 8
+        control._release_lease(winner)
+
     def test_lock_serializes_across_connections_and_releases(self):
         entered = threading.Event()
         release = threading.Event()
@@ -385,20 +495,21 @@ class TestHostDbBackend:
         assert entry["enabled"] is False and entry["desired_enabled"] is False
 
     @pytest.mark.django_db
-    def test_list_and_status_use_single_batched_state_query(self, tmp_path, django_assert_num_queries):
+    def test_list_and_status_batch_state_and_integrity_queries(self, tmp_path, django_assert_num_queries):
         write_plugin(tmp_path, "a", source=plugin_source("a"))
         write_plugin(tmp_path, "b", source=plugin_source("b"))
         write_plugin(tmp_path, "c", source=plugin_source("c"))
         host = RuntimePluginHost(tmp_path, state_backend="db")
         db_write_state(["a", "c"])
 
-        with django_assert_num_queries(1):
+        # 两条固定查询：一次启用状态批量读取 + 一次可信制品锚点批量读取（完整性状态）。
+        with django_assert_num_queries(2):
             plugins = host.list_plugins()
         by_id = {item["id"]: item for item in plugins}
         assert by_id["a"]["desired_enabled"] is True
         assert by_id["b"]["desired_enabled"] is False
         assert by_id["c"]["desired_enabled"] is True
-        with django_assert_num_queries(1):
+        with django_assert_num_queries(2):
             status = host.status("a")
         assert status["desired_enabled"] is True
 

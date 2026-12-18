@@ -31,7 +31,7 @@ from devtools.services.plugin_runtime_store import (
 )
 
 if TYPE_CHECKING:
-    from common.core.package import PackageManifest
+    from common.core.package import PackageManifest, Problem
     from common.core.plugin.lifecycle import PluginRuntimeManager
 
 logger = get_logger(__name__)
@@ -265,6 +265,8 @@ class RuntimeWatchMixin:
 
         def _sync_payload_locked(self, removed: list[str]) -> dict[str, Any]: ...
 
+        def _reload_integrity_problems_locked(self, package_id: str) -> list[Problem]: ...
+
     # ------------------------------------------------------------ 运行统计
 
     def watch_stats(self) -> dict[str, Any]:
@@ -395,6 +397,8 @@ class RuntimeWatchMixin:
             reloaded: list[str] = []
             for package_id in changed_ids:
                 if package_id not in existing_before or self._manager.get(package_id) is None:
+                    continue
+                if self._reload_integrity_problems_locked(package_id):
                     continue
                 try:
                     self._manager.reload(package_id)

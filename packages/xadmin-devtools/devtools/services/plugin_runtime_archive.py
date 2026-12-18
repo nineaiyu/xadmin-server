@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from common.core.package import Problem
+from common.core.plugin.lifecycle import PluginState
 from common.utils import get_logger
 from devtools.services import trust_store
 from devtools.services.plugin_artifact_store import (
@@ -28,9 +29,11 @@ from devtools.services.plugin_artifact_store import (
 from devtools.services.plugin_control_plane import (
     _record_archive_audit,
     archive_install_metadata,
+    get_installation,
     record_archive_install,
     record_archive_install_failure,
 )
+from devtools.services.plugin_runtime_activation import bump_control_generation
 from devtools.services.plugin_runtime_control import (
     ControlPlaneBusyError,
     control_plane_lock,
@@ -78,6 +81,7 @@ class ArchiveInstallResult:
     ok: bool
     package_id: str = ""
     version: str = ""
+    previous_version: str = ""
     path: str = ""
     problems: tuple[Problem, ...] = ()
     trust_level: str = "unverified"
@@ -134,11 +138,13 @@ def _success_result(
     target_dir: Path,
     metadata: dict[str, str],
     frontend: FrontendArchive,
+    previous_version: str = "",
 ) -> ArchiveInstallResult:
     return ArchiveInstallResult(
         ok=True,
         package_id=package_id,
         version=version,
+        previous_version=previous_version,
         path=str(target_dir),
         trust_level=metadata["trust_level"],
         artifact_sha256=metadata["artifact_sha256"],
@@ -235,6 +241,8 @@ def install_archive_files(
             )
             if frontend_problems:
                 return _fail(frontend_problems, package_id, version, archive_text)
+            installed_before = get_installation(package_id)
+            previous_version = str(installed_before.get("version") or "") if installed_before else ""
             if record_installation:
                 record_archive_install(
                     package_id,
@@ -243,9 +251,12 @@ def install_archive_files(
                     trust_level=metadata["trust_level"],
                     signature_algorithm=metadata["signature_algorithm"],
                     artifact_sha256=metadata["artifact_sha256"],
+                    frontend_id=frontend.extension_id,
+                    frontend_version=frontend.version,
+                    extensions_dir=frontend.extensions_dir,
                 )
                 _persist_archive_artifact(package_id, version, metadata["artifact_sha256"], archive)
-            return _success_result(package_id, version, target_dir, metadata, frontend)
+            return _success_result(package_id, version, target_dir, metadata, frontend, previous_version)
         finally:
             if temp_root.exists():
                 _cleanup_dir(temp_root)
@@ -264,6 +275,9 @@ class RuntimeArchiveMixin:
     state_backend: str
 
     if TYPE_CHECKING:
+        _force_integrity_promote: set[str]
+        _activation_checked: dict[str, int]
+        _activated_ids: set[str]
 
         def sync(self) -> dict[str, Any]: ...
 
@@ -313,6 +327,8 @@ class RuntimeArchiveMixin:
         status = self._manager.get(package_id)
         if status is None or previous_status is None or previous_version != new_version:
             return None
+        if status.state is not PluginState.ENABLED:
+            return None
         try:
             self._manager.reload(package_id)
         except Exception as exc:  # noqa: BLE001 替换源码后重载失败转问题记录
@@ -353,7 +369,7 @@ class RuntimeArchiveMixin:
             return payload
         package_id = result.package_id
         previous_status = self._manager.get(package_id)
-        previous_version = previous_status.version if previous_status is not None else ""
+        previous_version = result.previous_version or (previous_status.version if previous_status is not None else "")
         previous_enabled = read_state_for(self._root, self.state_backend)["enabled"]
         if enable and package_id not in previous_enabled:
             try:
@@ -363,7 +379,16 @@ class RuntimeArchiveMixin:
                 payload = self._archive_payload_locked(action, result, problem=problem, ok=False)
                 _record_archive_audit(action, result, payload)
                 return payload
-        payload = self.sync()
+        version_changed = bool(previous_version) and result.version != previous_version
+        if version_changed and (upgrade or overwrite):
+            bump_control_generation(package_id)
+            self._activation_checked.pop(package_id, None)
+            self._activated_ids.discard(package_id)
+        self._force_integrity_promote.add(package_id)
+        try:
+            payload = self.sync()
+        finally:
+            self._force_integrity_promote.discard(package_id)
         reload_error = self._refresh_after_replace_locked(package_id, previous_status, previous_version, result.version)
         plugin = next((item for item in payload["plugins"] if item["id"] == package_id), None)
         failed = reload_error is not None or plugin is None or bool(plugin["error"])

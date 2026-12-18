@@ -32,6 +32,7 @@ from typing import TYPE_CHECKING, Any
 
 from common.core.plugin.extension_points import ExtensionPointRegistry
 from common.core.plugin.permissions import EXTENSION_REGISTER, ROUTE_REGISTER
+from common.core.plugin.route_prefix import RuntimeRouteError, pattern_has_reserved_prefix
 from common.core.plugin.standard_points import MENU_PROVIDER_POINT, restore_standard_point
 
 if TYPE_CHECKING:
@@ -56,17 +57,14 @@ def runtime_route_prefix(package_id: str) -> str:
 
 
 def _validate_reserved_prefix(package_id: str, pattern: str) -> None:
-    """校验插件路由 pattern 以宿主保留前缀开头（``^/api/xadmin-ext/<package_id>/``）。"""
+    """校验插件路由 pattern 的每个顶层分支都以宿主保留前缀开头。"""
 
     prefix = runtime_route_prefix(package_id)
-    start = f"^{prefix}"
-    if pattern.startswith(start) or pattern.startswith(f"^{re.escape(prefix)}"):
+    if pattern_has_reserved_prefix(pattern, prefix):
         return
-    raise RuntimeRouteError(f"插件路由 pattern 必须使用宿主保留前缀 {start!r}（避免与宿主路径冲突），收到 {pattern!r}")
-
-
-class RuntimeRouteError(ValueError):
-    """runtime 路由配置 / 登记错误（非法 pattern、非法方法或路由冲突）。"""
+    raise RuntimeRouteError(
+        f"插件路由 pattern 的每个分支都必须以宿主保留前缀 ^{prefix} 开头（避免与宿主路径冲突），收到 {pattern!r}"
+    )
 
 
 @dataclass(frozen=True)
@@ -200,6 +198,7 @@ class RuntimeRouteRegistry:
         )
         if enforce_prefix:
             _validate_reserved_prefix(package_id, record.pattern)
+            regex = _compile_pattern(f"(?=^{re.escape(runtime_route_prefix(package_id))}){record.pattern}")
         with self._lock:
             index = self._find_index(record.pattern, record.methods)
             if index is not None:

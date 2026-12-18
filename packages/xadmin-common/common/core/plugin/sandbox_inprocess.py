@@ -2,10 +2,10 @@
 # -*- coding:utf-8 -*-
 """进程内沙箱：并发闸门 + 超时 + 异常归一化 + 熔断（公共入口见 ``sandbox.py``）。
 
-后台执行使用内部管理的 **有界 daemon 工作线程池**：超时后调用线程立即返回，目标任务继续在
-后台运行直至自然结束（Python 线程无法被强杀）；daemon 线程不会阻塞解释器退出。并发名额
-由目标任务在结束（含超时后的自然结束）时归还。工作线程数按并发上限懒扩容并保持有界，
-不会随超时任务无限增长。
+后台执行使用内部管理的 **有界 daemon 工作线程池**：超时后调用线程立即返回，**并发名额
+当场归还**（不会泄漏），但 Python 线程无法被强杀，目标任务仍会在后台继续运行直至自然
+结束；daemon 线程不会阻塞解释器退出。工作线程数按并发上限懒扩容并保持有界（硬上限
+``2 × max_concurrency``）：超时泄漏占满工作线程时补位一个线程，避免额度回收后仍无线程可用。
 """
 
 from __future__ import annotations
@@ -40,6 +40,24 @@ class _Task:
         self.error: BaseException | None = None
 
 
+class _Slot:
+    """一次性归还的并发名额：超时返回与后台任务结束可能竞争，保证只 ``release`` 一次。"""
+
+    __slots__ = ("_lock", "_released", "_semaphore")
+
+    def __init__(self, semaphore: threading.BoundedSemaphore) -> None:
+        self._semaphore = semaphore
+        self._lock = threading.Lock()
+        self._released = False
+
+    def release(self) -> None:
+        with self._lock:
+            if self._released:
+                return
+            self._released = True
+        self._semaphore.release()
+
+
 class _DaemonWorkerPool:
     """有界 daemon 工作线程池：按并发上限懒扩容，空闲轮询退出，关闭后可重启。
 
@@ -54,13 +72,22 @@ class _DaemonWorkerPool:
         self._queue: queue.Queue[Callable[[], None]] = queue.Queue()
         self._workers: list[threading.Thread] = []
         self._target = 0
+        self._busy = 0
+        self._cap = 0
         self._stopping = False
 
     def submit(self, job: Callable[[], None], *, workers: int) -> None:
-        """提交任务；必要时把工作线程扩容到 ``workers``（按历史最大并发度有界）。"""
+        """提交任务；必要时把工作线程扩容到 ``workers``（按历史最大并发度有界）。
+
+        超时任务仍占着工作线程：当线程全忙而并发名额已被回收时，在 ``2 × workers`` 的
+        硬上限内补一个线程，避免超时泄漏永久吞掉并发额度。
+        """
         with self._lock:
             self._stopping = False
             self._grow(workers)
+            self._cap = max(self._cap, workers * 2)
+            if self._busy >= self._target and self._target < self._cap:
+                self._grow(self._target + 1)
             self._queue.put(job)
 
     def _grow(self, count: int) -> None:
@@ -83,9 +110,13 @@ class _DaemonWorkerPool:
                         self._target = len(self._workers)
                         return
                 continue
+            with self._lock:
+                self._busy += 1
             try:
                 job()
             finally:
+                with self._lock:
+                    self._busy -= 1
                 self._queue.task_done()
 
     def shutdown(self, *, wait: bool) -> None:
@@ -103,10 +134,10 @@ class _DaemonWorkerPool:
 class InProcessSandbox:
     """进程内沙箱：并发闸门 + 超时 + 异常归一化 + 熔断。
 
-    降级语义见 ``common.core.plugin.sandbox`` 模块 docstring。熔断参数取自构造时的
-    默认策略（或注入的 ``breaker``）；单次调用的 ``policy`` 控制超时与并发上限
-    （``mode`` 字段只用于路由，进程内沙箱始终就地执行）。后台任务运行在有界 daemon
-    工作线程池中，池容量按调用策略的 ``max_concurrency`` 懒扩容。
+    降级语义见 ``common.core.plugin.sandbox`` 模块 docstring。单次调用的 ``policy``
+    控制超时、并发上限（按 ``key`` 分桶）与点级熔断阈值 / 冷却（``mode`` 字段只用于
+    路由，进程内沙箱始终就地执行）。后台任务运行在有界 daemon 工作线程池中，池容量
+    按调用策略的 ``max_concurrency`` 懒扩容；超时即归还并发名额，线程不可强杀。
     """
 
     def __init__(
@@ -139,7 +170,7 @@ class InProcessSandbox:
         fn: Callable[..., Any],
         args: tuple[Any, ...],
         kwargs: dict[str, Any],
-        semaphore: threading.BoundedSemaphore,
+        slot: _Slot,
         *,
         workers: int,
     ) -> _Task:
@@ -153,13 +184,13 @@ class InProcessSandbox:
             except BaseException as exc:  # noqa: BLE001 沙箱边界：把插件抛出的任意异常（含 SystemExit）带回调用方
                 task.error = exc
             finally:
-                semaphore.release()
+                slot.release()
                 task.done.set()
 
         try:
             self._pool.submit(_job, workers=workers)
         except RuntimeError:
-            semaphore.release()
+            slot.release()
             raise
         return task
 
@@ -177,6 +208,11 @@ class InProcessSandbox:
         start = time.perf_counter()
         effective = policy or self._policy
         self._stats.incr(key, "executed")
+        self._breaker.configure(
+            key,
+            threshold=effective.circuit_breaker_threshold,
+            reset_ms=effective.reset_ms,
+        )
         if not self._breaker.allow(key):
             return self._finish(
                 key,
@@ -189,7 +225,7 @@ class InProcessSandbox:
                     circuit_open=True,
                 ),
             )
-        semaphore = self._gate.acquire(effective.max_concurrency)
+        semaphore = self._gate.acquire(effective.max_concurrency, bucket=key)
         if semaphore is None:
             return self._finish(
                 key,
@@ -203,7 +239,7 @@ class InProcessSandbox:
                 ),
                 busy=True,
             )
-        return self._finish(key, self._run(fn, args, kwargs, effective, key, start, fallback, semaphore))
+        return self._finish(key, self._run(fn, args, kwargs, effective, key, start, fallback, _Slot(semaphore)))
 
     def _run(
         self,
@@ -214,10 +250,10 @@ class InProcessSandbox:
         key: str,
         start: float,
         fallback: Any,
-        semaphore: threading.BoundedSemaphore,
+        slot: _Slot,
     ) -> SandboxResult:
         try:
-            task = self._start_task(fn, args, kwargs, semaphore, workers=policy.max_concurrency)
+            task = self._start_task(fn, args, kwargs, slot, workers=policy.max_concurrency)
         except RuntimeError as exc:
             self._breaker.record_failure(key)
             return _failure_result(
@@ -228,9 +264,13 @@ class InProcessSandbox:
                 fallback=fallback,
             )
         if not task.done.wait(policy.timeout_ms / 1000.0):
+            slot.release()
             self._breaker.record_failure(key)
             return _failure_result(
-                error=f"执行超时：超过 {policy.timeout_ms} ms",
+                error=(
+                    f"执行超时：超过 {policy.timeout_ms} ms（并发名额已归还；Python 线程不可强杀，"
+                    "后台任务仍会继续运行到自然结束）"
+                ),
                 error_type="TimeoutError",
                 elapsed_ms=_elapsed_ms(start),
                 runner="inprocess",

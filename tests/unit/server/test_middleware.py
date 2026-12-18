@@ -537,7 +537,11 @@ class TestRuntimePluginRouteAuth:
     def _request(self, path="/api/xadmin-ext/acme/items", *, user=None):
         request = rf.get(path)
         if user is not None:
-            request.user = user
+            # 本组旧用例只验证认证之后的权限码判定；用工装替代前置认证，真实登录 /
+            # Cookie / CSRF 全链路见 test_runtime_route_auth.py。
+            from rest_framework.test import force_authenticate
+
+            force_authenticate(request, user=user)
         return request
 
     def test_anonymous_non_public_returns_401(self):

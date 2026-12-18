@@ -18,7 +18,13 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from .models import PackageManifest, PackageManifestError, SandboxDeclaration, is_valid_permission_name
+from .models import (
+    WILDCARD_PERMISSION,
+    PackageManifest,
+    PackageManifestError,
+    SandboxDeclaration,
+    is_valid_declared_permission_name,
+)
 
 _SANDBOX_MODES = frozenset({"inprocess", "subprocess"})
 _SANDBOX_KEYS = frozenset(
@@ -40,9 +46,14 @@ def parse_permissions(data: dict[str, Any], path: Path) -> tuple[str, ...]:
         if not isinstance(item, str):
             raise PackageManifestError(f"{path} 的 permissions[{index}] 必须是字符串", "XADM-PKG-102")
         name = item.strip()
-        if not is_valid_permission_name(name):
+        if name == WILDCARD_PERMISSION:
             raise PackageManifestError(
-                f"{path} 的 permissions[{index}] {item!r} 不合法：须为小写点分至少两段，或 * / prefix.*",
+                f"{path} 的 permissions[{index}] 不得声明顶层通配 *：请声明具体权限或 prefix.*",
+                "XADM-PKG-103",
+            )
+        if not is_valid_declared_permission_name(name):
+            raise PackageManifestError(
+                f"{path} 的 permissions[{index}] {item!r} 不合法：须为小写点分至少两段，或 prefix.*（顶层 * 仅限宿主授权）",
                 "XADM-PKG-103",
             )
         if name in seen:
@@ -106,8 +117,14 @@ def check_permissions(manifest: PackageManifest, add: Any) -> None:
 
     seen: set[str] = set()
     for name in manifest.permissions:
-        if not is_valid_permission_name(name):
-            add("XADM-PKG-103", f"permissions 中的 {name!r} 不合法：须为小写点分至少两段，或 * / prefix.*")
+        if name == WILDCARD_PERMISSION or not is_valid_declared_permission_name(name):
+            if name == WILDCARD_PERMISSION:
+                add("XADM-PKG-103", "permissions 不得声明顶层通配 *：请声明具体权限或 prefix.*")
+                continue
+            add(
+                "XADM-PKG-103",
+                f"permissions 中的 {name!r} 不合法：须为小写点分至少两段，或 prefix.*（顶层 * 仅限宿主授权）",
+            )
             continue
         if name in seen:
             add("XADM-PKG-103", f"permissions 重复声明：{name}")

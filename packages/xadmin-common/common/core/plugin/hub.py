@@ -135,7 +135,8 @@ class ExtensionHub:
         manager = self._get_sandbox_manager()
         if manager is None:
             return None
-        policy = self._policy_for_point(point_id)
+        # 无 execution 声明的点沿用管理器默认策略（含其熔断阈值），避免默认策略覆盖管理器配置。
+        policy = self._policy_for_point(point_id) if execution is not None else None
 
         def sandbox_executor(
             provider: Callable[..., Any],

@@ -346,13 +346,13 @@ class TestAuthPolicyExtension:
         api_client.force_authenticate(user=superuser)
         assert api_client.get(BOOK_LIST_URL).status_code == 200
 
-    def test_provider_exception_is_isolated(self, api_client, superuser):
+    def test_provider_exception_fails_closed(self, api_client, superuser):
         def broken(subject, action, resource, context=None):
             raise RuntimeError("policy boom")
 
         self._register("unit.policy_broken", broken)
         api_client.force_authenticate(user=superuser)
-        assert api_client.get(BOOK_LIST_URL).status_code == 200
+        assert api_client.get(BOOK_LIST_URL).status_code == 403
 
     def test_unregister_restores_access(self, api_client, superuser):
         from common.core.plugin.hub import get_extension_hub

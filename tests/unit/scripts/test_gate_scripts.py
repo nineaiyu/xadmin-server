@@ -103,6 +103,26 @@ class TestLegacyMechanisms:
         assert any("docs/guide/old.md" in item and "plugin.json" in item for item in violations)
         assert any("docs/guide/old.md" in item and "xadmin.plugins" in item for item in violations)
 
+    def test_docs_site_old_command_references_are_flagged(self, legacy):
+        module, tmp = legacy
+        root = tmp / "xadmin-server"
+        docs_root = root.parent / "xadmin-docs"
+        write(docs_root, "advanced/module-trim.md", "python manage.py modules --impact\n")
+        write(docs_root, "advanced/plugin.md", "清单是 plugin.json\n")
+
+        violations = module.scan(root)
+
+        assert any("../xadmin-docs/advanced/module-trim.md:1" in item for item in violations)
+        assert any("../xadmin-docs/advanced/plugin.md:1" in item for item in violations)
+
+    def test_missing_docs_site_is_skipped(self, legacy):
+        module, tmp = legacy
+        root = tmp / "xadmin-server"
+        assert not (root.parent / "xadmin-docs").exists()
+        write(root, "docs/guide/plugin.md", "使用 `python manage.py xadmin module list`。\n")
+
+        assert module.scan(root) == []
+
     def test_history_docs_and_self_are_excluded(self, legacy):
         module, root = legacy
         write(root, "docs/plans/old.md", "历史记录：python manage.py plugin_install demo / plugin.json\n")

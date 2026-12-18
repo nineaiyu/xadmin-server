@@ -338,3 +338,38 @@ class TestSoakScript:
             assert item["module_count"] == 1 and item["module_growth"] == 0
             assert item["watcher_threads_after_stop"] == 0
         assert payload["worker_summary"]["min_reloads"] >= 1
+
+
+class TestSoakGenerationCycle:
+    def test_generation_cycle_waits_for_slow_enable_before_counting_reload(self, tmp_path, monkeypatch):
+        monkeypatch.syspath_prepend(str(REPO_ROOT / "scripts"))
+        import plugin_runtime_watch_soak as soak_script
+        from plugin_runtime_watch_soak_common import PLUGIN_ID as SOAK_PLUGIN_ID
+        from plugin_runtime_watch_soak_common import plugin_source as soak_plugin_source
+        from plugin_runtime_watch_soak_common import prepare_root as prepare_soak_root
+
+        plugin_dir = prepare_soak_root(tmp_path)
+
+        def slow_write(root: Path, target_dir: Path, version: str) -> None:
+            source = soak_plugin_source(version).replace(
+                "def on_enable(ctx):\n    pass",
+                "def on_enable(ctx):\n    import time\n    time.sleep(0.2)",
+            )
+            tmp = root / ".soak-slow.tmp"
+            tmp.write_text(source, encoding="utf-8")
+            os.replace(tmp, target_dir / "plugin.py")
+
+        monkeypatch.setattr(soak_script, "_write_plugin_source", slow_write)
+        host = RuntimePluginHost(tmp_path)
+        assert host.sync().get("ok") is True
+        assert _search_values(host) == ["v0:q"]
+        try:
+            assert host.start_watcher(interval=0.01) is True
+            stats = soak_script._new_stats()
+            assert soak_script._run_generation_cycle(host, tmp_path, plugin_dir, 1, 2.0, stats) is True
+            assert stats["reloads"] == 1
+            assert stats["failures"] == 0
+            status = host.manager.get(SOAK_PLUGIN_ID)
+            assert status is not None and status.restart_count == 1
+        finally:
+            host.stop_watcher()

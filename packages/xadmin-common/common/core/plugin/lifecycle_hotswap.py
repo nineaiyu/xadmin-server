@@ -54,6 +54,23 @@ if TYPE_CHECKING:
     from common.core.plugin.lifecycle_runtime import PluginRuntimeManager
 
 
+def ensure_execution_allowed(
+    manager: PluginRuntimeManager,
+    descriptor: PluginDescriptor,
+    *,
+    record: PluginRecord | None = None,
+) -> None:
+    """执行前复核信任 / 隔离 / inprocess 授权；拒绝时抛错并按需清理为 failed."""
+
+    denial = manager._permission_policy.execution_denial(descriptor.manifest)  # noqa: SLF001
+    if not denial:
+        return
+    exc = PluginLoadError(descriptor.package_id, denial, stage="validate")
+    if record is not None:
+        manager._fail_with_cleanup(record, exc)  # noqa: SLF001
+    raise exc
+
+
 def _descriptor_from_disk(manager: PluginRuntimeManager, descriptor: PluginDescriptor) -> PluginDescriptor:
     manifest = load_package_manifest(descriptor.path)
     if manifest.id != descriptor.package_id:
@@ -308,6 +325,7 @@ def _rollback(
 ) -> str:
     """清理失败的新产物并用旧源码快照重新装配旧版本；成功返回空串，失败返回错误描述。"""
     _discard_runtime_state(record)
+    ensure_execution_allowed(manager, descriptor, record=record)
     mode = sandbox_policy_from_manifest(descriptor.manifest).mode
     try:
         module: types.ModuleType | None = None

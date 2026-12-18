@@ -14,7 +14,7 @@
 扩展代码只允许三类导入（`pnpm check:extension-boundary`）：扩展目录内相对路径、`@xadmin-io/sdk`（或 `@/sdk/plugin`）、
 白名单共享依赖（`vue`、`vue-router`、`pinia`、`element-plus`、`@element-plus/icons-vue`）。
 
-**独立分发包（`xadmin-client/packages/xadmin-sdk/`）**：同名 npm 包 `@xadmin-io/sdk`（`version 1.0.0`、`type: module`、
+**独立分发包（`xadmin-client/packages/xadmin-sdk/`）**：同名 npm 包 `@xadmin-io/sdk`（`version 1.0.1`、`type: module`、
 `exports` / `types` / `files`、`sideEffects: false`，`vue` 为可选 peer）。`pnpm build:sdk`（`scripts/build-sdk-package.mjs`）
 从宿主门面导出面生成入口 `src/index.ts`（显式再导出、不复制实现），产出 `dist/index.js`（ESM）与 `dist/index.d.ts`
 （含 `defineExtension` / `invokeExtensionPoint` / `reloadRuntimeExtension` 等全部稳定符号）；宿主耦合模块（`@/...`）与
@@ -23,9 +23,9 @@
 扩展产物应继续把 `@xadmin-io/sdk` 置为 external。
 
 **自包含 SDK bundle（`pnpm build:sdk:bundle`）**：`scripts/build-sdk-bundle.mjs`（Vite 库模式 + Vue / JSX / unplugin-icons / modulePrune / YAML loader）
-从入口 `src/sdk/plugin/index.ts` 打包宿主源码与组件，仅外置共享运行时裸模块（`vue` / `vue-router` / `pinia` / `element-plus` 等 77 个说明符），
-默认输出到 `@xadmin-io/sdk` 包的 `dist-bundle/` 目录（已 `.gitignore`）：`index.js`（4,346,692 字节，39 个运行时导出）+ `style.css`（222,995 字节）+
-`index.d.ts`（23,872 字节 / 724 行，**自包含类型声明**）；校验产物无 `@/` / `@build/` / `../../../src` / 相对导入 / `@xadmin-io/sdk` / `node_modules/` 残留；
+从入口 `src/sdk/plugin/index.ts` 打包宿主源码与组件，只外置 **6 个共享运行时包**的根及其子路径（`vue` / `vue-router` / `pinia` / `element-plus` / `@element-plus/icons-vue` / `echarts`；`element-plus/es/...`、`echarts/core` 等子路径原样保留）；`@xadmin-io/sdk` 自身不出现在任何 import 说明符里，其余 66 个第三方包（含 axios、lodash-es、dayjs、vue-i18n、@vueuse/core 等）内联。
+默认输出到 `@xadmin-io/sdk` 包的 `dist-bundle/` 目录（已 `.gitignore`）：`index.js`（8,686,285 字节 / gzip 2,495,271 字节，构建约 3.5 s，39 个运行时导出）+ `style.css`（222,995 字节）+ `THIRD_PARTY_NOTICES.md`（约 88 KB，随包发布的第三方许可证清单）+
+`index.d.ts`（23,875 字节 / 724 行，**自包含类型声明**）；校验产物无 `@/` / `@build/` / `../../../src` / 相对导入 / `@xadmin-io/sdk` / `node_modules/` 残留；
 支持 `--out-dir` / `--json`，不改变默认 `pnpm build:sdk` / `pnpm check:sdk` 行为。
 
 **自包含类型声明（`scripts/build-sdk-types.mjs`，由 bundle 构建调用）**：生成 `dist-bundle/index.d.ts`，**精确声明** SDK 插件 API
@@ -36,16 +36,18 @@
 
 **发布就绪打包与校验**：`packages/xadmin-sdk/package.json` 的 `files` 增加 `dist-bundle`、`exports` 增加 `./bundle` 与 `./bundle/style.css`、
 `scripts` 增加 `build:bundle` / `verify`；新增 `scripts/verify-sdk-package.mjs` + 根 `package.json` 的 `pnpm verify:sdk:package`，
-用 `npm pack --dry-run --json --ignore-scripts` 校验包内容（必需 `README.md`、`dist/*`、`dist-bundle/*`，不含 `src/` / `node_modules/` / 测试）。
-**边界**：实际 `npm publish` 仍需目标 registry 凭据与 `@xadmin-io/sdk` 包名归属确认；bundle 约 4.35 MB + 223 KB 样式需评估分发成本；
+用 `npm pack --dry-run --json --ignore-scripts` 校验包内容（必需 `README.md`、`dist/*`、`dist-bundle/*` 与 `dist-bundle/THIRD_PARTY_NOTICES.md`，不含 `src/` / `node_modules/` / 测试）。
+**分发契约（2026-12-18 20:05 核对）**：`@xadmin-io/sdk` 已发布并确认 npmjs latest 1.0.1（`@xadmin-io/cli` latest 1.0.2）；`peerDependencies` 6 项全部 optional（`vue ^3.5.0`、`vue-router ^5.6.0`、`pinia ^4.0.0`、`element-plus ^2.14.0`、`@element-plus/icons-vue ^2.3.0`、`echarts ^6.0.0`），消费方需自行安装（按需）这 6 个共享包，其余 66 个第三方包已内联，`@xadmin-io/sdk` 自身不再 external；`node scripts/verify-sdk-package.mjs` → `{ok:true, files:[README.md, dist-bundle/THIRD_PARTY_NOTICES.md, dist-bundle/index.d.ts, dist-bundle/index.js, dist-bundle/style.css, dist/index.d.ts, dist/index.js, package.json], size:2542940}`。
+bundle `index.js` 8,686,285 B（gzip 2,495,271 B）+ 223 KB 样式（较旧外置版 4.38 MB 约翻倍）；2026-12-18 本地 tarball 干净消费者实测通过（npm 1.0.1 发布后的干净消费者复验待补）；
 默认 `dist/` 入口仍约 35 KB（宿主桥接声明，依赖宿主源码树解析）。
 
 **runtime 扩展构建工具**：独立包 `@xadmin-io/cli`（`xadmin-client/packages/xadmin-cli/`，bin `xadmin-ext`，规范实现 `src/build-runtime-extension.mjs` + `src/lib/runtime-extension-manifest.mjs`）；
 宿主 `pnpm build:runtime-extension`（`scripts/build-runtime-extension.mjs`）兼容转发到该包，行为不变。
 命令：`xadmin-ext <source-dir> --out <out-dir> [--version <x.y.z>] [--minify] [--sign-key <pem>] [--key-id <id>] [--json]`（宿主脚本同参数）。
 输出 `<out-dir>/<id>/<version>/`：`xadmin.extension.json`、`entry.js`、`style.css`、`locales/*.json`；清单 `entry` 统一重写为 `entry.js`，
-剔除旧 `files` / `signature` 后按实际产物重算 SHA-256；共享运行时裸模块（`vue` / `vue-router` / `pinia` / `element-plus` / `@element-plus/icons-vue` /
-`echarts` / `@xadmin-io/sdk` 等）与 `@/` / `@build/` 外置，扩展自身相对导入打包；支持 `.ts/.tsx/.js/.jsx/.vue`（`.vue` 依赖已安装的 `@vitejs/plugin-vue`）。
+剔除旧 `files` / `signature` 后按实际产物重算 SHA-256；共享运行时 **7 项**（`vue` / `vue-router` / `pinia` / `element-plus` / `@element-plus/icons-vue` /
+`echarts` / `@xadmin-io/sdk`）外置，唯一清单源 `packages/xadmin-cli/src/runtime-shared.json`；其它裸模块（含 `@/`、`@build/`）**构建期直接报错**，扩展自身相对导入打包；支持 `.ts/.tsx/.js/.jsx/.vue`（`.vue` 依赖已安装的 `@vitejs/plugin-vue`）。
+宿主仓根目录没有 `xadmin-ext` bin：`pnpm exec xadmin-ext` 会报 not found，仓内用 `pnpm build:runtime-extension` 或 `node packages/xadmin-cli/bin/xadmin-ext.mjs`。
 `--sign-key` 为 Ed25519 PKCS8 PEM，签名输入与宿主 `extensions_trust.canonical_signature_payload` 一致（递归排序 key、无空格、`ensure_ascii=False`、
 Python 风格控制字符转义），输出 `signature: {algorithm:"ed25519", keyId, value}`（已与 Python `cryptography` 交叉验证）；`--json` 输出
 `{ok, id, version, outDir, manifestPath, files, entry, styles, locales, signed, problems}`。

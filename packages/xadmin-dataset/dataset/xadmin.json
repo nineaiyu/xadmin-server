@@ -37,7 +37,9 @@
         "^/api/dataset/datasets",
         "^/api/dataset/dashboards",
         "^/api/dataset/screens",
-        "^/api/dataset/reports"
+        "^/api/dataset/reports",
+        "^/api/dataset/screen-templates",
+        "^/api/dataset/screen-clipboard"
       ],
       "ws": [
         "^/ws/screen/",

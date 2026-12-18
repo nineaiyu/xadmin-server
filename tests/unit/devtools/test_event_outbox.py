@@ -517,7 +517,7 @@ class TestOutboxCommandLoop:
             return {"ok": True, "disabled": False, "claimed": 1, "delivered": 1, "failed": 0, "dead": 0}
 
         monkeypatch.setattr(event_outbox, "dispatch_outbox", fake_dispatch)
-        monkeypatch.setattr("devtools.management.commands.xadmin_outbox.time.sleep", lambda _seconds: None)
+        monkeypatch.setattr("devtools.management.commands.xadmin_outbox._wait_for_stop", lambda _stop, _seconds: False)
 
         code, out, _err = _run_command("dispatch", "--loop", "--interval", "0.1", "--limit", "5", "--json")
 
@@ -557,7 +557,7 @@ class TestOutboxCommandLoop:
             return {"ok": True, "claimed": 2, "delivered": 2, "failed": 0, "dead": 0}
 
         monkeypatch.setattr(event_outbox, "dispatch_outbox", fake_dispatch)
-        monkeypatch.setattr("devtools.management.commands.xadmin_outbox.time.sleep", lambda _seconds: None)
+        monkeypatch.setattr("devtools.management.commands.xadmin_outbox._wait_for_stop", lambda _stop, _seconds: False)
 
         code, out, _err = _run_command("dispatch", "--loop")
 

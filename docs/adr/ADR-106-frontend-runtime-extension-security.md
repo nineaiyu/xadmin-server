@@ -9,6 +9,10 @@
   `xadmin-client/src/sdk/plugin/extension.ts`（扩展注册表）、
   `xadmin-client/src/sdk/plugin/extensionRegistry.ts`（贡献注册表）
 
+> **历史命名说明（2026-12-18）**：本文成文于 2026-12-16，当时前端 SDK 的 npm 包名写作 `@xadmin/sdk`；
+> 当前实际发布名是 `@xadmin-io/sdk`（`@xadmin-io/cli` 提供 `xadmin-ext`）。下文出现的 `@xadmin/sdk`
+> 均为历史名，仅用于保留当时决策记录，不是当前包名或可照抄的依赖声明。
+
 ## 一、背景
 
 第三方模块前端当前必须把页面源码拷进宿主仓库（`src/extensions`）随宿主一起构建，无法独立发版；

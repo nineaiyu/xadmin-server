@@ -24,6 +24,7 @@ MAIN_MODULE_OWNED = (
     "select_shared_permission",
     "user_can_update_menu",
     "user_has_permission",
+    "enforce_auth_policy",
 )
 
 # 拆到 permission_pat 的实现（主模块仅再导出）。

@@ -131,6 +131,7 @@ class Command(BaseCommand):
         self._add_grant_parser(actions)
         self._add_revoke_parser(actions)
         self._add_grants_parser(actions)
+        self._add_inprocess_opt_in_parsers(actions)
 
         module_parser = groups.add_parser("module", help="功能模块：list / show / clear-override")
         module_actions = module_parser.add_subparsers(dest="action", required=True, metavar="<action>")
@@ -229,7 +230,10 @@ class Command(BaseCommand):
             "--trusted-inprocess",
             action="store_true",
             dest="trusted_inprocess",
-            help="生成受信 inprocess 契约模板（默认 subprocess 安全模式；等价环境变量 XADMIN_PACKAGE_TRUSTED_INPROCESS=1）",
+            help=(
+                "生成 inprocess 契约模板（默认 subprocess；仅声明，严格模式下第三方 inprocess 仍需管理员 "
+                "`xadmin package inprocess-opt-in <id>` 授权；等价环境变量 XADMIN_PACKAGE_TRUSTED_INPROCESS=1）"
+            ),
         )
         parser.add_argument(
             "--host",
@@ -364,6 +368,23 @@ class Command(BaseCommand):
         parser.add_argument("package_id", metavar="package_id", help="package id")
         _add_json_flag(parser)
 
+    def _add_inprocess_opt_in_parsers(self, actions: Any) -> None:
+        parser = actions.add_parser(
+            "inprocess-opt-in", help="管理员逐包授权第三方插件在宿主进程内执行（写授权/审计事件）"
+        )
+        parser.add_argument("package_id", metavar="package_id", help="package id")
+        parser.add_argument("--actor", default="", help="授权操作者")
+        parser.add_argument("--reason", default="", help="授权原因")
+        _add_json_flag(parser)
+        parser = actions.add_parser("inprocess-opt-out", help="撤销第三方插件的 inprocess 管理员授权")
+        parser.add_argument("package_id", metavar="package_id", help="package id")
+        parser.add_argument("--actor", default="", help="操作者")
+        parser.add_argument("--reason", default="", help="原因")
+        _add_json_flag(parser)
+        parser = actions.add_parser("inprocess-opt-ins", help="列出 inprocess 管理员授权与审计事件（只读）")
+        parser.add_argument("package_id", nargs="?", default="", metavar="package_id", help="package id（省略列全部）")
+        _add_json_flag(parser)
+
     def _add_module_list_parser(self, actions: Any) -> None:
         parser = actions.add_parser("list", help="列出全部模块及当前/预演启用状态")
         _add_json_flag(parser)
@@ -408,15 +429,25 @@ class Command(BaseCommand):
             if result.exit_code:
                 raise SystemExit(result.exit_code)
             return
-        if group == "package" and action in {"grant", "revoke", "grants"}:
-            from devtools.services.xadmin_cli.package_grants import run_grant, run_grants, run_revoke
+        if group == "package" and action in {
+            "grant",
+            "revoke",
+            "grants",
+            "inprocess-opt-in",
+            "inprocess-opt-out",
+            "inprocess-opt-ins",
+        }:
+            from devtools.services.xadmin_cli import package_grants, package_inprocess_opt_in
 
-            if action == "grant":
-                result = run_grant(options)
-            elif action == "revoke":
-                result = run_revoke(options)
-            else:
-                result = run_grants(options)
+            runners = {
+                "grant": package_grants.run_grant,
+                "revoke": package_grants.run_revoke,
+                "grants": package_grants.run_grants,
+                "inprocess-opt-in": package_inprocess_opt_in.run_inprocess_opt_in,
+                "inprocess-opt-out": package_inprocess_opt_in.run_inprocess_opt_out,
+                "inprocess-opt-ins": package_inprocess_opt_in.run_inprocess_opt_ins,
+            }
+            result = runners[action](options)
             if options.get("json_output"):
                 self.stdout.write(json.dumps(result.payload, ensure_ascii=False, indent=2))
             else:

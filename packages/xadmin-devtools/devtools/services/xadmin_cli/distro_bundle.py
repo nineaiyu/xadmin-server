@@ -18,6 +18,7 @@ import gzip
 import hashlib
 import io
 import json
+import re
 import tarfile
 from pathlib import Path
 from typing import Any
@@ -26,6 +27,7 @@ from django.core.exceptions import ImproperlyConfigured
 
 from common.core.package import Problem, discover_package_records
 
+from .archive_safety import load_bounded, read_tar_gz_bounded
 from .distro_lock import LOCK_FILENAME, validate_lock_payload
 from .output import CliResult, problem_to_dict, problems_to_error_lines
 
@@ -35,6 +37,7 @@ PACKAGES_DIR = "packages"
 ARTIFACTS_DIR = "artifacts"
 ARTIFACT_SUFFIX = ".xadminpkg"
 _HEX_DIGITS = set("0123456789abcdef")
+_DRIVE_PATTERN = re.compile(r"^[A-Za-z]:")
 
 
 def _sha256_hex(data: bytes) -> str:
@@ -273,46 +276,23 @@ def export_bundle(
 
 
 def _safe_entry_name(name: str) -> bool:
-    if not name or name.startswith("/") or "\\" in name:
+    if not name or name.startswith("/") or "\\" in name or _DRIVE_PATTERN.match(name):
         return False
     return all(part not in ("", ".", "..") for part in name.split("/"))
 
 
-def _read_bundle_entries(bundle_path: Path) -> tuple[dict[str, bytes] | None, list[Problem]]:
+def _read_bundle_entries(
+    bundle_path: Path, *, raw: bytes | None = None
+) -> tuple[dict[str, bytes] | None, list[Problem]]:
     problem_path = str(bundle_path)
-    try:
-        raw = bundle_path.read_bytes()
-    except OSError as exc:
-        return None, [Problem(code="XADM-PKG-401", message=f"无法读取离线介质：{exc}", path=problem_path)]
-    problems: list[Problem] = []
-    entries: dict[str, bytes] = {}
-    try:
-        with tarfile.open(fileobj=io.BytesIO(raw), mode="r:gz") as archive:
-            for member in archive.getmembers():
-                name = member.name
-                if member.isdir() and _safe_entry_name(name):
-                    continue
-                if not member.isfile() or not _safe_entry_name(name):
-                    problems.append(
-                        Problem(code="XADM-PKG-401", message=f"离线介质包含非法条目：{name!r}", path=problem_path)
-                    )
-                    continue
-                if name in entries:
-                    problems.append(
-                        Problem(code="XADM-PKG-401", message=f"离线介质包含重复条目：{name}", path=problem_path)
-                    )
-                    continue
-                extracted = archive.extractfile(member)
-                if extracted is None:
-                    problems.append(
-                        Problem(code="XADM-PKG-401", message=f"读取离线介质条目失败：{name}", path=problem_path)
-                    )
-                    continue
-                entries[name] = extracted.read()
-    except (OSError, tarfile.TarError, EOFError) as exc:
-        return None, [Problem(code="XADM-PKG-401", message=f"无法读取离线介质 {bundle_path}：{exc}", path=problem_path)]
-    if problems:
-        return None, problems
+    entries, messages = read_tar_gz_bounded(
+        bundle_path,
+        safe_name=_safe_entry_name,
+        label="离线介质",
+        raw=raw,
+    )
+    if entries is None:
+        return None, [Problem(code="XADM-PKG-401", message=message, path=problem_path) for message in messages]
     return entries, []
 
 
@@ -435,15 +415,14 @@ def inspect_bundle(bundle_path: str | Path) -> CliResult:
         "verified": False,
         "problems": [],
     }
-    try:
-        raw = path.read_bytes()
-    except OSError as exc:
+    raw, raw_error = load_bounded(path, label="离线介质")
+    if raw is None:
         return _inspect_failure(
             payload,
-            [Problem(code="XADM-PKG-401", message=f"无法读取离线介质：{exc}", path=problem_path)],
+            [Problem(code="XADM-PKG-401", message=raw_error or "无法读取离线介质", path=problem_path)],
         )
     payload.update({"sha256": _sha256_hex(raw), "bytes": len(raw)})
-    entries, problems = _read_bundle_entries(path)
+    entries, problems = _read_bundle_entries(path, raw=raw)
     if entries is None:
         return _inspect_failure(payload, problems)
     payload["files"] = sorted(entries)

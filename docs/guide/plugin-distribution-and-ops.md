@@ -29,11 +29,14 @@
   同一归档并纳入校验和与 SBOM。
 - **校验**：`xadmin package verify <归档> [--key <公钥>] [--trusted-keys <目录>] [--json]` 校验条目路径安全、
   校验和、SBOM、清单兼容与 Ed25519 签名，输出 `checksums_ok` / `frontend_files` 等字段。
+- **归档读取限额（`XADM-PKG-401`，验签前即拒）**：条目 ≤4096、单条目解压 ≤32 MiB、累计解压 ≤128 MiB、压缩包 ≤128 MiB、
+  压缩比 ≤200（超过 1 MiB 的条目）、按 64 KiB 分块流式读取；越界 / 路径穿越 / 绝对路径 / 符号链接 / 重复条目等一律拒绝。
 - **前端产物**：`xadmin-ext <source-dir> --out <out-dir> [--version x.y.z] [--minify] [--sign-key <pem>]
   [--key-id <id>] [--json]`（`@xadmin-io/cli`，位于 `xadmin-client/packages/xadmin-cli/`）；宿主仓内兼容入口
-  `pnpm --dir ../xadmin-client build:runtime-extension -- --source <src> --out <out>`。
-- **安装时落盘校验材料**：归档安装 / 升级把 `checksums.txt` 保留为插件目录下 `.xadminpkg-checksums`，
-  供本地完整性复核（见 [plugin-security-and-trust.md](../architecture/plugin-security-and-trust.md) §四）。
+  `pnpm --dir ../xadmin-client build:runtime-extension -- <src> --out <out>`。
+- **安装时校验锚点**：归档安装 / 升级记录 `PackageInstallation.artifact_sha256` 并保存 `PackageArtifact`；
+  本地完整性以该摘要与已验签归档为信任根，`.xadminpkg-checksums` 仅作参考副本，加载前在私有快照完成复核
+  （见 [plugin-security-and-trust.md](../architecture/plugin-security-and-trust.md) §四）。
 - **深度校验与漏洞扫描**：`xadmin package validate <路径> --deep [--strict] [--json]`（`--deep` 默认严格；
   问题码 `501/502/503/504`）；`XADMIN_PACKAGE_AUDIT=1` 时构建调用 `pip-audit` / `npm audit`，
   `XADMIN_PACKAGE_AUDIT_STRICT=1` 以 `XADM-PKG-405` 阻断；SBOM 优先解析锁文件。
@@ -50,7 +53,7 @@
   - `xadmin runtime clear-storage <id> [--collection <name>] [--confirm <id>] [--dry-run] [--dir] [--json]`；
   - `xadmin runtime verify <id> [--dir] [--json]`；`xadmin runtime routes [--json]`（路由表只读快照）；
   - `xadmin package grant|revoke|grants <id> [<permissions...>] [--actor ...] [--reason ...] [--json]`。
-- **HTTP 管理端点**（`/api/xadmin/plugins`，无尾斜杠，DRF 默认鉴权 + 菜单权限点，权限码挂在 `SystemCodeGen` 页面下）：
+- **HTTP 管理端点**（`/api/xadmin/plugins`，无尾斜杠，DRF 默认鉴权 + 菜单权限点，权限码挂在 `SystemCodeGen` 页面下）。停用 `devtools` 模块时 `/api/xadmin/plugins/*`、`/api/xadmin-ext/*`、`/api/xadmin/extensions-admin/*` 全部 404、watcher 不启动（`devtools.routes` 声明）；模型 / 迁移 / 种子保留：
 
   | 方法与路径 | 权限码 | 说明 |
   | --- | --- | --- |
@@ -65,6 +68,8 @@
   | `POST /api/xadmin/plugins/<id>/remove` | `remove:SystemCodeGen` | 卸载：body 或 query 的 `confirm` 必须与 id 精确一致（否则 409 / `XADM-PKG-407`） |
   | `POST /api/xadmin/plugins/install` | `install:SystemCodeGen` | `multipart` 上传 `file`（`.xadminpkg`，默认上限 20 MB），可选 `enable` / `force` |
   | `POST /api/xadmin/plugins/upgrade` | `upgrade:SystemCodeGen` | `multipart` 上传 `file`，覆盖落盘并保留启用状态 |
+
+  健康快照 `GET /api/xadmin/plugins/health` 含 `ok`、`counts`、`desired{enabled,generation}`、`actual{active,generation}`、`drift[]`、`observed{applied_generation,desired_generation,generation_in_sync,effective_backend,worker_isolation,inprocess_opt_in[]}`、`plugins[]`、`problems[]`、`manager`。插件条目含 `enabled` / `active` / `desired_enabled` / `observed`（`active`、`generation{applied,desired,in_sync}`、`sandbox_mode`、`effective_backend`、`worker_isolation`、`inprocess_opt_in`、`last_error`）/ `drift`；`drift` 说明 desired 与实际激活的差异及原因，无 manager 状态时 `active=false`（`pending`）。
 
   响应信封 `{code, detail, requestId, timestamp, data}`：成功 `code=1000` / HTTP 200；失败 `code=1001`、
   `data.problems[]` 带问题码，HTTP 状态 `XADM-PKG-301` → 404、`XADM-PKG-409` / `XADM-PKG-407` → 409、其余 400。
@@ -102,6 +107,8 @@
   `dead-letters [--limit 100] [--json]`、`replay <event_id> [--json]`；事务内 `on_commit` 入箱，
   入箱失败计数经 `outbox_enqueue_failure_stats()` 暴露（不阻断业务）。无 watcher 的部署用
   `dispatch --loop` 或定时任务补充分派；watcher 存在时经 `maybe_dispatch_outbox()` 节流自动分派。
+  `dispatch --loop` 收到 SIGTERM 会跑完当前轮再退出并释放本 owner 的 `processing` 行（`attempts` 保留、epoch 递增）；
+  出箱按 epoch / owner fencing，晚到的 worker 不能覆盖已 `delivered` / `dead` 的行。
 - **健康输出**：`xadmin runtime health --json` 含 `plugins[]`（含 `integrity`）、`watcher` 统计、`manager` 健康；
   `xadmin runtime status <id> --json` 含 `integrity` / `extensions` / `registered` / `watcher`。
 
@@ -116,13 +123,13 @@
 | 兼容矩阵 | `scripts/check_plugin_compat_matrix.py`（官方包 / 示例 / 模板清单与前端扩展清单；`--json`；`--host-versions 6.0.0` 多宿主静态矩阵）；`scripts/run_plugin_host_matrix.py`（容器安装级矩阵：安装 / 授权 / 启用 / health / verify / 不兼容拒绝） | 单宿主线接入 `lint.yml`；多宿主静态矩阵 `plugin-compat-matrix.yml`（夜间 + 手动，见 [ci-gates.md](../ci-gates.md)） |
 | watch 预算门禁 | `scripts/check_plugin_watch_budget.py --json`（fake watchdog 验证事件驱动 / 轮询回退统计字段与短基准；`--soak-seconds N`） | 已接入 `lint.yml` |
 | 指标聚合 | `devtools/services/plugin_metrics.py`：`collect_plugin_metrics()` / `render_prometheus()`；`xadmin runtime metrics --format prometheus|json [--json]` 已接入 | `xadmin runtime metrics --help` |
-| 发布流水线 | `xadmin-client/.github/workflows/publish-sdk.yml`（`@xadmin-io/sdk`）、`publish-cli.yml`（`@xadmin-io/cli`）、`xadmin-server/.github/workflows/publish-xadmin-cli.yml`（`xadmin-cli`） | 均为 `workflow_dispatch`、`dry_run` 默认 `true`；已公网发布 npm `@xadmin-io/sdk@1.0.0` / `@xadmin-io/cli@1.0.1`、PyPI `xadmin-io` / `xadmin-cli` / `xadmin-devtools` / `xadmin-common` |
+| 发布流水线 | `xadmin-client/.github/workflows/publish-sdk.yml`（`@xadmin-io/sdk`）、`publish-cli.yml`（`@xadmin-io/cli`）、`xadmin-server/.github/workflows/publish-xadmin-cli.yml`（`xadmin-cli`） | 均为 `workflow_dispatch`、`dry_run` 默认 `true`；已公网发布并确认 npm `@xadmin-io/sdk@1.0.1` / `@xadmin-io/cli@1.0.2`、PyPI `xadmin-io` / `xadmin-cli` / `xadmin-devtools` / `xadmin-common` |
 | 规模 / 浸泡 | `scripts/plugin_runtime_scale_bench.py`、`scripts/plugin_runtime_traffic_soak.py`、`scripts/plugin_runtime_watch_soak*.py` | 见 [plugin-verification-and-roadmap.md](plugin-verification-and-roadmap.md) |
 | 前端构建期裁剪 | `xadmin-client/build/modulePrune.ts` + `scripts/module-manifest-sync.mjs` | 已实现并有单测 |
 
 ## 七、分发项现状与剩余边界（如实边界）
 
-- **公网发布**：npm `@xadmin-io/sdk@1.0.0` / `@xadmin-io/cli@1.0.1` 与 PyPI `xadmin-io` / `xadmin-cli` /
+- **公网发布**：npm `@xadmin-io/sdk@1.0.1` / `@xadmin-io/cli@1.0.2` 与 PyPI `xadmin-io` / `xadmin-cli` /
   `xadmin-devtools` / `xadmin-common` 均已发布并干净安装验证；`xadmin-client` 的 `NPM_TOKEN` secret 已配置，
   `xadmin-server` 的 PyPI 发布 secrets（`XADMIN_CLI_PUBLISH_URL` / `XADMIN_CLI_PUBLISH_TOKEN`、`KERNEL_PUBLISH_URL` /
   `KERNEL_PUBLISH_TOKEN`）待配置（当前本机 `uv auth` 凭据发布，见 §七之二）。
@@ -141,11 +148,17 @@
   7/7 PASS（可读 `module_root`、可写数据目录、写 `module_root` 被拒、宿主/工作区秘密文件不可读、断网、`auto/off/wrapper`
   选择、真实 `PersistentPluginWorker` 启动与 ping）；实测修复了 venv 解释器符号链接被重复嵌套只读绑定导致
   `bwrap: Can't mount on symlink destination` 的缺陷（`_append_ro_bind` 跳过已被父目录覆盖的路径）。
+  2026-12-18 另以当前工作区真实构建 `xadmin-server:verify`（linux/arm64，1.65 GB，约 50s，`--build-arg
+  APT_MIRROR=http://mirrors.huaweicloud.com` 仅构建期加速）：默认非特权容器（镜像默认 seccomp、`uid=1001`）内
+  `bubblewrap 0.12.0` 报 `No permissions to create a new namespace`；`--security-opt seccomp=unconfined` 仍于
+  `--proc /proc` 处 `Operation not permitted`；仅 `--privileged` 7/7 PASS。worker 隔离现已先执行真实探测（与
+  wrapper 同参数 + `/bin/true`，5s 超时、按路径缓存），探测失败时 `status` 报 `effective=none`、`auto/bwrap`
+  告警回退无隔离、strict findings fail 并拒绝第三方 subprocess；不要把 `--privileged` 作为默认部署建议。
 - **`dev up` 最小运行时**：用阿里云 `xadmin-server:5.1.1` 镜像在无宿主 `manage.py` 目录实跑 `dev init → dev up --isolated-db`，
   `database/migrate/load_init_json/runserver` 全 ok，`GET /api/common/api/health` 返回 HTTP 200
   （`status=true, db_status=true, redis_status=true`）；SIGINT/SIGTERM 均退出码 0 并清理容器与端口；`--no-serve` 正常退出。
   实测修复：`--no-serve` 不再发布端口、容器立即退出诊断与清理、SIGTERM 转中断清理、`DB_*`/`REDIS_*` 环境透传。
-- **本地仓库真实发布**：临时 Verdaccio 真实发布 `@xadmin-io/sdk@1.0.0`（7 files / 1.32 MB）与 `@xadmin-io/cli@1.0.0`
+- **本地仓库真实发布**：临时 Verdaccio 真实发布当时的 `@xadmin-io/sdk@1.0.0`（7 files / 1.32 MB）与 `@xadmin-io/cli@1.0.0`（历史本地实测，非公网当前版本）
   （5 files / 10 KB）并干净安装验证 `xadmin-ext --help` 与入口加载；临时 `pypiserver` 真实 `uv publish`
   `xadmin-common` / `xadmin-devtools` / `xadmin-cli` 并仅从本地索引安装 `xadmin-cli==1.0.0`，在无宿主目录
   `xadmin --help` / `package create` / `package validate` 通过。

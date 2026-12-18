@@ -30,7 +30,8 @@ def bump_control_generation(package_id: str = "") -> int | None:
     """递增控制面全局代次，并同步该包的安装记录与状态行代次（best-effort）.
 
     在行锁事务内推进 ``RuntimePluginControl.generation``，使运行态进程在下一次
-    ``sync()`` 检测到代次变化后重新加载受影响插件（例如授权 / 撤销后的权限收敛）。
+    ``sync()`` 检测到代次变化后重新加载受影响插件（用于启用 / 停用 / 升级后的
+    激活重算；授权变化走 :func:`bump_permission_generation`，不触发此代次）。
     数据库不可用或写入失败仅告警并返回 ``None``，不阻断授权主流程。
     """
 
@@ -61,6 +62,49 @@ def bump_control_generation(package_id: str = "") -> int | None:
             return generation
     except Exception as exc:  # noqa: BLE001 代次推进失败不阻断授权写成功
         logger.warning("递增插件控制面代次失败（已忽略）：package=%s error=%s", package_id, str(exc))
+        return None
+
+
+def bump_permission_generation(package_id: str = "", *, raise_on_error: bool = False) -> int | None:
+    """递增控制面权限代次并标记受影响包（不触碰激活代次，不触发 ``on_activate``）.
+
+    ``RuntimePluginControl.permission_generation`` 单调递增并写入该包的
+    ``RuntimePluginState.permission_generation`` 与 ``PackageInstallation.permission_generation``；
+    宿主的 ``sync()`` 据此只热重载受影响包。``raise_on_error=True`` 供授权事务使用：
+    失败时抛出以回滚同一事务中的授权写入与事件。
+    """
+
+    if not _django_ready():
+        if raise_on_error:
+            raise RuntimeError("Django 控制面未就绪，无法提升权限代次")
+        return None
+    try:
+        from django.db import transaction
+        from django.utils import timezone
+
+        from devtools.models import PackageInstallation, RuntimePluginControl, RuntimePluginState
+
+        package_text = str(package_id or "").strip()
+        now = timezone.now()
+        with transaction.atomic():
+            control, _created = RuntimePluginControl.objects.select_for_update().get_or_create(pk=_CONTROL_ROW_PK)
+            permission_generation = int(control.permission_generation) + 1
+            control.permission_generation = permission_generation
+            control.save(update_fields=["permission_generation", "updated_at"])
+            if package_text:
+                PackageInstallation.objects.filter(package_id=package_text).update(
+                    permission_generation=permission_generation,
+                    updated_at=now,
+                )
+                RuntimePluginState.objects.filter(package_id=package_text).update(
+                    permission_generation=permission_generation,
+                    updated_at=now,
+                )
+            return permission_generation
+    except Exception as exc:  # noqa: BLE001
+        if raise_on_error:
+            raise
+        logger.warning("提升插件权限代次失败（已忽略）：package=%s error=%s", package_id, str(exc))
         return None
 
 
@@ -98,20 +142,22 @@ class RuntimeActivationMixin:
     def _activate_plugin_locked(self, package_id: str, generation: int) -> bool:
         """执行插件 ``on_activate`` 并写结构化事件（DB 后端经 ``claim_activation`` 单写）。"""
 
-        if package_id in self._activated_ids:
-            return False
         if self.state_backend == BACKEND_DB:
             # 同一代次只向控制面申领一次；非 leader 进程不记录为已激活，
-            # 以免停用时重复执行全局副作用 on_deactivate。
+            # 以免停用时重复执行全局副作用 on_deactivate。激活代次变化（如升级）
+            # 后必须重新申领，不能用进程内已激活集直接短路。
             if self._activation_checked.get(package_id) == generation:
                 return False
             claimed = claim_activation(package_id, generation)
             self._activation_checked[package_id] = generation
             if not claimed:
+                self._activated_ids.discard(package_id)
                 return False
             self._activated_ids.add(package_id)
         else:
             # 文件后端仅单进程 / 开发场景：本进程内只执行一次激活回调
+            if package_id in self._activated_ids:
+                return False
             self._activated_ids.add(package_id)
         previous_error = str(getattr(self._manager.get(package_id), "last_error", "") or "")
         try:

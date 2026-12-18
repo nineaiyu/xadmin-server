@@ -25,6 +25,7 @@ from devtools.models import (
     RuntimePluginState,
 )
 from devtools.services import plugin_control_plane as control
+from devtools.services import plugin_control_plane as control_module
 from devtools.services.plugin_runtime_control import (
     build_runtime_permission_policy,
     claim_activation,
@@ -239,7 +240,10 @@ class TestInstallRecordsAndTrust:
             enforce_trust=True,
             enforce_grants=True,
         )
-        assert strict_policy.execution_denial(manifest) is None
+        # 签名可信 ≠ 执行信任：verified 默认仍不得 inprocess（需管理员逐包 opt-in）
+        denial = strict_policy.execution_denial(manifest)
+        assert denial is not None
+        assert "inprocess" in denial
 
     @pytest.mark.django_db
     def test_unsigned_archive_records_unverified_and_strict_denies_inprocess(self, tmp_path, monkeypatch):
@@ -397,30 +401,37 @@ _ROUTE_SOURCE = (
 
 class TestPermissionGenerationConvergence:
     @pytest.mark.django_db
-    def test_grant_and_revoke_bump_control_generation_and_sync_rows(self):
+    def test_grant_and_revoke_bump_permission_generation_without_activation_bump(self):
         upsert_installation("acme_gen", version="1.0.0")
         RuntimePluginState.objects.create(package_id="acme_gen", enabled=True, generation=0)
-        before = RuntimePluginControl.objects.filter(pk=1).values_list("generation", flat=True).first() or 0
+        control_before = RuntimePluginControl.objects.filter(pk=1).first()
+        before = control_before.permission_generation if control_before else 0
+        activation_before = control_before.generation if control_before else 0
 
         grant_permissions("acme_gen", ["data.read"], actor="admin", reason="review")
-        after_grant = RuntimePluginControl.objects.get(pk=1).generation
+        control = RuntimePluginControl.objects.get(pk=1)
+        after_grant = control.permission_generation
         assert after_grant == before + 1
+        assert control.generation == activation_before
         install = PackageInstallation.objects.get(package_id="acme_gen")
         state = RuntimePluginState.objects.get(package_id="acme_gen")
-        assert install.generation == after_grant
-        assert state.generation == after_grant
+        assert install.permission_generation == after_grant
+        assert state.permission_generation == after_grant
+        assert install.generation == 0 and state.generation == 0
         event = PackageLifecycleEvent.objects.filter(package_id="acme_gen", action="grant").first()
-        assert event is not None and event.payload["generation"] == after_grant
+        assert event is not None and event.payload["permission_generation"] == after_grant
 
         revoke_permissions("acme_gen", ["data.read"])
-        after_revoke = RuntimePluginControl.objects.get(pk=1).generation
+        control.refresh_from_db()
+        after_revoke = control.permission_generation
         assert after_revoke == after_grant + 1
+        assert control.generation == activation_before
         install.refresh_from_db()
         state.refresh_from_db()
-        assert install.generation == after_revoke
-        assert state.generation == after_revoke
+        assert install.permission_generation == after_revoke
+        assert state.permission_generation == after_revoke
         revoke_event = PackageLifecycleEvent.objects.filter(package_id="acme_gen", action="revoke").first()
-        assert revoke_event is not None and revoke_event.payload["generation"] == after_revoke
+        assert revoke_event is not None and revoke_event.payload["permission_generation"] == after_revoke
 
     @pytest.mark.django_db
     def test_revoke_permission_reloads_enabled_plugin_and_removes_route(self, tmp_path, monkeypatch):
@@ -432,6 +443,9 @@ class TestPermissionGenerationConvergence:
             write_plugin(tmp_path, "acme_perm", source=_ROUTE_SOURCE, permissions=("route.register",))
             host = RuntimePluginHost(tmp_path, state_backend="db")
             upsert_installation("acme_perm", version="1.0.0", trust_level="verified")
+            from devtools.services.plugin_inprocess_opt_in import grant_inprocess_opt_in
+
+            assert grant_inprocess_opt_in("acme_perm", actor="admin", reason="test") is True
             grant_permissions("acme_perm", ["route.register"])
             enabled = host.enable("acme_perm")
             assert enabled["ok"] is True, enabled
@@ -486,3 +500,46 @@ class TestPermissionGenerationConvergence:
         assert status is not None and status.state is PluginState.ENABLED
         assert status.restart_count == before_restart + 1
         assert counter.read_text(encoding="utf-8") == "1"
+
+
+class TestPermissionGrantAtomicity:
+    @pytest.mark.django_db
+    def test_grant_event_failure_rolls_back_permission_and_generation(self, monkeypatch):
+        upsert_installation("acme_atomic", version="1.0.0")
+        initial = RuntimePluginControl.objects.filter(pk=1).first()
+        before = initial.permission_generation if initial else 0
+
+        def _event_fails(*args, **kwargs):
+            raise RuntimeError("lifecycle event write failed")
+
+        monkeypatch.setattr(PackageLifecycleEvent, "save", _event_fails)
+        with pytest.raises(RuntimeError, match="lifecycle event write failed"):
+            grant_permissions("acme_atomic", ["data.read"])
+
+        assert not PackagePermissionGrant.objects.filter(package_id="acme_atomic").exists()
+        assert not PackageLifecycleEvent.objects.filter(package_id="acme_atomic").exists()
+        control = RuntimePluginControl.objects.filter(pk=1).first()
+        assert control is None or control.permission_generation == before
+        install = PackageInstallation.objects.get(package_id="acme_atomic")
+        assert install.permission_generation == 0
+
+    @pytest.mark.django_db
+    def test_revoke_generation_failure_keeps_grant_and_previous_event(self, monkeypatch):
+        upsert_installation("acme_atomic", version="1.0.0")
+        grant_permissions("acme_atomic", ["data.read"])
+        control = RuntimePluginControl.objects.get(pk=1)
+        before_generation = control.permission_generation
+        before_events = PackageLifecycleEvent.objects.filter(package_id="acme_atomic").count()
+
+        def _bump_fails(package_id):
+            raise RuntimeError("permission generation bump failed")
+
+        monkeypatch.setattr(control_module, "_bump_generation_after_permission_change", _bump_fails)
+        with pytest.raises(RuntimeError, match="permission generation bump failed"):
+            revoke_permissions("acme_atomic", ["data.read"])
+
+        assert PackagePermissionGrant.objects.filter(package_id="acme_atomic", permission="data.read").exists()
+        control.refresh_from_db()
+        assert control.permission_generation == before_generation
+        assert PackageLifecycleEvent.objects.filter(package_id="acme_atomic").count() == before_events
+        assert not PackageLifecycleEvent.objects.filter(package_id="acme_atomic", action="revoke").exists()

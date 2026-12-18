@@ -14,6 +14,7 @@ entry points（按真实路径去重，坏入口点告警跳过）；不扫描�
 from __future__ import annotations
 
 import os
+import shlex
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -35,6 +36,45 @@ logger = get_logger(__name__)
 #: 严格模式开关：置 1 / true / yes / on 时坏清单 fail-fast（默认只告警）
 STRICT_ENV = "XADMIN_PLUGIN_STRICT"
 _TRUE_VALUES = {"1", "true", "yes", "on"}
+#: v1 清单文件名（6.0 起不再参与发现，仅用于给出可操作的迁移告警）
+LEGACY_MANIFEST_FILENAME = "plugin.json"
+#: v1 清单迁移告警码
+LEGACY_MANIFEST_CODE = "XADM-PKG-LEGACY-V1"
+
+
+def legacy_v1_manifest_notice(directory: Path) -> dict[str, str] | None:
+    """目录里仅有 v1 ``plugin.json`` 且缺少 v2 ``xadmin.json`` 时返回结构化迁移告警。"""
+
+    legacy = directory / LEGACY_MANIFEST_FILENAME
+    current = directory / MANIFEST_FILENAME
+    if current.is_file() or not legacy.is_file():
+        return None
+    migrate_command = (
+        f"python manage.py xadmin package migrate-plugin {shlex.quote(str(legacy))} "
+        f"--output {shlex.quote(str(current))}"
+    )
+    validate_command = f"python manage.py xadmin package validate {shlex.quote(str(current))}"
+    message = (
+        f"[{LEGACY_MANIFEST_CODE}] 检测到 v1 清单 {legacy} 但同目录缺少 {MANIFEST_FILENAME}："
+        f"6.0 起不再发现 v1 plugin.json（该插件不会被加载）。"
+        f"请执行 `{migrate_command}` 生成 v2 清单，"
+        f"再用 `{validate_command}` 校验并重启；完整说明见 CHANGELOG 升级注意。"
+    )
+    return {
+        "code": LEGACY_MANIFEST_CODE,
+        "path": str(legacy),
+        "manifest_path": str(current),
+        "migrate_command": migrate_command,
+        "validate_command": validate_command,
+        "message": message,
+    }
+
+
+def legacy_v1_manifest_warning(directory: Path) -> str | None:
+    """仅存在 v1 ``plugin.json`` 时返回可操作告警文本；否则返回 ``None``。"""
+
+    notice = legacy_v1_manifest_notice(directory)
+    return notice["message"] if notice is not None else None
 
 
 def _installed_manifest_files() -> Iterator[tuple[str, Path]]:
@@ -107,8 +147,25 @@ def validate_installed_packages() -> list[str]:
             continue
         problems = validate_package_manifest(manifest, host_version=current, sdk_backend_version=sdk)
         errors.extend(f"包 {manifest.id}：{problem.code} {problem.message}" for problem in problems)
+    warnings.extend(_legacy_v1_manifest_warnings())
     if errors and _strict_enabled():
         raise ImproperlyConfigured(f"插件清单校验失败（{STRICT_ENV}=1 严格模式）：\n  - " + "\n  - ".join(errors))
     for problem in [*errors, *warnings]:
         logger.warning(problem)
     return [*errors, *warnings]
+
+
+def _legacy_v1_manifest_warnings() -> list[str]:
+    """扫描已安装 app 目录：仅有 v1 ``plugin.json`` 的包给出迁移告警，不静默消失。"""
+
+    from django.apps import apps as django_apps
+
+    notices: list[str] = []
+    for config in django_apps.get_app_configs():
+        directory = getattr(config, "path", None)
+        if not directory:
+            continue
+        warning = legacy_v1_manifest_warning(Path(str(directory)))
+        if warning:
+            notices.append(warning)
+    return notices

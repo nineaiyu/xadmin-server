@@ -16,7 +16,6 @@ import os
 import re
 import tempfile
 import zipfile
-import zlib
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -38,6 +37,7 @@ from ..trust_store import (
     normalize_signature_policy,
     verify_signature,
 )
+from .archive_safety import read_zip_bounded
 from .package_frontend import FRONTEND_PREFIX, collect_frontend_files
 from .package_sbom import audit_strict_enabled, collect_dependency_sbom, run_dependency_audit
 
@@ -228,30 +228,9 @@ def build_archive(
 
 def _read_entries(archive_path: Path) -> tuple[dict[str, bytes] | None, list[Problem]]:
     problem_path = str(archive_path)
-    try:
-        raw = archive_path.read_bytes()
-        archive = zipfile.ZipFile(io.BytesIO(raw))
-    except (OSError, zipfile.BadZipFile) as exc:
-        return None, [Problem(code="XADM-PKG-401", message=f"无法读取归档 {archive_path}：{exc}", path=problem_path)]
-    problems: list[Problem] = []
-    entries: dict[str, bytes] = {}
-    with archive:
-        for info in archive.infolist():
-            name = info.filename
-            if not _safe_entry_name(name) or info.is_dir():
-                problems.append(Problem(code="XADM-PKG-401", message=f"归档包含非法条目：{name!r}", path=problem_path))
-                continue
-            if name in entries:
-                problems.append(Problem(code="XADM-PKG-401", message=f"归档包含重复条目：{name}", path=problem_path))
-                continue
-            try:
-                entries[name] = archive.read(info)
-            except (zipfile.BadZipFile, OSError, RuntimeError, zlib.error) as exc:
-                problems.append(
-                    Problem(code="XADM-PKG-401", message=f"读取归档条目 {name} 失败：{exc}", path=problem_path)
-                )
-    if problems:
-        return None, problems
+    entries, messages = read_zip_bounded(archive_path, safe_name=_safe_entry_name, label="归档")
+    if entries is None:
+        return None, [Problem(code="XADM-PKG-401", message=message, path=problem_path) for message in messages]
     return entries, []
 
 

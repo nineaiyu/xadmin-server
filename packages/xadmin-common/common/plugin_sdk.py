@@ -139,9 +139,9 @@ from common.core.plugin.permissions import reset_permission_audit_hooks as reset
 from common.core.plugin.permissions import security_scope as security_scope
 from common.core.plugin.permissions import unregister_permission_audit_hook as unregister_permission_audit_hook
 from common.core.plugin.permissions import validate_permission_name as validate_permission_name
+from common.core.plugin.route_prefix import RuntimeRouteError as RuntimeRouteError
 from common.core.plugin.routes import RouteMatch as RouteMatch
 from common.core.plugin.routes import RouteRecord as RouteRecord
-from common.core.plugin.routes import RuntimeRouteError as RuntimeRouteError
 from common.core.plugin.routes import RuntimeRouteRegistry as RuntimeRouteRegistry
 from common.core.plugin.routes import get_runtime_route_registry as get_runtime_route_registry
 from common.core.plugin.routes import reset_runtime_routes as reset_runtime_routes

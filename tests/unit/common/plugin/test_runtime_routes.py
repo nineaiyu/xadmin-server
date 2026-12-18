@@ -10,6 +10,7 @@ import pytest
 from django.http import HttpResponse, JsonResponse
 from django.test import RequestFactory
 from rest_framework.response import Response
+from rest_framework.test import force_authenticate
 from rest_framework.views import APIView
 
 from common.core.package import PackageManifest, RuntimeDeclaration, SandboxDeclaration
@@ -22,6 +23,7 @@ from common.core.plugin.permissions import (
     PluginPermissionError,
     reset_permission_audit_hooks,
 )
+from common.core.plugin.route_prefix import pattern_has_reserved_prefix
 from common.core.plugin.routes import (
     RouteMatch,
     RouteRecord,
@@ -45,7 +47,7 @@ _AUTH_USER = _AuthUser()
 
 
 def _auth(request):
-    request.user = _AUTH_USER
+    force_authenticate(request, user=_AUTH_USER)
     return request
 
 
@@ -389,6 +391,56 @@ class TestPluginContextRuntimeRoutes:
             context.register_route(r"^/api/xadmin-ext/other/hello$", _item_handler, methods=("GET",))
         assert get_runtime_route_registry().has_routes() is False
         assert context.registered["routes"] == 0
+
+    @pytest.mark.parametrize(
+        "pattern",
+        [
+            r"^/api/xadmin-ext/acme_routes/ping$|^/api/identity/user$",
+            r"^/api/xadmin-ext/acme_routes/|/api/identity/user$",
+            r"^/api/xadmin-ext/acme_routes/$|",
+            r"^/api/xadmin-ext/acme_routes/|",
+        ],
+    )
+    def test_register_route_rejects_top_level_alternation_bypass(self, pattern):
+        """顶层交替的每个分支都必须锚定保留前缀，不能被首个分支的合法文本蒙混过关。"""
+
+        context = create_plugin_context(_manifest(permissions=(ROUTE_REGISTER,)))
+        with pytest.raises(RuntimeRouteError, match="宿主保留前缀"):
+            context.register_route(pattern, _item_handler, methods=("GET",))
+        assert context.registered["routes"] == 0
+        assert get_runtime_route_registry().has_routes() is False
+
+    def test_register_route_accepts_multi_path_patterns_under_reserved_prefix(self):
+        context = create_plugin_context(_manifest(permissions=(ROUTE_REGISTER,)))
+        context.register_route(
+            r"^/api/xadmin-ext/acme_routes/a$|^/api/xadmin-ext/acme_routes/b$", _item_handler, methods=("GET",)
+        )
+        context.register_route(r"^/api/xadmin-ext/acme_routes/(?:items|things)/[a|b]$", _item_handler, methods=("GET",))
+        assert context.registered["routes"] == 2
+        registry = get_runtime_route_registry()
+        assert registry.match("/api/xadmin-ext/acme_routes/b", "GET") is not None
+        assert registry.match("/api/xadmin-ext/acme_routes/items/a", "GET") is not None
+        assert registry.match("/api/identity/user", "GET") is None
+
+    @pytest.mark.parametrize(
+        "pattern",
+        [
+            r"^/api/xadmin-ext/acme_routes/(?#()x|.*",
+            "^/api/xadmin-ext/acme_routes/x(?x: # (\n)|.*",
+            "(?x)^/api/xadmin-ext/acme_routes/x # (\n|.*",
+            r"^/api/xadmin-ext/acme_routes/[](|.*]|.*",
+            r"^/api/xadmin-ext/acme_routes/(a)(?(1)x|.*)",
+        ],
+    )
+    def test_register_route_rejects_regex_parser_syntax_bypasses(self, pattern):
+        """注释 / 内联 verbose / 字符类首 ] / 条件分组都不能让括号扫描误判顶层分支。"""
+
+        assert pattern_has_reserved_prefix(pattern, "/api/xadmin-ext/acme_routes/") is False
+        context = create_plugin_context(_manifest(permissions=(ROUTE_REGISTER,)))
+        with pytest.raises(RuntimeRouteError):
+            context.register_route(pattern, _item_handler, methods=("GET",))
+        assert context.registered["routes"] == 0
+        assert get_runtime_route_registry().has_routes() is False
 
     def test_public_route_requires_manifest_declaration(self):
         pattern = r"^/api/xadmin-ext/acme_routes/public$"

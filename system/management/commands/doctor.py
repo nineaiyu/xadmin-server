@@ -95,7 +95,9 @@ class Command(BaseCommand):
             from devtools.contracts import runtime_security_findings
 
             for item in runtime_security_findings():
-                self._report(PASS if item["level"] == "pass" else WARN, item["name"], item["detail"], item.get("fix"))
+                level = item["level"]
+                mark = PASS if level == "pass" else FAIL if level == "fail" else WARN
+                self._report(mark, item["name"], item["detail"], item.get("fix"))
         except Exception as exc:  # noqa: BLE001 自检：运行时插件安全摘要读取失败转告警
             self._report(WARN, "插件运行时安全", f"读取安全摘要失败（跳过）：{exc}")
         self._check_ai_declarations()

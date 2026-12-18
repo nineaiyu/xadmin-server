@@ -30,6 +30,7 @@ from .manifest import (
     validate_package_manifest,
 )
 from .models import (
+    WILDCARD_PERMISSION,
     BackendDeclaration,
     ContractRef,
     ContractsDeclaration,
@@ -41,6 +42,7 @@ from .models import (
     RuntimeDeclaration,
     RuntimeSeedDeclaration,
     SandboxDeclaration,
+    is_valid_declared_permission_name,
     is_valid_permission_name,
     manifest_to_dict,
 )
@@ -121,6 +123,7 @@ __all__ = [
     "RuntimeDeclaration",
     "RuntimeSeedDeclaration",
     "SandboxDeclaration",
+    "WILDCARD_PERMISSION",
     "SettingSchemaEntry",
     "SettingValueError",
     "SettingsSchemaError",
@@ -135,6 +138,7 @@ __all__ = [
     "get_package_setting",
     "host_version",
     "is_valid_permission_name",
+    "is_valid_declared_permission_name",
     "known_package_config_keys",
     "list_package_settings_schemas",
     "load_official_packages",

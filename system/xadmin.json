@@ -133,7 +133,8 @@
       ],
       "routes": [
         "^/api/system/global-search",
-        "^/api/system/search/"
+        "^/api/system/search/",
+        "^/api/identity/search/"
       ],
       "ws": [],
       "note": "",

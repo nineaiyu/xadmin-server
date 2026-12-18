@@ -229,6 +229,35 @@ class TestExecutionPolicy:
             execution = STANDARD_EXTENSION_POINTS[point_id].metadata["execution"]
             assert hub._policy_for_point(point_id).timeout_ms == execution["timeoutMs"]  # noqa: SLF001
 
+    def test_point_metadata_circuit_breaker_threshold_is_enforced(self):
+        from common.core.plugin.sandbox import SandboxManager
+
+        registry = ExtensionPointRegistry()
+        registry.define(
+            POINT,
+            metadata={"execution": {"executor": "hub", "timeoutMs": 1000, "circuitBreaker": 1, "resetMs": 100}},
+        )
+        manager = SandboxManager()  # 管理器默认 threshold=5：点级 metadata 的 1 必须生效
+        hub = ExtensionHub(registry=registry, sandbox_manager=manager)
+        calls = []
+
+        def broken():
+            calls.append(1)
+            raise RuntimeError("provider boom")
+
+        hub.register(POINT, "bad", broken)
+        try:
+            first = hub.call(POINT)
+            assert first.failures
+            assert manager.breaker.state(f"extension.{POINT}.bad") == "open"
+
+            second = hub.call(POINT)
+            assert second.failures
+            assert len(calls) == 1
+            assert "熔断" in second.failures[0].message
+        finally:
+            manager.shutdown(wait=False)
+
     def test_custom_executor_receives_contribution_id(self, registry):
         hub = ExtensionHub(registry=registry, sandbox_manager=None)
         hub.register(POINT, "alpha", lambda value: value + 1, priority=2)

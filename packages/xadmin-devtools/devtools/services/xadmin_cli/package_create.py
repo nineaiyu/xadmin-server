@@ -41,7 +41,9 @@ from .output import CliResult, problem_to_dict, problems_to_error_lines
 WARNING_MISSING_FRONTEND = (
     "未找到前端仓库根（--frontend-root / XADMIN_CLIENT_DIR / 同级 xadmin-client），本次只生成后端包"
 )
-#: 显式生成受信 inprocess 沙箱声明的等价环境变量（--trusted-inprocess 未接入 parser 时可用）
+#: 显式生成 inprocess 沙箱声明的等价环境变量（--trusted-inprocess 未接入 parser 时可用）。
+#: 仅影响脚手架生成物（清单 sandbox.mode / 契约模板），不授予运行时权限：严格模式下第三方
+#: 仍必须由管理员 ``xadmin package inprocess-opt-in <id>`` 逐包授权（否则只能 subprocess + 隔离）。
 TRUSTED_INPROCESS_ENV = "XADMIN_PACKAGE_TRUSTED_INPROCESS"
 _TRUE_VALUES = frozenset({"1", "true", "yes", "on"})
 

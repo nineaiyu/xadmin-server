@@ -686,6 +686,8 @@ class TestPermissionsAndSandboxDeclaration:
             ["event .publish"],
             ["event.publish", "event.publish"],
             ["data.read", " data.read "],
+            ["*"],
+            ["data.read", "*"],
             ["*", "*"],
         ],
     )
@@ -696,6 +698,23 @@ class TestPermissionsAndSandboxDeclaration:
             load_package_manifest(directory)
 
         assert exc_info.value.code == "XADM-PKG-103"
+
+    def test_top_level_wildcard_declaration_message_points_to_prefix_wildcard(self, tmp_path):
+        directory = _write_manifest(tmp_path / "wildcard_perms", _minimal(permissions=["*"]))
+
+        with pytest.raises(PackageManifestError) as exc_info:
+            load_package_manifest(directory)
+
+        assert exc_info.value.code == "XADM-PKG-103"
+        assert "顶层通配" in str(exc_info.value)
+        assert "prefix.*" in str(exc_info.value)
+
+    def test_prefix_wildcard_declaration_is_allowed(self, tmp_path):
+        directory = _write_manifest(tmp_path / "prefix_perms", _minimal(permissions=["event.*", "event.publish"]))
+
+        manifest = load_package_manifest(directory)
+
+        assert manifest.permissions == ("event.*", "event.publish")
 
     @pytest.mark.parametrize(
         "sandbox",
@@ -734,6 +753,10 @@ class TestPermissionsAndSandboxDeclaration:
         assert "XADM-PKG-103" in _codes(validate_package_manifest(invalid))
         duplicate = _manifest(permissions=("event.publish", "event.publish"))
         assert "XADM-PKG-103" in _codes(validate_package_manifest(duplicate))
+        wildcard = _manifest(permissions=("*",))
+        wildcard_problems = validate_package_manifest(wildcard)
+        assert "XADM-PKG-103" in _codes(wildcard_problems)
+        assert any("顶层通配" in problem.message for problem in wildcard_problems)
 
     def test_validate_reports_invalid_sandbox(self):
         valid = _manifest(sandbox=SandboxDeclaration(mode="subprocess", timeout_ms=100))
@@ -956,6 +979,9 @@ class TestRuntimeDeclaration:
             ([123], r"runtime\.publicRoutes\[0\] 必须是非空字符串"),
             (["/api/xadmin-ext/acme-crm/public$"], "宿主保留前缀"),
             ([r"^/api/xadmin-ext/other/public$"], "宿主保留前缀"),
+            ([r"^/api/xadmin-ext/acme-crm/public$|^/api/identity/user$"], "宿主保留前缀"),
+            ([r"^/api/xadmin-ext/acme-crm/(?#()x|.*"], "宿主保留前缀"),
+            ([r"^/api/xadmin-ext/acme-crm/[](|.*]|.*"], "宿主保留前缀"),
         ],
     )
     def test_invalid_public_routes_raise_102(self, tmp_path, public_routes, message):
@@ -975,6 +1001,9 @@ class TestRuntimeDeclaration:
         problems = validate_package_manifest(invalid)
         assert "XADM-PKG-102" in _codes(problems)
         assert any("publicRoutes" in problem.message for problem in problems)
+
+        bypass = _manifest(runtime=RuntimeDeclaration(public_routes=(r"^/api/xadmin-ext/acme-crm/(?#()x|.*",)))
+        assert "XADM-PKG-102" in _codes(validate_package_manifest(bypass))
 
         bad_type = _manifest(runtime=RuntimeDeclaration(public_routes=("x",)))  # type: ignore[arg-type]
         assert "XADM-PKG-102" in _codes(validate_package_manifest(bad_type))

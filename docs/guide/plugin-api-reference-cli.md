@@ -58,13 +58,13 @@
 | `list` | `[--dir] [--json]` | **只读**（不改状态文件、不加载插件）：`{ok, dir, order, plugins, problems}`；条目含 `integrity` | 0/1 |
 | `status <id>` | `[--dir] [--json]` | 字段同 HTTP `GET /api/xadmin/plugins/<id>`（含 `watcher`、`integrity`）；未找到 `XADM-PKG-301` | 0/1 |
 | `health` | `[--dir] [--json]` | `{ok, root, watching, watcher, order, counts{total, available, enabled, errors}, plugins, problems, manager}`；条目含 `integrity` | 0/1 |
-| `verify <id>` | `[--dir] [--json]` | 按 `.xadminpkg-checksums` 复核本地目录：`integrity`（`ok`/`mismatch`/`skipped`）、`mode`、`problems`、`ok`；策略 `XADMIN_PLUGIN_LOCAL_VERIFY`；不一致 `XADM-PKG-402`、未知 `301` | 0/1 |
+| `verify <id>` | `[--dir] [--json]` | 按制品锚点复核本地与前端目录（全文件、多余、符号链接、清单身份）：`integrity`（`ok`/`mismatch`/`skipped`）；策略 `XADMIN_PLUGIN_LOCAL_VERIFY`；不一致 XADM-PKG-402 | 0/1 |
 | `routes` | `[--json]` | 进程内 runtime 路由表只读快照：`{ok, routes[]}`，条目含 `pattern/methods/package_id/name/requires_auth/public/permission/metadata`（实现 `xadmin_cli/runtime_routes.py`） | 0/1 |
 | `enable <id>` | `[--dir] [--json]` | 校验存在与阻塞问题 → 持久化启用意图 → `sync()`；失败回滚状态文件。载荷含 `action="enable"`、`plugin`、`plugins`、`problems` | 0/1 |
 | `disable <id>` | `[--dir] [--json]` | 持久化移除启用意图并停用 / 卸载；未找到 `XADM-PKG-301` | 0/1 |
 | `reload <id>` | `[--dir] [--json]` | 热重载（未注册先 `sync()`；保留启用状态）；失败由管理器回滚旧版本 | 0/1 |
 | `rollback <id>` | `[--dir] [--json]` | 把 `<root>/.history/<id>/` 最新历史版本换回 `<root>/<id>` 并 `sync()` 重载（保留启用状态；同步失败尝试换回原版本）；无历史版本 `XADM-PKG-409`，未知插件 `XADM-PKG-301`；载荷含 `action="rollback"` | 0/1 |
-| `install <archive.xadminpkg>` | `[--dir] [--enable] [--force] [--key <pubkey>] [--trusted-keys <dir>] [--signature-policy <signed-only\|allow-unsigned>] [--json]` | 校验归档（401/402/403）→ 安全解包 → 兼容校验 → 原子替换 `<root>/<package_id>/`（旧版本入 `.history`，留最近 2 份）；已存在且未 `--force` → `409`；`--enable` 失败回滚；`--key` 优先可信公钥目录；载荷含 `action`、`package_id`、`version`、`path`、`frontend`、`frontend_id`、`frontend_version`、`extensions_dir`、`enabled` | 0/1 |
+| `install <archive.xadminpkg>` | `[--dir] [--enable] [--force] [--key <pubkey>] [--trusted-keys <dir>] [--signature-policy <signed-only\|allow-unsigned>] [--json]` | 校验归档（401/402/403）→ 安全解包 → 兼容校验 → 原子替换 `<root>/<package_id>/`（旧版本入 `.history`，留最近 2 份）；已存在且未 `--force` → `409`；`--enable` 失败回滚；`--key` 优先可信公钥目录；载荷同安装（含 `frontend` 等字段） | 0/1 |
 | `upgrade <archive.xadminpkg>` | `[--dir] [--key <pubkey>] [--trusted-keys <dir>] [--signature-policy <signed-only\|allow-unsigned>] [--json]` | 覆盖安装并保留启用状态（旧版本入 `.history`）；版本变化/同版本重装由 `sync()` 热更新/热重载；`action="upgrade"`，载荷同 `install` | 0/1 |
 | `clear-storage <id>` | `[--collection <name>] [--dir] [--confirm <id>] [--dry-run] [--json]` | 清理 runtime 存储（`collection` 省略=全部）；`--dry-run` 只计数；非 dry-run 需 `--confirm <id>` 否则 `407`；目录不存在也可清；写审计 | 0/1 |
 | `remove <id>` | `[--dir] [--confirm <id>] [--json]` | 卸载运行时插件（删目录/历史/启用意图/安装记录/制品）；缺 confirm/不匹配 `XADM-PKG-407`；未知 `301`；成功写 `remove` 审计 | 0/1 |
@@ -85,7 +85,7 @@
 | `pack <built_dir>` | `--output <zip> [--trusted-keys <dir>] [--signature-policy ...] [--json]` | 先 `verify`，通过后按 `<id>/<version>/...` 布局打 zip（临时文件 + 原子替换）；校验失败不产出文件 | 0/1 |
 | `publish <built_dir>` | `--url <host_base_url> --token <bearer_token> [--force] [--trusted-keys <dir>] [--signature-policy ...] [--json]` | 本地校验并打包 → `POST <url>/api/xadmin/extensions-admin/install`（multipart + `Authorization: Bearer`）→ 解析统一响应；网络错误转 `XADM-PKG-409` | 0/1 |
 
-**状态后端与代次**：直接构造 `RuntimePluginHost` 默认 `file`；`get_runtime_host()` / `xadmin runtime` 用 `auto`（`XADMIN_PLUGIN_RUNTIME_STATE_BACKEND`：`file`/`db`/`auto`，非法回落 `auto`；显式 `db` 不可用抛 `RuntimeError`）。DB 控制面含 `RuntimePluginState` / `RuntimePluginControl`（单例 `pk=1`、全局代次、`leader_id`、`lease_expires_at`）/ `PackageInstallation` / `PackagePermissionGrant` / `PackageLifecycleEvent`；`db_update_state` 锁控制行按差异更新并递增代次。`sync()` 载荷含 `generation` / `state_backend` / `state_imported` / `migrated_from_file` / `activated` / `reloaded`；`reload_changed()` 检测代次变化并收敛（含授权变更热重载）；`on_activate` 经 `claim_activation` 同代次单写。
+**状态后端与代次**：直接构造 `RuntimePluginHost` 默认 `file`；`get_runtime_host()` / `xadmin runtime` 用 `auto`（`XADMIN_PLUGIN_RUNTIME_STATE_BACKEND`：`file`/`db`/`auto`，非法回落 `auto`；显式 `db` 不可用抛错）。DB 控制面含 `RuntimePluginState` / `RuntimePluginControl` / `PackageInstallation` / `PackagePermissionGrant` / `PackageLifecycleEvent`；`db_update_state` 锁控制行按差异更新并递增代次。`sync()` 载荷含 `generation` / `state_backend` / `state_imported` / `migrated_from_file` / `activated` / `reloaded`；`reload_changed()` 检测代次变化并收敛（含授权变更热重载）；`on_activate` 经 `claim_activation` 同代次单写。
 
 **存量文件 → DB 迁移**：`import_file_state(root, *, force=False)` / `ensure_file_state_imported(root)` 首次导入 `.runtime-state.json` 启用意图（已有行且非 `force` 不覆盖）。
 
@@ -110,8 +110,8 @@
 
 | 模板 | 后端产物 | 前端产物 | 清单要点 |
 | --- | --- | --- | --- |
-| `fullstack` | v2 骨架（`pyproject.toml` / `README.md` / `xadmin.json` / `apps.py` / `config.py` / `modules.py` / 迁移 / 种子 / 冒烟测试）+ `plugin.py`；`--with-demo-model` 追加示例模型 / CRUD / 迁移 / 权限点 | 找到前端仓根时生成 `src/extensions/<dir>/`（`index.vue`、`utils/{api.ts,hook.tsx}`、`locales`）；缺根只生成后端并告警 | `backend.apps=(id,)`、`modules` 1 个、`seeds=("seeds",)`、`permissions=["service.register","extension.register","event.subscribe"]`、`sandbox` 声明 `{"mode":"inprocess","timeoutMs":5000,"maxConcurrency":4}` |
-| `fullstack-runtime` | 独立前端源码（包根 `frontend/`）+ 运行时 `plugin.py`（默认 `subprocess` 契约；`XADMIN_PACKAGE_TRUSTED_INPROCESS=1` 生成 `register(ctx)` inprocess 版本）+ 冒烟测试；**不需要宿主前端仓**；`--with-demo-model` 追加模型 / CRUD / 迁移 / 权限点 | 包根 `frontend/`：`xadmin.extension.json` / `entry.ts` / `style.css` / `locales/{zh-CN,en}.json` / `README.md` | 默认 `sandbox.mode="subprocess"`、`backend.apps=()`、`frontend.mode="runtime"`、`frontend.extensions=<dir>`、`permissions=["extension.register"]`、`runtime.capabilities=["menus","extensions","frontend"]`；`--with-demo-model` 时 `backend.apps=(id,)`；与 `--no-frontend` 同用 → `XADM-PKG-001` |
+| `fullstack` | v2 骨架（`pyproject.toml` / `README.md` / `xadmin.json` / `apps.py` / `config.py` / `modules.py` / 迁移 / 种子 / 冒烟测试）+ `plugin.py`；`--with-demo-model` 追加示例 | 找到前端仓根时生成 `src/extensions/<dir>/`（`index.vue`、`utils/{api.ts,hook.tsx}`、`locales`）；缺根只生成后端并告警 | `backend.apps=(id,)`、`modules` 1 个、`seeds=("seeds",)`、`permissions=["service.register","extension.register","event.subscribe"]`、`sandbox` 声明 `{"mode":"inprocess","timeoutMs":5000,"maxConcurrency":4}` |
+| `fullstack-runtime` | 独立前端源码（包根 `frontend/`）+ 运行时 `plugin.py`（默认 `subprocess` 契约；`--trusted-inprocess` / `XADMIN_PACKAGE_TRUSTED_INPROCESS=1` 仅生成声明（运行时仍须管理员 opt-in））+ 冒烟测试；**不需要宿主前端仓**；`--with-demo-model` 追加模型 / CRUD / 迁移 / 权限点 | 包根 `frontend/`：`xadmin.extension.json` / `entry.ts` / `style.css` / `locales/{zh-CN,en}.json` / `README.md` | 默认 `sandbox.mode="subprocess"`、`backend.apps=()`、`frontend.mode="runtime"`、`frontend.extensions=<dir>`、`permissions=["extension.register"]`、`runtime.capabilities=["menus","extensions","frontend"]`；`--with-demo-model` 时 `backend.apps=(id,)`；与 `--no-frontend` 同用 → `XADM-PKG-001` |
 | `backend` | 同 `fullstack` 后端 + `plugin.py` | 强制不生成（`frontend.extensions=""`） | 同 `fullstack` |
 | `adapter` | `pyproject.toml` / `README.md` / `__init__.py` / `xadmin.json` / `apps.py` / `adapter.py`（`register_adapter()` + `register_capability`）/ 冒烟测试 | 无 | `backend.apps=(id,)`、无 `modules` / `seeds`、`permissions=["capability.register","extension.register"]`、`sandbox` 同默认声明 |
 | `widget` | `pyproject.toml` / `README.md` / `__init__.py` / `xadmin.json`（无 `apps`）/ 冒烟测试 | 必须找到前端仓根：`src/extensions/<dir>/`（`index.ts` 用 `defineExtension` + `registerExtension` 贡献 `shellSlots: navbar-actions`、`Widget.vue`、`style.css`、`README.md`、`locales`） | `frontend.extensions=<dir>`、`sdk.frontend="^1"`、`permissions=["extension.register"]`、`sandbox` 同默认声明；缺前端根 / 与 `--no-frontend` 同用 → `XADM-PKG-001` |
@@ -129,14 +129,18 @@
 ### `xadmin package adopt` / `migrate-plugin`
 
 - `adopt <target> [--output PATH] [--force] [--id ID] [--name NAME] [--version VER] [--json]`：`target` 为 app label 或 app 目录；只读生成 v2 清单草案（静态解析 `apps.py`；缺 `apps.py`/`models.py` 记 `warnings`；`validate_package_manifest` 0 问题）。不传 `--output` 仅预览；`--output` 覆盖需 `--force`；目标不存在 `301`、已存在 `xadmin.json` 未 `--force` `409`；不访问 DB。载荷 `{ok, action:"adopt", target, package_id, output, written, files, manifest, warnings, problems}`。
-- `migrate-plugin <path> [--output PATH] [--force] [--json]`：`path` 为 v1 旧插件清单文件或目录；映射 `id`/`name`/`version`/`description`/`kind`/`apps→backend.apps`/`modules`/`frontend`/`contracts`/`requires`/`permissions`/`sandbox`/`seeds`。缺 `host`/`sdk`/`apps` 补默认并告警；未知顶层字段进 `diff` 标 `dropped`；原文件只读不移动。坏 JSON `101`、字段非法 `102`/`103`、缺失 `301`、输出冲突 `409`；写盘 / `--force` / `--json` 语义同 `adopt`；载荷 `{ok, action:"migrate-plugin", source, package_id, output, written, files, manifest, diff, warnings, problems}`。
+- `migrate-plugin <path> [--output PATH] [--force] [--json]`：`path` 为 v1 旧插件清单文件或目录；映射 `id`/`name`/`version`/`description`/`kind`/`apps→backend.apps`/`modules`/`frontend`/`contracts`/`requires`/`permissions`/`sandbox`/`seeds`。缺 `host`/`sdk`/`apps` 补默认并告警；未知顶层字段进 `diff` 标 `dropped`；原文件只读不移动。坏 JSON `101`、字段非法 `102`/`103`、缺失 `301`、输出冲突 `409`；写盘 / `--force` / `--json` 语义同 `adopt`；载荷同 `adopt`（另含 `source` / `diff`）。
 
 ### `xadmin package grant <package_id> <permissions...> [--actor] [--reason] [--json]` / `revoke` / `grants <id> [--json]`
 
 - 管理**托管包**的显式权限授权账本（托管包 = `PackageInstallation` 有记录，经 `xadmin runtime install/upgrade` 归档安装写入）；未托管包统一返回 `XADM-PKG-301`，权限名校验失败返回 `XADM-PKG-103`。
 - `grant` 拒绝通配 `*`（允许 `prefix.*`），写 `PackagePermissionGrant` 与 `grant` 事件；`revoke` 删除指定授权并写 `revoke` 事件；`grants` 只读列出显式授权（含 `granted_by` / `reason` / `created_at`）；`--json` 载荷 `{ok, action, package_id, permissions, granted[], granted_permissions[], problems}`。严格模式下未托管运行时插件按空授权 fail-closed，需先归档安装并 `grant` 所需权限。
 
-**归档签名策略与可信公钥**：`--trusted-keys <dir>` 省略时读 `<BASE_DIR>/extensions/trusted_keys/*.pub`（`keyId` = 文件名去 `.pub`）；`--signature-policy` 省略时由 `package_signature_policy()` 解析（默认 `signed-only`），优先级：环境变量 `XADMIN_PACKAGE_SIGNATURE_POLICY` → 同名 Django settings → pytest / `DEBUG` / `DEBUG_DEV` `allow-unsigned` → 生产与独立脚本 `signed-only`；非法值告警忽略。`policy_source()` 返回来源。`signed-only` 拒绝未签名归档（`XADM-PKG-403`）；带 `signature.ed25519` 的归档必须验签通过（优先 `--key`，否则可信公钥目录）。
+**归档签名策略与可信公钥**：`--trusted-keys <dir>` 省略时读 `<BASE_DIR>/extensions/trusted_keys/*.pub`（`keyId` = 文件名去 `.pub`）；`--signature-policy` 省略时由 `package_signature_policy()` 解析（默认 `signed-only`；优先级与非法值规则见环境变量表）。`signed-only` 拒绝未签名归档（`XADM-PKG-403`）；带 `signature.ed25519` 须验签通过（优先 `--key`，否则可信公钥目录）。
+
+### `xadmin package inprocess-opt-in <id>` / `inprocess-opt-out` / `inprocess-opt-ins [<id>]`
+
+- 管理员**逐包**授权第三方 `inprocess`（`--actor`/`--reason`/`--json`）：写 `PackageLifecycleEvent` 的 `inprocess_opt_in` / `inprocess_opt_in_revoked`（最新生效，无新表 / 迁移）；`--trusted-inprocess` 仅生成期声明。
 
 ### `xadmin package settings [<id>] [--json]`
 
@@ -225,12 +229,12 @@
 | `XADMIN_PROCESS_ROLE` | 按 argv 识别 | 进程角色：`web` / `worker` / `beat` / `cli` / `test`（合法值优先，非法值忽略）；仅 `web` 启动 watcher，`test` / `cli` 跳过启动期审计接线；argv 识别 `celery` / `beat` / `pytest` / `xadmin` 与跳过清单管理命令 |
 | `XADMIN_PACKAGE_SIGNATURE_POLICY` | 按环境判定（生产语义 `signed-only`） | `.xadminpkg` 签名策略：`signed-only` 拒绝未签名归档（`XADM-PKG-403`）/ `allow-unsigned` 放行未签名；优先级：环境变量 → 同名 Django 配置 → pytest / `DEBUG` / `DEBUG_DEV` 为 `allow-unsigned` → 生产语义与独立脚本 `signed-only`；非法值告警忽略；生产安装未签名包需显式 `allow-unsigned` |
 | `XADMIN_OFFICIAL_PACKAGES` | 空 | 逗号分隔的官方包 id，追加到宿主默认信任解析器的 `builtin` 集合（与 `PROJECT_DIR` 下官方清单扫描结果合并） |
-| `XADMIN_PLUGIN_STRICT_SECURITY` | 按环境判定（生产语义开启） | 运行时严格安全开关：合法真 / 假值优先；pytest 或 `DEBUG` / `DEBUG_DEV` 关闭；其余开启。开启时 `enforce_trust` 拒绝 `unverified` 非 subprocess / 非 dev 加载、`enforce_grants` 对未托管包 fail-closed（需归档安装并 `grant`） |
+| `XADMIN_PLUGIN_STRICT_SECURITY` | 按环境判定（生产语义开启） | 运行时严格安全开关：合法真 / 假值优先；pytest 或 `DEBUG` / `DEBUG_DEV` 关闭；其余开启。开启时按执行信任矩阵：第三方须 `subprocess` + 实测生效隔离（`bwrap` / `wrapper`）；`inprocess` 须管理员逐包 `package inprocess-opt-in`；`enforce_grants` 对未托管包 fail-closed（需归档安装并 `grant`） |
 | `XADMIN_PLUGIN_UPLOAD_MAX_BYTES` | `20971520`（20 MB） | HTTP 上传归档上限（正整数字节；非法 / 空值回退默认值，每次请求实时读取） |
 | `XADMIN_ENABLED_SENSITIVE_EXTENSION_POINTS` | 空 | 宿主显式开启的敏感扩展点（逗号 / 空白分隔；环境变量或同名 settings，支持 list / tuple / set）；`core.auth.policy` / `core.http.interceptor` 的 `host_opt_in=True`，未开启时第三方注册抛 `XADM-PKG-410` 且无副作用；`builtin` 与 `dev_mode=True` 免开关；宿主直接 `Hub.register` 不受限 |
-| `XADMIN_PLUGIN_WORKER_ISOLATION` | `auto` | 内置 worker 隔离模式：`auto` 找到 `bwrap` 即启用最小只读绑定（空根 + `--unshare-all` + 系统必要路径 / Python 运行时 / worker 脚本 / `module_root` 只读、数据目录可写），找不到告警回退无隔离；`bwrap` 要求内置 bwrap；`off`/`0`/`false`/`no` 显式关闭；非法值告警回落 `off` |
+| `XADMIN_PLUGIN_WORKER_ISOLATION` | `auto` | 内置 worker 隔离模式：`auto` 有可用 bwrap 才启用最小只读绑定（空根 + `--unshare-all` + 系统必要路径 / Python 运行时 / worker 脚本 / `module_root` 只读、数据目录可写），不可用告警回退无隔离（`effective=none`）；`bwrap` 要求内置 bwrap；`off`/`0`/`false`/`no` 显式关闭；非法值告警回落 `off`；严格模式 `effective=none` 时 doctor fail 且第三方 subprocess 被拒 |
 | `XADMIN_PLUGIN_WORKER_WRAPPER` | 空 | 持久 worker 隔离命令前缀（bwrap / nsjail / docker run 等，`shlex.split` 后置于 `[sys.executable, lifecycle_worker_server.py]` 之前）；**优先级最高**（高于内置 bwrap）；空值 / 解析失败仅告警并回退 |
-| `XADMIN_PLUGIN_LOCAL_VERIFY` | `strict` | 本地落位目录完整性复核策略：`strict` 阻断加载（`sync()` 停用并跳过）/ `warn` 记录问题与告警仍加载 / `off` 跳过；非法值告警回落 `strict`；不一致 `XADM-PKG-402` |
+| `XADMIN_PLUGIN_LOCAL_VERIFY` | `strict` | 完整性复核策略：`strict` 阻断加载（`sync()` 停用跳过；缺锚点同阻断；快照通过再原子切换）/ `warn` 告警仍加载 / `off` 跳过；非法值回落 `strict`；不一致 `XADM-PKG-402` |
 | `XADMIN_PLUGIN_ARTIFACT_SYNC_VERSION` | 未设置（开启） | 设为 `0` 关闭 DB 制品版本强收敛（仅补缺失插件）；默认本地版本与控制面不一致时 `overwrite=True` 覆盖（旧版本入 `.history`） |
 | `XADMIN_PACKAGE_AUDIT` / `XADMIN_PACKAGE_AUDIT_STRICT` | 空 | 构建时漏洞扫描：前者为真值调用 `pip-audit` / `npm audit`；后者为真值时发现漏洞以 `XADM-PKG-405` 阻断构建 |
 | `XADMIN_PLUGIN_DATA_DIR_ROOT` | `<module_root.parent>/.plugin-data` | worker 隔离数据目录根（`<root>/<package_id>`）；提供 `module_root` 时注入 `XADMIN_PLUGIN_DATA_DIR` / `HOME` / `TMPDIR`，创建失败仅告警 |

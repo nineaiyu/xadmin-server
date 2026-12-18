@@ -2,7 +2,7 @@
 """插件兼容矩阵门禁（scripts/check_plugin_compat_matrix.py）行为测试。
 
 覆盖：真实仓库矩阵通过、临时 v2 清单的兼容 / 宿主区间 / SDK 区间 / 依赖缺失 /
-契约缺失 / 依赖环 / 清单加载失败、缺前端仓时的 ``[skip]``、前端 SDK 区间校验与
+契约缺失 / 依赖环 / 清单加载失败、缺前端仓时失败（不可假绿）、前端 SDK 区间校验与
 ``--json`` 子进程输出结构。
 """
 
@@ -109,8 +109,15 @@ def _write_compatible_pair(root: Path, versions: dict) -> None:
     )
 
 
+def _write_client(root: Path, version: str = "1.0.0") -> Path:
+    package = root / "packages" / "xadmin-sdk" / "package.json"
+    package.parent.mkdir(parents=True, exist_ok=True)
+    package.write_text(json.dumps({"name": "@xadmin-io/sdk", "version": version}), encoding="utf-8")
+    return root
+
+
 def _run_json(gate, tmp_path, monkeypatch, capsys, root: Path, extra_args=()):
-    monkeypatch.setenv("XADMIN_CLIENT_DIR", str(tmp_path / "missing-client"))
+    monkeypatch.setenv("XADMIN_CLIENT_DIR", str(_write_client(tmp_path / "client")))
     code = gate.main(["--root", str(root), "--json", *extra_args])
     return code, json.loads(capsys.readouterr().out)
 
@@ -157,15 +164,26 @@ class TestTempMatrix:
         assert payload["ok"] is True
         assert payload["checked"] == 2
         assert {item["id"] for item in payload["packages"]} == {"alpha", "beta"}
-        assert payload["skipped"]
+        assert payload["skipped"] == []
 
-    def test_missing_client_skips_frontend_check_with_marker(self, gate, tmp_path, monkeypatch, capsys, versions):
+    def test_missing_client_fails_instead_of_skipping(self, gate, tmp_path, monkeypatch, capsys, versions):
         root = tmp_path / "repo"
         _write_compatible_pair(root, versions)
         monkeypatch.setenv("XADMIN_CLIENT_DIR", str(tmp_path / "missing-client"))
-        assert gate.main(["--root", str(root)]) == 0
+        assert gate.main(["--root", str(root), "--json"]) == 1
+        payload = json.loads(capsys.readouterr().out)
+        assert payload["ok"] is False
+        assert any(problem["code"] == "XADM-PKG-209" for problem in payload["problems"])
+        assert payload["skipped"]
+
+    def test_missing_client_text_output_shows_failure_and_hint(self, gate, tmp_path, monkeypatch, capsys, versions):
+        root = tmp_path / "repo"
+        _write_compatible_pair(root, versions)
+        monkeypatch.setenv("XADMIN_CLIENT_DIR", str(tmp_path / "missing-client"))
+        assert gate.main(["--root", str(root)]) == 1
         output = capsys.readouterr().out
-        assert "[skip]" in output
+        assert "XADM-PKG-209" in output
+        assert "结果：失败" in output
         assert "xadmin-client" in output
 
     def test_host_range_incompatible_fails_206(self, gate, tmp_path, monkeypatch, capsys, versions):
@@ -306,7 +324,7 @@ class TestFrontendSdkAndCli:
         root = tmp_path / "repo"
         _write_compatible_pair(root, versions)
         env = os.environ.copy()
-        env["XADMIN_CLIENT_DIR"] = str(tmp_path / "missing-client")
+        env["XADMIN_CLIENT_DIR"] = str(_write_client(tmp_path / "client"))
         proc = subprocess.run(
             [sys.executable, str(SCRIPT), "--root", str(root), "--json"],
             cwd=str(REPO_ROOT),
@@ -334,6 +352,24 @@ class TestFrontendSdkAndCli:
         )
         assert failed.returncode == 1
         assert json.loads(failed.stdout)["ok"] is False
+
+    def test_missing_client_exit_code_via_subprocess(self, tmp_path, versions):
+        root = tmp_path / "repo"
+        _write_compatible_pair(root, versions)
+        env = os.environ.copy()
+        env["XADMIN_CLIENT_DIR"] = str(tmp_path / "missing-client")
+        proc = subprocess.run(
+            [sys.executable, str(SCRIPT), "--root", str(root), "--json"],
+            cwd=str(REPO_ROOT),
+            capture_output=True,
+            text=True,
+            env=env,
+            timeout=60,
+        )
+        assert proc.returncode == 1, proc.stderr
+        payload = json.loads(proc.stdout)
+        assert payload["ok"] is False
+        assert any(problem["code"] == "XADM-PKG-209" for problem in payload["problems"])
 
 
 class TestMultiHostVersions:
@@ -366,7 +402,7 @@ class TestMultiHostVersions:
     def test_repeatable_host_version_and_target_alias(self, gate, tmp_path, monkeypatch, capsys, versions):
         root = tmp_path / "repo"
         _write_compatible_pair(root, versions)
-        monkeypatch.setenv("XADMIN_CLIENT_DIR", str(tmp_path / "missing-client"))
+        monkeypatch.setenv("XADMIN_CLIENT_DIR", str(_write_client(tmp_path / "client")))
         host = gate.resolve_host_version()
         bad_host = versions["host_next_major"]
         code = gate.main(["--target", str(root), "--host-version", host, "--host-version", bad_host, "--json"])

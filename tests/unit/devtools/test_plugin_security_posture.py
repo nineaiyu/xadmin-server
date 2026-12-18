@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 
 from devtools.services import plugin_runtime_startup, plugin_trust_policy
@@ -133,6 +135,107 @@ class TestStartupWarning:
             plugin_runtime_startup.reset_runtime_host()
         if host is not None:
             assert host.is_watching() is False
+
+
+class TestIsolationMeasurement:
+    """worker 隔离必须按真实探测（which + 建命名空间）实测：配置了不等于生效，不可用不能报绿。"""
+
+    @staticmethod
+    def _patch_which(monkeypatch, found: bool) -> None:
+        from common.core.plugin import lifecycle_worker_env
+
+        monkeypatch.setattr(
+            lifecycle_worker_env.shutil,
+            "which",
+            lambda name: "/usr/bin/bwrap" if (found and name == "bwrap") else None,
+        )
+        monkeypatch.setattr(lifecycle_worker_env, "_bwrap_probe", lambda path: found)
+
+    def test_summary_reports_measured_bwrap(self, monkeypatch):
+        monkeypatch.delenv("XADMIN_PLUGIN_WORKER_WRAPPER", raising=False)
+        monkeypatch.setenv("XADMIN_PLUGIN_WORKER_ISOLATION", "auto")
+        self._patch_which(monkeypatch, True)
+        summary = plugin_trust_policy.security_posture_summary()
+        assert summary["isolation"] == {"configured": "auto", "effective": "bwrap", "available": True}
+        assert summary["worker_isolation"] == "bwrap"
+
+    def test_summary_reports_missing_bwrap_as_not_effective(self, monkeypatch):
+        monkeypatch.delenv("XADMIN_PLUGIN_WORKER_WRAPPER", raising=False)
+        monkeypatch.setenv("XADMIN_PLUGIN_WORKER_ISOLATION", "auto")
+        self._patch_which(monkeypatch, False)
+        summary = plugin_trust_policy.security_posture_summary()
+        assert summary["isolation"] == {"configured": "auto", "effective": "none", "available": False}
+        assert summary["worker_isolation"] == "none"
+
+    def test_installed_but_unusable_bwrap_is_not_effective(self, monkeypatch):
+        monkeypatch.delenv("XADMIN_PLUGIN_WORKER_WRAPPER", raising=False)
+        monkeypatch.setenv("XADMIN_PLUGIN_WORKER_ISOLATION", "auto")
+        self._patch_which(monkeypatch, True)
+        from common.core.plugin import lifecycle_worker_env
+
+        monkeypatch.setattr(lifecycle_worker_env, "_bwrap_probe", lambda path: False)
+        summary = plugin_trust_policy.security_posture_summary()
+        assert summary["isolation"] == {"configured": "auto", "effective": "none", "available": False}
+        assert summary["worker_isolation"] == "none"
+
+        monkeypatch.setenv("XADMIN_PLUGIN_STRICT_SECURITY", "1")
+        findings = plugin_trust_policy.runtime_security_findings()
+        assert findings[0]["level"] == "fail"
+        assert "拒绝加载" in findings[0]["detail"]
+
+    def test_fake_path_without_bwrap_is_not_effective(self, monkeypatch, tmp_path):
+        monkeypatch.delenv("XADMIN_PLUGIN_WORKER_WRAPPER", raising=False)
+        monkeypatch.setenv("XADMIN_PLUGIN_WORKER_ISOLATION", "auto")
+        monkeypatch.setenv("PATH", str(tmp_path))
+        summary = plugin_trust_policy.security_posture_summary()
+        assert summary["isolation"]["available"] is False
+        assert summary["isolation"]["effective"] == "none"
+        assert summary["worker_isolation"] == "none"
+
+    def test_configured_wrapper_is_effective(self, monkeypatch):
+        monkeypatch.setenv("XADMIN_PLUGIN_WORKER_WRAPPER", "/usr/bin/env ISOLATED=1")
+        self._patch_which(monkeypatch, False)
+        summary = plugin_trust_policy.security_posture_summary()
+        assert summary["isolation"] == {"configured": "wrapper", "effective": "wrapper", "available": False}
+        assert summary["worker_isolation"] == "wrapper"
+
+    def test_strict_findings_fail_when_isolation_not_effective(self, monkeypatch):
+        monkeypatch.setenv("XADMIN_PLUGIN_STRICT_SECURITY", "1")
+        monkeypatch.delenv("XADMIN_PLUGIN_WORKER_WRAPPER", raising=False)
+        monkeypatch.setenv("XADMIN_PLUGIN_WORKER_ISOLATION", "auto")
+        self._patch_which(monkeypatch, False)
+        findings = plugin_trust_policy.runtime_security_findings()
+        assert len(findings) == 1
+        assert findings[0]["level"] == "fail"
+        assert "available=no" in findings[0]["detail"]
+        assert "拒绝加载" in findings[0]["detail"]
+        assert "bwrap" in findings[0]["fix"]
+
+    def test_strict_findings_pass_when_bwrap_available(self, monkeypatch):
+        monkeypatch.setenv("XADMIN_PLUGIN_STRICT_SECURITY", "1")
+        monkeypatch.delenv("XADMIN_PLUGIN_WORKER_WRAPPER", raising=False)
+        monkeypatch.setenv("XADMIN_PLUGIN_WORKER_ISOLATION", "auto")
+        self._patch_which(monkeypatch, True)
+        findings = plugin_trust_policy.runtime_security_findings()
+        assert findings[0]["level"] == "pass"
+
+    def test_built_runtime_policy_denies_third_party_subprocess_without_isolation(self, monkeypatch):
+        monkeypatch.setenv("XADMIN_PLUGIN_STRICT_SECURITY", "1")
+        monkeypatch.delenv("XADMIN_PLUGIN_WORKER_WRAPPER", raising=False)
+        monkeypatch.setenv("XADMIN_PLUGIN_WORKER_ISOLATION", "auto")
+        self._patch_which(monkeypatch, False)
+        manifest = SimpleNamespace(
+            id="thirdparty_demo",
+            kind="third-party",
+            permissions=(),
+            sandbox=SimpleNamespace(mode="subprocess"),
+        )
+        policy = plugin_trust_policy.build_runtime_permission_policy()
+        denial = policy.execution_denial(manifest)
+        assert denial and "OS 隔离" in denial
+
+        self._patch_which(monkeypatch, True)
+        assert plugin_trust_policy.build_runtime_permission_policy().execution_denial(manifest) is None
 
 
 @pytest.fixture(autouse=True)

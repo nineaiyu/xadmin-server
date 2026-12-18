@@ -264,10 +264,11 @@ class TestPermissionPolicy:
         assert context.permissions == frozenset()
         assert context.has("data.read") is False
 
-    def test_wildcard_declaration_is_honored_as_declared(self):
+    def test_top_level_wildcard_declaration_is_rejected(self):
         context = PermissionPolicy().resolve(_manifest(permissions=("*",)))
-        assert context.permissions == frozenset({"*"})
-        assert context.has("sandbox.spawn") is True
+        assert context.permissions == frozenset()
+        assert context.has("sandbox.spawn") is False
+        assert context.metadata["declared_permissions"] == ["*"]
 
     def test_dev_mode_does_not_elevate_permissions(self):
         policy = PermissionPolicy(dev_mode=True)
@@ -309,11 +310,11 @@ class TestPermissionPolicy:
         manifest = SimpleNamespace(
             id="bad",
             kind="third-party",
-            permissions=("Bad Permission", "event.publish", 123, "event.*"),
+            permissions=("Bad Permission", "*", "event.publish", 123, "event.*"),
         )
         context = PermissionPolicy().resolve(manifest)
         assert context.permissions == frozenset({"event.publish", "event.*"})
-        assert context.metadata["declared_permissions"] == ["Bad Permission", "event.publish", "event.*"]
+        assert context.metadata["declared_permissions"] == ["Bad Permission", "*", "event.publish", "event.*"]
 
     def test_effective_permissions_helper(self):
         policy = PermissionPolicy(trust_resolver=TrustResolver(official_ids={"demo"}))

@@ -20,6 +20,7 @@ from devtools.services.plugin_artifact_store import (
     store_package_artifact,
 )
 from devtools.services.plugin_runtime_host import RuntimePluginHost
+from devtools.services.plugin_runtime_integrity import LOCAL_VERIFY_ENV
 from tests.unit.devtools._plugin_runtime_helpers import (  # noqa: F401 自动清理插件进程级单例
     build_plugin_archive,
     clean_runtime_globals,
@@ -166,6 +167,8 @@ class TestArtifactDistribution:
     @pytest.mark.django_db
     def test_artifact_size_limit_does_not_block_install_and_logs_warning(self, tmp_path, monkeypatch, caplog):
         monkeypatch.setenv(SIZE_ENV, "16")
+        # 超限时明确没有制品锚点；本用例只覆盖制品大小策略，不验证本地完整性，显式关闭复核。
+        monkeypatch.setenv(LOCAL_VERIFY_ENV, "off")
         monkeypatch.delenv("XADMIN_PLUGIN_ARTIFACT_DIR", raising=False)
         archive = _build_archive(tmp_path, "acme_large", version="0.1.0", value="v1")
         host = RuntimePluginHost(tmp_path / "node_a", state_backend="db")

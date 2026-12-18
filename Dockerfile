@@ -25,6 +25,7 @@ ARG DEPENDENCIES="                    \
         procps                        \
         flite                         \
         sox                           \
+        bubblewrap                    \
         libmariadb-dev"
 
 RUN set -ex \

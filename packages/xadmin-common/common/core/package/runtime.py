@@ -22,6 +22,8 @@ import re
 from pathlib import Path
 from typing import Any
 
+from common.core.plugin.route_prefix import pattern_has_reserved_prefix
+
 from .models import PackageManifest, PackageManifestError, RuntimeDeclaration, RuntimeSeedDeclaration
 
 #: runtime 插件可声明能力（与 PluginContext 注册面 / runtime 扩展能力对齐，顺序即错误提示顺序）
@@ -152,7 +154,7 @@ def _public_route_error(package_id: Any, pattern: Any) -> str | None:
     if not isinstance(package_id, str) or not _PACKAGE_ID_PATTERN.match(package_id):
         return f"无法校验宿主保留前缀（package id {package_id!r} 不合法）"
     prefix = f"{_PUBLIC_ROUTE_PREFIX}/{package_id}/"
-    if pattern.startswith(f"^{prefix}") or pattern.startswith(f"^{re.escape(prefix)}"):
+    if pattern_has_reserved_prefix(pattern, prefix):
         return None
     return f"必须使用宿主保留前缀 ^/api/xadmin-ext/{package_id}/，收到 {pattern!r}"
 

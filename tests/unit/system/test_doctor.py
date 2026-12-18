@@ -308,6 +308,25 @@ class TestPluginRuntimeSecurityCheck:
         assert "[✅] 插件运行时安全" in output
         assert "测试环境豁免" in output
 
+    def test_strict_without_effective_isolation_fails(self, monkeypatch):
+        self._patch(
+            monkeypatch,
+            {
+                "strict": True,
+                "strict_reason": "env:XADMIN_PLUGIN_STRICT_SECURITY",
+                "signature_policy": "signed-only",
+                "worker_isolation": "none",
+                "isolation": {"configured": "auto", "effective": "none", "available": False},
+            },
+        )
+        out = StringIO()
+        with pytest.raises(SystemExit):
+            call_command("doctor", stdout=out)
+        output = out.getvalue()
+        assert "[❌] 插件运行时安全" in output
+        assert "available=no" in output
+        assert "拒绝加载" in output
+
 
 class TestPackageRegistryCheck:
     """包注册表自检：doctor 输出 0 问题 PASS；有问题时 FAIL 并点名问题码与修复入口。"""

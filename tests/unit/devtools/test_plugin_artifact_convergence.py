@@ -25,6 +25,7 @@ from devtools.services.plugin_artifact_store import (
     store_package_artifact,
 )
 from devtools.services.plugin_runtime_host import RuntimePluginHost
+from devtools.services.plugin_runtime_integrity import LOCAL_VERIFY_ENV
 from tests.unit.devtools._plugin_runtime_helpers import (  # noqa: F401 自动清理插件进程级单例
     build_plugin_archive,
     clean_runtime_globals,
@@ -126,7 +127,8 @@ class TestArtifactVersionConvergence:
         assert status is not None and status.version == "0.2.0" and status.state is PluginState.ENABLED
         history = list((root_b / ".history" / "acme_conv").iterdir())
         assert history and any(load_package_manifest(item).version == "0.1.0" for item in history)
-        assert counter.read_text(encoding="utf-8") == "1"
+        # 升级是新激活代次：A 已为 v2 执行一次 on_activate，B 只同步不能再领跑。
+        assert counter.read_text(encoding="utf-8") == "11"
         row.refresh_from_db()
         assert row.path == installer_path
 
@@ -213,6 +215,9 @@ class TestArtifactVersionConvergence:
     @pytest.mark.django_db
     def test_rollback_without_matching_artifact_clears_sha(self, tmp_path, monkeypatch):
         monkeypatch.setenv(SIZE_ENV, "16")
+        # 该用例故意不产生制品锚点，安装 / 升级阶段关闭本地复核以构造历史版本；
+        # 回滚及后续 strict 校验仍走默认严格路径，验证旧摘要会被清空且不被误判。
+        monkeypatch.setenv(LOCAL_VERIFY_ENV, "off")
         archive_v1 = _build_archive(tmp_path, "acme_nosha", version="0.1.0", value="v1")
         archive_v2 = _build_archive(tmp_path, "acme_nosha", version="0.2.0", value="v2")
         host_a = RuntimePluginHost(tmp_path / "node_a", state_backend="db")
@@ -220,9 +225,22 @@ class TestArtifactVersionConvergence:
         assert host_a.upgrade_archive(archive_v2, policy="allow-unsigned")["ok"] is True
         assert not PackageArtifact.objects.filter(package_id="acme_nosha").exists()
 
+        monkeypatch.setenv(LOCAL_VERIFY_ENV, "strict")
+        blocked = host_a.rollback("acme_nosha")
+        assert blocked["ok"] is False, blocked
+        assert blocked["problems"][0]["code"] == "XADM-PKG-409"
+        assert "XADM-PKG-402" in blocked["error"]
+        assert load_package_manifest(host_a.root / "acme_nosha").version == "0.2.0"
+        row = PackageInstallation.objects.get(package_id="acme_nosha")
+        assert row.version == "0.2.0"
+        assert row.artifact_sha256 == _sha256(archive_v2)
+        assert host_a.manager.get("acme_nosha").version == "0.2.0"
+
+        # 显式关闭本地复核后允许回滚到无制品锚的历史版本，且不得沿用新版本摘要。
+        monkeypatch.setenv(LOCAL_VERIFY_ENV, "off")
         rolled = host_a.rollback("acme_nosha")
         assert rolled["ok"] is True, rolled
-        row = PackageInstallation.objects.get(package_id="acme_nosha")
+        row.refresh_from_db()
         assert row.version == "0.1.0"
         assert row.artifact_sha256 == ""
 

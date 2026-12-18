@@ -18,7 +18,8 @@
 from __future__ import annotations
 
 import json
-import time
+import signal
+import threading
 from typing import Any
 
 from django.core.management.base import BaseCommand, CommandError
@@ -28,6 +29,14 @@ from devtools.services import event_outbox as outbox
 _STATUS_CHOICES = ("pending", "processing", "delivered", "dead")
 _ACTIONS = ("list", "dispatch", "dead-letters", "replay")
 _TOTAL_KEYS = ("claimed", "delivered", "failed", "dead")
+
+
+def _wait_for_stop(stop_event: threading.Event, seconds: float) -> bool:
+    """等待至下一轮；SIGTERM 置位后立即唤醒（返回 True 表示已请求停止）。"""
+
+    if seconds <= 0:
+        return stop_event.is_set()
+    return bool(stop_event.wait(seconds))
 
 
 class Command(BaseCommand):
@@ -92,16 +101,42 @@ class Command(BaseCommand):
         if callable(flush):
             flush()
 
+    def _install_sigterm_handler(self, stop_event: threading.Event) -> tuple[Any, bool]:
+        if threading.current_thread() is not threading.main_thread() or not hasattr(signal, "SIGTERM"):
+            return None, False
+
+        def _request_stop(_signum: int, _frame: Any) -> None:
+            stop_event.set()
+
+        try:
+            return signal.signal(signal.SIGTERM, _request_stop), True
+        except (ValueError, OSError):
+            return None, False
+
+    def _release_interrupted_leases(self, owner: str) -> int:
+        try:
+            return int(outbox.release_processing_leases(owner) or 0)
+        except Exception as exc:  # noqa: BLE001 退出清理失败不覆盖原始退出语义
+            self.stderr.write(f"清理 processing 行失败：{type(exc).__name__}: {exc}")
+            return 0
+
     def _handle_dispatch_loop(self, limit: int, interval: float, *, as_json: bool) -> None:
-        """循环投递（独立调度，不依赖 web watcher）；SIGINT / KeyboardInterrupt 干净退出。"""
+        """循环投递（独立调度，不依赖 web watcher）；SIGTERM / SIGINT 结束本轮后退出。"""
 
         iterations = 0
         stopped = False
+        released = 0
         totals = dict.fromkeys(_TOTAL_KEYS, 0)
         sleep_seconds = max(float(interval), 0.0)
+        stop_event = threading.Event()
+        previous_sigterm, sigterm_installed = self._install_sigterm_handler(stop_event)
+        owner = outbox.new_lease_owner()
         try:
             while True:
-                stats = outbox.dispatch_outbox(limit=limit)
+                if stop_event.is_set():
+                    stopped = True
+                    break
+                stats = outbox.dispatch_outbox(limit=limit, owner=owner)
                 iterations += 1
                 for key in _TOTAL_KEYS:
                     totals[key] += int(stats.get(key, 0) or 0)
@@ -118,9 +153,15 @@ class Command(BaseCommand):
                 self._flush()
                 if stats.get("disabled"):
                     break
-                time.sleep(sleep_seconds)
+                if _wait_for_stop(stop_event, sleep_seconds):
+                    stopped = True
+                    break
         except KeyboardInterrupt:
             stopped = True
+        finally:
+            if sigterm_installed:
+                signal.signal(signal.SIGTERM, previous_sigterm)
+            released = self._release_interrupted_leases(owner)
         summary = {
             "ok": True,
             "loop": True,
@@ -128,6 +169,7 @@ class Command(BaseCommand):
             "stopped": stopped,
             "interval": sleep_seconds,
             "totals": totals,
+            "processing_released": released,
         }
         if as_json:
             self.stdout.write(json.dumps(summary, ensure_ascii=False, default=str))

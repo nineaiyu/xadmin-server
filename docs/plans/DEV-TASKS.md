@@ -5,6 +5,8 @@
 > **上述文档的结论已全部收敛进本清单与仓库内两份台账**（见下方权威源）；原始归档件已随
 > 2026-10-14 工作区文档整理清理，追溯历史细节以仓库内台账 / ADR / git 提交为准。
 >
+> **命名沿革（2026-12-18）**：台账 2026-12-16 条目中的 `@xadmin/sdk` 是当时旧名，当前实际发布名为 `@xadmin-io/sdk`；历史条目保留原文，不视为当前依赖名。
+>
 > 本清单是**工作区级唯一待办入口**（2026-10-14 由工作区根迁入本目录，纳入版本保存）；
 > 同目录两份长期台账是触发制 / 时间窗的权威源，本文摘其要点，两处不一致时以它们为准再回写本文：
 >
@@ -37,7 +39,7 @@
 - **2026-12-16 插件化收尾与质量基线（server/client/installer，已提交未推送）**：完成 open-platform 阶段 2 种子与模块归属迁出
   （ownership 裸前缀修正）、前端 runtime 扩展共享运行时 import map 与可交互示例、T53 远端验证及 2 个缺陷修复（示例插件种子
   `deleted_at`、remove 墓碑与 upgrade_check/purge 衔接）、集中 SPI/Capability 与领域事件（通知渠道/AI 动作/审批渲染器）、
-  `file` 配置 Schema 试点、`xadmin` CLI 与 `xadmin.sdk`/`@xadmin/sdk`、模块清单单源生成。验证：后端全量 pytest 退出码 0、
+  `file` 配置 Schema 试点、`xadmin` CLI 与 `xadmin.sdk`/`@xadmin/sdk`（历史名，现 `@xadmin-io/sdk`，CLI 为 `@xadmin-io/cli`）、模块清单单源生成。验证：后端全量 pytest 退出码 0、
   ruff/mypy 1202 文件通过、21 项门禁全过、`package validate/seeds` 18 包 0 问题、模块 23；前端 750 文件 5179 用例 +
   typecheck/lint/29 项门禁/build 通过；开发镜像重建后裸 exec/CLI/健康检查通过；`workspace_health --tier fast` 0 fail；
   T52：双浏览器 matrix 905 passed（1 webkit 组合用例隔离复跑通过、2 flaky 重试通过）、visual 26/26、a11y 全档 PASS、

@@ -4,7 +4,8 @@
 
 校验面（任一问题退出码 1）：清单加载与注册表校验（字段 / 模块 / 依赖 / 契约 /
 宿主与后端 SDK 区间 / ``load_order``）、前端 SDK 区间（跨仓 ``../xadmin-client``
-缺失时打印 ``[skip]`` 跳过）、``xadmin.extension.json`` 的 ``host`` / ``sdk`` 区间。
+缺失时以 ``XADM-PKG-209`` 失败，不得静默跳过）、``xadmin.extension.json`` 的
+``host`` / ``sdk`` 区间。
 独立运行：不依赖 Django settings / 数据库，版本事实源直接读取源码。
 
 用法::
@@ -408,9 +409,18 @@ def check_matrix(
     resolved_client = client_root if client_root is not None else resolve_client_root(root)
     frontend_version = resolve_frontend_sdk_version(resolved_client)
     skipped: list[str] = []
+    frontend_problem: dict[str, str] | None = None
     if frontend_version is None:
-        skipped.append("sdk.frontend：未找到 ../xadmin-client 前端 SDK 版本，跳过前端兼容检查")
+        skipped.append(f"sdk.frontend：未找到前端 SDK 版本（{resolved_client}），前端兼容检查未执行")
+        frontend_problem = _problem(
+            "XADM-PKG-209",
+            f"未找到前端 SDK 版本（{resolved_client}）：请检出 xadmin-client 或设置 XADMIN_CLIENT_DIR，"
+            "sdk.frontend 兼容检查不得跳过",
+        )
     result = _check_for_host(root, host, sdk_backend, frontend_version, skipped)
+    if frontend_problem is not None:
+        result["problems"].append(frontend_problem)
+        result["ok"] = False
     if host_versions:
         matrix = [_matrix_entry(root, item, sdk_backend, frontend_version, skipped) for item in host_versions]
         result["matrix"] = matrix

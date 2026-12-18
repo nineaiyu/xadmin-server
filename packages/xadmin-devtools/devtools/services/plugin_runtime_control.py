@@ -18,15 +18,10 @@
 from __future__ import annotations
 
 import os
-import threading
-import time
-from collections.abc import Callable, Iterable, Iterator
-from contextlib import contextmanager
-from datetime import datetime, timedelta
+from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any
 
-from common.core.package import Problem
 from common.utils import get_logger
 from devtools.services.plugin_control_plane import (
     claim_activation,
@@ -41,7 +36,21 @@ from devtools.services.plugin_control_plane import (
     update_installation,
     upsert_installation,
 )
-from devtools.services.plugin_runtime_activation import bump_control_generation
+from devtools.services.plugin_runtime_activation import bump_control_generation, bump_permission_generation
+from devtools.services.plugin_runtime_lease import (
+    CONTROL_BUSY_CODE,
+    CONTROL_ROW_PK,
+    DEFAULT_LEASE_SECONDS,
+    DEFAULT_LOCK_TIMEOUT,
+    LEASE_RENEW_THREAD_NAME,
+    ControlPlaneBusyError,
+    ControlPlaneLease,
+    _release_lease,
+    _renew_lease_once,
+    _try_acquire_lease_once,
+    control_plane_lock,
+    control_plane_problem,
+)
 from devtools.services.plugin_runtime_store import (
     BACKEND_AUTO,
     BACKEND_DB,
@@ -61,6 +70,7 @@ __all__ = [
     "DynamicTrustResolver",
     "build_runtime_permission_policy",
     "bump_control_generation",
+    "bump_permission_generation",
     "claim_activation",
     "get_installation",
     "grant_permissions",
@@ -74,47 +84,22 @@ __all__ = [
     "runtime_strict_security_enabled",
     "update_installation",
     "upsert_installation",
+    "CONTROL_BUSY_CODE",
+    "CONTROL_ROW_PK",
+    "DEFAULT_LOCK_TIMEOUT",
+    "DEFAULT_LEASE_SECONDS",
+    "LEASE_RENEW_THREAD_NAME",
+    "ControlPlaneBusyError",
+    "ControlPlaneLease",
+    "control_plane_lock",
+    "control_plane_problem",
+    "_db_unavailable_reason",
+    "_try_acquire_lease_once",
+    "_renew_lease_once",
+    "_release_lease",
 ]
 
 logger = get_logger(__name__)
-
-#: 控制面单例行主键（全局唯一租约与代次）
-CONTROL_ROW_PK = 1
-#: 单写者锁被占用时使用的问题码（与统一包协议冲突码一致）
-CONTROL_BUSY_CODE = "XADM-PKG-409"
-#: 默认租约时长（秒）
-DEFAULT_LEASE_SECONDS = 300
-#: 默认获取锁等待超时（秒）
-DEFAULT_LOCK_TIMEOUT = 10.0
-#: 等待租约时的轮询间隔（秒）
-_LEASE_POLL_INTERVAL = 0.05
-#: 租约时长下限（秒；兼容测试用短租约）
-_MIN_LEASE_SECONDS = 0.05
-#: 租约续租线程名（测试与清理按此识别）
-LEASE_RENEW_THREAD_NAME = "xadmin-plugin-runtime-lease-renewer"
-#: 续租线程退出时 join 等待上限（秒）
-_RENEW_JOIN_TIMEOUT = 2.0
-#: 同进程同 owner 重入深度（键为 owner + 线程号；仅同一线程内可重入）
-_HELD_DEPTH: dict[tuple[str, int], int] = {}
-_DEPTH_LOCK = threading.Lock()
-
-
-class ControlPlaneBusyError(RuntimeError):
-    """控制面单写者锁被其他持有者占用（问题码 ``XADM-PKG-409``）。"""
-
-    code = CONTROL_BUSY_CODE
-
-    def __init__(self, owner: str, holder: str = "", message: str = "") -> None:
-        self.owner = owner
-        self.holder = holder
-        detail = message or f"插件控制面写锁被占用（当前持有者：{holder or '未知'}），请稍后重试"
-        super().__init__(detail)
-
-
-def control_plane_problem(exc: ControlPlaneBusyError, package_id: str = "") -> Problem:
-    """把控制面忙异常转为统一 ``Problem``（问题码 ``XADM-PKG-409``）。"""
-
-    return Problem(code=CONTROL_BUSY_CODE, message=str(exc), package=package_id)
 
 
 def _state_table_name() -> str:
@@ -199,6 +184,30 @@ def db_generation() -> int:
 
     value = RuntimePluginControl.objects.filter(pk=CONTROL_ROW_PK).values_list("generation", flat=True).first()
     return int(value or 0)
+
+
+def db_permission_generations() -> dict[str, int]:
+    """返回 ``package_id -> 最新权限代次``（状态行与安装记录取较大值；无记录不出现）."""
+
+    from devtools.models import PackageInstallation, RuntimePluginState
+
+    result: dict[str, int] = {}
+    for package_id, value in RuntimePluginState.objects.values_list("package_id", "permission_generation"):
+        result[str(package_id)] = max(result.get(str(package_id), 0), int(value or 0))
+    for package_id, value in PackageInstallation.objects.values_list("package_id", "permission_generation"):
+        result[str(package_id)] = max(result.get(str(package_id), 0), int(value or 0))
+    return result
+
+
+def db_activation_generations() -> dict[str, int]:
+    """返回 ``package_id -> 激活代次``（取自状态行，按包独立推进）."""
+
+    from devtools.models import RuntimePluginState
+
+    return {
+        str(package_id): int(generation or 0)
+        for package_id, generation in RuntimePluginState.objects.values_list("package_id", "generation")
+    }
 
 
 def _apply_state_rows(rows: dict[str, Any], current: list[str], updated: list[str], generation: int) -> None:
@@ -310,190 +319,3 @@ def ensure_file_state_imported(root: Path) -> dict[str, Any]:
     if imported:
         return {"migrated": False, "state_imported": True, "enabled": [], "generation": None}
     return import_file_state(root)
-
-
-# ---------------------------------------------------------------- 单写者租约锁
-
-
-def _lease_expired(expires_at: datetime | None, now: datetime) -> bool:
-    return expires_at is None or expires_at <= now
-
-
-def _try_acquire_lease_once(owner: str, lease_seconds: float) -> tuple[bool, str]:
-    """短事务内检查 / 写入租约；被未过期其他持有者占用时返回 ``(False, holder)``。"""
-
-    from django.db import transaction
-    from django.utils import timezone
-
-    from devtools.models import RuntimePluginControl
-
-    with transaction.atomic():
-        control, _created = RuntimePluginControl.objects.select_for_update().get_or_create(pk=CONTROL_ROW_PK)
-        now = timezone.now()
-        holder = str(control.leader_id or "")
-        if holder and holder != owner and not _lease_expired(control.lease_expires_at, now):
-            return False, holder
-        ttl = max(_MIN_LEASE_SECONDS, float(lease_seconds))
-        control.leader_id = owner
-        control.lease_expires_at = now + timedelta(seconds=ttl)
-        control.save(update_fields=["leader_id", "lease_expires_at", "updated_at"])
-        return True, owner
-
-
-def _renew_lease_once(owner: str, lease_seconds: float) -> bool:
-    """短事务内刷新仍由 ``owner`` 持有的未过期租约；已失去租约返回 ``False``。"""
-
-    from django.db import transaction
-    from django.utils import timezone
-
-    from devtools.models import RuntimePluginControl
-
-    with transaction.atomic():
-        control = RuntimePluginControl.objects.select_for_update().filter(pk=CONTROL_ROW_PK).first()
-        if control is None or control.leader_id != owner:
-            return False
-        now = timezone.now()
-        if _lease_expired(control.lease_expires_at, now):
-            return False
-        control.lease_expires_at = now + timedelta(seconds=max(_MIN_LEASE_SECONDS, float(lease_seconds)))
-        control.save(update_fields=["lease_expires_at", "updated_at"])
-        return True
-
-
-def _close_thread_connections() -> None:
-    """关闭当前线程持有的 Django 数据库连接（后台续租线程避免连接泄漏）."""
-
-    try:
-        from django.db import connections
-
-        connections.close_all()
-    except Exception:  # noqa: BLE001 数据库未配置或关闭失败不得影响后台线程退出
-        pass
-
-
-class _LeaseRenewer:
-    """后台租约续租线程：周期性刷新 ``lease_expires_at``，失去租约或停止时退出."""
-
-    def __init__(self, owner: str, *, lease_seconds: float, interval: float) -> None:
-        self._owner = owner
-        self._lease_seconds = lease_seconds
-        self._interval = max(0.01, float(interval))
-        self._stop = threading.Event()
-        self._thread = threading.Thread(target=self._run, name=LEASE_RENEW_THREAD_NAME, daemon=True)
-
-    def start(self) -> None:
-        self._thread.start()
-
-    def stop(self, timeout: float = _RENEW_JOIN_TIMEOUT) -> None:
-        self._stop.set()
-        if self._thread.is_alive() and self._thread is not threading.current_thread():
-            self._thread.join(timeout=timeout)
-
-    def _run(self) -> None:
-        try:
-            while not self._stop.wait(self._interval):
-                try:
-                    renewed = _renew_lease_once(self._owner, self._lease_seconds)
-                except Exception as exc:  # noqa: BLE001 续租异常仅告警，不使线程崩溃
-                    logger.warning("插件控制面租约续租失败：owner=%s error=%s", self._owner, exc)
-                    renewed = True
-                finally:
-                    _close_thread_connections()
-                if not renewed:
-                    return
-        finally:
-            _close_thread_connections()
-
-
-def _acquire_lease(owner: str, *, lease_seconds: float, timeout: float, required: bool) -> bool:
-    """尝试获取控制面租约；数据库不可用时按 ``required`` 决定降级或抛错。"""
-
-    reason = _db_unavailable_reason()
-    if reason:
-        if required:
-            raise RuntimeError(f"插件控制面数据库不可用：{reason}")
-        logger.debug("插件控制面数据库不可用，单写者锁降级为 no-op：%s", reason)
-        return False
-    deadline = time.monotonic() + max(0.0, timeout)
-    while True:
-        try:
-            acquired, holder = _try_acquire_lease_once(owner, lease_seconds)
-        except Exception as exc:  # noqa: BLE001 获取租约时数据库异常按不可用处理
-            if required:
-                raise RuntimeError(f"获取插件控制面写锁失败：{exc}") from exc
-            logger.warning("获取插件控制面写锁失败，降级为 no-op：%s", exc)
-            return False
-        if acquired:
-            return True
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            raise ControlPlaneBusyError(owner, holder)
-        time.sleep(min(_LEASE_POLL_INTERVAL, remaining))
-
-
-def _release_lease(owner: str) -> None:
-    """短事务内释放仍由 ``owner`` 持有的租约（被接管时不动他人的租约）。"""
-
-    try:
-        from django.db import transaction
-
-        from devtools.models import RuntimePluginControl
-
-        with transaction.atomic():
-            control = RuntimePluginControl.objects.select_for_update().filter(pk=CONTROL_ROW_PK).first()
-            if control is None or control.leader_id != owner:
-                return
-            control.leader_id = ""
-            control.lease_expires_at = None
-            control.save(update_fields=["leader_id", "lease_expires_at", "updated_at"])
-    except Exception:  # noqa: BLE001 释放租约失败仅告警（租约到期自动失效，不掩盖主流程）
-        logger.warning("释放插件控制面租约失败：owner=%s", owner, exc_info=True)
-
-
-@contextmanager
-def control_plane_lock(
-    owner: str,
-    *,
-    lease_seconds: float = DEFAULT_LEASE_SECONDS,
-    timeout: float = DEFAULT_LOCK_TIMEOUT,
-    required: bool = False,
-    renew_interval: float | None = None,
-) -> Iterator[None]:
-    """单写者租约锁（短事务获取 / 释放，后台 daemon 线程周期性续租）.
-
-    同一线程内同 owner 可重入（内层不重复获取、不提前释放）；不同 owner 在租约
-    未过期时轮询等待，超过 ``timeout`` 抛 :class:`ControlPlaneBusyError`。续租
-    间隔缺省 ``max(lease_seconds / 3, 0.05)`` 秒，退出时停止线程并释放自己的租约。
-    """
-
-    owner_text = str(owner or "").strip()[:128] or "unknown"
-    key = (owner_text, threading.get_ident())
-    with _DEPTH_LOCK:
-        depth = _HELD_DEPTH.get(key, 0)
-        _HELD_DEPTH[key] = depth + 1
-    acquired = False
-    renewer: _LeaseRenewer | None = None
-    if depth == 0:
-        try:
-            acquired = _acquire_lease(owner_text, lease_seconds=lease_seconds, timeout=timeout, required=required)
-        except BaseException:
-            with _DEPTH_LOCK:
-                _HELD_DEPTH.pop(key, None)
-            raise
-        if acquired:
-            interval = max(float(lease_seconds) / 3.0, 0.05) if renew_interval is None else float(renew_interval)
-            renewer = _LeaseRenewer(owner_text, lease_seconds=float(lease_seconds), interval=interval)
-            renewer.start()
-    try:
-        yield
-    finally:
-        with _DEPTH_LOCK:
-            remaining = _HELD_DEPTH.get(key, 1) - 1
-            if remaining <= 0:
-                _HELD_DEPTH.pop(key, None)
-            else:
-                _HELD_DEPTH[key] = remaining
-        if renewer is not None:
-            renewer.stop()
-        if acquired and remaining <= 0:
-            _release_lease(owner_text)

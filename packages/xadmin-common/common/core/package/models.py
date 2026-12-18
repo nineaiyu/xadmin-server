@@ -7,6 +7,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+#: 顶层通配权限（仅宿主信任策略 / 运行时上下文使用，清单声明不得出现）
+WILDCARD_PERMISSION = "*"
 #: 插件权限名：小写点分至少两段，支持通配 ``*`` 与 ``prefix.*``
 PERMISSION_NAME_PATTERN = re.compile(
     r"^(?:\*|[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)+|[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*\.\*)$"
@@ -27,6 +29,12 @@ def is_valid_permission_name(value: Any) -> bool:
     """权限名是否合法（小写点分至少两段 / ``*`` / ``prefix.*``）。"""
 
     return isinstance(value, str) and bool(PERMISSION_NAME_PATTERN.match(value))
+
+
+def is_valid_declared_permission_name(value: Any) -> bool:
+    """清单权限声明名是否合法：拒绝顶层 ``*``，允许具名权限与命名空间通配 ``prefix.*``。"""
+
+    return is_valid_permission_name(value) and value != WILDCARD_PERMISSION
 
 
 class PackageManifestError(ValueError):

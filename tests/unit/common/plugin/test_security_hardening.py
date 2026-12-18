@@ -185,32 +185,87 @@ class TestPermissionRisksAndGrants:
 
 
 class TestExecutionModeValidation:
-    def test_execution_denial_matrix(self):
-        strict = PermissionPolicy(trust_resolver=TrustResolver(), enforce_trust=True)
+    def test_execution_denial_matrix(self, caplog):
         inprocess = _manifest(permissions=("data.read",))
-        denial = strict.execution_denial(inprocess)
-        assert denial and "subprocess" in denial
+        subprocess = _manifest(mode="subprocess")
 
-        assert strict.execution_denial(_manifest(mode="subprocess")) is None
+        # 严格 + 未实测到 OS 隔离：第三方 inprocess / subprocess 一律拒绝
+        strict_default = PermissionPolicy(trust_resolver=TrustResolver(), enforce_trust=True)
+        inprocess_denial = strict_default.execution_denial(inprocess)
+        assert inprocess_denial and "inprocess" in inprocess_denial
+        subprocess_denial = strict_default.execution_denial(subprocess)
+        assert subprocess_denial and "OS 隔离" in subprocess_denial
+
+        # 默认（非严格）与 dev_mode 不拦截
         assert PermissionPolicy(enforce_trust=False).execution_denial(inprocess) is None
         assert PermissionPolicy(enforce_trust=True, dev_mode=True).execution_denial(inprocess) is None
+
+        # verified 只说明签名可信：有 bwrap 时放行 subprocess，inprocess 仍需管理员逐包 opt-in
         verified = PermissionPolicy(
             trust_resolver=TrustResolver(verified_ids={"acme-sec"}),
             enforce_trust=True,
+            worker_isolation_resolver=lambda: "bwrap",
         )
-        assert verified.execution_denial(inprocess) is None
+        assert "inprocess" in verified.execution_denial(inprocess)
+        assert verified.execution_denial(subprocess) is None
+
+        with caplog.at_level("WARNING"):
+            opted_in = PermissionPolicy(
+                trust_resolver=TrustResolver(verified_ids={"acme-sec"}),
+                enforce_trust=True,
+                worker_isolation_resolver=lambda: "bwrap",
+                inprocess_opt_in_resolver=lambda package_id: package_id == "acme-sec",
+            )
+            assert opted_in.execution_denial(inprocess) is None
+        assert any("inprocess" in record.getMessage() for record in caplog.records)
+        # opt-in 是逐包的：其它包仍拒绝
+        assert opted_in.execution_denial(_manifest("other-pkg")) is not None
+
+        # unverified 同样必须 subprocess + 隔离；opt-in 不是签名豁免
+        unverified = PermissionPolicy(
+            trust_resolver=TrustResolver(),
+            enforce_trust=True,
+            worker_isolation_resolver=lambda: "bwrap",
+        )
+        assert unverified.execution_denial(subprocess) is None
+        assert "inprocess" in unverified.execution_denial(inprocess)
+
+        # builtin（官方）inprocess / subprocess 均放行，无需 opt-in
         builtin = PermissionPolicy(
             trust_resolver=TrustResolver(official_ids={"acme-sec"}),
             enforce_trust=True,
         )
         assert builtin.execution_denial(inprocess) is None
+        assert builtin.execution_denial(subprocess) is None
+
+        def boom(*_args, **_kwargs):
+            raise RuntimeError("boom")
+
+        # 解析器异常 fail-closed
+        failing_opt_in = PermissionPolicy(
+            trust_resolver=TrustResolver(),
+            enforce_trust=True,
+            worker_isolation_resolver=lambda: "bwrap",
+            inprocess_opt_in_resolver=boom,
+        )
+        assert failing_opt_in.execution_denial(inprocess) is not None
+        failing_isolation = PermissionPolicy(
+            trust_resolver=TrustResolver(),
+            enforce_trust=True,
+            worker_isolation_resolver=boom,
+        )
+        assert failing_isolation.execution_denial(subprocess) is not None
 
     def test_manager_load_rejects_untrusted_inprocess_and_cleanup(self, tmp_path):
         package_id = "strict_inprocess"
         root = tmp_path / "pkg"
         write_plugin(root, package_id, "VALUE = 1\n", sandbox={"mode": "inprocess"})
         manager = PluginRuntimeManager(
-            permission_policy=PermissionPolicy(trust_resolver=TrustResolver(), enforce_trust=True)
+            permission_policy=PermissionPolicy(
+                trust_resolver=TrustResolver(),
+                enforce_trust=True,
+                worker_isolation_resolver=lambda: "bwrap",
+            )
         )
         _MANAGERS.append(manager)
         manager.register(root)
@@ -238,6 +293,33 @@ class TestExecutionModeValidation:
         lenient.register(non_strict_root)
         assert lenient.load(non_strict_id).state is PluginState.LOADED
 
+    def test_manager_load_rejects_verified_inprocess_until_admin_opt_in(self, tmp_path):
+        package_id = "verified_inprocess"
+        root = tmp_path / "pkg"
+        write_plugin(root, package_id, "VALUE = 1\n", sandbox={"mode": "inprocess"})
+        policy_kwargs = {
+            "trust_resolver": TrustResolver(verified_ids={package_id}),
+            "enforce_trust": True,
+            "worker_isolation_resolver": lambda: "bwrap",
+        }
+        denied = PluginRuntimeManager(permission_policy=PermissionPolicy(**policy_kwargs))
+        _MANAGERS.append(denied)
+        denied.register(root)
+        with pytest.raises(PluginLoadError) as exc_info:
+            denied.load(package_id)
+        assert "inprocess" in str(exc_info.value)
+        assert denied.get(package_id).state is PluginState.FAILED
+
+        opted_in = PluginRuntimeManager(
+            permission_policy=PermissionPolicy(
+                **policy_kwargs,
+                inprocess_opt_in_resolver=lambda candidate: candidate == package_id,
+            )
+        )
+        _MANAGERS.append(opted_in)
+        opted_in.register(root)
+        assert opted_in.load(package_id).state is PluginState.LOADED
+
 
 class TestRuntimeRoutesSecurity:
     def test_context_route_requires_reserved_prefix_and_auth(self):
@@ -263,7 +345,9 @@ class TestRuntimeRoutesSecurity:
         middleware = RuntimePluginRouteMiddleware(lambda request: HttpResponse("fallback"))
         request = RequestFactory().get("/api/xadmin-ext/acme_secure/hello")
         assert middleware(request).status_code == 401
-        request.user = SimpleNamespace(is_authenticated=True)
+        from rest_framework.test import force_authenticate
+
+        force_authenticate(request, user=SimpleNamespace(is_authenticated=True))
         assert middleware(request).content == b"ok"
         context.cleanup()
 
@@ -354,6 +438,7 @@ class TestWorkerHardening:
         module_root = tmp_path / "pkg"
         module_root.mkdir()
         monkeypatch.setattr(lifecycle_worker_env.shutil, "which", lambda name: "/usr/bin/bwrap")
+        monkeypatch.setattr(lifecycle_worker_env, "_bwrap_probe", lambda path: True)
         monkeypatch.setenv(WORKER_ISOLATION_ENV, "bwrap")
         command = _worker_command(module_root, "acme_iso")
         assert command[0] == "/usr/bin/bwrap"
@@ -377,6 +462,7 @@ class TestWorkerHardening:
         module_root = tmp_path / "pkg"
         module_root.mkdir()
         monkeypatch.setattr(lifecycle_worker_env.shutil, "which", lambda name: "/usr/bin/bwrap")
+        monkeypatch.setattr(lifecycle_worker_env, "_bwrap_probe", lambda path: True)
         # 未设置隔离模式时默认 auto：找到 bwrap 即启用
         command = _worker_command(module_root, "acme_min")
         assert command[0] == "/usr/bin/bwrap"
@@ -421,6 +507,7 @@ class TestWorkerHardening:
             lambda: [venv, executable, Path("/usr/local")],
         )
         monkeypatch.setattr(lifecycle_worker_env.shutil, "which", lambda name: "/usr/bin/bwrap")
+        monkeypatch.setattr(lifecycle_worker_env, "_bwrap_probe", lambda path: True)
         command = _worker_command(module_root, "acme_nested")
         ro_binds = [(command[i + 1], command[i + 2]) for i, token in enumerate(command) if token == "--ro-bind"]
         sources = [source for source, _dest in ro_binds]

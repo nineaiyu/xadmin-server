@@ -132,10 +132,10 @@ _FRAMEWORK_SOURCES: dict[str, tuple[str, ...]] = {
         "get_sandbox_manager",
         "reset_sandbox_manager",
     ),
+    "common.core.plugin.route_prefix": ("RuntimeRouteError",),
     "common.core.plugin.routes": (
         "RouteMatch",
         "RouteRecord",
-        "RuntimeRouteError",
         "RuntimeRouteRegistry",
         "get_runtime_route_registry",
         "reset_runtime_routes",

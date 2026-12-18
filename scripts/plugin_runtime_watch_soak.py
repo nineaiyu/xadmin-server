@@ -56,6 +56,16 @@ def _state_is(host: Any, state: str) -> bool:
     return status is not None and str(status.state) == state
 
 
+def _generation_reloaded(host: Any, version: str, restarts_before: int) -> bool:
+    status = host.manager.get(PLUGIN_ID)
+    return (
+        status is not None
+        and str(status.state) == "enabled"
+        and int(status.restart_count) > restarts_before
+        and _search_values(host) == [f"{version}:q"]
+    )
+
+
 def _run_generation_cycle(
     host: Any,
     root: Path,
@@ -68,14 +78,25 @@ def _run_generation_cycle(
     before = host.manager.get(PLUGIN_ID)
     restarts_before = int(before.restart_count) if before is not None else 0
     _write_plugin_source(root, plugin_dir, version)
-    if not _wait_value(host, version, timeout):
-        _record_failure(stats, cycle, f"热更新未生效：expected={version} actual={_search_values(host)}")
+    if not _wait_until(lambda: _generation_reloaded(host, version, restarts_before), timeout):
+        status = host.manager.get(PLUGIN_ID)
+        _record_failure(
+            stats,
+            cycle,
+            f"热更新未生效：expected={version} actual={_search_values(host)} "
+            f"state={getattr(status, 'state', None)} "
+            f"restart_count={getattr(status, 'restart_count', None)} expected_after={restarts_before}",
+        )
         return False
     after = host.manager.get(PLUGIN_ID)
     if after is None or str(after.state) != "enabled":
         _record_failure(stats, cycle, f"热更新后状态异常：{getattr(after, 'state', None)}")
         return False
-    stats["reloads"] = int(stats["reloads"]) + max(0, int(after.restart_count) - restarts_before)
+    reloaded = max(0, int(after.restart_count) - restarts_before)
+    if reloaded == 0:
+        _record_failure(stats, cycle, f"热更新未完成：expected={version} restart_count 未增长")
+        return False
+    stats["reloads"] = int(stats["reloads"]) + reloaded
     return True
 
 

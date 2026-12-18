@@ -118,6 +118,28 @@ def _running_under_pytest() -> bool:
     return "pytest" in sys.modules
 
 
+def runtime_module_enabled() -> bool:
+    """devtools 运行时模块是否启用（模块裁剪）：停用时不得启动插件宿主 / watcher.
+
+    优先读当前生效模块组合（含后台覆盖；覆盖表未建 / 数据库不可达由模块注册表
+    自行回退部署基线）；``AppConfig.ready`` 阶段数据库访问受限（如 pytest 禁库）
+    时退回部署基线判定，避免启动接线因解析异常中断。
+    """
+
+    try:
+        from common.core.modules.registry import is_module_enabled
+
+        return is_module_enabled("devtools")
+    except Exception:  # noqa: BLE001 早期启动 / 测试禁库：退回部署基线判定
+        pass
+    try:
+        from common.core.modules.registry import validate_deployment_config
+
+        return "devtools" in validate_deployment_config().enabled
+    except Exception:  # noqa: BLE001 配置非法留给系统检查报告，这里不阻断启动
+        return True
+
+
 def _should_skip_startup(argv: Sequence[str] | None) -> bool:
     if _running_under_pytest():
         return True
@@ -222,6 +244,8 @@ def maybe_start_runtime_watch(argv: Sequence[str] | None = None) -> RuntimePlugi
     """Django 启动接入：环境变量开启且角色为 ``web`` 时 ``sync()`` + 启动轮询."""
 
     if not watch_enabled() or process_role(argv) != "web":
+        return None
+    if not runtime_module_enabled():
         return None
     from common.utils import get_logger
 

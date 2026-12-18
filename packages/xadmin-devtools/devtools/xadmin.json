@@ -30,7 +30,9 @@
       "routes": [
         "^/api/system/codegen",
         "^/api/xadmin/plugins",
-        "^/api/xadmin/extensions-admin"
+        "^/api/xadmin/extensions-admin",
+        "^/api/xadmin/extensions/",
+        "^/api/xadmin-ext/"
       ],
       "ws": [],
       "note": "只裁剪页面与 HTTP 端点（含代码生成方案与运行时插件管理）；generate_crud 等 CLI 生成器不受影响",

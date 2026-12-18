@@ -20,8 +20,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from common.core.package.models import is_valid_permission_name
+from common.core.package.models import is_valid_declared_permission_name, is_valid_permission_name
 from common.core.package.trust import TrustLevel, TrustResolver, default_trust_resolver
+from common.core.plugin.execution_trust import evaluate_execution_denial
 from common.utils import get_logger
 
 logger = get_logger(__name__)
@@ -236,6 +237,8 @@ class PermissionPolicy:
         grant_resolver: GrantResolver | None = None,
         enforce_grants: bool | None = None,
         enforce_trust: bool = False,
+        inprocess_opt_in_resolver: Callable[[str], bool] | None = None,
+        worker_isolation_resolver: Callable[[], str] | None = None,
     ) -> None:
         self._dev_mode = bool(dev_mode)
         self._allow_all = bool(allow_all)
@@ -251,6 +254,8 @@ class PermissionPolicy:
         self._grant_resolver = grant_resolver if grant_resolver is not None else get_default_grant_resolver()
         self._enforce_grants = None if enforce_grants is None else bool(enforce_grants)
         self._enforce_trust = bool(enforce_trust)
+        self._inprocess_opt_in_resolver = inprocess_opt_in_resolver
+        self._worker_isolation_resolver = worker_isolation_resolver
 
     @property
     def dev_mode(self) -> bool:
@@ -279,8 +284,10 @@ class PermissionPolicy:
 
         declared: set[str] = set()
         for name in getattr(manifest, "permissions", ()) or ():
-            if not is_valid_permission_name(name):
-                logger.warning("忽略清单中的非法权限声明：%r（包 %s）", name, getattr(manifest, "id", ""))
+            if not is_valid_declared_permission_name(name):
+                logger.warning(
+                    "忽略清单中的非法权限声明：%r（包 %s；不得声明顶层 *）", name, getattr(manifest, "id", "")
+                )
                 continue
             declared.add(name)
         return declared
@@ -369,20 +376,16 @@ class PermissionPolicy:
         )
 
     def execution_denial(self, manifest: Any) -> str | None:
-        """执行模式校验：不受信插件在非 subprocess 且非 dev_mode 时拒绝加载。"""
+        """执行模式校验：签名可信 ≠ 允许在宿主进程内执行（严格模式下，判定见 ``execution_trust``）."""
 
-        if not self._enforce_trust:
-            return None
-        level = self._trust_resolver.resolve(manifest)
-        if level is not TrustLevel.UNVERIFIED:
-            return None
-        mode = getattr(getattr(manifest, "sandbox", None), "mode", "inprocess")
-        if not isinstance(mode, str) or not mode:
-            mode = "inprocess"
-        if self._dev_mode or mode == "subprocess":
-            return None
-        package_id = str(getattr(manifest, "id", "") or "")
-        return f"不受信插件 {package_id or '<unknown>'} 必须以 subprocess 沙箱模式运行，或由宿主显式信任 / 授权后再加载"
+        return evaluate_execution_denial(
+            manifest,
+            trust_resolver=self._trust_resolver,
+            enforce_trust=self._enforce_trust,
+            dev_mode=self._dev_mode,
+            inprocess_opt_in_resolver=self._inprocess_opt_in_resolver,
+            worker_isolation_resolver=self._worker_isolation_resolver,
+        )
 
     def audit_context(self, ctx: PluginSecurityContext | None) -> dict[str, Any]:
         """审计友好的上下文字典（宿主写审计日志 / 事件载荷用；``None`` = 宿主上下文）。"""

@@ -322,3 +322,92 @@ def find_artifact_sha_in_dir(base: Path | None, package_id: str, version: str) -
         if archive_manifest_version(path) == version:
             return path.stem.strip().lower()
     return ""
+
+
+def record_archive_install(
+    package_id: str,
+    version: str,
+    target_dir: str,
+    *,
+    trust_level: str,
+    signature_algorithm: str,
+    artifact_sha256: str,
+    frontend_id: str = "",
+    frontend_version: str = "",
+    extensions_dir: str = "",
+) -> dict[str, Any] | None:
+    """归档落位成功后写入安装记录（runtime 形态，保留既有启用态）。"""
+
+    from devtools.services.plugin_control_plane import record_installation
+
+    return record_installation(
+        package_id,
+        version=version,
+        source="runtime_archive",
+        mode="runtime",
+        path=str(target_dir),
+        trust_level=trust_level,
+        signature_algorithm=signature_algorithm,
+        artifact_sha256=artifact_sha256,
+        frontend_id=frontend_id,
+        frontend_version=frontend_version,
+        extensions_dir=extensions_dir,
+        requires_restart=False,
+        last_error="",
+    )
+
+
+def delete_installation(package_id: str) -> bool:
+    """删除安装记录（卸载清理时调用；无记录 / 表不可用返回 ``False``，异常仅告警）。"""
+
+    from devtools.services.plugin_control_plane import _django_ready
+
+    package_text = str(package_id or "").strip()
+    if not package_text or not _django_ready():
+        return False
+    try:
+        from devtools.models import PackageInstallation
+
+        deleted, _detail = PackageInstallation.objects.filter(package_id=package_text).delete()
+        return int(deleted) > 0
+    except Exception as exc:  # noqa: BLE001 删除失败仅告警
+        logger.warning("删除包安装记录失败：package=%s error=%s", package_text, str(exc))
+        return False
+
+
+def record_archive_install_failure(package_id: str, message: str) -> bool:
+    """归档安装失败时更新已有记录的 ``last_error``（无记录时不做任何事）。"""
+
+    text = str(message or "").strip()
+    if not package_id or not text:
+        return False
+
+    from devtools.services.plugin_control_plane import update_installation
+
+    return update_installation(package_id, last_error=text[:4000])
+
+
+def _record_archive_audit(action: str, result: Any, payload: dict[str, Any]) -> None:
+    """归档安装 / 升级的可选持久化审计（``plugin_audit`` 缺失或写入失败都不阻断主流程）。"""
+
+    try:
+        from devtools.services.plugin_audit import record_plugin_audit
+    except ImportError:
+        return
+    if not callable(record_plugin_audit):
+        return
+    detail = {
+        "ok": bool(payload.get("ok")),
+        "path": str(payload.get("path") or ""),
+        "problems": list(payload.get("problems") or []),
+    }
+    try:
+        record_plugin_audit(
+            action=action,
+            package_id=result.package_id or str(payload.get("package_id") or ""),
+            version=result.version or str(payload.get("version") or ""),
+            error=str(payload.get("error") or ""),
+            detail=detail,
+        )
+    except Exception as exc:  # noqa: BLE001 审计记录失败不得阻断安装 / 升级主流程
+        logger.warning("运行时插件归档操作审计写入失败：%s", str(exc))

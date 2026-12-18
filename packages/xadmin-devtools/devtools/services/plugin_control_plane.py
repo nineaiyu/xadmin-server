@@ -17,7 +17,19 @@ from typing import Any
 
 from common.utils import get_logger
 from devtools.services.plugin_archive_records import (
+    _record_archive_audit as _record_archive_audit,
+)
+from devtools.services.plugin_archive_records import (
     archive_install_metadata as archive_install_metadata,
+)
+from devtools.services.plugin_archive_records import (
+    delete_installation as delete_installation,
+)
+from devtools.services.plugin_archive_records import (
+    record_archive_install as record_archive_install,
+)
+from devtools.services.plugin_archive_records import (
+    record_archive_install_failure as record_archive_install_failure,
 )
 from devtools.services.plugin_archive_records import (
     sync_installations as sync_installations,
@@ -37,6 +49,10 @@ INSTALL_FIELDS = frozenset(
         "artifact_sha256",
         "enabled",
         "generation",
+        "permission_generation",
+        "frontend_id",
+        "frontend_version",
+        "extensions_dir",
         "requires_restart",
         "last_error",
     }
@@ -78,8 +94,9 @@ def record_lifecycle_event(
     to_state: str = "",
     actor: Any = None,
     payload: Mapping[str, Any] | None = None,
+    raise_on_error: bool = False,
 ) -> bool:
-    """写入一条包生命周期结构化事件（表不可用 / 异常仅告警，不抛出）。"""
+    """写入一条包生命周期结构化事件（默认旁路容错；``raise_on_error`` 供授权事务回滚）."""
 
     try:
         from devtools.models import PackageLifecycleEvent
@@ -94,6 +111,8 @@ def record_lifecycle_event(
         )
         return True
     except Exception as exc:  # noqa: BLE001 事件写入是旁路，失败只告警
+        if raise_on_error:
+            raise
         logger.warning("写入包生命周期事件失败：package=%s action=%s error=%s", package_id, action, str(exc))
         return False
 
@@ -113,6 +132,10 @@ def _installation_dict(row: Any) -> dict[str, Any]:
         "artifact_sha256": row.artifact_sha256,
         "enabled": bool(row.enabled),
         "generation": int(row.generation),
+        "permission_generation": int(row.permission_generation),
+        "frontend_id": row.frontend_id,
+        "frontend_version": row.frontend_version,
+        "extensions_dir": row.extensions_dir,
         "requires_restart": bool(row.requires_restart),
         "last_error": row.last_error,
         "installed_at": row.installed_at.isoformat() if row.installed_at else "",
@@ -205,6 +228,10 @@ def record_installation(
     generation: int | None = None,
     requires_restart: bool = False,
     last_error: str = "",
+    permission_generation: int | None = None,
+    frontend_id: str = "",
+    frontend_version: str = "",
+    extensions_dir: str = "",
 ) -> dict[str, Any] | None:
     """记录一次安装（保留既有 ``enabled`` 除非显式传入），返回安装记录字典。"""
 
@@ -218,88 +245,17 @@ def record_installation(
         "artifact_sha256": artifact_sha256,
         "requires_restart": requires_restart,
         "last_error": last_error,
+        "frontend_id": str(frontend_id or ""),
+        "frontend_version": str(frontend_version or ""),
+        "extensions_dir": str(extensions_dir or ""),
     }
     if enabled is not None:
         fields["enabled"] = enabled
     if generation is not None:
         fields["generation"] = generation
+    if permission_generation is not None:
+        fields["permission_generation"] = int(permission_generation)
     return upsert_installation(package_id, **fields)
-
-
-def record_archive_install(
-    package_id: str,
-    version: str,
-    target_dir: str,
-    *,
-    trust_level: str,
-    signature_algorithm: str,
-    artifact_sha256: str,
-) -> dict[str, Any] | None:
-    """归档落位成功后写入安装记录（runtime 形态，保留既有启用态）。"""
-
-    return record_installation(
-        package_id,
-        version=version,
-        source="runtime_archive",
-        mode="runtime",
-        path=str(target_dir),
-        trust_level=trust_level,
-        signature_algorithm=signature_algorithm,
-        artifact_sha256=artifact_sha256,
-        requires_restart=False,
-        last_error="",
-    )
-
-
-def delete_installation(package_id: str) -> bool:
-    """删除安装记录（卸载清理时调用；无记录 / 表不可用返回 ``False``，异常仅告警）。"""
-
-    package_text = str(package_id or "").strip()
-    if not package_text or not _django_ready():
-        return False
-    try:
-        from devtools.models import PackageInstallation
-
-        deleted, _detail = PackageInstallation.objects.filter(package_id=package_text).delete()
-        return int(deleted) > 0
-    except Exception as exc:  # noqa: BLE001 删除失败仅告警
-        logger.warning("删除包安装记录失败：package=%s error=%s", package_text, str(exc))
-        return False
-
-
-def record_archive_install_failure(package_id: str, message: str) -> bool:
-    """归档安装失败时更新已有记录的 ``last_error``（无记录时不做任何事）。"""
-
-    text = str(message or "").strip()
-    if not package_id or not text:
-        return False
-    return update_installation(package_id, last_error=text[:4000])
-
-
-def _record_archive_audit(action: str, result: Any, payload: dict[str, Any]) -> None:
-    """归档安装 / 升级的可选持久化审计（``plugin_audit`` 缺失或写入失败都不阻断主流程）。"""
-
-    try:
-        from devtools.services.plugin_audit import record_plugin_audit
-    except ImportError:
-        return
-    if not callable(record_plugin_audit):
-        return
-    detail = {
-        "ok": bool(payload.get("ok")),
-        "path": str(payload.get("path") or ""),
-        "problems": list(payload.get("problems") or []),
-    }
-    try:
-        record_plugin_audit(
-            action=action,
-            package_id=result.package_id or str(payload.get("package_id") or ""),
-            version=result.version or str(payload.get("version") or ""),
-            error=str(payload.get("error") or ""),
-            detail=detail,
-        )
-    except Exception as exc:  # noqa: BLE001 审计记录失败不得阻断安装 / 升级主流程
-        logger.warning("运行时插件归档操作审计写入失败：%s", str(exc))
 
 
 # ---------------------------------------------------------------- 权限授权
@@ -368,14 +324,15 @@ def list_grants(package_id: str) -> list[dict[str, Any]]:
         return []
 
 
-def _bump_generation_after_permission_change(package_id: str) -> int | None:
-    """授权变更后递增控制面代次（延迟导入激活模块以避免模块循环依赖）。"""
+def _bump_generation_after_permission_change(package_id: str) -> int:
+    """授权变更后递增控制面权限代次（不递增激活代次；失败抛出供事务回滚）."""
 
-    try:
-        from devtools.services.plugin_runtime_activation import bump_control_generation
-    except ImportError:
-        return None
-    return bump_control_generation(package_id)
+    from devtools.services.plugin_runtime_activation import bump_permission_generation
+
+    generation = bump_permission_generation(package_id, raise_on_error=True)
+    if generation is None:
+        raise RuntimeError("递增插件权限代次失败")
+    return generation
 
 
 def grant_permissions(
@@ -391,25 +348,32 @@ def grant_permissions(
     if not package_text:
         raise ValueError("package_id 不能为空")
     names = _validated_permissions(permissions)
+    from django.db import transaction
+
     from devtools.models import PackagePermissionGrant
 
     actor_text = _actor_text(actor)
-    for name in names:
-        PackagePermissionGrant.objects.update_or_create(
-            package_id=package_text,
-            permission=name,
-            defaults={"granted_by": actor_text, "reason": str(reason or "")},
+    with transaction.atomic():
+        for name in names:
+            PackagePermissionGrant.objects.update_or_create(
+                package_id=package_text,
+                permission=name,
+                defaults={"granted_by": actor_text, "reason": str(reason or "")},
+            )
+        generation = _bump_generation_after_permission_change(package_text)
+        payload: dict[str, Any] = {
+            "permissions": names,
+            "reason": str(reason or ""),
+            "generation": generation,
+            "permission_generation": generation,
+        }
+        record_lifecycle_event(
+            package_text,
+            "grant",
+            actor=actor_text,
+            payload=payload,
+            raise_on_error=True,
         )
-    generation = _bump_generation_after_permission_change(package_text)
-    payload: dict[str, Any] = {"permissions": names, "reason": str(reason or "")}
-    if generation is not None:
-        payload["generation"] = generation
-    record_lifecycle_event(
-        package_text,
-        "grant",
-        actor=actor_text,
-        payload=payload,
-    )
     return list_grants(package_text)
 
 
@@ -420,21 +384,28 @@ def revoke_permissions(package_id: str, permissions: Iterable[str]) -> list[dict
     if not package_text:
         raise ValueError("package_id 不能为空")
     names = _validated_permissions(permissions)
+    from django.db import transaction
+
     from devtools.models import PackagePermissionGrant
 
-    deleted, _detail = PackagePermissionGrant.objects.filter(
-        package_id=package_text,
-        permission__in=names,
-    ).delete()
-    generation = _bump_generation_after_permission_change(package_text)
-    payload: dict[str, Any] = {"permissions": names, "removed": int(deleted)}
-    if generation is not None:
-        payload["generation"] = generation
-    record_lifecycle_event(
-        package_text,
-        "revoke",
-        payload=payload,
-    )
+    with transaction.atomic():
+        deleted, _detail = PackagePermissionGrant.objects.filter(
+            package_id=package_text,
+            permission__in=names,
+        ).delete()
+        generation = _bump_generation_after_permission_change(package_text)
+        payload: dict[str, Any] = {
+            "permissions": names,
+            "removed": int(deleted),
+            "generation": generation,
+            "permission_generation": generation,
+        }
+        record_lifecycle_event(
+            package_text,
+            "revoke",
+            payload=payload,
+            raise_on_error=True,
+        )
     return list_grants(package_text)
 
 

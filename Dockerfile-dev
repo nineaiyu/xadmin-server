@@ -15,7 +15,8 @@ ARG DEPENDENCIES="                    \
         libmariadb-dev                \
         gettext                       \
         flite                         \
-        sox"
+        sox                           \
+        bubblewrap"
 
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked,id=core \
     --mount=type=cache,target=/var/lib/apt,sharing=locked,id=core \

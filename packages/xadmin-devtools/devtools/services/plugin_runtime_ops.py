@@ -61,6 +61,8 @@ class RuntimeOpsMixin:
 
         def _blocking_problems(self, package_id: str) -> list[Problem]: ...
 
+        def _reload_integrity_problems_locked(self, package_id: str) -> list[Problem]: ...
+
         @property
         def order(self) -> tuple[str, ...]: ...
 
@@ -90,9 +92,47 @@ class RuntimeOpsMixin:
             "plugins": self._list_plugins_locked(),
         }
 
-    def _restore_after_failed_rollback(self, target_dir: Path, history: Path, archived: Path | None) -> None:
+    def _restore_installation_fields(self, plugin_id: str, previous: dict[str, Any] | None) -> None:
+        """把安装记录的版本 / 制品摘要恢复为回滚前值（失败仅告警）。"""
+
+        if previous is None:
+            return
+        fields = {key: previous.get(key) for key in ("version", "artifact_sha256") if previous.get(key) is not None}
+        if fields and not update_installation(plugin_id, **fields):
+            logger.warning("恢复回滚前安装记录失败：package=%s fields=%s", plugin_id, sorted(fields))
+
+    def _prepare_installation_for_rollback_locked(self, plugin_id: str) -> None:
+        """先让安装记录指向已恢复的历史版本，避免同步时用新版摘要校验旧目录."""
+
+        current = get_installation(plugin_id)
+        if current is None:
+            return
+        self._discover_locked()
+        manifest = self._manifests.get(plugin_id)
+        version = str(manifest.version or "").strip() if manifest is not None else ""
+        if not version:
+            return
+        sha = find_package_artifact_sha(plugin_id, version)
+        if not sha:
+            # 无匹配制品时不能沿用新版本摘要：先清空锚点让同步按未锚定跳过，回滚完成后再写回版本。
+            if not update_installation(plugin_id, artifact_sha256=""):
+                logger.warning("回滚前清空安装记录摘要失败：package=%s version=%s", plugin_id, version)
+            return
+        if not update_installation(plugin_id, version=version, artifact_sha256=sha):
+            logger.warning("回滚前更新安装记录失败：package=%s version=%s", plugin_id, version)
+
+    def _restore_after_failed_rollback(
+        self,
+        target_dir: Path,
+        history: Path,
+        archived: Path | None,
+        plugin_id: str = "",
+        previous_installation: dict[str, Any] | None = None,
+    ) -> None:
         """回滚后同步失败：把刚恢复的历史版本换回历史目录，并把原版本换回目标目录。"""
 
+        if plugin_id:
+            self._restore_installation_fields(plugin_id, previous_installation)
         try:
             if archived is not None and archived.exists():
                 if target_dir.exists():
@@ -147,6 +187,7 @@ class RuntimeOpsMixin:
             return self._rollback_problem_locked(plugin_id, problem)
         manifest = self._manifests.get(plugin_id)
         current_version = manifest.version if manifest is not None else ""
+        previous_installation = get_installation(plugin_id)
         archived: Path | None = None
         try:
             archived = archive_target(self._root, target_dir, plugin_id, current_version)
@@ -164,13 +205,14 @@ class RuntimeOpsMixin:
                 path=str(target_dir),
             )
             return self._rollback_problem_locked(plugin_id, problem)
+        self._prepare_installation_for_rollback_locked(plugin_id)
         previous_suspended = getattr(self, "_artifact_sync_suspended", False)
         self._artifact_sync_suspended = True
         try:
             payload = self.sync()
         except Exception as exc:  # noqa: BLE001 同步异常按回滚失败处理并尝试恢复原版本
             self._artifact_sync_suspended = previous_suspended
-            self._restore_after_failed_rollback(target_dir, history, archived)
+            self._restore_after_failed_rollback(target_dir, history, archived, plugin_id, previous_installation)
             problem = Problem(
                 code="XADM-PKG-409",
                 message=f"回滚后同步失败，已恢复原版本：{exc}",
@@ -180,7 +222,7 @@ class RuntimeOpsMixin:
         self._artifact_sync_suspended = previous_suspended
         plugin = next((item for item in payload["plugins"] if item["id"] == plugin_id), None)
         if plugin is None or plugin["error"]:
-            self._restore_after_failed_rollback(target_dir, history, archived)
+            self._restore_after_failed_rollback(target_dir, history, archived, plugin_id, previous_installation)
             message = (
                 plugin["error"] if plugin is not None and plugin["error"] else f"回滚后未找到运行时插件：{plugin_id}"
             )
@@ -237,6 +279,34 @@ class RuntimeOpsMixin:
             "problems": payload["problems"],
             "order": payload["order"],
             "plugins": payload["plugins"],
+        }
+
+    def _reload_problem_result_locked(self, plugin_id: str, problems: list[Problem]) -> dict[str, Any]:
+        return {
+            "ok": False,
+            "action": "reload",
+            "id": plugin_id,
+            "plugin": self._plugin_entry_locked(plugin_id, set(self._read_enabled_locked())),
+            "error": problems[0].message,
+            "problems": [problem_dict(item) for item in problems],
+            "order": list(self._order),
+            "plugins": self._list_plugins_locked(),
+        }
+
+    def _control_busy_result_locked(self, action: str, package_id: str, exc: ControlPlaneBusyError) -> dict[str, Any]:
+        """控制面租约被他处占用时返回结构化失败结果（问题码 ``XADM-PKG-409``）。"""
+
+        problem = control_plane_problem(exc, package_id)
+        self._discover_locked()
+        return {
+            "ok": False,
+            "action": action,
+            "id": package_id,
+            "plugin": self._plugin_entry_locked(package_id, set(self._safe_enabled_locked())),
+            "error": problem.message,
+            "problems": [problem_dict(problem)],
+            "order": list(self._order),
+            "plugins": self._list_plugins_locked(),
         }
 
     def _read_enabled_locked(self) -> list[str]:
@@ -340,7 +410,11 @@ class RuntimeOpsMixin:
         """启用插件：校验存在与依赖 → 持久化启用意图 → 同步加载（失败回滚状态文件）。"""
 
         with self._lock:
-            result = self._enable_locked(plugin_id)
+            try:
+                with control_plane_lock(owner=f"enable:{plugin_id}"):
+                    result = self._enable_locked(plugin_id)
+            except ControlPlaneBusyError as exc:
+                result = self._control_busy_result_locked("enable", plugin_id, exc)
         self._audit_operation(result, actor=actor)
         return result
 
@@ -373,7 +447,11 @@ class RuntimeOpsMixin:
         """禁用插件：持久化移除启用意图并停用 / 卸载（失败回滚状态文件）。"""
 
         with self._lock:
-            result = self._disable_locked(plugin_id)
+            try:
+                with control_plane_lock(owner=f"disable:{plugin_id}"):
+                    result = self._disable_locked(plugin_id)
+            except ControlPlaneBusyError as exc:
+                result = self._control_busy_result_locked("disable", plugin_id, exc)
         self._audit_operation(result, actor=actor)
         return result
 
@@ -385,20 +463,14 @@ class RuntimeOpsMixin:
             self.sync()
         if self._manager.get(plugin_id) is None:
             return self._missing_result_locked(plugin_id, "reload")
+        integrity_problems = self._reload_integrity_problems_locked(plugin_id)
+        if integrity_problems:
+            return self._reload_problem_result_locked(plugin_id, integrity_problems)
         try:
             status = self._manager.reload(plugin_id)
         except Exception as exc:  # noqa: BLE001 重载失败转结构化结果（旧状态由管理器回滚）
             problem = safe_problem(plugin_id, exc)
-            return {
-                "ok": False,
-                "action": "reload",
-                "id": plugin_id,
-                "plugin": self._plugin_entry_locked(plugin_id, set(self._read_enabled_locked())),
-                "error": problem.message,
-                "problems": [problem_dict(problem)],
-                "order": list(self._order),
-                "plugins": self._list_plugins_locked(),
-            }
+            return self._reload_problem_result_locked(plugin_id, [problem])
         plugin = self._plugin_entry_locked(plugin_id, set(self._read_enabled_locked()))
         return {
             "ok": not plugin["error"],
@@ -417,6 +489,10 @@ class RuntimeOpsMixin:
         """热重载插件（未注册时先按磁盘清单同步注册，未启用则仅校验 / 刷新描述符）。"""
 
         with self._lock:
-            result = self._reload_locked(plugin_id)
+            try:
+                with control_plane_lock(owner=f"reload:{plugin_id}"):
+                    result = self._reload_locked(plugin_id)
+            except ControlPlaneBusyError as exc:
+                result = self._control_busy_result_locked("reload", plugin_id, exc)
         self._audit_operation(result, actor=actor)
         return result

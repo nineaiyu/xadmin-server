@@ -167,6 +167,80 @@ class TestRouteLayer:
         # 内核路径不受模块网关影响（未登录应为 401/403，而非模块 404）
         assert Client().get("/api/identity/user").status_code != 404
 
+    @pytest.mark.parametrize(
+        "path",
+        [
+            "/api/dataset/screen-templates",
+            "/api/dataset/screen-templates/search-columns",
+            "/api/dataset/screen-clipboard",
+        ],
+    )
+    def test_disabled_analysis_screen_routes_are_gated(self, module_config, path):
+        """analysis 停用后，大屏模板 / 剪贴板接口必须在真实模块网关处 404。"""
+
+        module_config(disable=["analysis"])
+        response = Client().get(path)
+        assert response.status_code == 404
+        assert response.json()["module"] == "analysis"
+
+    def test_enabled_analysis_screen_routes_are_not_gated(self, module_config):
+        module_config()
+        for path in ("/api/dataset/screen-templates", "/api/dataset/screen-clipboard"):
+            response = Client().get(path)
+            assert response.status_code != 404, path
+
+    def test_disabled_search_gates_shared_identity_search_routes(self, module_config):
+        """identity/search 共享接口归属 search 模块，停用后不得直通 identity 内核。"""
+
+        module_config(disable=["search"])
+        response = Client().get("/api/identity/search/user")
+        assert response.status_code == 404
+        assert response.json()["module"] == "search"
+
+    def test_enabled_search_shared_identity_search_route_is_not_gated(self, module_config):
+        module_config()
+        response = Client().get("/api/identity/search/user")
+        assert response.status_code != 404
+
+    def test_reenabled_analysis_screen_routes_recover(self, module_config):
+        module_config(disable=["analysis"])
+        assert Client().get("/api/dataset/screen-templates").status_code == 404
+        module_config()
+        assert Client().get("/api/dataset/screen-templates").status_code != 404
+
+    @pytest.mark.parametrize(
+        "path",
+        [
+            "/api/xadmin/plugins/",
+            "/api/xadmin/extensions/index.json",
+            "/api/xadmin-ext/acme_routes/ping",
+        ],
+    )
+    def test_disabled_devtools_gates_runtime_plugin_routes(self, module_config, path):
+        """devtools 停用后，插件管理端点与运行时扩展路由入口必须在真实模块网关 404。"""
+
+        module_config(disable=["devtools"])
+        response = Client().get(path)
+        assert response.status_code == 404
+        assert response.json()["module"] == "devtools"
+
+    def test_enabled_devtools_plugin_admin_route_is_not_gated(self, module_config):
+        module_config()
+        response = Client().get("/api/xadmin/plugins")
+        assert response.status_code != 404
+
+    def test_disabled_devtools_does_not_start_runtime_watcher(self, module_config, monkeypatch, tmp_path):
+        """devtools 停用时 AppConfig.ready 的启动接线不得无条件拉起插件热加载 watcher。"""
+
+        from devtools.services import plugin_runtime_startup
+
+        module_config(disable=["devtools"])
+        monkeypatch.setenv("XADMIN_PLUGIN_RUNTIME_DIR", str(tmp_path))
+        monkeypatch.setenv("XADMIN_PLUGIN_RUNTIME_WATCH", "1")
+        monkeypatch.delenv("XADMIN_PROCESS_ROLE", raising=False)
+        monkeypatch.setattr(plugin_runtime_startup, "_running_under_pytest", lambda: False)
+        assert plugin_runtime_startup.maybe_start_runtime_watch(["manage.py", "runserver"]) is None
+
 
 class TestWebsocketChannelLayer:
     def test_disabled_module_ws_channel_rejected_before_auth(self, module_config):

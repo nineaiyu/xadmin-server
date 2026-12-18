@@ -759,6 +759,16 @@ class TestStartupAndSingleton:
         assert maybe_start_runtime_watch(["manage.py", "runserver"]) is None
         assert plugin_runtime_startup._HOST is None
 
+    def test_maybe_start_runtime_watch_skips_when_devtools_module_disabled(self, tmp_path, monkeypatch):
+        """devtools 模块被裁剪时不得启动插件宿主 / 文件 watcher。"""
+
+        monkeypatch.setenv("XADMIN_PLUGIN_RUNTIME_WATCH", "1")
+        monkeypatch.setenv("XADMIN_PLUGIN_RUNTIME_DIR", str(tmp_path))
+        monkeypatch.setattr(plugin_runtime_startup, "_running_under_pytest", lambda: False)
+        monkeypatch.setattr(plugin_runtime_startup, "runtime_module_enabled", lambda: False)
+        assert maybe_start_runtime_watch(["manage.py", "runserver"]) is None
+        assert plugin_runtime_startup._HOST is None
+
     def test_maybe_start_runtime_watch_starts_sync_and_watcher(self, tmp_path, monkeypatch):
         write_plugin(tmp_path, "acme_p", source=plugin_source("v1"))
         write_state(tmp_path, ["acme_p"])

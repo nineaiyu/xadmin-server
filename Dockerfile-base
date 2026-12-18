@@ -10,7 +10,8 @@ ARG DEPENDENCIES="                    \
         libmariadb-dev                \
         gettext                       \
         flite                         \
-        sox"
+        sox                           \
+        bubblewrap"
 
 ARG APT_MIRROR=http://deb.debian.org
 

@@ -55,6 +55,7 @@ __all__ = (
     "IsAuthenticated",
     "PatScopePermission",
     "check_pat_scope",
+    "enforce_auth_policy",
     "filter_menu_queryset",
     "get_menu_pk",
     "get_user_field_queryset",
@@ -276,6 +277,44 @@ def user_can_update_menu(user: Any, url: Any) -> bool:
     return False
 
 
+def enforce_auth_policy(request: Any, view: Any = None) -> None:
+    """授权策略扩展点（``core.auth.policy``）：显式拒绝或策略评估失败即拒绝（fail-closed）。
+
+    无贡献时直接返回（零额外开销，现有请求语义不变）；贡献超时 / 熔断 / 并发满 /
+    异常由扩展点收集进 ``report.failures``（``degraded``），与显式 False / ``deny``
+    同样拒绝；``hub.call`` 自身抛出异常也拒绝，不再静默放行。策略对超管与白名单
+    请求同样生效；runtime 插件路由复用本函数，避免绕过授权策略。
+    """
+    from common.core.plugin.hub import get_extension_hub
+    from common.core.plugin.standard_points import AUTH_POLICY_POINT
+
+    hub = get_extension_hub()
+    if not hub.registry.list_contributions(AUTH_POLICY_POINT):
+        return
+    try:
+        report = hub.call(
+            AUTH_POLICY_POINT,
+            request.user,
+            request.method,
+            request.path,
+            context={"request": request, "view": view},
+        )
+    except Exception:  # noqa: BLE001 策略评估入口故障：拒绝（fail-closed），不静默放行
+        logger.warning("授权策略扩展点调用失败，按拒绝处理", exc_info=True)
+        raise PermissionDenied(_("Permission denied")) from None
+    failures = getattr(report, "failures", ())
+    if failures or getattr(report, "degraded", False):
+        logger.warning(
+            "授权策略扩展点评估失败（fail-closed）：failures=%s skipped=%s",
+            [getattr(failure, "error_type", type(failure).__name__) for failure in failures],
+            getattr(report, "skipped", 0),
+        )
+        raise PermissionDenied(_("Permission denied"))
+    for result in getattr(report, "results", ()):
+        if result is False or (isinstance(result, str) and result.strip().lower() == "deny"):
+            raise PermissionDenied(_("Permission denied"))
+
+
 class IsAuthenticated(BasePermission):
     """
     Allows access only to authenticated users.
@@ -315,31 +354,8 @@ class IsAuthenticated(BasePermission):
 
     @staticmethod
     def _check_auth_policy(request: Any, view: Any) -> None:
-        """授权策略扩展（``core.auth.policy``）：任一贡献显式拒绝即拒绝。
-
-        无贡献时直接返回（零额外开销，现有请求语义不变）；贡献异常由扩展点调用
-        隔离，不阻断授权链；策略对超管与白名单请求同样生效（任一显式拒绝即拒绝）。
-        """
-        from common.core.plugin.hub import get_extension_hub
-        from common.core.plugin.standard_points import AUTH_POLICY_POINT
-
-        hub = get_extension_hub()
-        if not hub.registry.list_contributions(AUTH_POLICY_POINT):
-            return
-        try:
-            report = hub.call(
-                AUTH_POLICY_POINT,
-                request.user,
-                request.method,
-                request.path,
-                context={"request": request, "view": view},
-            )
-        except Exception:  # noqa: BLE001 扩展点不可用（如注册表被清空）时按无策略放行
-            logger.warning("授权策略扩展点调用失败，已跳过策略判定", exc_info=True)
-            return
-        for result in report.results:
-            if result is False or (isinstance(result, str) and result.strip().lower() == "deny"):
-                raise PermissionDenied(_("Permission denied"))
+        """授权策略扩展（兼容入口）：任一贡献显式拒绝或评估失败即拒绝。"""
+        enforce_auth_policy(request, view)
 
     @staticmethod
     def _check_application_grant(request: Any, view: Any) -> None:

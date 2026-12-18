@@ -7,8 +7,9 @@
 - :func:`runtime_strict_security_enabled`：显式环境变量合法真 / 假值优先，其次 pytest
   或 Django 调试模式关闭，其余（含无 Django 配置的保守场景）开启；
 - :func:`security_posture_summary`：启动 / 自检可读的安全摘要（严格开关与原因、签名策略、
-  worker 隔离模式）；
-- :func:`build_runtime_permission_policy`：组装动态信任解析 + DB 授权解析 + 严格开关。
+  worker 隔离的配置值与实测生效值、inprocess 管理员授权列表）；
+- :func:`build_runtime_permission_policy`：组装动态信任解析 + DB 授权解析 + 严格开关 +
+  worker 隔离实测 + 逐包 inprocess 管理员授权解析。
 """
 
 from __future__ import annotations
@@ -33,6 +34,8 @@ _TRUE_VALUES = frozenset({"1", "true", "yes", "on"})
 _FALSE_VALUES = frozenset({"0", "false", "no", "off"})
 _MANAGER_CACHE: OrderedDict[tuple[str, str], PluginRuntimeManager] = OrderedDict()
 _MANAGER_CACHE_LIMIT = 16
+#: 视为「已实测生效」的 worker 隔离方式（内置 bwrap 或运维注入的隔离包装前缀）
+_EFFECTIVE_ISOLATIONS = frozenset({"bwrap", "wrapper"})
 
 
 def default_runtime_manager(root: str, state_backend: str) -> PluginRuntimeManager:
@@ -155,10 +158,13 @@ def runtime_strict_security_enabled() -> bool:
 
 
 def security_posture_summary() -> dict[str, Any]:
-    """插件运行时安全摘要（严格开关与原因 / 签名策略 / worker 隔离模式）.
+    """插件运行时安全摘要（严格开关与原因 / 签名策略 / worker 隔离实测 / inprocess 管理员授权）.
 
-    签名策略与 worker 隔离延迟导入并容错：无 Django 配置或模块不可用时返回 ``unknown``，
-    保证启动告警与 ``doctor`` 只读自检不因环境差异失败。
+    ``worker_isolation`` 是实测生效值（``bwrap`` / ``wrapper`` / ``none``），``isolation`` 同时
+    给出配置值 ``configured``、生效值 ``effective`` 与 ``shutil.which`` 实测的 ``available``；
+    ``inprocess_opt_in`` 是管理员逐包显式授权的包 id 列表。签名策略与 worker 隔离延迟导入并
+    容错：无 Django 配置或模块不可用时返回 ``unknown``，保证启动告警与 ``doctor`` 只读自检
+    不因环境差异失败。
     """
 
     strict, reason = _strict_decision()
@@ -169,32 +175,83 @@ def security_posture_summary() -> dict[str, Any]:
     except Exception:  # noqa: BLE001 摘要读取失败不影响启动与自检
         signature_policy = "unknown"
     try:
-        from common.core.plugin.lifecycle_worker_env import worker_isolation_mode
+        from common.core.plugin.lifecycle_worker_env import worker_isolation_status
 
-        worker_isolation = str(worker_isolation_mode())
+        status = worker_isolation_status()
+        isolation = {
+            "configured": str(status.get("configured") or "unknown"),
+            "effective": str(status.get("effective") or "unknown"),
+            "available": bool(status.get("available")),
+        }
+        worker_isolation = isolation["effective"]
     except Exception:  # noqa: BLE001 摘要读取失败不影响启动与自检
+        isolation = {"configured": "unknown", "effective": "unknown", "available": False}
         worker_isolation = "unknown"
+    try:
+        from devtools.services.plugin_inprocess_opt_in import inprocess_opt_in_ids
+
+        inprocess_opt_in = sorted(inprocess_opt_in_ids())
+    except Exception:  # noqa: BLE001 授权读取失败按无授权处理（保守）
+        inprocess_opt_in = []
     return {
         "strict": strict,
         "strict_reason": reason,
         "signature_policy": signature_policy,
         "worker_isolation": worker_isolation,
+        "isolation": isolation,
+        "inprocess_opt_in": inprocess_opt_in,
     }
 
 
 def runtime_security_findings() -> list[dict[str, Any]]:
-    """运行时插件安全自检条目（供 ``doctor`` 消费；``level`` 取 ``pass`` / ``warn``）。"""
+    """运行时插件安全自检条目（供 ``doctor`` 消费；``level`` 取 ``pass`` / ``warn`` / ``fail``）.
+
+    严格模式下只认实测生效的 worker 隔离：找不到 bwrap（且无运维 wrapper）时第三方插件
+    subprocess 会在加载期被拒绝，自检必须报 ``fail``（而不是绿色通过）并给出修复命令。
+    """
 
     posture = security_posture_summary()
     strict = bool(posture.get("strict"))
     reason = str(posture.get("strict_reason") or "unknown")
+    raw_isolation = posture.get("isolation")
+    isolation: dict[str, Any] = raw_isolation if isinstance(raw_isolation, dict) else {}
+    effective = str(isolation.get("effective") or posture.get("worker_isolation") or "unknown")
+    configured = str(isolation.get("configured") or effective)
+    available = "yes" if isolation.get("available") else "no"
+    opt_in = [str(item) for item in (posture.get("inprocess_opt_in") or [])]
     detail = (
         f"strict={'on' if strict else 'off'}（原因：{reason}），"
         f"签名策略：{posture.get('signature_policy') or 'unknown'}，"
-        f"worker 隔离：{posture.get('worker_isolation') or 'unknown'}"
+        f"worker 隔离：{effective}（configured={configured}，available={available}）"
     )
+    if opt_in:
+        detail = f"{detail}，inprocess 管理员授权：{','.join(opt_in)}"
     if strict:
-        return [{"level": "pass", "name": "插件运行时安全", "detail": detail}]
+        if effective in _EFFECTIVE_ISOLATIONS:
+            return [{"level": "pass", "name": "插件运行时安全", "detail": detail}]
+        if effective == "unknown":
+            return [
+                {
+                    "level": "warn",
+                    "name": "插件运行时安全",
+                    "detail": f"{detail}；无法确认 worker 隔离是否生效",
+                    "fix": "确认宿主机可执行 `bwrap`（镜像已内置 bubblewrap）或配置 XADMIN_PLUGIN_WORKER_WRAPPER",
+                }
+            ]
+        return [
+            {
+                "level": "fail",
+                "name": "插件运行时安全",
+                "detail": (
+                    f"{detail}；严格模式下缺少实测生效的 OS 隔离，第三方插件 subprocess 将被拒绝加载"
+                    "（仅官方 builtin 包与管理员显式 inprocess 授权可加载）"
+                ),
+                "fix": (
+                    "确认 bwrap 能真实创建隔离命名空间（容器默认 seccomp 可能拒绝 userns / 挂载 proc；"
+                    "已实测 --privileged 可用），或配置 XADMIN_PLUGIN_WORKER_WRAPPER"
+                ),
+            }
+        ]
     if reason == "pytest":
         return [{"level": "pass", "name": "插件运行时安全", "detail": f"{detail}；测试环境豁免"}]
     return [
@@ -208,9 +265,10 @@ def runtime_security_findings() -> list[dict[str, Any]]:
 
 
 def build_runtime_permission_policy() -> Any:
-    """构造运行时权限策略：动态信任解析 + DB 授权解析 + 严格模式开关。"""
+    """构造运行时权限策略：动态信任解析 + DB 授权解析 + 严格模式开关 + 隔离实测 + inprocess 授权."""
 
     from common.core.plugin.permissions import PermissionPolicy
+    from devtools.services.plugin_inprocess_opt_in import is_inprocess_opted_in
 
     strict = runtime_strict_security_enabled()
     return PermissionPolicy(
@@ -218,4 +276,17 @@ def build_runtime_permission_policy() -> Any:
         grant_resolver=package_granted_permissions,
         enforce_trust=strict,
         enforce_grants=strict,
+        inprocess_opt_in_resolver=is_inprocess_opted_in,
+        worker_isolation_resolver=runtime_worker_isolation,
     )
+
+
+def runtime_worker_isolation() -> str:
+    """实测生效的 worker 隔离方式（读取失败按 ``unknown`` 处理，严格模式据此拒绝第三方 subprocess）."""
+
+    try:
+        from common.core.plugin.lifecycle_worker_env import worker_isolation_status
+
+        return str(worker_isolation_status().get("effective") or "unknown")
+    except Exception:  # noqa: BLE001 读取失败按未知处理（保守拒绝）
+        return "unknown"

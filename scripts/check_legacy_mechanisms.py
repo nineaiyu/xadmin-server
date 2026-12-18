@@ -9,6 +9,7 @@
 3. 仓内不得存在 v1 清单文件（历史回收站 `_delete/`、虚拟环境等排除）；
 4. 活跃代码 / 脚本 / 非历史文档不得引用旧命令（历史 `docs/plans/`、`docs/adr/`、
    `CHANGELOG*` 不扫描）；活跃文档不得再指向旧清单文件名或旧入口点组。
+5. 若同工作区检出了 `xadmin-docs` 文档站，同步扫描其活跃文档（单仓检出无该目录时跳过）。
 
 用法::
 
@@ -22,6 +23,8 @@ import sys
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
+#: 同工作区的文档站目录名（与 xadmin-server 平级；单仓检出时不存在，跳过）
+DOCS_SITE_DIRNAME = "xadmin-docs"
 
 #: 已删除的旧机制文件（相对仓库根）
 DELETED_FILES = (
@@ -143,7 +146,7 @@ def _legacy_manifest_violations(root: Path) -> list[str]:
     ]
 
 
-def _text_violations(root: Path) -> list[str]:
+def _text_violations(root: Path, prefix: str = "") -> list[str]:
     violations: list[str] = []
     for rel, path in _iter_files(root):
         if path.suffix not in TEXT_SUFFIXES:
@@ -152,8 +155,17 @@ def _text_violations(root: Path) -> list[str]:
         if _is_doc(rel):
             patterns.extend(OLD_DOC_PATTERNS)
         for lineno, snippet in _line_hits(path, patterns):
-            violations.append(f"{rel}:{lineno}: 旧机制引用：{snippet}")
+            violations.append(f"{prefix}{rel}:{lineno}: 旧机制引用：{snippet}")
     return violations
+
+
+def _docs_site_violations(root: Path) -> list[str]:
+    """扫描同工作区的文档站；单仓检出（没有 xadmin-docs）时返回空清单。"""
+
+    docs_root = root.parent / DOCS_SITE_DIRNAME
+    if not docs_root.is_dir():
+        return []
+    return _text_violations(docs_root, prefix=f"../{DOCS_SITE_DIRNAME}/")
 
 
 def scan(root: Path) -> list[str]:
@@ -165,6 +177,7 @@ def scan(root: Path) -> list[str]:
     for rel, path in _iter_files(root):
         violations.extend(_import_violations(rel, path))
     violations.extend(_text_violations(root))
+    violations.extend(_docs_site_violations(root))
     return sorted(dict.fromkeys(violations))
 
 

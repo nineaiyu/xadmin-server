@@ -44,7 +44,7 @@ from common.core.plugin.lifecycle_errors import (
 )
 from common.core.plugin.lifecycle_events import LIFECYCLE_EVENT_NAME as LIFECYCLE_EVENT_NAME
 from common.core.plugin.lifecycle_events import notify_lifecycle
-from common.core.plugin.lifecycle_hotswap import reload_plugin, update_plugin
+from common.core.plugin.lifecycle_hotswap import ensure_execution_allowed, reload_plugin, update_plugin
 from common.core.plugin.lifecycle_loader import (
     load_plugin_module,
     resolve_module_file,
@@ -259,6 +259,7 @@ class PluginRuntimeManager(PluginLockMixin, LifecycleQueryMixin):
         *,
         require_module: bool,
     ) -> tuple[types.ModuleType | None, Path | None]:
+        ensure_execution_allowed(self, descriptor)
         policy = sandbox_policy_from_manifest(descriptor.manifest)
         module_file = resolve_module_file(
             descriptor.path,
@@ -339,11 +340,7 @@ class PluginRuntimeManager(PluginLockMixin, LifecycleQueryMixin):
                 return self._copy_status(record)
             if state is PluginState.FAILED:
                 self._teardown(record, call_disable=False, run_callbacks=False)
-            denial = self._permission_policy.execution_denial(record.descriptor.manifest)
-            if denial:
-                exc = PluginLoadError(package_id, denial, stage="validate")
-                self._fail_with_cleanup(record, exc)
-                raise exc
+            ensure_execution_allowed(self, record.descriptor, record=record)
             try:
                 module, module_file = self._stage_module(record.descriptor, require_module=False)
                 context = self._create_context(record.descriptor)
@@ -378,6 +375,7 @@ class PluginRuntimeManager(PluginLockMixin, LifecycleQueryMixin):
     def enable(self, package_id: str) -> PluginStatus:
         """启用插件（``loaded`` / ``disabled`` / ``discovered`` → ``enabled``，必要时自动 load）。"""
         with self._plugin_scope(package_id) as record:
+            ensure_execution_allowed(self, record.descriptor, record=record)
             if record.status.state is PluginState.ENABLED:
                 return self._copy_status(record)
             if record.status.state is PluginState.DISCOVERED:

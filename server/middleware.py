@@ -20,10 +20,12 @@ from django.core.exceptions import MiddlewareNotUsed
 from django.http import HttpRequest, HttpResponse, HttpResponseForbidden, JsonResponse
 from django.utils import translation
 from django.utils.translation import gettext_lazy as _
+from rest_framework.exceptions import PermissionDenied
 
 from common.core.plugin.routes import RouteMatch, get_runtime_route_registry
 from common.utils import get_logger
 
+from . import runtime_route_auth as route_auth
 from .utils import set_current_request
 
 logger = get_logger(__name__)
@@ -166,10 +168,11 @@ class RuntimePluginRouteMiddleware:
     挂在认证 / 会话 / 消息 / CSP / API 日志等中间件之后、``EndMiddleware`` 之前，并在
     ``RuntimePluginHttpInterceptorMiddleware`` 之内：处理器可读取 ``request.user``；命中时
     返回的响应（DRF ``Response`` 在此渲染）会继续经过外层中间件的响应阶段（CSP 安全头、
-    X-Frame-Options、操作日志等），拦截器的 response 阶段仍覆盖 runtime 路由。
-    保留边界：命中时不经 Django URL 解析与 view 中间件（如 CSRF ``process_view`` 不执行，
-    DRF 视图本身 csrf_exempt）；未命中或方法不匹配时走原中间件链路。
-    双模中间件：sync 链走 ``__call__``，ASGI 链走 ``__acall__``。
+    X-Frame-Options、操作日志等）；未命中或方法不匹配时走原中间件链路（不经 URL 解析与
+    view 中间件，如 CSRF ``process_view`` 不执行）。认证：Django session 不解 JWT Cookie，
+    经 ``authenticate_runtime_request`` 复用宿主 DRF 认证栈，Cookie 非安全方法校验
+    CSRF/Origin；认证后按普通 DRF 同口径校验 ``check_pat_scope``、``core.auth.policy`` 与
+    路由权限码，401 附 ``WWW-Authenticate``。双模：sync 走 ``__call__``，ASGI 走 ``__acall__``。
     """
 
     sync_capable = True
@@ -226,12 +229,6 @@ class RuntimePluginRouteMiddleware:
         return await self._invoke_async(match, request)
 
     @staticmethod
-    def _is_authenticated(request: HttpRequest) -> bool:
-        """请求是否已认证（未认证请求不得访问 runtime 插件路由）。"""
-        user = getattr(request, "user", None)
-        return bool(user is not None and getattr(user, "is_authenticated", False))
-
-    @staticmethod
     def _dev_mode_enabled() -> bool:
         raw = os.environ.get("XADMIN_DEV_MODE", "").strip().lower()
         return raw in _TRUE_VALUES
@@ -252,14 +249,6 @@ class RuntimePluginRouteMiddleware:
                 raw,
             )
         return True
-
-    @staticmethod
-    def _unauthorized() -> JsonResponse:
-        return JsonResponse({"code": 1001, "detail": "未登录或登录已过期", "data": None}, status=401)
-
-    @staticmethod
-    def _forbidden() -> JsonResponse:
-        return JsonResponse({"code": 1001, "detail": "无权访问该插件路由", "data": None}, status=403)
 
     @staticmethod
     def _route_metadata(match: RouteMatch) -> dict[str, Any]:
@@ -307,15 +296,28 @@ class RuntimePluginRouteMiddleware:
 
     def _authorization_error(self, match: RouteMatch, request: HttpRequest) -> HttpResponse | None:
         metadata = self._route_metadata(match)
+        try:
+            route_auth.enforce_runtime_cookie_csrf(request)
+        except PermissionDenied as exc:
+            return route_auth.forbidden_response(str(exc.detail))
         if self._is_public(metadata):
             return None
         if not self._route_auth_enabled():
             return None
-        if not self._is_authenticated(request):
-            return self._unauthorized()
+        denied = route_auth.authenticate_runtime_request(request)
+        if denied is not None:
+            return denied
+        from common.core.permission import check_pat_scope, enforce_auth_policy
+
+        if not check_pat_scope(request):
+            return route_auth.forbidden_response(str(_("PAT scope does not allow this path")))
+        try:
+            enforce_auth_policy(request, match.route.handler)
+        except PermissionDenied:
+            return route_auth.forbidden_response()
         permission = self._permission_code(metadata)
         if permission and not self._has_permission(request, permission):
-            return self._forbidden()
+            return route_auth.forbidden_response()
         return None
 
     def _invoke(self, match: RouteMatch, request: HttpRequest) -> HttpResponse:

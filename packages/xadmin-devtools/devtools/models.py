@@ -29,6 +29,7 @@ class RuntimePluginState(models.Model):
     enabled = models.BooleanField(default=False, verbose_name="Enabled")
     generation = models.BigIntegerField(default=0, verbose_name="Generation")
     activated_generation = models.BigIntegerField(default=-1, verbose_name="Activated generation")
+    permission_generation = models.BigIntegerField(default=0, verbose_name="Permission generation")
     updated_at = models.DateTimeField(auto_now=True, verbose_name="Updated at")
 
     class Meta:
@@ -45,8 +46,11 @@ class RuntimePluginControl(models.Model):
     """运行时插件控制面单例行（``pk=1``）：全局代次与单写者租约。"""
 
     generation = models.BigIntegerField(default=0, verbose_name="Generation")
+    permission_generation = models.BigIntegerField(default=0, verbose_name="Permission generation")
     state_imported = models.BooleanField(default=False, verbose_name="State imported")
     leader_id = models.CharField(max_length=128, blank=True, default="", verbose_name="Leader ID")
+    lease_token = models.CharField(max_length=64, blank=True, default="", verbose_name="Lease token")
+    lease_epoch = models.BigIntegerField(default=0, verbose_name="Lease epoch")
     lease_expires_at = models.DateTimeField(null=True, blank=True, verbose_name="Lease expires at")
     updated_at = models.DateTimeField(auto_now=True, verbose_name="Updated at")
 
@@ -98,6 +102,10 @@ class PackageInstallation(models.Model):
     artifact_sha256 = models.CharField(max_length=64, blank=True, default="", verbose_name="Artifact sha256")
     enabled = models.BooleanField(default=False, verbose_name="Enabled")
     generation = models.BigIntegerField(default=0, verbose_name="Generation")
+    permission_generation = models.BigIntegerField(default=0, verbose_name="Permission generation")
+    frontend_id = models.CharField(max_length=128, blank=True, default="", verbose_name="Frontend ID")
+    frontend_version = models.CharField(max_length=64, blank=True, default="", verbose_name="Frontend version")
+    extensions_dir = models.CharField(max_length=512, blank=True, default="", verbose_name="Extensions dir")
     requires_restart = models.BooleanField(default=False, verbose_name="Requires restart")
     last_error = models.TextField(blank=True, default="", verbose_name="Last error")
     installed_at = models.DateTimeField(auto_now_add=True, verbose_name="Installed at")
@@ -207,6 +215,8 @@ class DomainEventOutbox(models.Model):
         db_index=True,
         verbose_name="Status",
     )
+    epoch = models.PositiveIntegerField(default=0, verbose_name="Lease epoch")
+    lease_owner = models.CharField(max_length=64, blank=True, default="", verbose_name="Lease owner")
     attempts = models.PositiveIntegerField(default=0, verbose_name="Attempts")
     max_attempts = models.PositiveIntegerField(default=5, verbose_name="Max attempts")
     next_retry_at = models.DateTimeField(null=True, blank=True, db_index=True, verbose_name="Next retry at")
