@@ -38,7 +38,9 @@ stdout JSON: {"ok": true, "value": <JSON>} 或 {"ok": false, "error": "...", "er
 - `adapt_arity=True`（`adaptArity`）：用 `inspect.signature` 绑定实参，无法绑定且目标可无参调用时回退无参调用，否则保持原实参让 `TypeError` 暴露。
 - `extra_env` 覆盖 / 追加子进程环境变量（默认继承当前环境，并把宿主 `sys.path` 并入 `PYTHONPATH`，`PYTHONIOENCODING=utf-8`）。
 - 源码加载（`module_file` 路径或 `module_source` 源码；`module_root` 插件根）：一次性 `sandbox_worker.py` 在自身进程内把入口目录 / 插件根加入导入搜索路径，把入口以带 `__path__` 的独立 package 执行（支持 `from .helper import` 与 `import helper`，禁用 `.pyc`）；`module_file` / `module_root` 接受 `str` / `PathLike`，`module_source` 须为字符串。
-- 生命周期子进程模式另用**持久 worker**（`lifecycle_worker.py` / `lifecycle_worker_server.py`，按启用周期复用同进程 / 模块状态、超时按进程组 SIGKILL），与一次性 `sandbox_worker.py` 的分工及 `PluginStatus.worker` 字段见 [生命周期与上下文 API](plugin-api-reference-lifecycle.md) §三；`SandboxManager.record_subprocess_result` 将其回调结果计入 `subprocess` 统计与熔断。
+- 生命周期子进程模式另用**持久 worker**（`lifecycle_worker.py` / `lifecycle_worker_server.py`，按启用周期复用同进程 / 模块状态、超时按进程组 SIGKILL），与一次性 `sandbox_worker.py` 的分工及 `PluginStatus.worker` 字段见 [生命周期与上下文 API](plugin-api-reference-lifecycle.md) §三；`SandboxManager.record_subprocess_result` 将其回调结果计入 `subprocess` 统计与熔断。持久 worker 与一次性脚本在环境上不同：`_worker_env(module_root=None, package_id="")`（`lifecycle_worker_env.py`）只透传 `PATH/LANG/LC_ALL/LC_CTYPE/TZ/TMPDIR` 并固定 `PYTHONIOENCODING=utf-8` / `PYTHONDONTWRITEBYTECODE=1` / `PYTHONUNBUFFERED=1`（不继承宿主 `os.environ` 与 `PYTHONPATH`；提供 `module_root` 时创建 / 使用 `XADMIN_PLUGIN_DATA_DIR_ROOT` 或 `<module_root.parent>/.plugin-data/<package_id>` 作为隔离数据目录，注入 `XADMIN_PLUGIN_DATA_DIR` / `HOME` / `TMPDIR`，创建失败仅告警，快照临时目录内数据目录落在快照目录内）；清单 `memoryMb`/`cpuSeconds` 为 0 时默认 256 MB / 300 秒，`_HostImportBlocker` 阻止导入宿主顶层模块（`common` 及 `system` / `identity` / `file` / `audit` / `task` / `dataset` / `approval` / `ai` / `message` / `notifications` / `mfa` / `captcha` / `integrations` / `devtools` / `server`，不拦 `settings`）。
+- **隔离选择**：`_worker_command()` 优先 `XADMIN_PLUGIN_WORKER_WRAPPER`（`shlex.split`，空值 / 非法回退基础命令）；其次 `XADMIN_PLUGIN_WORKER_ISOLATION`（默认 `auto`：找到 `bwrap` 即启用最小只读绑定隔离，找不到告警回退无隔离；`bwrap` 要求内置 bwrap；`off`/`0`/`false`/`no` 显式关闭；非法值告警回落 `off`）。内置 bwrap：`--die-with-parent --new-session --unshare-all`（断网 / 独立 PID）+ `--tmpfs /` + `--proc /proc` + `--dev /dev` + `--tmpfs /tmp`，仅只读绑定存在的系统必要路径（`/usr` `/bin` `/sbin` `/lib` `/lib64` `/etc/ld.so.cache` `/etc/alternatives` `/etc/localtime` `/etc/passwd` `/etc/group` `/etc/nsswitch.conf` `/etc/ssl` `/etc/ca-certificates`）、Python 运行时、worker 脚本与 `module_root`，数据目录 `--bind` 可写；不绑定宿主根 / 项目目录 / 配置目录。**bwrap 不可用 / 关闭时无 OS 隔离**：同用户可读宿主文件、可联网；无 seccomp；bwrap 依赖 user namespace / 特权。
+- **扩展点执行策略**：`ExtensionHub` 按扩展点 `metadata["execution"]` 构造 `SandboxPolicy`（`executor` / `timeoutMs` / `maxConcurrency` / `circuitBreaker` / `breakerScope="contribution"`；`executor: "inline"` 直连），执行键 `extension.<point_id>.<contribution_id>`（贡献级熔断），单次执行 `elapsed_ms >= 1000` 告警慢调用；`ExtensionPointRegistry` 调用执行器时按签名透传 `contribution_id` 关键字。
 - 返回值须 JSON 可序列化（否则 `str(value)`）；目标普通异常 → `ok=false` 退出码 0；崩溃 / 非合法 JSON → `error_type="SubprocessProtocolError"`（退出码非 0 且 stderr 尾 500 字符进入 `error`）；超时 → `proc.kill()` + `communicate(timeout=2)` 回收，`error_type="TimeoutError", timed_out=True`；并发满 → `ConcurrencyLimit`；熔断 → `CircuitOpen, circuit_open=True`。资源限制由 worker 尽力施加（POSIX `RLIMIT_AS` / `RLIMIT_CPU`，与 hard limit 取小；不可用或设置失败静默跳过）。
 
 ## 二、权限管控（`common.core.plugin.permissions`）
@@ -49,6 +51,9 @@ stdout JSON: {"ok": true, "value": <JSON>} 或 {"ok": false, "error": "...", "er
 `SETTINGS_WRITE="settings.write"`、`DATA_READ="data.read"`、`DATA_WRITE="data.write"`、`NETWORK_OUTBOUND="network.outbound"`、
 `FILESYSTEM_READ="filesystem.read"`、`FILESYSTEM_WRITE="filesystem.write"`、`SANDBOX_SPAWN="sandbox.spawn"`。
 另有 `WILDCARD="*"`、`KNOWN_PERMISSIONS`（以上 15 项集合）、`TRUST_LEVELS={"builtin","verified","unverified"}`（宿主判定，不含清单 `kind`）。
+**风险分级**：`PERMISSION_RISKS`（`dict[str, str]`，未登记权限默认 `medium`）、`HIGH_RISK_PERMISSIONS`（frozenset）、`is_high_risk_permission(name) -> bool`；
+high = `lifecycle.manage` / `extension.register` / `capability.register` / `route.register` / `settings.write` / `network.outbound` / `filesystem.write` / `sandbox.spawn`；
+medium = `event.subscribe` / `event.publish` / `data.write` / `filesystem.read`；low = `settings.read` / `data.read` / `service.register`。
 
 | 名称 | 签名 / 行为 |
 | --- | --- |
@@ -57,7 +62,8 @@ stdout JSON: {"ok": true, "value": <JSON>} 或 {"ok": false, "error": "...", "er
 | `validate_permission_name(name) -> str` | 小写点分至少两段，或 `*` / `prefix.*`；非法抛 `InvalidPermissionError` |
 | `permission_matches(granted, required) -> bool` | 通配匹配（`*`、`prefix.*`） |
 | `PluginSecurityContext` | frozen：`package_id`、`permissions=frozenset()`、`trust_level="unverified"`、`mode="inprocess"`、`metadata={}`；`has(permission)->bool`、`require(permission)`（不足抛 `PluginPermissionError`） |
-| `PermissionPolicy` | `(*, dev_mode=False, trusted_permissions=(), allow_all=False, trust_resolver=None, official_ids=(), official_paths=())`（`trusted_permissions` 构造期校验）；属性 `dev_mode` / `allow_all` / `trusted_permissions` / `trust_resolver`；`effective_permissions(manifest, *, trust_level=None)`、`resolve(manifest)`、`audit_context(ctx)` |
+| `PermissionPolicy` | `(*, dev_mode=False, trusted_permissions=(), allow_all=False, trust_resolver=None, official_ids=(), official_paths=(), grant_resolver=None, enforce_grants=None, enforce_trust=False)`（`trusted_permissions` 构造期校验）；属性 `dev_mode` / `allow_all` / `trusted_permissions` / `trust_resolver`；`effective_permissions(manifest, *, trust_level=None)`、`resolve(manifest)`、`execution_denial(manifest) -> str \| None`、`audit_context(ctx)` |
+| `GrantResolver` / 默认解析器 | `GrantResolver = Callable[[str], frozenset[str] \| None]`（入参 package_id；返回 `None` 表示该包未被控制面托管）；`set_default_grant_resolver(resolver)` / `get_default_grant_resolver()` / `clear_default_grant_resolver()`（线程安全；非 callable 抛 `TypeError`）；`PermissionPolicy` 未显式传 `grant_resolver` 时取默认解析器 |
 | `current_security_context()` | 当前上下文；宿主返回 `None` |
 | `security_scope(context)` | 上下文管理器（可嵌套；传 `None` 切回宿主） |
 | `require_permission(permission)` / `permission_guard(permission)` | 宿主直接放行；插件不足 → 通知审计回调 + 告警日志 + 抛 `PluginPermissionError`；`permission_guard` 为 `with` 形态 |
@@ -72,9 +78,11 @@ stdout JSON: {"ok": true, "value": <JSON>} 或 {"ok": false, "error": "...", "er
 | `default_trust_resolver(project_dir=None)` | 扫描 `PROJECT_DIR` 下官方清单（`*/xadmin.json`、`packages/*/*/xadmin.json`）收集 id / 目录，并以 `XADMIN_OFFICIAL_PACKAGES`（逗号分隔）追加；无 Django 配置容错为空解析器 |
 | `resolve_trust_level(manifest, resolver=None)` | 解析清单信任等级（未传解析器用默认解析器） |
 
-策略：仅宿主判定 `builtin` 或 `allow_all=True` → 生效 `{"*"}`；`verified` / `unverified` → 清单 `permissions` ∪ `trusted_permissions`；`dev_mode` 仅写入元数据不提权；非法权限名告警忽略。`resolve(manifest)` 元数据保留 `kind` / `claimed_kind` / `trust_level` / `declared_permissions` / `dev_mode` / `allow_all` / `trusted_permissions`。
+策略：仅宿主判定 `builtin` 或 `allow_all=True` → 生效 `{"*"}`；`verified` / `unverified` → 清单 `permissions` ∪ `trusted_permissions`；`dev_mode` 仅写入元数据不提权；非法权限名告警忽略。**授权账本**：解析器返回集合时与上述集合求交集（`enforce_grants=None`）；返回 `None`（未托管包）保持 legacy；`enforce_grants=True` 时未托管按空授权 fail-closed；`enforce_grants=False` 保持 legacy；解析器异常按未授权 fail-closed。**严格信任**：`enforce_trust=True` 时 `execution_denial(manifest)` 对 `unverified` + 非 `subprocess` + 非 `dev_mode` 返回拒绝原因（`load` 抛 `PluginLoadError(stage="validate")`），其它返回 `None`。`resolve(manifest)` 元数据保留 `kind` / `claimed_kind` / `trust_level` / `declared_permissions` / `granted_permissions` / `enforced_grants` / `dev_mode` / `allow_all` / `trusted_permissions`。
 
 **`core.auth.policy` 运行时接入**：`IsAuthenticated.has_permission` 在 PAT scope 校验后、超管 / 白名单出口前调用 `_check_auth_policy`：无贡献零额外开销；`provider(subject, action, resource, context=None) -> bool | None`，任一贡献返回 `False` 或字符串 `"deny"`（大小写不敏感）即 `PermissionDenied`（**超管同样生效**）；`True` / `"allow"` / `None` / `"abstain"` 放行；贡献异常隔离；`context={"request": request, "view": view}`。
+
+**敏感扩展点宿主 opt-in（`common.core.plugin.point_security`）**：`SENSITIVE_EXTENSION_POINTS_ENV = "XADMIN_ENABLED_SENSITIVE_EXTENSION_POINTS"`；`enabled_sensitive_points()` 懒读环境变量与同名 Django settings（逗号 / 空白分隔，或 list / tuple / set）；`is_host_opt_in_point(spec_or_point)` 按扩展点声明 `metadata.security.host_opt_in=True`（兜底 `HOST_OPT_IN_POINTS`）判定；`ensure_point_registration_allowed(security_context, point_id, registry=None)` 校验插件上下文是否允许注册该点贡献。`core.auth.policy` 与 `core.http.interceptor` 的 `metadata.security` 为 `{"host_opt_in": True, "risk": "critical", "opt_in_env": "XADMIN_ENABLED_SENSITIVE_EXTENSION_POINTS"}`；`PluginContext.register_extension` 在登记前校验：仅 `builtin` 信任、`dev_mode=True`（`security_context.metadata`）或点 id 在 `XADMIN_ENABLED_SENSITIVE_EXTENSION_POINTS` 中允许，否则抛 `PluginPermissionError`（`XADM-PKG-410`）且无副作用；宿主直接 `ExtensionHub.register` 不受限，普通扩展点注册不受影响，subprocess Host API `register_extension` 经 `context.register_extension` 同样受控。
 
 ## 三、依赖求解（`common.core.plugin.dependencies`）
 
@@ -135,4 +143,4 @@ Token 仅接受非空 `str` 或 `type`；工厂异常包装为 `ServiceResolutio
 - 总览与扩展点：[plugin-api-reference.md](plugin-api-reference.md)
 - 生命周期与上下文：[plugin-api-reference-lifecycle.md](plugin-api-reference-lifecycle.md)
 - 架构与流程：[plugin-framework.md](../architecture/plugin-framework.md)、[plugin-runtime-lifecycle.md](../architecture/plugin-runtime-lifecycle.md)
-- 源码：`packages/xadmin-common/common/core/plugin/sandbox.py`、`permissions.py`、`dependencies.py`、`packages/xadmin-common/common/core/package/trust.py`
+- 源码：`packages/xadmin-common/common/core/plugin/sandbox.py`、`permissions.py`、`point_security.py`、`lifecycle_worker_env.py`、`dependencies.py`、`packages/xadmin-common/common/core/package/trust.py`、`packages/xadmin-devtools/devtools/services/plugin_trust_policy.py`

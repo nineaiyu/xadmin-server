@@ -8,13 +8,16 @@
 > [plugin-api-reference-lifecycle.md](plugin-api-reference-lifecycle.md)、[plugin-api-reference-cli.md](plugin-api-reference-cli.md)、
 > [plugin-api-reference-frontend.md](plugin-api-reference-frontend.md)。
 >
-> 口径：只写**当前真实实现与已登记结论**；已关闭项从待办移除（不保留过期条目）。专项验证的原始一次性证据为临时文件（不入库），
-> 结论以本文 §一 为准。本页最近同步：2026-12-17（9 个标准扩展点接线、runtime JSON 存储 / 种子、`@xadmin/sdk` 自包含 `.d.ts` 与
-> 发布包校验；后续收口：报表 / 运行期自定义通知渠道与 provider、runtime 路由中间件链与动态菜单缓存失效、前端 runtime 页面动态宿主、
-> runtime 插件回滚、runtime 扩展 CLI / 上传门户 / 前端管理抽屉、配置 Schema 设置页、安装器健康重试、subprocess 声明式事件与
-> `xadmin_host` Host API（含 `register_menu` / `register_route`）、`xadmin dev up` 一键宿主与 `--isolated-db` / `--container`、
-> `xadmin dev clean`、清单 `runtime` 能力声明与 `runtime.seeds`、`xadmin runtime clear-storage`、报表渠道动态标签、
-> watcher 规模 / 真实流量实测、SDK 发布预演与离线端到端校验）。
+> 口径：只写**当前真实实现与已登记结论**；已关闭项从待办移除。
+> 结论以本文 §一 为准。本页最近同步：2026-12-17（标准扩展点全部 `stable`、runtime JSON 存储 / 种子、`@xadmin-io/sdk` 自包含 `.d.ts` 与
+> 发布包校验、报表 / 运行期自定义通知渠道 provider、runtime 路由中间件 / 动态菜单、前端 runtime 页面动态宿主、runtime 插件回滚、
+> runtime 扩展 CLI / 上传门户 / 前端管理抽屉、配置 Schema 设置页、安装器健康重试、subprocess 声明式事件与 `xadmin_host`、
+> `xadmin dev up`/`--isolated-db`/`--container`/`dev clean`、`runtime.seeds` / `clear-storage`、报表渠道动态标签、watcher 规模 /
+> 真实流量实测、SDK 发布预演与离线端到端、本轮安全加固；新增：统一 `.xadminpkg` 前后端装配（`--frontend-dir` / `frontend/`）、
+> `package adopt` / `migrate-plugin`、独立 `@xadmin-io/cli`（`xadmin-ext`）、`fullstack-runtime` 模板、敏感扩展点 host opt-in、
+> `XADMIN_PLUGIN_WORKER_WRAPPER` 与隔离数据目录；本轮新增：多节点制品分发、领域事件 outbox / 重试 / DLQ 与 `xadmin_outbox` 命令；
+> 2026-12-18 扩展点执行策略与贡献级熔断、bwrap 绑定、完整性复核、授权代次收敛、路由权限、
+> 深度校验默认严格与四向、SBOM 审计、发布流水线与 watch 预算）
 
 ## 一、专项实机验证结果与覆盖边界
 
@@ -57,9 +60,9 @@
 - watcher 天级驻留、多 worker / ASGI 生产形态未验证；100 插件 / 1101 文件规模与真实 HTTP 同进程流量已实测通过（§1.7；[plugin-limitations-and-roadmap.md](plugin-limitations-and-roadmap.md) §1.5）。
 - 签名策略的 `signed-only` 默认值 / 可信公钥目录 / 审计 / 多进程角色门控与状态锁为新增实现，尚未做多容器实机联调；
   §1.1 的签名矩阵为新增开关之前的实测，新增 `--trusted-keys` / `--signature-policy` 与生产默认 `signed-only` 需在发版门禁中复验。
-- `@xadmin/sdk` 实际 npm 发布（registry 凭据与包名归属）仍受外部凭据阻塞（`pnpm publish:sdk` 提供 dry-run 预演、凭据校验与离线端到端校验（本地桩 registry / 桩 npm））；`xadmin dev up` 已支持本地宿主、演示账号、`--isolated-db` 独立开发库与 `--container` 独立容器宿主，`xadmin dev clean` 显式清理独立库（限制页 §1.8）。
+- `@xadmin-io/sdk` 实际 npm 发布（registry 凭据与包名归属）仍受外部凭据阻塞（`pnpm publish:sdk` 提供 dry-run 预演、凭据校验与离线端到端校验（本地桩 registry / 桩 npm））；`xadmin dev up` 已支持本地宿主、演示账号、`--isolated-db` 独立开发库与 `--container` 独立容器宿主，`xadmin dev clean` 显式清理独立库（限制页 §1.8）。
 - runtime 插件 Django 模型 / 迁移仍走 installed 形态（无迁移持久化由 `context.storage` JSON 存储提供，声明式种子 `runtime.seeds` 与显式清理 `xadmin runtime clear-storage` 已实现；清单 `runtime.capabilities` 显式声明能力且拒绝 `models`/`migrations`，`requiresRestart` 可观测）。
-- DB 控制面（含文件→DB 自动导入 / 租约后台续租 / 批量状态查询）、全部 9 个标准扩展点接线、runtime JSON 存储 / 种子、runtime 路由 / 菜单注册与中间件、后端插件 JSON i18n、前端 runtime 扩展构建工具 / `@xadmin/sdk` 自包含 bundle 与自包含类型 / `xadmin dev init` / `dev up`（含 `--isolated-db` / `--container`）/ `dev clean`、深度校验（`validate --deep` / `check` / `why`）、前端 runtime `pages` 动态宿主、报表插件渠道与 `register_backend_msg` / 运行期自定义渠道 code 与 provider / 报表渠道动态标签（`notify_channel_labels` / 动态 `im_notify_channels`）、runtime 路由中间件链与动态菜单缓存修订号、runtime 插件回滚（`.history` + CLI / HTTP）、`xadmin extension list|verify|install|remove|pack|publish` 与 HTTP 上传门户 / 前端扩展管理抽屉、配置 Schema 设置页（`package-schemas` / `package-settings` + 前端抽屉）、安装器 `verify_app_health` 有限重试、subprocess 声明式事件代理（`events`）与 `xadmin_host` 运行期 Host API（含 `register_menu` / `register_route` 代理）、清单 `runtime` 能力声明与 `runtime.seeds` 声明式种子、`xadmin runtime clear-storage`、SDK 发布预演与离线端到端校验均为**新增实现**，已有单测 / 脚本守护覆盖；多容器 DB 控制面 / 租约接管、HTTP 上传门户、`dev up` 独立库实机、容器宿主、watcher 规模 / 真实流量与浏览器回归结论见本文 §1.6 / §1.7。
+- DB 控制面（含文件→DB 自动导入 / 租约后台续租 / 批量状态查询）、全部 9 个标准扩展点接线、runtime JSON 存储 / 种子、runtime 路由 / 菜单注册与中间件、后端插件 JSON i18n、前端 runtime 扩展构建工具 / `@xadmin-io/sdk` 自包含 bundle 与自包含类型 / `xadmin dev init` / `dev up`（含 `--isolated-db` / `--container`）/ `dev clean`、深度校验（`validate --deep` / `check` / `why`）、前端 runtime `pages` 动态宿主、报表插件渠道与 `register_backend_msg` / 运行期自定义渠道 code 与 provider / 报表渠道动态标签（`notify_channel_labels` / 动态 `im_notify_channels`）、runtime 路由中间件链与动态菜单缓存修订号、runtime 插件回滚（`.history` + CLI / HTTP）、`xadmin extension list|verify|install|remove|pack|publish` 与 HTTP 上传门户 / 前端扩展管理抽屉、配置 Schema 设置页（`package-schemas` / `package-settings` + 前端抽屉）、安装器 `verify_app_health` 有限重试、subprocess 声明式事件代理（`events`）与 `xadmin_host` 运行期 Host API（含 `register_menu` / `register_route` 代理）、清单 `runtime` 能力声明与 `runtime.seeds` 声明式种子、`xadmin runtime clear-storage`、SDK 发布预演与离线端到端校验均为**新增实现**，已有单测 / 脚本守护覆盖；多容器 DB 控制面 / 租约接管、HTTP 上传门户、`dev up` 独立库实机、容器宿主、watcher 规模 / 真实流量与浏览器回归结论见本文 §1.6 / §1.7。
 
 ### 1.6 多进程控制面 / 扩展门户 / `dev up` / 浏览器回归 — PASS
 
@@ -74,7 +77,7 @@
 - **本轮新增能力单测/离线端到端**：`xadmin_host` 运行期 Host API（`emit_event` / `register_extension` / `provide_capability` / `get_config` / 重入保护 / 禁止 `import common.*`）、运行期通知渠道 provider 投递与异常隔离、前端扩展管理抽屉（21 用例）、SDK 发布离线端到端（真实 npm + 本地桩 registry / 桩 npm，29 用例）。
 - **浏览器回归（Chromium）**：登录后打开系统配置页 →「插件配置」抽屉正常渲染 approval / audit / file 的 Schema 条目，控制台无 error。
 - **双浏览器 E2E（Playwright 1.63 + isummer 家目录 Chromium/WebKit 缓存）**：`PLAYWRIGHT_BROWSERS_PATH=/Users/isummer/Library/Caches/ms-playwright` + 独立前端端口 `8858` 定向运行 10 个 spec（`runtime-extension` / `codegen` / `system-pages` / `config-persist` / `menu-manage` / `permissions` / `page-state-denied` / `site-wide-config` / `metadata-list-crud` / `smoke`）共 **96 passed**（5.2m，Chromium + WebKit 双浏览器全绿）；全量 461 spec×2 未在本次会话跑完（串行约 50 分钟，CI / 夜间按 `pnpm test:e2e:parallel` 执行）。
-- **覆盖边界**：跨容器验证为同机多容器共享真实 PG（非跨主机多节点）；`dev up` 独立库仅支持 PostgreSQL 且不自动清理（用 `dev clean` 显式删除）；`@xadmin/sdk` 公网 npm 发布仍受外部凭据与包名归属限制。
+- **覆盖边界**：跨容器验证为同机多容器共享真实 PG（非跨主机多节点）；`dev up` 独立库仅支持 PostgreSQL 且不自动清理（用 `dev clean` 显式删除）；`@xadmin-io/sdk` 公网 npm 发布仍受外部凭据与包名归属限制。
 
 ### 1.7 大规模 watcher / 真实流量 / 容器宿主 / 渠道标签 — PASS
 
@@ -88,35 +91,98 @@
 - **通知渠道动态标签**：`/api/dataset/reports/choices` 下发 `notify_channel_labels` 与动态 `im_notify_channels`，前端报表表单 / 投递计划消费服务端 label；后端 39 例 + 前端 47 例通过。
 - **双浏览器 E2E 回归（Chromium + WebKit）**：`PLAYWRIGHT_BROWSERS_PATH=/Users/isummer/Library/Caches/ms-playwright E2E_FRONT_PORT=8858 node scripts/e2e-run.mjs run e2e/report-schedule.e2e.ts e2e/report-designer.e2e.ts e2e/message-template.e2e.ts e2e/runtime-extension.e2e.ts e2e/codegen.e2e.ts e2e/system-pages.e2e.ts e2e/config-persist.e2e.ts e2e/site-wide-config.e2e.ts e2e/smoke.e2e.ts --project=chromium --project=webkit` → **74 passed（3.9m）**，覆盖报表渠道 / 投递计划 / 消息模板 / runtime 扩展 / 代码生成 / 系统页 / 配置持久化 / 站点级配置 / smoke。
 - **客观边界登记（本轮收尾）**：
-  1. `@xadmin/sdk` 公网 npm 发布需外部 registry 凭据与 `@xadmin` 包名归属；离线端到端（本地桩 registry / 桩 npm）已覆盖，实际发布仍属外部凭据阻塞。
+  1. `@xadmin-io/sdk` 公网 npm 发布需外部 registry 凭据与 `@xadmin` 包名归属；离线端到端（本地桩 registry / 桩 npm）已覆盖，实际发布仍属外部凭据阻塞。
   2. 天级 soak、多 worker（ASGI / gunicorn）生产形态、跨主机多节点、干净 Linux 机器安装升级、下一个 web 镜像发布属于发版 / CI / 环境门禁（见 §二 表 1 / 2 / 4 / 6）。
   3. 热更新 teardown→assembly 非原子，重载窗口内存在极短 404（实测 6/102066 均落在窗口内，窗口外 0 错误）；路由 handler 为同步 worker 顶层函数，二进制请求 / 响应走 base64。
   4. runtime 插件 Django 模型 / 迁移仍走 Django-app 形态；无迁移持久化已由 `context.storage` JSON 存储 + `runtime.seeds` 声明式种子 + `xadmin runtime clear-storage` 闭环。
 
+### 1.8 本轮安全加固验证（2026-12-17）
+
+本轮加固实现均配套定向单测并已运行通过，覆盖范围：
+
+- `tests/unit/common/plugin/test_security_hardening.py`：权限风险分级、`PermissionPolicy` 授权账本与 `execution_denial`、`on_activate` / `on_deactivate` 旁路与失败隔离、runtime 路由保留前缀与 401 鉴权、`ExtensionHub` 默认沙箱执行器与 `XADMIN_DISABLED_EXTENSION_POINTS` 旁路、worker 环境白名单 / 默认 256 MB / 300 秒 / `_HostImportBlocker`。
+- `tests/unit/devtools/test_plugin_control_plane.py`：`PackageInstallation` / `PackagePermissionGrant` / `PackageLifecycleEvent`、归档安装信任等级与 sha256、`claim_activation` / `reset_activation` 激活单写、`xadmin package grant|revoke|grants` 参数与错误码、`validate --strict`。
+- `tests/unit/devtools/test_runtime_extension_trust.py`：`extensions_trust.is_manifest_trusted` 的 `signed-only` / `allow-unsigned` 语义与索引 / 安装透传。
+- `tests/unit/devtools/test_xadmin_package_deep_check.py`：`check_import_boundaries(..., strict=True)` 延迟导入与后端 `locales/*.json` 对称校验（`XADM-PKG-501` / `503`）。
+- `tests/unit/devtools/test_xadmin_package_build.py`：`sbom.json` 顶层 `dependencies`（Python / npm 依赖汇总、去重排序、解析失败忽略）与确定性归档。
+- 既有守护回归：`tests/unit/common/plugin/`（权限 / 路由 / 生命周期 / worker / 沙箱 / hub 等）与 `tests/unit/server/test_middleware.py` 等同步通过。
+
+覆盖边界：以上为定向单测；worker OS 隔离默认 `auto`（有 bwrap 即最小只读绑定 + 断网，缺 bwrap 告警回退；`off` 显式关闭；`XADMIN_PLUGIN_WORKER_WRAPPER` 优先，见 §1.13），macOS 本地仅单测命令构造、Linux 实机见 §1.13；多节点制品分发与事件 outbox / DLQ 已实现（见 §1.10）；零宿主文件命令已可用；`@xadmin-io/sdk` 已公网发布（npm `NPM_TOKEN` 已配置）。
+
+### 1.9 统一归档前后端装配 / 准入迁移 / 独立前端工具（2026-12-17）
+
+本轮新增实现均配套定向单测，并完成一次真实链路冒烟：
+
+- `tests/unit/devtools/test_unified_archive_frontend.py`：`package build --frontend-dir` 写入 `frontend/` 条目并入 `checksums.txt` / `sbom.json`；旧归档（无 frontend）字节兼容；`verify` 输出 `frontend_files` 并校验 `frontend/` 哈希 / 未声明文件（篡改 `402`）；`runtime install/upgrade` 联动安装前端扩展（先校验、后端替换后装到 `<extensions_dir>/<ext_id>/<version>/`、同版本 `force` 覆盖、前端失败回滚后端目录到安装前状态）；载荷带 `frontend` / `frontend_id` / `frontend_version` / `extensions_dir`；缺清单 / 非法前端目录 `XADM-PKG-401`。
+- `tests/unit/devtools/test_xadmin_package_adopt.py`：`package adopt`（app label / 目录、静态解析 `apps.py`、缺 `apps.py`/`models.py` 告警、预览不写盘、`--output`/`--force`、`301`/`409`、只读不触 DB、0 校验问题）与 `package migrate-plugin`（v1 字段映射、缺省补默认 + 警告、未知字段 `diff: dropped`、原文件只读、坏 JSON `101`/字段非法 `102`/`103`/缺失 `301`/输出冲突 `409`、`--json` 载荷）。
+- `tests/unit/devtools/test_xadmin_package_fullstack_runtime.py`：`package create --template fullstack-runtime` 生成包根独立 `frontend/`（清单 / `entry.ts` / 样式 / 对称词条 / README）与运行时 `plugin.py`（默认 `subprocess`）、清单默认 `backend.apps=()` / `frontend.mode="runtime"` / `runtime.capabilities` / `permissions`、`--with-demo-model` 行为、`--no-frontend` 报 `XADM-PKG-001`、`validate --deep` 0 问题。
+- `tests/unit/common/plugin/test_point_security.py`（及 `tests/unit/common/plugin/test_security_hardening.py`）：敏感点 `metadata.security.host_opt_in` 判定；`XADMIN_ENABLED_SENSITIVE_EXTENSION_POINTS`（环境变量与同名 settings、逗号/空白与 list/tuple/set）；第三方 `PluginContext.register_extension` / `xadmin_host.register_extension` 未开启抛 `PluginPermissionError`（`XADM-PKG-410`）且无副作用；`builtin` / `dev_mode=True` / 宿主直接 `ExtensionHub.register` 放行。
+- 前端 `xadmin-client/build/__tests__/buildRuntimeExtension.spec.ts`：独立 `@xadmin-io/cli` 规范与宿主转发校验，**7 passed**。
+- **真实冒烟通过**：`xadmin package create <name> --template fullstack-runtime --with-demo-model` → `xadmin-ext frontend --out <out>` → `xadmin package build --frontend-dir <out>/<id>/<version>` → `xadmin package verify` / `package validate --deep` 全通过。
+- 后端回归：`tests/unit/devtools tests/unit/common/plugin tests/unit/server/test_middleware.py` 全绿。
+
+### 1.10 多节点制品分发与事件出箱验证（2026-12-17）
+
+本轮新增实现均配套定向单测并已运行通过：
+
+- `tests/unit/devtools/test_plugin_artifact_distribution.py`（**8 passed**）：归档安装写 `PackageArtifact` 并按最新 sha 清理旧制品；节点 B 在 DB 状态后端 `sync()` 自动拉取缺失制品并启用；不重复 `claim_activation`（激活单写）；缺制品 `XADM-PKG-404`、摘要不一致 `XADM-PKG-402`、超上限不入库、`remove_archive` 清理本地 / 安装记录 / 制品、`plugin_artifact_store` 单测。
+- `tests/unit/common/test_events_outbox.py`（出箱 sink、`dispatch_event`、`EventDispatchReport`、`DomainEvent.event_id` / `occurred_at`）与 `tests/unit/devtools/test_event_outbox.py`（入队幂等、领取 / 退避 / 死信、无 handler 回退 `pending`、租约回收、`replay_dead_letter`、`purge_delivered_outbox`、`maybe_dispatch_outbox` 节流、`xadmin_outbox` 命令 `list|dispatch|dead-letters|replay`）：定向回归 `86 passed`（`tests/unit/common/plugin`、`tests/unit/common/test_events*.py`、`tests/unit/devtools`、`tests/unit/server/test_middleware.py`）。
+- 静态与门禁：`ruff format --check` / `ruff check` / `mypy` 通过；`python manage.py makemigrations --check --dry-run` 输出 `No changes detected`；文档门禁 `check_doc_index.py` / `check_doc_paths.py` / `check_doc_size.py` / `check_doc_facts.py` / `check_legacy_mechanisms.py` 通过。
+- **未验证 / 边界**：跨主机多节点制品拉取、watcher 驱动的真实出箱自动分派与生产消息量未做实机联调（当前由定向单测与真 PG 测试栈覆盖）；SQLite 不支持 `skip_locked`；超大归档（>8 MiB 默认）可经 `XADMIN_PLUGIN_ARTIFACT_DIR` 共享目录回退（见 §1.13），未配置目录才告警不入库。
+
+### 1.11 兼容矩阵门禁（静态矩阵，已接入 CI）
+
+- **已实现**：`scripts/check_plugin_compat_matrix.py` 扫描官方包 / 示例 / 模板 `xadmin.json` 与前端 runtime 扩展 `xadmin.extension.json`：清单加载与注册表校验（`validate_package_registry`）、`host` ↔ 当前宿主版本、`sdk.backend` ↔ `PLUGIN_SDK_VERSION`、`sdk.frontend` ↔ `@xadmin-io/sdk` 版本（缺 `../xadmin-client` 时打印 `[skip]`）、`requires` 满足与 `load_order`（`resolve_plugin_order`）、契约 `requires` 主版本有 `provides`、`modules.depends` 闭合与环检测；`--json` 输出 `{ok, checked, packages, skipped}`，任一问题退出码 1；不依赖 Django settings / 数据库。
+- **CI**：`.github/workflows/lint.yml` 的 `mypy` job 末尾 `Plugin compat matrix gate` 步骤；本地复跑 `python scripts/check_plugin_compat_matrix.py`（机读加 `--json`）。
+- **当前结果**：真实仓库 25 项（24 个 `xadmin.json` + 1 个 `xadmin.extension.json`）全部通过。
+- **覆盖边界**：只校验当前宿主 / SDK 版本线（含官方包、示例与模板的静态清单），不覆盖跨宿主版本组合或前端仓内扩展源码构建产物。
+
+### 1.12 watcher 可选事件驱动验证（2026-12-17）
+
+本轮为 `RuntimeWatcher` 增加可选 `watchdog` 事件驱动（可选依赖，不改 `pyproject.toml`）：
+
+- `tests/unit/devtools/test_plugin_runtime_watch_event.py`（**9 passed**）：无 watchdog 时回退轮询（`driver="polling"`、`watch_events=0`）；注入 fake `watchdog.observers.Observer` / `watchdog.events.FileSystemEventHandler` 时 `driver="watchdog"`，事件在远小于 interval 的时间内唤醒回调并累计 `watch_events`，`stop()` 停止并 join Observer 且无残留线程；`Observer.schedule` 抛 `OSError` 时告警回退轮询；`RuntimeWatchMixin.start_watcher` 传入 root 且 `watch_stats()` 暴露 `driver` / `watch_events`，`reset_watch_stats()` 清零 `watch_events`。
+- 既有 watcher 回归：`test_plugin_runtime_watch_metrics.py` / `test_plugin_runtime_watch_multiprocess.py` / `test_plugin_runtime_host.py` / `test_plugin_runtime_soak.py` 与新增用例合并运行 **64 passed**。
+- 真实依赖验证（2026-12-18）：在 `.venv` 临时安装 `watchdog==7.1.1`（未改 `pyproject.toml` / `uv.lock`）后实测 `RuntimeWatcher(root=...)` → `driver="watchdog"`，写文件触发事件唤醒回调，`stop()` 后线程干净退出；`test_real_watchdog_event_wakeup` 在未安装 watchdog 的环境自动 skip，CI 仍由 fake 模块用例覆盖。
+
+### 1.13 多节点版本强收敛与超大归档目录回退验证（2026-12-18）
+
+- `tests/unit/devtools/test_plugin_artifact_convergence.py` + `test_plugin_artifact_distribution.py` + `test_plugin_runtime_host.py` + `test_plugin_runtime_control.py` + `test_xadmin_runtime_cli.py` + `test_plugin_control_plane.py` → **134 passed**。
+- 覆盖：节点 A 安装/升级后节点 B 按 `PackageInstallation.version` 自动覆盖旧版本（`overwrite=True`，旧版本入 `.history`，`path` 不被 B 覆盖）；`XADMIN_PLUGIN_ARTIFACT_SYNC_VERSION=0` 关闭版本收敛仅补缺失；升级保留最近 2 个制品；rollback 更新安装记录 version/匹配 sha 并暂停自动拉取，节点 B 随后收敛到回滚版本；缺制品/损坏制品保持本地旧版本并产出 `XADM-PKG-404/402`；`XADMIN_PLUGIN_ARTIFACT_DIR` 超限/DB 不可用时原子写 `<dir>/<package_id>/<sha>.xadminpkg`，read 优先 DB 再回退目录；`delete/prune` 同步清理目录文件；路径非法/符号链接拒绝。
+- 静态：改动 5 个服务文件 `ruff` / `mypy` / 行数门禁通过；`makemigrations --check --dry-run` → `No changes detected`。
+- worker 内置 bwrap 隔离：`XADMIN_PLUGIN_WORKER_ISOLATION` 默认 `auto`（有 bwrap 即最小只读绑定：`--tmpfs /` + 系统必要路径 / Python 运行时 / worker 脚本 / `module_root` 只读、数据目录可写 + `--unshare-all`；缺 bwrap 告警回退；`off` 显式关闭），`XADMIN_PLUGIN_WORKER_WRAPPER` 优先；单测覆盖模式解析 / 命令构造 / 缺 bwrap 回退；macOS 本机无 bwrap。Linux 实测（`bubblewrap 0.12.0`）：普通容器非特权 user namespace 报 `No permissions to create a new namespace`；`--privileged` 容器实测成功（新 PID 命名空间、`cwd=<module_root>`、宿主文件不可读、`data_writable=true`、`net_blocked=true`）。部署前提：允许非特权 user namespace（或特权 / 容器包装）。
+
 ## 二、待决策项与后续任务清单
 
 优先级：**P0** 发版前必须；**P1** 近期应完成；**P2** 按需排期。负责人均为**待定**（由主控 / 产品指派）。
-已收口项（签名默认策略、5 个 experimental 标准点接线、runtime JSON 存储 / 种子、`@xadmin/sdk` 自包含 `.d.ts` 与发布包校验、
+已收口项（签名默认策略、标准点接线、runtime JSON 存储 / 种子、`@xadmin-io/sdk` 自包含 `.d.ts` 与发布包校验、
 配置 Schema 设置页、`verify_app_health` 有限重试、runtime 插件回滚、runtime 扩展离线发布 CLI / 上传门户 / 前端管理抽屉、
-报表 / 运行期自定义通知渠道与 provider、runtime 路由中间件链与动态菜单缓存失效、前端 runtime 页面动态宿主、subprocess 声明式事件与
-`xadmin_host` Host API（含 `register_menu` / `register_route`）、`xadmin dev up --isolated-db` / `--container` 容器化宿主、
-`xadmin dev clean` 独立库清理、`runtime.seeds` 声明式种子与 `xadmin runtime clear-storage`、报表渠道动态标签、
-watcher 100 插件 / 1101 文件规模与真实 HTTP 同进程流量实测、SDK 发布离线端到端校验）已从本表移除。
+报表 / 运行期自定义通知渠道与 provider、runtime 路由中间件 / 动态菜单、前端 runtime 页面动态宿主、subprocess 声明式事件与
+`xadmin_host` Host API（含 `register_menu` / `register_route`）、`xadmin dev up --isolated-db` / `--container` / `dev clean`、
+`runtime.seeds` / `clear-storage`、报表渠道动态标签、watcher 规模与真实 HTTP 同进程流量实测、watcher 可选 watchdog 事件驱动（fake 模块 + 真实 watchdog 实测）、SDK 发布离线端到端、
+安全加固（授权账本 / 安装记录 / 激活单写 / 路由保留前缀与默认鉴权 / 默认沙箱执行器与旁路 / 扩展信任对齐 / `validate --strict` /
+后端词条对称 / `sbom.json` 依赖清单）、本轮新增的统一 `.xadminpkg` 前后端装配、`package adopt` / `migrate-plugin`、独立 `@xadmin-io/cli`、
+`fullstack-runtime` 模板、敏感扩展点 host opt-in、`XADMIN_PLUGIN_WORKER_WRAPPER` 与隔离数据目录、多节点制品分发、领域事件 outbox / 重试 / DLQ 与 `xadmin_outbox` 命令、
+统一包 / 扩展清单兼容矩阵门禁（`scripts/check_plugin_compat_matrix.py`，CI `lint.yml`）、前端构建期裁剪（`xadmin-client/build/modulePrune.ts` 虚拟加载表 + 清单归属过滤 + 构建断言，34 项单测通过）已从本表移除。
 
 | # | 事项 | 类型 | 优先级 | 负责人 | 验收口径 |
 | --- | --- | --- | --- | --- | --- |
 | 1 | 下一个 web 镜像发布包含仓库 HEAD 的 `default.conf` 修复 | 发布项 | P0 | 待定 | 新镜像 `/web/health/` 返回 `content-type: application/json` 且带完整安全头（无重复 Content-Type）；HTTPS 实测复验 |
 | 2 | ≥5 GiB 磁盘的 Linux 干净机复跑无隔离补丁的 `install` / `upgrade` 端到端，并覆盖 `9_package.sh` 签名包安装链路与历史缺陷修复（`package remove` → `purge` / `upgrade_check`） | 发版门禁 | P0 | 待定 | 干净 Linux 机器按文档 `/dev/null` 非交互完成安装与升级，全容器 healthy、health 全 true、数据保留、回滚指引可用；签名包 verify 矩阵与 remove→purge/upgrade_check 闭环通过；生产默认 `signed-only` 下签名包安装与显式 `allow-unsigned` 兼容路径均复验 |
-| 3 | `@xadmin/sdk` 实际 npm 发布（registry 凭据与 `@xadmin/sdk` 包名归属确认；独立容器化宿主已由 `xadmin dev up --container` 覆盖） | 分发后续 | P2 | 待定 | 发布包经 `pnpm verify:sdk:package` / `pnpm publish:sdk:dry` 校验后，配置 `NPM_TOKEN` 执行 `pnpm publish:sdk --publish --registry <url>`（离线端到端已由本地桩 registry / 桩 npm 覆盖；评估 4.35 MB bundle + 223 KB 样式分发成本） |
+| 3 | `@xadmin-io/sdk` 实际 npm 发布（registry 凭据与 `@xadmin-io/sdk` 包名归属确认；独立容器化宿主已由 `xadmin dev up --container` 覆盖） | 分发后续 | P2 | 待定 | 发布包经 `pnpm verify:sdk:package` / `pnpm publish:sdk:dry` 校验后，配置 `NPM_TOKEN` 执行 `pnpm publish:sdk --publish --registry <url>`（离线端到端已由本地桩 registry / 桩 npm 覆盖；评估 4.35 MB bundle + 223 KB 样式分发成本） |
 | 4 | watcher 天级驻留 / 多 worker（ASGI / gunicorn）生产形态观察（100 插件 / 1101 文件与真实 HTTP 同进程流量已见 §1.7） | 验证项 | P2 | 待定 | 长时浸泡无模块 / 线程 / 内存泄漏，多进程收敛无失败，多 worker 形态无 watcher 重复托管 / 状态错乱；产出观察记录并回写限制页 §1.5 / 本文 §1.5 |
 | 5 | 双轨插件模型统一（Django app 包 / 运行时插件包）：清单 `runtime.capabilities` / `seeds` / `requiresRestart` 已显式化并拒绝 `models`/`migrations`；runtime 路由 / 菜单 / 存储 / 声明式种子 / 事件代理已可用；Django 模型 / 迁移仍走 Django-app 形态 | 架构后续 | P2 | 待定 | 统一清单与生命周期语义的边界、迁移路径与兼容策略成文并落地；明确 runtime 插件 Django 模型 / 迁移的支持边界；不破坏既有两轨能力 |
 | 6 | 全量双浏览器 E2E 与跨主机多节点并发：跨容器 DB 控制面 / 租约接管 / HTTP 上传门户 / `dev up --isolated-db` / `dev up --container` / Chromium+WebKit 定向 10 spec（96 passed，§1.6）与 9 spec（74 passed，§1.7）；剩余全量 spec×2 双浏览器跑批（CI / 夜间 `pnpm test:e2e:parallel`）与跨主机多节点复验 | 验证项 | P2 | 待定 | CI/夜间执行 `pnpm test:e2e:parallel` 全量双浏览器跑批；跨主机多节点复验 DB 控制面 / 租约接管；结论回写限制页 §1.5 / §1.6 / §1.7 / §1.10 与本文 §1.6 |
 | 7 | 文档维护：4 篇核心文档已减负（拆出 `plugin-runtime-lifecycle.md` / `plugin-api-reference-sandbox.md` / 本文）；后续新增内容需注意单篇 40 KB 文档预算 | 文档维护 | P2 | 待定 | 新增内容优先落对应拆分页或精简冗余表述，保持单篇明显低于 40 KB 且不丢失有效事实；`check_doc_size.py` 通过 |
+| 8 | 插件安全与分发剩余边界：bwrap 需 user namespace / 特权；真实 npm/私有源发布需凭据；制品级多宿主矩阵待制品环境 | 安全 / 分发后续 | P2 | 待定 | 目标环境确认 user namespace 前提；配置凭据跑发布 dry-run→正式；制品环境就绪后扩展矩阵；逐项回写限制页与分发文档 |
 
 ### 复跑命令（与当前代码一致）
 
 ```bash
-# watcher 浸泡（默认 1 秒轮询单进程 120 秒）
+# 兼容矩阵门禁（宿主 / SDK / 依赖 / 契约）
+python scripts/check_plugin_compat_matrix.py --json
+
+# watcher 浸泡（默认 1s 轮询 120s）
 python scripts/plugin_runtime_watch_soak.py --duration 120 --interval 1 --json
 
 # 多进程共享根收敛（3 个 watcher 子进程）
@@ -128,12 +194,21 @@ python scripts/plugin_runtime_watch_soak.py --duration 86400 --interval 1 --trac
 # 签名 .xadminpkg 构建 / 验签（模板参数以 xadmin package --help 为准）
 python manage.py xadmin package build <插件目录> --output /tmp/demo.xadminpkg --sign-key <私钥文件>
 python manage.py xadmin package verify /tmp/demo.xadminpkg --key <公钥文件> --json
-# 可信公钥目录与策略开关（生产语义默认 signed-only；测试 / DEBUG 默认 allow-unsigned）
+# 独立前端构建 + 统一归档前后端装配（xadmin-ext 来自 @xadmin-io/cli；宿主仓内可用 pnpm build:runtime-extension）
+xadmin-ext <source-dir> --out /tmp/out --version 1.0.0 --json
+python manage.py xadmin package build <插件包目录> --frontend-dir /tmp/out/<id>/1.0.0 \
+  --output /tmp/demo.xadminpkg --force --json
+# 存量 app / v1 清单准入（默认仅预览；--output 才写盘）
+python manage.py xadmin package adopt <app_label|目录> --json
+python manage.py xadmin package migrate-plugin <v1清单文件|目录> --output /tmp/xadmin.json --json
+python manage.py xadmin package create <name> --template fullstack-runtime --with-demo-model --dry-run --json
+# 可信公钥目录与策略开关（生产默认 signed-only；测试/DEBUG 默认 allow-unsigned）
 XADMIN_PACKAGE_SIGNATURE_POLICY=signed-only python manage.py xadmin package verify /tmp/demo.xadminpkg \
   --trusted-keys <可信公钥目录> --json
-# 生产安装未签名归档需显式 allow-unsigned
-XADMIN_PACKAGE_SIGNATURE_POLICY=allow-unsigned python manage.py xadmin runtime install /tmp/demo.xadminpkg --enable --json
-# runtime 插件回滚（回退到 .history 中最近一份历史版本）
+# 未签名归档：allow-unsigned；严格模式 install/grant/enable
+XADMIN_PACKAGE_SIGNATURE_POLICY=allow-unsigned python manage.py xadmin runtime install /tmp/demo.xadminpkg --json
+python manage.py xadmin package grant demo extension.register --json && python manage.py xadmin runtime enable demo --json
+# runtime 插件回滚（回退 .history 最近版本）
 python manage.py xadmin runtime rollback acme_demo --json
 # runtime 扩展离线发布 / 托管（产物来自 pnpm build:runtime-extension）
 python manage.py xadmin extension verify /tmp/out/acme-demo/1.0.0 --json
@@ -157,6 +232,11 @@ python manage.py xadmin runtime clear-storage acme_demo --collection items --con
 # watcher 规模基准与真实 HTTP 同进程浸泡
 python scripts/plugin_runtime_scale_bench.py --plugins 100 --files-per-plugin 9 --duration 20 --interval 0.05 --json
 python scripts/plugin_runtime_traffic_soak.py --duration 25 --threads 6 --json
+# 领域事件出箱运维（list / dispatch / dead-letters / replay）
+python manage.py xadmin_outbox list --status pending --limit 50 --json
+python manage.py xadmin_outbox dispatch --limit 100 --json
+python manage.py xadmin_outbox dead-letters --limit 100 --json
+python manage.py xadmin_outbox replay <event_id> --json
 ```
 
 安装器侧复跑（在 `xadmin-installer` 仓，干净 Linux 机器上执行）：

@@ -3,30 +3,18 @@
 """环境自检（doctor）：一条命令给出「可启动 + 可扩展」所需的全部检查与修复命令。
 
 检查项（只读，不修改任何数据）：
-1. 配置与密钥：SECRET_KEY 来源（显式 / 自动生成）与自动密钥文件权限；
-2. 数据库连通；
-3. 大表容量（操作 / 登录 / 文件访问日志与站内消息的行数与体积，对照分区评估阈值；
-   实现在 utils/platform/capacity_doctor.py，非 PostgreSQL 自动跳过）；
-4. Redis 缓存读写 + 持久化档位（appendonly，条目实现在 utils/platform/ops_doctor.py：
-   该实例同时是 Celery broker，AOF 关闭时崩溃丢消息窗口为分钟级，只告警不判失败）；
-5. 周期任务调度存活（同上模块：beat 停摆会让全部周期任务——含 Webhook 重试兜底
-   扫描——静默停跑，最近一次调度超 1 小时或从未调度即告警）；
-6. 语言包编译（locale/*/LC_MESSAGES/*.mo 缺失或过期 → 界面回退英文）；
-7. 权限点缺口（代码路由 ↔ 库内权限点，非超管 403 的根因）；
+1. 配置与密钥：SECRET_KEY 来源（显式 / 自动生成）与自动密钥文件权限；2. 数据库连通；
+3. 大表容量（操作 / 登录 / 文件访问日志与站内消息的行数与体积，对照分区评估阈值；实现在 utils/platform/capacity_doctor.py，非 PostgreSQL 自动跳过）；
+4. Redis 缓存读写 + 持久化档位（appendonly，条目实现在 utils/platform/ops_doctor.py：该实例同时是 Celery broker，AOF 关闭时崩溃丢消息窗口为分钟级，只告警不判失败）；
+5. 周期任务调度存活（同上模块：beat 停摆会让全部周期任务——含 Webhook 重试兜底扫描——静默停跑，最近一次调度超 1 小时或从未调度即告警）；
+6. 语言包编译（locale/*/LC_MESSAGES/*.mo 缺失或过期 → 界面回退英文）；7. 权限点缺口（代码路由 ↔ 库内权限点，非超管 403 的根因）；
 8. 内置种子（平台层 ``loadjson/`` + 各应用 ``seeds/``：清单/归属/引用，未注册应用告警）；
-9. 包注册表（可发现包清单的注册表级校验：字段 / 冲突 / 依赖 / 契约 / 环；
-   实现在 utils/platform/package_doctor.py，不访问数据库）；
-10. 模块裁剪配置（config.yml 的 MODULE_PRESET / MODULE_ENABLE / MODULE_DISABLE 有效性，
-   含停用模块的周期任务条目残留——重启后由启动期对账自动清理）；
-11. 安全基线三态（CSRF_REQUIRE_ORIGIN / SECURITY_HTTPS_ENABLED / CSP_MODE：默认宽松档只告警）；
-12. 前端契约镜像（contract/schema ↔ docs/schema；单仓检出自动跳过）；
-13. 前后端版本一致性（server/const.py ↔ xadmin-client/package.json；单仓检出自动跳过）。
-
+9. 包注册表（可发现包清单的注册表级校验：字段 / 冲突 / 依赖 / 契约 / 环；实现在 utils/platform/package_doctor.py，不访问数据库）；
+10. 模块裁剪配置（config.yml 的 MODULE_PRESET / MODULE_ENABLE / MODULE_DISABLE 有效性，含停用模块的周期任务条目残留——重启后由启动期对账自动清理）；
+11. 安全基线三态（CSRF_REQUIRE_ORIGIN / SECURITY_HTTPS_ENABLED / CSP_MODE：默认宽松档只告警）与运行时插件安全摘要（严格模式 / 签名策略 / worker 隔离；严格关闭且非测试环境时告警）；
+12. 前端契约镜像（contract/schema ↔ docs/schema；单仓检出自动跳过）；13. 前后端版本一致性（server/const.py ↔ xadmin-client/package.json；单仓检出自动跳过）。
 `--plugin <id>` 只跑第 14 项并退出：
-14. 第三方插件清单（xadmin.json 可解析 / 字段与 host 兼容 / app 可导入 / 已进
-    settings.XADMIN_APPS / 迁移已应用 / 种子目录存在 / 前端扩展就位 / 契约声明一致；
-    实现在 utils/platform/plugin_doctor.py）。
-
+14. 第三方插件清单（xadmin.json 可解析 / 字段与 host 兼容 / app 可导入 / 已进 settings.XADMIN_APPS / 迁移已应用 / 种子目录存在 / 前端扩展就位 / 契约声明一致；实现在 utils/platform/plugin_doctor.py）。
 退出码：存在失败项返回 1（可用于 CI）；仅警告返回 0。
 
 用法：
@@ -103,6 +91,13 @@ class Command(BaseCommand):
         report_beat_schedule(self._report)  # 周期调度存活（beat 停摆可发现）：同上
         self._check_captcha_risk()
         report_security_posture(self._report)  # 安全基线三态：条目实现在 utils/platform/security_doctor.py
+        try:
+            from devtools.contracts import runtime_security_findings
+
+            for item in runtime_security_findings():
+                self._report(PASS if item["level"] == "pass" else WARN, item["name"], item["detail"], item.get("fix"))
+        except Exception as exc:  # noqa: BLE001 自检：运行时插件安全摘要读取失败转告警
+            self._report(WARN, "插件运行时安全", f"读取安全摘要失败（跳过）：{exc}")
         self._check_ai_declarations()
         self._check_frontend_contract()
         self._check_version_sync()

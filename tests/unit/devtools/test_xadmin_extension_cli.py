@@ -387,7 +387,7 @@ class TestInstallListRemove:
         assert payload["problems"][0]["code"] == "XADM-PKG-403"
         assert not (extensions_dir / "acme-demo").exists()
 
-    def test_signed_install_and_list_trust_status(self, tmp_path):
+    def test_signed_install_and_list_trust_status(self, tmp_path, monkeypatch):
         private_key, keys_dir = _keypair(tmp_path)
         extensions_dir = tmp_path / "extensions"
         built = _write_built(tmp_path / "build", sign_key=private_key)
@@ -423,6 +423,7 @@ class TestInstallListRemove:
         )
         assert code == 0, stderr
 
+        monkeypatch.setenv("XADMIN_PACKAGE_SIGNATURE_POLICY", "signed-only")
         code, stdout, _stderr = _run("extension", "list", "--dir", str(extensions_dir), "--json")
         entries = {item["id"]: item for item in _assert_single_json(stdout)["extensions"]}
         assert entries["acme-demo"]["trust"] == "trusted"

@@ -51,7 +51,7 @@ def test_example_manifest_passes_validation_and_declares_security_fields():
     assert manifest.id == PACKAGE_ID
     assert manifest.kind == "third-party"
     assert manifest.version == "0.1.0"
-    assert manifest.host == ">=5.1,<6"
+    assert manifest.host == ">=6.0,<7"
     assert manifest.sdk_backend == ">=1,<2"
     assert set(manifest.permissions) == {"service.register", "extension.register", "event.subscribe"}
     assert manifest.sandbox.mode == "inprocess"

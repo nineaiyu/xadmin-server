@@ -31,7 +31,7 @@ from __future__ import annotations
 
 import threading
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from common.core.package import (
     MANIFEST_FILENAME,
@@ -43,12 +43,20 @@ from common.core.package import (
     validate_package_manifest,
 )
 from common.core.plugin.dependencies import resolve_plugin_order
-from common.core.plugin.lifecycle import PluginRuntimeManager, PluginState, get_plugin_manager
+from common.core.plugin.lifecycle import PluginRuntimeManager, PluginState
 from common.core.plugin.permissions import PermissionPolicy
 from common.plugin_sdk import PLUGIN_SDK_VERSION
 from common.utils import get_logger
+from devtools.services.plugin_control_plane import sync_installations
+from devtools.services.plugin_runtime_activation import RuntimeActivationMixin
 from devtools.services.plugin_runtime_archive import RuntimeArchiveMixin
-from devtools.services.plugin_runtime_control import ensure_file_state_imported, resolve_state_backend
+from devtools.services.plugin_runtime_artifacts import RuntimeArtifactsMixin
+from devtools.services.plugin_runtime_control import (
+    _db_unavailable_reason,
+    ensure_file_state_imported,
+    resolve_state_backend,
+)
+from devtools.services.plugin_runtime_integrity import RuntimeIntegrityMixin
 from devtools.services.plugin_runtime_ops import RuntimeOpsMixin
 from devtools.services.plugin_runtime_query import RuntimeQueryMixin
 from devtools.services.plugin_runtime_startup import (
@@ -78,6 +86,7 @@ from devtools.services.plugin_runtime_store import (
     WATCH_ENV as WATCH_ENV,
 )
 from devtools.services.plugin_runtime_watch import RuntimeWatchMixin, new_watch_stats
+from devtools.services.plugin_trust_policy import default_runtime_manager
 
 logger = get_logger(__name__)
 
@@ -115,9 +124,12 @@ def _dedupe_problems(problems: list[Problem]) -> list[Problem]:
 
 
 class RuntimePluginHost(
+    RuntimeActivationMixin,
     RuntimeQueryMixin,
     RuntimeOpsMixin,
     RuntimeArchiveMixin,
+    RuntimeArtifactsMixin,
+    RuntimeIntegrityMixin,
     RuntimeWatchMixin,
 ):
     """线程安全的运行时插件托管宿主（可注入 ``root`` / ``manager`` / ``policy``）。"""
@@ -132,14 +144,20 @@ class RuntimePluginHost(
     ) -> None:
         base = Path(root).expanduser() if root is not None else default_runtime_root()
         self._root = base.resolve() if base.exists() else base
+        self.state_backend = resolve_state_backend(state_backend)
         if manager is not None:
             self._manager = manager
         elif policy is not None:
             self._manager = PluginRuntimeManager(permission_policy=policy)
         else:
-            self._manager = get_plugin_manager()
+            # 同一运行时根 / 状态后端复用管理器（与既有全局管理器语义一致，
+            # 避免同一进程重建 host 时重复加载插件模块）；严格策略在首次创建时固化。
+            self._manager = default_runtime_manager(str(self._root), self.state_backend)
+        self._register_audit_hooks()
+        self._activated_ids: set[str] = set()
+        self._activation_checked: dict[str, int] = {}
+        self._installation_tracking: bool | None = None
         self._lock = threading.RLock()
-        self.state_backend = resolve_state_backend(state_backend)
         self._applied_generation = 0
         self._manifests: dict[str, PackageManifest] = {}
         self._manifest_errors: list[Problem] = []
@@ -156,6 +174,16 @@ class RuntimePluginHost(
             "generation": None,
         }
 
+    def _register_audit_hooks(self) -> None:
+        """向本宿主专属管理器登记生命周期审计回调（幂等；失败仅告警）。"""
+
+        try:
+            from devtools.services.plugin_audit import register_plugin_audit_hooks
+
+            register_plugin_audit_hooks(self._manager)
+        except Exception:  # noqa: BLE001 审计接线失败不得阻断宿主构造与同步
+            logger.warning("登记运行时插件生命周期审计回调失败（已忽略）", exc_info=True)
+
     # ------------------------------------------------------------ 只读属性
 
     @property
@@ -164,7 +192,7 @@ class RuntimePluginHost(
 
     @property
     def manager(self) -> PluginRuntimeManager:
-        return self._manager
+        return cast(PluginRuntimeManager, self._manager)
 
     @property
     def manifests(self) -> dict[str, PackageManifest]:
@@ -282,6 +310,10 @@ class RuntimePluginHost(
 
     def _deactivate_locked(self, package_id: str) -> None:
         status = self._manager.get(package_id)
+        was_enabled = status is not None and status.state is PluginState.ENABLED
+        self._release_activation_locked(package_id)
+        if was_enabled:
+            self._reset_activation_best_effort(package_id)
         if status is None:
             return
         state = status.state
@@ -314,13 +346,35 @@ class RuntimePluginHost(
         for package_id in sorted(self._manager.status_map()):
             if package_id in self._manifests:
                 continue
+            self._release_activation_locked(package_id)
+            self._reset_activation_best_effort(package_id)
             try:
                 self._manager.remove(package_id)
                 removed.append(package_id)
+                self._cleanup_removed_plugin_artifacts_locked(package_id)
             except Exception as exc:  # noqa: BLE001 移除已删除插件失败隔离，继续其余插件
                 self._sync_problems.append(safe_problem(package_id, exc))
                 self._record_watch_failure(f"remove {package_id}: {exc}")
         return removed
+
+    def _sync_installations_locked(self, enabled_ids: set[str], generation: int) -> None:
+        """按控制面对账结果回写已有安装记录的启用态 / 代次 / 错误（仅存在安装记录时）。"""
+
+        if self._installation_tracking is None:
+            self._installation_tracking = self.state_backend == BACKEND_DB or not _db_unavailable_reason()
+        if not self._installation_tracking:
+            return
+        try:
+            errors = {str(item.get("id") or ""): str(item.get("error") or "") for item in self._list_plugins_locked()}
+            sync_installations(
+                enabled_ids,
+                generation,
+                errors,
+                root=str(self._root),
+                known_ids=set(self._manifests),
+            )
+        except Exception as exc:  # noqa: BLE001 安装记录同步失败仅告警
+            logger.warning("同步安装记录状态失败（已忽略）：%s", str(exc))
 
     def _sync_payload_locked(self, removed: list[str]) -> dict[str, Any]:
         plugins = self._list_plugins_locked()
@@ -339,14 +393,25 @@ class RuntimePluginHost(
         }
 
     def sync(self) -> dict[str, Any]:
-        """按依赖顺序对账管理器与状态后端，返回 JSON 友好摘要（含 ``generation``）。"""
+        """按依赖顺序对账管理器与状态后端，返回 JSON 友好摘要（含 ``generation``）。
+
+        归档安装包在加载前复核本地目录完整性（strict 不通过则停用并跳过加载）；
+        DB 控制面代次变化（如授权 / 撤销）时对已启用且已加载的包执行热重载，
+        使新的权限上下文生效，且不重复执行 ``on_activate``。
+        """
 
         with self._lock:
-            self._discover_locked()
             self._sync_problems = []
+            self._ensure_remote_artifacts_locked()
+            self._discover_locked()
             state, generation = self._read_state_payload_locked()
             enabled_ids = set(state["enabled"])
+            previous_generation = self._applied_generation
+            generation_changed = previous_generation > 0 and generation != previous_generation
+            integrity_reports = self._integrity_reports_locked()
             removed = self._remove_missing_locked()
+            to_activate: list[str] = []
+            reloaded: list[str] = []
             for package_id in self._order:
                 manifest = self._manifests.get(package_id)
                 if manifest is None:
@@ -355,17 +420,46 @@ class RuntimePluginHost(
                     try:
                         self._deactivate_locked(package_id)
                     except Exception as exc:  # noqa: BLE001 依赖不满足时停用失败隔离，继续其余插件
-                        logger.warning("停用存在依赖问题的运行时插件失败：%s", package_id, exc_info=exc)
+                        logger.warning("停用存在依赖问题的运行时插件失败：%s error=%s", package_id, str(exc))
                         self._record_watch_failure(f"deactivate {package_id}: {exc}")
                     continue
+                if not self._apply_integrity_locked(package_id, integrity_reports.get(package_id)):
+                    continue
+                existing_status = self._manager.get(package_id)
+                was_enabled = existing_status is not None and existing_status.state is PluginState.ENABLED
                 try:
                     self._sync_plugin_locked(package_id, manifest, enabled=package_id in enabled_ids)
                 except Exception as exc:  # noqa: BLE001 单个插件同步失败隔离，不影响其他插件
-                    logger.warning("运行时插件同步失败（已隔离）：package=%s error=%s", package_id, exc)
+                    logger.warning("运行时插件同步失败（已隔离）：package=%s error=%s", package_id, str(exc))
                     self._sync_problems.append(safe_problem(package_id, exc))
                     self._record_watch_failure(f"sync {package_id}: {exc}")
+                    continue
+                if generation_changed and package_id in enabled_ids and was_enabled:
+                    try:
+                        self._manager.reload(package_id)
+                        reloaded.append(package_id)
+                    except Exception as exc:  # noqa: BLE001 代次变化重载失败隔离，继续其余插件
+                        logger.warning(
+                            "授权 / 控制面代次变化后重载插件失败（已隔离）：package=%s error=%s", package_id, str(exc)
+                        )
+                        self._sync_problems.append(safe_problem(package_id, exc))
+                        self._record_watch_failure(f"reload {package_id}: {exc}")
+                status = self._manager.get(package_id)
+                if package_id in enabled_ids and status is not None and status.state is PluginState.ENABLED:
+                    to_activate.append(package_id)
+            activated: list[str] = []
+            for package_id in to_activate:
+                try:
+                    if self._activate_plugin_locked(package_id, generation):
+                        activated.append(package_id)
+                except Exception as exc:  # noqa: BLE001 单个激活失败隔离，不影响已启用状态
+                    logger.warning("运行时插件激活失败（已隔离）：package=%s error=%s", package_id, str(exc))
+                    self._sync_problems.append(safe_problem(package_id, exc))
+            self._sync_installations_locked(enabled_ids, generation)
             payload = self._sync_payload_locked(removed)
             payload["generation"] = generation
+            payload["activated"] = activated
+            payload["reloaded"] = reloaded
             self._applied_generation = generation
             self._watch_stats["syncs"] = int(self._watch_stats["syncs"]) + 1
             return payload

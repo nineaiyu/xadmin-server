@@ -295,13 +295,16 @@ def _manifest_candidates(root: Path) -> list[tuple[Path, str, str, str]]:
     return candidates
 
 
-def list_installed_extensions(extensions_dir: str | Path) -> list[dict[str, Any]]:
+def list_installed_extensions(extensions_dir: str | Path, *, policy: str | None = None) -> list[dict[str, Any]]:
     """扫描扩展目录（版本化 + 一级兼容布局），返回 id / 版本 / 路径 / 信任状态清单。"""
 
     root = Path(extensions_dir).expanduser()
     if not root.is_dir():
         return []
     keys = _installed_trusted_keys(root)
+    resolved_policy = (
+        trust_store.normalize_signature_policy(policy) if policy is not None else trust_store.package_signature_policy()
+    )
     entries: list[dict[str, Any]] = []
     for manifest_path, fallback_id, fallback_version, layout in _manifest_candidates(root):
         try:
@@ -320,7 +323,7 @@ def list_installed_extensions(extensions_dir: str | Path) -> list[dict[str, Any]
                 "manifest_path": str(manifest_path),
                 "layout": layout,
                 "trust": signature_status(data, keys),
-                "trusted": is_manifest_trusted(data, keys),
+                "trusted": is_manifest_trusted(data, keys, policy=resolved_policy),
                 "signed": SIGNATURE_FIELD in data,
             }
         )

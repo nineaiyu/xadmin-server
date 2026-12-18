@@ -104,13 +104,16 @@ def load_runtime_extension_manifests(base_dir: str | Path | None = None) -> list
     root = _extensions_root(base_dir)
     if not root.is_dir():
         return []
+    from devtools.services import trust_store
+
     trusted_keys = load_trusted_keys(base_dir)
+    policy = trust_store.package_signature_policy()
     collected: list[tuple[str, str, str, dict[str, Any]]] = []
     for manifest_path, fallback_id, fallback_version in _iter_manifest_candidates(root):
         data = _read_manifest(manifest_path)
         if data is None:
             continue
-        if not is_manifest_trusted(data, trusted_keys):
+        if not is_manifest_trusted(data, trusted_keys, policy=policy):
             logger.warning("runtime 扩展清单 %s 未通过签名信任校验，已跳过", manifest_path)
             continue
         raw_id = data.get("id")
@@ -226,7 +229,10 @@ def resolve_runtime_extension_asset(
     if located is None:
         return None
     manifest_dir, manifest = located
-    if not is_manifest_trusted(manifest, load_trusted_keys(base_dir)):
+    from devtools.services import trust_store
+
+    policy = trust_store.package_signature_policy()
+    if not is_manifest_trusted(manifest, load_trusted_keys(base_dir), policy=policy):
         return None
     if relative_path not in _declared_asset_paths(manifest):
         return None

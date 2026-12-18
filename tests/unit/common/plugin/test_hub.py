@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """统一扩展门面（common.core.plugin.hub）单元测试。"""
 
+import time
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
@@ -12,6 +13,11 @@ from common.core.plugin.extension_points import (
     get_extension_registry,
 )
 from common.core.plugin.hub import ExtensionHub, get_extension_hub
+from common.core.plugin.standard_points import (
+    AUTH_POLICY_POINT,
+    SEARCH_PROVIDER_POINT,
+    STANDARD_EXTENSION_POINTS,
+)
 
 POINT = "unit.hub.point"
 
@@ -36,9 +42,27 @@ class _FakeSandboxManager:
 
     def execute(self, key, fn, *args, **kwargs):
         self.calls.append(key)
+        kwargs.pop("policy", None)
         if getattr(fn, "__name__", "") == "boom":
             return _FakeResult(False, error="sandbox failed")
         return _FakeResult(True, fn(*args, **kwargs))
+
+
+class _ElapsedResult(_FakeResult):
+    def __init__(self, ok, value=None, error="", elapsed_ms=0.0):
+        super().__init__(ok, value=value, error=error)
+        self.elapsed_ms = elapsed_ms
+
+
+class _TimedSandboxManager:
+    def __init__(self, elapsed_ms=0.0):
+        self.elapsed_ms = elapsed_ms
+        self.calls = []
+
+    def execute(self, key, fn, *args, **kwargs):
+        self.calls.append(key)
+        kwargs.pop("policy", None)
+        return _ElapsedResult(True, fn(*args, **kwargs), elapsed_ms=self.elapsed_ms)
 
 
 class TestRegisterAndCall:
@@ -96,7 +120,7 @@ class TestSandboxManager:
         hub.register(POINT, "ok", lambda value: f"ok:{value}")
         report = hub.call(POINT, "v")
         assert report.results == ("ok:v",)
-        assert manager.calls == ["extension.hub"]
+        assert manager.calls == ["extension.unit.hub.point.ok"]
 
     def test_sandbox_failure_is_isolated(self, registry):
         manager = _FakeSandboxManager()
@@ -126,6 +150,131 @@ class TestSandboxManager:
         assert hub.call(POINT, executor=executor).results == ("ok",)
         assert len(calls) == 1
         assert manager.calls == []
+
+
+class TestExecutionPolicy:
+    def test_circuit_breaker_is_isolated_per_contribution(self, registry):
+        from common.core.plugin.sandbox import SandboxManager, SandboxPolicy
+
+        manager = SandboxManager(SandboxPolicy(timeout_ms=1000, circuit_breaker_threshold=2))
+        hub = ExtensionHub(registry=registry, sandbox_manager=manager)
+
+        def broken():
+            raise RuntimeError("provider boom")
+
+        hub.register(POINT, "bad", broken)
+        hub.register(POINT, "good", lambda: "ok")
+        for _ in range(3):
+            report = hub.call(POINT)
+            assert report.results == ("ok",)
+        assert manager.breaker.state(f"extension.{POINT}.bad") == "open"
+        assert manager.breaker.state(f"extension.{POINT}.good") == "closed"
+
+    def test_inline_execution_bypasses_sandbox(self):
+        registry = ExtensionPointRegistry()
+        registry.define(POINT, metadata={"execution": {"executor": "inline", "timeoutMs": 100}})
+
+        class _ExplodingManager:
+            def execute(self, *args, **kwargs):
+                raise AssertionError("inline 点不应走沙箱")
+
+        hub = ExtensionHub(registry=registry, sandbox_manager=_ExplodingManager())
+        assert hub._resolve_executor(None, POINT) is None  # noqa: SLF001 核验 inline 点直连执行
+        hub.register(POINT, "direct", lambda value: f"inline:{value}")
+        assert hub.call(POINT, "v").results == ("inline:v",)
+        assert hub.call_first(POINT, "v") == "inline:v"
+        assert hub.call_contribution(POINT, "direct", "v") == "inline:v"
+
+    def test_point_policy_timeout_is_enforced(self):
+        from common.core.plugin.sandbox import SandboxManager
+
+        registry = ExtensionPointRegistry()
+        registry.define(
+            POINT,
+            metadata={
+                "execution": {
+                    "executor": "hub",
+                    "timeoutMs": 30,
+                    "maxConcurrency": 2,
+                    "circuitBreaker": 5,
+                    "breakerScope": "contribution",
+                }
+            },
+        )
+        manager = SandboxManager()
+        hub = ExtensionHub(registry=registry, sandbox_manager=manager)
+        policy = hub._policy_for_point(POINT)  # noqa: SLF001 核验按点策略解析
+        assert policy.timeout_ms == 30
+        assert policy.max_concurrency == 2
+
+        def slow():
+            time.sleep(0.2)
+            return "late"
+
+        hub.register(POINT, "slow", slow)
+        try:
+            report = hub.call(POINT)
+            assert report.failures
+            assert "超时" in report.failures[0].message
+        finally:
+            manager.shutdown(wait=False)
+
+    def test_standard_points_policy_comes_from_metadata(self):
+        hub = ExtensionHub(sandbox_manager=None)
+        assert hub._policy_for_point(SEARCH_PROVIDER_POINT).timeout_ms == 800  # noqa: SLF001
+        auth_policy = hub._policy_for_point(AUTH_POLICY_POINT)  # noqa: SLF001
+        assert auth_policy.timeout_ms == 1000
+        assert auth_policy.max_concurrency == 8
+        for point_id in STANDARD_EXTENSION_POINTS:
+            execution = STANDARD_EXTENSION_POINTS[point_id].metadata["execution"]
+            assert hub._policy_for_point(point_id).timeout_ms == execution["timeoutMs"]  # noqa: SLF001
+
+    def test_custom_executor_receives_contribution_id(self, registry):
+        hub = ExtensionHub(registry=registry, sandbox_manager=None)
+        hub.register(POINT, "alpha", lambda value: value + 1, priority=2)
+        hub.register(POINT, "beta", lambda value: value * 2, priority=1)
+        seen = []
+
+        def executor(provider, *args, contribution_id="", **kwargs):
+            seen.append(contribution_id)
+            return provider(*args, **kwargs)
+
+        assert hub.call(POINT, 1, executor=executor).results == (2, 2)
+        assert seen == ["alpha", "beta"]
+        seen.clear()
+        assert hub.call_first(POINT, 1, executor=executor) == 2
+        assert seen == ["alpha"]
+        seen.clear()
+        value, _report = hub.chain(POINT, 1, executor=executor)
+        assert value == 4
+        assert seen == ["alpha", "beta"]
+        seen.clear()
+        assert hub.call_contribution(POINT, "beta", 3, executor=executor) == 6
+        assert seen == ["beta"]
+
+    def test_legacy_executor_without_contribution_id_still_works(self, registry):
+        hub = ExtensionHub(registry=registry, sandbox_manager=None)
+        hub.register(POINT, "plain", lambda value: value * 3)
+        calls = []
+
+        def legacy_executor(provider, *args, **kwargs):
+            value = provider(*args, **kwargs)
+            calls.append(value)
+            return value
+
+        assert hub.call(POINT, 2, executor=legacy_executor).results == (6,)
+        assert hub.call_contribution(POINT, "plain", 4, executor=legacy_executor) == 12
+        assert calls == [6, 12]
+
+    def test_slow_call_logs_warning(self, registry, caplog):
+        manager = _TimedSandboxManager(elapsed_ms=1500.0)
+        hub = ExtensionHub(registry=registry, sandbox_manager=manager)
+        hub.register(POINT, "slowish", lambda: "ok")
+        with caplog.at_level("WARNING"):
+            report = hub.call(POINT)
+        assert report.results == ("ok",)
+        assert manager.calls == [f"extension.{POINT}.slowish"]
+        assert any("slowish" in record.getMessage() and "1500" in record.getMessage() for record in caplog.records)
 
 
 class TestCapabilities:

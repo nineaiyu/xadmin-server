@@ -22,7 +22,7 @@ VALID_PACKAGE_MANIFEST = {
     "name": "Probe Package",
     "version": "0.1.0",
     "kind": "third-party",
-    "host": ">=5.1,<6",
+    "host": ">=6.0,<7",
     "backend": {"apps": ["probe_package"]},
     "frontend": {"mode": "bundled", "extensions": "probe-ext"},
     "contracts": {"provides": [{"name": "guarded_models", "version": "1"}]},

@@ -5,7 +5,7 @@
   "version": "1.0.0",
   "kind": "official",
   "description": "异步任务记录、导入导出下载中心、定时任务与出站 Webhook",
-  "host": ">=5.1,<6",
+  "host": ">=6.0,<7",
   "sdk": {
     "backend": ">=1,<2",
     "frontend": "^1"
@@ -74,7 +74,7 @@
     "order": 40
   },
   "frontend": {
-    "package": "@xadmin/task-ui",
+    "package": "@xadmin-io/task-ui",
     "mode": "bundled",
     "i18n": "",
     "contributions": "",

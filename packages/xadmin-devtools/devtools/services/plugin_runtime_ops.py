@@ -11,11 +11,14 @@ from typing import TYPE_CHECKING, Any
 
 from common.core.package import PackageManifest, Problem
 from common.utils import get_logger
+from devtools.services.plugin_artifact_store import find_package_artifact_sha
 from devtools.services.plugin_audit import record_plugin_audit
+from devtools.services.plugin_control_plane import get_installation, update_installation
 from devtools.services.plugin_runtime_control import (
     ControlPlaneBusyError,
     control_plane_lock,
     control_plane_problem,
+    reset_activation,
 )
 from devtools.services.plugin_runtime_history import archive_target, latest_history, prune_history
 from devtools.services.plugin_runtime_store import (
@@ -104,6 +107,27 @@ class RuntimeOpsMixin:
         except Exception:  # noqa: BLE001 恢复后的状态对账失败仅记录，不掩盖回滚失败
             logger.warning("回滚失败后恢复状态对账失败：%s", target_dir, exc_info=True)
 
+    def _sync_installation_after_rollback_locked(self, plugin_id: str, plugin: dict[str, Any] | None) -> None:
+        """回滚成功后把恢复出的版本与匹配制品 sha 写回安装记录（失败仅告警，不阻断回滚结果）。"""
+
+        version = str((plugin or {}).get("version") or "").strip()
+        if not version:
+            manifest = self._manifests.get(plugin_id)
+            version = str(manifest.version or "").strip() if manifest is not None else ""
+        if not version:
+            return
+        try:
+            current = get_installation(plugin_id)
+            if current is None:
+                return
+            sha = find_package_artifact_sha(plugin_id, version)
+            if not sha and str(current.get("version") or "").strip() == version:
+                sha = str(current.get("artifact_sha256") or "").strip().lower()
+            if not update_installation(plugin_id, version=version, artifact_sha256=sha):
+                logger.warning("回滚后更新安装记录失败：package=%s version=%s", plugin_id, version)
+        except Exception as exc:  # noqa: BLE001 安装记录更新失败不阻断回滚结果
+            logger.warning("回滚后更新安装记录异常：package=%s error=%s", plugin_id, str(exc))
+
     def _rollback_locked(self, plugin_id: str) -> dict[str, Any]:
         self._discover_locked()
         target_dir = self._root / plugin_id
@@ -140,9 +164,12 @@ class RuntimeOpsMixin:
                 path=str(target_dir),
             )
             return self._rollback_problem_locked(plugin_id, problem)
+        previous_suspended = getattr(self, "_artifact_sync_suspended", False)
+        self._artifact_sync_suspended = True
         try:
             payload = self.sync()
         except Exception as exc:  # noqa: BLE001 同步异常按回滚失败处理并尝试恢复原版本
+            self._artifact_sync_suspended = previous_suspended
             self._restore_after_failed_rollback(target_dir, history, archived)
             problem = Problem(
                 code="XADM-PKG-409",
@@ -150,6 +177,7 @@ class RuntimeOpsMixin:
                 package=plugin_id,
             )
             return self._rollback_problem_locked(plugin_id, problem)
+        self._artifact_sync_suspended = previous_suspended
         plugin = next((item for item in payload["plugins"] if item["id"] == plugin_id), None)
         if plugin is None or plugin["error"]:
             self._restore_after_failed_rollback(target_dir, history, archived)
@@ -163,6 +191,7 @@ class RuntimeOpsMixin:
             )
             return self._rollback_problem_locked(plugin_id, problem)
         prune_history(self._root, plugin_id)
+        self._sync_installation_after_rollback_locked(plugin_id, plugin)
         return self._operation_result_locked("rollback", plugin_id, payload)
 
     def rollback(self, plugin_id: str, *, actor: Any = None) -> dict[str, Any]:
@@ -297,11 +326,14 @@ class RuntimeOpsMixin:
         payload = self.sync()
         result = self._operation_result_locked("enable", plugin_id, payload)
         plugin = result["plugin"]
-        if not result["ok"] or not (plugin and plugin["enabled"]):
+        if not (plugin and plugin["enabled"]):
             self._rollback_state_locked(plugin_id, previous)
             if not result["error"] and plugin:
                 result["error"] = plugin["error"]
             result["ok"] = False
+        elif not result["ok"]:
+            # on_activate 等旁路回调失败只记错误，不回滚已启用的插件状态
+            result["ok"] = True
         return result
 
     def enable(self, plugin_id: str, *, actor: Any = None) -> dict[str, Any]:
@@ -330,6 +362,11 @@ class RuntimeOpsMixin:
             result["error"] = result["error"] or "禁用未生效"
         elif result["error"]:
             result["ok"] = False
+        if result["ok"] and self.state_backend == BACKEND_DB:
+            try:
+                reset_activation(plugin_id)
+            except Exception as exc:  # noqa: BLE001 清理激活标记失败仅告警
+                logger.warning("清理插件激活标记失败：package=%s error=%s", plugin_id, exc)
         return result
 
     def disable(self, plugin_id: str, *, actor: Any = None) -> dict[str, Any]:

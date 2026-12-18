@@ -935,3 +935,46 @@ class TestRuntimeDeclaration:
 
         bad_entry = _manifest(runtime=RuntimeDeclaration(seeds=("not-a-seed",)))  # type: ignore[arg-type]
         assert "XADM-PKG-102" in _codes(validate_package_manifest(bad_entry))
+
+    def test_public_routes_parse_and_round_trip(self, tmp_path):
+        pattern = r"^/api/xadmin-ext/acme-crm/public/hello$"
+        manifest = load_package_manifest(
+            _write_manifest(tmp_path / "public", _minimal(runtime={"publicRoutes": [pattern]}))
+        )
+        assert manifest.runtime.public_routes == (pattern,)
+        assert manifest.runtime.is_default is False
+        data = manifest_to_dict(manifest)
+        assert data["runtime"] == {"publicRoutes": [pattern]}
+        assert load_package_manifest(_write_manifest(tmp_path / "public", data)) == manifest
+
+    @pytest.mark.parametrize(
+        ("public_routes", "message"),
+        [
+            ("/api/xadmin-ext/acme-crm/public$", "runtime.publicRoutes 必须是字符串数组"),
+            ({}, "runtime.publicRoutes 必须是字符串数组"),
+            ([""], r"runtime\.publicRoutes\[0\] 必须是非空字符串"),
+            ([123], r"runtime\.publicRoutes\[0\] 必须是非空字符串"),
+            (["/api/xadmin-ext/acme-crm/public$"], "宿主保留前缀"),
+            ([r"^/api/xadmin-ext/other/public$"], "宿主保留前缀"),
+        ],
+    )
+    def test_invalid_public_routes_raise_102(self, tmp_path, public_routes, message):
+        directory = _write_manifest(tmp_path / "bad_public", _minimal(runtime={"publicRoutes": public_routes}))
+
+        with pytest.raises(PackageManifestError, match=message) as exc_info:
+            load_package_manifest(directory)
+
+        assert exc_info.value.code == "XADM-PKG-102"
+
+    def test_validate_reports_invalid_public_routes(self):
+        pattern = r"^/api/xadmin-ext/acme-crm/public$"
+        valid = _manifest(runtime=RuntimeDeclaration(public_routes=(pattern,)))
+        assert validate_package_manifest(valid) == []
+
+        invalid = _manifest(runtime=RuntimeDeclaration(public_routes=("/api/xadmin-ext/acme-crm/public$",)))
+        problems = validate_package_manifest(invalid)
+        assert "XADM-PKG-102" in _codes(problems)
+        assert any("publicRoutes" in problem.message for problem in problems)
+
+        bad_type = _manifest(runtime=RuntimeDeclaration(public_routes=("x",)))  # type: ignore[arg-type]
+        assert "XADM-PKG-102" in _codes(validate_package_manifest(bad_type))

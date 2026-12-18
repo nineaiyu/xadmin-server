@@ -250,6 +250,65 @@ class TestSecurityPostureCheck:
         assert "SECURITY_HTTPS_ENABLED 未开启" not in output
 
 
+class TestPluginRuntimeSecurityCheck:
+    """运行时插件安全摘要：严格关闭且非测试环境时告警并给生产配置命令，严格开启通过。"""
+
+    @staticmethod
+    def _patch(monkeypatch, summary):
+        from devtools.services import plugin_trust_policy
+
+        monkeypatch.setattr(plugin_trust_policy, "security_posture_summary", lambda: summary)
+
+    def test_strict_enabled_reports_pass(self, monkeypatch):
+        self._patch(
+            monkeypatch,
+            {
+                "strict": True,
+                "strict_reason": "env:XADMIN_PLUGIN_STRICT_SECURITY",
+                "signature_policy": "signed-only",
+                "worker_isolation": "bwrap",
+            },
+        )
+        output = _run("doctor")
+        assert "[✅] 插件运行时安全" in output
+        assert "strict=on" in output
+        assert "signed-only" in output
+        assert "bwrap" in output
+        assert "失败 0" in output
+
+    def test_strict_disabled_outside_pytest_warns_with_fix(self, monkeypatch):
+        self._patch(
+            monkeypatch,
+            {
+                "strict": False,
+                "strict_reason": "debug",
+                "signature_policy": "allow-unsigned",
+                "worker_isolation": "off",
+            },
+        )
+        output = _run("doctor")
+        assert "[⚠️] 插件运行时安全" in output
+        assert "strict=off" in output
+        assert "原因：debug" in output
+        assert "XADMIN_PLUGIN_STRICT_SECURITY=1" in output
+        assert "DEBUG=false" in output
+        assert "失败 0" in output
+
+    def test_pytest_reason_is_exempted(self, monkeypatch):
+        self._patch(
+            monkeypatch,
+            {
+                "strict": False,
+                "strict_reason": "pytest",
+                "signature_policy": "allow-unsigned",
+                "worker_isolation": "off",
+            },
+        )
+        output = _run("doctor")
+        assert "[✅] 插件运行时安全" in output
+        assert "测试环境豁免" in output
+
+
 class TestPackageRegistryCheck:
     """包注册表自检：doctor 输出 0 问题 PASS；有问题时 FAIL 并点名问题码与修复入口。"""
 

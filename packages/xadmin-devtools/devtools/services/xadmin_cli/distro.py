@@ -15,6 +15,7 @@ from common.core.modules import DEFAULT_PRESET, preview_modules
 from common.core.package import Problem, discover_package_records, host_version
 from common.plugin_sdk import PLUGIN_SDK_VERSION
 
+from .distro_bundle import export_bundle, inspect_bundle
 from .distro_lock import (
     build_lock_dto,
     lock_drift,
@@ -216,10 +217,95 @@ def run_verify(options: dict[str, Any]) -> CliResult:
     return result
 
 
+def _export_lines(payload: dict[str, Any]) -> list[str]:
+    lines = [
+        f"[xadmin distro export] 已写出离线介质：{payload.get('output')}",
+        f"sha256：{payload.get('sha256')}",
+        f"大小：{payload.get('bytes')} 字节",
+        f"文件：{len(payload.get('files') or [])} 个",
+    ]
+    lines.extend(f"    - {path}" for path in payload.get("files") or [])
+    lines.append(f"制品：{len(payload.get('artifacts') or [])} 个")
+    return lines
+
+
+def run_export(options: dict[str, Any]) -> CliResult:
+    """``xadmin distro export <lock> --output <tar.gz> [--artifacts <dir>]``：导出离线介质。"""
+
+    lock_path = str(options.get("lock_path") or "")
+    output = str(options.get("output") or "")
+    missing: list[Problem] = []
+    if not lock_path:
+        missing.append(Problem(code="XADM-PKG-001", message="缺少锁文件路径"))
+    if not output:
+        missing.append(Problem(code="XADM-PKG-001", message="缺少 --output 输出路径"))
+    if missing:
+        payload = {
+            "ok": False,
+            "output": None,
+            "sha256": None,
+            "bytes": 0,
+            "files": [],
+            "artifacts": [],
+            "lock": None,
+            "problems": [problem_to_dict(problem) for problem in missing],
+        }
+        return CliResult(payload=payload, error_lines=problems_to_error_lines(missing), exit_code=1)
+    result = export_bundle(lock_path, output, options.get("artifacts"), force=bool(options.get("force")))
+    if not options.get("json_output") and result.exit_code == 0:
+        result.lines.extend(_export_lines(result.payload))
+    return result
+
+
+def _inspect_lines(payload: dict[str, Any]) -> list[str]:
+    lock = payload.get("lock") or {}
+    lines = [
+        f"[xadmin distro inspect] {payload.get('bundle')}：通过",
+        f"preset={lock.get('preset') or '-'} host={lock.get('hostVersion') or '-'}",
+        f"模块：启用 {len(lock.get('enabledModules') or [])} 个，停用 {len(lock.get('disabledModules') or [])} 个",
+        f"包：{lock.get('packageCount', 0)} 个",
+        f"文件：{len(payload.get('files') or [])} 个（摘要与大小一致）",
+        f"制品：{len(payload.get('artifacts') or [])} 个",
+    ]
+    lines.extend(
+        f"    - {item.get('path')}（{item.get('size')} 字节）"
+        for item in payload.get("artifacts") or []
+        if isinstance(item, dict)
+    )
+    return lines
+
+
+def run_inspect(options: dict[str, Any]) -> CliResult:
+    """``xadmin distro inspect <bundle>``：只读检视离线介质并校验摘要与锁结构。"""
+
+    bundle_path = str(options.get("bundle_path") or "")
+    if not bundle_path:
+        problem = Problem(code="XADM-PKG-001", message="缺少离线介质路径")
+        payload = {
+            "ok": False,
+            "bundle": "",
+            "sha256": None,
+            "bytes": 0,
+            "lock": None,
+            "packages": [],
+            "artifacts": [],
+            "files": [],
+            "verified": False,
+            "problems": [problem_to_dict(problem)],
+        }
+        return CliResult(payload=payload, error_lines=problems_to_error_lines([problem]), exit_code=1)
+    result = inspect_bundle(bundle_path)
+    if not options.get("json_output") and result.exit_code == 0:
+        result.lines.extend(_inspect_lines(result.payload))
+    return result
+
+
 _HANDLERS: dict[str, Callable[[dict[str, Any]], CliResult]] = {
     "plan": run_plan,
     "build": run_build,
     "verify": run_verify,
+    "export": run_export,
+    "inspect": run_inspect,
 }
 
 

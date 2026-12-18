@@ -106,6 +106,7 @@
 | `create:SystemFlower` | A | 文档外链类：同上（该点仅配对方法位存在，无前端交互） |
 | `enable:SystemTask` | A | 前端任务启停走批量端点（batch-enable / partialUpdate），单任务 enable 端点无前端交互 |
 | `syncRepoStatus:AiKnowledge` | A | 前端只调 sync-repo 触发同步，状态经列表刷新获得，status 查询端点无前端消费 |
+| `routes:SystemCodeGen` | A | 运行时插件只读路由表（`GET /api/xadmin/plugins/routes`）：供 CLI / 运维诊断使用，前端暂无独立调用位 |
 | `update:SystemApprovalFlow` | B | 编辑兼容口径：前端 OR 检查 update/partialUpdate（两页编辑保存均走 partialUpdate，权限授予习惯不同，只认其一会让另一类角色看不到编辑入口），种子只授 partialUpdate |
 | `update:SystemApprovalRule` | B | 编辑兼容口径：同 SystemApprovalFlow |
 

@@ -7,10 +7,9 @@
 - **本地依赖注入容器**：``provide_service`` / ``resolve_service`` 操作插件本地
   :class:`ServiceContainer`，``resolve_service`` 可回退到宿主容器；清理时
   ``container.clear()`` 统一释放，不污染全局容器；
-- **受控注册面**：扩展点贡献、事件订阅、能力、生命周期钩子、runtime 路由与菜单
-  贡献等注册均进入
-  ``security_scope(self.security_context)`` 后校验对应权限（不足抛
-  ``PluginPermissionError`` / ``XADM-PKG-410``），同时登记逆序撤销回调；
+- **受控注册面**：扩展点贡献、事件订阅、能力、生命周期钩子、runtime 路由与菜单贡献等注册均进入
+  ``security_scope(self.security_context)`` 后校验对应权限（不足抛 ``PluginPermissionError`` /
+  ``XADM-PKG-410``），同时登记逆序撤销回调；
 - **安全执行**：``execute`` / ``execute_remote`` 在权限作用域内按插件
   ``SandboxPolicy`` 经 ``SandboxManager`` 执行，异常 / 超时 / 熔断转为
   ``SandboxResult``；
@@ -49,6 +48,7 @@ from common.core.plugin.permissions import (
     require_permission,
     security_scope,
 )
+from common.core.plugin.point_security import ensure_point_registration_allowed
 from common.core.plugin.routes import (
     RouteRecord,
     register_context_menu,
@@ -217,6 +217,7 @@ class PluginContext(StorageContextMixin):
     ) -> Any:
         """登记扩展点贡献（权限 ``extension.register``），清理时自动撤销。"""
         with self._permission(EXTENSION_REGISTER):
+            ensure_point_registration_allowed(self.security_context, point_id, self.extensions)
             contribution = self.extensions.register(
                 point_id,
                 contribution_id,

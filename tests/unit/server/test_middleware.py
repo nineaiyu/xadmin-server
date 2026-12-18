@@ -11,12 +11,14 @@
 """
 
 import asyncio
+import json
+import logging
 import re
 
 import pytest
 from asgiref.sync import sync_to_async
 from django.core.exceptions import MiddlewareNotUsed
-from django.http import HttpResponse
+from django.http import HttpResponse, JsonResponse
 from django.test import RequestFactory, override_settings
 
 from server.middleware import (
@@ -25,6 +27,7 @@ from server.middleware import (
     RefererCheckMiddleware,
     RequestMiddleware,
     RuntimePluginHttpInterceptorMiddleware,
+    RuntimePluginRouteMiddleware,
     SQLCountMiddleware,
     StartMiddleware,
 )
@@ -424,6 +427,7 @@ class TestRuntimePluginRouteMiddlewarePlacement:
         assert auth_index < interceptor_index < csp_index < api_log_index < route_index < end_index
 
     def test_runtime_route_response_gets_security_headers(self):
+        from django.contrib.auth import get_user_model
         from django.test import Client
 
         from common.core.plugin.routes import get_runtime_route_registry
@@ -434,7 +438,12 @@ class TestRuntimePluginRouteMiddlewarePlacement:
             methods=("GET",),
             package_id="acme",
         )
-        response = Client().get("/api/acme/runtime-probe", HTTP_USER_AGENT="pytest-agent")
+        client = Client()
+        anonymous = client.get("/api/acme/runtime-probe", HTTP_USER_AGENT="pytest-agent")
+        assert anonymous.status_code == 401
+        user = get_user_model().objects.create_user(username="runtime-route-user", password="pytest-pass")
+        client.force_login(user)
+        response = client.get("/api/acme/runtime-probe", HTTP_USER_AGENT="pytest-agent")
         assert response.status_code == 200
         assert response.content == b"probe"
         assert response.headers.get("X-Frame-Options") == "SAMEORIGIN"
@@ -486,3 +495,171 @@ class TestMiddlewareChainAsyncCapability:
             with pytest.raises(MiddlewareNotUsed):
                 clazz(lambda r: _response())
             assert not getattr(clazz, "async_capable", False), path
+
+
+class TestRuntimePluginRouteAuth:
+    """runtime 路由鉴权：public 声明、权限点映射与 XADMIN_RUNTIME_ROUTE_AUTH 环境限制。"""
+
+    PATTERN = r"^/api/xadmin-ext/acme/items$"
+
+    @pytest.fixture(autouse=True)
+    def _isolate(self, monkeypatch):
+        import server.middleware as middleware_module
+        from common.core.plugin.routes import reset_runtime_routes
+
+        monkeypatch.delenv("XADMIN_RUNTIME_ROUTE_AUTH", raising=False)
+        monkeypatch.delenv("XADMIN_DEV_MODE", raising=False)
+        monkeypatch.setattr(middleware_module, "_route_auth_warning_emitted", False)
+        reset_runtime_routes()
+        yield
+        reset_runtime_routes()
+
+    @staticmethod
+    def _user(*, authenticated=True, superuser=False):
+        return type("User", (), {"is_authenticated": authenticated, "is_superuser": superuser})()
+
+    def _register(self, metadata=None, *, methods=("GET",)):
+        from common.core.plugin.routes import get_runtime_route_registry
+
+        return get_runtime_route_registry().register(
+            self.PATTERN,
+            lambda request: JsonResponse({"ok": True}),
+            methods=methods,
+            package_id="acme",
+            metadata=metadata,
+        )
+
+    def _middleware(self, *, async_mode=False):
+        if async_mode:
+            return RuntimePluginRouteMiddleware(_async_response)
+        return RuntimePluginRouteMiddleware(lambda request: HttpResponse("fallback"))
+
+    def _request(self, path="/api/xadmin-ext/acme/items", *, user=None):
+        request = rf.get(path)
+        if user is not None:
+            request.user = user
+        return request
+
+    def test_anonymous_non_public_returns_401(self):
+        self._register({})
+        response = self._middleware()(self._request())
+        assert response.status_code == 401
+        assert json.loads(response.content) == {"code": 1001, "detail": "未登录或登录已过期", "data": None}
+
+    def test_public_route_allows_anonymous_only_with_requires_auth_false(self):
+        self._register({"public": True, "requires_auth": False})
+        response = self._middleware()(self._request())
+        assert response.status_code == 200
+        assert json.loads(response.content) == {"ok": True}
+
+    def test_public_flag_without_requires_auth_false_still_requires_login(self):
+        self._register({"public": True})
+        response = self._middleware()(self._request())
+        assert response.status_code == 401
+
+    def test_permission_route_denies_user_without_code(self, monkeypatch):
+        import common.core.permission as permission_module
+
+        self._register({"permission": "list:SystemCodeGen"})
+        monkeypatch.setattr(permission_module, "get_user_permission_codes", lambda user, method=None: set())
+        response = self._middleware()(self._request(user=self._user()))
+        assert response.status_code == 403
+        assert json.loads(response.content) == {"code": 1001, "detail": "无权访问该插件路由", "data": None}
+
+    def test_permission_route_allows_user_with_code(self, monkeypatch):
+        import common.core.permission as permission_module
+
+        self._register({"permission": "list:SystemCodeGen"})
+        seen = {}
+        monkeypatch.setattr(
+            permission_module,
+            "get_user_permission_codes",
+            lambda user, method=None: seen.update(method=method) or {"list:SystemCodeGen"},
+        )
+        response = self._middleware()(self._request(user=self._user()))
+        assert response.status_code == 200
+        assert seen["method"] == "GET"
+
+    @pytest.mark.parametrize("codes", [{"*"}, {"list:*"}, {"list.*"}])
+    def test_permission_route_supports_wildcard_codes(self, monkeypatch, codes):
+        import common.core.permission as permission_module
+
+        self._register({"permission": "list:SystemCodeGen"})
+        monkeypatch.setattr(permission_module, "get_user_permission_codes", lambda user, method=None: codes)
+        response = self._middleware()(self._request(user=self._user()))
+        assert response.status_code == 200
+
+    def test_permission_route_allows_superuser(self, monkeypatch):
+        import common.core.permission as permission_module
+
+        self._register({"permission": "list:SystemCodeGen"})
+
+        def _should_not_call(user, method=None):
+            raise AssertionError("superuser 不应查询权限码")
+
+        monkeypatch.setattr(permission_module, "get_user_permission_codes", _should_not_call)
+        response = self._middleware()(self._request(user=self._user(superuser=True)))
+        assert response.status_code == 200
+
+    def test_permission_lookup_exception_fails_closed(self, monkeypatch):
+        import common.core.permission as permission_module
+
+        self._register({"permission": "list:SystemCodeGen"})
+
+        def _boom(user, method=None):
+            raise RuntimeError("permission db down")
+
+        monkeypatch.setattr(permission_module, "get_user_permission_codes", _boom)
+        response = self._middleware()(self._request(user=self._user()))
+        assert response.status_code == 403
+
+    @override_settings(DEBUG=False)
+    def test_auth_switch_ignored_without_debug_and_warns_once(self, monkeypatch, caplog):
+        monkeypatch.setenv("XADMIN_RUNTIME_ROUTE_AUTH", "0")
+        self._register({})
+        middleware = self._middleware()
+        with caplog.at_level(logging.WARNING):
+            first = middleware(self._request())
+            second = middleware(self._request())
+        assert first.status_code == 401
+        assert second.status_code == 401
+        warnings = [record for record in caplog.records if "XADMIN_RUNTIME_ROUTE_AUTH" in record.getMessage()]
+        assert len(warnings) == 1
+        assert "XADMIN_RUNTIME_ROUTE_AUTH=0" in warnings[0].getMessage()
+
+    @override_settings(DEBUG=True)
+    def test_auth_switch_allowed_in_debug(self, monkeypatch):
+        monkeypatch.setenv("XADMIN_RUNTIME_ROUTE_AUTH", "false")
+        self._register({})
+        response = self._middleware()(self._request())
+        assert response.status_code == 200
+
+    @override_settings(DEBUG=False)
+    def test_auth_switch_allowed_with_dev_mode(self, monkeypatch):
+        monkeypatch.setenv("XADMIN_RUNTIME_ROUTE_AUTH", "off")
+        monkeypatch.setenv("XADMIN_DEV_MODE", "true")
+        self._register({})
+        response = self._middleware()(self._request())
+        assert response.status_code == 200
+
+    def test_async_chain_public_and_permission(self, monkeypatch):
+        import common.core.permission as permission_module
+
+        self._register({"public": True, "requires_auth": False})
+        middleware = self._middleware(async_mode=True)
+        anonymous = asyncio.run(middleware(self._request()))
+        assert anonymous.status_code == 200
+        assert json.loads(anonymous.content) == {"ok": True}
+
+        from common.core.plugin.routes import reset_runtime_routes
+
+        reset_runtime_routes()
+        self._register({"permission": "list:SystemCodeGen"})
+        monkeypatch.setattr(permission_module, "get_user_permission_codes", lambda user, method=None: set())
+        denied = asyncio.run(middleware(self._request(user=self._user())))
+        assert denied.status_code == 403
+        monkeypatch.setattr(
+            permission_module, "get_user_permission_codes", lambda user, method=None: {"list:SystemCodeGen"}
+        )
+        allowed = asyncio.run(middleware(self._request(user=self._user())))
+        assert allowed.status_code == 200

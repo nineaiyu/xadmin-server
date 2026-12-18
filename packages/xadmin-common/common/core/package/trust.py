@@ -191,3 +191,17 @@ def resolve_trust_level(manifest: Any, resolver: TrustResolver | None = None) ->
     """解析清单信任等级（未传解析器时使用默认解析器）。"""
 
     return (resolver if resolver is not None else default_trust_resolver()).resolve(manifest)
+
+
+def trust_level_for_signature(
+    verified: bool,
+    resolver: TrustResolver | None = None,
+    manifest: Any = None,
+) -> TrustLevel:
+    """按签名验签结果与宿主解析器推导信任等级（已验签即 ``verified``）。"""
+
+    if verified:
+        return TrustLevel.VERIFIED
+    if resolver is not None and manifest is not None:
+        return resolver.resolve(manifest)
+    return TrustLevel.UNVERIFIED

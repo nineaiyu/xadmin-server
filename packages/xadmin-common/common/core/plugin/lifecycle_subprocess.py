@@ -52,9 +52,26 @@ if TYPE_CHECKING:
     from common.core.plugin.sandbox import SandboxManager
 
 #: 入口模块可导出的生命周期 / 钩子函数名（注册序）
-KNOWN_CALLBACKS = ("register", "on_load", "on_enable", "on_disable", "on_unload", "handle_hook")
+KNOWN_CALLBACKS = (
+    "register",
+    "on_load",
+    "on_enable",
+    "on_disable",
+    "on_unload",
+    "on_activate",
+    "on_deactivate",
+    "handle_hook",
+)
 #: 子进程模式实际调用的回调（``register`` 不支持）
-SUBPROCESS_CALLBACKS = ("on_load", "on_enable", "on_disable", "on_unload", "handle_hook")
+SUBPROCESS_CALLBACKS = (
+    "on_load",
+    "on_enable",
+    "on_disable",
+    "on_unload",
+    "on_activate",
+    "on_deactivate",
+    "handle_hook",
+)
 #: 返回值可携带声明式注册（扩展点贡献 / 能力 / 事件订阅）的子进程回调
 DECLARATION_CALLBACKS = ("on_load", "on_enable")
 

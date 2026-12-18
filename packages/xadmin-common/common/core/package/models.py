@@ -162,11 +162,12 @@ class RuntimeSeedDeclaration:
 
 @dataclass(frozen=True)
 class RuntimeDeclaration:
-    """运行时插件能力声明：可用能力（保持声明顺序）、是否需重启宿主与声明式种子。"""
+    """运行时插件能力声明：可用能力（保持声明顺序）、是否需重启宿主、声明式种子与公开路由。"""
 
     capabilities: tuple[str, ...] = ()
     requires_restart: bool = False
     seeds: tuple[RuntimeSeedDeclaration, ...] = ()
+    public_routes: tuple[str, ...] = ()
 
     @property
     def is_default(self) -> bool:
@@ -184,6 +185,8 @@ class RuntimeDeclaration:
             data["requiresRestart"] = True
         if self.seeds:
             data["seeds"] = [seed.to_dict() for seed in self.seeds]
+        if self.public_routes:
+            data["publicRoutes"] = list(self.public_routes)
         return data
 
 

@@ -410,7 +410,8 @@ def test_generated_plugin_uses_stable_sdk_surface(workspace):
 
 # ---------------------------------------------------------------- 模板（fullstack / backend / adapter / widget）
 
-DEFAULT_SANDBOX = {"mode": "inprocess", "timeoutMs": 5000, "maxConcurrency": 4}
+DEFAULT_SANDBOX = {"mode": "subprocess", "timeoutMs": 5000, "maxConcurrency": 4}
+INPROCESS_SANDBOX = {"mode": "inprocess", "timeoutMs": 5000, "maxConcurrency": 4}
 RUNTIME_PERMISSIONS = ["service.register", "extension.register", "event.subscribe"]
 ADAPTER_PERMISSIONS = ["capability.register", "extension.register"]
 
@@ -444,15 +445,16 @@ def test_template_backend_generates_runtime_entry_and_manifest_security(workspac
     assert (package / "plugin.py").is_file()
     source = (package / "plugin.py").read_text(encoding="utf-8")
     for name in (
-        "def register(ctx: Any)",
-        "def on_load(ctx: Any)",
-        "def on_enable(ctx: Any)",
-        "def on_disable(ctx: Any)",
-        "def on_unload(ctx: Any)",
+        "import xadmin_host",
+        "def on_load(",
+        "def on_enable(",
+        "def on_disable(",
+        "def on_unload(",
         "core.search.provider",
-        "provide_service",
+        "xadmin_host.register_extension(",
     ):
         assert name in source, name
+    assert "def register(ctx: Any)" not in source
     manifest = _load_json(package / "xadmin.json")
     assert manifest["permissions"] == RUNTIME_PERMISSIONS
     assert manifest["sandbox"] == DEFAULT_SANDBOX
@@ -462,6 +464,22 @@ def test_template_backend_generates_runtime_entry_and_manifest_security(workspac
     assert not (package / "migrations" / "0001_initial.py").exists()
     _assert_valid_manifest(package_root)
     _assert_python_compiles(package_root)
+    _assert_ruff_clean(package_root)
+
+
+def test_template_backend_trusted_inprocess_generates_ctx_contract(workspace, monkeypatch):
+    package_root, _client = workspace
+    monkeypatch.setenv("XADMIN_PACKAGE_TRUSTED_INPROCESS", "true")
+    _create(workspace, "--template", "backend")
+    package = package_root / "my_plugin"
+
+    source = (package / "plugin.py").read_text(encoding="utf-8")
+    assert "def register(ctx: Any)" in source
+    assert "provide_service" in source
+    assert "import xadmin_host" not in source
+    manifest = _load_json(package / "xadmin.json")
+    assert manifest["sandbox"] == INPROCESS_SANDBOX
+    _assert_valid_manifest(package_root)
     _assert_ruff_clean(package_root)
 
 
@@ -501,6 +519,7 @@ def test_template_fullstack_generates_frontend_runtime_and_demo_model(workspace)
     manifest = _load_json(package / "xadmin.json")
     assert manifest["permissions"] == RUNTIME_PERMISSIONS
     assert manifest["sandbox"] == DEFAULT_SANDBOX
+    assert "import xadmin_host" in (package / "plugin.py").read_text(encoding="utf-8")
     assert manifest["frontend"]["extensions"] == "my-plugin"
     assert manifest["sdk"]["frontend"] == "^1"
     menus = _load_json(package / "seeds" / "menu.json")

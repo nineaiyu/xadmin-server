@@ -34,7 +34,13 @@ from typing import Any
 
 from common.core.package import Problem
 from devtools.services.plugin_runtime_store import problem_dict
-from devtools.services.xadmin_cli import dev_container
+from devtools.services.xadmin_cli import dev_container, dev_runtime
+from devtools.services.xadmin_cli.dev_container import (
+    emit_up as _emit_up,
+)
+from devtools.services.xadmin_cli.dev_container import (
+    write_problem_line as _write_problem_line,
+)
 from devtools.services.xadmin_cli.dev_host_db import (
     DB_NAME_ENV,
     derive_db_name,
@@ -67,6 +73,29 @@ RUNTIME_DIR_ENV = "XADMIN_PLUGIN_RUNTIME_DIR"
 PROCESS_ROLE_ENV = "XADMIN_PROCESS_ROLE"
 CONFIG_OVERRIDES_ENV = "XADMIN_CONFIG_OVERRIDES"
 SERVE_ROLE = "web"
+
+
+def _host_version() -> str:
+    """解析宿主版本：优先 ``xadmin_cli.minimal_settings._resolve_version``，其次 settings.VERSION。"""
+
+    try:
+        from xadmin_cli.minimal_settings import _resolve_version
+    except ImportError:
+        pass
+    else:
+        version = str(_resolve_version() or "").strip()
+        if version:
+            return version
+    try:
+        from django.conf import settings
+        from django.core.exceptions import ImproperlyConfigured
+    except ImportError:
+        return "latest"
+    try:
+        version = str(getattr(settings, "VERSION", "") or "").strip()
+    except ImproperlyConfigured:
+        return "latest"
+    return version or "latest"
 
 
 def _merge_config_overrides(existing: str | None, updates: dict[str, Any]) -> str:
@@ -227,7 +256,10 @@ def _serve_command_text(
     with_demo: bool,
     db_name: str = "",
     container: dict[str, str] | None = None,
+    runtime_image: str = "",
 ) -> str:
+    if runtime_image:
+        return dev_runtime.runtime_serve_command(root, host, port, with_demo, db_name, runtime_image)
     parts = ["python", "manage.py", "xadmin", "dev", "up", "--dir", str(root), "--host", host, "--port", str(port)]
     if with_demo:
         parts.append("--with-demo")
@@ -246,7 +278,10 @@ def _up_next_steps(
     serve: bool,
     db_name: str = "",
     container: dict[str, str] | None = None,
+    runtime_image: str = "",
 ) -> list[str]:
+    if runtime_image:
+        return dev_runtime.runtime_next_steps(root, host, port, with_demo, db_name, runtime_image, serve=serve)
     plugin_root = root / "plugins"
     command = _serve_command_text(root, host, port, with_demo, db_name, container)
     first = f"初始化并启动最小宿主：{command}" if serve else f"仅初始化（不启动宿主）：{command} --no-serve"
@@ -264,8 +299,9 @@ def _prepared_payload(
     with_demo: bool,
     db_name: str = "",
     container: dict[str, str] | None = None,
+    runtime_image: str = "",
 ) -> dict[str, Any]:
-    command = _serve_command_text(root, host, port, with_demo, db_name, container)
+    command = _serve_command_text(root, host, port, with_demo, db_name, container, runtime_image)
     plugin_root = root / "plugins"
     data: dict[str, Any] = {
         "ok": True,
@@ -281,58 +317,6 @@ def _prepared_payload(
     return data
 
 
-def _human_up_lines(payload: dict[str, Any]) -> list[str]:
-    lines = [
-        f"[xadmin dev up] 工作区：{payload.get('root')}（预设 {payload.get('preset')}）",
-        "  步骤：",
-    ]
-    for step in payload.get("steps") or []:
-        lines.append(f"    - {step.get('name')}：{step.get('status')}")
-    if payload.get("isolated_db"):
-        lines.append(f"  独立开发库：{payload.get('database')}")
-    container = payload.get("container")
-    if isinstance(container, dict) and container.get("enabled"):
-        lines.append(f"  容器：{container.get('name')}（镜像 {container.get('image')}）")
-        if container.get("network"):
-            lines.append(f"  容器网络：{container.get('network')}")
-    if payload.get("dry_run"):
-        lines.append("  模式：dry-run（未执行数据库操作，未启动子进程）")
-    if payload.get("prepared"):
-        lines.append("  初始化完成（--no-serve，未启动宿主）")
-    if payload.get("url"):
-        lines.append(f"  宿主地址：{payload.get('url')}")
-    if payload.get("command"):
-        lines.append(f"  启动命令：{shlex.join(payload.get('command') or [])}")
-    if payload.get("demo_account"):
-        lines.append(f"  演示账号：{payload.get('demo_account')}")
-    if payload.get("next_command"):
-        lines.append(f"  下一步启动：{payload.get('next_command')}")
-    if payload.get("serving"):
-        lines.append("  按 Ctrl+C 停止宿主")
-    next_steps = payload.get("next_steps") or []
-    if next_steps:
-        lines.append("下一步：")
-        lines.extend(f"  {index}. {step}" for index, step in enumerate(next_steps, start=1))
-    return lines
-
-
-def _write_problem_line(stderr: Any, problem: Problem) -> None:
-    stderr.write(f"[{problem.code}] {problem.message}\n")
-
-
-def _emit_up(stdout: Any, stderr: Any, payload: dict[str, Any], json_output: bool) -> None:
-    if json_output:
-        stdout.write(json.dumps(payload, ensure_ascii=False, indent=2) + "\n")
-    else:
-        for line in _human_up_lines(payload):
-            stdout.write(line + "\n")
-    for item in payload.get("problems") or []:
-        if isinstance(item, dict):
-            code = str(item.get("code") or "")
-            message = str(item.get("message") or "")
-            stderr.write(f"[{code}] {message}\n" if code else f"{message}\n")
-
-
 def _serve_host(
     payload: dict[str, Any],
     root: Path,
@@ -343,8 +327,10 @@ def _serve_host(
     stdout: Any,
     stderr: Any,
     json_output: bool,
+    manage_py: Path | None = None,
 ) -> int:
-    manage_py = locate_manage_py()
+    if manage_py is None:
+        manage_py = locate_manage_py()
     if manage_py is None:
         _set_status(steps, "serve", "error")
         problem = Problem(
@@ -415,6 +401,8 @@ def run_dev_up(options: dict[str, Any], stdout: Any, stderr: Any) -> int:
     dry_run = bool(options.get("dry_run"))
     isolated_db = bool(options.get("isolated_db"))
     container = dev_container.container_settings(options, root)
+    manage_py, host_repo_error = dev_runtime.resolve_host_manage_py(options)
+    minimal_runtime = container is None and dev_runtime.should_use_minimal_runtime(manage_py)
     requested_db = str(options.get("db_name") or "").strip()
     derived_db = derive_db_name(root) if isolated_db else ""
     candidate_db = (requested_db or derived_db) if isolated_db else ""
@@ -426,6 +414,7 @@ def run_dev_up(options: dict[str, Any], stdout: Any, stderr: Any) -> int:
     else:
         created, problems = ensure_workspace(root, preset)
         _set_status(steps, "workspace", "error" if problems else ("created" if created else "existing"))
+    problems = dev_runtime.apply_host_repo_error(problems, host_repo_error, steps)
     db_name = candidate_db if db_error is None else ""
     payload: dict[str, Any] = {
         "ok": not problems,
@@ -445,6 +434,22 @@ def run_dev_up(options: dict[str, Any], stdout: Any, stderr: Any) -> int:
     if problems:
         _emit_up(stdout, stderr, payload, json_output)
         return 1
+    if minimal_runtime:
+        return dev_runtime.run_minimal_runtime(
+            payload,
+            root,
+            host,
+            port,
+            with_demo,
+            steps,
+            stdout,
+            stderr,
+            json_output,
+            options=options,
+            db_name=db_name,
+            no_serve=no_serve,
+            dry_run=dry_run,
+        )
     if dry_run:
         if no_serve:
             _set_status(steps, "serve", "skipped")
@@ -480,6 +485,6 @@ def run_dev_up(options: dict[str, Any], stdout: Any, stderr: Any) -> int:
         return 0
     if container:
         return dev_container.serve_container(
-            payload, root, host, port, with_demo, steps, stdout, stderr, json_output, container
+            payload, root, host, port, with_demo, steps, stdout, stderr, json_output, container, manage_py=manage_py
         )
-    return _serve_host(payload, root, host, port, with_demo, steps, stdout, stderr, json_output)
+    return _serve_host(payload, root, host, port, with_demo, steps, stdout, stderr, json_output, manage_py=manage_py)

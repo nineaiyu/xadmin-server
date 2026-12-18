@@ -25,6 +25,7 @@
 from typing import Any
 
 from common.celery.decorator import register_as_period_task as register_as_period_task
+from common.contracts import default_contract_provider as default_contract_provider
 from common.contracts import register_contract as register_contract
 from common.contracts import unregister_contract as unregister_contract
 from common.core.approval import ApprovalRequired as ApprovalRequired
@@ -43,11 +44,7 @@ from common.core.events import list_event_handlers as list_event_handlers
 from common.core.events import register_event_handler as register_event_handler
 from common.core.events import reset_event_handlers as reset_event_handlers
 from common.core.events import unregister_event_handler as unregister_event_handler
-from common.core.filter import BaseFilterSet as BaseFilterSet
 from common.core.models import DbAuditModel as DbAuditModel
-from common.core.modelset import BaseModelSet as BaseModelSet
-from common.core.modelset import SearchColumnsAction as SearchColumnsAction
-from common.core.modelset import SearchFieldsAction as SearchFieldsAction
 from common.core.modules import CORE as CORE
 from common.core.modules import OPTIONAL as OPTIONAL
 from common.core.modules import STANDARD as STANDARD
@@ -179,7 +176,6 @@ from common.core.plugin.storage import StorageContextMixin as StorageContextMixi
 from common.core.plugin.storage import get_storage_backend as get_storage_backend
 from common.core.plugin.storage import register_storage_backend as register_storage_backend
 from common.core.plugin.storage import reset_storage_backend as reset_storage_backend
-from common.core.serializers import BaseModelSerializer as BaseModelSerializer
 from common.utils import get_logger as get_logger
 
 #: 插件 SDK 稳定面的代次（破坏性变更才递增；常规新增能力不递增）。
@@ -195,6 +191,13 @@ _LAZY_EXPORTS: dict[str, str] = {
     # 审批终态回写：回写函数本身在插件 config.py 的 APPROVAL_BIZ_SYNCERS 声明，
     # 这里只导出解析入口（自测 / 诊断用）
     "get_biz_syncer": "approval.biz_sync",
+    # 以下基类所依赖模块在 import 期会解析业务契约（DataPermission / 数据范围等）；
+    # 惰性导出避免仅导入 SDK / CLI 文件命令就触发宿主业务 app 模型注册。
+    "BaseFilterSet": "common.core.filter",
+    "BaseModelSet": "common.core.modelset",
+    "SearchColumnsAction": "common.core.modelset",
+    "SearchFieldsAction": "common.core.modelset",
+    "BaseModelSerializer": "common.core.serializers",
 }
 
 #: 稳定面清单 = 模块级再导出 + 惰性导出表（后者经 ``*`` 展开，不重复抄名字）。
@@ -239,9 +242,6 @@ __all__ = [
     "TRUST_LEVELS",
     "WILDCARD",
     "ApprovalRequired",
-    "BaseFilterSet",
-    "BaseModelSerializer",
-    "BaseModelSet",
     "CapabilityRecord",
     "CircularDependencyError",
     "ContractEntry",
@@ -292,8 +292,6 @@ __all__ = [
     "SandboxManager",
     "SandboxPolicy",
     "SandboxResult",
-    "SearchColumnsAction",
-    "SearchFieldsAction",
     "ServiceContainer",
     "ServiceDescriptor",
     "ServiceError",
@@ -307,6 +305,7 @@ __all__ = [
     "capability",
     "create_plugin_context",
     "current_security_context",
+    "default_contract_provider",
     "describe_standard_points",
     "emit_event",
     "ensure_transition",

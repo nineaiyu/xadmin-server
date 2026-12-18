@@ -22,7 +22,7 @@ import sys
 import threading
 from collections.abc import Sequence
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from devtools.services.plugin_runtime_store import TRUE_VALUES, WATCH_ENV
 
@@ -197,6 +197,27 @@ def _ensure_atexit_registered() -> None:
             _ATEXIT_REGISTERED = True
 
 
+def _warn_if_strict_security_disabled(logger: Any) -> None:
+    """严格安全关闭且非 pytest 时输出显式告警（不影响启动流程与返回值）。"""
+
+    try:
+        from devtools.services.plugin_trust_policy import security_posture_summary
+
+        posture = security_posture_summary()
+    except Exception:  # noqa: BLE001 安全摘要读取失败不得阻断宿主启动
+        return
+    if posture.get("strict") or posture.get("strict_reason") == "pytest" or _running_under_pytest():
+        return
+    logger.warning(
+        "运行时插件严格安全模式未开启（原因：%s，签名策略：%s，worker 隔离：%s）；"
+        "生产环境请设置 %s=1 并确保 DEBUG=false，否则自声明权限 / 未验签插件会退回宽松策略",
+        posture.get("strict_reason") or "unknown",
+        posture.get("signature_policy") or "unknown",
+        posture.get("worker_isolation") or "unknown",
+        "XADMIN_PLUGIN_STRICT_SECURITY",
+    )
+
+
 def maybe_start_runtime_watch(argv: Sequence[str] | None = None) -> RuntimePluginHost | None:
     """Django 启动接入：环境变量开启且角色为 ``web`` 时 ``sync()`` + 启动轮询."""
 
@@ -205,6 +226,7 @@ def maybe_start_runtime_watch(argv: Sequence[str] | None = None) -> RuntimePlugi
     from common.utils import get_logger
 
     logger = get_logger(__name__)
+    _warn_if_strict_security_disabled(logger)
     try:
         host = get_runtime_host()
         host.sync()

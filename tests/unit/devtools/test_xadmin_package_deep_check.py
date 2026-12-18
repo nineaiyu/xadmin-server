@@ -15,10 +15,14 @@ from common.core.package import BackendDeclaration, PackageManifest, PackageReco
 from devtools.services.package_deep_check import (
     FRONTEND_CODE,
     IMPORT_BOUNDARY_CODE,
+    RECONCILE_CODE,
     SEED_CODE,
+    check_backend_locales,
     check_frontend,
+    check_frontend_boundaries,
     check_import_boundaries,
     check_package_deep,
+    check_reconciliation,
     check_seeds,
 )
 from devtools.services.xadmin_cli import package as cli_package
@@ -86,7 +90,7 @@ def _valid_seed_files():
             {"model": "system.menu", "fields": {"menu_type": 1, "name": "DeepMenu", "path": "/deep/index"}},
             {
                 "model": "system.menu",
-                "fields": {"menu_type": 2, "name": "list:Deep", "path": "api/deep/note$", "method": "GET"},
+                "fields": {"menu_type": 2, "name": "list:DeepMenu", "path": "api/deep/note$", "method": "GET"},
             },
         ],
         "seeds/menumeta.json": [{"model": "system.menumeta", "fields": {"title": "Deep"}}],
@@ -140,6 +144,49 @@ def test_import_boundary_allows_public_surface_relative_and_lazy(tmp_path):
         },
     )
     assert check_import_boundaries(_load_manifest(root)) == []
+
+
+def test_import_boundary_strict_reports_lazy_imports_without_duplicates(tmp_path):
+    lazy_root = _make_package(
+        tmp_path / "lazy",
+        files={
+            "acme_deep/lazy.py": (
+                "def lazy():\n    class Inner:\n        from system.models import User\n    return Inner\n"
+            )
+        },
+    )
+    lazy_manifest = _load_manifest(lazy_root)
+    assert check_import_boundaries(lazy_manifest) == []
+    strict_problems = check_import_boundaries(lazy_manifest, strict=True)
+    assert [problem.code for problem in strict_problems] == [IMPORT_BOUNDARY_CODE]
+    assert "函数/类内延迟导入" in strict_problems[0].message
+    assert "system.models" in strict_problems[0].message
+    assert "第 3 行" in strict_problems[0].message
+
+    mixed_root = _make_package(
+        tmp_path / "mixed",
+        files={"acme_deep/mixed.py": ("import system.models\ndef lazy():\n    from identity.models import User\n")},
+    )
+    mixed_manifest = _load_manifest(mixed_root)
+    default_problems = check_import_boundaries(mixed_manifest)
+    assert len(default_problems) == 1
+    assert "禁止导入宿主内部模块 system.models" in default_problems[0].message
+    strict_mixed = check_import_boundaries(mixed_manifest, strict=True)
+    assert len(strict_mixed) == 2
+    targets = sorted(problem.message for problem in strict_mixed)
+    assert any("禁止导入宿主内部模块 system.models" in message for message in targets)
+    assert any("函数/类内延迟导入" in message and "identity.models" in message for message in targets)
+
+
+def test_package_deep_forwards_strict_flag(tmp_path):
+    root = _make_package(
+        tmp_path,
+        files={"acme_deep/lazy.py": "def lazy():\n    from system.models import User\n    return User\n"},
+    )
+    manifest = _load_manifest(root)
+    assert check_package_deep(manifest, platform_menus=set()) == []
+    problems = check_package_deep(manifest, platform_menus=set(), strict=True)
+    assert [problem.code for problem in problems] == [IMPORT_BOUNDARY_CODE]
 
 
 # ---------------------------------------------------------------- 种子对账
@@ -266,6 +313,59 @@ def test_frontend_extensions_code_presence_and_pure_backend_package(tmp_path):
     assert check_frontend(_load_manifest(pure_backend)) == []
 
 
+def test_backend_locales_symmetric_passes_and_asymmetric_reports(tmp_path):
+    symmetric = _make_package(
+        tmp_path / "sym",
+        files={
+            "locales/zh-CN.json": {"acme": {"title": "标题", "nested": {"ok": "好"}}},
+            "locales/en.json": {"acme": {"title": "Title", "nested": {"ok": "OK"}}},
+        },
+    )
+    assert check_backend_locales(_load_manifest(symmetric)) == []
+    assert check_package_deep(_load_manifest(symmetric), platform_menus=set()) == []
+
+    asymmetric = _make_package(
+        tmp_path / "asym",
+        files={
+            "locales/zh_CN.json": {"acme": {"title": "标题", "zh_only": "仅中文"}},
+            "locales/en.json": {"acme": {"title": "Title", "en_only": "en only"}},
+        },
+    )
+    problems = check_backend_locales(_load_manifest(asymmetric))
+    assert [problem.code for problem in problems] == [FRONTEND_CODE]
+    assert "zh_only" in problems[0].message
+    assert "en_only" in problems[0].message
+    assert "后端词条键集合不对称" in problems[0].message
+
+
+def test_backend_locales_single_language_and_invalid_json(tmp_path):
+    single = _make_package(tmp_path / "single", files={"locales/en.json": {"acme": {"title": "Title"}}})
+    assert check_backend_locales(_load_manifest(single)) == []
+
+    broken = _make_package(
+        tmp_path / "broken",
+        files={
+            "locales/zh.json": "{not json",
+            "locales/en.json": "[1, 2]",
+        },
+    )
+    problems = check_backend_locales(_load_manifest(broken))
+    assert len(problems) == 2
+    assert all(problem.code == FRONTEND_CODE for problem in problems)
+    messages = " ".join(problem.message for problem in problems)
+    assert "无法解析" in messages
+    assert "顶层必须是键值对象" in messages
+
+    skipped = _make_package(
+        tmp_path / "skipped",
+        files={
+            "tests/locales/zh.json": "{not json",
+            "locales/zh.json": {"acme": {"title": "标题"}},
+        },
+    )
+    assert check_backend_locales(_load_manifest(skipped)) == []
+
+
 def test_deep_check_clean_package_has_no_problems(tmp_path):
     manifest = {
         **BASE_MANIFEST,
@@ -284,7 +384,198 @@ def test_deep_check_clean_package_has_no_problems(tmp_path):
     assert check_package_deep(_load_manifest(root), platform_menus=set()) == []
 
 
+# ---------------------------------------------------------------- 前端导入边界与四向对账
+
+
+def test_frontend_boundaries_allow_public_and_report_host_imports(tmp_path):
+    root = _make_package(
+        tmp_path,
+        files={
+            "frontend/entry.ts": (
+                'import { defineComponent, h } from "vue";\n'
+                'import { defineExtension } from "@xadmin-io/sdk";\n'
+                'import { BaseApi } from "@/sdk/plugin";\n'
+                'import "./style.css";\n'
+            ),
+            "frontend/bad.ts": (
+                'import { foo } from "@/views/demo";\n'
+                'import { bar } from "@build/internal";\n'
+                'import { baz } from "common/core/permission";\n'
+                'import { escape } from "../../../../host";\n'
+            ),
+        },
+    )
+    problems = check_frontend_boundaries(_load_manifest(root))
+    assert problems
+    assert all(problem.code == FRONTEND_CODE for problem in problems)
+    assert all(problem.package == "acme-deep" for problem in problems)
+    messages = " ".join(problem.message for problem in problems)
+    assert "@/views/demo" in messages or "宿主内部路径 @/" in messages
+    assert "@build/" in messages
+    assert "common/core/permission" in messages
+    assert "相对路径越界" in messages
+    assert all("第 " in problem.message for problem in problems)
+    assert all(problem.path.endswith("bad.ts") for problem in problems)
+
+
+def test_reconciliation_clean_fullstack_runtime_layout_passes(tmp_path):
+    manifest = {
+        **BASE_MANIFEST,
+        "seeds": ["seeds"],
+        "modules": [{"id": "acme_deep", "menus": ["AcmeDeep"]}],
+        "frontend": {"mode": "runtime", "extensions": "acme-deep"},
+    }
+    files = {
+        "seeds/menu.json": [
+            {
+                "model": "system.menu",
+                "pk": "menu-1",
+                "fields": {
+                    "menu_type": 1,
+                    "name": "AcmeDeep",
+                    "path": "/acme-deep/index",
+                    "component": "extensions/acme-deep/index",
+                },
+            },
+            {
+                "model": "system.menu",
+                "pk": "perm-1",
+                "fields": {
+                    "menu_type": 2,
+                    "name": "list:AcmeDeep",
+                    "path": "api/acme_deep/note$",
+                    "method": "GET",
+                    "parent": "menu-1",
+                },
+            },
+        ],
+        "frontend/xadmin.extension.json": {
+            "schemaVersion": 1,
+            "id": "acme-deep",
+            "name": "Acme Deep",
+            "version": "0.1.0",
+            "entry": "entry.ts",
+        },
+        "frontend/entry.ts": (
+            'import { defineExtension } from "@xadmin-io/sdk";\n'
+            "export default defineExtension({\n"
+            '  id: "acme-deep",\n'
+            "  pages: {\n"
+            '    "extensions/acme-deep/index": {}\n'
+            "  }\n"
+            "});\n"
+        ),
+    }
+    root = _make_package(tmp_path, manifest=manifest, files=files)
+    loaded = _load_manifest(root)
+    assert check_reconciliation(loaded) == []
+    assert check_package_deep(loaded, platform_menus=set()) == []
+
+
+def test_reconciliation_reports_menu_pages_permission_and_manifest_mismatch(tmp_path):
+    manifest = {
+        **BASE_MANIFEST,
+        "seeds": ["seeds"],
+        "modules": [{"id": "acme_deep", "menus": ["AcmeDeep"]}],
+        "frontend": {"mode": "runtime", "extensions": "acme-deep"},
+    }
+    files = {
+        "seeds/menu.json": [
+            {
+                "model": "system.menu",
+                "pk": "menu-1",
+                "fields": {
+                    "menu_type": 1,
+                    "name": "AcmeDeep",
+                    "path": "/acme-deep/index",
+                    "component": "extensions/acme-deep/missing",
+                },
+            },
+            {
+                "model": "system.menu",
+                "pk": "perm-1",
+                "fields": {
+                    "menu_type": 2,
+                    "name": "list:Other",
+                    "path": "api/acme_deep/note$",
+                    "method": "GET",
+                    "parent": "menu-1",
+                },
+            },
+            {
+                "model": "system.menu",
+                "pk": "perm-2",
+                "fields": {"menu_type": 2, "name": "BadName", "path": "api/x$", "method": "GET"},
+            },
+        ],
+        "frontend/xadmin.extension.json": {
+            "schemaVersion": 1,
+            "id": "other-ext",
+            "name": "Other",
+            "version": "0.1.0",
+            "entry": "entry.ts",
+        },
+        "frontend/entry.ts": (
+            'import { defineExtension } from "@xadmin-io/sdk";\n'
+            "export default defineExtension({\n"
+            '  id: "other-ext",\n'
+            "  pages: {\n"
+            '    "extensions/other-ext/index": {}\n'
+            "  }\n"
+            "});\n"
+        ),
+    }
+    root = _make_package(tmp_path, manifest=manifest, files=files)
+    problems = check_reconciliation(_load_manifest(root))
+    assert problems
+    assert all(problem.code == RECONCILE_CODE for problem in problems)
+    messages = " ".join(problem.message for problem in problems)
+    assert "找不到对应的前端扩展" in messages
+    assert "组件后缀" in messages
+    assert "必须形如 <action>:<Component>" in messages
+    assert "frontend.extensions" in messages
+    assert "没有对应的菜单 component" in messages
+
+
+def test_reconciliation_flags_undeclared_seeds_dir_and_missing_parent(tmp_path):
+    manifest = {**BASE_MANIFEST, "modules": [{"id": "acme_deep", "menus": ["AcmeDeep"]}]}
+    files = {
+        "seeds/menu.json": [
+            {"model": "system.menu", "fields": {"menu_type": 1, "name": "AcmeDeep", "path": "/acme/index"}},
+            {
+                "model": "system.menu",
+                "fields": {
+                    "menu_type": 2,
+                    "name": "list:AcmeDeep",
+                    "path": "api/acme/note$",
+                    "method": "GET",
+                    "parent": "ghost-pk",
+                },
+            },
+        ]
+    }
+    root = _make_package(tmp_path, manifest=manifest, files=files)
+    problems = check_reconciliation(_load_manifest(root))
+    messages = " ".join(problem.message for problem in problems)
+    assert all(problem.code == RECONCILE_CODE for problem in problems)
+    assert "seeds 未声明" in messages
+    assert "父菜单 ghost-pk 不存在" in messages
+
+
 # ---------------------------------------------------------------- CLI validate --deep
+
+
+def test_cli_validate_deep_defaults_to_strict_for_lazy_imports(tmp_path):
+    lazy = _make_package(
+        tmp_path / "lazy",
+        files={"acme_deep/lazy.py": "def lazy():\n    from system.models import User\n    return User\n"},
+    )
+    code, stdout, stderr = _run("package", "validate", str(lazy), "--host", "5.1.0", "--deep", "--json")
+    assert code == 1
+    payload = json.loads(stdout)
+    assert [problem["code"] for problem in payload["problems"]] == [IMPORT_BOUNDARY_CODE]
+    assert "函数/类内延迟导入" in payload["problems"][0]["message"]
+    assert IMPORT_BOUNDARY_CODE in stderr
 
 
 def test_cli_validate_deep_clean_and_problem_payload(tmp_path):

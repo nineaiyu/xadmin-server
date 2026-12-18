@@ -33,7 +33,9 @@ LIFECYCLE_EVENT_NAME = "core.plugin.lifecycle"
 
 def _call_hook_point(manager: PluginRuntimeManager, payload: dict[str, Any]) -> None:
     try:
-        manager.extension_registry.call(LIFECYCLE_HOOK_POINT, dict(payload))
+        from common.core.plugin.hub import get_extension_hub
+
+        get_extension_hub().call(LIFECYCLE_HOOK_POINT, dict(payload))
     except Exception:  # noqa: BLE001 生命周期钩子广播故障隔离：不得阻断状态迁移
         logger.exception("生命周期钩子调用失败：%s", payload)
 

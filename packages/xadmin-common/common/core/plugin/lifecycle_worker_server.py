@@ -2,42 +2,16 @@
 # -*- coding:utf-8 -*-
 """持久子进程 worker 服务端：stdin/stdout JSON lines RPC 执行插件生命周期回调。
 
-协议（宿主侧 :mod:`lifecycle_worker` 是唯一调用方）::
+协议（宿主侧 :mod:`lifecycle_worker` 是唯一调用方）为 ``load`` / ``call`` / ``invoke`` /
+``shutdown`` 四类请求与宿主 API 反向调用 ``host_call`` 响应；``load`` 后在进程内保留入口
+模块与模块级状态（跨回调状态保留），``call`` 仅限生命周期回调白名单，``invoke`` 调用入口
+模块导出的任意顶层可调用函数；单请求异常转为失败响应而不终止 worker。
 
-    stdin  JSON line: {"id": 1, "op": "load", "moduleFile": "...", "moduleRoot": "...",
-                       "moduleSource": <可选>, "memoryMb": 0, "cpuSeconds": 0}
-          JSON line: {"id": 2, "op": "call", "name": "on_enable",
-                      "args": [<JSON>], "adaptArity": true}
-          JSON line: {"id": 3, "op": "invoke", "function": "search",
-                      "args": [<JSON>], "kwargs": {<JSON>}}
-          JSON line: {"id": 4, "op": "shutdown"}
-    stdout JSON line: {"id": 1, "ok": true, "value": {"callbacks": [...], "pid": ...}}
-                      或 {"id": 1, "ok": false, "error": "...", "errorType": "..."}
-
-宿主 API 反向调用（worker 内插件经注入模块 ``xadmin_host`` 主动发起）::
-
-    stdout JSON line: {"type": "host_call", "id": 1, "method": "emit_event",
-                       "params": {...}}
-    stdin  JSON line: {"id": 1, "ok": true, "value": ...}
-                      或 {"id": 1, "ok": false, "error": "...", "errorType": "..."}
-
-``load`` 后在进程内保留入口模块与模块级状态，后续 ``call`` / ``invoke`` 复用同一模块对象
-（跨回调状态保留）；``call`` 仅限生命周期回调白名单，``invoke`` 调用入口模块导出的任意
-顶层可调用函数（扩展点贡献 / 能力代理的宿主调用入口）；每次回调异常转为失败响应而不终止
-工作进程。worker 在 ``load`` 时尽力施加
-POSIX 资源限制（``memoryMb`` -> ``RLIMIT_AS``、``cpuSeconds`` -> ``RLIMIT_CPU``，0 表示
-不设），把工作目录切到 ``moduleRoot``（快照回滚时为物化快照目录），并把入口目录 /
-插件根加入 worker 自身的导入搜索路径；入口模块以带 ``__path__`` 的独立 package 名称
-执行。插件代码的 ``print`` 等标准输出被重定向到 stderr，避免污染协议通道。
-
-``load`` 时向 ``sys.modules["xadmin_host"]`` 注入轻量宿主代理模块（仅依赖标准库，不暴露
-宿主 ``common.*``），插件可 ``import xadmin_host`` 调用 ``emit_event`` /
-``register_extension`` / ``provide_capability`` / ``get_config`` / ``register_menu`` /
-``register_route`` 或底层 ``host_call``；代理经协议通道同步等待宿主响应，权限校验与注册
-均在宿主进程完成。
-
-worker 以脚本路径直接执行（不经 ``common.core.plugin`` 包导入），避免子进程因父包
-初始化而引入宿主依赖。
+``load`` 时尽力施加 POSIX 资源限制（``memoryMb`` -> ``RLIMIT_AS``、``cpuSeconds`` ->
+``RLIMIT_CPU``，0 表示不设），把工作目录切到 ``moduleRoot`` 并把入口目录 / 插件根加入
+worker 自身导入搜索路径；同时向 ``sys.modules["xadmin_host"]`` 注入轻量宿主代理模块
+（仅依赖标准库），插件经它调用宿主能力（权限校验与注册均在宿主进程完成）。标准输出被
+重定向到 stderr 避免污染协议通道；插件禁止直接导入宿主模块（``common`` 与业务 app）。
 """
 
 from __future__ import annotations
@@ -62,7 +36,15 @@ except ImportError:  # pragma: no cover - 非 POSIX 运行环境
     _resource = None
 
 #: 可调用的生命周期回调名
-CALLBACK_NAMES = ("on_load", "on_enable", "on_disable", "on_unload", "handle_hook")
+CALLBACK_NAMES = (
+    "on_load",
+    "on_enable",
+    "on_disable",
+    "on_unload",
+    "on_activate",
+    "on_deactivate",
+    "handle_hook",
+)
 
 _MODULE: types.ModuleType | None = None
 #: 协议通道引用（``main`` 进入主循环时绑定；未启动主循环时 host_call 给出清晰错误）
@@ -119,11 +101,35 @@ def _insert_search_dirs(dirs: list[str]) -> None:
             sys.path.insert(0, entry)
 
 
+#: 子进程插件禁止直接导入的宿主顶层模块（含 common 与业务 app）
+_BLOCKED_HOST_MODULES = frozenset(
+    {
+        "common",
+        "system",
+        "identity",
+        "file",
+        "audit",
+        "task",
+        "dataset",
+        "approval",
+        "ai",
+        "message",
+        "notifications",
+        "mfa",
+        "captcha",
+        "integrations",
+        "devtools",
+        "server",
+    }
+)
+
+
 class _HostImportBlocker:
-    """阻止子进程插件直接导入宿主 ``common`` 模块（宿主能力统一经 ``xadmin_host`` 代理）。"""
+    """阻止子进程插件直接导入宿主模块（宿主能力统一经 ``xadmin_host`` 代理）。"""
 
     def find_spec(self, fullname: str, path: Any = None, target: Any = None) -> Any:
-        if fullname == "common" or fullname.startswith("common."):
+        top = fullname.split(".", 1)[0]
+        if top in _BLOCKED_HOST_MODULES:
             raise ImportError(f"子进程插件禁止直接导入宿主模块 {fullname}；请使用 xadmin_host 宿主代理")
         return None
 

@@ -153,6 +153,8 @@ Django 内置键中的身份、媒体与本地化配置（密钥、用户模型�
 | `ROOT_URLCONF` | str | 必给 | 根 URLConf（路由收集/OpenAPI 生成用） | `core/url_inventory.py` |
 | `ROUTE_IGNORE_URL` | list[str] | [] | 路由收集忽略表（正则，不纳入权限点/路由树；缺省空表 = 不忽略） | `core/url_inventory.py` |
 | `XADMIN_APPS` | list[str] | [] | 二开 app 注册表（路由/WS/周期任务自动发现；缺省空表 = 不自动发现） | `core/url_inventory.py` |
+| `XADMIN_DISABLED_EXTENSION_POINTS` | str \| list[str] | () | 扩展点应急旁路禁用清单（逗号/空白分隔字符串或列表；缺省空 = 不禁用） | `core/plugin/hub.py` |
+| `XADMIN_ENABLED_SENSITIVE_EXTENSION_POINTS` | str \| list[str] | () | 宿主显式开启的敏感扩展点清单（逗号/空白分隔字符串或列表；缺省空 = 全部拒绝） | `core/plugin/point_security.py` |
 | `DB_PREFIX` | str | '' | 物理表前缀（多环境共库时的表空间隔离；空 = 不加前缀） | `core/db/prefix.py` |
 | `DEBUG` | bool | False | 调试模式（媒体文件直出、开发态分支） | `base/decorators.py`、`management/commands/services/services/flower.py`、`utils/media.py` |
 | `DEBUG_DEV` | bool | False | 开发态增强开关（额外诊断输出/演示能力） | `base/decorators.py`、`core/exception.py`、`signal_handlers.py` |
@@ -305,7 +307,7 @@ save_package_setting(schema, "FILE_STORAGE_BACKEND", "s3")  # 按 Schema 校验�
 官方包 `xadmin.json` 同时是前端贡献的唯一事实源，前端 `xadmin-client/src/modules/manifest.json`
 退化为由后端清单派生的构建期产物（不再手工双份维护）：
 
-- **包级 `frontend`**：官方包统一声明 `package`（`@xadmin/<包 id kebab-case>-ui`）、
+- **包级 `frontend`**：官方包统一声明 `package`（`@xadmin-io/<包 id kebab-case>-ui`）、
   `mode`（`bundled`）、`i18n`（兼容单命名空间第三方包，官方多模块包留空）、`contributions`
   与 `extensions`（内置包均为空，保留字段供后续独立贡献清单/扩展包使用）。
 - **模块级 `modules[].frontend`**（可选，缺省为空）：`views` / `api` 为相对宿主 `src/views` /

@@ -5,7 +5,7 @@
   "version": "1.0.0",
   "kind": "official",
   "description": "开发者工具（代码生成器）",
-  "host": ">=5.1,<6",
+  "host": ">=6.0,<7",
   "sdk": {
     "backend": ">=1,<2",
     "frontend": "^1"
@@ -59,7 +59,7 @@
     "order": 150
   },
   "frontend": {
-    "package": "@xadmin/devtools-ui",
+    "package": "@xadmin-io/devtools-ui",
     "mode": "bundled",
     "i18n": "",
     "contributions": "",

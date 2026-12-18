@@ -1,19 +1,10 @@
 #!/usr/bin/env python
 # -*- coding:utf-8 -*-
 """插件运行时管理器（生命周期状态机 / 热加载 / 热卸载 / 热更新）.
-
-插件作者契约（``plugin.py`` 可选同步导出函数，均在权限作用域内经沙箱执行）：
-
-- ``register(ctx)``：启用时装配回调（首次启用与每次禁用后重新启用都会调用）；
-- ``on_load(ctx)``：模块加载完成回调；
-- ``on_enable(ctx)`` / ``on_disable(ctx)``：启用 / 禁用回调；
-- ``on_unload(ctx)``：卸载回调；
-- ``handle_hook(event, payload)``：本插件生命周期转换时的可选通知（异常隔离）。
-
-回调统一经 ``PluginContext.execute`` 执行（异常 / 超时 / 熔断转 ``SandboxResult``，
-不再向外抛原始异常）；回调失败按阶段清理并置 ``failed`` 或回滚旧版本，不影响宿主
-与其他插件。每次状态转换向 ``core.lifecycle.hook`` 扩展点广播、发
-``core.plugin.lifecycle`` 领域事件并调用审计回调（均为故障隔离）。
+插件作者契约（``plugin.py`` 可选导出，权限作用域内经沙箱执行）：``register(ctx)`` /
+``on_load(ctx)`` / ``on_enable(ctx)`` / ``on_disable(ctx)`` / ``on_unload(ctx)`` /
+``on_activate(ctx)`` / ``on_deactivate(ctx)`` / ``handle_hook(event, payload)``；
+回调失败按阶段清理并置 ``failed`` 或回滚旧版本。
 """
 
 from __future__ import annotations
@@ -39,6 +30,7 @@ from common.core.plugin.extension_points import ExtensionPointRegistry, get_exte
 from common.core.plugin.lifecycle_callbacks import (
     apply_declared_seeds,
     module_root_for_record,
+    run_activation_callback,
     run_plugin_callback,
     safe_plugin_callback,
 )
@@ -82,12 +74,6 @@ from common.core.plugin.standard_points import LIFECYCLE_HOOK_POINT, restore_sta
 
 def _now() -> str:
     return datetime.now(UTC).isoformat()
-
-
-def _sdk_backend_version() -> str:
-    from common.plugin_sdk import PLUGIN_SDK_VERSION
-
-    return PLUGIN_SDK_VERSION
 
 
 def _manifest_root(manifest: PackageManifest, fallback: Path | None = None) -> Path:
@@ -158,10 +144,12 @@ class PluginRuntimeManager(PluginLockMixin, LifecycleQueryMixin):
 
     @staticmethod
     def _validate_manifest(manifest: PackageManifest) -> None:
+        from common.plugin_sdk import PLUGIN_SDK_VERSION
+
         problems: list[Problem] = validate_package_manifest(
             manifest,
             host_version=package_host_version(),
-            sdk_backend_version=_sdk_backend_version(),
+            sdk_backend_version=PLUGIN_SDK_VERSION,
         )
         if problems:
             raise PluginValidationError(manifest.id, problems)
@@ -351,6 +339,11 @@ class PluginRuntimeManager(PluginLockMixin, LifecycleQueryMixin):
                 return self._copy_status(record)
             if state is PluginState.FAILED:
                 self._teardown(record, call_disable=False, run_callbacks=False)
+            denial = self._permission_policy.execution_denial(record.descriptor.manifest)
+            if denial:
+                exc = PluginLoadError(package_id, denial, stage="validate")
+                self._fail_with_cleanup(record, exc)
+                raise exc
             try:
                 module, module_file = self._stage_module(record.descriptor, require_module=False)
                 context = self._create_context(record.descriptor)
@@ -437,6 +430,14 @@ class PluginRuntimeManager(PluginLockMixin, LifecycleQueryMixin):
             self._notify(record, "disable", PluginState.DISABLED, error=last_error)
             stop_record_worker(record)
             return self._copy_status(record)
+
+    def activate(self, package_id: str) -> bool:
+        """已启用插件旁路激活回调（``on_activate``）；失败隔离且不改变状态。"""
+        return run_activation_callback(self, package_id, "on_activate")
+
+    def deactivate(self, package_id: str) -> bool:
+        """已启用插件旁路停用回调（``on_deactivate``）；失败隔离且不改变状态。"""
+        return run_activation_callback(self, package_id, "on_deactivate")
 
     def unload(self, package_id: str) -> PluginStatus:
         """卸载插件（``loaded`` / ``enabled`` / ``disabled`` / ``failed`` → ``discovered``）。"""

@@ -15,6 +15,8 @@ from typing import Any
 
 from django.conf import settings
 
+from common.core.package import SandboxDeclaration
+
 from .rendering import dump_json, render, with_imports
 from .request import (
     DEFAULT_HOST,
@@ -102,9 +104,13 @@ def resolve_frontend_root(flag: str = "") -> Path | None:
 
 
 def frontend_page_dir(request: ScaffoldRequest) -> Path | None:
-    """前端扩展页目录（``<client>/src/extensions/<插件 id>``）。"""
+    """前端扩展页目录（宿主前端仓 ``<client>/src/extensions/<插件 id>``；独立前端为包内 ``frontend/``）。"""
 
-    if not request.with_frontend or request.frontend_root is None:
+    if not request.with_frontend:
+        return None
+    if request.template == "fullstack-runtime":
+        return request.package_root / "frontend"
+    if request.frontend_root is None:
         return None
     return request.frontend_root / "src" / "extensions" / request.names.frontend_dir
 
@@ -290,3 +296,131 @@ def write_artifacts(artifacts: list[Artifact]) -> list[Path]:
         artifact.path.write_text(artifact.content, encoding="utf-8")
         written.append(artifact.path)
     return written
+
+
+# ---------------------------------------------------------------- 模板沙箱与受信 inprocess 模板
+# 默认模板（templates_runtime）走 subprocess 安全模式；仅在显式 --trusted-inprocess /
+# XADMIN_PACKAGE_TRUSTED_INPROCESS=1 时使用下面两份进程内 ctx 契约模板。
+
+#: 第三方 runtime 模板默认沙箱模式（安全默认）
+DEFAULT_SANDBOX_MODE = "subprocess"
+
+
+def sandbox_mode_for(request: ScaffoldRequest) -> str:
+    """模板沙箱执行模式：默认 ``subprocess``，仅显式 ``trusted_inprocess`` 时用 ``inprocess``。"""
+
+    return "inprocess" if request.trusted_inprocess else DEFAULT_SANDBOX_MODE
+
+
+def sandbox_declaration(request: ScaffoldRequest) -> SandboxDeclaration:
+    """按请求构造模板清单的沙箱声明（5000ms / 4 并发保持既有默认）。"""
+
+    return SandboxDeclaration(mode=sandbox_mode_for(request), timeout_ms=5000, max_concurrency=4)
+
+
+def sandbox_declaration_payload(request: ScaffoldRequest) -> dict[str, Any]:
+    """写入 ``xadmin.json`` 的沙箱声明字典。"""
+
+    return {"mode": sandbox_mode_for(request), "timeoutMs": 5000, "maxConcurrency": 4}
+
+
+PLUGIN_ENTRY_INPROCESS_TEMPLATE = '''\
+#!/usr/bin/env python
+# -*- coding:utf-8 -*-
+"""$display_name 运行时入口：``plugin.py`` 生命周期回调示例（受信 inprocess）.
+
+宿主 ``PluginRuntimeManager`` 按约定加载本模块，在权限作用域与沙箱内调用：
+``register(ctx)``（启用时装配）/ ``on_load`` / ``on_enable`` / ``on_disable`` / ``on_unload``。
+清单已声明最小权限（service.register / extension.register / event.subscribe）与 inprocess 沙箱声明。
+"""
+
+$imports
+
+VALUE = "v1"
+
+
+def greet(name: str = "world") -> str:
+    """示例服务：返回当前版本问候语（修改 VALUE 后 reload 可热更新）。"""
+    return f"{VALUE}: {name}"
+
+
+def search(query: str, context: Any = None) -> list[dict[str, Any]]:
+    """示例搜索扩展点贡献（core.search.provider）：按查询返回一条命中。"""
+    return [{"title": "$display_name", "value": f"{VALUE}:{query}"}]
+
+
+def register(ctx: Any) -> None:
+    """启用时装配：登记示例服务与扩展点贡献。"""
+    ctx.provide_service("$package.greeter", lambda: greet, lifetime="singleton", replace=True)
+    ctx.register_extension("core.search.provider", "$package.search", search, priority=0, replace=True)
+
+
+def on_load(ctx: Any) -> None:
+    """模块加载完成回调。"""
+
+
+def on_enable(ctx: Any) -> None:
+    """插件启用回调（register 之后调用）。"""
+
+
+def on_disable(ctx: Any) -> None:
+    """插件禁用回调（撤销注册之前调用）。"""
+
+
+def on_unload(ctx: Any) -> None:
+    """插件卸载回调。"""
+'''
+
+FULLSTACK_RUNTIME_PLUGIN_INPROCESS_TEMPLATE = '''\
+#!/usr/bin/env python
+# -*- coding:utf-8 -*-
+"""$display_name 运行时入口：登记动态菜单并指向独立前端扩展页面（受信 inprocess）.
+
+宿主 ``PluginRuntimeManager`` 启用插件时调用 ``register(ctx)``：经 ``core.menu.provider``
+（``ctx.register_menu``，权限 ``extension.register``）下发菜单节点；前端按
+``component = "extensions/$frontend_dir/index"`` 命中 runtime 扩展的 ``pages`` 贡献。
+"""
+
+$imports
+
+MENU_NAME = "$component"
+MENU_PATH = "/$frontend_dir/index"
+MENU_COMPONENT = "extensions/$frontend_dir/index"
+
+
+def menu_node() -> dict[str, Any]:
+    """返回动态菜单节点（由 ``core.menu.provider`` 提供给用户路由接口）。"""
+    return {
+        "name": MENU_NAME,
+        "path": MENU_PATH,
+        "component": MENU_COMPONENT,
+        "meta": {
+            "title": "$display_name",
+            "icon": "ep:document",
+            "component": MENU_COMPONENT,
+            "showLink": True,
+            "keepAlive": True,
+        },
+    }
+
+
+def register(ctx: Any) -> None:
+    """启用时装配：登记菜单贡献（权限 ``extension.register``）。"""
+    ctx.register_menu(menu_node())
+
+
+def on_load(ctx: Any) -> None:
+    """模块加载完成回调。"""
+
+
+def on_enable(ctx: Any) -> None:
+    """插件启用回调（register 之后调用）。"""
+
+
+def on_disable(ctx: Any) -> None:
+    """插件禁用回调（撤销注册之前调用）。"""
+
+
+def on_unload(ctx: Any) -> None:
+    """插件卸载回调。"""
+'''

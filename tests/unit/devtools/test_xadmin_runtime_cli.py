@@ -346,6 +346,51 @@ class TestArchiveCommands:
         assert "runtime enable acme_cli" in stdout
 
 
+class TestRuntimeVerify:
+    @pytest.mark.django_db
+    def test_verify_ok_tampered_and_unknown(self, tmp_path):
+        staging = write_plugin(
+            tmp_path / "staging",
+            "acme_cli",
+            version="0.1.0",
+            source=plugin_source("v1", search=True),
+        )
+        archive = build_plugin_archive(staging, tmp_path / "archives" / "acme_cli-0.1.0.xadminpkg")
+        root = tmp_path / "runtime"
+        code, _stdout, stderr = _run("runtime", "install", str(archive), "--dir", str(root), "--enable", "--json")
+        assert code == 0, stderr
+
+        code, stdout, stderr = _run("runtime", "verify", "acme_cli", "--dir", str(root), "--json")
+        assert code == 0, stderr
+        payload = json.loads(stdout)
+        assert stdout.strip().startswith("{") and stdout.strip().endswith("}")
+        assert payload["ok"] is True
+        assert payload["package_id"] == "acme_cli"
+        assert payload["integrity"] == "ok"
+        assert payload["problems"] == []
+
+        code, stdout, _stderr = _run("runtime", "verify", "acme_cli", "--dir", str(root))
+        assert code == 0
+        assert "[xadmin runtime verify] acme_cli" in stdout
+        assert "完整性：ok" in stdout
+
+        (root / "acme_cli" / "plugin.py").write_text(plugin_source("tampered", search=True), encoding="utf-8")
+        code, stdout, stderr = _run("runtime", "verify", "acme_cli", "--dir", str(root), "--json")
+        assert code == 1
+        payload = json.loads(stdout)
+        assert payload["ok"] is False
+        assert payload["integrity"] == "mismatch"
+        assert payload["problems"][0]["code"] == "XADM-PKG-402"
+        assert "XADM-PKG-402" in stderr
+
+        code, stdout, stderr = _run("runtime", "verify", "ghost", "--dir", str(root), "--json")
+        assert code == 1
+        payload = json.loads(stdout)
+        assert payload["ok"] is False
+        assert payload["problems"][0]["code"] == "XADM-PKG-301"
+        assert "XADM-PKG-301" in stderr
+
+
 class TestClearStorage:
     @pytest.fixture(autouse=True)
     def _memory_backend(self):
@@ -525,3 +570,55 @@ class TestClearStorage:
         assert code == 0
         assert "集合 items" in stdout
         assert "已清理 2 条" in stdout
+
+
+class TestRuntimeRemove:
+    def test_remove_requires_matching_confirm(self, tmp_path):
+        _write_runtime_plugin(tmp_path, "acme_cli")
+        code, stdout, stderr = _run("runtime", "remove", "acme_cli", "--dir", str(tmp_path), "--json")
+        assert code == 1
+        payload = json.loads(stdout)
+        assert payload["ok"] is False
+        assert payload["problems"][0]["code"] == "XADM-PKG-407"
+        assert (tmp_path / "acme_cli").is_dir()
+        assert "XADM-PKG-407" in stderr
+
+    def test_remove_deletes_plugin_state_and_directory(self, tmp_path):
+        _write_runtime_plugin(tmp_path, "acme_cli")
+        code, _stdout, stderr = _run("runtime", "enable", "acme_cli", "--dir", str(tmp_path), "--json")
+        assert code == 0, stderr
+        assert "acme_cli" in read_state(tmp_path)["enabled"]
+
+        code, stdout, stderr = _run(
+            "runtime",
+            "remove",
+            "acme_cli",
+            "--confirm",
+            "acme_cli",
+            "--dir",
+            str(tmp_path),
+            "--json",
+        )
+        assert code == 0, stderr
+        payload = json.loads(stdout)
+        assert payload["ok"] is True
+        assert payload["action"] == "remove"
+        assert payload["package_id"] == "acme_cli"
+        assert not (tmp_path / "acme_cli").exists()
+        assert "acme_cli" not in read_state(tmp_path)["enabled"]
+
+    def test_remove_missing_plugin_reports_301(self, tmp_path):
+        code, stdout, _stderr = _run(
+            "runtime",
+            "remove",
+            "not_exists",
+            "--confirm",
+            "not_exists",
+            "--dir",
+            str(tmp_path),
+            "--json",
+        )
+        assert code == 1
+        payload = json.loads(stdout)
+        assert payload["ok"] is False
+        assert payload["problems"][0]["code"] == "XADM-PKG-301"

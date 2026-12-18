@@ -25,7 +25,7 @@ from common.core.package import (
     PackageManifest,
     PackageManifestError,
     Problem,
-    SandboxDeclaration,
+    RuntimeDeclaration,
     host_version,
     load_package_manifest,
     manifest_to_dict,
@@ -43,18 +43,36 @@ from .package_templates import (
 )
 from .rendering import dump_json, readme_context, render, template_context, with_imports
 from .request import PLUGIN_VERSION, Artifact, ScaffoldRequest
-from .scaffold import _model_files, _seed_files, frontend_page_dir
+from .scaffold import (
+    FULLSTACK_RUNTIME_PLUGIN_INPROCESS_TEMPLATE,
+    PLUGIN_ENTRY_INPROCESS_TEMPLATE,
+    _model_files,
+    _seed_files,
+    frontend_page_dir,
+    sandbox_declaration,
+    sandbox_declaration_payload,
+)
 from .templates_backend import (
     APPS_TEMPLATE,
     CONFIG_TEMPLATE,
     MODULES_TEMPLATE,
 )
-from .templates_frontend import API_TEMPLATE, HOOK_TEMPLATE, INDEX_TEMPLATE
+from .templates_frontend import (
+    API_TEMPLATE,
+    FRONTEND_ENTRY_TEMPLATE,
+    FRONTEND_README_TEMPLATE,
+    FRONTEND_STYLE_TEMPLATE,
+    HOOK_TEMPLATE,
+    INDEX_TEMPLATE,
+)
 from .templates_runtime import (
     ADAPTER_README_TEMPLATE,
     ADAPTER_TEMPLATE,
     ADAPTER_TESTS_TEMPLATE,
     APPS_ADAPTER_TEMPLATE,
+    FULLSTACK_RUNTIME_PLUGIN_TEMPLATE,
+    FULLSTACK_RUNTIME_README_TEMPLATE,
+    FULLSTACK_RUNTIME_TESTS_TEMPLATE,
     PLUGIN_ENTRY_TEMPLATE,
     RUNTIME_README_TEMPLATE,
     WIDGET_BACKEND_TESTS_TEMPLATE,
@@ -83,11 +101,10 @@ FRONTEND_SDK_VERSION = "1"
 RUNTIME_PERMISSIONS = ("service.register", "extension.register", "event.subscribe")
 ADAPTER_PERMISSIONS = ("capability.register", "extension.register")
 WIDGET_PERMISSIONS = ("extension.register",)
-#: 模板显式写入 xadmin.json 的默认沙箱声明
-DEFAULT_SANDBOX_DECLARATION: dict[str, Any] = {"mode": "inprocess", "timeoutMs": 5000, "maxConcurrency": 4}
+FULLSTACK_RUNTIME_PERMISSIONS = ("extension.register",)
+FULLSTACK_RUNTIME_CAPABILITIES = ("menus", "extensions", "frontend")
 #: 需要显式输出沙箱声明的模板
-SANDBOX_TEMPLATES = frozenset({"backend", "fullstack", "adapter", "widget"})
-_DEFAULT_SANDBOX = SandboxDeclaration(mode="inprocess", timeout_ms=5000, max_concurrency=4)
+SANDBOX_TEMPLATES = frozenset({"backend", "fullstack", "fullstack-runtime", "adapter", "widget"})
 
 
 # --------------------------------------------------------------------- 清单
@@ -148,7 +165,7 @@ def build_package_manifest(request: ScaffoldRequest) -> PackageManifest:
             seeds=(),
             data=DataDeclaration(),
             permissions=ADAPTER_PERMISSIONS,
-            sandbox=_DEFAULT_SANDBOX,
+            sandbox=sandbox_declaration(request),
         )
     if template == "widget":
         return PackageManifest(
@@ -166,9 +183,29 @@ def build_package_manifest(request: ScaffoldRequest) -> PackageManifest:
             seeds=(),
             data=DataDeclaration(),
             permissions=WIDGET_PERMISSIONS,
-            sandbox=_DEFAULT_SANDBOX,
+            sandbox=sandbox_declaration(request),
         )
     extensions = names.frontend_dir if request.with_frontend else ""
+    if template == "fullstack-runtime":
+        apps = (names.package,) if request.with_demo_model else ()
+        return PackageManifest(
+            **kwargs,
+            sdk_frontend=f"^{FRONTEND_SDK_VERSION}",
+            modules=_runtime_module(request),
+            backend=BackendDeclaration(apps=apps, settings_schema=""),
+            frontend=FrontendDeclaration(
+                package="",
+                mode="runtime",
+                i18n=names.locale_name,
+                contributions="",
+                extensions=names.frontend_dir,
+            ),
+            seeds=("seeds",),
+            data=DataDeclaration(),
+            permissions=FULLSTACK_RUNTIME_PERMISSIONS,
+            sandbox=sandbox_declaration(request),
+            runtime=RuntimeDeclaration(capabilities=FULLSTACK_RUNTIME_CAPABILITIES),
+        )
     if template in ("backend", "fullstack"):
         return PackageManifest(
             **kwargs,
@@ -185,7 +222,7 @@ def build_package_manifest(request: ScaffoldRequest) -> PackageManifest:
             seeds=("seeds",),
             data=DataDeclaration(),
             permissions=RUNTIME_PERMISSIONS,
-            sandbox=_DEFAULT_SANDBOX,
+            sandbox=sandbox_declaration(request),
         )
     return PackageManifest(
         **kwargs,
@@ -207,9 +244,9 @@ def build_package_manifest(request: ScaffoldRequest) -> PackageManifest:
 def manifest_payload(request: ScaffoldRequest, manifest: PackageManifest) -> dict[str, Any]:
     """写入 / 输出的清单字典：模板显式携带默认沙箱声明（``manifest_to_dict`` 为稀疏形式）。"""
 
-    data = manifest_to_dict(manifest)
+    data: dict[str, Any] = manifest_to_dict(manifest)
     if request.template in SANDBOX_TEMPLATES:
-        data["sandbox"] = dict(DEFAULT_SANDBOX_DECLARATION)
+        data["sandbox"] = sandbox_declaration_payload(request)
     return data
 
 
@@ -230,6 +267,14 @@ def package_artifacts(request: ScaffoldRequest) -> list[Artifact]:
         files = _adapter_artifacts(request)
     elif template == "widget":
         files = _widget_artifacts(request)
+    elif template == "fullstack-runtime":
+        files = (
+            _distribution_files(request)
+            + _backend_files(request)
+            + _runtime_entry_files(request)
+            + _seed_files(request)
+            + _standalone_frontend_files(request)
+        )
     elif template in ("backend", "fullstack"):
         files = (
             _distribution_files(request)
@@ -246,6 +291,7 @@ def package_artifacts(request: ScaffoldRequest) -> list[Artifact]:
 _README_TEMPLATES = {
     "backend": RUNTIME_README_TEMPLATE,
     "fullstack": RUNTIME_README_TEMPLATE,
+    "fullstack-runtime": FULLSTACK_RUNTIME_README_TEMPLATE,
     "adapter": ADAPTER_README_TEMPLATE,
     "widget": WIDGET_README_TEMPLATE,
 }
@@ -267,7 +313,40 @@ def _distribution_files(request: ScaffoldRequest) -> list[tuple[Path, str]]:
 def _runtime_entry_files(request: ScaffoldRequest) -> list[tuple[Path, str]]:
     package = request.package_root / request.names.package
     ctx = with_imports(template_context(request), ["from typing import Any"], [])
-    return [(package / "plugin.py", render(PLUGIN_ENTRY_TEMPLATE, ctx))]
+    if request.template == "fullstack-runtime":
+        names = (FULLSTACK_RUNTIME_PLUGIN_TEMPLATE, FULLSTACK_RUNTIME_PLUGIN_INPROCESS_TEMPLATE)
+    else:
+        names = (PLUGIN_ENTRY_TEMPLATE, PLUGIN_ENTRY_INPROCESS_TEMPLATE)
+    template = names[1] if request.trusted_inprocess else names[0]
+    return [(package / "plugin.py", render(template, ctx))]
+
+
+def _standalone_frontend_files(request: ScaffoldRequest) -> list[tuple[Path, str]]:
+    """fullstack-runtime 的独立前端扩展源码（包根 ``frontend/``，不依赖宿主前端仓）。"""
+
+    names = request.names
+    ctx = template_context(request)
+    frontend = request.package_root / "frontend"
+    extension_manifest = {
+        "schemaVersion": 1,
+        "id": names.frontend_dir,
+        "name": names.display_name,
+        "version": PLUGIN_VERSION,
+        "host": request.host,
+        "sdk": f"^{FRONTEND_SDK_VERSION}",
+        "entry": "entry.ts",
+        "styles": ["style.css"],
+        "locales": {"zh-CN": "locales/zh-CN.json", "en": "locales/en.json"},
+    }
+    locale_payload = {names.locale_name: {"title": names.display_name}}
+    return [
+        (frontend / "xadmin.extension.json", dump_json(extension_manifest)),
+        (frontend / "entry.ts", render(FRONTEND_ENTRY_TEMPLATE, ctx)),
+        (frontend / "style.css", render(FRONTEND_STYLE_TEMPLATE, ctx)),
+        (frontend / "locales" / "zh-CN.json", dump_json(locale_payload)),
+        (frontend / "locales" / "en.json", dump_json(locale_payload)),
+        (frontend / "README.md", render(FRONTEND_README_TEMPLATE, ctx)),
+    ]
 
 
 def _adapter_artifacts(request: ScaffoldRequest) -> list[tuple[Path, str]]:
@@ -355,7 +434,13 @@ def _backend_files(request: ScaffoldRequest) -> list[tuple[Path, str]]:
             render(MODULES_TEMPLATE, with_imports(ctx, [], ["from common.plugin_sdk import OPTIONAL, ModuleSpec"])),
         ),
         (package / "migrations" / "__init__.py", ""),
-        (package / "tests" / "test_plugin_smoke.py", render(TESTS_V2_TEMPLATE, ctx)),
+        (
+            package / "tests" / "test_plugin_smoke.py",
+            render(
+                FULLSTACK_RUNTIME_TESTS_TEMPLATE if request.template == "fullstack-runtime" else TESTS_V2_TEMPLATE,
+                ctx,
+            ),
+        ),
     ]
     files.extend(_model_files(request, package, ctx))
     return files

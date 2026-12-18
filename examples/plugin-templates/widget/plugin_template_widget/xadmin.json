@@ -5,7 +5,7 @@
   "version": "0.1.0",
   "kind": "third-party",
   "description": "Plugin Template Widget：xadmin 插件",
-  "host": ">=5.1,<6",
+  "host": ">=6.0,<7",
   "sdk": {
     "backend": ">=1,<2",
     "frontend": "^1"

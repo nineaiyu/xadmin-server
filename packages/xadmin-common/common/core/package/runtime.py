@@ -8,7 +8,9 @@
   ``models`` / ``migrations`` 属 Django-app 形态能力，声明即报错并提示改用 ``backend.apps`` + 迁移；
 - ``requiresRestart``：布尔值，缺省 ``False``；声明为 ``True`` 表示变更需重启宿主进程才生效；
 - ``seeds``：声明式种子数组（``collection`` / ``file`` / 可选 ``keyField`` / 可选 ``overwrite``），
-  启用插件时由宿主按声明顺序幂等灌入 ``context.storage``，文件为插件根内的安全相对路径。
+  启用插件时由宿主按声明顺序幂等灌入 ``context.storage``，文件为插件根内的安全相对路径；
+- ``publicRoutes``：公开路由 pattern 数组，每项必须为以宿主保留前缀
+  ``^/api/xadmin-ext/<package_id>/`` 开头的非空字符串（仅这些路由允许匿名访问）。
 
 解析期（``load_package_manifest``）直接抛 :class:`PackageManifestError`（``XADM-PKG-102``）；
 校验期（``validate_package_manifest``）以同样规则产出 ``Problem``，覆盖直接构造清单的场景。
@@ -37,7 +39,9 @@ RUNTIME_CAPABILITIES: tuple[str, ...] = (
 _RUNTIME_CAPABILITY_SET = frozenset(RUNTIME_CAPABILITIES)
 #: 需要 Django-app 形态（backend.apps + 迁移）的能力：runtime 插件不支持
 _UNSUPPORTED_CAPABILITIES = frozenset({"models", "migrations"})
-_RUNTIME_KEYS = frozenset({"capabilities", "requiresRestart", "seeds"})
+_RUNTIME_KEYS = frozenset({"capabilities", "requiresRestart", "seeds", "publicRoutes"})
+_PACKAGE_ID_PATTERN = re.compile(r"^[a-z][a-z0-9_-]*$")
+_PUBLIC_ROUTE_PREFIX = "/api/xadmin-ext"
 _SEED_KEYS = frozenset({"collection", "file", "keyField", "overwrite"})
 #: 种子 collection 最大长度（与 storage.validate_collection_name 一致）
 _MAX_COLLECTION_LENGTH = 128
@@ -140,6 +144,33 @@ def _parse_seeds(value: Any, path: Path) -> tuple[RuntimeSeedDeclaration, ...]:
     return tuple(_parse_seed_entry(index, item, path) for index, item in enumerate(value))
 
 
+def _public_route_error(package_id: Any, pattern: Any) -> str | None:
+    """公开路由 pattern 校验：非空字符串且以 ``^/api/xadmin-ext/<package_id>/`` 开头。"""
+
+    if not isinstance(pattern, str) or not pattern.strip():
+        return "必须是非空字符串"
+    if not isinstance(package_id, str) or not _PACKAGE_ID_PATTERN.match(package_id):
+        return f"无法校验宿主保留前缀（package id {package_id!r} 不合法）"
+    prefix = f"{_PUBLIC_ROUTE_PREFIX}/{package_id}/"
+    if pattern.startswith(f"^{prefix}") or pattern.startswith(f"^{re.escape(prefix)}"):
+        return None
+    return f"必须使用宿主保留前缀 ^/api/xadmin-ext/{package_id}/，收到 {pattern!r}"
+
+
+def _parse_public_routes(value: Any, path: Path, package_id: Any) -> tuple[str, ...]:
+    if value is None:
+        return ()
+    if not isinstance(value, list):
+        raise PackageManifestError(f"{path} 的 runtime.publicRoutes 必须是字符串数组", "XADM-PKG-102")
+    routes: list[str] = []
+    for index, item in enumerate(value):
+        error = _public_route_error(package_id, item)
+        if error:
+            raise PackageManifestError(f"{path} 的 runtime.publicRoutes[{index}] {error}", "XADM-PKG-102")
+        routes.append(str(item))
+    return tuple(routes)
+
+
 def parse_runtime(data: dict[str, Any], path: Path) -> RuntimeDeclaration:
     """解析 ``runtime`` 段（缺失或 null 视为空声明；未知字段拒收；能力保持声明顺序且去重校验）。"""
 
@@ -158,7 +189,15 @@ def parse_runtime(data: dict[str, Any], path: Path) -> RuntimeDeclaration:
         raise PackageManifestError(f"{path} 的 runtime.requiresRestart 必须是布尔值", "XADM-PKG-102")
     capabilities = _parse_capabilities(raw.get("capabilities"), path)
     seeds = _parse_seeds(raw.get("seeds"), path)
-    return RuntimeDeclaration(capabilities=capabilities, requires_restart=requires_restart, seeds=seeds)
+    raw_id = data.get("id")
+    package_id = raw_id.strip() if isinstance(raw_id, str) else raw_id
+    public_routes = _parse_public_routes(raw.get("publicRoutes"), path, package_id)
+    return RuntimeDeclaration(
+        capabilities=capabilities,
+        requires_restart=requires_restart,
+        seeds=seeds,
+        public_routes=public_routes,
+    )
 
 
 def _validate_seed(index: int, seed: Any, add: Any) -> None:
@@ -204,6 +243,14 @@ def validate_runtime(manifest: PackageManifest, add: Any) -> None:
             _validate_seed(index, seed, add)
     else:
         add("XADM-PKG-102", "runtime.seeds 必须是 RuntimeSeedDeclaration 序列")
+    public_routes = getattr(runtime, "public_routes", ())
+    if isinstance(public_routes, (tuple, list)):
+        for index, pattern in enumerate(public_routes):
+            error = _public_route_error(manifest.id, pattern)
+            if error:
+                add("XADM-PKG-102", f"runtime.publicRoutes[{index}] {error}")
+    else:
+        add("XADM-PKG-102", "runtime.publicRoutes 必须是字符串数组")
 
 
 def runtime_requires_restart(manifest: PackageManifest) -> bool:

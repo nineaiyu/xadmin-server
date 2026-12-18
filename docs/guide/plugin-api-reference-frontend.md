@@ -1,6 +1,6 @@
-# 插件前端 SDK API 参考（`@xadmin/sdk`）
+# 插件前端 SDK API 参考（`@xadmin-io/sdk`）
 
-> 前端插件 SDK（`@xadmin/sdk`，兼容别名 `@/sdk/plugin`）的**全量导出、runtime 扩展协议、热重载 / 代次取消、
+> 前端插件 SDK（`@xadmin-io/sdk`，兼容别名 `@/sdk/plugin`）的**全量导出、runtime 扩展协议、热重载 / 代次取消、
 > runtime 词条与动态扩展点**参考；类型与行为以源码为准（门面文件 `xadmin-client/src/sdk/plugin/index.ts`）。
 > 后端 SDK 见 [plugin-api-reference.md](plugin-api-reference.md)；CLI / HTTP 见 [plugin-api-reference-cli.md](plugin-api-reference-cli.md)；
 > 页面侧约定见 `xadmin-client/src/extensions/README.md`；能力边界与遗留待办见
@@ -9,23 +9,23 @@
 
 ## 一、导入面与导出清单
 
-`@xadmin/sdk` 与 `@/sdk/plugin` 在 Vite / Vitest / TypeScript 中均指向同一门面文件 `xadmin-client/src/sdk/plugin/index.ts`
+`@xadmin-io/sdk` 与 `@/sdk/plugin` 在 Vite / Vitest / TypeScript 中均指向同一门面文件 `xadmin-client/src/sdk/plugin/index.ts`
 （`xadmin-client/build/utils.ts` 的 `alias` 与 `xadmin-client/tsconfig.json` 的 `paths`），是同一模块实例、导出对象引用一致。
-扩展代码只允许三类导入（`pnpm check:extension-boundary`）：扩展目录内相对路径、`@xadmin/sdk`（或 `@/sdk/plugin`）、
+扩展代码只允许三类导入（`pnpm check:extension-boundary`）：扩展目录内相对路径、`@xadmin-io/sdk`（或 `@/sdk/plugin`）、
 白名单共享依赖（`vue`、`vue-router`、`pinia`、`element-plus`、`@element-plus/icons-vue`）。
 
-**独立分发包（`xadmin-client/packages/xadmin-sdk/`）**：同名 npm 包 `@xadmin/sdk`（`version 1.0.0`、`type: module`、
+**独立分发包（`xadmin-client/packages/xadmin-sdk/`）**：同名 npm 包 `@xadmin-io/sdk`（`version 1.0.0`、`type: module`、
 `exports` / `types` / `files`、`sideEffects: false`，`vue` 为可选 peer）。`pnpm build:sdk`（`scripts/build-sdk-package.mjs`）
 从宿主门面导出面生成入口 `src/index.ts`（显式再导出、不复制实现），产出 `dist/index.js`（ESM）与 `dist/index.d.ts`
 （含 `defineExtension` / `invokeExtensionPoint` / `reloadRuntimeExtension` 等全部稳定符号）；宿主耦合模块（`@/...`）与
 共享运行时（`vue` 等）构建时外置，不把 Vue / Element Plus / 宿主业务代码打入包体，产物 `dist/` 不入库。
-`pnpm check:sdk` 校验包清单与入口是否与宿主门面同步；宿主内 `@xadmin/sdk` 别名与运行时 import map 保持原样，
-扩展产物应继续把 `@xadmin/sdk` 置为 external。
+`pnpm check:sdk` 校验包清单与入口是否与宿主门面同步；宿主内 `@xadmin-io/sdk` 别名与运行时 import map 保持原样，
+扩展产物应继续把 `@xadmin-io/sdk` 置为 external。
 
 **自包含 SDK bundle（`pnpm build:sdk:bundle`）**：`scripts/build-sdk-bundle.mjs`（Vite 库模式 + Vue / JSX / unplugin-icons / modulePrune / YAML loader）
 从入口 `src/sdk/plugin/index.ts` 打包宿主源码与组件，仅外置共享运行时裸模块（`vue` / `vue-router` / `pinia` / `element-plus` 等 77 个说明符），
-默认输出到 `@xadmin/sdk` 包的 `dist-bundle/` 目录（已 `.gitignore`）：`index.js`（4,346,692 字节，39 个运行时导出）+ `style.css`（222,995 字节）+
-`index.d.ts`（23,872 字节 / 724 行，**自包含类型声明**）；校验产物无 `@/` / `@build/` / `../../../src` / 相对导入 / `@xadmin/sdk` / `node_modules/` 残留；
+默认输出到 `@xadmin-io/sdk` 包的 `dist-bundle/` 目录（已 `.gitignore`）：`index.js`（4,346,692 字节，39 个运行时导出）+ `style.css`（222,995 字节）+
+`index.d.ts`（23,872 字节 / 724 行，**自包含类型声明**）；校验产物无 `@/` / `@build/` / `../../../src` / 相对导入 / `@xadmin-io/sdk` / `node_modules/` 残留；
 支持 `--out-dir` / `--json`，不改变默认 `pnpm build:sdk` / `pnpm check:sdk` 行为。
 
 **自包含类型声明（`scripts/build-sdk-types.mjs`，由 bundle 构建调用）**：生成 `dist-bundle/index.d.ts`，**精确声明** SDK 插件 API
@@ -37,14 +37,15 @@
 **发布就绪打包与校验**：`packages/xadmin-sdk/package.json` 的 `files` 增加 `dist-bundle`、`exports` 增加 `./bundle` 与 `./bundle/style.css`、
 `scripts` 增加 `build:bundle` / `verify`；新增 `scripts/verify-sdk-package.mjs` + 根 `package.json` 的 `pnpm verify:sdk:package`，
 用 `npm pack --dry-run --json --ignore-scripts` 校验包内容（必需 `README.md`、`dist/*`、`dist-bundle/*`，不含 `src/` / `node_modules/` / 测试）。
-**边界**：实际 `npm publish` 仍需目标 registry 凭据与 `@xadmin/sdk` 包名归属确认；bundle 约 4.35 MB + 223 KB 样式需评估分发成本；
+**边界**：实际 `npm publish` 仍需目标 registry 凭据与 `@xadmin-io/sdk` 包名归属确认；bundle 约 4.35 MB + 223 KB 样式需评估分发成本；
 默认 `dist/` 入口仍约 35 KB（宿主桥接声明，依赖宿主源码树解析）。
 
-**runtime 扩展构建工具（`pnpm build:runtime-extension`）**：`scripts/build-runtime-extension.mjs`（清单 / 签名辅助在 `scripts/lib/runtime-extension-manifest.mjs`），
-签名参数 `pnpm build:runtime-extension <source-dir> --out <out-dir> [--version <x.y.z>] [--minify] [--sign-key <pem>] [--key-id <id>] [--json]`。
+**runtime 扩展构建工具**：独立包 `@xadmin-io/cli`（`xadmin-client/packages/xadmin-cli/`，bin `xadmin-ext`，规范实现 `src/build-runtime-extension.mjs` + `src/lib/runtime-extension-manifest.mjs`）；
+宿主 `pnpm build:runtime-extension`（`scripts/build-runtime-extension.mjs`）兼容转发到该包，行为不变。
+命令：`xadmin-ext <source-dir> --out <out-dir> [--version <x.y.z>] [--minify] [--sign-key <pem>] [--key-id <id>] [--json]`（宿主脚本同参数）。
 输出 `<out-dir>/<id>/<version>/`：`xadmin.extension.json`、`entry.js`、`style.css`、`locales/*.json`；清单 `entry` 统一重写为 `entry.js`，
 剔除旧 `files` / `signature` 后按实际产物重算 SHA-256；共享运行时裸模块（`vue` / `vue-router` / `pinia` / `element-plus` / `@element-plus/icons-vue` /
-`echarts` / `@xadmin/sdk` 等）与 `@/` / `@build/` 外置，扩展自身相对导入打包；支持 `.ts/.tsx/.js/.jsx/.vue`（`.vue` 依赖已安装的 `@vitejs/plugin-vue`）。
+`echarts` / `@xadmin-io/sdk` 等）与 `@/` / `@build/` 外置，扩展自身相对导入打包；支持 `.ts/.tsx/.js/.jsx/.vue`（`.vue` 依赖已安装的 `@vitejs/plugin-vue`）。
 `--sign-key` 为 Ed25519 PKCS8 PEM，签名输入与宿主 `extensions_trust.canonical_signature_payload` 一致（递归排序 key、无空格、`ensure_ascii=False`、
 Python 风格控制字符转义），输出 `signature: {algorithm:"ed25519", keyId, value}`（已与 Python `cryptography` 交叉验证）；`--json` 输出
 `{ok, id, version, outDir, manifestPath, files, entry, styles, locales, signed, problems}`。
@@ -53,7 +54,7 @@ Python 风格控制字符转义），输出 `signature: {algorithm:"ed25519", ke
 上传到宿主 `/api/xadmin/extensions-admin/install`；详见 [CLI 参考](plugin-api-reference-cli.md)）。
 宿主前端「代码生成 → 扩展管理」抽屉（`src/views/system/codegen/components/ExtensionAdminPanel.vue` + `src/api/system/extensionAdmin.ts`）
 提供已安装扩展列表、zip 上传安装（可选 `force`）与移除，按 `list|install|remove:ExtensionAdmin` 权限门控，无需新增菜单 / 路由。
-`@xadmin/sdk` 发布链路：`pnpm publish:sdk`（默认 dry-run 预演；`--publish` 需 `NPM_TOKEN`/`NODE_AUTH_TOKEN` 与 registry 配置，token 不落日志；
+`@xadmin-io/sdk` 发布链路：`pnpm publish:sdk`（默认 dry-run 预演；`--publish` 需 `NPM_TOKEN`/`NODE_AUTH_TOKEN` 与 registry 配置，token 不落日志；
 `--registry` 须为 `http://`/`https://` 完整 URL，尾部斜杠自动补齐；离线端到端路径由 `build/__tests__/sdkPublishE2e.spec.ts` 的本地桩 registry / 桩 npm 覆盖）。
 
 **门面导出（只增不删）**：
@@ -238,7 +239,7 @@ errors: [{pointId, contributionId, extensionId, error}]}`；读取贡献阶段�
 
 ## 四、runtime 词条（i18n 内部 API）
 
-runtime 扩展词条由宿主侧管理，**不属于 `@xadmin/sdk` 门面导出**，模块路径与行为如下：
+runtime 扩展词条由宿主侧管理，**不属于 `@xadmin-io/sdk` 门面导出**，模块路径与行为如下：
 
 | 模块 / 导出 | 签名 / 行为 |
 | --- | --- |

@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 # 宿主版本区间缺省值与插件版本（与 xadmin.json / pyproject.toml 同源，只此一处）
-DEFAULT_HOST = ">=5.1,<6"
+DEFAULT_HOST = ">=6.0,<7"
 PLUGIN_VERSION = "0.1.0"
 
 _NAME_SPLIT = re.compile(r"[-_\s]+")
@@ -71,6 +71,8 @@ class ScaffoldRequest:
     with_demo_model: bool = False
     #: 骨架模板（fullstack / backend / adapter / widget）；空串 = 既有默认行为
     template: str = ""
+    #: 显式声明受信 inprocess（默认 False → 第三方 runtime 模板生成 subprocess 安全默认）
+    trusted_inprocess: bool = False
 
 
 @dataclass(frozen=True)

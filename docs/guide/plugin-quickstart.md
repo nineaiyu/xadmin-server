@@ -12,14 +12,17 @@
 
 | 项 | 要求 | 自检 |
 | --- | --- | --- |
-| 宿主版本 | 5.1.1（事实源 `server/const.py` 的 `VERSION`）；清单 `host` 默认 `>=5.1,<6` | `uv run python manage.py xadmin package validate <插件目录> --json` |
+| 宿主版本 | 6.0.0（事实源 `server/const.py` 的 `VERSION`）；清单 `host` 默认 `>=6.0,<7` | `uv run python manage.py xadmin package validate <插件目录> --json` |
 | Python / uv | Python 3.14 + `uv` | `uv --version` |
 | Node / pnpm（仅前端产物） | Node ≥ 26、pnpm ≥ 11 | `node -v && pnpm -v` |
-| 前端仓 | 与后端同工作区（同级 `xadmin-client`），否则 `--frontend-root` 或 `XADMIN_CLIENT_DIR` | `ls ../xadmin-client/package.json` |
+| 前端仓 | `--template fullstack` / `widget` 需同级 `xadmin-client`（否则 `--frontend-root` 或 `XADMIN_CLIENT_DIR`）；`--template fullstack-runtime` 自带独立前端源码，**不需要宿主前端仓** | `ls ../xadmin-client/package.json` |
+| 前端扩展构建工具 | `@xadmin-io/cli` 的 `xadmin-ext`（独立工具包；`npm i -g @xadmin-io/cli`，或仓内 `pnpm exec xadmin-ext`） | `xadmin-ext --help` |
 
 以下命令默认在 `xadmin-server/` 目录执行；用 `uv run python manage.py xadmin ...` 或已安装的 `xadmin ...`
-console script（由独立分发包 `xadmin-cli` 唯一声明，实现与 `manage.py xadmin` 同源）。`xadmin package create` 把 `my-notes` / `my_notes` 归一为：
-包 id `my_notes`、组件名 `MyNotes`、前端目录 `my-notes`，缺省输出到 `plugins/my-notes`。
+console script（由独立分发包 `xadmin-cli` 唯一声明，实现与 `manage.py xadmin` 同源）。**文件类命令零宿主可用**：未显式设置
+`DJANGO_SETTINGS_MODULE` 且无法发现 `server.settings` 时自动回退 `xadmin_cli.minimal_settings`（`package create/validate/build/verify`、
+`dev init`、`dev <dir> --once` 等可在任意目录执行）；依赖宿主模型 / DB 的命令与 `dev up` 在无宿主 `manage.py` 时走最小运行时（见下）。
+`xadmin package create` 把 `my-notes` / `my_notes` 归一为：包 id `my_notes`、组件名 `MyNotes`、前端目录 `my-notes`，缺省输出到 `plugins/my-notes`。
 
 ## 一、三步主路径
 
@@ -29,6 +32,8 @@ console script（由独立分发包 `xadmin-cli` 唯一声明，实现与 `manag
 > 或 `uv run python manage.py xadmin dev up --dir ./xadmin-dev --with-demo [--isolated-db] [--container]` 一键补齐工作区 → `migrate` /
 > `load_init_json` / 演示数据（`admin/admin123`）→ 本地子进程或独立容器启动宿主（`--isolated-db` 使用独立开发库，`xadmin dev clean` 清理；
 > `--container` 用 `xadmin-server:latest` 拉起独立容器；`--dry-run` 只看计划、`--no-serve` 只准备不启动）。
+> 工作区没有宿主 `manage.py` 时自动走最小运行时：镜像按 `--runtime-image` > `XADMIN_RUNTIME_IMAGE` > `nineaiyu/xadmin-server:<VERSION>` 解析，
+> DB 步骤与 `runserver` 经 `docker exec` 在常驻容器内执行；`--host-repo <path>` 可显式指定宿主仓库；Docker 不可用会给出结构化问题与指引。
 
 ```bash
 # 完整插件（后端 CRUD 示例 + 运行时入口 plugin.py + 前端扩展页 + 种子/测试）
@@ -46,7 +51,7 @@ plugins/my-notes/                     # 分发包根（pyproject.toml 在此）
 ├── README.md
 └── my_notes/                         # 包目录（xadmin.json 与 apps.py / plugin.py 同级）
     ├── xadmin.json                   # v2 清单：id / version / host / sdk / permissions / sandbox / modules / backend / frontend / seeds
-    ├── plugin.py                     # 运行时入口：register(ctx) / on_load / on_enable / on_disable / on_unload
+    ├── plugin.py                     # 运行时入口：register(ctx) / on_load / on_enable / on_disable / on_unload / on_activate / on_deactivate
     ├── apps.py  config.py  modules.py
     ├── models.py  serializers.py  views.py  urls.py
     ├── migrations/0001_initial.py
@@ -58,19 +63,41 @@ plugins/my-notes/                     # 分发包根（pyproject.toml 在此）
 **分支模板**（只需其它形态时替换 `--template`，差异见 §二）：
 
 ```bash
+uv run python manage.py xadmin package create my-notes --template fullstack-runtime  # 独立前端源码 + 运行时后端（不需宿主前端仓）
 uv run python manage.py xadmin package create my-notes --template backend   # 仅后端 + plugin.py（强制无前端）
 uv run python manage.py xadmin package create my-notes --template adapter   # 能力适配器（无路由 / 模型）
 uv run python manage.py xadmin package create my-notes --template widget    # 前端 defineExtension 扩展（需前端仓根）
 ```
 
-> 四套模板的完整生成产物样例见 [`examples/plugin-templates/`](../../examples/plugin-templates/README.md)（可直接对照或复制）。
+**`fullstack-runtime` 主路径**（第三方最简闭环，不依赖宿主前端仓）：骨架在包根生成 `frontend/`（`xadmin.extension.json` / `entry.ts` / `style.css` / `locales/{zh-CN,en}.json`）与 `xadmin.json` / `plugin.py`（默认 `backend.apps=()`、`runtime.capabilities=["menus","extensions","frontend"]`）。清单 `sandbox.mode` **默认 `subprocess`**（安全默认）：`plugin.py` 采用子进程契约（`import xadmin_host` + `on_load` / `on_enable` / `on_disable` / `on_unload`，`on_enable` 经 `xadmin_host.register_menu` 登记菜单）；确需进程内 `ctx` 的受信插件用环境变量 `XADMIN_PACKAGE_TRUSTED_INPROCESS=1` 或脚手架选项 `--trusted-inprocess` 生成 `mode="inprocess"` 的 `register(ctx)` 契约版本。
+构建独立前端产物并打入统一归档（`package create fullstack-runtime --with-demo-model` 的 `plugin.py` 同时提供后端 `models` 时再按路线 A / 授权说明处理）：
+
+```bash
+# ① 构建前端 runtime 扩展产物：<out>/<id>/<version>/xadmin.extension.json + entry.js + style.css + locales
+xadmin-ext plugins/my-notes/frontend --out dist-ext --version 0.1.0
+# ② 统一归档：写入 frontend/ 条目（校验和 / sbom 一并覆盖）
+uv run python manage.py xadmin package build plugins/my-notes/my_notes \
+  --frontend-dir dist-ext/my-notes/0.1.0 --output my_notes-0.1.0.xadminpkg --force
+# ③ 校验并安装（含前端扩展装到 <extensions_dir>/my-notes/0.1.0/）
+uv run python manage.py xadmin package verify my_notes-0.1.0.xadminpkg --json
+uv run python manage.py xadmin runtime install my_notes-0.1.0.xadminpkg --json
+# ④ 严格模式：先授权（托管包），再启用（grant 后热重载收敛）
+uv run python manage.py xadmin package grant my_notes extension.register --json
+uv run python manage.py xadmin runtime enable my_notes --json
+```
+
+**已有 Django app / v1 清单迁移**：存量 app 目录可 `xadmin package adopt <app_label|目录> [--output <xadmin.json>]` 生成 v2 清单草案（默认仅预览，不访问 DB）；v1 旧插件清单用 `xadmin package migrate-plugin <旧清单文件|目录> [--output ...]` 映射为 v2（缺省字段补默认并告警、未知字段记 `diff: dropped`、原文件只读），产物再用 `xadmin package validate <输出> --deep` 校验（问题码 `101/102/103/301/409`）。
+
+> 模板的完整生成产物样例见 [`examples/plugin-templates/`](../../examples/plugin-templates/README.md)（可直接对照或复制）。
 
 ### 第 2 步：本地验证（不装库、不重启）
 
 ```bash
-# 清单校验（可选，dev 也会先校验）；--deep 追加导入边界 / 种子权限点 / 前端词条深度校验
+# 清单校验（可选，dev 也会先校验）；--deep 追加深度校验（默认即严格：导入边界含延迟导入 / 种子权限点 / 前端贡献与导入边界 / 四向对账）
 uv run python manage.py xadmin package validate plugins/my-notes --json
 uv run python manage.py xadmin package validate plugins/my-notes --deep --json
+# --strict 单独使用也隐含 --deep（等价写法）
+uv run python manage.py xadmin package validate plugins/my-notes --strict --json
 
 # 校验 → 独立运行时管理器加载并启用 → 输出状态 / 扩展点贡献 / 服务 / 能力 / health，然后退出清理
 uv run python manage.py xadmin dev plugins/my-notes --once --json
@@ -134,7 +161,9 @@ uv run python manage.py xadmin runtime health --json
 
 # 方式 2：离线包（.xadminpkg）
 uv run python manage.py xadmin package build plugins/my-notes --output /tmp/my_notes-0.1.0.xadminpkg
-uv run python manage.py xadmin runtime install /tmp/my_notes-0.1.0.xadminpkg --enable --json
+uv run python manage.py xadmin runtime install /tmp/my_notes-0.1.0.xadminpkg --json
+uv run python manage.py xadmin package grant my_notes extension.register --json
+uv run python manage.py xadmin runtime enable my_notes --json
 ```
 
 说明：`xadmin runtime <动作>` 在**当前 CLI 进程**内完成发现 / 校验 / 加载或热更新，并把启用意图持久化到
@@ -142,7 +171,7 @@ uv run python manage.py xadmin runtime install /tmp/my_notes-0.1.0.xadminpkg --e
 缺省开启，显式设 `0/false/no/off` 可关闭；pytest / `migrate` / `test` / `xadmin` / `load_init_json` 等命令自动跳过），
 因此服务运行中执行 `xadmin runtime enable/disable/reload/install/upgrade` 或修改 `plugins_runtime` 文件后自动热生效；也可由宿主显式调用 `get_runtime_host().sync()`。
 
-**运行时插件还能注册什么（`inprocess`）**：`ctx.register_route(pattern, handler, ...)` 登记进程内 HTTP 路由（权限 `route.register`，由 `RuntimePluginRouteMiddleware` 分发——位于 `ApiLoggingMiddleware` 之后、`EndMiddleware` 之前，响应经外层 CSP / 日志等响应阶段；处理器返回 `HttpResponse` 或 DRF `Response`）；`ctx.register_menu(...)` / `ctx.register_menu_provider(...)` 向 `core.menu.provider` 贡献菜单（权限 `extension.register`）；`ctx.translate(key)` 读取包根 `locales/<lang>.json` 词条；`ctx.storage` 提供 runtime 插件 JSON 存储与声明式种子（`get` / `list` / `set` / `delete` / `clear` / `seed`，读 `data.read` / 写 `data.write`，按 `package_id` 隔离；`seed(collection, items, *, key_field="key", overwrite=False)` 幂等灌入；默认内存后端，宿主可切 Django ORM 后端 `devtools_runtime_plugin_record`；`cleanup()` / 卸载不清数据，需显式 `clear` 或 `xadmin runtime clear-storage <id> --confirm <id>`；详见 [生命周期与上下文 API §六](plugin-api-reference-lifecycle.md)）。清单 `runtime.seeds`（`[{collection, file, keyField?="key", overwrite?=false}]`）在加载 / 启用 / 热更新回调前自动幂等灌入。`subprocess` 插件走声明式扩展点 / 能力代理，并可经 `xadmin_host.register_menu` / `register_route`（worker 顶层函数代理）注册静态菜单与路由；runtime 插件仍不支持 Django 模型 / 迁移（走 Django-app 形态，无迁移持久化用 `context.storage` + `runtime.seeds`）。
+**运行时插件还能注册什么（`inprocess`）**：`ctx.register_route(pattern, handler, ...)` 登记进程内 HTTP 路由（权限 `route.register`，**pattern 必须以宿主保留前缀 `^/api/xadmin-ext/<package_id>/` 开头**，否则抛 `RuntimeRouteError`；metadata 支持 `permission`（权限点，中间件 403 拒绝）与 `public`（须清单 `runtime.publicRoutes` 声明，匿名放行），其余默认要求登录（未登录 401 JSON）；`XADMIN_RUNTIME_ROUTE_AUTH=0` 仅 `DEBUG` 或 `XADMIN_DEV_MODE` 生效，否则忽略告警；由 `RuntimePluginRouteMiddleware` 分发——位于 `ApiLoggingMiddleware` 之后、`EndMiddleware` 之前，响应经外层 CSP / 日志等响应阶段；处理器返回 `HttpResponse` 或 DRF `Response`；只读路由表 `GET /api/xadmin/plugins/routes`（权限点 `routes:SystemCodeGen`）与 `xadmin runtime routes [--json]`）；`ctx.register_menu(...)` / `ctx.register_menu_provider(...)` 向 `core.menu.provider` 贡献菜单（权限 `extension.register`）；`ctx.translate(key)` 读取包根 `locales/<lang>.json` 词条；`ctx.storage` 提供 runtime 插件 JSON 存储与声明式种子（`get` / `list` / `set` / `delete` / `clear` / `seed`，读 `data.read` / 写 `data.write`，按 `package_id` 隔离；`seed(collection, items, *, key_field="key", overwrite=False)` 幂等灌入；默认内存后端，宿主可切 Django ORM 后端 `devtools_runtime_plugin_record`；`cleanup()` / 卸载不清数据，需显式 `clear` 或 `xadmin runtime clear-storage <id> --confirm <id>`；详见 [生命周期与上下文 API §六](plugin-api-reference-lifecycle.md)）。清单 `runtime.seeds`（`[{collection, file, keyField?="key", overwrite?=false}]`）在加载 / 启用 / 热更新回调前自动幂等灌入。`subprocess` 插件走声明式扩展点 / 能力代理，并可经 `xadmin_host.register_menu` / `register_route`（worker 顶层函数代理）注册静态菜单与路由；runtime 插件仍不支持 Django 模型 / 迁移（走 Django-app 形态，无迁移持久化用 `context.storage` + `runtime.seeds`）。
 
 **验收命令清单**：
 
@@ -163,6 +192,7 @@ uv run pytest plugins/my-notes/tests -q                                   # 骨�
 | 模板 | 产出 | 清单默认声明 | 需要前端仓根 | 推荐场景 |
 | --- | --- | --- | --- | --- |
 | `fullstack` | 后端 v2 骨架 + `plugin.py` + 种子 + 冒烟测试；找到前端仓根时生成 `src/extensions/<dir>/`；`--with-demo-model` 追加示例模型 / CRUD / 迁移 / 权限点 | `permissions=["service.register","extension.register","event.subscribe"]`；`sandbox` 默认声明；`modules` 1 个、`seeds=("seeds",)` | 可选（缺失时只生成后端并告警） | 完整插件（后端 CRUD + 前端页 + 运行时入口） |
+| `fullstack-runtime` | 包根独立 `frontend/` 源码（`xadmin.extension.json` / `entry.ts` / `style.css` / `locales/{zh-CN,en}.json` / `README.md`，`entry.ts` 仅用 `vue` 的 `defineComponent`/`h` + `@xadmin-io/sdk` 的 `defineExtension`，贡献 `pages["extensions/<dir>/index"]`）+ 运行时 `plugin.py`（默认 `subprocess` 契约：`import xadmin_host` + `on_load/on_enable/on_disable/on_unload`）+ 冒烟测试；`--with-demo-model` 追加示例模型 / CRUD / 迁移 / 权限点 | 默认 `sandbox.mode="subprocess"`、`backend.apps=()`（纯 runtime 热加载，`requiresRestart=false`）、`frontend.mode="runtime"`、`permissions=["extension.register"]`、`runtime.capabilities=["menus","extensions","frontend"]`；`--with-demo-model` 时 `backend.apps=(id,)`；`XADMIN_PACKAGE_TRUSTED_INPROCESS=1` 生成 `inprocess` 契约版本 | **不需要**（`--no-frontend` 同用报 `XADM-PKG-001`） | 独立前端 + 运行时后端的一体包（免宿主前端仓 / 免迁移） |
 | `backend` | 同 `fullstack` 后端 + `plugin.py` | 同上（`frontend.extensions=""`） | 强制不生成（忽略前端根） | 纯后端 API / 运行时扩展 |
 | `adapter` | `pyproject.toml` / `README.md` / `xadmin.json` / `apps.py` / `adapter.py` / 冒烟测试（`adapter.py` 提供 `adapter_handle()` 与 `register_adapter()`，`apps.py::ready()` 装配登记能力） | `backend.apps=(id,)`、无 `modules` / `seeds`；`permissions=["capability.register","extension.register"]`；`sandbox` 默认声明 | 不需要 | 轻量能力适配（无路由 / 模型） |
 | `widget` | 后端最小清单包（无 apps）+ `src/extensions/<dir>/`：`index.ts`（`defineExtension` + `registerExtension` 贡献 `shellSlots: navbar-actions`）、`Widget.vue`、`style.css`、`locales`、`README.md` | `frontend.extensions=<dir>`、`sdk.frontend="^1"`、`permissions=["extension.register"]`、`sandbox` 默认声明 | **必须**（`--no-frontend` 或缺前端根直接报 `XADM-PKG-001`） | 只加前端扩展贡献（顶栏动作等） |
@@ -176,6 +206,10 @@ uv run pytest plugins/my-notes/tests -q                                   # 骨�
 `xadmin.json` 的 `permissions` 声明插件**最小权限**。信任等级由**宿主判定**（清单自声明的 `kind: "official"` 不参与授权）：
 仅宿主判定为 `builtin` 的内置 / 官方包（`PROJECT_DIR` 下官方清单扫描 + `XADMIN_OFFICIAL_PACKAGES` 追加）或 `allow_all` 授予 `*`；
 `verified` / `unverified` 只获得清单声明 + 宿主 `trusted_permissions`，未声明的受控调用会抛 `XADM-PKG-410`。
+
+**生产严格模式与授权**：宿主严格模式默认开启（`XADMIN_PLUGIN_STRICT_SECURITY` 合法真 / 假值优先；pytest 或 Django `DEBUG` / `DEBUG_DEV` 自动关闭；其余保守开启）。开启时：`unverified` 且非 `subprocess` / 非 dev 的插件在 `load()` 被拒绝（`PluginLoadError(stage="validate")`）；非 builtin 插件需经归档安装成为**托管包**（`xadmin runtime install <pkg.xadminpkg>` 写入 `PackageInstallation`），并用 `xadmin package grant <package_id> <permissions...> [--actor] [--reason]` 显式授予所需权限（与清单声明求交集；拒绝通配 `*`；未托管包返回 `XADM-PKG-301`）；`grant`/`revoke` 后推进控制面代次，`sync()` 对运行中包热重载使权限立即收敛（不重复 `on_activate`）。未托管插件在严格模式下按空授权 fail-closed；开发调试可设 `XADMIN_PLUGIN_STRICT_SECURITY=0` 关闭（不建议生产使用）。启动摘要（`security_posture_summary()`）与 `doctor` 的「插件运行时安全」项会显示 strict 开关 / 原因、签名策略与 worker 隔离模式；严格模式关闭且非 pytest 时启动告警。**Worker 隔离**：`sandbox.mode="subprocess"` 默认 `XADMIN_PLUGIN_WORKER_ISOLATION=auto`（有 `bwrap` 即启用最小只读绑定 + 断网，缺 bwrap 告警回退无隔离），`off` 显式关闭；`XADMIN_PLUGIN_WORKER_WRAPPER` 优先。
+
+**敏感扩展点 host opt-in**：`core.auth.policy`（可拒绝超管）与 `core.http.interceptor`（可短路 / 改写任意响应）属于强能力点，第三方插件即使持有 `extension.register` 也不能直接注册——`PluginContext.register_extension`（含 subprocess `xadmin_host.register_extension`）在未获宿主显式开启时抛 `PluginPermissionError`（`XADM-PKG-410`）且无副作用。宿主在部署层以环境变量或同名 Django settings 项 `XADMIN_ENABLED_SENSITIVE_EXTENSION_POINTS`（逗号分隔点 id，如 `core.auth.policy,core.http.interceptor`）按点放行；`builtin` 信任等级与 `dev_mode=True` 本地调试上下文免开关；宿主直接 `ExtensionHub.register` 不受限。
 
 ```json
 {
@@ -255,7 +289,14 @@ def on_load(ctx: Any) -> None: ...
 def on_enable(ctx: Any) -> None: ...
 def on_disable(ctx: Any) -> None: ...
 def on_unload(ctx: Any) -> None: ...
+def on_activate(ctx: Any) -> None:
+    """全局一次性副作用（写库 / 外部注册 / 一次性初始化）放这里；托管宿主 sync() 调用，失败隔离不改状态。"""
+
+
+def on_deactivate(ctx: Any) -> None: ...
 ```
+
+**回调语义分工**：`register` / `on_enable` / `on_disable` 保持进程本地、幂等、快速的注册 / 撤销；`on_activate` / `on_deactivate` 由托管宿主在启用后 / 停用前执行，DB 控制面下同一代次只由 leader 进程执行一次（文件后端仅单进程语义），全局一次性副作用放这两个回调。
 
 ## 四、热加载 / 热更新 / 热卸载
 
@@ -272,15 +313,21 @@ def on_unload(ctx: Any) -> None: ...
 ## 五、打包上传与版本升级
 
 ```bash
-# 构建确定性 .xadminpkg（可选 Ed25519 签名：--sign-key <私钥文件>）
+# 构建确定性 .xadminpkg（可选 Ed25519 签名：--sign-key <私钥文件>；--frontend-dir 打入前端扩展产物）
 uv run python manage.py xadmin package build plugins/my-notes \
   --output /tmp/my_notes-0.1.0.xadminpkg --force
+# 前后端一体归档：--frontend-dir 指向含 xadmin.extension.json 的 xadmin-ext 产物目录
+uv run python manage.py xadmin package build plugins/my-notes/my_notes \
+  --frontend-dir dist-ext/my-notes/0.1.0 --output /tmp/my_notes-0.1.0.xadminpkg --force --json
 
-# 校验归档完整性与签名（--key <Ed25519 公钥文件>；也可 --trusted-keys <可信公钥目录>）
+# 校验归档完整性与签名（--key <Ed25519 公钥文件>；也可 --trusted-keys <可信公钥目录>；载荷 frontend_files）
 uv run python manage.py xadmin package verify /tmp/my_notes-0.1.0.xadminpkg --key /path/to/pubkey
 
-# 安装（目标已存在需 --force）并启用 / 升级（保留启用状态）
-uv run python manage.py xadmin runtime install /tmp/my_notes-0.1.0.xadminpkg --enable --json
+# 安装（目标已存在需 --force）/ 升级（保留启用状态）；含 frontend/ 时同时安装前端扩展
+# 严格模式顺序：runtime install <pkg> → package grant <id> <permissions...> → runtime enable <id>
+uv run python manage.py xadmin runtime install /tmp/my_notes-0.1.0.xadminpkg --json
+uv run python manage.py xadmin package grant my_notes extension.register --json
+uv run python manage.py xadmin runtime enable my_notes --json
 uv run python manage.py xadmin runtime upgrade /tmp/my_notes-0.2.0.xadminpkg --json
 
 # 可信公钥目录（默认 <BASE_DIR>/extensions/trusted_keys/*.pub）与签名策略
@@ -289,7 +336,7 @@ XADMIN_PACKAGE_SIGNATURE_POLICY=signed-only uv run python manage.py xadmin runti
   --trusted-keys /path/to/trusted_keys --json
 
 # 目标宿主兼容性检查 / 归属反查（按包 id / app / 模块 / 权限 / 路由 / 契约）
-uv run python manage.py xadmin package check --host 5.1.1 --json
+uv run python manage.py xadmin package check --host 6.0.0 --json
 uv run python manage.py xadmin package why my_notes --json
 ```
 
@@ -300,11 +347,11 @@ uv run python manage.py xadmin package why my_notes --json
 生产部署如需安装未签名 `.xadminpkg` 必须显式配置 `XADMIN_PACKAGE_SIGNATURE_POLICY=allow-unsigned`。`--key` 优先于可信公钥目录；
 带签名归档无 `--key` 且无可信公钥仍 `XADM-PKG-403`。HTTP `install/upgrade` 自动使用可信公钥目录与签名策略（不接受本地路径）。
 
-**第三方前端扩展发布路径**：runtime 扩展源码目录（含 `xadmin.extension.json` 与入口 / 样式 / 词条）用
-`pnpm build:runtime-extension <source-dir> --out <out-dir> [--version x.y.z] [--minify] [--sign-key <pem>] [--key-id <id>] [--json]`
+**第三方前端扩展发布路径**：runtime 扩展源码目录（含 `xadmin.extension.json` 与入口 / 样式 / 词条）用独立工具包 `@xadmin-io/cli` 的
+`xadmin-ext <source-dir> --out <out-dir> [--version x.y.z] [--minify] [--sign-key <pem>] [--key-id <id>] [--json]`（宿主仓内 `pnpm build:runtime-extension` 为兼容转发，行为一致；工具包位于 `xadmin-client/packages/xadmin-cli/`，共享运行时与 `@/`、`@build/` 外置，可选 Ed25519 签名与宿主 `extensions_trust` 规范化输入一致）
 构建出 `<out-dir>/<id>/<version>/` 的 `xadmin.extension.json` / `entry.js` / `style.css` / `locales/*.json` 产物（清单 `entry` 重写为 `entry.js`、
-`files` 重算 SHA-256、可 Ed25519 签名）；把 `<out-dir>/<id>/<version>/` 交给宿主扩展资产目录 / 索引即可被 `loadRuntimeExtension` 加载。
-`@xadmin/sdk` 另有自包含构建 `pnpm build:sdk:bundle`（输出 `dist-bundle/` 的 `index.js` + `style.css` + **自包含** `index.d.ts`；
+`files` 重算 SHA-256、可 Ed25519 签名）；把 `<out-dir>/<id>/<version>/` 交给 `xadmin extension install` / 宿主扩展资产目录，或经 `xadmin package build --frontend-dir` 打入统一归档随 `runtime install/upgrade` 安装（默认 `<extensions_dir>/<id>/<version>/`，`<extensions_dir>` 默认 `settings.BASE_DIR/extensions`）。
+`@xadmin-io/sdk` 另有自包含构建 `pnpm build:sdk:bundle`（输出 `dist-bundle/` 的 `index.js` + `style.css` + **自包含** `index.d.ts`；
 `build-sdk-types.mjs` 生成并校验类型、`pnpm verify:sdk:package` 校验发布包内容；实际 npm 发布仍需 registry 凭据与包名归属确认），
 细节与边界见 [前端 SDK API 参考](plugin-api-reference-frontend.md) §一。
 
@@ -324,11 +371,12 @@ uv run python manage.py xadmin package why my_notes --json
 | --- | --- | --- |
 | `dev` 退出码 1，`state="invalid"`，`problems` 含 `XADM-PKG-101/102/103` | 清单缺失 / 坏 JSON / 字段或权限 / sandbox 声明非法 | 按问题码修正 `xadmin.json` 后重跑 `xadmin package validate <目录> --json` |
 | `state="failed"`，错误含 `XADM-PKG-409` 或 `PluginLoadError` | `plugin.py` 导入失败、回调抛错 / 超时 / 熔断，或回调缺权限抛 `XADM-PKG-410` | 查看 stderr / `problems`；补 `permissions` 声明；检查回调逻辑与沙箱超时 |
+| 注册 `core.auth.policy` / `core.http.interceptor` 抛 `XADM-PKG-410` | 敏感扩展点默认拒绝第三方注册，需宿主显式 opt-in | 宿主配置 `XADMIN_ENABLED_SENSITIVE_EXTENSION_POINTS=core.auth.policy,core.http.interceptor`（或同名 Django settings）；本地调试 `dev_mode=True` 免开关 |
 | `runtime enable` 报 `XADM-PKG-301` | 插件 id 不在运行时根目录（或目录下无直接 `xadmin.json` / 清单非法） | 确认 `<root>/<package_id>/xadmin.json` 与 `xadmin runtime list --json` |
 | `runtime` 报 `XADM-PKG-203/206/207` | `requires` 依赖缺失 / host 或 SDK 区间不匹配 / 依赖成环 | 补齐依赖插件、修正 `host` / `sdk.backend`、打破环 |
 | `runtime install` / `package install` / `upgrade` / `remove` / `purge` 报 `XADM-PKG-409` | 目标已存在且未 `--force`、状态文件 / 替换失败，或插件控制面单写者写锁被其他操作占用（租约默认 300s） | 升级用 `runtime upgrade`；重装加 `--force`；写锁忙时等待前序安装 / 升级结束后重试（dry-run 不取锁） |
-| `package validate --deep` 报 `XADM-PKG-501` | 包源码模块级 import 了宿主内部 app 或 `common.core.*` 内部路径（或源码语法错误） | 改用 `xadmin.sdk` / `common.plugin_sdk` / `common.core.modules` 公开面；函数 / 类内延迟导入豁免 |
-| `package validate --deep` 报 `XADM-PKG-502` / `503` | 种子目录 / JSON 结构 / 权限点 `path` / 模块菜单声明对不上；或前端扩展目录缺源码、`zh-CN`↔`en` 词条键不对称 | 补齐 `seeds/` 与菜单声明；前端扩展放页面源码并对称补齐中英词条 |
+| `package validate --deep` 报 `XADM-PKG-501` | 包源码（含函数 / 类内延迟导入）import 了宿主内部 app 或 `common.core.*` 内部路径（或源码语法错误） | 改用 `xadmin.sdk` / `common.plugin_sdk` / `common.core.modules` 公开面 |
+| `package validate --deep` 报 `XADM-PKG-502` / `503` / `504` | 种子目录 / JSON 结构 / 权限点 `path` / 模块菜单声明对不上；前端扩展目录缺源码、`zh-CN`↔`en` 词条键不对称或前端导入越界；菜单 `component` ↔ 前端 `pages` ↔ 权限点 ↔ 清单四向对账不一致 | 补齐 `seeds/` 与菜单声明；前端扩展放页面源码并对称补齐中英词条、只从 `@xadmin-io/sdk` 导入；核对菜单 `component` 与 `pages` key |
 | 升级到 DB 状态后端后启用列表不符预期 | DB 控制面首次使用会自动导入存量 `.runtime-state.json`（置 `state_imported`）；DB 已有状态行时只置标记不覆盖，以 DB 为准 | 查看 `sync()` 载荷 `state_imported` / `migrated_from_file`；重新 `runtime enable` 写入 DB，或 Python 侧 `import_file_state(root, force=True)` 强制重导 |
 | `runtime install/upgrade` 报 `XADM-PKG-401/402/403` | 归档损坏 / 校验和或 sbom 不一致 / 签名或密钥失败；或策略为 `signed-only`（生产语义默认）但归档未签名 | 重建归档；核对 `--key` / `--trusted-keys` 与签名私钥；未签名包需签名，或生产环境显式配置 `XADMIN_PACKAGE_SIGNATURE_POLICY=allow-unsigned` |
 | 子进程插件 `on_load` / `on_enable` 返回声明未生效或调用失败 | 声明字段非法 / 缺权限 / 返回值或参数不可 JSON 序列化 / 宿主 `context` 参数被丢弃 | 按 §三 声明格式返回；补齐清单 `permissions`；只传 JSON 可序列化参数与返回值 |
@@ -341,9 +389,10 @@ uv run python manage.py xadmin package why my_notes --json
 
 **问题码速查**：`001` 参数/写盘/未知子命令；`101` 清单缺失或坏 JSON；`102` 类型/必填/未知字段；
 `103` 身份/版本区间/权限名/sandbox 枚举非法；`201`/`202` 包 id 或模块/app 重复；`203`/`204`/`205` 依赖问题；
-`206`/`207` 兼容区间不满足 / 依赖成环；`301` 目标不存在；`401`/`402`/`403` 归档 / 校验和 / 签名失败；
+`206`/`207` 兼容区间不满足 / 依赖成环；`301` 目标不存在；`401`/`402`/`403` 归档 / 校验和或本地完整性 / 签名失败；
+`404`/`405`/`406` 缺制品 / 漏洞审计或 distro 依赖阻断 / 锁文件非法；`407`/`408` 缺确认 / 备份读取失败；
 `409` 操作失败 / 目标冲突 / 控制面写锁忙；`410` 插件越权（缺权限）；
-`501` 导入边界违规或源码语法错误；`502` 种子 / 权限点对账问题；`503` 前端贡献 / 词条问题。
+`501` 导入边界违规或源码语法错误；`502` 种子 / 权限点对账问题；`503` 前端贡献 / 词条 / 导入边界问题；`504` 四向对账问题。
 
 ## 七、与既有文档的分工
 
@@ -355,5 +404,7 @@ uv run python manage.py xadmin package why my_notes --json
 | [plugin-limitations-and-roadmap.md](plugin-limitations-and-roadmap.md) | **已知限制与能力边界**：进程内 / 子进程 / 快照 / watcher / 前端 / 存储 / 扩展点等客观限制 | 评估限制 / 查边界 |
 | [plugin-verification-and-roadmap.md](plugin-verification-and-roadmap.md) | **专项验证、待办与复跑命令**：实机验证结论、待决策项、覆盖空白与复跑命令 | 查未验证面与待办 |
 | [plugin-framework.md](../architecture/plugin-framework.md) | **架构设计**：内核五层、关键流程、安全边界、兼容策略 | 二次开发框架 / 排障定位层 |
-| [plugin-api-reference.md](plugin-api-reference.md) / [plugin-api-reference-lifecycle.md](plugin-api-reference-lifecycle.md) / [plugin-api-reference-cli.md](plugin-api-reference-cli.md) / [plugin-api-reference-frontend.md](plugin-api-reference-frontend.md) | **API 与命令参考**（四篇）：后端 SDK 签名、沙箱 / 权限 / 清单 / 问题码；生命周期、隔离导入、持久 worker 与全文件快照；CLI（含独立 `xadmin-cli`）、HTTP 管理端点、环境变量 / watcher 指标与浸泡脚本；前端 `@xadmin/sdk`、取消语义、词条与动态扩展点 | 查参数 / 查签名 / 查错误码 |
+| [plugin-security-and-trust.md](../architecture/plugin-security-and-trust.md) | **安全与信任**：严格模式、授权收敛、worker 隔离与 bwrap 绑定、本地完整性、路由权限、扩展点执行策略、深度校验与供应链 | 安全评估 / 配置部署 |
+| [plugin-distribution-and-ops.md](plugin-distribution-and-ops.md) | **分发与运维**：零宿主与 `dev up` 最小运行时、打包签名、离线介质、安装升级回滚卸载、出箱运维与工具链现状 | 发布 / 运维 / 平台管理 |
+| [plugin-api-reference.md](plugin-api-reference.md) / [plugin-api-reference-lifecycle.md](plugin-api-reference-lifecycle.md) / [plugin-api-reference-cli.md](plugin-api-reference-cli.md) / [plugin-api-reference-frontend.md](plugin-api-reference-frontend.md) | **API 与命令参考**（四篇）：后端 SDK 签名、沙箱 / 权限 / 清单 / 问题码；生命周期、隔离导入、持久 worker 与全文件快照；CLI（含独立 `xadmin-cli`）、HTTP 管理端点、环境变量 / watcher 指标与浸泡脚本；前端 `@xadmin-io/sdk`、取消语义、词条与动态扩展点 | 查参数 / 查签名 / 查错误码 |
 | [recipes.md](recipes.md) / [secondary-dev-quickref.md](secondary-dev-quickref.md) | 逐条任务处方 / 场景到权威入口索引 | 做具体改造时 |

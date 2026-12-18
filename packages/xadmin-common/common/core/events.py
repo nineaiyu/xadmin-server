@@ -17,8 +17,10 @@ import itertools
 import re
 import threading
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from typing import Any
+from uuid import uuid4
 
 from common.utils import get_logger
 
@@ -30,6 +32,7 @@ _EVENT_NAME_RE = re.compile(r"^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)+$")
 _VERSION_RE = re.compile(r"^\d+(?:\.\d+)*$")
 
 EventHandler = Callable[["DomainEvent"], Any]
+EventOutboxSink = Callable[["DomainEvent"], Any]
 
 
 @dataclass(frozen=True)
@@ -40,6 +43,19 @@ class DomainEvent:
     payload: Any = None
     version: str = "1"
     source: str = ""
+    #: 事件唯一标识；``compare=False`` 保持既有相等断言兼容
+    event_id: str = field(default="", compare=False)
+    #: 事件发生时间（UTC ISO-8601 字符串）；``compare=False`` 同上
+    occurred_at: str = field(default="", compare=False)
+
+
+@dataclass(frozen=True)
+class EventDispatchReport:
+    """本地订阅分发结果（结构化，供发布方与出箱分派器消费）。"""
+
+    delivered: int = 0
+    failed: int = 0
+    errors: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -54,6 +70,8 @@ class EventHandlerRegistration:
 _LOCK = threading.RLock()
 #: 事件名 → [(priority, 登记序号, handler)]
 _HANDLERS: dict[str, list[tuple[int, int, EventHandler]]] = {}
+#: 出箱 sink 列表（按登记顺序调用，故障互不影响）
+_OUTBOXES: list[EventOutboxSink] = []
 _COUNTER = itertools.count()
 
 
@@ -123,33 +141,100 @@ def list_event_handlers(name: str | None = None) -> tuple[EventHandlerRegistrati
         return tuple(registrations)
 
 
+def register_event_outbox(sink: EventOutboxSink) -> EventOutboxSink:
+    """登记事件出箱 sink，返回 ``sink``；重复登记同一 sink fail-fast。"""
+    if not callable(sink):
+        raise TypeError(f"event outbox sink must be callable, got {type(sink).__name__}")
+    with _LOCK:
+        for existing in _OUTBOXES:
+            if existing is sink or existing == sink:
+                raise ValueError("event outbox sink already registered（重复登记）")
+        _OUTBOXES.append(sink)
+    return sink
+
+
+def unregister_event_outbox(sink: EventOutboxSink) -> bool:
+    """撤销事件出箱 sink（幂等：未登记返回 ``False``）。"""
+    with _LOCK:
+        for index, existing in enumerate(_OUTBOXES):
+            if existing is sink or existing == sink:
+                _OUTBOXES.pop(index)
+                return True
+    return False
+
+
+def list_event_outboxes() -> tuple[EventOutboxSink, ...]:
+    """事件出箱 sink 列表快照（按登记顺序）。"""
+    with _LOCK:
+        return tuple(_OUTBOXES)
+
+
+def reset_event_outboxes() -> None:
+    """清空事件出箱 sink（测试隔离用）。"""
+    with _LOCK:
+        _OUTBOXES.clear()
+
+
+def _dispatch_to_outboxes(event: DomainEvent) -> None:
+    with _LOCK:
+        sinks = list(_OUTBOXES)
+    for sink in sinks:
+        try:
+            sink(event)
+        except Exception:  # noqa: BLE001 出箱 sink 失败不得影响本地订阅与发布方
+            logger.exception("domain event outbox sink failed: event=%s sink=%r", event.name, sink)
+
+
+def dispatch_event(event: DomainEvent) -> EventDispatchReport:
+    """仅投递本地订阅方（不触发出箱 sink），返回结构化投递报告。
+
+    单个订阅方异常只记录日志并计入 ``failed``，不阻断其余订阅方。
+    """
+    _validate_event_name(event.name)
+    _validate_version(event.version)
+    with _LOCK:
+        entries = sorted(_HANDLERS.get(event.name, []), key=lambda item: (-item[0], item[1]))
+    delivered = 0
+    failed = 0
+    errors: list[str] = []
+    for _priority, _sequence, handler in entries:
+        try:
+            handler(event)
+        except Exception as exc:  # noqa: BLE001 单个订阅方失败不得影响其他订阅方与发布方
+            logger.exception("domain event handler failed: event=%s handler=%r", event.name, handler)
+            failed += 1
+            errors.append(f"{type(exc).__name__}: {exc}")
+            continue
+        delivered += 1
+    return EventDispatchReport(delivered=delivered, failed=failed, errors=tuple(errors))
+
+
 def emit_event(
     name: str,
     payload: Any = None,
     *,
     version: str = "1",
     source: str = "",
+    event_id: str | None = None,
 ) -> int:
-    """广播领域事件；返回成功投递的订阅方数量（无订阅返回 0）。
+    """广播领域事件；返回本地成功投递的订阅方数量（无订阅返回 0）。
 
-    单个订阅方异常只记日志，不阻断其余订阅方与发布方主流程。
+    先调用全部出箱 sink（跨进程投递前提，故障隔离；sink 处于事务块内时可按
+    ``transaction.on_commit`` 延迟入箱），再分发给本地订阅方；
+    单个订阅方 / sink 异常只记日志，不阻断其余订阅方与发布方主流程。
     """
     _validate_event_name(name)
     _validate_version(version)
-    with _LOCK:
-        entries = sorted(_HANDLERS.get(name, []), key=lambda item: (-item[0], item[1]))
-    if not entries:
-        return 0
-    event = DomainEvent(name=name, payload=payload, version=version, source=source)
-    delivered = 0
-    for _priority, _sequence, handler in entries:
-        try:
-            handler(event)
-        except Exception:  # noqa: BLE001 单个订阅方失败不得影响其他订阅方与发布方
-            logger.exception("domain event handler failed: event=%s handler=%r", name, handler)
-            continue
-        delivered += 1
-    return delivered
+    event = DomainEvent(
+        name=name,
+        payload=payload,
+        version=version,
+        source=source,
+        event_id=event_id or uuid4().hex,
+        occurred_at=datetime.now(UTC).isoformat(),
+    )
+    _dispatch_to_outboxes(event)
+    return dispatch_event(event).delivered
 
 
 def reset_event_handlers(name: str | None = None) -> None:

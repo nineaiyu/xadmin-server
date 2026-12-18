@@ -1,7 +1,7 @@
-// Acme Demo runtime 扩展示例入口：经宿主 import map 复用共享运行时（vue / element-plus / @xadmin/sdk）
+// Acme Demo runtime 扩展示例入口：经宿主 import map 复用共享运行时（vue / element-plus / @xadmin-io/sdk）
 import { defineComponent, h, ref } from "vue";
 import { ElButton, ElInput } from "element-plus";
-import { defineExtension, transformI18n } from "@xadmin/sdk";
+import { defineExtension, transformI18n } from "@xadmin-io/sdk";
 
 const AcmeDemoWidget = defineComponent({
   name: "AcmeDemoWidget",

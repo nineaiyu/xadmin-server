@@ -7,10 +7,11 @@
 import asyncio
 import inspect
 import json
+import os
 import re
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from typing import Any, cast
 
 from asgiref.sync import markcoroutinefunction, sync_to_async
@@ -21,8 +22,17 @@ from django.utils import translation
 from django.utils.translation import gettext_lazy as _
 
 from common.core.plugin.routes import RouteMatch, get_runtime_route_registry
+from common.utils import get_logger
 
 from .utils import set_current_request
+
+logger = get_logger(__name__)
+
+#: 环境变量真值 / 假值口径（XADMIN_DEV_MODE / XADMIN_RUNTIME_ROUTE_AUTH）
+_TRUE_VALUES = frozenset({"1", "true", "yes", "on"})
+_FALSE_VALUES = frozenset({"0", "false", "no", "off"})
+#: 非调试环境忽略关闭鉴权开关时的告警去重标记（每个进程只告警一次）
+_route_auth_warning_emitted = False
 
 
 class SQLCountMiddleware:
@@ -215,11 +225,110 @@ class RuntimePluginRouteMiddleware:
             return await self.get_response(request)
         return await self._invoke_async(match, request)
 
+    @staticmethod
+    def _is_authenticated(request: HttpRequest) -> bool:
+        """请求是否已认证（未认证请求不得访问 runtime 插件路由）。"""
+        user = getattr(request, "user", None)
+        return bool(user is not None and getattr(user, "is_authenticated", False))
+
+    @staticmethod
+    def _dev_mode_enabled() -> bool:
+        raw = os.environ.get("XADMIN_DEV_MODE", "").strip().lower()
+        return raw in _TRUE_VALUES
+
+    @staticmethod
+    def _route_auth_enabled() -> bool:
+        """默认强制登录；仅 DEBUG 或 XADMIN_DEV_MODE 真值下允许关闭开关生效。"""
+        raw = os.environ.get("XADMIN_RUNTIME_ROUTE_AUTH", "").strip().lower()
+        if raw not in _FALSE_VALUES:
+            return True
+        if bool(getattr(settings, "DEBUG", False)) or RuntimePluginRouteMiddleware._dev_mode_enabled():
+            return False
+        global _route_auth_warning_emitted
+        if not _route_auth_warning_emitted:
+            _route_auth_warning_emitted = True
+            logger.warning(
+                "XADMIN_RUNTIME_ROUTE_AUTH=%s 仅在 DEBUG 或 XADMIN_DEV_MODE 下允许关闭鉴权，当前环境已忽略该开关",
+                raw,
+            )
+        return True
+
+    @staticmethod
+    def _unauthorized() -> JsonResponse:
+        return JsonResponse({"code": 1001, "detail": "未登录或登录已过期", "data": None}, status=401)
+
+    @staticmethod
+    def _forbidden() -> JsonResponse:
+        return JsonResponse({"code": 1001, "detail": "无权访问该插件路由", "data": None}, status=403)
+
+    @staticmethod
+    def _route_metadata(match: RouteMatch) -> dict[str, Any]:
+        metadata = match.route.metadata
+        return dict(metadata) if isinstance(metadata, Mapping) else {}
+
+    @staticmethod
+    def _is_public(metadata: Mapping[str, Any]) -> bool:
+        return metadata.get("public") is True and metadata.get("requires_auth") is False
+
+    @staticmethod
+    def _permission_code(metadata: Mapping[str, Any]) -> str:
+        permission = metadata.get("permission")
+        return permission.strip() if isinstance(permission, str) else ""
+
+    @staticmethod
+    def _permission_allowed(permission: str, codes: set[str]) -> bool:
+        """所需权限码是否被用户权限码集合覆盖（支持 ``*`` 与 ``prefix.*`` / ``prefix:*``）。"""
+        if permission in codes or "*" in codes:
+            return True
+        for granted in codes:
+            for suffix in (".*", ":*"):
+                if not granted.endswith(suffix):
+                    continue
+                base = granted[:-2]
+                if permission == base or permission.startswith((f"{base}.", f"{base}:")):
+                    return True
+        return False
+
+    @classmethod
+    def _has_permission(cls, request: HttpRequest, permission: str) -> bool:
+        user = getattr(request, "user", None)
+        if user is None or not getattr(user, "is_authenticated", False):
+            return False
+        if getattr(user, "is_superuser", False):
+            return True
+        try:
+            from common.core.permission import get_user_permission_codes
+
+            codes = get_user_permission_codes(user, getattr(request, "method", None))
+        except Exception as exc:  # noqa: BLE001 权限表 / 缓存异常时 fail-closed，避免越权放行
+            logger.warning("runtime 路由权限校验异常（按无权限处理）：%s", exc)
+            return False
+        return cls._permission_allowed(permission, set(codes or ()))
+
+    def _authorization_error(self, match: RouteMatch, request: HttpRequest) -> HttpResponse | None:
+        metadata = self._route_metadata(match)
+        if self._is_public(metadata):
+            return None
+        if not self._route_auth_enabled():
+            return None
+        if not self._is_authenticated(request):
+            return self._unauthorized()
+        permission = self._permission_code(metadata)
+        if permission and not self._has_permission(request, permission):
+            return self._forbidden()
+        return None
+
     def _invoke(self, match: RouteMatch, request: HttpRequest) -> HttpResponse:
+        denied = self._authorization_error(match, request)
+        if denied is not None:
+            return denied
         view = self._resolve_view(match.route.handler)
         return self._finalize(view(request, **match.kwargs))
 
     async def _invoke_async(self, match: RouteMatch, request: HttpRequest) -> HttpResponse:
+        denied = await sync_to_async(self._authorization_error, thread_sensitive=True)(match, request)
+        if denied is not None:
+            return denied
         view = self._resolve_view(match.route.handler)
         if inspect.iscoroutinefunction(view):
             response = await view(request, **match.kwargs)

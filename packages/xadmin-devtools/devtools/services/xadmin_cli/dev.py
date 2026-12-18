@@ -14,9 +14,11 @@
   目标目录非空且未加 ``--force`` 时返回 ``XADM-PKG-409`` 且不写任何文件；
 - ``xadmin dev up [--dir <path>] [--port 8896] [--host 0.0.0.0] [--with-demo]
   [--no-serve] [--dry-run] [--isolated-db] [--db-name <name>] [--container]
-  [--container-image <image>] [--container-network <net>] [--container-name <name>]``：
+  [--container-image <image>] [--container-network <net>] [--container-name <name>]
+  [--runtime-image <image>] [--host-repo <path>]``：
   一键开发宿主（工作区补齐 → 可选独立开发库 → 迁移与内置种子 → 可选演示数据 → 启动最小宿主），
   ``--container`` 时把宿主进程放进独立 Docker 容器运行，实现见 ``dev_host.py`` / ``dev_container.py``；
+  无宿主 ``manage.py`` 时自动走最小运行时（固定镜像容器 + ``docker exec``），实现见 ``dev_runtime.py``；
 - ``xadmin dev clean [--dir <path>] [--db-name <name>] [--confirm <name>] [--dry-run]``：
   清理独立开发库（非 dry-run 必须 ``--confirm <db_name>`` 完全一致），实现见 ``dev_clean.py``。
 """
@@ -50,21 +52,12 @@ from devtools.services.xadmin_cli.dev_workspace import (
     DEFAULT_WORKSPACE_DIRNAME,
     _workspace_files,
     _write_workspace,
+    workspace_next_steps,
 )
 
 logger = get_logger(__name__)
 
 __all__ = ["DevSession", "register_dev_parser", "run_dev_command", "run_dev_init", "sleep_interval"]
-
-
-def _workspace_next_steps(root: Path, preset: str) -> list[str]:
-    plugin_root = root / "plugins"
-    return [
-        f"将插件源码放入 {plugin_root}（或 python manage.py xadmin package create my-plugin --path {plugin_root / 'my-plugin'}）",
-        f"本地调试：python manage.py xadmin dev {plugin_root / '<插件目录>'} --once",
-        f"把 {root / 'config.yml'} 合并到宿主 xadmin-server 的 config.yml（MODULE_PRESET={preset}）",
-        "启动最小宿主：cd xadmin-server && bash ops/dev_up.sh --hot（或 docker compose up -d）",
-    ]
 
 
 def _workspace_problem(message: str, root: Path) -> Problem:
@@ -123,7 +116,7 @@ def run_dev_init(options: dict[str, Any], stdout: Any, stderr: Any) -> int:
         "root": str(root),
         "preset": preset,
         "files": list(files),
-        "next_steps": _workspace_next_steps(root, preset),
+        "next_steps": workspace_next_steps(root, preset),
     }
     _emit_workspace(stdout, stderr, payload, json_output)
     return 0
@@ -492,4 +485,8 @@ def register_dev_parser(groups: Any, add_json_flag: Callable[[Any], None]) -> No
         default=None,
         help="[up --container] 容器名（默认 xadmin-dev-<工作区路径派生 8 位 sha1>）",
     )
+    parser.add_argument(
+        "--runtime-image", dest="runtime_image", default=None, help="[up] 最小运行时镜像（默认环境变量/内置版本）"
+    )
+    parser.add_argument("--host-repo", dest="host_repo", default=None, help="[up] 显式指定宿主仓库目录（含 manage.py）")
     add_json_flag(parser)

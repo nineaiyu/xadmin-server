@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Any
 
 __all__ = [
+    "DB_INIT_SCRIPT",
     "DB_NAME_ENV",
     "ISOLATED_DB_PREFIX",
     "DropResult",
@@ -37,6 +38,27 @@ DB_NAME_ENV = "DB_DATABASE"
 ISOLATED_DB_PREFIX = "xadmin_dev_"
 MAINTENANCE_DB = "postgres"
 _DB_NAME_PATTERN = re.compile(r"^[a-z0-9_]{1,63}$")
+# 在最小运行时容器内连接 PostgreSQL 维护库并确保独立开发库存在（库名作为 argv[1] 传入）
+DB_INIT_SCRIPT = """
+import os, sys
+os.environ.setdefault("DJANGO_SETTINGS_MODULE", "server.settings")
+import django
+django.setup()
+from django.conf import settings
+import psycopg
+db = settings.DATABASES["default"]
+if "postgresql" not in str(db.get("ENGINE") or "").lower():
+    print("独立开发库仅支持 PostgreSQL", file=sys.stderr)
+    sys.exit(2)
+conn = psycopg.connect(host=str(db.get("HOST") or ""), port=int(db.get("PORT") or 5432), user=str(db.get("USER") or ""), password=str(db.get("PASSWORD") or ""), dbname="postgres", autocommit=True, connect_timeout=5)
+try:
+    with conn.cursor() as cur:
+        cur.execute("SELECT 1 FROM pg_database WHERE datname = %s", (sys.argv[1],))
+        if cur.fetchone() is None:
+            cur.execute('CREATE DATABASE "' + sys.argv[1] + '"')
+finally:
+    conn.close()
+""".strip()
 
 
 def derive_db_name(root: Path) -> str:

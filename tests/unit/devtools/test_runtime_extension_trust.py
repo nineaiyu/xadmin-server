@@ -150,20 +150,25 @@ def test_signature_status_and_trust_policy_truth_table(key_pair, tmp_path: Path)
 
     unsigned = _base_manifest()
     assert signature_status(unsigned, {}) == SIGNATURE_STATUS_UNSIGNED
-    assert is_manifest_trusted(unsigned, {}) is True
-    assert is_manifest_trusted(unsigned, trusted_keys) is True
+    assert is_manifest_trusted(unsigned, {}, policy="signed-only") is False
+    assert is_manifest_trusted(unsigned, {}, policy="allow-unsigned") is True
+    assert is_manifest_trusted(unsigned, trusted_keys, policy="signed-only") is False
+    assert is_manifest_trusted(unsigned, trusted_keys, policy="allow-unsigned") is True
 
     valid = _sign_manifest(unsigned, private_key)
     loaded_keys = {"acme-demo": public_key}
     assert signature_status(valid, loaded_keys) == SIGNATURE_STATUS_TRUSTED
-    assert is_manifest_trusted(valid, loaded_keys) is True
+    assert is_manifest_trusted(valid, loaded_keys, policy="signed-only") is True
+    assert is_manifest_trusted(valid, loaded_keys, policy="allow-unsigned") is True
     assert is_manifest_trusted(valid, {}) is False
-    assert is_manifest_trusted(unsigned, loaded_keys) is False
+    assert is_manifest_trusted(valid, {}, policy="allow-unsigned") is False
+    assert is_manifest_trusted(unsigned, loaded_keys, policy="signed-only") is False
 
     forged = {**unsigned, "signature": {"algorithm": "ed25519", "keyId": "acme-demo", "value": "AAAA"}}
     assert signature_status(forged, {}) == SIGNATURE_STATUS_UNTRUSTED
     assert signature_status(forged, loaded_keys) == SIGNATURE_STATUS_UNTRUSTED
     assert is_manifest_trusted(forged, loaded_keys) is False
+    assert is_manifest_trusted(forged, loaded_keys, policy="allow-unsigned") is False
 
 
 def test_load_trusted_keys_parses_pem_and_raw_and_ignores_invalid(tmp_path: Path, key_pair):
@@ -181,7 +186,7 @@ def test_load_trusted_keys_parses_pem_and_raw_and_ignores_invalid(tmp_path: Path
     assert sorted(keys) == ["pem-key", "raw-key", "second-pem-key"]
     signed = _sign_manifest(_base_manifest(), private_key, key_id="raw-key")
     assert is_manifest_trusted(signed, keys) is True
-    assert is_manifest_trusted(_base_manifest(), keys) is False
+    assert is_manifest_trusted(_base_manifest(), keys, policy="signed-only") is False
 
 
 def test_non_ed25519_pem_key_is_ignored(tmp_path: Path):
@@ -231,8 +236,9 @@ def test_valid_signature_passes_index_and_asset(tmp_path: Path, settings, key_pa
     assert asset.relative_path == "entry.js"
 
 
-def test_signed_only_mode_filters_unsigned_and_untrusted(tmp_path: Path, settings, key_pair):
+def test_signed_only_mode_filters_unsigned_and_untrusted(tmp_path: Path, settings, key_pair, monkeypatch):
     settings.BASE_DIR = str(tmp_path)
+    monkeypatch.setenv("XADMIN_PACKAGE_SIGNATURE_POLICY", "signed-only")
     private_key, public_key = key_pair
     _write_trusted_key(tmp_path, "acme-demo", public_key)
     signed = _sign_manifest(_base_manifest(), private_key)
@@ -326,6 +332,37 @@ def test_structural_signature_violations_are_untrusted(tmp_path: Path, key_pair)
         "value": base64.b64encode(b"\x01" * 64).decode("ascii"),
     }
     assert is_manifest_trusted(wrong_signature, trusted_keys) is False
+
+
+def test_default_policy_reads_trust_store_and_falls_back_conservatively(monkeypatch):
+    from devtools.services import trust_store
+
+    unsigned = _base_manifest()
+    monkeypatch.setattr(trust_store, "package_signature_policy", lambda: "allow-unsigned")
+    assert is_manifest_trusted(unsigned, {}) is True
+    monkeypatch.setattr(trust_store, "package_signature_policy", lambda: "signed-only")
+    assert is_manifest_trusted(unsigned, {}) is False
+
+    def _boom() -> str:
+        raise RuntimeError("trust store unavailable")
+
+    monkeypatch.setattr(trust_store, "package_signature_policy", _boom)
+    assert is_manifest_trusted(unsigned, {}) is False
+
+
+def test_load_runtime_extension_manifests_respects_policy(tmp_path: Path, monkeypatch):
+    from devtools.services import trust_store
+
+    unsigned = _base_manifest(id="unsigned-ext")
+    _write_extension(tmp_path, unsigned, extension_id="unsigned-ext")
+
+    monkeypatch.setattr(trust_store, "package_signature_policy", lambda: "signed-only")
+    assert load_runtime_extension_manifests(tmp_path) == []
+    assert resolve_runtime_extension_asset(tmp_path, "unsigned-ext", "1.0.0", "entry.js") is None
+
+    monkeypatch.setattr(trust_store, "package_signature_policy", lambda: "allow-unsigned")
+    assert load_runtime_extension_manifests(tmp_path) == [unsigned]
+    assert resolve_runtime_extension_asset(tmp_path, "unsigned-ext", "1.0.0", "entry.js") is not None
 
 
 def test_sample_acme_demo_signature_is_trusted():

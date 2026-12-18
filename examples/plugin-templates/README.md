@@ -43,7 +43,7 @@ python manage.py xadmin package create my-notes --template widget \
 ```
 
 常用参数：`--with-demo-model` 生成示例模型 CRUD 与 5 个标准动作权限点；`--no-frontend` 关闭前端页；
-`--host` 写宿主版本区间（默认 `>=5.1,<6`）；`--force` 覆盖同名文件；`--dry-run` 仅打印产物清单。
+`--host` 写宿主版本区间（默认 `>=6.0,<7`）；`--force` 覆盖同名文件；`--dry-run` 仅打印产物清单。
 
 ## 三、生成后自检与接入
 

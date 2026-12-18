@@ -63,3 +63,90 @@ export function use${component}() {
   return defineListPage({ api: ${locale_name}Api, localeName: "$locale_name" });
 }
 """
+
+FRONTEND_ENTRY_TEMPLATE = """\
+import { defineComponent, h } from "vue";
+import { defineExtension, transformI18n } from "@xadmin-io/sdk";
+
+/** 页面组件：仅用 h() 渲染（不依赖 @vitejs/plugin-vue，xadmin-ext 只需 vite 即可构建）。 */
+const Page = defineComponent({
+  name: "$component",
+  setup() {
+    return () =>
+      h("section", { class: "$frontend_dir-page" }, [
+        h(
+          "h1",
+          { class: "$frontend_dir-page__title" },
+          transformI18n("$locale_name.title")
+        ),
+        h("p", { class: "$frontend_dir-page__hint" }, "$display_name")
+      ]);
+  }
+});
+
+/** runtime 扩展定义：id 与 xadmin.extension.json 一致，pages 键对齐后端菜单 component。 */
+export default defineExtension({
+  id: "$frontend_dir",
+  name: "$display_name",
+  version: "0.1.0",
+  pages: {
+    "extensions/$frontend_dir/index": Page
+  }
+});
+"""
+
+FRONTEND_STYLE_TEMPLATE = """\
+/* $display_name 页面样式：独立扩展不依赖宿主 tailwind，仅使用基础 CSS */
+.$frontend_dir-page {
+  padding: 24px;
+}
+
+.$frontend_dir-page__title {
+  margin: 0 0 8px;
+  font-size: 20px;
+  font-weight: 600;
+}
+
+.$frontend_dir-page__hint {
+  margin: 0;
+  opacity: 0.8;
+}
+"""
+
+FRONTEND_README_TEMPLATE = """\
+# $display_name 独立前端扩展（$frontend_dir）
+
+由 `python manage.py xadmin package create $frontend_dir --template fullstack-runtime` 生成的
+独立前端扩展源码（位于插件包根目录 `frontend/`，不依赖宿主 `xadmin-client` 源码树）：
+
+- `xadmin.extension.json`：runtime 扩展清单（schemaVersion 1，`id=$frontend_dir`，entry=`entry.ts`）；
+- `entry.ts`：`defineExtension(...)` 默认导出，`pages` 贡献 `extensions/$frontend_dir/index`；
+- `style.css`：页面样式（基础 CSS，不依赖宿主 tailwind）；
+- `locales/{zh-CN,en}.json`：扩展词条（顶层键 `$locale_name`，zh/en 对称）。
+
+## 构建与打包
+
+在插件包根目录执行：
+
+```bash
+# 1. 构建 runtime 扩展产物（输出 <out>/<id>/<version>/；xadmin-ext 来自 @xadmin-io/cli）
+xadmin-ext frontend --out dist-ext
+
+# 2. 打包一体离线包（后端插件 + 前端扩展产物）
+python manage.py xadmin package build . \\
+  --frontend-dir dist-ext/$frontend_dir/0.1.0 \\
+  --output $frontend_dir-0.1.0.xadminpkg --force --json
+
+# 3. 安装并启用（同时落位后端 runtime 插件与前端扩展）
+python manage.py xadmin runtime install $frontend_dir-0.1.0.xadminpkg --enable --json
+# 严格权限模式需显式授权菜单注册权限
+python manage.py xadmin package grant $package extension.register
+```
+
+宿主仓内开发时可用等价脚本：`cd xadmin-client && pnpm build:runtime-extension <插件根>/frontend --out <插件根>/dist-ext`。
+
+后端 `plugin.py` 默认 `sandbox.mode="subprocess"`（安全默认）：`on_enable` 经 `import xadmin_host`
+调用 `register_menu` 等受控宿主 API；确需进程内 `ctx` 能力的受信插件才用
+`--trusted-inprocess`（或环境变量 `XADMIN_PACKAGE_TRUSTED_INPROCESS=1`）生成 inprocess 版本。
+生产发布需签名归档（可信公钥）并在安装后显式授权（`xadmin package grant`），严格模式才会放行。
+"""

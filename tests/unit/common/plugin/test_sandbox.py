@@ -472,6 +472,8 @@ class TestInProcessSandbox:
                     break
                 time.sleep(0.02)
             assert recovered is not None and recovered.ok is True
+            # 等上一轮两个慢任务真正结束，避免下一轮在并发槽位归还竞态下误判为并发已满
+            time.sleep(0.15)
         assert len(sandbox_workers()) <= baseline + 2
 
     def test_shutdown_wait_true_waits_for_running_task(self, inprocess_factory):

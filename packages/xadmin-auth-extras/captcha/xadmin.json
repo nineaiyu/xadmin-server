@@ -5,7 +5,7 @@
   "version": "1.0.0",
   "kind": "official",
   "description": "图形与行为验证码签发、校验与观测",
-  "host": ">=5.1,<6",
+  "host": ">=6.0,<7",
   "sdk": {
     "backend": ">=1,<2",
     "frontend": "^1"
@@ -27,7 +27,7 @@
     "order": 120
   },
   "frontend": {
-    "package": "@xadmin/captcha-ui",
+    "package": "@xadmin-io/captcha-ui",
     "mode": "bundled",
     "i18n": "",
     "contributions": "",

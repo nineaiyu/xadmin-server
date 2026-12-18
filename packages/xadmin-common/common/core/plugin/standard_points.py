@@ -50,6 +50,13 @@ _STANDARD_SPECS: tuple[ExtensionPointSpec, ...] = (
         error_policy="isolate",
         stability="stable",
         metadata={
+            "execution": {
+                "executor": "hub",
+                "timeoutMs": 5000,
+                "maxConcurrency": 4,
+                "circuitBreaker": 5,
+                "breakerScope": "contribution",
+            },
             "hooks": ["install", "enable", "disable", "uninstall", "upgrade"],
             "contract": "provider(hook, context=None)",
             "consumers": ["common.core.plugin.lifecycle_events"],
@@ -63,6 +70,18 @@ _STANDARD_SPECS: tuple[ExtensionPointSpec, ...] = (
         error_policy="collect",
         stability="stable",
         metadata={
+            "execution": {
+                "executor": "hub",
+                "timeoutMs": 1000,
+                "maxConcurrency": 8,
+                "circuitBreaker": 5,
+                "breakerScope": "contribution",
+            },
+            "security": {
+                "host_opt_in": True,
+                "risk": "critical",
+                "opt_in_env": "XADMIN_ENABLED_SENSITIVE_EXTENSION_POINTS",
+            },
             "decision_values": ["allow", "deny", "abstain"],
             "contract": "provider(subject, action, resource, context=None) -> bool | None",
             "context_keys": ["request", "view"],
@@ -79,6 +98,13 @@ _STANDARD_SPECS: tuple[ExtensionPointSpec, ...] = (
         error_policy="isolate",
         stability="stable",
         metadata={
+            "execution": {
+                "executor": "hub",
+                "timeoutMs": 800,
+                "maxConcurrency": 4,
+                "circuitBreaker": 5,
+                "breakerScope": "contribution",
+            },
             "contract": "provider(query, context=None) -> iterable[group]",
             "result_schema": {
                 "group": "dict(key, label, route, items, search_field?, total?)",
@@ -97,6 +123,13 @@ _STANDARD_SPECS: tuple[ExtensionPointSpec, ...] = (
         error_policy="isolate",
         stability="stable",
         metadata={
+            "execution": {
+                "executor": "hub",
+                "timeoutMs": 60000,
+                "maxConcurrency": 2,
+                "circuitBreaker": 5,
+                "breakerScope": "contribution",
+            },
             "contract": "provider(dataset, options=None, context=None) -> bytes | stream",
             "metadata_keys": ["format", "mime", "suffix"],
             "context_keys": ["format", "request", "user"],
@@ -127,6 +160,13 @@ _STANDARD_SPECS: tuple[ExtensionPointSpec, ...] = (
         error_policy="isolate",
         stability="stable",
         metadata={
+            "execution": {
+                "executor": "hub",
+                "timeoutMs": 10000,
+                "maxConcurrency": 4,
+                "circuitBreaker": 5,
+                "breakerScope": "contribution",
+            },
             "capability_prefix": "notification.channel.",
             "contract": "provider(notice, context=None)",
             "metadata_keys": [
@@ -167,6 +207,13 @@ _STANDARD_SPECS: tuple[ExtensionPointSpec, ...] = (
         error_policy="isolate",
         stability="stable",
         metadata={
+            "execution": {
+                "executor": "hub",
+                "timeoutMs": 30000,
+                "maxConcurrency": 4,
+                "circuitBreaker": 5,
+                "breakerScope": "contribution",
+            },
             "capability_prefix": "ai.action.",
             "contract": "provider(params, context=None) -> dict(ok, detail?, data?)",
             "metadata_keys": [
@@ -196,6 +243,13 @@ _STANDARD_SPECS: tuple[ExtensionPointSpec, ...] = (
         error_policy="isolate",
         stability="stable",
         metadata={
+            "execution": {
+                "executor": "hub",
+                "timeoutMs": 3000,
+                "maxConcurrency": 4,
+                "circuitBreaker": 5,
+                "breakerScope": "contribution",
+            },
             "capability_prefix": "approval.biz_renderer.",
             "contract": "provider(instance, context=None) -> dict",
             "metadata_keys": ["biz_type"],
@@ -215,6 +269,13 @@ _STANDARD_SPECS: tuple[ExtensionPointSpec, ...] = (
         error_policy="isolate",
         stability="stable",
         metadata={
+            "execution": {
+                "executor": "hub",
+                "timeoutMs": 3000,
+                "maxConcurrency": 4,
+                "circuitBreaker": 5,
+                "breakerScope": "contribution",
+            },
             "contract": "provider(user, context=None) -> iterable[node]",
             "result_schema": {
                 "node": "dict(name, path, meta, pk?, component?, children?, count?)",
@@ -232,6 +293,18 @@ _STANDARD_SPECS: tuple[ExtensionPointSpec, ...] = (
         error_policy="isolate",
         stability="stable",
         metadata={
+            "execution": {
+                "executor": "hub",
+                "timeoutMs": 2000,
+                "maxConcurrency": 4,
+                "circuitBreaker": 5,
+                "breakerScope": "contribution",
+            },
+            "security": {
+                "host_opt_in": True,
+                "risk": "critical",
+                "opt_in_env": "XADMIN_ENABLED_SENSITIVE_EXTENSION_POINTS",
+            },
             "contract": "provider(request, context=None)",
             "context_keys": ["phase", "response"],
             "phase_values": ["request", "response"],

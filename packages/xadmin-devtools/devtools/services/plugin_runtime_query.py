@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any
 
 from common.core.capability import list_capabilities
 from common.core.package import PackageManifest, Problem, manifest_to_dict, runtime_requires_restart
+from devtools.services.plugin_runtime_integrity import integrity_status_map
 from devtools.services.plugin_runtime_store import problem_dict
 
 if TYPE_CHECKING:
@@ -47,7 +48,20 @@ class RuntimeQueryMixin:
                 messages.append(f"[{item.code}] {item.message}")
         return "; ".join(dict.fromkeys(messages))
 
-    def _plugin_entry_locked(self, package_id: str, enabled_ids: set[str]) -> dict[str, Any]:
+    def _integrity_status_map_locked(self, package_ids: list[str]) -> dict[str, str]:
+        """批量复核本地完整性状态（失败 / 未托管 / off 策略均回落 skipped）。"""
+
+        try:
+            return integrity_status_map(package_ids, self._root)
+        except Exception:  # noqa: BLE001 完整性查询异常不得阻断列表 / 健康输出
+            return {}
+
+    def _plugin_entry_locked(
+        self,
+        package_id: str,
+        enabled_ids: set[str],
+        integrity_map: dict[str, str] | None = None,
+    ) -> dict[str, Any]:
         manifest = self._manifests.get(package_id)
         status = self._manager.get(package_id)
         if status is not None:
@@ -72,6 +86,7 @@ class RuntimeQueryMixin:
             "requires_restart": requires_restart,
             "path": path,
             "error": self._plugin_error(package_id, status),
+            "integrity": (integrity_map or {}).get(package_id, "skipped"),
         }
 
     def _invalid_entry_locked(self, package_id: str) -> dict[str, Any]:
@@ -89,6 +104,7 @@ class RuntimeQueryMixin:
             "requires_restart": False,
             "path": path,
             "error": message,
+            "integrity": "skipped",
         }
 
     def _list_plugins_locked(self) -> list[dict[str, Any]]:
@@ -102,7 +118,8 @@ class RuntimeQueryMixin:
                 if item.package and item.package not in self._manifests and item.package not in ids
             }
         )
-        entries = [self._plugin_entry_locked(package_id, enabled_ids) for package_id in ids]
+        integrity_map = self._integrity_status_map_locked(ids)
+        entries = [self._plugin_entry_locked(package_id, enabled_ids, integrity_map) for package_id in ids]
         entries.extend(self._invalid_entry_locked(package_id) for package_id in invalid_ids)
         return entries
 
@@ -149,7 +166,11 @@ class RuntimeQueryMixin:
                     "error": problem.message,
                     "problems": [problem_dict(problem)],
                 }
-            entry = self._plugin_entry_locked(plugin_id, self._enabled_ids_locked())
+            entry = self._plugin_entry_locked(
+                plugin_id,
+                self._enabled_ids_locked(),
+                self._integrity_status_map_locked([plugin_id]),
+            )
             described = self._manager.describe(plugin_id) if status is not None else {}
             registered = dict(described.get("registered", {}))
             capabilities = sorted(name for name, record in list_capabilities().items() if record.package == plugin_id)
@@ -167,6 +188,7 @@ class RuntimeQueryMixin:
                 "available": entry["available"],
                 "runtime_capabilities": entry["runtime_capabilities"],
                 "requires_restart": entry["requires_restart"],
+                "integrity": entry["integrity"],
                 "error": entry["error"],
                 "manifest": manifest_to_dict(manifest) if manifest is not None else None,
                 "plugin": entry,

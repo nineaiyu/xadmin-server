@@ -1,20 +1,14 @@
 #!/usr/bin/env python
 # -*- coding:utf-8 -*-
-"""动态扩展点注册表（扩展点体系核心）.
+"""动态扩展点注册表（扩展点体系核心）：``define`` 后使用，``call`` 默认故障隔离并按贡献透传 ``contribution_id``。"""
 
-扩展点先 ``define`` 后使用，贡献按 ``priority`` 降序（同级按登记序）调用；重复贡献未显式
-``replace=True`` 即 fail-fast；主版本不一致须先 ``register_adapter`` 登记适配器并在登记时
-自动包装；``define_alias`` 允许旧点 id 指向新点。``call`` 默认故障隔离（异常收集进报告并
-继续），``error_policy="fail"`` / ``fail_fast=True`` 首个异常即停并计入 ``skipped``；
-``executor`` 可注入沙箱执行器（异常 / 超时转 failure），``context`` 仅在提供方声明
-``context`` 或 ``**kwargs`` 时透传；``reset`` 清空并恢复标准扩展点，``clear_all`` 全清。
-"""
-
+import inspect
 import itertools
 import sys
 import threading
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import replace as dataclass_replace
+from functools import lru_cache
 from typing import Any
 
 from common.core.plugin.extension_point_models import (
@@ -51,6 +45,14 @@ from common.utils import get_logger
 logger = get_logger(__name__)
 
 _Caller = Callable[..., Any]
+
+
+@lru_cache(maxsize=256)
+def _accepts_contribution_id(executor: Callable[..., Any]) -> bool:
+    try:
+        return any(param.name == "contribution_id" for param in inspect.signature(executor).parameters.values())
+    except (TypeError, ValueError):
+        return False
 
 
 class ExtensionPointRegistry(RevisionMixin):
@@ -261,15 +263,8 @@ class ExtensionPointRegistry(RevisionMixin):
     ) -> bool:
         """移除扩展点声明（连同别名与适配器）；点不存在时幂等返回 ``False``。
 
-        语义约定：
-
-        - 标准扩展点默认拒绝移除（``ExtensionPointError(code="standard_point")``），
-          标准点由 ``reset_point`` / ``reset_to_builtins`` 恢复契约声明，避免误删框架契约点；
-          仅当调用方显式传 ``allow_standard=True``（如插件上下文回滚自己刚新建的点）才允许移除；
-        - 点下仍有贡献且未传 ``remove_contributions=True`` 时拒绝
-          （``ExtensionPointError(code="point_has_contributions")``），避免静默丢弃他人贡献；
-        - 指向该点的别名与适配器一并清理；``call`` 等在途调用持有快照，不受并发移除影响；
-        - 非法 ``point_id`` 抛 ``ExtensionPointError``，未定义的合法点返回 ``False``。
+        标准点默认拒绝（``allow_standard=True`` 才允许）；有贡献须 ``remove_contributions=True``；
+        别名与适配器一并清理，在途调用持有快照；非法 ``point_id`` 抛 ``ExtensionPointError``。
         """
         pid = _validate_point_id(point_id)
         with self._lock:
@@ -368,10 +363,13 @@ class ExtensionPointRegistry(RevisionMixin):
         kwargs: dict[str, Any],
         context: Any,
         executor: Callable[..., Any] | None,
+        contribution: ExtensionContribution | None = None,
     ) -> Any:
         call_kwargs = dict(kwargs)
         if context is not None and "context" not in call_kwargs and _accepts_context(provider):
             call_kwargs["context"] = context
+        if executor is not None and contribution is not None and _accepts_contribution_id(executor):
+            call_kwargs.setdefault("contribution_id", contribution.contribution_id)
         return executor(provider, *args, **call_kwargs) if executor is not None else provider(*args, **call_kwargs)
 
     def call(
@@ -391,7 +389,7 @@ class ExtensionPointRegistry(RevisionMixin):
         stop_on_error = fail_fast or spec.error_policy == "fail"
         for index, contribution in enumerate(contributions):
             try:
-                value = self._invoke(contribution.provider, args, kwargs, context, executor)
+                value = self._invoke(contribution.provider, args, kwargs, context, executor, contribution)
             except Exception as exc:  # noqa: BLE001 扩展点故障隔离：单个贡献异常不阻断其余贡献
                 logger.exception("extension provider failed: point=%s cid=%s", canonical, contribution.contribution_id)
                 failures.append(ExtensionFailure(contribution.contribution_id, type(exc).__name__, str(exc)))
@@ -423,7 +421,7 @@ class ExtensionPointRegistry(RevisionMixin):
         _canonical, _spec, contributions = self._snapshot_for_call(point_id)
         for contribution in contributions:
             try:
-                value = self._invoke(contribution.provider, args, kwargs, context, executor)
+                value = self._invoke(contribution.provider, args, kwargs, context, executor, contribution)
             except Exception:  # noqa: BLE001 首个非空结果语义：单个提供方失败隔离跳过
                 logger.exception("extension provider failed: point=%s cid=%s", point_id, contribution.contribution_id)
                 continue
@@ -445,7 +443,7 @@ class ExtensionPointRegistry(RevisionMixin):
         value, produced, failures = initial, [], []
         for contribution in contributions:
             try:
-                value = self._invoke(contribution.provider, (value, *args), kwargs, context, executor)
+                value = self._invoke(contribution.provider, (value, *args), kwargs, context, executor, contribution)
             except Exception as exc:  # noqa: BLE001 转换链故障隔离：保留上一值并继续后续贡献
                 logger.exception("extension chain failed: point=%s cid=%s", canonical, contribution.contribution_id)
                 failures.append(ExtensionFailure(contribution.contribution_id, type(exc).__name__, str(exc)))

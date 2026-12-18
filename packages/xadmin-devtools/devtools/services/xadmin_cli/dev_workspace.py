@@ -12,6 +12,7 @@ __all__ = [
     "_WORKSPACE_README_TEMPLATE",
     "_workspace_files",
     "_write_workspace",
+    "workspace_next_steps",
 ]
 
 DEFAULT_WORKSPACE_DIRNAME = "xadmin-dev"
@@ -64,3 +65,16 @@ def _write_workspace(root: Path, files: dict[str, str]) -> None:
         target = root / relative
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(content, encoding="utf-8")
+
+
+def workspace_next_steps(root: Path, preset: str) -> list[str]:
+    """``xadmin dev init`` 的下一步提示（含无宿主最小运行时一键启动命令）。"""
+
+    plugin_root = root / "plugins"
+    return [
+        f"将插件源码放入 {plugin_root}（或 python manage.py xadmin package create my-plugin --path {plugin_root / 'my-plugin'}）",
+        f"本地调试：python manage.py xadmin dev {plugin_root / '<插件目录>'} --once",
+        f"把 {root / 'config.yml'} 合并到宿主 xadmin-server 的 config.yml（MODULE_PRESET={preset}）",
+        f"无宿主一键启动最小运行时：xadmin dev up --dir {root}（找到宿主 manage.py 时走宿主模式）",
+        "启动最小宿主：cd xadmin-server && bash ops/dev_up.sh --hot（或 docker compose up -d）",
+    ]

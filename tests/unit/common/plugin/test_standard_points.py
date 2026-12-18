@@ -161,6 +161,27 @@ class TestStandardCatalog:
         for point_id in STANDARD_EXTENSION_POINTS:
             assert default.get(point_id) == STANDARD_EXTENSION_POINTS[point_id]
 
+    def test_all_standard_points_declare_execution_policy(self):
+        expected = {
+            LIFECYCLE_HOOK_POINT: (5000, 4),
+            AUTH_POLICY_POINT: (1000, 8),
+            SEARCH_PROVIDER_POINT: (800, 4),
+            EXPORT_FORMATTER_POINT: (60000, 2),
+            NOTIFICATION_CHANNEL_POINT: (10000, 4),
+            AI_ACTION_POINT: (30000, 4),
+            APPROVAL_BIZ_RENDERER_POINT: (3000, 4),
+            MENU_PROVIDER_POINT: (3000, 4),
+            HTTP_INTERCEPTOR_POINT: (2000, 4),
+        }
+        assert set(expected) == set(STANDARD_EXTENSION_POINTS)
+        for point_id, (timeout_ms, max_concurrency) in expected.items():
+            execution = STANDARD_EXTENSION_POINTS[point_id].metadata["execution"]
+            assert execution["executor"] == "hub"
+            assert execution["timeoutMs"] == timeout_ms
+            assert execution["maxConcurrency"] == max_concurrency
+            assert execution["circuitBreaker"] == 5
+            assert execution["breakerScope"] == "contribution"
+
 
 class TestRegisterStandardPoints:
     def test_register_into_custom_registry_is_idempotent(self):

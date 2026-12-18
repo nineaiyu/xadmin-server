@@ -272,6 +272,23 @@ class TestArchiveEndpoints:
         assert response.data["code"] == 1001
         assert response.data["data"]["problems"][0]["code"] == "XADM-PKG-409"
 
+    def test_remove_requires_confirm_and_deletes_plugin(self, auth_client, runtime_dir: Path):
+        write_plugin(runtime_dir, "acme_api", version="1.0.0", source=plugin_source("v1"))
+
+        rejected = auth_client.post(f"{BASE}/acme_api/remove", {}, format="json")
+        assert rejected.status_code == 409
+        assert rejected.data["code"] == 1001
+        assert rejected.data["data"]["problems"][0]["code"] == "XADM-PKG-407"
+        assert (runtime_dir / "acme_api").is_dir()
+
+        removed = auth_client.post(f"{BASE}/acme_api/remove", {"confirm": "acme_api"}, format="json")
+        assert removed.status_code == 200, removed.data
+        payload = removed.data["data"]
+        assert payload["ok"] is True
+        assert payload["action"] == "remove"
+        assert payload["package_id"] == "acme_api"
+        assert not (runtime_dir / "acme_api").exists()
+
     def test_install_missing_file_rejected(self, auth_client):
         response = auth_client.post(f"{BASE}/install", {}, format="multipart")
 

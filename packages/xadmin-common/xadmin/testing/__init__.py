@@ -11,7 +11,7 @@
     def test_manifest():
         manifest = assert_package_manifest(
             Path(__file__).parents[1] / "xadmin.json",
-            host_version="5.1.1",
+            host_version="6.0.0",
             sdk_backend_version="1",
         )
         assert manifest.id == "my-notes"
@@ -19,7 +19,7 @@
     def test_registry():
         assert_package_registry(
             [Path(__file__).parents[1] / "xadmin.json", other_manifest],
-            host_version="5.1.1",
+            host_version="6.0.0",
             sdk_backend_version="1",
         )
 

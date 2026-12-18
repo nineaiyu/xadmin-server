@@ -29,6 +29,9 @@ def _build_payload(
     checksum: str = "",
     signature: str = "none",
     problems: list[Problem] | None = None,
+    frontend: bool = False,
+    frontend_files: int = 0,
+    audit: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     return {
         "ok": ok,
@@ -36,8 +39,11 @@ def _build_payload(
         "version": version,
         "output": output,
         "files": files,
+        "frontend": frontend,
+        "frontend_files": frontend_files,
         "checksum": checksum,
         "signature": signature,
+        "audit": audit,
         "problems": [problem_to_dict(problem) for problem in (problems or [])],
     }
 
@@ -86,7 +92,11 @@ def run_package_build_command(options: dict[str, Any]) -> CliResult:
         return _build_failure([problem], manifest.id, manifest.version)
     sign_raw = options.get("sign_key")
     sign_key = Path(str(sign_raw)) if sign_raw else None
-    archive, problems = build_archive(manifest, sign_key=sign_key)
+    frontend_raw = options.get("frontend_dir")
+    frontend_dir = Path(str(frontend_raw)) if frontend_raw else None
+    audit_option = options.get("audit")
+    audit = None if audit_option is None else bool(audit_option)
+    archive, problems = build_archive(manifest, sign_key=sign_key, frontend_dir=frontend_dir, audit=audit)
     if problems or archive is None:
         return _build_failure(problems, manifest.id, manifest.version)
     try:
@@ -107,6 +117,9 @@ def run_package_build_command(options: dict[str, Any]) -> CliResult:
         files=archive.files,
         checksum=archive.checksum,
         signature=archive.signature,
+        frontend=archive.frontend,
+        frontend_files=archive.frontend_files,
+        audit=archive.audit,
     )
     result = CliResult(payload=payload)
     if not options.get("json_output"):
@@ -115,6 +128,7 @@ def run_package_build_command(options: dict[str, Any]) -> CliResult:
                 "[xadmin package build] 已生成离线包",
                 f"  包：{manifest.id} {manifest.version}",
                 f"  文件数：{archive.files}",
+                f"  前端：{'是' if archive.frontend else '否'}（{archive.frontend_files} 个文件）",
                 f"  签名：{archive.signature}",
                 f"  校验和：{archive.checksum}",
                 f"  输出：{target}",
@@ -129,6 +143,7 @@ def _verify_payload(verified: ArchiveVerifyResult) -> dict[str, Any]:
         "package_id": verified.package_id,
         "version": verified.version,
         "files": verified.files,
+        "frontend_files": verified.frontend_files,
         "checksums_ok": verified.checksums_ok,
         "signature": verified.signature,
         "signature_ok": verified.signature_ok,

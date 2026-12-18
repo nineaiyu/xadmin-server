@@ -1,8 +1,9 @@
 #!/usr/bin/env python
 # -*- coding:utf-8 -*-
-"""运行时插件文件轮询线程与运行统计（后台 daemon 线程，Event 控制及时退出）.
+"""运行时插件文件监听线程与运行统计（轮询 / 可选 watchdog 事件驱动，Event 控制及时退出）.
 
-只负责周期回调 ``callback()``（支持可选间隔抖动避免多进程同刻集中扫描）；
+可导入 ``watchdog`` 且提供根目录时由文件系统事件唤醒（事件合并 + interval 上限兜底轮询），
+缺失或初始化失败自动回退轮询；只负责回调 ``callback()``（支持可选间隔抖动避免多进程同刻集中扫描）；
 文件快照比较与 ``sync()`` / ``reload`` 由
 :class:`devtools.services.plugin_runtime_host.RuntimePluginHost` 完成。
 回调抛出的任何异常都在此隔离并记录日志，线程不会因此退出；宿主通过
@@ -12,6 +13,7 @@
 
 from __future__ import annotations
 
+import importlib
 import os
 import random
 import threading
@@ -40,6 +42,17 @@ WATCH_JITTER_ENV = "XADMIN_PLUGIN_RUNTIME_WATCH_JITTER"
 DEFAULT_JITTER_RATIO = 0.1
 #: watcher 线程名（测试与健康统计按此识别）
 WATCHER_THREAD_NAME = "xadmin-plugin-runtime-watcher"
+
+
+def watchdog_available() -> bool:
+    """可选依赖 watchdog 是否可导入（仅探测，不安装、不联网）。"""
+
+    try:
+        importlib.import_module("watchdog.observers")
+        importlib.import_module("watchdog.events")
+    except Exception:  # noqa: BLE001 可选依赖缺失或损坏一律视为不可用，回退轮询
+        return False
+    return True
 
 
 def utc_now() -> str:
@@ -76,6 +89,8 @@ def new_watch_stats() -> dict[str, Any]:
     return {
         "interval": None,
         "jitter_ratio": 0.0,
+        "driver": "",
+        "watch_events": 0,
         "started_at": None,
         "stopped_at": None,
         "last_poll_at": None,
@@ -96,7 +111,7 @@ def watcher_thread_count() -> int:
 
 
 class RuntimeWatcher:
-    """后台 daemon 轮询线程：``Event.wait(interval)`` 驱动，``stop()`` 时 join 退出。"""
+    """后台 daemon 线程：可选 watchdog 事件驱动（事件合并 + 间隔上限兜底），否则轮询。"""
 
     def __init__(
         self,
@@ -105,6 +120,7 @@ class RuntimeWatcher:
         interval: float = 1.0,
         jitter_ratio: float = 0.0,
         name: str = WATCHER_THREAD_NAME,
+        root: Path | None = None,
     ) -> None:
         if interval <= 0:
             raise ValueError(f"watcher interval 必须为正数，得到 {interval!r}")
@@ -115,7 +131,12 @@ class RuntimeWatcher:
         self._jitter_ratio = float(jitter_ratio)
         self._random = random.Random()
         self._name = name
+        self._root = Path(root) if root is not None else None
+        self._driver = "watchdog" if self._root is not None and watchdog_available() else "polling"
         self._stop_event = threading.Event()
+        self._watch_event = threading.Event()
+        self._watch_events = 0
+        self._observer: Any = None
         self._thread = threading.Thread(target=self._run, name=name, daemon=True)
 
     @property
@@ -126,11 +147,23 @@ class RuntimeWatcher:
     def jitter_ratio(self) -> float:
         return self._jitter_ratio
 
+    @property
+    def driver(self) -> str:
+        return self._driver
+
+    @property
+    def watch_events(self) -> int:
+        return self._watch_events
+
+    def reset_watch_events(self) -> None:
+        self._watch_events = 0
+
     def start(self) -> None:
-        """启动后台线程（已启动时幂等）。"""
+        """启动后台线程（已启动时幂等；事件源不可用时回退轮询）。"""
 
         if self._thread.is_alive():
             return
+        self._driver = "watchdog" if self._start_watchdog() else "polling"
         self._thread.start()
 
     def _next_delay(self) -> float:
@@ -138,17 +171,73 @@ class RuntimeWatcher:
             return self._interval
         return self._interval * (1.0 + self._random.uniform(-self._jitter_ratio, self._jitter_ratio))
 
+    def _build_handler(self, base: Any) -> Any:
+        watcher = self
+
+        class _Handler(base):
+            def on_any_event(self, event: Any) -> None:
+                # 观察者线程只置位事件，回调交给 watcher 线程执行
+                watcher._watch_event.set()
+
+        return _Handler()
+
+    def _start_watchdog(self) -> bool:
+        """尝试启动 watchdog 观察者；不可用或失败时告警并返回 False（走轮询）。"""
+
+        if self._root is None or not watchdog_available():
+            return False
+        try:
+            observers = importlib.import_module("watchdog.observers")
+            events = importlib.import_module("watchdog.events")
+            observer = observers.Observer()
+            self._observer = observer
+            observer.schedule(self._build_handler(events.FileSystemEventHandler), str(self._root), recursive=True)
+            observer.start()
+        except Exception as exc:  # noqa: BLE001 可选事件源失败必须回退轮询，不得抛出
+            logger.warning("watchdog 初始化失败，回退轮询：%s", exc)
+            self._stop_observer()
+            return False
+        return True
+
+    def _stop_observer(self, timeout: float = 1.0) -> None:
+        observer, self._observer = self._observer, None
+        if observer is None:
+            return
+        try:
+            observer.stop()
+        except Exception:  # noqa: BLE001 观察者停止异常隔离
+            logger.warning("停止 watchdog 观察者失败（已忽略）", exc_info=True)
+        try:
+            if observer.is_alive():
+                observer.join(timeout=timeout)
+        except Exception:  # noqa: BLE001 观察者 join 异常隔离
+            logger.warning("等待 watchdog 观察者退出失败（已忽略）", exc_info=True)
+
     def _run(self) -> None:
-        while not self._stop_event.wait(self._next_delay()):
-            try:
-                self._callback()
-            except Exception:  # noqa: BLE001 后台轮询线程不得因单次异常退出
-                logger.exception("运行时插件热重载轮询失败（已隔离）")
+        while not self._stop_event.is_set():
+            if self._driver == "watchdog":
+                triggered = self._watch_event.wait(timeout=self._next_delay())
+                if self._stop_event.is_set():
+                    break
+                if triggered:
+                    self._watch_event.clear()
+                    self._watch_events += 1
+            elif self._stop_event.wait(self._next_delay()):
+                break
+            self._invoke_callback()
+
+    def _invoke_callback(self) -> None:
+        try:
+            self._callback()
+        except Exception:  # noqa: BLE001 后台轮询线程不得因单次异常退出
+            logger.exception("运行时插件热重载轮询失败（已隔离）")
 
     def stop(self, timeout: float = 2.0) -> None:
-        """通知退出并等待线程结束（当前线程调用时不 join 自己）。"""
+        """通知退出并等待观察者与线程结束（当前线程调用时不 join 自己）。"""
 
         self._stop_event.set()
+        self._watch_event.set()
+        self._stop_observer(timeout=min(timeout, 1.0))
         if self._thread.is_alive() and self._thread is not threading.current_thread():
             self._thread.join(timeout=timeout)
 
@@ -184,6 +273,9 @@ class RuntimeWatchMixin:
         with self._lock:
             data = dict(self._watch_stats)
             watcher = self._watcher
+            if watcher is not None:
+                data["driver"] = watcher.driver
+                data["watch_events"] = watcher.watch_events
             data["watcher_alive"] = bool(watcher is not None and watcher.is_alive())
             data["watcher_threads"] = watcher_thread_count()
             return data
@@ -199,6 +291,8 @@ class RuntimeWatchMixin:
                 stats["interval"] = watcher.interval
                 stats["jitter_ratio"] = watcher.jitter_ratio
                 stats["started_at"] = utc_now()
+                stats["driver"] = watcher.driver
+                watcher.reset_watch_events()
             self._watch_stats = stats
 
     def _record_watch_failure(self, message: str) -> None:
@@ -217,6 +311,17 @@ class RuntimeWatchMixin:
         except Exception as exc:  # noqa: BLE001 统计失败后原样抛出，由轮询线程隔离记录
             self._record_watch_failure(f"{type(exc).__name__}: {exc}")
             raise
+        self._dispatch_outbox_once()
+
+    def _dispatch_outbox_once(self) -> None:
+        """顺带触发领域事件出箱自动分派（关闭或失败不影响插件轮询语义）。"""
+
+        try:
+            from devtools.services.event_outbox import maybe_dispatch_outbox
+
+            maybe_dispatch_outbox(limit=20)
+        except Exception:  # noqa: BLE001 出箱自动分派失败不得影响插件轮询
+            logger.warning("领域事件出箱自动分派失败（已忽略）", exc_info=True)
 
     def _dir_to_id(self, dirname: str, manifests: dict[str, PackageManifest]) -> str:
         root = getattr(self, "_root", None)
@@ -297,7 +402,7 @@ class RuntimeWatchMixin:
                 except Exception as exc:  # noqa: BLE001 单个插件热重载失败隔离，继续其余插件
                     self._sync_problems.append(safe_problem(package_id, exc))
                     self._record_watch_failure(f"reload {package_id}: {exc}")
-                    logger.warning("运行时插件热重载失败（已隔离）：package=%s error=%s", package_id, exc)
+                    logger.warning("运行时插件热重载失败（已隔离）：package=%s error=%s", package_id, str(exc))
             payload = self._changed_payload(
                 True,
                 changed_ids,
@@ -353,7 +458,7 @@ class RuntimeWatchMixin:
                 self._snapshot = snapshot_root(self._root)
             if self._watcher is not None and self._watcher.is_alive():
                 return False
-            watcher = RuntimeWatcher(self._poll_once, interval=interval, jitter_ratio=resolved_jitter)
+            watcher = RuntimeWatcher(self._poll_once, interval=interval, jitter_ratio=resolved_jitter, root=self._root)
             stats = new_watch_stats()
             stats["interval"] = float(interval)
             stats["jitter_ratio"] = resolved_jitter
@@ -361,6 +466,7 @@ class RuntimeWatchMixin:
             self._watch_stats = stats
             self._watcher = watcher
             watcher.start()
+            stats["driver"] = watcher.driver
             return True
 
     def stop_watcher(self, timeout: float = 2.0) -> bool:
@@ -371,6 +477,8 @@ class RuntimeWatchMixin:
             self._watcher = None
             if watcher is not None:
                 self._watch_stats["stopped_at"] = utc_now()
+                self._watch_stats["driver"] = watcher.driver
+                self._watch_stats["watch_events"] = watcher.watch_events
         if watcher is None:
             return False
         watcher.stop(timeout=timeout)

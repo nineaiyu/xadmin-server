@@ -10,6 +10,7 @@
 - ``get_extension_hub()`` 提供线程安全的进程级单例（懒创建，导入期不加载业务模型）。
 """
 
+import os
 import threading
 from collections.abc import Callable, Mapping
 from typing import Any
@@ -21,17 +22,67 @@ from common.core.plugin.extension_points import (
     ExtensionCallReport,
     ExtensionContribution,
     ExtensionPointRegistry,
+    _accepts_contribution_id,
     get_extension_registry,
 )
+from common.settings_contract import kernel_setting
+from common.utils import get_logger
 
-#: 沙箱执行器默认使用的熔断 / 统计键
-_SANDBOX_KEY = "extension.hub"
+logger = get_logger(__name__)
+
+#: 沙箱执行器默认使用的熔断 / 统计键前缀
+_SANDBOX_KEY_PREFIX = "extension."
+#: 慢调用告警阈值（毫秒）
+_SLOW_CALL_WARN_MS = 1000.0
+#: ``metadata["execution"]`` 中不参与沙箱策略构造的键（小写）
+_EXECUTION_NON_POLICY_KEYS = frozenset({"executor", "breakerscope", "fallback"})
+#: ``metadata["execution"]`` 策略键归一（小写 → ``SandboxPolicy.from_mapping`` 可识别键）
+_EXECUTION_POLICY_KEYS = {
+    "mode": "mode",
+    "timeoutms": "timeoutMs",
+    "timeout_ms": "timeout_ms",
+    "maxconcurrency": "maxConcurrency",
+    "max_concurrency": "max_concurrency",
+    "circuitbreaker": "circuit_breaker_threshold",
+    "circuitbreakerthreshold": "circuit_breaker_threshold",
+    "circuit_breaker_threshold": "circuit_breaker_threshold",
+    "resetms": "resetMs",
+    "reset_ms": "reset_ms",
+    "memorymb": "memoryMb",
+    "memory_mb": "memory_mb",
+    "cpuseconds": "cpuSeconds",
+    "cpu_seconds": "cpu_seconds",
+}
+#: 应急旁路环境变量 / Django 配置项名（逗号或空白分隔的扩展点 id）
+DISABLED_EXTENSION_POINTS_ENV = "XADMIN_DISABLED_EXTENSION_POINTS"
+_UNSET: Any = object()
+
+
+def disabled_extension_points() -> frozenset[str]:
+    """读取应急旁路禁用的扩展点集合（环境变量 + Django settings，懒读取）。"""
+    names: set[str] = set()
+    raw = os.environ.get(DISABLED_EXTENSION_POINTS_ENV, "")
+    names.update(item for item in raw.replace(",", " ").split() if item)
+    try:
+        value = kernel_setting("XADMIN_DISABLED_EXTENSION_POINTS")
+    except Exception:  # noqa: BLE001 Django 未配置时忽略配置项读取异常
+        value = None
+    if isinstance(value, str):
+        names.update(item for item in value.replace(",", " ").split() if item)
+    elif isinstance(value, (list, tuple, set, frozenset)):
+        names.update(str(item).strip() for item in value if str(item).strip())
+    return frozenset(names)
+
+
+def is_point_disabled(point_id: Any) -> bool:
+    """扩展点是否被应急旁路禁用。"""
+    return isinstance(point_id, str) and point_id in disabled_extension_points()
 
 
 class ExtensionHub:
     """扩展点与能力的统一调用门面（默认绑定进程级扩展点注册表）。"""
 
-    def __init__(self, registry: ExtensionPointRegistry | None = None, sandbox_manager: Any = None) -> None:
+    def __init__(self, registry: ExtensionPointRegistry | None = None, sandbox_manager: Any = _UNSET) -> None:
         self._registry = registry if registry is not None else get_extension_registry()
         self._sandbox_manager = sandbox_manager
 
@@ -40,14 +91,68 @@ class ExtensionHub:
         """门面绑定的扩展点注册表。"""
         return self._registry
 
-    def _resolve_executor(self, executor: Callable[..., Any] | None) -> Callable[..., Any] | None:
-        """优先使用调用方给出的执行器；否则在配置了沙箱管理器时构造轻量沙箱执行器。"""
-        if executor is not None or self._sandbox_manager is None:
-            return executor
-        manager = self._sandbox_manager
+    def _get_sandbox_manager(self) -> Any:
+        """懒获取默认沙箱管理器（显式传 ``None`` 表示关闭默认执行器）。"""
+        if self._sandbox_manager is _UNSET:
+            from common.core.plugin.sandbox import get_sandbox_manager
 
-        def sandbox_executor(provider: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
-            result = manager.execute(_SANDBOX_KEY, provider, *args, **kwargs)
+            return get_sandbox_manager()
+        return self._sandbox_manager
+
+    def _execution_for_point(self, point_id: Any) -> Mapping[str, Any] | None:
+        """读取扩展点 ``metadata["execution"]`` 声明（缺失返回 ``None``）。"""
+        spec = self._registry.get(point_id)
+        metadata = getattr(spec, "metadata", None)
+        execution = metadata.get("execution") if isinstance(metadata, Mapping) else None
+        return execution if isinstance(execution, Mapping) else None
+
+    def _policy_for_point(self, point_id: Any) -> Any:
+        """按扩展点 ``metadata["execution"]`` 构造沙箱策略（缺省 5000ms 超时）。"""
+        from common.core.plugin.sandbox import SandboxPolicy
+
+        default_policy = SandboxPolicy(timeout_ms=5000)
+        execution = self._execution_for_point(point_id)
+        if execution is None:
+            return default_policy
+        policy_mapping: dict[str, Any] = {}
+        for raw_key, value in execution.items():
+            normalized = str(raw_key).strip().lower()
+            if normalized in _EXECUTION_NON_POLICY_KEYS:
+                continue
+            policy_mapping[_EXECUTION_POLICY_KEYS.get(normalized, raw_key)] = value
+        try:
+            return SandboxPolicy.from_mapping(policy_mapping)
+        except (TypeError, ValueError):
+            return default_policy
+
+    def _resolve_executor(self, executor: Callable[..., Any] | None, point_id: Any) -> Callable[..., Any] | None:
+        """优先使用调用方给出的执行器；否则按点执行声明解析（``inline`` 直连，缺省走沙箱）。"""
+        if executor is not None:
+            return executor
+        execution = self._execution_for_point(point_id)
+        if execution is not None and str(execution.get("executor", "hub")).strip().lower() == "inline":
+            return None
+        manager = self._get_sandbox_manager()
+        if manager is None:
+            return None
+        policy = self._policy_for_point(point_id)
+
+        def sandbox_executor(
+            provider: Callable[..., Any],
+            *args: Any,
+            contribution_id: str = "",
+            **kwargs: Any,
+        ) -> Any:
+            key = f"{_SANDBOX_KEY_PREFIX}{point_id}.{contribution_id or '_'}"
+            result = manager.execute(key, provider, *args, policy=policy, **kwargs)
+            elapsed_ms = getattr(result, "elapsed_ms", 0.0) or 0.0
+            if elapsed_ms >= _SLOW_CALL_WARN_MS:
+                logger.warning(
+                    "扩展点慢调用：point=%s contribution=%s elapsed_ms=%s",
+                    point_id,
+                    contribution_id or "-",
+                    elapsed_ms,
+                )
             if not result.ok:
                 raise RuntimeError(result.error or "sandbox execution failed")
             return result.value
@@ -64,11 +169,13 @@ class ExtensionHub:
         **kwargs: Any,
     ) -> ExtensionCallReport:
         """调用扩展点全部贡献（默认故障隔离；``context`` / ``executor`` 透传至提供方）。"""
+        if is_point_disabled(point_id):
+            return ExtensionCallReport(str(point_id), (), (), False, 0)
         return self._registry.call(
             point_id,
             *args,
             context=context,
-            executor=self._resolve_executor(executor),
+            executor=self._resolve_executor(executor, point_id),
             fail_fast=fail_fast,
             **kwargs,
         )
@@ -83,12 +190,14 @@ class ExtensionHub:
         **kwargs: Any,
     ) -> Any:
         """返回首个非 ``None`` 结果；全部无结果返回 ``default``。"""
+        if is_point_disabled(point_id):
+            return default
         return self._registry.call_first(
             point_id,
             *args,
             default=default,
             context=context,
-            executor=self._resolve_executor(executor),
+            executor=self._resolve_executor(executor, point_id),
             **kwargs,
         )
 
@@ -106,6 +215,8 @@ class ExtensionHub:
         用于按贡献定向投递的场景（如插件通知渠道按 code 只调用对应渠道 provider）；
         异常不在此隔离，由调用方按渠道 / 场景决定隔离策略。
         """
+        if is_point_disabled(point_id):
+            return None
         contribution = self._registry.get(point_id, contribution_id)
         if not isinstance(contribution, ExtensionContribution):
             return None
@@ -113,8 +224,10 @@ class ExtensionHub:
         provider = contribution.provider
         if context is not None and "context" not in call_kwargs and _accepts_context(provider):
             call_kwargs["context"] = context
-        resolved_executor = self._resolve_executor(executor)
+        resolved_executor = self._resolve_executor(executor, point_id)
         if resolved_executor is not None:
+            if "contribution_id" not in call_kwargs and _accepts_contribution_id(resolved_executor):
+                call_kwargs["contribution_id"] = contribution.contribution_id
             return resolved_executor(provider, *args, **call_kwargs)
         return provider(*args, **call_kwargs)
 
@@ -128,12 +241,14 @@ class ExtensionHub:
         **kwargs: Any,
     ) -> tuple[Any, ExtensionCallReport]:
         """值依次经各贡献转换，返回 ``(最终值, 报告)``。"""
+        if is_point_disabled(point_id):
+            return initial, ExtensionCallReport(str(point_id))
         return self._registry.chain(
             point_id,
             initial,
             *args,
             context=context,
-            executor=self._resolve_executor(executor),
+            executor=self._resolve_executor(executor, point_id),
             **kwargs,
         )
 

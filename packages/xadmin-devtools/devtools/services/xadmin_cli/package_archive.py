@@ -38,6 +38,8 @@ from ..trust_store import (
     normalize_signature_policy,
     verify_signature,
 )
+from .package_frontend import FRONTEND_PREFIX, collect_frontend_files
+from .package_sbom import audit_strict_enabled, collect_dependency_sbom, run_dependency_audit
 
 MANIFEST_ENTRY = "manifest.json"
 SBOM_ENTRY = "sbom.json"
@@ -60,6 +62,9 @@ class ArchiveBuildResult:
     files: int
     checksum: str
     signature: str
+    frontend_files: int = 0
+    frontend: bool = False
+    audit: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True)
@@ -73,6 +78,7 @@ class ArchiveVerifyResult:
     signature: str
     signature_ok: bool | None
     problems: tuple[Problem, ...]
+    frontend_files: int = 0
 
 
 def _sha256_hex(data: bytes) -> str:
@@ -150,11 +156,23 @@ def _write_zip(entries: dict[str, bytes]) -> bytes:
 def build_archive(
     manifest: PackageManifest,
     sign_key: Path | None = None,
+    *,
+    frontend_dir: Path | None = None,
+    audit: bool | None = None,
 ) -> tuple[ArchiveBuildResult | None, list[Problem]]:
-    """按清单根目录构建确定性 ``.xadminpkg`` 归档；可选 Ed25519 签名。"""
+    """按清单根目录构建确定性 ``.xadminpkg`` 归档；可选 Ed25519 签名、前端扩展产物与依赖审计。"""
 
     package_id = manifest.id
     root = Path(manifest.root)
+    audit_result = run_dependency_audit(root, enabled=audit)
+    if audit_result["status"] == "vulnerable" and audit_strict_enabled():
+        findings = audit_result.get("findings") or []
+        first = findings[0] if findings else {}
+        message = (
+            f"依赖漏洞扫描发现 {len(findings)} 项漏洞（首个：{first.get('tool', '')}/"
+            f"{first.get('name', '')}/{first.get('id', '')}），严格模式阻断构建"
+        )
+        return None, [Problem(code="XADM-PKG-405", message=message, package=package_id, path=str(root))]
     try:
         files = _collect_files(root)
     except OSError as exc:
@@ -165,19 +183,27 @@ def build_archive(
             path=str(root),
         )
         return None, [problem]
+    frontend_files: list[tuple[str, bytes]] = []
+    if frontend_dir is not None:
+        frontend_files, frontend_problem = collect_frontend_files(frontend_dir)
+        if frontend_problem is not None:
+            return None, [frontend_problem]
+    prefixed = [(f"{FILES_PREFIX}{rel}", data) for rel, data in files]
+    prefixed.extend(frontend_files)
+    prefixed.sort(key=lambda item: item[0])
     manifest_bytes = _json_bytes(manifest_to_dict(manifest))
     sbom = {
         "schemaVersion": 1,
         "package": {"id": package_id, "version": manifest.version},
-        "files": [
-            {"path": f"{FILES_PREFIX}{rel}", "sha256": _sha256_hex(data), "size": len(data)} for rel, data in files
-        ],
+        "files": [{"path": path, "sha256": _sha256_hex(data), "size": len(data)} for path, data in prefixed],
+        "dependencies": collect_dependency_sbom(root),
+        "audit": audit_result,
     }
     entries: dict[str, bytes] = {
         MANIFEST_ENTRY: manifest_bytes,
         SBOM_ENTRY: _json_bytes(sbom),
     }
-    entries.update({f"{FILES_PREFIX}{rel}": data for rel, data in files})
+    entries.update(dict(prefixed))
     checksum_lines = [f"{_sha256_hex(entries[path])}  {path}" for path in sorted(entries)]
     checksums_bytes = ("\n".join(checksum_lines) + "\n").encode("utf-8")
     entries[CHECKSUMS_ENTRY] = checksums_bytes
@@ -193,6 +219,9 @@ def build_archive(
         files=len(files),
         checksum=_sha256_hex(checksums_bytes),
         signature=signature,
+        frontend_files=len(frontend_files),
+        frontend=bool(frontend_files),
+        audit=audit_result,
     )
     return result, []
 
@@ -341,7 +370,7 @@ def _verify_sbom(
             add("XADM-PKG-401", f"sbom.json 包含重复路径：{path}")
             continue
         sbom_map[path] = (str(item["sha256"]), int(item["size"]))
-    actual = {name: data for name, data in entries.items() if name.startswith(FILES_PREFIX)}
+    actual = {name: data for name, data in entries.items() if name.startswith((FILES_PREFIX, FRONTEND_PREFIX))}
     for path in sorted(set(sbom_map) - set(actual)):
         add("XADM-PKG-402", f"sbom.json 登记的文件不存在：{path}")
     for path in sorted(set(actual) - set(sbom_map)):
@@ -409,6 +438,7 @@ def verify_archive(
             )
         )
     files = sum(1 for name in entries if name.startswith(FILES_PREFIX))
+    frontend_files = sum(1 for name in entries if name.startswith(FRONTEND_PREFIX))
     return ArchiveVerifyResult(
         package_id=package_id,
         version=version,
@@ -417,4 +447,5 @@ def verify_archive(
         signature=signature,
         signature_ok=signature_ok,
         problems=tuple(problems),
+        frontend_files=frontend_files,
     )

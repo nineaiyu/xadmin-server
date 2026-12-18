@@ -115,6 +115,8 @@ dependencies = [
     "pgvector>=0.5.1",
     # 包清单校验（kernel common/core/package/manifest.py 直接 import packaging）
     "packaging==26.3",
+    # 运行时插件目录监听（plugin_runtime_watch.py 可选事件驱动；缺失或初始化失败自动回退轮询）
+    "watchdog>=4",
 ]
 
 [project.optional-dependencies]

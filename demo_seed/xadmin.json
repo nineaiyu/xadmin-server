@@ -5,7 +5,7 @@
   "version": "1.0.0",
   "kind": "official",
   "description": "演示数据管理命令（seed_demo_* 家族）",
-  "host": ">=5.1,<6",
+  "host": ">=6.0,<7",
   "sdk": {
     "backend": ">=1,<2",
     "frontend": "^1"
@@ -27,7 +27,7 @@
     "order": 910
   },
   "frontend": {
-    "package": "@xadmin/demo-seed-ui",
+    "package": "@xadmin-io/demo-seed-ui",
     "mode": "bundled",
     "i18n": "",
     "contributions": "",

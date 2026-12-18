@@ -96,5 +96,6 @@ def record(
         # ——审计失败反而阻断了主流程。savepoint 让失败只回滚本行。
         with transaction.atomic():
             OperationLog.objects.create(**fields)
-    except Exception:  # noqa: BLE001 审计失败不影响业务主流程
-        logger.warning("write operation audit record failed", exc_info=True)
+    except Exception as exc:  # noqa: BLE001 审计失败不影响业务主流程
+        # 不携带 traceback：避免日志捕获器持有调用栈帧，延长热重载旧插件模块引用
+        logger.warning("write operation audit record failed: %s", str(exc))

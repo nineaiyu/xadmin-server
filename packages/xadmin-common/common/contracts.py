@@ -229,6 +229,23 @@ class SystemConfigContract(Protocol):
     objects: Any  # .filter(key__in=...) → .values_list("key", "value")
 
 
+def default_contract_provider(name: str) -> Any:
+    """返回契约白名单声明的默认提供方（不经注入覆盖）。
+
+    供插件覆盖某契约时复用内核默认实现，避免经 ``common.contracts`` 解析到自身
+    形成递归；未声明名字抛 ``AttributeError``。
+    """
+    provider = _CONTRACT_PROVIDERS.get(name)
+    if provider is None:
+        raise AttributeError(
+            f"module {__name__!r} has no contract {name!r} "
+            f"(框架层契约面未声明该名字——业务能力须经 common/contracts.py 声明后消费)"
+        )
+    from importlib import import_module
+
+    return getattr(import_module(provider[0]), name)
+
+
 def __getattr__(name: str) -> Any:
     """PEP 562 惰性解析：注入覆盖 → 白名单默认 → 未声明名 AttributeError。
 

@@ -5,7 +5,7 @@
   "version": "1.0.0",
   "kind": "official",
   "description": "审批流引擎（定义/版本/实例/节点任务/委托/规则）",
-  "host": ">=5.1,<6",
+  "host": ">=6.0,<7",
   "sdk": {
     "backend": ">=1,<2",
     "frontend": "^1"
@@ -120,7 +120,7 @@
     "order": 60
   },
   "frontend": {
-    "package": "@xadmin/approval-ui",
+    "package": "@xadmin-io/approval-ui",
     "mode": "bundled",
     "i18n": "",
     "contributions": "",

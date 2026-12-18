@@ -42,6 +42,28 @@ _HTTP_METHODS: frozenset[str] = frozenset(
     {"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "TRACE", "CONNECT"}
 )
 
+#: runtime 插件路由宿主保留前缀
+RUNTIME_ROUTE_PREFIX = "/api/xadmin-ext"
+_PACKAGE_ID_PATTERN = re.compile(r"^[a-z][a-z0-9_-]*$")
+
+
+def runtime_route_prefix(package_id: str) -> str:
+    """返回插件 runtime 路由的宿主保留前缀（``/api/xadmin-ext/<package_id>/``）。"""
+
+    if not isinstance(package_id, str) or not _PACKAGE_ID_PATTERN.match(package_id):
+        raise RuntimeRouteError(f"非法插件 package_id：{package_id!r}（须匹配 ^[a-z][a-z0-9_-]*$）")
+    return f"{RUNTIME_ROUTE_PREFIX}/{package_id}/"
+
+
+def _validate_reserved_prefix(package_id: str, pattern: str) -> None:
+    """校验插件路由 pattern 以宿主保留前缀开头（``^/api/xadmin-ext/<package_id>/``）。"""
+
+    prefix = runtime_route_prefix(package_id)
+    start = f"^{prefix}"
+    if pattern.startswith(start) or pattern.startswith(f"^{re.escape(prefix)}"):
+        return
+    raise RuntimeRouteError(f"插件路由 pattern 必须使用宿主保留前缀 {start!r}（避免与宿主路径冲突），收到 {pattern!r}")
+
 
 class RuntimeRouteError(ValueError):
     """runtime 路由配置 / 登记错误（非法 pattern、非法方法或路由冲突）。"""
@@ -165,6 +187,7 @@ class RuntimeRouteRegistry:
         name: str = "",
         metadata: Mapping[str, Any] | None = None,
         replace: bool = False,
+        enforce_prefix: bool = False,
     ) -> RouteRecord:
         """登记一条路由并返回记录快照；同 ``(pattern, methods)`` 冲突默认 fail-fast。"""
         record, regex = _build_route(
@@ -175,6 +198,8 @@ class RuntimeRouteRegistry:
             name=name,
             metadata=metadata,
         )
+        if enforce_prefix:
+            _validate_reserved_prefix(package_id, record.pattern)
         with self._lock:
             index = self._find_index(record.pattern, record.methods)
             if index is not None:
@@ -349,6 +374,38 @@ def allocate_menu_contribution_id(
         seq += 1
 
 
+def _prepare_route_metadata(context: PluginContext, pattern: str, metadata: Any) -> Any:
+    """规整路由元数据：校验 ``public`` / ``permission`` 并决定 ``requires_auth``。"""
+
+    if metadata is not None and not isinstance(metadata, Mapping):
+        return metadata
+    data: dict[str, Any] = dict(metadata or {})
+    raw_public = data.get("public", False)
+    if not isinstance(raw_public, bool):
+        raise RuntimeRouteError(f"路由 metadata.public 必须是布尔值，收到 {raw_public!r}")
+    permission = data.get("permission")
+    if permission is None:
+        data.pop("permission", None)
+    elif not isinstance(permission, str) or not permission.strip():
+        raise RuntimeRouteError(f"路由 metadata.permission 必须是非空字符串，收到 {permission!r}")
+    else:
+        data["permission"] = permission.strip()
+    if raw_public:
+        runtime = getattr(getattr(context, "manifest", None), "runtime", None)
+        if isinstance(runtime, Mapping):
+            raw: Any = runtime.get("public_routes", runtime.get("publicRoutes", ()))
+        else:
+            raw = getattr(runtime, "public_routes", ())
+        declared = tuple(str(item) for item in raw) if isinstance(raw, (tuple, list)) else ()
+        if pattern not in declared:
+            raise RuntimeRouteError(f"公开路由 {pattern!r} 必须在清单 runtime.publicRoutes 中声明")
+        data["public"] = True
+        data["requires_auth"] = False
+    else:
+        data["requires_auth"] = True
+    return data
+
+
 def register_context_route(
     context: PluginContext,
     pattern: str,
@@ -360,6 +417,7 @@ def register_context_route(
 ) -> RouteRecord:
     """``PluginContext.register_route`` 的实现（权限校验 + 登记 + 撤销回调 + 计数）。"""
     registry = get_runtime_route_registry()
+    merged_metadata = _prepare_route_metadata(context, pattern, metadata)
     with context._permission(ROUTE_REGISTER):
         record = registry.register(
             pattern,
@@ -367,12 +425,37 @@ def register_context_route(
             methods=methods,
             package_id=context.package_id,
             name=name,
-            metadata=metadata,
+            metadata=merged_metadata,
             replace=replace,
+            enforce_prefix=True,
         )
     context._record_undo(lambda: registry.discard(record))
     context._count("routes")
     return record
+
+
+def describe_runtime_routes() -> list[dict[str, Any]]:
+    """返回进程级 runtime 路由表的只读 JSON 友好快照（注册顺序）。"""
+
+    routes: list[dict[str, Any]] = []
+    for record in get_runtime_route_registry().list_routes():
+        metadata = dict(record.metadata)
+        requires_auth = metadata.get("requires_auth") is not False
+        public = metadata.get("public") is True and metadata.get("requires_auth") is False
+        permission = metadata.get("permission")
+        routes.append(
+            {
+                "pattern": record.pattern,
+                "methods": list(record.methods) if record.methods is not None else None,
+                "package_id": record.package_id,
+                "name": record.name,
+                "requires_auth": requires_auth,
+                "public": public,
+                "permission": permission if isinstance(permission, str) else "",
+                "metadata": metadata,
+            }
+        )
+    return routes
 
 
 def _register_menu_provider(

@@ -130,6 +130,7 @@ if TYPE_CHECKING:
     from common.plugin_sdk import capability as capability
     from common.plugin_sdk import create_plugin_context as create_plugin_context
     from common.plugin_sdk import current_security_context as current_security_context
+    from common.plugin_sdk import default_contract_provider as default_contract_provider
     from common.plugin_sdk import describe_standard_points as describe_standard_points
     from common.plugin_sdk import emit_event as emit_event
     from common.plugin_sdk import ensure_transition as ensure_transition
@@ -293,6 +294,7 @@ __all__ = [
     "capability",
     "create_plugin_context",
     "current_security_context",
+    "default_contract_provider",
     "describe_standard_points",
     "emit_event",
     "ensure_transition",

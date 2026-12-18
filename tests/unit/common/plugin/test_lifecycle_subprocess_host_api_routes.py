@@ -48,6 +48,18 @@ rf = RequestFactory()
 _MANAGERS: list[PluginRuntimeManager] = []
 
 
+class _AuthUser:
+    is_authenticated = True
+
+
+_AUTH_USER = _AuthUser()
+
+
+def _auth(request):
+    request.user = _AUTH_USER
+    return request
+
+
 @pytest.fixture(autouse=True)
 def _clean_globals():
     reset_container()
@@ -278,7 +290,7 @@ def test_host_handler_register_route_registers_proxy_and_cleanup_revokes():
     worker = _FakeWorker(lambda function, args, kwargs: {"status": 200, "body": {"ok": True}})
     record, context = _record(permissions=(ROUTE_REGISTER,), worker=worker)
     handler = build_host_call_handler(record, context)
-    pattern = r"^/api/acme/items/(?P<pk>[^/]+)$"
+    pattern = r"^/api/xadmin-ext/acme_host_routes/items/(?P<pk>[^/]+)$"
 
     response = _host_call(
         handler,
@@ -295,20 +307,20 @@ def test_host_handler_register_route_registers_proxy_and_cleanup_revokes():
         "methods": ["GET"],
         "package": "acme_host_routes",
         "name": "item-detail",
-        "metadata": {"source": "unit"},
+        "metadata": {"source": "unit", "requires_auth": True},
     }
 
     registry = get_runtime_route_registry()
-    match = registry.match("/api/acme/items/42", "GET")
+    match = registry.match("/api/xadmin-ext/acme_host_routes/items/42", "GET")
     assert match is not None
     assert match.route.package_id == "acme_host_routes"
     assert match.route.name == "item-detail"
     assert match.route.methods == ("GET",)
-    assert match.route.metadata == {"source": "unit"}
+    assert match.route.metadata == {"source": "unit", "requires_auth": True}
     assert match.kwargs == {"pk": "42"}
-    assert registry.match("/api/acme/items/42", "POST") is None
+    assert registry.match("/api/xadmin-ext/acme_host_routes/items/42", "POST") is None
 
-    request = rf.get("/api/acme/items/42")
+    request = _auth(rf.get("/api/xadmin-ext/acme_host_routes/items/42"))
     result = _middleware()(request)
     assert result.status_code == 200
     assert json.loads(result.content) == {"ok": True}
@@ -317,12 +329,22 @@ def test_host_handler_register_route_registers_proxy_and_cleanup_revokes():
     assert kwargs == {}
     payload = args[0]
     assert payload["method"] == "GET"
-    assert payload["path"] == "/api/acme/items/42"
+    assert payload["path"] == "/api/xadmin-ext/acme_host_routes/items/42"
     assert payload["path_params"] == {"pk": "42"}
 
     assert context.cleanup() == []
     assert registry.has_routes() is False
-    assert registry.match("/api/acme/items/42", "GET") is None
+    assert registry.match("/api/xadmin-ext/acme_host_routes/items/42", "GET") is None
+
+
+def test_host_handler_register_route_rejects_non_reserved_prefix():
+    record, context = _record(permissions=(ROUTE_REGISTER,), worker=_FakeWorker({}))
+    handler = build_host_call_handler(record, context)
+    response = _host_call(handler, "register_route", pattern=r"^/api/acme/x$", handler="x_view")
+    assert response["ok"] is False
+    assert response["errorType"] == "RuntimeRouteError"
+    assert "宿主保留前缀" in response["error"]
+    assert get_runtime_route_registry().has_routes() is False
 
 
 def test_host_handler_register_route_permission_denied():
@@ -340,15 +362,15 @@ def test_host_handler_register_route_permission_denied():
     "params",
     [
         {"handler": "view"},
-        {"pattern": r"^/api/acme/x$"},
+        {"pattern": r"^/api/xadmin-ext/acme_host_routes/x$"},
         {"pattern": "", "handler": "view"},
-        {"pattern": r"^/api/acme/x$", "handler": 1},
-        {"pattern": r"^/api/acme/x$", "handler": "view", "methods": "GET"},
-        {"pattern": r"^/api/acme/x$", "handler": "view", "methods": [1]},
-        {"pattern": r"^/api/acme/x$", "handler": "view", "methods": []},
-        {"pattern": r"^/api/acme/x$", "handler": "view", "name": 1},
-        {"pattern": r"^/api/acme/x$", "handler": "view", "metadata": ["bad"]},
-        {"pattern": r"^/api/acme/x$", "handler": "view", "replace": "yes"},
+        {"pattern": r"^/api/xadmin-ext/acme_host_routes/x$", "handler": 1},
+        {"pattern": r"^/api/xadmin-ext/acme_host_routes/x$", "handler": "view", "methods": "GET"},
+        {"pattern": r"^/api/xadmin-ext/acme_host_routes/x$", "handler": "view", "methods": [1]},
+        {"pattern": r"^/api/xadmin-ext/acme_host_routes/x$", "handler": "view", "methods": []},
+        {"pattern": r"^/api/xadmin-ext/acme_host_routes/x$", "handler": "view", "name": 1},
+        {"pattern": r"^/api/xadmin-ext/acme_host_routes/x$", "handler": "view", "metadata": ["bad"]},
+        {"pattern": r"^/api/xadmin-ext/acme_host_routes/x$", "handler": "view", "replace": "yes"},
         {"pattern": "(", "handler": "view"},
     ],
 )
@@ -366,11 +388,11 @@ def test_host_handler_register_route_replace_and_cleanup_keeps_replacement():
         "acme_first", permissions=(ROUTE_REGISTER,), worker=_FakeWorker(lambda f, a, k: {"body": "first"})
     )
     second_record, second_context = _record(
-        "acme_second", permissions=(ROUTE_REGISTER,), worker=_FakeWorker(lambda f, a, k: {"body": "second"})
+        "acme_first", permissions=(ROUTE_REGISTER,), worker=_FakeWorker(lambda f, a, k: {"body": "second"})
     )
     first_handler = build_host_call_handler(first_record, first_context)
     second_handler = build_host_call_handler(second_record, second_context)
-    pattern = r"^/api/acme/replace$"
+    pattern = r"^/api/xadmin-ext/acme_first/replace$"
 
     assert _host_call(first_handler, "register_route", pattern=pattern, handler="view", methods=["GET"])["ok"] is True
     conflict = _host_call(second_handler, "register_route", pattern=pattern, handler="view", methods=["GET"])
@@ -382,11 +404,11 @@ def test_host_handler_register_route_replace_and_cleanup_keeps_replacement():
     )
     assert replaced["ok"] is True
     assert first_context.cleanup() == []
-    match = get_runtime_route_registry().match("/api/acme/replace", "GET")
+    match = get_runtime_route_registry().match("/api/xadmin-ext/acme_first/replace", "GET")
     assert match is not None
-    assert match.route.package_id == "acme_second"
+    assert match.route.package_id == "acme_first"
 
-    response = _middleware()(rf.get("/api/acme/replace"))
+    response = _middleware()(_auth(rf.get("/api/xadmin-ext/acme_first/replace")))
     assert response.content == b"second"
     assert second_context.cleanup() == []
     assert get_runtime_route_registry().has_routes() is False
@@ -408,11 +430,17 @@ def test_route_proxy_json_body_headers_and_hop_by_hop_filtering():
     record, context = _record(permissions=(ROUTE_REGISTER,), worker=worker)
     handler = build_host_call_handler(record, context)
     assert (
-        _host_call(handler, "register_route", pattern=r"^/api/acme/json$", handler="view", methods=["GET"])["ok"]
+        _host_call(
+            handler,
+            "register_route",
+            pattern=r"^/api/xadmin-ext/acme_host_routes/json$",
+            handler="view",
+            methods=["GET"],
+        )["ok"]
         is True
     )
 
-    response = _middleware()(rf.get("/api/acme/json"))
+    response = _middleware()(_auth(rf.get("/api/xadmin-ext/acme_host_routes/json")))
     assert response.status_code == 201
     assert response["Content-Type"].startswith("application/json")
     assert response["X-Plugin"] == "42"
@@ -424,17 +452,19 @@ def test_route_proxy_json_body_headers_and_hop_by_hop_filtering():
 
 
 def test_route_proxy_list_text_empty_and_custom_content_type():
+    prefix = "/api/xadmin-ext/acme_host_routes"
+
     def responder(function: str, args: list[Any], kwargs: dict[str, Any]) -> dict[str, Any]:
         path = args[0]["path"]
-        if path == "/api/acme/list":
+        if path == f"{prefix}/list":
             return {"body": [1, 2]}
-        if path == "/api/acme/text":
+        if path == f"{prefix}/text":
             return {"body": "hello"}
-        if path == "/api/acme/empty":
+        if path == f"{prefix}/empty":
             return {"status": 204, "body": None}
-        if path == "/api/acme/html":
+        if path == f"{prefix}/html":
             return {"status": 202, "body": "<p>ok</p>", "content_type": "text/html; charset=utf-8"}
-        if path == "/api/acme/binary":
+        if path == f"{prefix}/binary":
             return {
                 "body": base64.b64encode(b"\x00\x01binary").decode("ascii"),
                 "body_encoding": "base64",
@@ -445,28 +475,28 @@ def test_route_proxy_list_text_empty_and_custom_content_type():
     record, context = _record(permissions=(ROUTE_REGISTER,), worker=_FakeWorker(responder))
     handler = build_host_call_handler(record, context)
     for name in ("list", "text", "empty", "html", "binary"):
-        assert _host_call(handler, "register_route", pattern=rf"^/api/acme/{name}$", handler="view")["ok"] is True
+        assert _host_call(handler, "register_route", pattern=rf"^{prefix}/{name}$", handler="view")["ok"] is True
 
     middleware = _middleware()
-    list_response = middleware(rf.get("/api/acme/list"))
+    list_response = middleware(_auth(rf.get(f"{prefix}/list")))
     assert list_response.status_code == 200
     assert json.loads(list_response.content) == [1, 2]
 
-    text_response = middleware(rf.get("/api/acme/text"))
+    text_response = middleware(_auth(rf.get(f"{prefix}/text")))
     assert text_response.status_code == 200
     assert text_response.content == b"hello"
     assert text_response["Content-Type"] == "text/plain; charset=utf-8"
 
-    empty_response = middleware(rf.get("/api/acme/empty"))
+    empty_response = middleware(_auth(rf.get(f"{prefix}/empty")))
     assert empty_response.status_code == 204
     assert empty_response.content == b""
 
-    html_response = middleware(rf.get("/api/acme/html"))
+    html_response = middleware(_auth(rf.get(f"{prefix}/html")))
     assert html_response.status_code == 202
     assert html_response.content == b"<p>ok</p>"
     assert html_response["Content-Type"] == "text/html; charset=utf-8"
 
-    binary_response = middleware(rf.get("/api/acme/binary"))
+    binary_response = middleware(_auth(rf.get(f"{prefix}/binary")))
     assert binary_response.status_code == 200
     assert binary_response.content == b"\x00\x01binary"
     assert binary_response["Content-Type"] == "application/octet-stream"
@@ -475,6 +505,7 @@ def test_route_proxy_list_text_empty_and_custom_content_type():
 
 def test_route_proxy_request_payload_serialization():
     captured: dict[str, Any] = {}
+    prefix = "/api/xadmin-ext/acme_host_routes"
 
     def responder(function: str, args: list[Any], kwargs: dict[str, Any]) -> dict[str, Any]:
         captured.update(args[0])
@@ -486,22 +517,24 @@ def test_route_proxy_request_payload_serialization():
         _host_call(
             handler,
             "register_route",
-            pattern=r"^/api/acme/items/(?P<pk>\d+)$",
+            pattern=rf"^{prefix}/items/(?P<pk>\d+)$",
             handler="item_view",
             methods=["POST"],
         )["ok"]
         is True
     )
-    request = rf.post(
-        "/api/acme/items/7?tag=a&tag=b&q=1",
-        data=json.dumps({"name": "x"}),
-        content_type="application/json",
-        HTTP_X_CUSTOM="yes",
+    request = _auth(
+        rf.post(
+            f"{prefix}/items/7?tag=a&tag=b&q=1",
+            data=json.dumps({"name": "x"}),
+            content_type="application/json",
+            HTTP_X_CUSTOM="yes",
+        )
     )
     response = _middleware()(request)
     assert response.content == b"ok"
     assert captured["method"] == "POST"
-    assert captured["path"] == "/api/acme/items/7"
+    assert captured["path"] == f"{prefix}/items/7"
     assert captured["query"] == {"tag": ["a", "b"], "q": ["1"]}
     assert captured["headers"]["X-Custom"] == "yes"
     assert captured["content_type"] == "application/json"
@@ -520,8 +553,18 @@ def test_route_proxy_binary_request_body_uses_base64():
 
     record, context = _record(permissions=(ROUTE_REGISTER,), worker=_FakeWorker(responder))
     handler = build_host_call_handler(record, context)
-    assert _host_call(handler, "register_route", pattern=r"^/api/acme/raw$", handler="view")["ok"] is True
-    request = rf.post("/api/acme/raw", data=b"\xff\xfe\x00", content_type="application/octet-stream")
+    assert (
+        _host_call(
+            handler,
+            "register_route",
+            pattern=r"^/api/xadmin-ext/acme_host_routes/raw$",
+            handler="view",
+        )["ok"]
+        is True
+    )
+    request = _auth(
+        rf.post("/api/xadmin-ext/acme_host_routes/raw", data=b"\xff\xfe\x00", content_type="application/octet-stream")
+    )
     response = _middleware()(request)
     assert response.content == b"ok"
     assert captured["body_encoding"] == "base64"
@@ -556,9 +599,17 @@ def _raise(exc: BaseException) -> Any:
 def test_route_proxy_failures_return_502_json(responder):
     record, context = _record(permissions=(ROUTE_REGISTER,), worker=_FakeWorker(responder))
     handler = build_host_call_handler(record, context)
-    assert _host_call(handler, "register_route", pattern=r"^/api/acme/broken$", handler="view")["ok"] is True
+    assert (
+        _host_call(
+            handler,
+            "register_route",
+            pattern=r"^/api/xadmin-ext/acme_host_routes/broken$",
+            handler="view",
+        )["ok"]
+        is True
+    )
 
-    response = _middleware()(rf.get("/api/acme/broken"))
+    response = _middleware()(_auth(rf.get("/api/xadmin-ext/acme_host_routes/broken")))
     assert response.status_code == 502
     payload = json.loads(response.content)
     assert payload["code"] == 1001
@@ -571,10 +622,18 @@ def test_route_proxy_failures_return_502_json(responder):
 def test_route_proxy_worker_unavailable_returns_502_json():
     record, context = _record(permissions=(ROUTE_REGISTER,), worker=_FakeWorker({"body": "ok"}))
     handler = build_host_call_handler(record, context)
-    assert _host_call(handler, "register_route", pattern=r"^/api/acme/gone$", handler="view")["ok"] is True
+    assert (
+        _host_call(
+            handler,
+            "register_route",
+            pattern=r"^/api/xadmin-ext/acme_host_routes/gone$",
+            handler="view",
+        )["ok"]
+        is True
+    )
     record.worker = None
 
-    response = _middleware()(rf.get("/api/acme/gone"))
+    response = _middleware()(_auth(rf.get("/api/xadmin-ext/acme_host_routes/gone")))
     assert response.status_code == 502
     assert json.loads(response.content)["code"] == 1001
     context.cleanup()
@@ -585,13 +644,21 @@ def test_route_proxy_works_in_async_middleware_chain():
         permissions=(ROUTE_REGISTER,), worker=_FakeWorker(lambda f, a, k: {"body": {"async": True}})
     )
     handler = build_host_call_handler(record, context)
-    assert _host_call(handler, "register_route", pattern=r"^/api/acme/async$", handler="view")["ok"] is True
+    assert (
+        _host_call(
+            handler,
+            "register_route",
+            pattern=r"^/api/xadmin-ext/acme_host_routes/async$",
+            handler="view",
+        )["ok"]
+        is True
+    )
 
     async def async_get_response(request: Any) -> HttpResponse:
         return HttpResponse("async-fallback")
 
     middleware = RuntimePluginRouteMiddleware(async_get_response)
-    response = asyncio.run(middleware(rf.get("/api/acme/async")))
+    response = asyncio.run(middleware(_auth(rf.get("/api/xadmin-ext/acme_host_routes/async"))))
     assert response.status_code == 200
     assert json.loads(response.content) == {"async": True}
     context.cleanup()
@@ -612,13 +679,13 @@ def on_enable(ctx):
         )
     )
     xadmin_host.register_route(
-        r"^/api/acme/hello/(?P<name>[^/]+)$",
+        r"^/api/xadmin-ext/sub_host_routes/hello/(?P<name>[^/]+)$",
         "hello_view",
         methods=["get"],
         name="acme-hello",
         metadata={"source": "worker"},
     )
-    xadmin_host.register_route(r"^/api/acme/broken$", "broken_view", methods=["get"])
+    xadmin_host.register_route(r"^/api/xadmin-ext/sub_host_routes/broken$", "broken_view", methods=["get"])
 
 
 def hello_view(request):
@@ -667,14 +734,14 @@ def test_real_subprocess_worker_registers_menu_and_route(tmp_path):
     assert list(report.results) == [
         [{"name": "acme-page", "path": "/acme/page", "meta": {"title": "Acme Page"}}],
     ]
-    match = get_runtime_route_registry().match("/api/acme/hello/bob", "GET")
+    match = get_runtime_route_registry().match("/api/xadmin-ext/sub_host_routes/hello/bob", "GET")
     assert match is not None
     assert match.route.name == "acme-hello"
-    assert match.route.metadata == {"source": "worker"}
+    assert match.route.metadata == {"source": "worker", "requires_auth": True}
     assert match.kwargs == {"name": "bob"}
 
     middleware = _middleware()
-    response = middleware(rf.get("/api/acme/hello/bob?q=1", HTTP_X_CUSTOM="host-header"))
+    response = middleware(_auth(rf.get("/api/xadmin-ext/sub_host_routes/hello/bob?q=1", HTTP_X_CUSTOM="host-header")))
     assert response.status_code == 201
     assert response["X-From-Plugin"] == "yes"
     assert response["Content-Type"].startswith("application/json")
@@ -685,7 +752,7 @@ def test_real_subprocess_worker_registers_menu_and_route(tmp_path):
         "custom": "host-header",
     }
 
-    broken = middleware(rf.get("/api/acme/broken"))
+    broken = middleware(_auth(rf.get("/api/xadmin-ext/sub_host_routes/broken")))
     assert broken.status_code == 502
     assert json.loads(broken.content)["code"] == 1001
 

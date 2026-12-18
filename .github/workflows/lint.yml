@@ -143,6 +143,19 @@ jobs:
           DJANGO_SETTINGS_MODULE: tests.settings_real
         run: uv run --no-sync python manage.py load_init_json --check
 
+      - name: Plugin compat matrix gate
+        # 官方包 / 示例 / 模板 `xadmin.json` 与前端 runtime 扩展清单的兼容矩阵：
+        # 清单校验 / 宿主与 SDK 区间 / requires 与 load_order / 契约 / modules.depends 闭合。
+        # 脚本独立读取版本事实源，不依赖 Django settings / 数据库；缺前端仓时自动 [skip]。
+        env:
+          DJANGO_SETTINGS_MODULE: tests.settings_real
+        run: uv run --no-sync python scripts/check_plugin_compat_matrix.py
+
+      - name: Plugin watch budget gate
+        # 运行时插件 watcher 事件驱动（fake watchdog）与轮询回退路径的统计字段 /
+        # watch_stats 结构校验；不依赖真实 watchdog 安装与 Django / 数据库，确定性快速通过。
+        run: uv run --no-sync python scripts/check_plugin_watch_budget.py --json
+
   file-length:
     name: File length gate
     runs-on: ubuntu-latest

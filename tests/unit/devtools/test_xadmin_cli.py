@@ -604,14 +604,10 @@ def test_usage_errors_raise_command_error():
         call_command("xadmin", stdout=io.StringIO(), stderr=io.StringIO())
 
 
-def test_removed_legacy_actions_are_rejected():
+def test_legacy_source_filters_are_rejected():
     for args in (
-        ("package", "adopt", "identity"),
-        ("package", "migrate-plugin", "examples/plugins/xadmin-demo-plugin"),
+        ("package", "list", "--source", "v1-legacy"),
+        ("package", "list", "--source", "legacy-app"),
     ):
         with pytest.raises(CommandError):
             call_command("xadmin", *args, stdout=io.StringIO(), stderr=io.StringIO())
-    with pytest.raises(CommandError):
-        call_command("xadmin", "package", "list", "--source", "v1-legacy", stdout=io.StringIO(), stderr=io.StringIO())
-    with pytest.raises(CommandError):
-        call_command("xadmin", "package", "list", "--source", "legacy-app", stdout=io.StringIO(), stderr=io.StringIO())

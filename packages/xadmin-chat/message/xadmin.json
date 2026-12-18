@@ -5,7 +5,7 @@
   "version": "1.0.0",
   "kind": "official",
   "description": "聊天室（公共/私聊/群聊会话与消息）",
-  "host": ">=5.1,<6",
+  "host": ">=6.0,<7",
   "sdk": {
     "backend": ">=1,<2",
     "frontend": "^1"
@@ -61,7 +61,7 @@
     "order": 130
   },
   "frontend": {
-    "package": "@xadmin/message-ui",
+    "package": "@xadmin-io/message-ui",
     "mode": "bundled",
     "i18n": "",
     "contributions": "",

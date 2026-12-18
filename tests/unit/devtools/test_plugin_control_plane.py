@@ -1,0 +1,488 @@
+# -*- coding: utf-8 -*-
+"""插件控制面单测：授权 / 安装记录 / 生命周期事件 / 激活单写 / 动态信任 / CLI."""
+
+from __future__ import annotations
+
+import io
+import json
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from django.core.management import call_command
+
+from common.core.package import load_package_manifest
+from common.core.package.trust import TrustLevel
+from common.core.plugin.lifecycle import PluginState
+from common.core.plugin.permissions import PermissionPolicy
+from devtools.models import (
+    PackageInstallation,
+    PackageLifecycleEvent,
+    PackagePermissionGrant,
+    RuntimePluginControl,
+    RuntimePluginState,
+)
+from devtools.services import plugin_control_plane as control
+from devtools.services.plugin_runtime_control import (
+    build_runtime_permission_policy,
+    claim_activation,
+    get_installation,
+    grant_permissions,
+    host_trust_resolver,
+    list_grants,
+    package_granted_permissions,
+    record_installation,
+    record_lifecycle_event,
+    reset_activation,
+    revoke_permissions,
+    runtime_strict_security_enabled,
+    update_installation,
+    upsert_installation,
+)
+from devtools.services.plugin_runtime_host import RuntimePluginHost
+from tests.unit.devtools._plugin_runtime_helpers import (
+    build_plugin_archive,
+    clean_runtime_globals,  # noqa: F401 自动清理插件进程级单例
+    write_plugin,
+)
+
+POLICY_ENV = "XADMIN_PACKAGE_SIGNATURE_POLICY"
+STRICT_ENV = "XADMIN_PLUGIN_STRICT_SECURITY"
+
+
+def _run(*args: str) -> tuple[int, str, str]:
+    out, err = io.StringIO(), io.StringIO()
+    code = 0
+    try:
+        call_command("xadmin", *args, stdout=out, stderr=err)
+    except SystemExit as exc:
+        code = exc.code if isinstance(exc.code, int) else 1
+    return code, out.getvalue(), err.getvalue()
+
+
+def _write_keypair(root: Path, prefix: str = "key") -> tuple[Path, bytes]:
+    private = Ed25519PrivateKey.generate()
+    private_path = root / f"{prefix}.priv"
+    private_path.write_bytes(
+        private.private_bytes(
+            serialization.Encoding.Raw,
+            serialization.PrivateFormat.Raw,
+            serialization.NoEncryption(),
+        )
+    )
+    public_pem = private.public_key().public_bytes(
+        serialization.Encoding.PEM,
+        serialization.PublicFormat.SubjectPublicKeyInfo,
+    )
+    return private_path, public_pem
+
+
+def _archive(tmp_path: Path, package_id: str, *, signed_with: Path | None = None) -> Path:
+    staging = tmp_path / f"staging-{package_id}"
+    plugin_dir = write_plugin(staging, package_id, version="1.0.0", source="VALUE = 'v1'\n")
+    archive = tmp_path / "archives" / f"{package_id}.xadminpkg"
+    return build_plugin_archive(plugin_dir, archive, sign_key=signed_with)
+
+
+def _activation_source(counter: Path, *, raise_error: bool = False) -> str:
+    body = (
+        "raise RuntimeError('activate boom')"
+        if raise_error
+        else f"Path({str(counter)!r}).open('a', encoding='utf-8').write('1')"
+    )
+    return (
+        f"from pathlib import Path\n\ndef on_activate(ctx):\n    {body}\n\ndef on_deactivate(ctx):\n    return None\n"
+    )
+
+
+class TestControlPlaneServices:
+    @pytest.mark.django_db
+    def test_installation_upsert_update_and_get(self):
+        assert get_installation("acme") is None
+        record_installation("acme", version="1.0.0", trust_level="unverified", path="/tmp/acme")
+        row = get_installation("acme")
+        assert row is not None
+        assert row["version"] == "1.0.0"
+        assert row["enabled"] is False
+        assert row["trust_level"] == "unverified"
+
+        assert upsert_installation("acme", version="1.0.0", enabled=True) is not None
+        assert get_installation("acme")["enabled"] is True
+        assert update_installation("acme", last_error="boom") is True
+        assert get_installation("acme")["last_error"] == "boom"
+        assert get_installation("acme")["enabled"] is True
+        assert update_installation("ghost", last_error="nope") is False
+        assert get_installation("ghost") is None
+        assert control.record_archive_install_failure("acme", "install failed") is True
+        assert get_installation("acme")["last_error"] == "install failed"
+
+    @pytest.mark.django_db
+    def test_grant_revoke_list_and_resolver(self):
+        assert package_granted_permissions("acme") is None
+        upsert_installation("acme", version="1.0.0")
+        assert package_granted_permissions("acme") == frozenset()
+
+        grants = grant_permissions(
+            "acme",
+            ["data.read", "network.outbound"],
+            actor="admin",
+            reason="review",
+        )
+        assert [item["permission"] for item in grants] == ["data.read", "network.outbound"]
+        assert grants[0]["granted_by"] == "admin"
+        assert grants[0]["reason"] == "review"
+        assert package_granted_permissions("acme") == frozenset({"data.read", "network.outbound"})
+        assert PackagePermissionGrant.objects.filter(package_id="acme").count() == 2
+        event = PackageLifecycleEvent.objects.filter(package_id="acme", action="grant").first()
+        assert event is not None and event.payload["permissions"] == ["data.read", "network.outbound"]
+
+        remaining = revoke_permissions("acme", ["data.read"])
+        assert [item["permission"] for item in remaining] == ["network.outbound"]
+        assert list_grants("acme") == remaining
+        assert PackageLifecycleEvent.objects.filter(package_id="acme", action="revoke").exists()
+
+        with pytest.raises(ValueError):
+            grant_permissions("acme", ["*"])
+        with pytest.raises(ValueError):
+            grant_permissions("acme", ["Bad.Perm"])
+        assert grant_permissions("acme", ["events.*"])  # 命名空间通配允许
+
+    @pytest.mark.django_db
+    def test_record_lifecycle_event_writes_structured_row(self):
+        assert record_lifecycle_event("acme", "install", from_state="", to_state="installed", payload={"v": 1})
+        event = PackageLifecycleEvent.objects.filter(package_id="acme", action="install").first()
+        assert event is not None
+        assert event.to_state == "installed"
+        assert event.payload == {"v": 1}
+
+    @pytest.mark.django_db
+    def test_permission_policy_enforces_grant_ledger(self):
+        manifest = SimpleNamespace(id="acme", permissions=("data.read", "settings.write"))
+        policy = PermissionPolicy(grant_resolver=package_granted_permissions)
+        assert policy.effective_permissions(manifest) == frozenset({"data.read", "settings.write"})
+
+        upsert_installation("acme", version="1.0.0")
+        assert policy.effective_permissions(manifest) == frozenset()
+        grant_permissions("acme", ["data.read"])
+        effective = policy.effective_permissions(manifest)
+        assert "data.read" in effective
+        assert "settings.write" not in effective
+
+        # 未托管包保持 legacy 语义（声明即生效）
+        other = SimpleNamespace(id="legacy_pkg", permissions=("data.read",))
+        assert policy.effective_permissions(other) == frozenset({"data.read"})
+
+    @pytest.mark.django_db
+    def test_claim_activation_single_writer_and_reset(self):
+        assert claim_activation("acme", 1) is True
+        assert claim_activation("acme", 1) is False
+        assert claim_activation("acme", 2) is True
+        assert reset_activation("acme") is True
+        assert claim_activation("acme", 2) is True
+        row = RuntimePluginState.objects.get(package_id="acme")
+        assert row.activated_generation == 2
+
+    @pytest.mark.django_db
+    def test_build_runtime_permission_policy_uses_host_resolver(self, monkeypatch):
+        monkeypatch.delenv(STRICT_ENV, raising=False)
+        policy = build_runtime_permission_policy()
+        from devtools.services.plugin_trust_policy import DynamicTrustResolver
+
+        assert isinstance(policy.trust_resolver, DynamicTrustResolver)
+        assert policy.effective_permissions(SimpleNamespace(id="official_x", permissions=("data.read",))) is not None
+
+    def test_strict_security_env_and_pytest_default(self, monkeypatch):
+        monkeypatch.setenv("PYTEST_CURRENT_TEST", "tests/unit/devtools/test (call)")
+        monkeypatch.delenv(STRICT_ENV, raising=False)
+        assert runtime_strict_security_enabled() is False
+        monkeypatch.setenv(STRICT_ENV, "1")
+        assert runtime_strict_security_enabled() is True
+        monkeypatch.setenv(STRICT_ENV, "false")
+        assert runtime_strict_security_enabled() is False
+        monkeypatch.delenv(STRICT_ENV, raising=False)
+        monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
+        monkeypatch.setattr("devtools.services.plugin_trust_policy._settings_debug_enabled", lambda: False)
+        assert runtime_strict_security_enabled() is True
+        monkeypatch.setattr("devtools.services.plugin_trust_policy._settings_debug_enabled", lambda: True)
+        assert runtime_strict_security_enabled() is False
+
+
+class TestInstallRecordsAndTrust:
+    @pytest.mark.django_db
+    def test_signed_archive_records_verified_trust_and_dynamic_resolver(self, tmp_path, monkeypatch):
+        monkeypatch.delenv(POLICY_ENV, raising=False)
+        private, public_pem = _write_keypair(tmp_path)
+        keys_dir = tmp_path / "keys"
+        keys_dir.mkdir()
+        (keys_dir / "release.pub").write_bytes(public_pem)
+        archive = _archive(tmp_path, "acme_signed", signed_with=private)
+        runtime_root = tmp_path / "runtime"
+        host = RuntimePluginHost(runtime_root)
+
+        result = host.install_archive(archive, trusted_keys=keys_dir)
+        assert result["ok"] is True, result
+        row = get_installation("acme_signed")
+        assert row is not None
+        assert row["trust_level"] == "verified"
+        assert row["signature_algorithm"] == "ed25519"
+        assert len(row["artifact_sha256"]) == 64
+        assert row["source"] == "runtime_archive"
+
+        manifest = load_package_manifest(runtime_root / "acme_signed")
+        assert host_trust_resolver().resolve(manifest) is TrustLevel.VERIFIED
+        assert host.manager.permission_policy.trust_resolver.resolve(manifest) is TrustLevel.VERIFIED
+        strict_policy = PermissionPolicy(
+            trust_resolver=host_trust_resolver(),
+            grant_resolver=package_granted_permissions,
+            enforce_trust=True,
+            enforce_grants=True,
+        )
+        assert strict_policy.execution_denial(manifest) is None
+
+    @pytest.mark.django_db
+    def test_unsigned_archive_records_unverified_and_strict_denies_inprocess(self, tmp_path, monkeypatch):
+        monkeypatch.delenv(POLICY_ENV, raising=False)
+        archive = _archive(tmp_path, "acme_unsigned")
+        runtime_root = tmp_path / "runtime"
+        host = RuntimePluginHost(runtime_root)
+
+        result = host.install_archive(archive, policy="allow-unsigned")
+        assert result["ok"] is True, result
+        row = get_installation("acme_unsigned")
+        assert row is not None
+        assert row["trust_level"] == "unverified"
+        assert row["signature_algorithm"] == ""
+        manifest = load_package_manifest(runtime_root / "acme_unsigned")
+        assert host_trust_resolver().resolve(manifest) is TrustLevel.UNVERIFIED
+        strict_policy = PermissionPolicy(
+            trust_resolver=host_trust_resolver(),
+            grant_resolver=package_granted_permissions,
+            enforce_trust=True,
+            enforce_grants=True,
+        )
+        assert strict_policy.execution_denial(manifest) is not None
+
+    @pytest.mark.django_db
+    def test_install_failure_updates_existing_last_error(self, tmp_path, monkeypatch):
+        monkeypatch.delenv(POLICY_ENV, raising=False)
+        private_a, public_a = _write_keypair(tmp_path, "a")
+        _private_b, public_b = _write_keypair(tmp_path, "b")
+        keys_a = tmp_path / "keys_a"
+        keys_a.mkdir()
+        (keys_a / "a.pub").write_bytes(public_a)
+        keys_b = tmp_path / "keys_b"
+        keys_b.mkdir()
+        (keys_b / "b.pub").write_bytes(public_b)
+        archive = _archive(tmp_path, "acme_signed", signed_with=private_a)
+        host = RuntimePluginHost(tmp_path / "runtime")
+        assert host.install_archive(archive, trusted_keys=keys_a, policy="signed-only")["ok"] is True
+
+        rejected = host.install_archive(archive, trusted_keys=keys_b, policy="signed-only")
+        assert rejected["ok"] is False
+        row = get_installation("acme_signed")
+        assert row is not None and row["last_error"]
+
+
+class TestHostActivationAndEvents:
+    @pytest.mark.django_db
+    def test_db_activation_single_writer_and_disable_reset(self, tmp_path):
+        counter = tmp_path / "activate.count"
+        write_plugin(tmp_path / "runtime", "acme_act", source=_activation_source(counter))
+        root = tmp_path / "runtime"
+        first = RuntimePluginHost(root, state_backend="db")
+        second = RuntimePluginHost(root, state_backend="db")
+
+        from devtools.services.plugin_runtime_control import db_write_state
+
+        db_write_state(["acme_act"])
+        first.sync()
+        assert counter.read_text(encoding="utf-8") == "1"
+        second.sync()
+        assert counter.read_text(encoding="utf-8") == "1"
+        assert PackageLifecycleEvent.objects.filter(package_id="acme_act", action="activate").exists()
+
+        state = RuntimePluginState.objects.get(package_id="acme_act")
+        assert state.activated_generation == 1
+        disabled = first.disable("acme_act")
+        assert disabled["ok"] is True
+        state.refresh_from_db()
+        assert state.activated_generation == -1
+        assert first.manager.get("acme_act").state is not PluginState.ENABLED
+
+        enabled = first.enable("acme_act")
+        assert enabled["ok"] is True
+        assert counter.read_text(encoding="utf-8") == "11"
+
+    @pytest.mark.django_db
+    def test_on_activate_failure_keeps_plugin_enabled(self, tmp_path):
+        counter = tmp_path / "unused.count"
+        write_plugin(tmp_path / "runtime", "acme_bad_act", source=_activation_source(counter, raise_error=True))
+        host = RuntimePluginHost(tmp_path / "runtime", state_backend="db")
+
+        result = host.enable("acme_bad_act")
+        assert result["ok"] is True
+        assert host.manager.get("acme_bad_act").state is PluginState.ENABLED
+        event = PackageLifecycleEvent.objects.filter(package_id="acme_bad_act", action="activate").first()
+        assert event is not None and event.payload["ok"] is False
+
+    @pytest.mark.django_db
+    def test_enable_disable_emit_lifecycle_events(self, tmp_path):
+        write_plugin(tmp_path, "acme_p", source="VALUE = 'v1'\ndef on_activate(ctx):\n    pass\n")
+        host = RuntimePluginHost(tmp_path, state_backend="db")
+        enabled = host.enable("acme_p")
+        assert enabled["ok"] is True
+        assert PackageLifecycleEvent.objects.filter(package_id="acme_p", action="enable").exists()
+        disabled = host.disable("acme_p")
+        assert disabled["ok"] is True
+        assert PackageLifecycleEvent.objects.filter(package_id="acme_p", action="disable").exists()
+
+
+class TestCliGrantsAndStrictValidate:
+    @pytest.mark.django_db
+    def test_cli_grant_grants_revoke_json(self):
+        upsert_installation("acme", version="1.0.0")
+        code, stdout, stderr = _run(
+            "package",
+            "grant",
+            "acme",
+            "data.read",
+            "--actor",
+            "admin",
+            "--reason",
+            "review",
+            "--json",
+        )
+        assert code == 0, stderr
+        payload = json.loads(stdout)
+        assert payload["ok"] is True
+        assert payload["granted_permissions"] == ["data.read"]
+
+        code, stdout, _ = _run("package", "grants", "acme", "--json")
+        assert code == 0 and json.loads(stdout)["granted_permissions"] == ["data.read"]
+
+        code, stdout, _ = _run("package", "revoke", "acme", "data.read", "--json")
+        assert code == 0 and json.loads(stdout)["granted"] == []
+
+        code, stdout, _ = _run("package", "grant", "missing_pkg", "data.read", "--json")
+        assert code == 1
+        assert json.loads(stdout)["problems"][0]["code"] == "XADM-PKG-301"
+
+        code, stdout, _ = _run("package", "grant", "acme", "*", "--json")
+        assert code == 1
+        assert json.loads(stdout)["problems"][0]["code"] == "XADM-PKG-103"
+        assert PackageLifecycleEvent.objects.filter(package_id="acme", action="grant").exists()
+        assert not PackageInstallation.objects.filter(package_id="missing_pkg").exists()
+
+    def test_cli_validate_strict_flag_is_forwarded(self, tmp_path):
+        plugin_dir = write_plugin(tmp_path, "acme_strict", source="VALUE = 'v1'\n")
+        code, stdout, stderr = _run("package", "validate", str(plugin_dir), "--strict", "--json")
+        assert code == 0, stderr
+        payload = json.loads(stdout)
+        assert payload["ok"] is True
+        assert payload["deep"] is True
+
+
+_ROUTE_SOURCE = (
+    "def register(ctx):\n"
+    "    ctx.register_route(\n"
+    "        r'^/api/xadmin-ext/acme_perm/ping$',\n"
+    "        lambda request: 'pong',\n"
+    "        methods=('GET',),\n"
+    "        name='ping',\n"
+    "    )\n"
+)
+
+
+class TestPermissionGenerationConvergence:
+    @pytest.mark.django_db
+    def test_grant_and_revoke_bump_control_generation_and_sync_rows(self):
+        upsert_installation("acme_gen", version="1.0.0")
+        RuntimePluginState.objects.create(package_id="acme_gen", enabled=True, generation=0)
+        before = RuntimePluginControl.objects.filter(pk=1).values_list("generation", flat=True).first() or 0
+
+        grant_permissions("acme_gen", ["data.read"], actor="admin", reason="review")
+        after_grant = RuntimePluginControl.objects.get(pk=1).generation
+        assert after_grant == before + 1
+        install = PackageInstallation.objects.get(package_id="acme_gen")
+        state = RuntimePluginState.objects.get(package_id="acme_gen")
+        assert install.generation == after_grant
+        assert state.generation == after_grant
+        event = PackageLifecycleEvent.objects.filter(package_id="acme_gen", action="grant").first()
+        assert event is not None and event.payload["generation"] == after_grant
+
+        revoke_permissions("acme_gen", ["data.read"])
+        after_revoke = RuntimePluginControl.objects.get(pk=1).generation
+        assert after_revoke == after_grant + 1
+        install.refresh_from_db()
+        state.refresh_from_db()
+        assert install.generation == after_revoke
+        assert state.generation == after_revoke
+        revoke_event = PackageLifecycleEvent.objects.filter(package_id="acme_gen", action="revoke").first()
+        assert revoke_event is not None and revoke_event.payload["generation"] == after_revoke
+
+    @pytest.mark.django_db
+    def test_revoke_permission_reloads_enabled_plugin_and_removes_route(self, tmp_path, monkeypatch):
+        from common.core.plugin.routes import get_runtime_route_registry, reset_runtime_routes
+
+        monkeypatch.setenv(STRICT_ENV, "1")
+        reset_runtime_routes()
+        try:
+            write_plugin(tmp_path, "acme_perm", source=_ROUTE_SOURCE, permissions=("route.register",))
+            host = RuntimePluginHost(tmp_path, state_backend="db")
+            upsert_installation("acme_perm", version="1.0.0", trust_level="verified")
+            grant_permissions("acme_perm", ["route.register"])
+            enabled = host.enable("acme_perm")
+            assert enabled["ok"] is True, enabled
+            registry = get_runtime_route_registry()
+            assert registry.match("/api/xadmin-ext/acme_perm/ping", "GET") is not None
+
+            revoke_permissions("acme_perm", ["route.register"])
+            summary = host.sync()
+
+            assert summary["ok"] is False, summary
+            assert registry.match("/api/xadmin-ext/acme_perm/ping", "GET") is None
+            assert host.manager.get("acme_perm").state is not PluginState.ENABLED
+
+            grant_permissions("acme_perm", ["route.register"])
+            recovered = host.sync()
+
+            assert recovered["ok"] is True, recovered
+            assert registry.match("/api/xadmin-ext/acme_perm/ping", "GET") is not None
+            assert host.manager.get("acme_perm").state is PluginState.ENABLED
+        finally:
+            reset_runtime_routes()
+
+    @pytest.mark.django_db
+    def test_generation_change_reload_does_not_repeat_on_activate(self, tmp_path):
+        counter = tmp_path / "activate.count"
+        source = (
+            "from pathlib import Path\n"
+            "def register(ctx):\n"
+            "    ctx.provide_service(f'{ctx.package_id}.greeter', lambda: 'v1', replace=True)\n"
+            "def on_activate(ctx):\n"
+            f"    Path({str(counter)!r}).open('a', encoding='utf-8').write('1')\n"
+        )
+        write_plugin(
+            tmp_path,
+            "acme_act_perm",
+            source=source,
+            permissions=("service.register", "data.read"),
+        )
+        host = RuntimePluginHost(tmp_path, state_backend="db")
+        upsert_installation("acme_act_perm", version="1.0.0")
+        grant_permissions("acme_act_perm", ["service.register"])
+        assert host.enable("acme_act_perm")["ok"] is True
+        assert counter.read_text(encoding="utf-8") == "1"
+        before_restart = host.manager.get("acme_act_perm").restart_count
+
+        grant_permissions("acme_act_perm", ["data.read"])
+        summary = host.sync()
+
+        assert summary["ok"] is True, summary
+        assert "acme_act_perm" in summary["reloaded"]
+        status = host.manager.get("acme_act_perm")
+        assert status is not None and status.state is PluginState.ENABLED
+        assert status.restart_count == before_restart + 1
+        assert counter.read_text(encoding="utf-8") == "1"

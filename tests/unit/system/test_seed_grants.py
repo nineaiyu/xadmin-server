@@ -51,11 +51,13 @@ pytestmark = pytest.mark.django_db
 #  2026-12 运行时插件回滚端点权限点（admin 777 → 778）
 #  2026-12 插件配置 Schema 保存端点权限点（admin 778 → 780）
 #  2026-12 运行时扩展管理端点权限点（list/install/remove，admin 780 → 783）
-EXPECTED_ROLE_MENUS = {"admin": 783, "test": 109, "default": 35, "demo": 60}
+#  2026-12 运行时插件 HTTP 卸载端点权限点（admin 783 → 784）
+#  2026-12 运行时插件路由表只读端点权限点（admin 784 → 785）
+EXPECTED_ROLE_MENUS = {"admin": 785, "test": 109, "default": 35, "demo": 60}
 
 #: 装载后的库内授权规模：种子声明 + 菜单分组后自动补齐的祖先目录
 #: （admin 声明即全量活跃菜单、test +5、demo +4、default +2——分组目录按角色实际持有的页面补齐）
-EXPECTED_ROLE_MENUS_AFTER_SEED = {"admin": 783, "test": 114, "default": 37, "demo": 64}
+EXPECTED_ROLE_MENUS_AFTER_SEED = {"admin": 785, "test": 114, "default": 37, "demo": 64}
 
 
 class TestAncestorRepair:

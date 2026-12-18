@@ -7,6 +7,9 @@
     xadmin runtime list    [--dir <root>] [--json]
     xadmin runtime status  <id> [--dir <root>] [--json]
     xadmin runtime health  [--dir <root>] [--json]
+    xadmin runtime verify  <id> [--dir <root>] [--json]
+    xadmin runtime routes  [--json]
+    xadmin runtime metrics [--format prometheus|json] [--json]
     xadmin runtime enable  <id> [--dir <root>] [--json]
     xadmin runtime disable <id> [--dir <root>] [--json]
     xadmin runtime reload  <id> [--dir <root>] [--json]
@@ -17,6 +20,7 @@
         [--key <pubkey>] [--trusted-keys <dir>] [--signature-policy <signed-only|allow-unsigned>] [--json]
     xadmin runtime clear-storage <id> [--collection <name>] [--dir <root>]
         [--confirm <id>] [--dry-run] [--json]
+    xadmin runtime remove  <id> [--dir <root>] --confirm <id> [--json]
 
 ``--dir`` 省略时使用 ``XADMIN_PLUGIN_RUNTIME_DIR``，再回落 ``<PROJECT_DIR>/plugins_runtime``。
 ``--trusted-keys`` 省略时读 ``<BASE_DIR>/extensions/trusted_keys/*.pub``；
@@ -102,14 +106,25 @@ def _add_clear_storage_action(
     add_json_flag(parser)
 
 
+def _add_remove_action(actions: Any, add_json_flag: Callable[[Any], None]) -> None:
+    parser = actions.add_parser(
+        "remove",
+        help="卸载运行时插件（删除目录 / 历史 / 启用意图 / 安装记录 / 制品；需 --confirm 精确匹配 id）",
+    )
+    parser.add_argument("plugin_id", metavar="id", help="运行时插件 package id")
+    _add_dir(parser)
+    parser.add_argument("--confirm", default="", help="确认卸载：需与 package id 精确一致")
+    add_json_flag(parser)
+
+
 def register_runtime_parsers(groups: Any, add_json_flag: Callable[[Any], None]) -> None:
     """向 ``xadmin`` 命令注册 ``runtime`` 子命令组。"""
 
     parser = groups.add_parser(
         "runtime",
         help=(
-            "运行时插件：list / status / health / enable / disable / reload / rollback / "
-            "install / upgrade / clear-storage（目录托管 + 热加载 / 热卸载 / 热更新 / 一键回滚 / 存储清理）"
+            "运行时插件：list / status / health / verify / routes / metrics / enable / disable / reload / rollback / "
+            "install / upgrade / clear-storage / remove（目录托管 + 热加载 / 热卸载 / 热更新 / 一键回滚 / 存储清理 / 卸载）"
         ),
     )
     actions = parser.add_subparsers(dest="action", required=True, metavar="<action>")
@@ -120,6 +135,19 @@ def register_runtime_parsers(groups: Any, add_json_flag: Callable[[Any], None]) 
     health_parser = actions.add_parser("health", help="运行时插件宿主健康快照（计数 / 错误 / 轮询状态）")
     _add_dir(health_parser)
     add_json_flag(health_parser)
+    _add_id_action(actions, "verify", "复核本地落位插件目录完整性（按归档校验和重算摘要）", add_json_flag)
+    routes_parser = actions.add_parser(
+        "routes", help="只读列出进程内 runtime 路由表（pattern / methods / 鉴权 / 权限点）"
+    )
+    add_json_flag(routes_parser)
+    metrics_parser = actions.add_parser("metrics", help="输出插件运行指标（Prometheus 文本或 JSON；只读、不写库）")
+    metrics_parser.add_argument(
+        "--format",
+        choices=("prometheus", "json"),
+        default="prometheus",
+        help="输出格式（默认 prometheus）",
+    )
+    add_json_flag(metrics_parser)
     _add_id_action(actions, "enable", "启用运行时插件（持久化并加载）", add_json_flag)
     _add_id_action(actions, "disable", "禁用运行时插件（持久化并卸载）", add_json_flag)
     _add_id_action(actions, "reload", "热重载运行时插件（保留启用状态）", add_json_flag)
@@ -139,3 +167,4 @@ def register_runtime_parsers(groups: Any, add_json_flag: Callable[[Any], None]) 
         install=False,
     )
     _add_clear_storage_action(actions, add_json_flag)
+    _add_remove_action(actions, add_json_flag)

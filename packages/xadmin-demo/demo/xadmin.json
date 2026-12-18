@@ -5,7 +5,7 @@
   "version": "1.0.0",
   "kind": "official",
   "description": "官方示例：图书管理（审批流/二次确认/回收站/变更历史）",
-  "host": ">=5.1,<6",
+  "host": ">=6.0,<7",
   "sdk": {
     "backend": ">=1,<2",
     "frontend": "^1"
@@ -53,7 +53,7 @@
     "order": 900
   },
   "frontend": {
-    "package": "@xadmin/demo-ui",
+    "package": "@xadmin-io/demo-ui",
     "mode": "bundled",
     "i18n": "",
     "contributions": "",

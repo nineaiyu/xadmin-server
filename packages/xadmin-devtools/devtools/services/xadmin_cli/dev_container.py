@@ -13,9 +13,14 @@
 
 from __future__ import annotations
 
+import json
 import os
 import shlex
+import signal
 import subprocess
+import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -33,10 +38,14 @@ __all__ = [
     "container_settings",
     "derive_container_name",
     "docker_network_exists",
+    "emit_up",
+    "human_up_lines",
     "plan_for_workspace",
     "resolve_container_network",
     "serve_container",
     "stop_container",
+    "terminate_as_interrupt",
+    "write_problem_line",
 ]
 
 DEFAULT_CONTAINER_IMAGE = "xadmin-server:latest"
@@ -210,6 +219,88 @@ def attach_plan(
     payload["url"] = f"http://127.0.0.1:{port}/"
 
 
+def human_up_lines(payload: dict[str, Any]) -> list[str]:
+    """``xadmin dev up`` 人类可读输出行。"""
+
+    lines = [
+        f"[xadmin dev up] 工作区：{payload.get('root')}（预设 {payload.get('preset')}）",
+        "  步骤：",
+    ]
+    for step in payload.get("steps") or []:
+        lines.append(f"    - {step.get('name')}：{step.get('status')}")
+    if payload.get("isolated_db"):
+        lines.append(f"  独立开发库：{payload.get('database')}")
+    container = payload.get("container")
+    if isinstance(container, dict) and container.get("enabled"):
+        lines.append(f"  容器：{container.get('name')}（镜像 {container.get('image')}）")
+        if container.get("network"):
+            lines.append(f"  容器网络：{container.get('network')}")
+    runtime = payload.get("runtime")
+    if isinstance(runtime, dict) and runtime.get("enabled"):
+        lines.append(f"  最小运行时：{runtime.get('name')}（镜像 {runtime.get('image')}）")
+        if runtime.get("network"):
+            lines.append(f"  运行时网络：{runtime.get('network')}")
+    if payload.get("dry_run"):
+        lines.append("  模式：dry-run（未执行数据库操作，未启动子进程）")
+    if payload.get("prepared"):
+        lines.append("  初始化完成（--no-serve，未启动宿主）")
+    if payload.get("url"):
+        lines.append(f"  宿主地址：{payload.get('url')}")
+    if payload.get("command"):
+        lines.append(f"  启动命令：{shlex.join(payload.get('command') or [])}")
+    if payload.get("demo_account"):
+        lines.append(f"  演示账号：{payload.get('demo_account')}")
+    if payload.get("next_command"):
+        lines.append(f"  下一步启动：{payload.get('next_command')}")
+    if payload.get("serving"):
+        lines.append("  按 Ctrl+C 停止宿主")
+    next_steps = payload.get("next_steps") or []
+    if next_steps:
+        lines.append("下一步：")
+        lines.extend(f"  {index}. {step}" for index, step in enumerate(next_steps, start=1))
+    return lines
+
+
+def write_problem_line(stderr: Any, problem: Problem) -> None:
+    """写单行问题诊断到 stderr。"""
+
+    stderr.write(f"[{problem.code}] {problem.message}\n")
+
+
+def emit_up(stdout: Any, stderr: Any, payload: dict[str, Any], json_output: bool) -> None:
+    """按 ``--json`` / 人类可读格式输出 dev up 载荷与问题。"""
+
+    if json_output:
+        stdout.write(json.dumps(payload, ensure_ascii=False, indent=2) + "\n")
+    else:
+        for line in human_up_lines(payload):
+            stdout.write(line + "\n")
+    for item in payload.get("problems") or []:
+        if isinstance(item, dict):
+            code = str(item.get("code") or "")
+            message = str(item.get("message") or "")
+            stderr.write(f"[{code}] {message}\n" if code else f"{message}\n")
+
+
+@contextmanager
+def terminate_as_interrupt() -> Iterator[None]:
+    """把 SIGTERM 转为 KeyboardInterrupt，让前台托管退出时执行容器清理。"""
+
+    if threading.current_thread() is not threading.main_thread():
+        yield
+        return
+    previous = signal.getsignal(signal.SIGTERM)
+
+    def _handler(signum: int, frame: Any) -> None:
+        raise KeyboardInterrupt
+
+    signal.signal(signal.SIGTERM, _handler)
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGTERM, previous)
+
+
 def stop_container(name: str) -> None:
     """停止并移除容器（``docker stop -t 5``）；失败只忽略，不影响退出码。"""
 
@@ -241,7 +332,7 @@ def _emit_container_problem(
 
     dev_host._set_status(steps, "serve", "error")
     payload.update({"ok": False, "problems": [problem_dict(problem)]})
-    dev_host._emit_up(stdout, stderr, payload, json_output)
+    emit_up(stdout, stderr, payload, json_output)
     return 1
 
 
@@ -256,6 +347,7 @@ def serve_container(
     stderr: Any,
     json_output: bool,
     container: dict[str, str],
+    manage_py: Path | None = None,
 ) -> int:
     """启动容器承载的开发宿主，前台等待退出；中断时 ``docker stop``。"""
 
@@ -264,7 +356,8 @@ def serve_container(
     image = container["image"]
     name = container["name"]
     network = container["network"]
-    manage_py = dev_host.locate_manage_py()
+    if manage_py is None:
+        manage_py = dev_host.locate_manage_py()
     if manage_py is None:
         problem = Problem(
             code="XADM-PKG-409",
@@ -309,7 +402,7 @@ def serve_container(
     )
     if with_demo:
         payload["demo_account"] = dev_host.DEMO_ACCOUNT
-    dev_host._emit_up(stdout, stderr, payload, json_output)
+    emit_up(stdout, stderr, payload, json_output)
     try:
         exit_code = dev_host.wait_process(process)
     except KeyboardInterrupt:
@@ -319,6 +412,6 @@ def serve_container(
         return 0
     if exit_code != 0:
         message = f"容器进程退出码 {exit_code}：{shlex.join(command)}；{_hint(image, network)}"
-        dev_host._write_problem_line(stderr, Problem(code="XADM-PKG-409", message=message))
+        write_problem_line(stderr, Problem(code="XADM-PKG-409", message=message))
         return 1
     return 0

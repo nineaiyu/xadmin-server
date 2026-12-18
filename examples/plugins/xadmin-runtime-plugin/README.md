@@ -41,3 +41,5 @@ python manage.py xadmin runtime disable xadmin_runtime_plugin --dir /tmp/xadmin-
   `xadmin runtime enable/disable/reload/install/upgrade` 或修改 `plugins_runtime` 文件后自动热生效
   （pytest / migrate / test / xadmin / load_init_json 等命令自动跳过）。
 - 插件内只依赖 `common.plugin_sdk` 稳定面（或 `xadmin.sdk` 门面），不依赖宿主内部实现路径。
+- 生产严格模式默认开启（`XADMIN_PLUGIN_STRICT_SECURITY` 可覆盖；pytest / `DEBUG` 关闭）：直接拷贝目录属于未托管包，严格模式下按空授权 fail-closed。生产部署请改用 `xadmin runtime install` 归档安装为托管包，并用 `xadmin package grant xadmin_runtime_plugin service.register extension.register event.subscribe` 授予清单所需权限。
+- 若示例扩展后续注册 runtime 路由，pattern 必须使用宿主保留前缀 `^/api/xadmin-ext/xadmin_runtime_plugin/...`，且默认要求登录（未登录 401，无匿名选项）。

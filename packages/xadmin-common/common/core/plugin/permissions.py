@@ -1,35 +1,13 @@
 #!/usr/bin/env python
 # -*- coding:utf-8 -*-
-"""插件权限管控体系：权限命名校验、安全上下文、宿主策略与审计钩子。
+"""插件权限管控体系：权限命名校验、安全上下文、宿主策略、风险分级与审计钩子。
 
-三层对象：
-
-1. **权限名**：小写点分至少两段（如 ``event.publish``），并支持通配 ``*``（全部权限）
-   与 ``prefix.*``（命名空间下全部权限）；常用权限常量见模块顶部，集合见
-   ``KNOWN_PERMISSIONS``。
-2. **:class:`PluginSecurityContext`**：某次插件调用期间的身份与生效权限集（frozen
-   快照），``has`` / ``require`` 负责判定；不足时抛 :class:`PluginPermissionError`
-   （错误码 ``XADM-PKG-410``）。
-3. **:class:`PermissionPolicy`**：宿主侧授权策略——信任等级由宿主经
-   :class:`~common.core.package.trust.TrustResolver` 判定（``builtin`` / ``verified`` /
-   ``unverified``），**清单 ``kind`` 不参与授权**（仅作 ``claimed_kind`` 留痕审计）：
-   只有宿主判定为 ``builtin`` 的内置官方包或 ``allow_all`` 授予 ``*``；``verified`` 与
-   ``unverified`` 只授予清单 ``permissions`` 声明 + 宿主 ``trusted_permissions``；
-   ``dev_mode`` 只写入上下文元数据（允许宿主据此放行未签名包），**不自动提权**；
-   ``trusted_permissions`` 是宿主显式追加给第三方的可信权限；``allow_all`` 是测试 /
-   特殊宿主的显式放开开关。
-
-当前上下文存放在 ``contextvars.ContextVar`` 中（线程 / 协程局部，可嵌套）：
-
-- :func:`current_security_context` 读取当前插件上下文（``None`` = 宿主上下文）；
-- :func:`security_scope` 设置上下文（退出恢复上一层；传入 ``None`` 临时切回宿主身份）；
-- :func:`require_permission` 是插件调用受控能力时的校验入口：宿主上下文直接放行，
-  插件上下文不足即抛 :class:`PluginPermissionError`，同时写告警日志并通知审计钩子；
-- :func:`permission_guard` 是 ``require_permission`` 的上下文管理器形态；
-- :func:`register_permission_audit_hook` 登记越权审计回调（宿主可接线审计日志 / 领域
-  事件，不依赖 Django DB；钩子自身异常只记日志，不影响拒绝主流程）。
-
-本模块只做权限判定与审计回调，不直接写数据库 / 发领域事件，避免与调用方形成循环依赖。
+:class:`PermissionPolicy` 的信任等级由宿主经 ``TrustResolver`` 判定（清单 ``kind`` 不参与
+授权）：仅 ``builtin`` 或 ``allow_all`` 授予 ``*``；其余为清单合法声明 + 宿主
+``trusted_permissions``，配置授权解析器（``GrantResolver``）时再与授权账本求交集。
+权限上下文存放在 ``contextvars.ContextVar`` 中（线程 / 协程局部，可嵌套）；
+:func:`require_permission` / :func:`permission_guard` 负责越权拒绝与审计钩子通知。
+本模块只做权限判定，不直接写数据库 / 发领域事件，避免与调用方形成循环依赖。
 """
 
 from __future__ import annotations
@@ -87,6 +65,62 @@ KNOWN_PERMISSIONS: frozenset[str] = frozenset(
         SANDBOX_SPAWN,
     }
 )
+
+#: 权限风险分级（``high`` / ``medium`` / ``low``；未登记权限默认 ``medium``）
+PERMISSION_RISKS: dict[str, str] = {
+    LIFECYCLE_MANAGE: "high",
+    EXTENSION_REGISTER: "high",
+    CAPABILITY_REGISTER: "high",
+    ROUTE_REGISTER: "high",
+    SETTINGS_WRITE: "high",
+    NETWORK_OUTBOUND: "high",
+    FILESYSTEM_WRITE: "high",
+    SANDBOX_SPAWN: "high",
+    EVENT_SUBSCRIBE: "medium",
+    EVENT_PUBLISH: "medium",
+    DATA_WRITE: "medium",
+    FILESYSTEM_READ: "medium",
+    SETTINGS_READ: "low",
+    DATA_READ: "low",
+    SERVICE_REGISTER: "low",
+}
+
+#: 高风险权限集合
+HIGH_RISK_PERMISSIONS: frozenset[str] = frozenset(name for name, risk in PERMISSION_RISKS.items() if risk == "high")
+
+
+def is_high_risk_permission(name: str) -> bool:
+    """权限名是否属于高风险（未登记权限按 ``medium`` 处理）。"""
+
+    return PERMISSION_RISKS.get(name, "medium") == "high"
+
+
+#: 默认授权解析器：入参为 package_id，返回已授权限集（``None`` = 该包未被控制面托管）
+GrantResolver = Callable[[str], frozenset[str] | None]
+
+_GRANT_RESOLVER_LOCK = threading.RLock()
+_GRANT_STATE: dict[str, GrantResolver | None] = {"resolver": None}
+
+
+def set_default_grant_resolver(resolver: GrantResolver | None) -> GrantResolver | None:
+    """设置模块级默认授权解析器（``None`` 清除；线程安全）。"""
+    if resolver is not None and not callable(resolver):
+        raise TypeError(f"grant resolver must be callable, got {type(resolver).__name__}")
+    with _GRANT_RESOLVER_LOCK:
+        _GRANT_STATE["resolver"] = resolver
+    return resolver
+
+
+def get_default_grant_resolver() -> GrantResolver | None:
+    """返回当前模块级默认授权解析器（未设置返回 ``None``）。"""
+    with _GRANT_RESOLVER_LOCK:
+        return _GRANT_STATE["resolver"]
+
+
+def clear_default_grant_resolver() -> None:
+    """清除模块级默认授权解析器（测试隔离用）。"""
+    set_default_grant_resolver(None)
+
 
 #: 宿主可判定的信任等级集合（清单 ``kind`` 不参与授权，不在其中）
 TRUST_LEVELS = frozenset(level.value for level in TrustLevel)
@@ -199,6 +233,9 @@ class PermissionPolicy:
         trust_resolver: TrustResolver | None = None,
         official_ids: Iterable[str] = (),
         official_paths: Iterable[str | Path] = (),
+        grant_resolver: GrantResolver | None = None,
+        enforce_grants: bool | None = None,
+        enforce_trust: bool = False,
     ) -> None:
         self._dev_mode = bool(dev_mode)
         self._allow_all = bool(allow_all)
@@ -211,6 +248,9 @@ class PermissionPolicy:
         self._trust_resolver = (
             trust_resolver if trust_resolver is not None else _build_trust_resolver(official_ids, official_paths)
         )
+        self._grant_resolver = grant_resolver if grant_resolver is not None else get_default_grant_resolver()
+        self._enforce_grants = None if enforce_grants is None else bool(enforce_grants)
+        self._enforce_trust = bool(enforce_trust)
 
     @property
     def dev_mode(self) -> bool:
@@ -233,28 +273,67 @@ class PermissionPolicy:
         kind = getattr(manifest, "kind", "third-party")
         return kind if isinstance(kind, str) and kind else "third-party"
 
+    @staticmethod
+    def _declared_permissions(manifest: Any) -> set[str]:
+        """清单中合法声明的权限集合（非法权限名只告警不授予）。"""
+
+        declared: set[str] = set()
+        for name in getattr(manifest, "permissions", ()) or ():
+            if not is_valid_permission_name(name):
+                logger.warning("忽略清单中的非法权限声明：%r（包 %s）", name, getattr(manifest, "id", ""))
+                continue
+            declared.add(name)
+        return declared
+
+    def _resolve_granted(self, package_id: str) -> frozenset[str] | None:
+        """向授权解析器取已授权限集；``None`` 表示该包未被控制面托管。"""
+
+        resolver = self._grant_resolver
+        if resolver is None:
+            return None
+        try:
+            granted = resolver(package_id)
+        except Exception:  # noqa: BLE001 授权解析器异常按未授权 fail-closed
+            logger.warning("插件授权解析器执行失败：package=%s", package_id, exc_info=True)
+            return frozenset()
+        if granted is None:
+            return None
+        try:
+            return frozenset(granted)
+        except TypeError:
+            return frozenset()
+
+    def _resolve_grant_state(self, manifest: Any, declared: set[str]) -> tuple[frozenset[str], bool]:
+        """计算（生效权限集, 是否启用了授权账本交集约束）。"""
+
+        legacy = frozenset(declared | set(self._trusted_permissions))
+        if self._enforce_grants is False:
+            return legacy, False
+        granted = self._resolve_granted(str(getattr(manifest, "id", "") or ""))
+        if self._enforce_grants is True or granted is not None:
+            allowed = granted or frozenset()
+            effective = frozenset(name for name in legacy if any(permission_matches(item, name) for item in allowed))
+            return effective, True
+        return legacy, False
+
     def effective_permissions(
         self,
         manifest: Any,
         *,
         trust_level: TrustLevel | str | None = None,
     ) -> frozenset[str]:
-        """生效权限集：``allow_all`` 或宿主判定 ``builtin`` 为 ``*``；其余仅声明 + 宿主可信权限。
+        """生效权限集：``allow_all`` 或宿主判定 ``builtin`` 为 ``*``；其余为声明 + 宿主可信权限。
 
         信任等级由宿主解析（清单 ``kind`` 不参与授权）；清单声明里的非法权限名
-        （绕过清单校验的防御场景）只告警不授予，落在 fail-safe 侧。
+        （绕过清单校验的防御场景）只告警不授予，落在 fail-safe 侧。配置授权解析器时
+        进一步与授权账本求交集（``enforce_grants=True`` 时未托管包按空授权 fail-closed）。
         """
 
         level = _as_trust_level(trust_level, self._trust_resolver, manifest)
         if self._allow_all or level is TrustLevel.BUILTIN:
             return frozenset({WILDCARD})
-        granted: set[str] = set(self._trusted_permissions)
-        for name in getattr(manifest, "permissions", ()) or ():
-            if not is_valid_permission_name(name):
-                logger.warning("忽略清单中的非法权限声明：%r（包 %s）", name, getattr(manifest, "id", ""))
-                continue
-            granted.add(name)
-        return frozenset(granted)
+        effective, _enforced = self._resolve_grant_state(manifest, self._declared_permissions(manifest))
+        return effective
 
     def resolve(self, manifest: Any) -> PluginSecurityContext:
         """把清单解析为插件安全上下文（宿主判定信任等级、生效权限、沙箱模式与元数据）。"""
@@ -266,22 +345,44 @@ class PermissionPolicy:
         if not isinstance(mode, str) or not mode:
             mode = "inprocess"
         declared = tuple(name for name in (getattr(manifest, "permissions", ()) or ()) if isinstance(name, str))
+        if self._allow_all or level is TrustLevel.BUILTIN:
+            effective, enforced_grants = frozenset({WILDCARD}), False
+        else:
+            effective, enforced_grants = self._resolve_grant_state(manifest, self._declared_permissions(manifest))
         metadata: dict[str, Any] = {
             "kind": kind,
             "claimed_kind": kind,
             "trust_level": level.value,
             "declared_permissions": list(declared),
+            "granted_permissions": sorted(effective),
+            "enforced_grants": enforced_grants,
             "dev_mode": self._dev_mode,
             "allow_all": self._allow_all,
             "trusted_permissions": sorted(self._trusted_permissions),
         }
         return PluginSecurityContext(
             package_id=str(getattr(manifest, "id", "") or ""),
-            permissions=self.effective_permissions(manifest, trust_level=level),
+            permissions=effective,
             trust_level=level.value,
             mode=mode,
             metadata=metadata,
         )
+
+    def execution_denial(self, manifest: Any) -> str | None:
+        """执行模式校验：不受信插件在非 subprocess 且非 dev_mode 时拒绝加载。"""
+
+        if not self._enforce_trust:
+            return None
+        level = self._trust_resolver.resolve(manifest)
+        if level is not TrustLevel.UNVERIFIED:
+            return None
+        mode = getattr(getattr(manifest, "sandbox", None), "mode", "inprocess")
+        if not isinstance(mode, str) or not mode:
+            mode = "inprocess"
+        if self._dev_mode or mode == "subprocess":
+            return None
+        package_id = str(getattr(manifest, "id", "") or "")
+        return f"不受信插件 {package_id or '<unknown>'} 必须以 subprocess 沙箱模式运行，或由宿主显式信任 / 授权后再加载"
 
     def audit_context(self, ctx: PluginSecurityContext | None) -> dict[str, Any]:
         """审计友好的上下文字典（宿主写审计日志 / 事件载荷用；``None`` = 宿主上下文）。"""

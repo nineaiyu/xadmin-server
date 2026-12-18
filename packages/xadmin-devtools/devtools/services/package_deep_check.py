@@ -4,12 +4,19 @@
 
 - 导入边界（``XADM-PKG-501``）：AST 扫描模块级 import，禁止导入宿主内部 app 与
   ``common.core.*`` 内部路径（公共面只允许 ``xadmin.sdk`` / ``common.plugin_sdk`` /
-  ``common.core.modules``）；函数内的延迟导入不构成导入期耦合，按豁免处理。
+  ``common.core.modules``）；函数内的延迟导入不构成导入期耦合，默认豁免，``strict=True``
+  时一并拦截。
 - 种子/权限点对账（``XADM-PKG-502``）：校验种子清单与菜单 JSON 结构、菜单 name
   唯一性、权限点 path 非空，以及模块声明的菜单在种子或平台菜单中存在。
 - 前端贡献与词条（``XADM-PKG-503``）：声明的前端扩展目录若在包内存在则校验含页面
-  源码；``locales`` 下 zh/en 成对 YAML 做键集合对称校验。
-- 归属查询：按包 id / app label / 模块 id / 权限 / 路由 / 契约名反查所属包与模块。
+  源码；``locales`` 下 zh/en 成对 YAML 做键集合对称校验；后端包级 ``locales/*.json``
+  的 zh/en 键集合对称校验见 ``package_locale_check``；前端源码 / ``frontend/`` 构建产物
+  的导入边界扫描（禁止宿主内部路径，允许 ``@xadmin-io/sdk`` 等外部包）同用 ``503``。
+- 四向对账（``XADM-PKG-504``）：菜单种子（``component`` / ``name``）↔ 权限点
+  （``<action>:<Component>``）↔ 前端扩展 ``pages`` / 页面源码 ↔ 清单
+  ``frontend.extensions`` / ``seeds`` / ``modules[].menus`` 声明，实现见 ``package_locale_check``。
+- 归属查询：按包 id / app label / 模块 id / 权限 / 路由 / 契约名反查所属包与模块（实现见
+  ``package_query``）。
 """
 
 from __future__ import annotations
@@ -22,7 +29,14 @@ from typing import Any
 
 import yaml
 
-from common.core.package import MANIFEST_FILENAME, PackageManifest, PackageRecord, Problem
+from common.core.package import MANIFEST_FILENAME, PackageManifest, Problem
+from devtools.services.package_locale_check import RECONCILE_CODE as RECONCILE_CODE
+from devtools.services.package_locale_check import (
+    check_backend_locales,
+    check_frontend_boundaries,
+    check_reconciliation,
+)
+from devtools.services.package_query import find_package_matches as find_package_matches
 
 #: 问题码：导入边界违规 / 源码语法错误
 IMPORT_BOUNDARY_CODE = "XADM-PKG-501"
@@ -138,6 +152,14 @@ def _iter_module_level_imports(tree: ast.Module) -> list[ast.Import | ast.Import
     return imports
 
 
+def _iter_all_imports(tree: ast.Module) -> list[ast.Import | ast.ImportFrom]:
+    """递归收集全部 import（含函数 / 类 / 条件内的延迟导入），按源码位置排序。"""
+
+    imports = [node for node in ast.walk(tree) if isinstance(node, (ast.Import, ast.ImportFrom))]
+    imports.sort(key=lambda node: (getattr(node, "lineno", 0), getattr(node, "col_offset", 0)))
+    return imports
+
+
 def _parse_source(path: Path) -> tuple[ast.Module | None, str]:
     try:
         source = path.read_text(encoding="utf-8")
@@ -151,8 +173,8 @@ def _parse_source(path: Path) -> tuple[ast.Module | None, str]:
         return None, f"源码无法解析：{exc}"
 
 
-def check_import_boundaries(manifest: PackageManifest) -> list[Problem]:
-    """检查包源码的模块级导入是否越过宿主公开面。"""
+def check_import_boundaries(manifest: PackageManifest, *, strict: bool = False) -> list[Problem]:
+    """检查包源码的导入是否越过宿主公开面；``strict`` 时含函数 / 类内延迟导入。"""
 
     problems: list[Problem] = []
     for path in _iter_python_files(Path(manifest.root)):
@@ -160,14 +182,19 @@ def check_import_boundaries(manifest: PackageManifest) -> list[Problem]:
         if tree is None:
             problems.append(_problem(IMPORT_BOUNDARY_CODE, error, manifest, str(path)))
             continue
-        for node in _iter_module_level_imports(tree):
+        module_imports = _iter_module_level_imports(tree)
+        module_ids = {id(node) for node in module_imports}
+        candidates = _iter_all_imports(tree) if strict else module_imports
+        seen: set[tuple[int, str]] = set()
+        for node in candidates:
+            line = getattr(node, "lineno", 0)
+            lazy = id(node) not in module_ids
             for target in _import_targets(node):
-                if not _is_forbidden_module(target):
+                if not _is_forbidden_module(target) or (line, target) in seen:
                     continue
-                line = getattr(node, "lineno", 0)
-                message = (
-                    f"禁止导入宿主内部模块 {target}（第 {line} 行）；请改用 xadmin.sdk / common.plugin_sdk 等公开面"
-                )
+                seen.add((line, target))
+                where = "函数/类内延迟导入" if strict and lazy else ""
+                message = f"禁止{where}导入宿主内部模块 {target}（第 {line} 行）；请改用 xadmin.sdk / common.plugin_sdk 等公开面"
                 problems.append(_problem(IMPORT_BOUNDARY_CODE, message, manifest, str(path)))
     return problems
 
@@ -429,70 +456,22 @@ def check_frontend(manifest: PackageManifest) -> list[Problem]:
     return problems
 
 
-def check_package_deep(manifest: PackageManifest, *, platform_menus: set[str] | None = None) -> list[Problem]:
-    """对单个包执行深度校验：导入边界 / 种子权限点 / 前端贡献与词条。"""
+def check_package_deep(
+    manifest: PackageManifest,
+    *,
+    platform_menus: set[str] | None = None,
+    strict: bool = False,
+) -> list[Problem]:
+    """对单个包执行深度校验：导入边界 / 种子权限点 / 前端贡献与词条 / 四向对账 / 后端词条对称。"""
 
     problems: list[Problem] = []
-    problems.extend(check_import_boundaries(manifest))
+    problems.extend(check_import_boundaries(manifest, strict=strict))
     problems.extend(check_seeds(manifest, platform_menus=platform_menus))
     problems.extend(check_frontend(manifest))
+    problems.extend(check_frontend_boundaries(manifest))
+    problems.extend(check_reconciliation(manifest))
+    problems.extend(check_backend_locales(manifest))
     return problems
 
 
-# ---------------------------------------------------------------- 归属查询
-
-
-def _match(package: str, version: str, kind: str, identifier: str, detail: str) -> dict[str, str]:
-    return {"package": package, "version": version, "kind": kind, "id": identifier, "detail": detail}
-
-
-def _module_matches(manifest: PackageManifest, module: Any, query: str) -> list[dict[str, str]]:
-    matches: list[dict[str, str]] = []
-    if module.id == query:
-        label = module.name or module.id
-        matches.append(_match(manifest.id, manifest.version, "module", module.id, f"模块 {module.id}（{label}）"))
-    for permission in module.permissions:
-        if query in permission:
-            matches.append(
-                _match(manifest.id, manifest.version, "module", module.id, f"模块 {module.id} 权限 {permission}")
-            )
-    fields = (("routes", module.routes), ("ws", module.ws), ("tasks", module.tasks), ("menus", module.menus))
-    for field_name, values in fields:
-        for value in values:
-            if query in value:
-                detail = f"模块 {module.id} 的 {field_name} 命中 {value}"
-                matches.append(_match(manifest.id, manifest.version, "module", module.id, detail))
-    return matches
-
-
-def _contract_matches(manifest: PackageManifest, query: str) -> list[dict[str, str]]:
-    matches: list[dict[str, str]] = []
-    for label, refs in (("提供", manifest.contracts.provides), ("依赖", manifest.contracts.requires)):
-        for ref in refs:
-            if query in ref.name:
-                detail = f"{label}契约 {ref.name}（版本 {ref.version}）"
-                matches.append(_match(manifest.id, manifest.version, "contract", ref.name, detail))
-    return matches
-
-
-def find_package_matches(records: Sequence[PackageRecord], query: str) -> list[dict[str, str]]:
-    """按包 id / app / 模块 / 权限 / 路由 / 契约反查匹配项。"""
-
-    matches: list[dict[str, str]] = []
-    if not query:
-        return matches
-    for record in records:
-        manifest = record.manifest
-        if manifest.id == query:
-            matches.append(_match(manifest.id, manifest.version, "package", manifest.id, f"包 {manifest.id}"))
-        for app in manifest.backend.apps:
-            if app == query:
-                matches.append(_match(manifest.id, manifest.version, "app", app, f"后端 app {app}"))
-        for module in manifest.modules:
-            matches.extend(_module_matches(manifest, module, query))
-        matches.extend(_contract_matches(manifest, query))
-        for permission in manifest.permissions:
-            if query in permission:
-                detail = f"包声明权限 {permission}"
-                matches.append(_match(manifest.id, manifest.version, "permission", permission, detail))
-    return matches
+# 归属查询实现拆分到 ``package_query``，此处通过顶部导入保留既有引用。

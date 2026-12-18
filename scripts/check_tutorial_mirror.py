@@ -100,7 +100,7 @@ TOOL_PARAMS = {
     # xadmin dev 子命令参数由 services/xadmin_cli/dev.py 注册（不在 management/commands 扫描面）
     "--isolated-db",
     "--container",
-    # @xadmin/sdk 发布脚本参数（scripts/publish-sdk.mjs，非 Django 命令）
+    # @xadmin-io/sdk 发布脚本参数（scripts/publish-sdk.mjs，非 Django 命令）
     "--publish",
     "--registry",
     "--tag",

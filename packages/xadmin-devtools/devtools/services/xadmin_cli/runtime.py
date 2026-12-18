@@ -7,7 +7,7 @@
 stdout 只输出单个合法 JSON，错误与问题码走 stderr；``list`` 为只读命令（不改状态、不加载插件）。
 
 问题码（与统一包协议一致）：``XADM-PKG-301`` 未找到插件、``XADM-PKG-409`` 操作失败 /
-目标冲突 / 无可用历史版本、``XADM-PKG-407`` 清理存储确认不匹配、``XADM-PKG-401/402/403``
+目标冲突 / 无可用历史版本、``XADM-PKG-407`` 清理存储 / 卸载确认不匹配、``XADM-PKG-401/402/403``
 归档校验失败、``XADM-PKG-203/206/207`` 依赖或兼容问题。
 """
 
@@ -23,6 +23,8 @@ from devtools.services.plugin_audit import record_plugin_audit
 from devtools.services.plugin_runtime_host import RuntimePluginHost
 
 from .output import CliResult, format_problem, format_table, problem_to_dict
+from .runtime_metrics import run_runtime_metrics
+from .runtime_routes import run_runtime_routes
 
 __all__ = ["run_runtime_command"]
 
@@ -173,6 +175,31 @@ def run_health(options: dict[str, Any]) -> CliResult:
             result.error_lines.append(f"[{plugin.get('id')}] {plugin.get('error')}")
     if not options.get("json_output"):
         result.lines.extend(_health_lines(data))
+    return result
+
+
+def _verify_lines(data: dict[str, Any]) -> list[str]:
+    lines = [
+        f"[xadmin runtime verify] {data.get('package_id')}",
+        f"  完整性：{data.get('integrity') or 'skipped'}（策略：{data.get('mode') or '-'}）",
+    ]
+    for item in data.get("problems") or []:
+        if isinstance(item, dict):
+            lines.append(f"  [{item.get('code') or ''}] {item.get('message') or ''}")
+    return lines
+
+
+def run_verify(options: dict[str, Any]) -> CliResult:
+    """只读复核本地插件目录完整性（不一致退出码非 0；未知插件返回 XADM-PKG-301）。"""
+
+    host = _host(options)
+    plugin_id = str(options.get("plugin_id") or "").strip()
+    data = host.verify_installation(plugin_id)
+    ok = bool(data.get("ok"))
+    result = CliResult(payload=data, exit_code=0 if ok else 1)
+    result.error_lines.extend(_error_lines(data))
+    if not options.get("json_output") and ok:
+        result.lines.extend(_verify_lines(data))
     return result
 
 
@@ -355,10 +382,49 @@ def run_clear_storage(options: dict[str, Any]) -> CliResult:
     return result
 
 
+def _remove_confirmation_problem(package_id: str, confirm: str) -> dict[str, Any] | None:
+    if not package_id:
+        return _clear_problem("XADM-PKG-102", "package id 不能为空", package_id)
+    if confirm != package_id:
+        return _clear_problem("XADM-PKG-407", f"卸载插件需要 --confirm {package_id}", package_id)
+    return None
+
+
+def run_remove(options: dict[str, Any]) -> CliResult:
+    """卸载运行时插件（删除本地目录 / 历史 / 启用意图 / 安装记录 / 制品；需精确 --confirm）。"""
+
+    package_id = str(options.get("plugin_id") or "").strip()
+    confirm = str(options.get("confirm") or "").strip()
+    problem = _remove_confirmation_problem(package_id, confirm)
+    if problem is not None:
+        payload = {
+            "ok": False,
+            "action": "remove",
+            "package_id": package_id,
+            "problems": [problem],
+        }
+        result = CliResult(payload=payload, exit_code=1)
+        result.error_lines.extend(_problem_lines([problem]))
+        return result
+    data = _host(options).remove_archive(package_id)
+    ok = bool(data.get("ok"))
+    payload = {**data, "action": "remove", "package_id": package_id}
+    result = CliResult(payload=payload, exit_code=0 if ok else 1)
+    result.error_lines.extend(_error_lines(payload))
+    if ok:
+        record_plugin_audit("remove", package_id, state="removed", detail={"source": "cli"})
+    if ok and not options.get("json_output"):
+        result.lines.append(f"[xadmin runtime remove] {package_id}：已卸载（目录 / 历史 / 状态 / 记录 / 制品）")
+    return result
+
+
 _HANDLERS: dict[str, Callable[[dict[str, Any]], CliResult]] = {
     "list": run_list,
     "status": run_status,
     "health": run_health,
+    "verify": run_verify,
+    "routes": run_runtime_routes,
+    "metrics": run_runtime_metrics,
     "enable": run_enable,
     "disable": run_disable,
     "reload": run_reload,
@@ -366,6 +432,7 @@ _HANDLERS: dict[str, Callable[[dict[str, Any]], CliResult]] = {
     "install": run_install,
     "upgrade": run_upgrade,
     "clear-storage": run_clear_storage,
+    "remove": run_remove,
 }
 
 

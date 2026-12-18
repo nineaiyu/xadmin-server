@@ -10,6 +10,9 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from django.core.management import call_command
 
+from common.core.package import load_package_manifest
+from devtools.services.xadmin_cli.package_archive import build_archive, verify_archive
+
 VALID_MANIFEST = {
     "schemaVersion": 2,
     "id": "acme-demo",
@@ -59,6 +62,36 @@ def _make_package(root, manifest=None):
     (root / ".DS_Store").write_bytes(b"ds")
     (root / "node_modules").mkdir(exist_ok=True)
     (root / "node_modules" / "pkg.js").write_text("x", encoding="utf-8")
+    return root
+
+
+FRONTEND_ASSETS = {
+    "entry.js": b"export default {};",
+    "styles.css": b".acme { color: red; }",
+    "locales/zh-CN.json": b'{"title": "Acme"}',
+}
+
+
+def _make_frontend(root, manifest=None):
+    """构造最小合法前端 runtime 扩展构建产物。"""
+
+    root.mkdir(parents=True, exist_ok=True)
+    for rel, data in FRONTEND_ASSETS.items():
+        target = root / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(data)
+    if manifest is None:
+        manifest = {
+            "schemaVersion": 1,
+            "id": "acme-demo",
+            "name": "Acme Demo",
+            "version": "1.0.0",
+            "entry": "entry.js",
+            "styles": ["styles.css"],
+            "locales": {"zh-CN": "locales/zh-CN.json"},
+            "files": {rel: hashlib.sha256(data).hexdigest() for rel, data in FRONTEND_ASSETS.items()},
+        }
+    (root / "xadmin.extension.json").write_text(json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
     return root
 
 
@@ -113,8 +146,11 @@ def test_build_json_archive_layout_and_determinism(tmp_path):
         "version",
         "output",
         "files",
+        "frontend",
+        "frontend_files",
         "checksum",
         "signature",
+        "audit",
         "problems",
     }
     assert payload["ok"] is True
@@ -122,7 +158,10 @@ def test_build_json_archive_layout_and_determinism(tmp_path):
     assert payload["version"] == "0.1.0"
     assert payload["output"] == str(first)
     assert payload["files"] == 3
+    assert payload["frontend"] is False
+    assert payload["frontend_files"] == 0
     assert payload["signature"] == "none"
+    assert payload["audit"] == {"status": "skipped", "tools": [], "findings": []}
     assert payload["problems"] == []
 
     with zipfile.ZipFile(first) as archive:
@@ -138,6 +177,7 @@ def test_build_json_archive_layout_and_determinism(tmp_path):
         sbom = json.loads(archive.read("sbom.json").decode("utf-8"))
         assert sbom["schemaVersion"] == 1
         assert sbom["package"] == {"id": "acme-demo", "version": "0.1.0"}
+        assert sbom["dependencies"] == []
         assert [item["path"] for item in sbom["files"]] == [
             "files/app.py",
             "files/seeds/menu.json",
@@ -161,6 +201,89 @@ def test_build_json_archive_layout_and_determinism(tmp_path):
     assert code == 0
     assert first.read_bytes() == second.read_bytes()
     assert hashlib.sha256(first.read_bytes()).hexdigest() == hashlib.sha256(second.read_bytes()).hexdigest()
+
+
+def test_build_sbom_includes_stable_dependency_inventory(tmp_path):
+    package = _make_package(tmp_path / "pkg")
+    (package / "pyproject.toml").write_text(
+        "[project]\n"
+        'name = "acme-demo"\n'
+        'dependencies = ["django>=6.0", "requests[socks]>=2.0; python_version >= \\"3.11\\""]\n'
+        "[project.optional-dependencies]\n"
+        'dev = ["pytest>=9"]\n',
+        encoding="utf-8",
+    )
+    (package / "package.json").write_text(
+        json.dumps(
+            {
+                "dependencies": {"vue": "^3.5.0"},
+                "peerDependencies": {"vue": "^3.5.0"},
+                "optionalDependencies": {"fsevents": "^2.3.0"},
+            }
+        ),
+        encoding="utf-8",
+    )
+    first = tmp_path / "first.xadminpkg"
+    second = tmp_path / "second.xadminpkg"
+    code, _stdout, stderr = _run("package", "build", str(package), "--output", str(first), "--json")
+    assert code == 0, stderr
+    with zipfile.ZipFile(first) as archive:
+        sbom = json.loads(archive.read("sbom.json").decode("utf-8"))
+    dependencies = sbom["dependencies"]
+    assert {
+        "ecosystem": "python",
+        "name": "django",
+        "version": "",
+        "requirement": "django>=6.0",
+        "source": "pyproject.toml",
+        "resolved": False,
+    } in dependencies
+    assert any(item["name"] == "requests" and item["ecosystem"] == "python" for item in dependencies)
+    assert any(item["name"] == "pytest" for item in dependencies)
+    npm_entries = [item for item in dependencies if item["ecosystem"] == "npm"]
+    assert npm_entries == [
+        {
+            "ecosystem": "npm",
+            "name": "fsevents",
+            "version": "",
+            "requirement": "^2.3.0",
+            "source": "package.json",
+            "resolved": False,
+        },
+        {
+            "ecosystem": "npm",
+            "name": "vue",
+            "version": "",
+            "requirement": "^3.5.0",
+            "source": "package.json",
+            "resolved": False,
+        },
+    ]
+    assert dependencies == sorted(
+        dependencies,
+        key=lambda item: (item["ecosystem"], item["name"], item["version"], item["requirement"], item["source"]),
+    )
+    assert sbom["audit"] == {"status": "skipped", "tools": [], "findings": []}
+
+    code, _stdout, stderr = _run("package", "build", str(package), "--output", str(second), "--json")
+    assert code == 0, stderr
+    assert first.read_bytes() == second.read_bytes()
+    code, _stdout, stderr = _run("package", "verify", str(first), "--json")
+    assert code == 0, stderr
+
+
+def test_build_sbom_ignores_malformed_dependency_manifests(tmp_path):
+    package = _make_package(tmp_path / "pkg")
+    (package / "pyproject.toml").write_text("[project\n", encoding="utf-8")
+    (package / "package.json").write_text("{bad json", encoding="utf-8")
+    output = tmp_path / "demo.xadminpkg"
+    code, _stdout, stderr = _run("package", "build", str(package), "--output", str(output), "--json")
+    assert code == 0, stderr
+    with zipfile.ZipFile(output) as archive:
+        sbom = json.loads(archive.read("sbom.json").decode("utf-8"))
+    assert sbom["dependencies"] == []
+    code, _stdout, stderr = _run("package", "verify", str(output), "--json")
+    assert code == 0, stderr
 
 
 def test_build_refuses_existing_output_and_force_overwrites(tmp_path):
@@ -199,6 +322,7 @@ def test_verify_unsigned_archive_json_and_human(tmp_path):
         "package_id",
         "version",
         "files",
+        "frontend_files",
         "checksums_ok",
         "signature",
         "signature_ok",
@@ -209,6 +333,7 @@ def test_verify_unsigned_archive_json_and_human(tmp_path):
         "package_id": "acme-demo",
         "version": "0.1.0",
         "files": 3,
+        "frontend_files": 0,
         "checksums_ok": True,
         "signature": "none",
         "signature_ok": None,
@@ -425,6 +550,158 @@ def test_bad_manifest_and_missing_input_codes(tmp_path):
     assert not output.exists()
 
 
+def test_build_with_frontend_dir_includes_frontend_entries(tmp_path):
+    package = _make_package(tmp_path / "pkg")
+    frontend = _make_frontend(tmp_path / "frontend-build")
+    output = tmp_path / "unified.xadminpkg"
+    second = tmp_path / "unified-second.xadminpkg"
+
+    code, stdout, stderr = _run(
+        "package", "build", str(package), "--output", str(output), "--frontend-dir", str(frontend), "--json"
+    )
+    assert code == 0, stderr
+    payload = json.loads(stdout)
+    assert payload["ok"] is True
+    assert payload["files"] == 3
+    assert payload["frontend"] is True
+    assert payload["frontend_files"] == 4
+
+    with zipfile.ZipFile(output) as archive:
+        names = sorted(archive.namelist())
+        expected_frontend = [
+            "frontend/entry.js",
+            "frontend/locales/zh-CN.json",
+            "frontend/styles.css",
+            "frontend/xadmin.extension.json",
+        ]
+        assert [name for name in names if name.startswith("frontend/")] == expected_frontend
+        checksums = archive.read("checksums.txt").decode("utf-8")
+        recorded = [line.split("  ", 1)[1] for line in checksums.strip().splitlines()]
+        assert set(expected_frontend) <= set(recorded)
+        sbom = json.loads(archive.read("sbom.json").decode("utf-8"))
+        sbom_paths = [item["path"] for item in sbom["files"]]
+        assert set(expected_frontend) <= set(sbom_paths)
+        assert archive.read("frontend/entry.js") == FRONTEND_ASSETS["entry.js"]
+        entry_item = next(item for item in sbom["files"] if item["path"] == "frontend/entry.js")
+        assert entry_item["sha256"] == hashlib.sha256(FRONTEND_ASSETS["entry.js"]).hexdigest()
+        assert entry_item["size"] == len(FRONTEND_ASSETS["entry.js"])
+        assert archive.read("frontend/xadmin.extension.json") == (frontend / "xadmin.extension.json").read_bytes()
+
+    verified = verify_archive(output, policy="allow-unsigned")
+    assert verified.problems == ()
+    assert verified.checksums_ok is True
+    assert verified.files == 3
+    assert verified.frontend_files == 4
+
+    code, stdout, _stderr = _run("package", "verify", str(output), "--json")
+    assert code == 0
+    assert json.loads(stdout)["ok"] is True
+
+    manifest = load_package_manifest(package)
+    direct, problems = build_archive(manifest, frontend_dir=frontend)
+    assert problems == [] and direct is not None
+    assert direct.files == 3
+    assert direct.frontend is True
+    assert direct.frontend_files == 4
+
+    code, _stdout, stderr = _run(
+        "package", "build", str(package), "--output", str(second), "--frontend-dir", str(frontend), "--json"
+    )
+    assert code == 0, stderr
+    assert output.read_bytes() == second.read_bytes()
+
+
+def test_build_frontend_dir_invalid_reports_401(tmp_path):
+    package = _make_package(tmp_path / "pkg")
+    output = tmp_path / "demo.xadminpkg"
+
+    code, stdout, _stderr = _run(
+        "package",
+        "build",
+        str(package),
+        "--output",
+        str(output),
+        "--frontend-dir",
+        str(tmp_path / "missing-frontend"),
+        "--json",
+    )
+    assert code == 1
+    assert json.loads(stdout)["problems"][0]["code"] == "XADM-PKG-401"
+    assert not output.exists()
+
+    no_manifest = tmp_path / "no-manifest"
+    no_manifest.mkdir()
+    (no_manifest / "entry.js").write_text("x", encoding="utf-8")
+    code, stdout, _stderr = _run(
+        "package", "build", str(package), "--output", str(output), "--frontend-dir", str(no_manifest), "--json"
+    )
+    assert code == 1
+    payload = json.loads(stdout)
+    assert payload["ok"] is False
+    assert payload["problems"][0]["code"] == "XADM-PKG-401"
+    assert "xadmin.extension.json" in payload["problems"][0]["message"]
+    assert not output.exists()
+
+
+def test_build_frontend_skips_symlinks_hidden_and_excluded(tmp_path):
+    package = _make_package(tmp_path / "pkg")
+    frontend = _make_frontend(tmp_path / "frontend-build")
+    outside = tmp_path / "outside.js"
+    outside.write_text("outside", encoding="utf-8")
+    (frontend / "link.js").symlink_to(outside)
+    (frontend / ".hidden").write_text("hidden", encoding="utf-8")
+    (frontend / ".cache").mkdir()
+    (frontend / ".cache" / "data.json").write_text("{}", encoding="utf-8")
+    (frontend / "__pycache__").mkdir()
+    (frontend / "__pycache__" / "entry.pyc").write_bytes(b"cache")
+    (frontend / "node_modules").mkdir()
+    (frontend / "node_modules" / "pkg.js").write_text("x", encoding="utf-8")
+    (frontend / ".DS_Store").write_bytes(b"ds")
+    output = tmp_path / "skipped.xadminpkg"
+
+    code, stdout, stderr = _run(
+        "package", "build", str(package), "--output", str(output), "--frontend-dir", str(frontend), "--json"
+    )
+    assert code == 0, stderr
+    assert json.loads(stdout)["frontend_files"] == 4
+    with zipfile.ZipFile(output) as archive:
+        frontend_names = [name for name in archive.namelist() if name.startswith("frontend/")]
+    assert frontend_names == [
+        "frontend/entry.js",
+        "frontend/locales/zh-CN.json",
+        "frontend/styles.css",
+        "frontend/xadmin.extension.json",
+    ]
+    assert verify_archive(output, policy="allow-unsigned").problems == ()
+
+
+def test_verify_rejects_tampered_frontend_entry(tmp_path):
+    package = _make_package(tmp_path / "pkg")
+    frontend = _make_frontend(tmp_path / "frontend-build")
+    output = tmp_path / "unified.xadminpkg"
+    code, _stdout, stderr = _run(
+        "package", "build", str(package), "--output", str(output), "--frontend-dir", str(frontend), "--json"
+    )
+    assert code == 0, stderr
+
+    tampered = _rewrite_zip(
+        output,
+        tmp_path / "tampered.xadminpkg",
+        lambda entries: entries.__setitem__("frontend/entry.js", b"export default {evil: true};"),
+    )
+    verified = verify_archive(tampered, policy="allow-unsigned")
+    assert verified.checksums_ok is False
+    codes = {item.code for item in verified.problems}
+    assert "XADM-PKG-402" in codes
+    assert any("frontend/entry.js" in item.message for item in verified.problems)
+
+    code, stdout, _stderr = _run("package", "verify", str(tampered), "--json")
+    assert code == 1
+    payload = json.loads(stdout)
+    assert payload["ok"] is False
+    assert "XADM-PKG-402" in {item["code"] for item in payload["problems"]}
+
+
 def test_build_human_summary_and_write_failure(tmp_path):
     package = _make_package(tmp_path / "pkg")
     output = tmp_path / "demo.xadminpkg"
@@ -443,3 +720,184 @@ def test_build_human_summary_and_write_failure(tmp_path):
     assert code == 1
     assert json.loads(stdout)["problems"][0]["code"] == "XADM-PKG-001"
     assert "XADM-PKG-001" in stderr
+
+
+def test_sbom_prefers_lockfiles_over_declared_dependencies(tmp_path):
+    from devtools.services.xadmin_cli.package_sbom import collect_dependency_sbom
+
+    root = tmp_path / "pkg"
+    root.mkdir()
+    (root / "pyproject.toml").write_text(
+        '[project]\nname = "acme-demo"\ndependencies = ["django>=6.0"]\n', encoding="utf-8"
+    )
+    (root / "uv.lock").write_text(
+        'version = 1\n\n[[package]]\nname = "acme-demo"\nversion = "0.1.0"\n\n'
+        '[[package]]\nname = "django"\nversion = "6.0.1"\n\n'
+        '[[package]]\nname = "requests"\nversion = "2.32.3"\n',
+        encoding="utf-8",
+    )
+    (root / "package.json").write_text(
+        json.dumps({"name": "acme-demo", "dependencies": {"vue": "^3.5.0"}}), encoding="utf-8"
+    )
+    (root / "pnpm-lock.yaml").write_text(
+        "lockfileVersion: '9.0'\nimporters:\n  .:\n    dependencies:\n      vue:\n"
+        "        specifier: ^3.5.0\n        version: 3.5.13\n"
+        "packages:\n  /vue@3.5.13:\n    resolution: {integrity: sha512-x}\n"
+        "  /@scope/pkg@1.2.3:\n    resolution: {integrity: sha512-y}\n",
+        encoding="utf-8",
+    )
+
+    entries = collect_dependency_sbom(root)
+    python_entries = [item for item in entries if item["ecosystem"] == "python"]
+    assert python_entries == [
+        {
+            "ecosystem": "python",
+            "name": "django",
+            "version": "6.0.1",
+            "requirement": "==6.0.1",
+            "source": "uv.lock",
+            "resolved": True,
+        },
+        {
+            "ecosystem": "python",
+            "name": "requests",
+            "version": "2.32.3",
+            "requirement": "==2.32.3",
+            "source": "uv.lock",
+            "resolved": True,
+        },
+    ]
+    npm_entries = [item for item in entries if item["ecosystem"] == "npm"]
+    assert {(item["name"], item["version"], item["source"], item["resolved"]) for item in npm_entries} == {
+        ("vue", "3.5.13", "pnpm-lock.yaml", True),
+        ("@scope/pkg", "1.2.3", "pnpm-lock.yaml", True),
+    }
+    vue = next(item for item in npm_entries if item["name"] == "vue")
+    assert vue["requirement"] == "^3.5.0"
+
+
+def test_sbom_parses_package_lock_json_and_falls_back(tmp_path):
+    from devtools.services.xadmin_cli.package_sbom import collect_dependency_sbom
+
+    root = tmp_path / "pkg"
+    root.mkdir()
+    (root / "package.json").write_text(json.dumps({"dependencies": {"vue": "^3.5.0"}}), encoding="utf-8")
+    (root / "package-lock.json").write_text(
+        json.dumps(
+            {
+                "lockfileVersion": 3,
+                "packages": {
+                    "": {"name": "acme-demo", "version": "0.1.0"},
+                    "node_modules/vue": {"version": "3.5.13"},
+                    "node_modules/@scope/pkg": {"version": "1.2.3"},
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    assert collect_dependency_sbom(root) == [
+        {
+            "ecosystem": "npm",
+            "name": "@scope/pkg",
+            "version": "1.2.3",
+            "requirement": "==1.2.3",
+            "source": "package-lock.json",
+            "resolved": True,
+        },
+        {
+            "ecosystem": "npm",
+            "name": "vue",
+            "version": "3.5.13",
+            "requirement": "==3.5.13",
+            "source": "package-lock.json",
+            "resolved": True,
+        },
+    ]
+
+    fallback = tmp_path / "fallback"
+    fallback.mkdir()
+    (fallback / "pyproject.toml").write_text(
+        '[project]\nname = "acme"\ndependencies = ["django>=6.0"]\n', encoding="utf-8"
+    )
+    assert collect_dependency_sbom(fallback) == [
+        {
+            "ecosystem": "python",
+            "name": "django",
+            "version": "",
+            "requirement": "django>=6.0",
+            "source": "pyproject.toml",
+            "resolved": False,
+        }
+    ]
+
+
+def test_dependency_audit_disabled_and_no_tools_are_skipped(tmp_path, monkeypatch):
+    from devtools.services.xadmin_cli import package_sbom
+
+    monkeypatch.delenv("XADMIN_PACKAGE_AUDIT", raising=False)
+    assert package_sbom.run_dependency_audit(tmp_path) == {"status": "skipped", "tools": [], "findings": []}
+    monkeypatch.setenv("XADMIN_PACKAGE_AUDIT", "1")
+    monkeypatch.setattr(package_sbom.shutil, "which", lambda name: None)
+    assert package_sbom.run_dependency_audit(tmp_path) == {"status": "skipped", "tools": [], "findings": []}
+
+
+def test_dependency_audit_reports_vulnerable_and_parse_failures(tmp_path, monkeypatch):
+    from devtools.services.xadmin_cli import package_sbom
+
+    monkeypatch.setenv("XADMIN_PACKAGE_AUDIT", "true")
+    monkeypatch.setattr(package_sbom.shutil, "which", lambda name: f"/usr/bin/{name}")
+    calls: list[list[str]] = []
+
+    def fake_run(command, root):
+        calls.append(list(command))
+        if command[0] == "pip-audit":
+            return "ok", {
+                "dependencies": [{"name": "django", "version": "6.0.0", "vulns": [{"id": "CVE-1", "description": "x"}]}]
+            }
+        return "ok", {"vulnerabilities": {"vue": {"severity": "high", "range": "<3.5"}}}
+
+    monkeypatch.setattr(package_sbom, "_run_audit_command", fake_run)
+    (tmp_path / "package.json").write_text("{}", encoding="utf-8")
+    result = package_sbom.run_dependency_audit(tmp_path)
+    assert result["status"] == "vulnerable"
+    assert result["tools"] == ["pip-audit", "npm"]
+    assert {item["id"] for item in result["findings"]} == {"CVE-1", "high"}
+    assert calls == [["pip-audit", "-f", "json"], ["npm", "audit", "--json", "--omit=dev"]]
+
+    monkeypatch.setattr(package_sbom, "_run_audit_command", lambda command, root: ("skipped", None))
+    assert package_sbom.run_dependency_audit(tmp_path) == {
+        "status": "skipped",
+        "tools": ["pip-audit", "npm"],
+        "findings": [],
+    }
+
+
+def test_build_audit_vulnerable_is_recorded_and_strict_blocks(tmp_path, monkeypatch):
+    from devtools.services.xadmin_cli import package_archive
+
+    package = _make_package(tmp_path / "pkg")
+    audit_payload = {
+        "status": "vulnerable",
+        "tools": ["pip-audit"],
+        "findings": [{"tool": "pip-audit", "name": "django", "version": "6.0.0", "id": "CVE-1", "detail": "x"}],
+    }
+    monkeypatch.setattr(package_archive, "run_dependency_audit", lambda root, enabled=None: audit_payload)
+    monkeypatch.setenv("XADMIN_PACKAGE_AUDIT_STRICT", "1")
+    output = tmp_path / "blocked.xadminpkg"
+
+    code, stdout, _stderr = _run("package", "build", str(package), "--output", str(output), "--json")
+    assert code == 1
+    payload = json.loads(stdout)
+    assert payload["ok"] is False
+    assert payload["problems"][0]["code"] == "XADM-PKG-405"
+    assert "依赖漏洞扫描发现 1 项漏洞" in payload["problems"][0]["message"]
+    assert not output.exists()
+
+    monkeypatch.delenv("XADMIN_PACKAGE_AUDIT_STRICT", raising=False)
+    code, stdout, stderr = _run("package", "build", str(package), "--output", str(output), "--json")
+    assert code == 0, stderr
+    payload = json.loads(stdout)
+    assert payload["audit"] == audit_payload
+    with zipfile.ZipFile(output) as archive:
+        sbom = json.loads(archive.read("sbom.json").decode("utf-8"))
+    assert sbom["audit"] == audit_payload

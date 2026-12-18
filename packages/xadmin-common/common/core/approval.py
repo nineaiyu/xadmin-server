@@ -20,7 +20,7 @@ import functools
 from collections.abc import Callable
 from typing import Any, TypeVar, cast
 
-from common.contracts import process_approval
+import common.contracts as contracts
 from common.utils import get_logger
 
 logger = get_logger(__name__)
@@ -40,7 +40,7 @@ class ApprovalRequired:
         @functools.wraps(func)
         def wrapper(view_instance: Any, request: Any, *args: Any, **kwargs: Any) -> Any:
             if self.enabled:
-                response = process_approval(view_instance, request)
+                response = contracts.process_approval(view_instance, request)
                 if response is not None:
                     return response
             return func(view_instance, request, *args, **kwargs)

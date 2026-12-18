@@ -1,0 +1,171 @@
+#!/usr/bin/env python
+# -*- coding:utf-8 -*-
+"""领域事件出箱运维命令：``xadmin_outbox <list|dispatch|dead-letters|replay>``.
+
+用法::
+
+    python manage.py xadmin_outbox list --status pending --limit 50 --json
+    python manage.py xadmin_outbox dispatch --limit 100 --json
+    python manage.py xadmin_outbox dispatch --loop --interval 5 --limit 100
+    python manage.py xadmin_outbox dispatch --loop --interval 5 --json
+    python manage.py xadmin_outbox dead-letters --limit 100 --json
+    python manage.py xadmin_outbox replay <event_id> --json
+
+``--json`` 时 stdout 只输出一个 JSON 文档，诊断错误走 stderr（退出码 1）；
+``dispatch --loop --json`` 每轮输出一行 JSON，收到 SIGINT / Ctrl-C 后干净退出。
+"""
+
+from __future__ import annotations
+
+import json
+import time
+from typing import Any
+
+from django.core.management.base import BaseCommand, CommandError
+
+from devtools.services import event_outbox as outbox
+
+_STATUS_CHOICES = ("pending", "processing", "delivered", "dead")
+_ACTIONS = ("list", "dispatch", "dead-letters", "replay")
+_TOTAL_KEYS = ("claimed", "delivered", "failed", "dead")
+
+
+class Command(BaseCommand):
+    help = "领域事件出箱运维：list / dispatch / dead-letters / replay"
+
+    def add_arguments(self, parser: Any) -> None:
+        parser.add_argument("action", choices=_ACTIONS, help="子动作")
+        parser.add_argument("event_id", nargs="?", default="", help="replay 目标事件 ID")
+        parser.add_argument("--status", choices=_STATUS_CHOICES, default=None, help="list 状态过滤")
+        parser.add_argument("--limit", type=int, default=100, help="返回 / 投递条数上限")
+        parser.add_argument("--json", action="store_true", dest="json", help="stdout 输出单个 JSON")
+        parser.add_argument("--loop", action="store_true", help="dispatch 循环模式（按 --interval 持续投递）")
+        parser.add_argument("--interval", type=float, default=5.0, help="dispatch 循环间隔秒数（默认 5）")
+
+    def _write(self, payload: dict[str, Any], lines: list[str], *, as_json: bool) -> None:
+        if as_json:
+            self.stdout.write(json.dumps(payload, ensure_ascii=False, default=str))
+            return
+        for line in lines:
+            self.stdout.write(line)
+
+    def _render_rows(self, payload: dict[str, Any]) -> list[str]:
+        items = payload.get("items", [])
+        if not items:
+            return ["(empty)"]
+        lines: list[str] = []
+        for item in items:
+            suffix = f"  error={str(item['last_error'])[:120]}" if item.get("last_error") else ""
+            lines.append(
+                f"{item['event_id']}  {item['status']}  {item['name']}  "
+                f"attempts={item['attempts']}/{item['max_attempts']}{suffix}"
+            )
+        return lines
+
+    def _handle_replay(self, event_id: str, *, as_json: bool) -> None:
+        if not event_id:
+            message = "缺少 event_id"
+            self._write({"ok": False, "error": message}, [message], as_json=as_json)
+            raise CommandError(message)
+        replayed = outbox.replay_dead_letter(event_id)
+        if not replayed:
+            message = "死信不存在或状态不是 dead"
+            payload: dict[str, Any] = {"ok": False, "event_id": event_id, "replayed": False, "error": message}
+            self._write(payload, [message], as_json=as_json)
+            raise CommandError(message)
+        payload = {"ok": True, "event_id": event_id, "replayed": True}
+        self._write(payload, [f"replayed: {event_id}"], as_json=as_json)
+
+    def _handle_dispatch(self, limit: int, *, as_json: bool) -> None:
+        stats = outbox.dispatch_outbox(limit=limit)
+        lines = [
+            f"claimed={stats['claimed']} delivered={stats['delivered']} failed={stats['failed']} dead={stats['dead']}"
+        ]
+        if stats.get("disabled"):
+            lines.append("事件出箱已关闭（XADMIN_EVENT_OUTBOX_ENABLED=0）")
+        self._write(stats, lines, as_json=as_json)
+        if not stats.get("ok"):
+            raise CommandError("领域事件出箱分派失败")
+
+    def _flush(self) -> None:
+        flush = getattr(self.stdout, "flush", None)
+        if callable(flush):
+            flush()
+
+    def _handle_dispatch_loop(self, limit: int, interval: float, *, as_json: bool) -> None:
+        """循环投递（独立调度，不依赖 web watcher）；SIGINT / KeyboardInterrupt 干净退出。"""
+
+        iterations = 0
+        stopped = False
+        totals = dict.fromkeys(_TOTAL_KEYS, 0)
+        sleep_seconds = max(float(interval), 0.0)
+        try:
+            while True:
+                stats = outbox.dispatch_outbox(limit=limit)
+                iterations += 1
+                for key in _TOTAL_KEYS:
+                    totals[key] += int(stats.get(key, 0) or 0)
+                if as_json:
+                    self.stdout.write(json.dumps(stats, ensure_ascii=False, default=str))
+                else:
+                    line = (
+                        f"[{iterations}] claimed={stats.get('claimed', 0)} delivered={stats.get('delivered', 0)} "
+                        f"failed={stats.get('failed', 0)} dead={stats.get('dead', 0)}"
+                    )
+                    if stats.get("disabled"):
+                        line += "（事件出箱已关闭）"
+                    self.stdout.write(line)
+                self._flush()
+                if stats.get("disabled"):
+                    break
+                time.sleep(sleep_seconds)
+        except KeyboardInterrupt:
+            stopped = True
+        summary = {
+            "ok": True,
+            "loop": True,
+            "iterations": iterations,
+            "stopped": stopped,
+            "interval": sleep_seconds,
+            "totals": totals,
+        }
+        if as_json:
+            self.stdout.write(json.dumps(summary, ensure_ascii=False, default=str))
+        else:
+            self.stdout.write(
+                f"loop stopped: iterations={iterations} claimed={totals['claimed']} "
+                f"delivered={totals['delivered']} failed={totals['failed']} dead={totals['dead']}"
+            )
+        self._flush()
+
+    def handle(self, *args: Any, **options: Any) -> None:
+        action = options["action"]
+        as_json = bool(options.get("json"))
+        limit = max(int(options.get("limit") or 100), 0)
+        event_id = str(options.get("event_id") or "").strip()
+        try:
+            if action == "list":
+                items = outbox.list_outbox(status=options.get("status"), limit=limit)
+                payload = {"ok": True, "items": items, "count": len(items)}
+                self._write(payload, self._render_rows(payload), as_json=as_json)
+                return
+            if action == "dead-letters":
+                items = outbox.list_dead_letters(limit=limit)
+                payload = {"ok": True, "items": items, "count": len(items)}
+                self._write(payload, self._render_rows(payload), as_json=as_json)
+                return
+            if action == "dispatch":
+                if options.get("loop"):
+                    self._handle_dispatch_loop(limit, float(options.get("interval") or 5.0), as_json=as_json)
+                else:
+                    self._handle_dispatch(limit, as_json=as_json)
+                return
+            if action == "replay":
+                self._handle_replay(event_id, as_json=as_json)
+                return
+        except CommandError:
+            raise
+        except Exception as exc:  # noqa: BLE001 命令边界：结构化错误并转为命令失败退出码
+            message = f"{type(exc).__name__}: {exc}"
+            self._write({"ok": False, "error": message}, [message], as_json=as_json)
+            raise CommandError(message) from exc

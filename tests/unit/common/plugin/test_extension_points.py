@@ -415,6 +415,34 @@ class TestCall:
         assert report.failures[0].error_type == "TimeoutError"
         assert report.failures[0].contribution_id == "sandbox.slow"
 
+    def test_executor_receives_contribution_id_only_when_accepted(self, registry):
+        registry.register(POINT, "alpha", lambda value: value + 1, priority=2)
+        registry.register(POINT, "beta", lambda value: value * 2, priority=1)
+        seen = []
+
+        def executor(provider, *args, contribution_id="", **kwargs):
+            seen.append(contribution_id)
+            return provider(*args, **kwargs)
+
+        assert registry.call(POINT, 1, executor=executor).results == (2, 2)
+        assert seen == ["alpha", "beta"]
+        seen.clear()
+        assert registry.call_first(POINT, 1, executor=executor) == 2
+        assert seen == ["alpha"]
+        seen.clear()
+        value, _report = registry.chain(POINT, 1, executor=executor)
+        assert value == 4
+        assert seen == ["alpha", "beta"]
+
+        legacy_calls = []
+
+        def legacy_executor(provider, *args, **kwargs):
+            legacy_calls.append(provider(*args, **kwargs))
+            return legacy_calls[-1]
+
+        assert registry.call(POINT, 2, executor=legacy_executor).results == (3, 4)
+        assert legacy_calls == [3, 4]
+
     def test_call_or_raise(self, registry):
         registry.register(POINT, "good", lambda: "ok")
         report = registry.call_or_raise(POINT)

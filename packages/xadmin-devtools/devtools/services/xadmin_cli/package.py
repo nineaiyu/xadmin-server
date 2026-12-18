@@ -30,6 +30,7 @@ from common.plugin_sdk import PLUGIN_SDK_VERSION
 from ..package_deep_check import check_package_deep, find_package_matches
 from .output import CliResult, format_problem, format_table, problem_to_dict, problems_to_error_lines
 from .package_create import run_create
+from .package_grants import run_grant, run_grants, run_revoke
 
 
 def _resolve_host(options: dict[str, Any]) -> str:
@@ -176,7 +177,9 @@ def run_show(options: dict[str, Any]) -> CliResult:
     return result
 
 
-def _validate_single_path(raw_path: str, host: str, *, deep: bool = False) -> tuple[list[Problem], int]:
+def _validate_single_path(
+    raw_path: str, host: str, *, deep: bool = False, strict: bool = False
+) -> tuple[list[Problem], int]:
     try:
         manifest = load_package_manifest(raw_path)
     except PackageManifestError as exc:
@@ -194,16 +197,18 @@ def _validate_single_path(raw_path: str, host: str, *, deep: bool = False) -> tu
         for problem in problems
     ]
     if deep:
-        mapped.extend(check_package_deep(manifest))
+        mapped.extend(check_package_deep(manifest, strict=strict))
     return mapped, 1
 
 
 def run_validate(options: dict[str, Any]) -> CliResult:
     host = _resolve_host(options)
     raw_path = options.get("path")
-    deep = bool(options.get("deep"))
+    # 深度校验默认严格（含函数/类内延迟导入）；--strict 单独使用时同样隐含 --deep
+    deep = bool(options.get("deep") or options.get("strict"))
+    strict = bool(options.get("strict") or deep)
     if raw_path:
-        problems, checked = _validate_single_path(str(raw_path), host, deep=deep)
+        problems, checked = _validate_single_path(str(raw_path), host, deep=deep, strict=strict)
         target_label = str(raw_path)
     else:
         records = discover_package_records()
@@ -474,6 +479,9 @@ _HANDLERS: dict[str, Callable[[dict[str, Any]], CliResult]] = {
     "remove": run_remove,
     "purge": run_purge,
     "restore": run_restore,
+    "grant": run_grant,
+    "revoke": run_revoke,
+    "grants": run_grants,
 }
 
 

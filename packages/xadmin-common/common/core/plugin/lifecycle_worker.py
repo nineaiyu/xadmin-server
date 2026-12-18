@@ -19,7 +19,6 @@ import os
 import queue
 import signal
 import subprocess
-import sys
 import threading
 import time
 from collections import deque
@@ -31,12 +30,29 @@ from common.core.plugin.lifecycle_host_protocol import (
     build_host_call_response,
     encode_host_call_response,
 )
+from common.core.plugin.lifecycle_worker_env import (
+    WORKER_DATA_DIR_ROOT_ENV as WORKER_DATA_DIR_ROOT_ENV,
+)
+from common.core.plugin.lifecycle_worker_env import (
+    WORKER_ISOLATION_ENV as WORKER_ISOLATION_ENV,
+)
+from common.core.plugin.lifecycle_worker_env import (
+    WORKER_SCRIPT as WORKER_SCRIPT,
+)
+from common.core.plugin.lifecycle_worker_env import (
+    WORKER_WRAPPER_ENV as WORKER_WRAPPER_ENV,
+)
+from common.core.plugin.lifecycle_worker_env import (
+    _worker_command,
+    _worker_env,
+)
 from common.core.plugin.sandbox import SandboxPolicy, SandboxResult
 
-#: worker 服务端脚本路径
-WORKER_SCRIPT = Path(__file__).with_name("lifecycle_worker_server.py")
 #: worker 结果运行器标识
 WORKER_RUNNER = "persistent-worker"
+#: worker 默认内存 / CPU 资源上限（清单为 0 时在 load 请求中施加）
+DEFAULT_WORKER_MEMORY_MB = 256
+DEFAULT_WORKER_CPU_SECONDS = 300
 
 
 class PersistentWorkerError(RuntimeError):
@@ -50,17 +66,6 @@ class WorkerTransportError(PersistentWorkerError):
         super().__init__(message)
         self.error_type = error_type
         self.timed_out = timed_out
-
-
-def _worker_env() -> dict[str, str]:
-    env = os.environ.copy()
-    paths: list[str] = []
-    for entry in [*sys.path, *env.get("PYTHONPATH", "").split(os.pathsep)]:
-        if entry and entry not in paths:
-            paths.append(entry)
-    env["PYTHONPATH"] = os.pathsep.join(paths)
-    env["PYTHONIOENCODING"] = "utf-8"
-    return env
 
 
 def _elapsed_ms(start: float) -> float:
@@ -156,12 +161,12 @@ class PersistentPluginWorker:
         cwd = str(module_root) if module_root.is_dir() else None
         try:
             proc = subprocess.Popen(
-                [sys.executable, str(WORKER_SCRIPT)],
+                _worker_command(module_root, self.package_id),
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 cwd=cwd,
-                env=_worker_env(),
+                env=_worker_env(module_root, self.package_id),
                 text=True,
                 encoding="utf-8",
                 bufsize=1,
@@ -181,8 +186,8 @@ class PersistentPluginWorker:
                     "op": "load",
                     "moduleFile": str(module_file),
                     "moduleRoot": str(module_root),
-                    "memoryMb": self._policy.memory_mb,
-                    "cpuSeconds": self._policy.cpu_seconds,
+                    "memoryMb": self._policy.memory_mb or DEFAULT_WORKER_MEMORY_MB,
+                    "cpuSeconds": self._policy.cpu_seconds or DEFAULT_WORKER_CPU_SECONDS,
                 },
                 timeout_ms=self._policy.timeout_ms,
             )

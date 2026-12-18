@@ -7,8 +7,9 @@
 - ``GET  /api/xadmin/plugins`` 列表（``id`` / ``version`` / ``state`` / ``enabled`` /
   ``path`` / ``error`` 等，附 ``order`` 与宿主问题）；
 - ``GET  /api/xadmin/plugins/health`` 健康摘要（计数 / 轮询 / 管理器健康）；
+- ``GET  /api/xadmin/plugins/routes`` 运行时插件路由表（只读快照）；
 - ``GET  /api/xadmin/plugins/<id>`` 单插件状态与扩展贡献；
-- ``POST /api/xadmin/plugins/<id>/enable|disable|reload|rollback`` 启停 / 热重载 / 回滚上一版本；
+- ``POST /api/xadmin/plugins/<id>/enable|disable|reload|rollback|remove`` 启停 / 热重载 / 回滚上一版本 / 卸载；
 - ``POST /api/xadmin/plugins/install`` 上传 ``.xadminpkg`` 安装（可选 ``enable`` / ``force``）；
 - ``POST /api/xadmin/plugins/upgrade`` 上传 ``.xadminpkg`` 升级（保留启用状态）。
 
@@ -35,8 +36,11 @@ from rest_framework.parsers import MultiPartParser
 from rest_framework.response import Response
 from rest_framework.routers import SimpleRouter
 
+from common.core.package import Problem
+from common.core.plugin.routes import describe_runtime_routes
 from common.core.response import ApiResponse
 from common.swagger.utils import get_default_response_schema
+from devtools.services.plugin_audit import record_plugin_audit
 from devtools.services.plugin_runtime_host import RuntimePluginHost, get_runtime_host
 from devtools.services.plugin_runtime_store import problem_dict
 from devtools.services.trust_store import package_signature_policy, trusted_keys
@@ -93,6 +97,8 @@ def _failure_status(payload: dict[str, Any]) -> int:
     if "XADM-PKG-301" in codes:
         return 404
     if "XADM-PKG-409" in codes:
+        return 409
+    if "XADM-PKG-407" in codes:
         return 409
     return 400
 
@@ -154,6 +160,16 @@ class PluginRuntimeViewSet(viewsets.ViewSet):
         return ApiResponse(data=get_runtime_host().health())
 
     @extend_schema(responses=get_default_response_schema())
+    @action(methods=["get"], detail=False, url_path="routes")  # type: ignore[untyped-decorator]  # 第三方装饰器（celery / django / DRF）无类型存根：函数自身标注完整，此处不因装饰器降级
+    def routes(self, request: Any, *args: Any, **kwargs: Any) -> Any:
+        """运行时插件路由表
+
+        只读返回进程内 runtime 路由表快照（pattern / methods / package / 鉴权与权限点），
+        不加载插件、不改状态。
+        """
+        return ApiResponse(data={"routes": describe_runtime_routes()})
+
+    @extend_schema(responses=get_default_response_schema())
     def retrieve(self, request: Any, *args: Any, **kwargs: Any) -> Any:
         """运行时插件详情
 
@@ -203,6 +219,32 @@ class PluginRuntimeViewSet(viewsets.ViewSet):
         （``XADM-PKG-301``），同步失败会换回原版本后返回失败。
         """
         payload = get_runtime_host().rollback(str(kwargs.get("pk") or ""))
+        return _operation_response(payload)
+
+    @extend_schema(request=None, responses=get_default_response_schema())
+    @action(methods=["post"], detail=True, url_path="remove")  # type: ignore[untyped-decorator]  # 第三方装饰器（celery / django / DRF）无类型存根：函数自身标注完整，此处不因装饰器降级
+    def remove(self, request: Any, *args: Any, **kwargs: Any) -> Any:
+        """卸载运行时插件
+
+        需请求体或查询参数 ``confirm`` 与 package id 精确一致（否则 409 / ``XADM-PKG-407``）；
+        调用 ``RuntimePluginHost.remove_archive`` 删除目录 / 历史 / 启用意图 / 安装记录 / 制品。
+        """
+        package_id = str(kwargs.get("pk") or "")
+        data = request.data if isinstance(request.data, dict) else {}
+        confirm = str(data.get("confirm") or request.query_params.get("confirm") or "")
+        if confirm != package_id:
+            problem = Problem(code="XADM-PKG-407", message=f"卸载插件需要 confirm={package_id}")
+            payload = {
+                "ok": False,
+                "action": "remove",
+                "package_id": package_id,
+                "error": problem.message,
+                "problems": [problem_dict(problem)],
+            }
+            return _operation_response(payload)
+        payload = get_runtime_host().remove_archive(package_id)
+        if payload.get("ok"):
+            record_plugin_audit("remove", package_id, state="removed", detail={"source": "http"})
         return _operation_response(payload)
 
     @extend_schema(request=_INSTALL_REQUEST, responses=get_default_response_schema())

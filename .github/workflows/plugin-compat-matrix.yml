@@ -1,0 +1,61 @@
+name: Plugin compatibility matrix
+
+# 多宿主版本兼容矩阵（夜间 + 手动触发）。
+# 当前以「静态清单校验」为基线：按多个宿主版本分别校验官方包 / 示例 / 模板清单的
+# host 区间、后端 SDK 区间与前端 runtime 扩展清单的 host / sdk 区间；任一宿主版本
+# 出现不兼容问题即阻断。真实「已发布制品 × 宿主版本 × SDK × 第三方样例」的安装级
+# 矩阵需要已发布制品环境（预发布宿主镜像 / 私有索引 / 第三方样例制品），本流水线
+# 预留 host_versions 输入作为预发布宿主版本占位，待制品环境就绪后在同一入口扩展。
+on:
+  workflow_dispatch:
+    inputs:
+      host_versions:
+        description: "待校验宿主版本（逗号分隔，含预发布版本占位）"
+        required: false
+        default: "6.0.0"
+        type: string
+  schedule:
+    # 每日 UTC 18:00（北京时间 02:00）夜间巡检
+    - cron: "0 18 * * *"
+
+permissions:
+  contents: read
+
+jobs:
+  compat-matrix:
+    name: Plugin compat matrix (multi-host)
+    runs-on: ubuntu-latest
+    env:
+      HOST_VERSIONS: ${{ inputs.host_versions || '6.0.0' }}
+      XADMIN_CLIENT_DIR: ${{ github.workspace }}/xadmin-client
+    steps:
+      - name: Checkout server repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Checkout client repository (frontend SDK version source)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: nineaiyu/xadmin-client
+          ref: dev
+          path: xadmin-client
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+
+      - name: Install dependencies
+        # 与 lint.yml 的 mypy job 同参：脚本只需工作区依赖解析清单与前端 SDK 版本事实源
+        run: uv sync --locked --no-install-package mysqlclient
+
+      - name: Run multi-host compatibility matrix
+        # 任一宿主版本校验失败即非零退出并阻断流水线；--json 输出含顶层结果与 matrix 字段
+        run: >-
+          uv run --no-sync python scripts/check_plugin_compat_matrix.py
+          --host-versions "$HOST_VERSIONS"
+          --json

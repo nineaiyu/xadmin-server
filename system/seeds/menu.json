@@ -3477,6 +3477,52 @@
  },
  {
   "model": "system.menu",
+  "pk": "6e2cb019-640a-4ab1-97f9-1ab8771763cd",
+  "fields": {
+   "created_time": "2026-12-18T00:00:00Z",
+   "updated_time": "2026-12-18T00:00:00Z",
+   "description": null,
+   "creator": 1,
+   "modifier": 1,
+   "dept_belong": null,
+   "deleted_at": null,
+   "parent": "402ae34b-1d96-5e11-8c1f-3328f3ecae9f",
+   "menu_type": 2,
+   "name": "remove:SystemCodeGen",
+   "rank": 10109,
+   "path": "api/xadmin/plugins/(?P<pk>[^/.]+)/remove$",
+   "component": null,
+   "is_active": true,
+   "meta": "3828ede1-80b9-49a2-8e14-8c6604fc45b2",
+   "method": "POST",
+   "model": []
+  }
+ },
+ {
+  "model": "system.menu",
+  "pk": "b2e6d7f4-5c4a-4c3e-9a11-7d0f4c2a9e31",
+  "fields": {
+   "created_time": "2026-12-18T00:00:00Z",
+   "updated_time": "2026-12-18T00:00:00Z",
+   "description": null,
+   "creator": 1,
+   "modifier": 1,
+   "dept_belong": null,
+   "deleted_at": null,
+   "parent": "402ae34b-1d96-5e11-8c1f-3328f3ecae9f",
+   "menu_type": 2,
+   "name": "routes:SystemCodeGen",
+   "rank": 10112,
+   "path": "api/xadmin/plugins/routes$",
+   "component": null,
+   "is_active": true,
+   "meta": "c4a9f1b2-6d3e-4f5a-8b22-9e1c7d3f5a42",
+   "method": "GET",
+   "model": []
+  }
+ },
+ {
+  "model": "system.menu",
   "pk": "7bf80f5f-9181-4657-9f33-e390b11d4caf",
   "fields": {
    "created_time": "2026-12-17T00:00:00Z",

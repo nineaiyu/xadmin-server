@@ -4,22 +4,15 @@
 
 - 状态后端解析 :func:`resolve_state_backend`：显式 ``file`` / ``db`` 优先；``auto``
   （或非法值）读取环境变量 ``XADMIN_PLUGIN_RUNTIME_STATE_BACKEND``，仍为 ``auto`` 时
-  探测数据库可用性与控制面数据表是否存在：可用选 ``db``，否则回落 ``file``；显式
-  ``db`` 不可用时抛 :class:`RuntimeError`。
+  探测数据库可用性与控制面数据表是否存在：可用选 ``db``，否则回落 ``file``。
 - 状态读写：``db_read_state`` / ``db_write_state`` / ``db_update_state`` 在
   ``transaction.atomic()`` 内以 ``select_for_update()`` 锁控制面单例行，串行化并发
-  写入；按差异更新 ``RuntimePluginState`` 行（停用只置标志不删行），递增全局代次与
-  受影响行的代次；``db_generation`` 返回全局代次供 watcher 判断是否有新意图；
-  ``db_enabled_map`` 单次查询返回全部状态行的启用映射（列表 / 状态查询批量读取）。
-- 存量迁移：:func:`import_file_state` / :func:`ensure_file_state_imported` 在 DB
-  控制面首次启用时把 ``.runtime-state.json`` 的启用列表一次性导入状态行并置
-  ``RuntimePluginControl.state_imported=True``；DB 已有状态行时只置标记不覆盖。
-- 单写者锁 :func:`control_plane_lock`：基于控制面行的 ``leader_id`` +
-  ``lease_expires_at`` 租约，只在获取 / 释放 / 续租的短事务内持行锁，不在安装 /
-  迁移全程持有数据库事务；获取成功后由后台 daemon 线程周期性续租，退出时停止并
-  释放仍属于自己的租约；租约未过期且持有者不是当前 owner 时等待重试，超时抛
-  :class:`ControlPlaneBusyError`（问题码 ``XADM-PKG-409``）。数据库不可用 / 表缺失
-  时默认安静降级为 no-op（``required=True`` 时抛 ``RuntimeError``）。
+  写入；``db_generation`` 返回全局代次，``db_enabled_map`` 单次查询返回启用映射。
+- 存量迁移：:func:`import_file_state` / :func:`ensure_file_state_imported` 一次性
+  导入 ``.runtime-state.json`` 的启用列表；DB 已有状态行时只置标记不覆盖。
+- 单写者锁 :func:`control_plane_lock`：基于控制面行的租约，只在获取 / 释放 / 续租的
+  短事务内持行锁；不同 owner 超时抛 :class:`ControlPlaneBusyError`（``XADM-PKG-409``）。
+- 控制面服务（授权 / 安装记录 / 生命周期事件 / 激活单写 / 信任策略）在此再导出。
 """
 
 from __future__ import annotations
@@ -35,6 +28,20 @@ from typing import Any
 
 from common.core.package import Problem
 from common.utils import get_logger
+from devtools.services.plugin_control_plane import (
+    claim_activation,
+    get_installation,
+    grant_permissions,
+    list_grants,
+    package_granted_permissions,
+    record_installation,
+    record_lifecycle_event,
+    reset_activation,
+    revoke_permissions,
+    update_installation,
+    upsert_installation,
+)
+from devtools.services.plugin_runtime_activation import bump_control_generation
 from devtools.services.plugin_runtime_store import (
     BACKEND_AUTO,
     BACKEND_DB,
@@ -43,6 +50,31 @@ from devtools.services.plugin_runtime_store import (
     VALID_STATE_BACKENDS,
     normalize_enabled,
 )
+from devtools.services.plugin_trust_policy import (
+    DynamicTrustResolver,
+    build_runtime_permission_policy,
+    host_trust_resolver,
+    runtime_strict_security_enabled,
+)
+
+__all__ = [
+    "DynamicTrustResolver",
+    "build_runtime_permission_policy",
+    "bump_control_generation",
+    "claim_activation",
+    "get_installation",
+    "grant_permissions",
+    "host_trust_resolver",
+    "list_grants",
+    "package_granted_permissions",
+    "record_installation",
+    "record_lifecycle_event",
+    "reset_activation",
+    "revoke_permissions",
+    "runtime_strict_security_enabled",
+    "update_installation",
+    "upsert_installation",
+]
 
 logger = get_logger(__name__)
 

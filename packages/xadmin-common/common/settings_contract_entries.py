@@ -330,6 +330,18 @@ KERNEL_SETTINGS: dict[str, KernelSetting] = {
         default=[],
         consumers=("core/url_inventory.py",),
     ),
+    "XADMIN_DISABLED_EXTENSION_POINTS": KS(
+        "str | list[str]",
+        "扩展点应急旁路禁用清单（逗号/空白分隔字符串或列表；缺省空 = 不禁用）",
+        default=(),
+        consumers=("core/plugin/hub.py",),
+    ),
+    "XADMIN_ENABLED_SENSITIVE_EXTENSION_POINTS": KS(
+        "str | list[str]",
+        "宿主显式开启的敏感扩展点清单（逗号/空白分隔字符串或列表；缺省空 = 全部拒绝）",
+        default=(),
+        consumers=("core/plugin/point_security.py",),
+    ),
     "DB_PREFIX": KS(
         "str",
         "物理表前缀（多环境共库时的表空间隔离；空 = 不加前缀）",

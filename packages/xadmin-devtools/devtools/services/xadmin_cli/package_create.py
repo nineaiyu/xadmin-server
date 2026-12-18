@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import Any
 
@@ -20,6 +21,7 @@ from devtools.services.plugins.package_scaffold import (
 )
 from devtools.services.plugins.request import (
     DEFAULT_HOST,
+    PLUGIN_VERSION,
     Artifact,
     PluginNames,
     ScaffoldError,
@@ -39,6 +41,18 @@ from .output import CliResult, problem_to_dict, problems_to_error_lines
 WARNING_MISSING_FRONTEND = (
     "未找到前端仓库根（--frontend-root / XADMIN_CLIENT_DIR / 同级 xadmin-client），本次只生成后端包"
 )
+#: 显式生成受信 inprocess 沙箱声明的等价环境变量（--trusted-inprocess 未接入 parser 时可用）
+TRUSTED_INPROCESS_ENV = "XADMIN_PACKAGE_TRUSTED_INPROCESS"
+_TRUE_VALUES = frozenset({"1", "true", "yes", "on"})
+
+
+def _trusted_inprocess(options: dict[str, Any]) -> bool:
+    """是否显式请求受信 inprocess 模板（默认关闭 → 第三方模板默认 subprocess 安全模式）。"""
+
+    if options.get("trusted_inprocess"):
+        return True
+    raw = os.environ.get(TRUSTED_INPROCESS_ENV, "").strip().lower()
+    return raw in _TRUE_VALUES
 
 
 def _payload(
@@ -85,6 +99,10 @@ def _resolve_template_frontend(options: dict[str, Any], template: str) -> tuple[
 
     if template in ("backend", "adapter"):
         return None, False, None
+    if template == "fullstack-runtime":
+        if options.get("no_frontend"):
+            raise ScaffoldError("fullstack-runtime 模板自带独立前端源码，不能与 --no-frontend 同时使用")
+        return None, True, None
     if template == "widget":
         if options.get("no_frontend"):
             raise ScaffoldError("widget 模板需要前端仓库根，不能与 --no-frontend 同时使用")
@@ -113,6 +131,7 @@ def _build_request(options: dict[str, Any], names: PluginNames) -> tuple[Scaffol
         with_frontend=with_frontend,
         with_demo_model=bool(options.get("with_demo_model")),
         template=template,
+        trusted_inprocess=_trusted_inprocess(options),
     )
     return request, warning
 
@@ -120,11 +139,14 @@ def _build_request(options: dict[str, Any], names: PluginNames) -> tuple[Scaffol
 def _plan_lines(request: ScaffoldRequest, artifacts: list[Artifact], manifest_file: Path) -> list[str]:
     names = request.names
     page_dir = frontend_page_dir(request)
+    standalone = request.template == "fullstack-runtime"
+    frontend_label = "独立前端源码" if standalone else "前端页"
+    frontend_value = page_dir if page_dir is not None else "不生成（--no-frontend 或未找到前端仓根）"
     lines = [
         f"[xadmin package create] 包骨架：{names.package}（组件 {names.component} / 前端目录 {names.frontend_dir}）",
         f"  后端包：{request.package_root}",
         f"  清单：{manifest_file}（xadmin.json，schemaVersion 2）",
-        f"  前端页：{page_dir if page_dir is not None else '不生成（--no-frontend 或未找到前端仓根）'}",
+        f"  {frontend_label}：{frontend_value}",
         f"  产物 {len(artifacts)} 个文件：",
     ]
     if request.template:
@@ -135,6 +157,19 @@ def _plan_lines(request: ScaffoldRequest, artifacts: list[Artifact], manifest_fi
 
 def _next_steps_lines(request: ScaffoldRequest) -> list[str]:
     names = request.names
+    if request.template == "fullstack-runtime":
+        out_dir = request.package_root / "dist-ext" / names.frontend_dir / PLUGIN_VERSION
+        archive = request.package_root / f"{names.frontend_dir}-{PLUGIN_VERSION}.xadminpkg"
+        return [
+            "下一步（独立前端源码 + 运行时后端插件）：",
+            f"  1. 深度校验：python manage.py xadmin package validate {request.package_root} --deep --json",
+            f"  2. 构建独立前端扩展：cd {request.package_root} && xadmin-ext frontend --out dist-ext",
+            f"  3. 打包一体离线包：python manage.py xadmin package build {request.package_root} "
+            f"--frontend-dir {out_dir} --output {archive} --force",
+            f"  4. 安装并启用：python manage.py xadmin runtime install {archive} --enable --json",
+            f"  5. 严格权限模式：python manage.py xadmin package grant {names.package} extension.register",
+            f"  另：python manage.py xadmin dev {request.package_root} --once --json",
+        ]
     lines = [
         "下一步：",
         f"  1. python manage.py xadmin package install {request.package_root}",

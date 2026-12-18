@@ -3,7 +3,7 @@
   "id": "acme-demo",
   "name": "Acme Demo",
   "version": "1.0.0",
-  "host": ">=5.1,<6",
+  "host": ">=6.0,<7",
   "sdk": "^1",
   "entry": "entry.js",
   "styles": [
@@ -14,7 +14,7 @@
     "en": "locales/en.json"
   },
   "files": {
-    "entry.js": "554eb15870eed9246fedba8ae5675c54d7d0e64c0b56fa3008ab6d50c9368488",
+    "entry.js": "1d5c6364968a6b6201eb7d39327a651fa06777ae5922f88225b76a759101bf22",
     "style.css": "71a84744cce38dbed350146258519de7362f700e7c5138178ba054ef2fca9259",
     "locales/zh-CN.json": "a6a176f48f12f80aa01e1ccbc114a8906e5fc830abf75aa3091fb63947ec805c",
     "locales/en.json": "056cbff4318bb0785bdcb301601c25a9e1c16fc8b8b6efc6ffcce7c3cc2a0580"
@@ -22,6 +22,6 @@
   "signature": {
     "algorithm": "ed25519",
     "keyId": "acme-demo",
-    "value": "hOur4uV/DWV4O68LUgd08HMtDiT+D4J5WdFIuXBDTanKjTV897Af/8H1CItlNXUds6wyojWFcEPIjIS59N4PAA=="
+    "value": "UP9JJtUv1IpIjDkYlnxHKrpCq1waktUZn/Il3W0ioP29G7AoDzYZ0529VOaBD+r9QT/PA1TX3+BK3b1mKRQbDg=="
   }
 }

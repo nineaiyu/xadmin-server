@@ -12,7 +12,7 @@ from django.test import RequestFactory
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from common.core.package import PackageManifest, SandboxDeclaration
+from common.core.package import PackageManifest, RuntimeDeclaration, SandboxDeclaration
 from common.core.plugin.context import create_plugin_context
 from common.core.plugin.extension_points import ExtensionPointRegistry, reset_extension_points
 from common.core.plugin.hub import get_extension_hub
@@ -27,6 +27,7 @@ from common.core.plugin.routes import (
     RouteRecord,
     RuntimeRouteError,
     RuntimeRouteRegistry,
+    describe_runtime_routes,
     get_runtime_route_registry,
     reset_runtime_routes,
 )
@@ -34,6 +35,18 @@ from common.core.plugin.standard_points import MENU_PROVIDER_POINT
 from server.middleware import RuntimePluginRouteMiddleware
 
 rf = RequestFactory()
+
+
+class _AuthUser:
+    is_authenticated = True
+
+
+_AUTH_USER = _AuthUser()
+
+
+def _auth(request):
+    request.user = _AUTH_USER
+    return request
 
 
 @pytest.fixture(autouse=True)
@@ -47,7 +60,7 @@ def _clean_runtime_state():
     reset_permission_audit_hooks()
 
 
-def _manifest(package_id="acme_routes", *, permissions=()):
+def _manifest(package_id="acme_routes", *, permissions=(), runtime=None):
     return PackageManifest(
         id=package_id,
         name="Acme Routes",
@@ -55,6 +68,7 @@ def _manifest(package_id="acme_routes", *, permissions=()):
         kind="third-party",
         permissions=tuple(permissions),
         sandbox=SandboxDeclaration(),
+        runtime=runtime or RuntimeDeclaration(),
         root=Path(),
     )
 
@@ -240,7 +254,7 @@ class TestRuntimePluginRouteMiddleware:
             return HttpResponse("fallback")
 
         middleware = RuntimePluginRouteMiddleware(get_response)
-        response = middleware(rf.get("/api/acme/items/1"))
+        response = middleware(_auth(rf.get("/api/acme/items/1")))
         assert response.content == b"fallback"
         assert called == ["/api/acme/items/1"]
 
@@ -253,7 +267,7 @@ class TestRuntimePluginRouteMiddleware:
             package_id="acme",
         )
         middleware = RuntimePluginRouteMiddleware(lambda request: called.append(request) or HttpResponse("fallback"))
-        request = rf.get("/api/acme/items/42")
+        request = _auth(rf.get("/api/acme/items/42"))
         response = middleware(request)
         assert response.status_code == 200
         assert json.loads(response.content) == {"pk": "42", "method": "GET"}
@@ -266,8 +280,8 @@ class TestRuntimePluginRouteMiddleware:
             r"^/api/acme/items/(?P<pk>[^/]+)$", _item_handler, methods=("POST",), package_id="acme"
         )
         middleware = RuntimePluginRouteMiddleware(lambda request: called.append(request.path) or HttpResponse("ok"))
-        assert middleware(rf.get("/api/acme/items/1")).content == b"ok"
-        assert middleware(rf.post("/api/other")).content == b"ok"
+        assert middleware(_auth(rf.get("/api/acme/items/1"))).content == b"ok"
+        assert middleware(_auth(rf.post("/api/other"))).content == b"ok"
         assert called == ["/api/acme/items/1", "/api/other"]
 
     def test_hit_drf_apiview_class_and_as_view(self):
@@ -276,11 +290,11 @@ class TestRuntimePluginRouteMiddleware:
         registry.register(r"^/api/acme/asview/(?P<pk>\d+)$", EchoAPIView.as_view(), methods=("GET",), package_id="acme")
         middleware = RuntimePluginRouteMiddleware(lambda request: HttpResponse("fallback"))
 
-        response = middleware(rf.get("/api/acme/view/7"))
+        response = middleware(_auth(rf.get("/api/acme/view/7")))
         assert response.status_code == 200
         assert json.loads(response.content) == {"pk": "7", "method": "GET"}
 
-        as_view_response = middleware(rf.get("/api/acme/asview/8"))
+        as_view_response = middleware(_auth(rf.get("/api/acme/asview/8")))
         assert as_view_response.status_code == 200
         assert json.loads(as_view_response.content) == {"pk": "8", "method": "GET"}
 
@@ -288,7 +302,7 @@ class TestRuntimePluginRouteMiddleware:
         get_runtime_route_registry().register(r"^/api/acme/bad$", lambda request: {"ok": True}, package_id="acme")
         middleware = RuntimePluginRouteMiddleware(lambda request: HttpResponse("fallback"))
         with pytest.raises(TypeError, match="HttpResponse"):
-            middleware(rf.get("/api/acme/bad"))
+            middleware(_auth(rf.get("/api/acme/bad")))
 
     def test_handler_exception_is_not_swallowed(self):
         def broken(request):
@@ -297,7 +311,36 @@ class TestRuntimePluginRouteMiddleware:
         get_runtime_route_registry().register(r"^/api/acme/broken$", broken, package_id="acme")
         middleware = RuntimePluginRouteMiddleware(lambda request: HttpResponse("fallback"))
         with pytest.raises(RuntimeError, match="handler boom"):
-            middleware(rf.get("/api/acme/broken"))
+            middleware(_auth(rf.get("/api/acme/broken")))
+
+    def test_unauthenticated_request_returns_401(self):
+        called = []
+        get_runtime_route_registry().register(
+            r"^/api/xadmin-ext/acme/items$", _item_handler, methods=("GET",), package_id="acme"
+        )
+        middleware = RuntimePluginRouteMiddleware(lambda request: called.append(request) or HttpResponse("fallback"))
+        response = middleware(rf.get("/api/xadmin-ext/acme/items"))
+        assert response.status_code == 401
+        assert json.loads(response.content) == {"code": 1001, "detail": "未登录或登录已过期", "data": None}
+        assert called == []
+
+        anonymous = rf.get("/api/xadmin-ext/acme/items")
+        anonymous.user = type("Anonymous", (), {"is_authenticated": False})()
+        anonymous_response = middleware(anonymous)
+        assert anonymous_response.status_code == 401
+        assert called == []
+
+    def test_unauthenticated_async_request_returns_401(self):
+        async def async_get_response(request):
+            return HttpResponse("async-fallback")
+
+        get_runtime_route_registry().register(
+            r"^/api/xadmin-ext/acme/items$", _item_handler, methods=("GET",), package_id="acme"
+        )
+        middleware = RuntimePluginRouteMiddleware(async_get_response)
+        response = asyncio.run(middleware(rf.get("/api/xadmin-ext/acme/items")))
+        assert response.status_code == 401
+        assert json.loads(response.content)["code"] == 1001
 
     def test_async_chain_dispatches_route_and_bypasses_when_miss(self):
         async def async_get_response(request):
@@ -307,10 +350,10 @@ class TestRuntimePluginRouteMiddleware:
             r"^/api/acme/items/(?P<pk>[^/]+)$", _item_handler, methods=("GET",), package_id="acme"
         )
         middleware = RuntimePluginRouteMiddleware(async_get_response)
-        response = asyncio.run(middleware(rf.get("/api/acme/items/9")))
+        response = asyncio.run(middleware(_auth(rf.get("/api/acme/items/9"))))
         assert response.status_code == 200
         assert json.loads(response.content) == {"pk": "9", "method": "GET"}
-        missed = asyncio.run(middleware(rf.get("/api/other")))
+        missed = asyncio.run(middleware(_auth(rf.get("/api/other"))))
         assert missed.content == b"async-fallback"
 
 
@@ -326,28 +369,128 @@ class TestPluginContextRuntimeRoutes:
 
     def test_register_route_and_cleanup_revokes(self):
         context = create_plugin_context(_manifest(permissions=(ROUTE_REGISTER,)))
-        record = context.register_route(
-            r"^/api/acme/hello$", _item_handler, methods=("GET",), name="hello", metadata={"v": 1}
-        )
+        pattern = r"^/api/xadmin-ext/acme_routes/hello$"
+        record = context.register_route(pattern, _item_handler, methods=("GET",), name="hello", metadata={"v": 1})
         assert record.package_id == "acme_routes"
         assert record.name == "hello"
-        assert record.metadata == {"v": 1}
+        assert record.metadata == {"v": 1, "requires_auth": True}
         assert context.registered["routes"] == 1
-        assert get_runtime_route_registry().match("/api/acme/hello", "GET") is not None
+        assert get_runtime_route_registry().match("/api/xadmin-ext/acme_routes/hello", "GET") is not None
 
         assert context.cleanup() == []
         assert get_runtime_route_registry().has_routes() is False
-        assert get_runtime_route_registry().match("/api/acme/hello", "GET") is None
+        assert get_runtime_route_registry().match("/api/xadmin-ext/acme_routes/hello", "GET") is None
+
+    def test_register_route_rejects_non_reserved_prefix(self):
+        context = create_plugin_context(_manifest(permissions=(ROUTE_REGISTER,)))
+        with pytest.raises(RuntimeRouteError, match="宿主保留前缀"):
+            context.register_route(r"^/api/acme/hello$", _item_handler, methods=("GET",))
+        with pytest.raises(RuntimeRouteError, match="宿主保留前缀"):
+            context.register_route(r"^/api/xadmin-ext/other/hello$", _item_handler, methods=("GET",))
+        assert get_runtime_route_registry().has_routes() is False
+        assert context.registered["routes"] == 0
+
+    def test_public_route_requires_manifest_declaration(self):
+        pattern = r"^/api/xadmin-ext/acme_routes/public$"
+        undeclared = create_plugin_context(_manifest(permissions=(ROUTE_REGISTER,)))
+        with pytest.raises(RuntimeRouteError, match="publicRoutes"):
+            undeclared.register_route(pattern, _item_handler, methods=("GET",), metadata={"public": True})
+        assert get_runtime_route_registry().has_routes() is False
+        assert undeclared.registered["routes"] == 0
+
+        runtime = RuntimeDeclaration(public_routes=(r"^/api/xadmin-ext/acme_routes/other$",))
+        mismatched = create_plugin_context(_manifest(permissions=(ROUTE_REGISTER,), runtime=runtime))
+        with pytest.raises(RuntimeRouteError, match="publicRoutes"):
+            mismatched.register_route(pattern, _item_handler, methods=("GET",), metadata={"public": True})
+        assert get_runtime_route_registry().has_routes() is False
+
+    def test_declared_public_route_registers_without_auth(self):
+        pattern = r"^/api/xadmin-ext/acme_routes/public$"
+        runtime = RuntimeDeclaration(public_routes=(pattern,))
+        context = create_plugin_context(_manifest(permissions=(ROUTE_REGISTER,), runtime=runtime))
+        record = context.register_route(pattern, _item_handler, methods=("GET",), metadata={"public": True})
+        assert record.metadata == {"public": True, "requires_auth": False}
+        assert context.registered["routes"] == 1
+        assert get_runtime_route_registry().match("/api/xadmin-ext/acme_routes/public", "GET") is not None
+        assert context.cleanup() == []
+        assert get_runtime_route_registry().has_routes() is False
+
+    def test_register_route_preserves_permission_metadata(self):
+        pattern = r"^/api/xadmin-ext/acme_routes/secret$"
+        context = create_plugin_context(_manifest(permissions=(ROUTE_REGISTER,)))
+        record = context.register_route(
+            pattern, _item_handler, methods=("GET",), metadata={"permission": "view:SystemCodeGen"}
+        )
+        assert record.metadata == {"permission": "view:SystemCodeGen", "requires_auth": True}
+
+    @pytest.mark.parametrize(
+        "metadata",
+        [
+            {"public": "yes"},
+            {"public": 1},
+            {"permission": ""},
+            {"permission": "   "},
+            {"permission": 123},
+        ],
+    )
+    def test_register_route_rejects_invalid_auth_metadata(self, metadata):
+        context = create_plugin_context(_manifest(permissions=(ROUTE_REGISTER,)))
+        with pytest.raises(RuntimeRouteError):
+            context.register_route(r"^/api/xadmin-ext/acme_routes/bad$", _item_handler, metadata=metadata)
+        assert get_runtime_route_registry().has_routes() is False
+        assert context.registered["routes"] == 0
+
+    def test_describe_runtime_routes_snapshot(self):
+        public_pattern = r"^/api/xadmin-ext/acme_routes/public$"
+        secret_pattern = r"^/api/xadmin-ext/acme_routes/secret$"
+        runtime = RuntimeDeclaration(public_routes=(public_pattern,))
+        context = create_plugin_context(_manifest(permissions=(ROUTE_REGISTER,), runtime=runtime))
+        context.register_route(
+            public_pattern, _item_handler, methods=("GET",), name="public", metadata={"public": True}
+        )
+        context.register_route(
+            secret_pattern,
+            _item_handler,
+            methods=("POST",),
+            name="secret",
+            metadata={"permission": "view:SystemCodeGen"},
+        )
+        described = describe_runtime_routes()
+        assert described == [
+            {
+                "pattern": public_pattern,
+                "methods": ["GET"],
+                "package_id": "acme_routes",
+                "name": "public",
+                "requires_auth": False,
+                "public": True,
+                "permission": "",
+                "metadata": {"public": True, "requires_auth": False},
+            },
+            {
+                "pattern": secret_pattern,
+                "methods": ["POST"],
+                "package_id": "acme_routes",
+                "name": "secret",
+                "requires_auth": True,
+                "public": False,
+                "permission": "view:SystemCodeGen",
+                "metadata": {"permission": "view:SystemCodeGen", "requires_auth": True},
+            },
+        ]
+        described[0]["metadata"]["public"] = False
+        assert describe_runtime_routes()[0]["metadata"]["public"] is True
 
     def test_cleanup_does_not_drop_replaced_route(self):
         first = create_plugin_context(_manifest("acme_first", permissions=(ROUTE_REGISTER,)))
-        second = create_plugin_context(_manifest("acme_second", permissions=(ROUTE_REGISTER,)))
-        first.register_route(r"^/api/acme/hello$", _item_handler, methods=("GET",))
+        second = create_plugin_context(_manifest("acme_first", permissions=(ROUTE_REGISTER,)))
+        pattern = r"^/api/xadmin-ext/acme_first/hello$"
+        first.register_route(pattern, _item_handler, methods=("GET",))
         replaced = second.register_route(
-            r"^/api/acme/hello$", lambda request: HttpResponse("second"), methods=("GET",), replace=True
+            pattern, lambda request: HttpResponse("second"), methods=("GET",), replace=True
         )
         assert first.cleanup() == []
-        match = get_runtime_route_registry().match("/api/acme/hello", "GET")
+        match = get_runtime_route_registry().match("/api/xadmin-ext/acme_first/hello", "GET")
         assert match is not None
         assert match.route is replaced
         assert second.cleanup() == []

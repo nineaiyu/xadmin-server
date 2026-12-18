@@ -1,13 +1,13 @@
 # 15 分钟插件：脚手架 → 落库 → 前端页 → 上线
 
-> 面向**不改宿主源码**的第三方开发者：15 分钟内把「一个能跑、能授权、能在菜单里点开」的插件
-> 装进 xadmin。本文只给**照着敲的主路径**（5 步 + 3 个可复制模板 + 1 张错误目录），
+> 面向**不改宿主源码**的第三方开发者：15 分钟内把能跑、能授权、能点开的插件装进 xadmin。
+> 本文只给**照着敲的主路径**（主路径 + 模板 + 错误目录），
 > 机制细节不在这里重复。
 >
 > 与相关文档的分工：[plugin-development.md](plugin-development.md) 讲**为什么这么设计**
 > （契约注入 / 应用级扩展点 / 模块声明与六层裁剪 / 发行预设）；
 > [plugin-quickstart.md](plugin-quickstart.md) 是面向第三方开发者的**三步接入指南**（模板创建 → 本地调试 →
-> 安装/托管，含最小权限与沙箱声明、热更新与排障）；
+> 安装/托管）；
 > [plugin-framework.md](../architecture/plugin-framework.md) 是**运行时框架架构**（DI 容器 / 扩展点 /
 > 沙箱隔离与熔断降级 / 权限管控 / 生命周期与热更新 / 运行时托管与 watcher）；
 > [plugin-api-reference.md](plugin-api-reference.md) 与 [plugin-api-reference-lifecycle.md](plugin-api-reference-lifecycle.md)
@@ -24,11 +24,19 @@
 > 退出码与 `manage.py xadmin` 一致），容器内仍用 `python manage.py xadmin ...`。
 >
 > **运行时框架新增入口（与既有主路径并行，原命令仍有效）**：
-> `xadmin package create <name> --template fullstack|backend|adapter|widget` 可选骨架模板（默认行为不变）；
-> `xadmin dev <插件目录>` 校验清单并用独立运行时管理器加载调试（`--json` 输出状态 / 扩展点 / 健康快照，
-> 不写配置不碰库）；`xadmin runtime list|status|health|enable|disable|reload|install|upgrade` 运行时插件目录托管
-> 与 `.xadminpkg` 离线包安装升级（详见 [plugin-quickstart.md](plugin-quickstart.md) 与
-> [plugin-api-reference-cli.md](plugin-api-reference-cli.md) §一）。清单可选声明 `permissions` 与 `sandbox` 字段。
+> `xadmin package create <name> --template fullstack|fullstack-runtime|backend|adapter|widget` 可选骨架模板
+> （`fullstack-runtime` 默认 `sandbox.mode="subprocess"`，`XADMIN_PACKAGE_TRUSTED_INPROCESS=1` 生成 inprocess 版本）；
+> `xadmin dev <插件目录>` 校验清单并用独立运行时管理器加载调试（`--json` 输出状态 / 扩展点 / 健康快照，不写配置不碰库）；
+> `xadmin runtime list|status|health|verify|enable|disable|reload|rollback|install|upgrade|remove` 目录托管与 `.xadminpkg`
+> 离线包管理（详见 [plugin-quickstart.md](plugin-quickstart.md) 与 [plugin-api-reference-cli.md](plugin-api-reference-cli.md) §一）。
+> 清单可选声明 `permissions` 与 `sandbox`；`plugin.py` 可选导出 `register` / `on_load` / `on_enable` / `on_disable` /
+> `on_unload` / `on_activate` / `on_deactivate` / `handle_hook`（`on_activate` / `on_deactivate` 由托管宿主执行，放全局一次性副作用）。
+> 运行时路由使用宿主保留前缀 `^/api/xadmin-ext/<package_id>/`，默认登录 + 权限点（`metadata.permission`），
+> 匿名路由须清单 `runtime.publicRoutes` 声明；`XADMIN_RUNTIME_ROUTE_AUTH=0` 仅 `DEBUG` / `XADMIN_DEV_MODE` 生效。
+> 生产严格模式默认开启（`XADMIN_PLUGIN_STRICT_SECURITY` 可覆盖；pytest / `DEBUG` 关闭）：非 builtin 运行时插件需经
+> `xadmin runtime install` 托管并用 `xadmin package grant <id> <permissions...>` 授权后再 `runtime enable`（`grant`/`revoke` 后热重载收敛），否则按空授权 fail-closed；
+> `unverified` 且非 `subprocess` / 非 dev 的插件在 `load()` 被拒绝。文件类 `xadmin` 命令零宿主可用（自动回退 `minimal_settings`），
+> `dev up` 无宿主 `manage.py` 时走 Docker 最小运行时。
 
 ## 一、适用对象与前置条件
 
@@ -37,7 +45,7 @@
 
 | 依赖 | 要求 | 自检命令 |
 | --- | --- | --- |
-| 宿主版本 | 5.1.1（事实源 `server/const.py` 的 `VERSION`）；`xadmin.json` 的 `host` 默认 `>=5.1,<6` | `python manage.py xadmin package install <dir> --dry-run`（输出回显「宿主：5.1.1」） |
+| 宿主版本 | 6.0.0（事实源 `server/const.py` 的 `VERSION`）；`xadmin.json` 的 `host` 默认 `>=6.0,<7` | `python manage.py xadmin package install <dir> --dry-run`（输出回显「宿主：6.0.0」） |
 | Python / 依赖 | Python 3.14 + `uv`（唯一依赖入口） | `uv --version` |
 | Node / pnpm | Node ≥ 26、pnpm ≥ 11（前端仓 `engines` 硬约束） | `node -v && pnpm -v` |
 | Docker | Docker Desktop 或 docker compose v2（开发栈 nginx :8896） | `docker compose version` |
@@ -77,12 +85,34 @@ python manage.py xadmin package create my-notes --with-demo-model
 
 | 常用参数 | 作用 |
 | --- | --- |
+| `--template <名称>` | 可选 `fullstack` / `fullstack-runtime` / `backend` / `adapter` / `widget`（缺省保持默认骨架）；`fullstack` / `widget` 生成宿主前端仓 `src/extensions/` 页面，**需要前端仓根**；`fullstack-runtime` 在包根生成独立 `frontend/` 源码 + 运行时后端，**不需要宿主前端仓**，配合 `xadmin-ext` + `package build --frontend-dir` + `runtime install` → `package grant` → `runtime enable` 走免状态宿主路线 |
 | `--with-demo-model` | 生成 `PluginNote` 示例模型 + 全套 CRUD + `0001_initial` 迁移 + 5 个标准动作权限点（**推荐首次就带上**，跑通全链路再改成自己的模型） |
-| `--no-frontend` | 只生成后端包（无前端仓 / 后端先行时） |
+| `--no-frontend` | 只生成后端包（无前端仓 / 后端先行时）；与 `fullstack-runtime` 同用报 `XADM-PKG-001` |
 | `--path` | 后端包输出根（默认 `<宿主工程>/plugins/<前端目录>`） |
 | `--frontend-root` | 前端仓根（优先级：本旗标 > `XADMIN_CLIENT_DIR` > 同级 `xadmin-client`） |
-| `--host` | 写进 `xadmin.json` 的宿主版本区间（默认 `>=5.1,<6`） |
+| `--host` | 写进 `xadmin.json` 的宿主版本区间（默认 `>=6.0,<7`） |
 | `--dry-run` / `--force` | 只打印文件清单 / 覆盖已存在的同名文件 |
+
+**存量 app / v1 清单接入**：已有 Django app 可 `xadmin package adopt <app_label|目录> [--output <xadmin.json>] [--force] [--id/--name/--version]` 生成 v2 清单草案（默认只预览，不访问 DB）；旧 v1 插件清单用 `xadmin package migrate-plugin <清单|目录> [--output ...] [--force]` 映射为 v2（缺失 `host`/`sdk`/`apps` 补默认并告警、未知字段记 `diff: dropped`、原文件只读不移动），再用 `xadmin package validate <输出> --deep` 校验。
+
+**`fullstack-runtime` 独立前端产物链**：
+
+```bash
+# ① 生成骨架（包根 frontend/ 含 xadmin.extension.json / entry.ts / style.css / locales）
+python manage.py xadmin package create my-notes --template fullstack-runtime --with-demo-model
+# ② 独立构建前端 runtime 扩展（@xadmin-io/cli 的 xadmin-ext；宿主仓内可用 pnpm build:runtime-extension）
+xadmin-ext plugins/my-notes/frontend --out dist-ext --version 0.1.0
+# ③ 打入统一 .xadminpkg（frontend/ 条目入校验和与 sbom 的 files）
+python manage.py xadmin package build plugins/my-notes/my_notes \
+  --frontend-dir dist-ext/my-notes/0.1.0 --output my_notes-0.1.0.xadminpkg --force --json
+# ④ 校验 / 安装 / 授权 / 启用（含前端扩展装到 <extensions_dir>/my-notes/0.1.0/；严格模式必须 grant 后再 enable）
+python manage.py xadmin package verify my_notes-0.1.0.xadminpkg --json
+python manage.py xadmin runtime install my_notes-0.1.0.xadminpkg --json
+python manage.py xadmin package grant my_notes extension.register --json
+python manage.py xadmin runtime enable my_notes --json
+```
+
+`--with-demo-model` 时清单 `backend.apps=(id,)`（带模型 / 迁移，按第 2 步路线 A 落库）；不带时默认 `backend.apps=()`（纯 runtime 热加载，`requiresRestart=false`），无需 `migrate`。`fullstack-runtime` 默认 `sandbox.mode="subprocess"`（子进程契约），确需进程内 `ctx` 时用 `XADMIN_PACKAGE_TRUSTED_INPROCESS=1` 生成 `inprocess` 版本。
 
 产物 22 个文件（默认路径 `--with-demo-model` + 前端页；加 `--no-frontend` 时 17 个；显式 `--template fullstack` 为 23 个），布局（节选）是理解后面所有命令的基础：
 
@@ -187,23 +217,23 @@ python manage.py sync_menu_permissions --dry-run     # 期望「缺口 0 条」
 逐参数与产物默认值见 `python manage.py generate_crud --help`；
 字段 / 按钮 / 弹层等增量改法见 [recipes.md](recipes.md) 的 R1–R12。
 
-### 第 4 步：前端页（只用 `@xadmin/sdk` / `@/sdk/plugin` 稳定面）
+### 第 4 步：前端页（只用 `@xadmin-io/sdk` / `@/sdk/plugin` 稳定面）
 
-插件页落在宿主前端仓 `src/extensions/` 下的插件目录（该目录已被动态路由 glob 覆盖，**不用改前端路由文件**）。
-**优先从 `@xadmin/sdk` 导入**（兼容别名 `@/sdk/plugin`，两者指向同一门面文件与同一模块实例）——
+若用 `fullstack-runtime` 模板，前端源码在插件包根 `frontend/`，经 `xadmin-ext frontend --out dist-ext` 独立构建后由 `package build --frontend-dir` 打入统一归档，无需写进宿主 `src/extensions/`；以下仍是路线 A（`fullstack` / `widget` 模板）在宿主前端仓落页面的写法。插件页落在宿主前端仓 `src/extensions/` 下的插件目录（该目录已被动态路由 glob 覆盖，**不用改前端路由文件**）。
+**优先从 `@xadmin-io/sdk` 导入**（兼容别名 `@/sdk/plugin`，两者指向同一门面文件与同一模块实例）——
 它给出的是不会随重构移动的名字（`RePlusPage` / `DataTable` /
 `addDialog` / `addDrawer` / `BaseApi` / 契约类型）；直接引用组件内部实现路径属危险面。
 
 ```ts
 // src/extensions/<前端目录>/utils/api.ts
-import { BaseApi } from "@xadmin/sdk";
+import { BaseApi } from "@xadmin-io/sdk";
 
 export const noteApi = new BaseApi("/api/my_notes/note");
 ```
 
 ```tsx
 // src/extensions/<前端目录>/utils/hook.tsx
-import { defineListPage } from "@xadmin/sdk";
+import { defineListPage } from "@xadmin-io/sdk";
 
 import { noteApi } from "./api";
 
@@ -216,7 +246,7 @@ export function useMyNotes() {
 ```vue
 <!-- src/extensions/<前端目录>/index.vue -->
 <script lang="ts" setup>
-import { RePlusPage } from "@xadmin/sdk";
+import { RePlusPage } from "@xadmin-io/sdk";
 
 import { useMyNotes } from "./utils/hook";
 
@@ -407,7 +437,7 @@ docker restart xadmin-server xadmin-celery-worker xadmin-celery-heavy xadmin-cel
 | dev_up.sh：`插件路径不存在或不是插件根` | `--plugin` 传入了不存在的路径或普通文件（非 `xadmin.json`） | 传插件根目录或 `xadmin.json`；骨架可用 `python manage.py xadmin package create <name>` 生成 |
 | dev_up.sh：`插件目录缺少 xadmin.json` | 入参指向的目录内没有清单（清单须与 `apps.py` 同级） | 用 `xadmin package create` 重新生成骨架，或把 `--plugin` 指向含清单的目录 |
 | `包清单校验未通过（N 条，问题码：XADM-PKG-xxx）` / `XADM-PKG-102` / `XADM-PKG-103` | 清单字段形态不对（缺 schemaVersion / id 形态不符 / 版本非法等） | 按问题码与提示改 `xadmin.json` 后重跑（`--dry-run` 先预演） |
-| `host 约束 >=5.1,<6 不包含当前版本 5.1.1`（`XADM-PKG-206`） | 插件声明的宿主区间与运行的宿主版本不符 | 改 `xadmin.json` 的 `host`，或换宿主版本（`--host` 可改生成值） |
+| `host 约束 >=6.0,<7 不包含当前版本 6.0.0`（`XADM-PKG-206`） | 插件声明的宿主区间与运行的宿主版本不符 | 改 `xadmin.json` 的 `host`，或换宿主版本（`--host` 可改生成值） |
 | `XADM-PKG-106` / `contracts.provides` 契约名非法 | 清单里登记了格式非法的契约名，或提供方与声明不一致 | 按契约名格式（`^[A-Za-z][A-Za-z0-9_.-]*$`）修正，并与 entry point / `ready()` 注入对齐（见 [plugin-development.md](plugin-development.md) §三） |
 | `frontend.extensions` 报「不允许包含 '..'」/「必须是相对路径」 | 清单把前端扩展指到了 `src/extensions/` 之外 | 改成 `"my-notes"` 这样的相对目录名 |
 | doctor：`未写入 settings.XADMIN_APPS：<app>（路由 / WS / 周期任务 / 种子会被静默忽略）` | 插件没注册（或只 `pip install` 没登记） | `config.yml` 的 `XADMIN_APPS` 追加 `<app>`（`xadmin package install` 会自动写），然后重启进程 |
@@ -434,7 +464,8 @@ docker restart xadmin-server xadmin-celery-worker xadmin-celery-heavy xadmin-cel
    （0 error）→ `load_init_json` 复灌 → `sync_menu_permissions --dry-run`（缺口 0 条）。
    **未入库的权限点 = 非超管恒 403**，这一步不能省。
 4. **前端页**：`pnpm check:menu-components`（种子 ↔ 页面不断链）+ `pnpm typecheck`；
-   页面用到的词条 zh/en 对称（`pnpm check:i18n`）。
+   页面用到的词条 zh/en 对称（`pnpm check:i18n`）。独立前端（`fullstack-runtime` / runtime 扩展）另跑
+   `xadmin-ext frontend --out dist-ext` → `xadmin package build --frontend-dir <built>` → `xadmin package verify` → `runtime install` → `package grant` → `runtime enable`。
 5. **自检与回滚**：
    ```bash
    python manage.py doctor --plugin <id>     # 插件自检：清单 / 注册 / 迁移 / 可导入为失败项
@@ -501,7 +532,7 @@ docker restart xadmin-server
 `cd ../xadmin-client && pnpm dev`。
 
 关键输出应包含：`docker compose -f docker-compose.yml -f ... up -d`、4 个容器各一次
-`可编辑安装`、`[xadmin package install] ext_notes 0.1.0` / `宿主：5.1.1` / 各步骤 `done`，
+`可编辑安装`、`[xadmin package install] ext_notes 0.1.0` / `宿主：6.0.0` / 各步骤 `done`，
 以及 `[dev-up] 已重启 xadmin-celery-worker xadmin-celery-heavy xadmin-celery-beat`。
 `dev_up.sh` 退出后临时 override 文件自动清理（容器挂载在 `up -d` 时已生效）。
 

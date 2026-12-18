@@ -5,7 +5,7 @@
   "version": "1.0.0",
   "kind": "official",
   "description": "外部服务接入（IM / 短信 / AI 供应商适配器）",
-  "host": ">=5.1,<6",
+  "host": ">=6.0,<7",
   "sdk": {
     "backend": ">=1,<2",
     "frontend": "^1"
@@ -84,7 +84,7 @@
     "order": 140
   },
   "frontend": {
-    "package": "@xadmin/integrations-ui",
+    "package": "@xadmin-io/integrations-ui",
     "mode": "bundled",
     "i18n": "",
     "contributions": "",

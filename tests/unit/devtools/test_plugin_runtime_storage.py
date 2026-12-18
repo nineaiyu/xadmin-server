@@ -72,6 +72,31 @@ class TestDjangoStorageRegistration:
         monkeypatch.setattr(storage_service, "register_storage_backend", boom)
         assert register_django_storage_backend() is False
 
+    def test_ready_fails_fast_when_strict_and_registration_fails(self, monkeypatch):
+        from django.apps import apps as django_apps
+        from django.core.exceptions import ImproperlyConfigured
+
+        from devtools.services import plugin_runtime_startup, plugin_trust_policy
+
+        monkeypatch.setattr(plugin_runtime_startup, "maybe_start_runtime_watch", lambda *args, **kwargs: None)
+        monkeypatch.setattr(storage_service, "register_django_storage_backend", lambda: False)
+        monkeypatch.setattr(plugin_trust_policy, "runtime_strict_security_enabled", lambda: True)
+        config = django_apps.get_app_config("devtools")
+        with pytest.raises(ImproperlyConfigured, match="持久化存储后端"):
+            config.ready()
+
+    def test_ready_allows_memory_backend_in_non_strict_mode(self, monkeypatch):
+        from django.apps import apps as django_apps
+
+        from devtools.services import plugin_runtime_startup, plugin_trust_policy
+
+        monkeypatch.setattr(plugin_runtime_startup, "maybe_start_runtime_watch", lambda *args, **kwargs: None)
+        monkeypatch.setattr(plugin_runtime_startup, "process_role", lambda *args, **kwargs: "test")
+        monkeypatch.setattr(storage_service, "register_django_storage_backend", lambda: False)
+        monkeypatch.setattr(plugin_trust_policy, "runtime_strict_security_enabled", lambda: False)
+        config = django_apps.get_app_config("devtools")
+        config.ready()  # 非严格模式不阻断启动
+
 
 @pytest.mark.django_db
 class TestDjangoStorageCrud:

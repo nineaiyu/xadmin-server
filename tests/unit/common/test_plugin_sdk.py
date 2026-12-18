@@ -22,6 +22,7 @@ import common.plugin_sdk as plugin_sdk
 
 #: 稳定导出名 → 提供方模块（模块等级常量与版本号另行单测）。
 SOURCES = {
+    "default_contract_provider": "common.contracts",
     "register_contract": "common.contracts",
     "unregister_contract": "common.contracts",
     "ModuleSpec": "common.core.modules",

@@ -375,10 +375,12 @@ class TestValidate:
         # 2026-12 插件配置 Schema 保存端点：新增 packageSettings:SystemConfig / packageSettings:UserConfig
         # 权限点（菜单 +2、权限点 +2）
         # 2026-12 运行时扩展管理：新增 list/install/remove:ExtensionAdmin 3 个权限点（菜单 +3、权限点 +3）
-        assert summary.totals["menu"] == 784
+        # 2026-12 运行时插件 HTTP 卸载端点：新增 remove:SystemCodeGen 权限点（菜单 +1、权限点 +1）
+        # 2026-12 运行时插件路由表只读端点：新增 routes:SystemCodeGen 权限点（菜单 +1、权限点 +1）
+        assert summary.totals["menu"] == 786
         assert summary.totals["field"] == 2217
         assert summary.totals["grant"] == 252
-        assert summary.permission_total == 695
+        assert summary.permission_total == 697
 
 
 class TestRows:

@@ -6,10 +6,10 @@
 ``.pub`` 后缀，支持 PEM SubjectPublicKeyInfo 与 32 字节 raw 公钥；非法公钥文件打
 warning 并忽略。
 
-信任判定：
-- **signed-only 模式**（至少存在 1 把有效可信公钥）：仅验签通过的清单可信；
-- **开发模式**（无有效可信公钥）：未签名清单可信，带 ``signature`` 字段的清单仍必须
-  验签通过，否则不可信（防止无公钥时伪造签名绕过）。
+信任判定（与 ``trust_store`` 的签名策略保持一致）：
+- **signed-only 模式**（生产默认）：仅验签通过的清单可信；
+- **allow-unsigned 模式**：未签名清单放行，带 ``signature`` 字段的清单仍必须验签
+  通过，否则不可信（防止伪造签名绕过）。
 
 签名输入 = 去除 ``signature`` 字段后的清单字典，经
 ``json.dumps(..., ensure_ascii=False, sort_keys=True, separators=(",", ":"))`` 的
@@ -47,6 +47,8 @@ SignatureStatus = Literal["unsigned", "trusted", "untrusted"]
 SIGNATURE_STATUS_UNSIGNED: SignatureStatus = "unsigned"
 SIGNATURE_STATUS_TRUSTED: SignatureStatus = "trusted"
 SIGNATURE_STATUS_UNTRUSTED: SignatureStatus = "untrusted"
+POLICY_SIGNED_ONLY = "signed-only"
+POLICY_ALLOW_UNSIGNED = "allow-unsigned"
 TrustedKeys = dict[str, Ed25519PublicKey]
 
 
@@ -160,12 +162,32 @@ def signature_status(manifest: Mapping[str, Any], trusted_keys: Mapping[str, Ed2
     return SIGNATURE_STATUS_TRUSTED
 
 
-def is_manifest_trusted(manifest: Mapping[str, Any], trusted_keys: Mapping[str, Ed25519PublicKey]) -> bool:
-    """按信任策略判定清单是否可信：signed-only 仅信任验签通过，开发模式允许未签名。"""
+def _resolve_trust_policy(policy: str | None) -> str:
+    """解析最终生效的信任策略；未显式指定时延迟读取信任库，异常回退 ``signed-only``。"""
+
+    raw = policy
+    if raw is None:
+        try:
+            from devtools.services import trust_store
+
+            raw = trust_store.package_signature_policy()
+        except Exception:  # noqa: BLE001 策略解析异常时保守回退 signed-only，避免误放行未签名清单
+            return POLICY_SIGNED_ONLY
+    normalized = str(raw or "").strip().lower().replace("_", "-")
+    return POLICY_ALLOW_UNSIGNED if normalized == POLICY_ALLOW_UNSIGNED else POLICY_SIGNED_ONLY
+
+
+def is_manifest_trusted(
+    manifest: Mapping[str, Any],
+    trusted_keys: Mapping[str, Ed25519PublicKey],
+    *,
+    policy: str | None = None,
+) -> bool:
+    """按信任策略判定清单是否可信：signed-only 仅信任验签通过，allow-unsigned 允许未签名。"""
 
     status = signature_status(manifest, trusted_keys)
     if status == SIGNATURE_STATUS_TRUSTED:
         return True
     if status == SIGNATURE_STATUS_UNSIGNED:
-        return len(trusted_keys) == 0
+        return _resolve_trust_policy(policy) == POLICY_ALLOW_UNSIGNED
     return False

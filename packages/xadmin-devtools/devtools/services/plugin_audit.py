@@ -65,8 +65,46 @@ def record_plugin_audit(
             creator=actor,
             modifier=actor,
         )
-    except Exception:  # noqa: BLE001 审计是旁路，失败只告警不阻断插件操作
-        logger.warning("写入插件审计记录失败：action=%s package=%s", action_text, package_text, exc_info=True)
+    except Exception as exc:  # noqa: BLE001 审计是旁路，失败只告警不阻断插件操作
+        # 不记录 traceback：日志捕获器（pytest / 异步 handler）保留 traceback 可能延长
+        # 插件模块引用生命周期，导致热重载后旧模块无法释放。
+        logger.warning("写入插件审计记录失败：action=%s package=%s error=%s", action_text, package_text, str(exc))
+    _record_lifecycle_event(payload, action=action_text, package_id=package_text, actor=actor)
+
+
+def _record_lifecycle_event(
+    payload: Mapping[str, Any],
+    *,
+    action: str,
+    package_id: str,
+    actor: Any,
+) -> None:
+    """把审计记录同步为结构化生命周期事件（best-effort，任何异常不阻断）。"""
+
+    try:
+        from devtools.services.plugin_runtime_control import record_lifecycle_event
+    except ImportError:
+        return
+    detail = payload.get("detail")
+    detail_map = detail if isinstance(detail, Mapping) else {}
+    error = str(payload.get("error") or "")
+    ok_value = bool(detail_map.get("ok")) if "ok" in detail_map else not bool(error)
+    event_payload: dict[str, Any] = {
+        "version": str(payload.get("version") or ""),
+        "error": error,
+        "detail": dict(detail_map),
+        "ok": ok_value,
+    }
+    try:
+        record_lifecycle_event(
+            package_id,
+            action,
+            to_state=str(payload.get("state") or ""),
+            actor=actor,
+            payload=event_payload,
+        )
+    except Exception as exc:  # noqa: BLE001 事件写入是旁路，失败只告警
+        logger.warning("写入插件生命周期事件失败：action=%s package=%s error=%s", action, package_id, str(exc))
 
 
 def _lifecycle_audit_hook(payload: dict[str, Any]) -> None:

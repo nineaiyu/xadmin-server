@@ -140,6 +140,7 @@ user-agents==2.2.0
 uvicorn==0.52.4
 uvicorn-worker==0.4.0
 vine==5.1.0
+watchdog==7.1.1
 wcwidth==0.8.4
 webencodings==0.6.1
 websocket-client==1.9.2

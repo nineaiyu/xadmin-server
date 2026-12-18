@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from common.core.plugin.context import PluginContext
-from common.core.plugin.lifecycle_errors import PluginLoadError
+from common.core.plugin.lifecycle_errors import PluginLoadError, PluginState
 from common.core.plugin.lifecycle_loader import get_callback
 from common.core.plugin.lifecycle_snapshot_store import (
     cleanup_snapshot_dir,
@@ -32,6 +32,7 @@ from common.utils import get_logger
 
 if TYPE_CHECKING:
     from common.core.plugin.lifecycle_models import PluginDescriptor, PluginRecord
+    from common.core.plugin.lifecycle_runtime import PluginRuntimeManager
     from common.core.plugin.lifecycle_snapshot import ModuleSnapshot
 
 logger = get_logger(__name__)
@@ -223,3 +224,40 @@ def module_root_for_record(record: PluginRecord) -> Path:
     """记录当前版本回调使用的根目录（快照回退时为快照目录）。"""
 
     return effective_module_root(record)
+
+
+def _has_activation_callback(record: PluginRecord, name: str) -> bool:
+    if record.module is not None:
+        return get_callback(record.module, name) is not None
+    if record.module_file is None:
+        return False
+    try:
+        return name in defined_subprocess_callbacks(record.descriptor.package_id, record.module_file)
+    except PluginLoadError:
+        return False
+
+
+def run_activation_callback(manager: PluginRuntimeManager, package_id: str, name: str) -> bool:
+    """在已启用插件的权限作用域与沙箱内执行旁路回调（失败隔离、不改变状态）。"""
+    if name not in SUBPROCESS_CALLBACKS:
+        return False
+    with manager._plugin_scope(package_id) as record:  # noqa: SLF001 管理器内部串行锁复用
+        if record.status.state is not PluginState.ENABLED or record.context is None:
+            return False
+        if not _has_activation_callback(record, name):
+            return False
+        try:
+            manager._run_callback(  # noqa: SLF001 管理器内部回调执行器复用（权限作用域 + 沙箱）
+                record.descriptor,
+                record.context,
+                record.module,
+                name,
+                module_file=record.module_file,
+                module_root=module_root_for_record(record),
+                record=record,
+            )
+        except Exception as exc:  # noqa: BLE001 激活旁路失败隔离：不改变已启用状态
+            logger.warning("插件回调 %s 失败（已隔离）：package=%s error=%s", name, package_id, exc)
+            manager._commit_status(record, last_error=f"回调 {name} 失败：{exc}")  # noqa: SLF001 记录旁路错误
+            return False
+        return True

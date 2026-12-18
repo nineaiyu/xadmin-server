@@ -8,6 +8,13 @@
   租约只在获取 / 释放的短事务内加行锁，不在安装 / 迁移全程持有数据库事务。
 - :class:`RuntimePluginRecord`：runtime 插件 JSON 记录（按包 / 集合 / 键唯一），
   为无需 Django 迁移的 runtime 插件提供持久化数据与声明式种子存储。
+- :class:`PackageInstallation`：托管包的安装记录（版本 / 来源 / 信任等级 / 指纹 /
+  启用态与代次），供权限策略与信任解析读取。
+- :class:`PackagePermissionGrant`：托管包经宿主显式授予的高风险权限（按包 + 权限唯一）。
+- :class:`PackageLifecycleEvent`：包生命周期结构化事件（安装 / 启用 / 禁用 / 授权等）。
+- :class:`PackageArtifact`：归档制品内容库（按包与归档 sha256 唯一），供多节点
+  共享控制面时自动拉取安装。
+- :class:`DomainEventOutbox`：领域事件出箱（跨进程可靠投递、重试退避与死信队列）。
 """
 
 from __future__ import annotations
@@ -21,6 +28,7 @@ class RuntimePluginState(models.Model):
     package_id = models.CharField(max_length=128, unique=True, verbose_name="Package ID")
     enabled = models.BooleanField(default=False, verbose_name="Enabled")
     generation = models.BigIntegerField(default=0, verbose_name="Generation")
+    activated_generation = models.BigIntegerField(default=-1, verbose_name="Activated generation")
     updated_at = models.DateTimeField(auto_now=True, verbose_name="Updated at")
 
     class Meta:
@@ -75,3 +83,149 @@ class RuntimePluginRecord(models.Model):
 
     def __str__(self) -> str:
         return f"{self.package_id}/{self.collection}/{self.record_key}"
+
+
+class PackageInstallation(models.Model):
+    """托管包安装记录（按 ``package_id`` 唯一）：版本 / 来源 / 信任等级 / 指纹 / 启停态。"""
+
+    package_id = models.CharField(max_length=128, unique=True, verbose_name="Package ID")
+    version = models.CharField(max_length=64, blank=True, default="", verbose_name="Version")
+    source = models.CharField(max_length=64, blank=True, default="", verbose_name="Source")
+    mode = models.CharField(max_length=32, default="runtime", verbose_name="Mode")
+    path = models.CharField(max_length=512, blank=True, default="", verbose_name="Path")
+    trust_level = models.CharField(max_length=16, default="unverified", verbose_name="Trust level")
+    signature_algorithm = models.CharField(max_length=32, blank=True, default="", verbose_name="Signature algorithm")
+    artifact_sha256 = models.CharField(max_length=64, blank=True, default="", verbose_name="Artifact sha256")
+    enabled = models.BooleanField(default=False, verbose_name="Enabled")
+    generation = models.BigIntegerField(default=0, verbose_name="Generation")
+    requires_restart = models.BooleanField(default=False, verbose_name="Requires restart")
+    last_error = models.TextField(blank=True, default="", verbose_name="Last error")
+    installed_at = models.DateTimeField(auto_now_add=True, verbose_name="Installed at")
+    updated_at = models.DateTimeField(auto_now=True, verbose_name="Updated at")
+
+    class Meta:
+        db_table = "devtools_package_installation"
+        ordering = ["package_id"]
+        verbose_name = "Package installation"
+        verbose_name_plural = "Package installations"
+
+    def __str__(self) -> str:
+        return f"{self.package_id}@{self.version or '-'}"
+
+
+class PackagePermissionGrant(models.Model):
+    """托管包经宿主显式授予的权限（按 ``package_id`` + ``permission`` 唯一）。"""
+
+    package_id = models.CharField(max_length=128, db_index=True, verbose_name="Package ID")
+    permission = models.CharField(max_length=64, verbose_name="Permission")
+    granted_by = models.CharField(max_length=128, blank=True, default="", verbose_name="Granted by")
+    reason = models.TextField(blank=True, default="", verbose_name="Reason")
+    created_at = models.DateTimeField(auto_now_add=True, verbose_name="Created at")
+
+    class Meta:
+        db_table = "devtools_package_permission_grant"
+        ordering = ["package_id", "permission"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["package_id", "permission"],
+                name="uniq_devtools_package_permission_grant",
+            )
+        ]
+        verbose_name = "Package permission grant"
+        verbose_name_plural = "Package permission grants"
+
+    def __str__(self) -> str:
+        return f"{self.package_id}:{self.permission}"
+
+
+class PackageArtifact(models.Model):
+    """插件归档制品内容库（按 ``package_id`` + ``artifact_sha256`` 唯一，限制大小由服务层控制）。"""
+
+    package_id = models.CharField(max_length=128, db_index=True, verbose_name="Package ID")
+    version = models.CharField(max_length=64, blank=True, default="", verbose_name="Version")
+    artifact_sha256 = models.CharField(max_length=64, db_index=True, verbose_name="Artifact sha256")
+    size = models.BigIntegerField(default=0, verbose_name="Size")
+    content = models.BinaryField(verbose_name="Content")
+    created_at = models.DateTimeField(auto_now_add=True, verbose_name="Created at")
+    updated_at = models.DateTimeField(auto_now=True, verbose_name="Updated at")
+
+    class Meta:
+        db_table = "devtools_package_artifact"
+        ordering = ["package_id", "-created_at", "-id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["package_id", "artifact_sha256"],
+                name="uniq_devtools_package_artifact",
+            )
+        ]
+        verbose_name = "Package artifact"
+        verbose_name_plural = "Package artifacts"
+
+    def __str__(self) -> str:
+        return f"{self.package_id}@{self.version or '-'}:{self.artifact_sha256[:12]}"
+
+
+class PackageLifecycleEvent(models.Model):
+    """包生命周期结构化事件（安装 / 启用 / 禁用 / 回滚 / 授权 / 撤销等）。"""
+
+    package_id = models.CharField(max_length=128, db_index=True, verbose_name="Package ID")
+    action = models.CharField(max_length=64, verbose_name="Action")
+    from_state = models.CharField(max_length=32, blank=True, default="", verbose_name="From state")
+    to_state = models.CharField(max_length=32, blank=True, default="", verbose_name="To state")
+    actor = models.CharField(max_length=128, blank=True, default="", verbose_name="Actor")
+    payload = models.JSONField(default=dict, verbose_name="Payload")
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True, verbose_name="Created at")
+
+    class Meta:
+        db_table = "devtools_package_lifecycle_event"
+        ordering = ["-created_at", "-id"]
+        verbose_name = "Package lifecycle event"
+        verbose_name_plural = "Package lifecycle events"
+
+    def __str__(self) -> str:
+        return f"{self.package_id}:{self.action}"
+
+
+class DomainEventOutbox(models.Model):
+    """领域事件出箱（跨进程可靠投递、失败重试退避与死信）。"""
+
+    class Status(models.TextChoices):
+        PENDING = "pending", "Pending"
+        PROCESSING = "processing", "Processing"
+        DELIVERED = "delivered", "Delivered"
+        DEAD = "dead", "Dead"
+
+    event_id = models.CharField(max_length=64, unique=True, db_index=True, verbose_name="Event ID")
+    name = models.CharField(max_length=128, db_index=True, verbose_name="Event name")
+    version = models.CharField(max_length=32, default="1", verbose_name="Version")
+    source = models.CharField(max_length=128, blank=True, default="", verbose_name="Source")
+    payload = models.JSONField(null=True, blank=True, verbose_name="Payload")
+    status = models.CharField(
+        max_length=16,
+        choices=Status.choices,
+        default=Status.PENDING,
+        db_index=True,
+        verbose_name="Status",
+    )
+    attempts = models.PositiveIntegerField(default=0, verbose_name="Attempts")
+    max_attempts = models.PositiveIntegerField(default=5, verbose_name="Max attempts")
+    next_retry_at = models.DateTimeField(null=True, blank=True, db_index=True, verbose_name="Next retry at")
+    last_error = models.TextField(blank=True, default="", verbose_name="Last error")
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True, verbose_name="Created at")
+    updated_at = models.DateTimeField(auto_now=True, verbose_name="Updated at")
+    delivered_at = models.DateTimeField(null=True, blank=True, verbose_name="Delivered at")
+
+    class Meta:
+        db_table = "devtools_domain_event_outbox"
+        ordering = ["created_at", "id"]
+        indexes = [
+            models.Index(
+                fields=["status", "next_retry_at"],
+                name="devtools_outbox_status_retry",
+            )
+        ]
+        verbose_name = "Domain event outbox"
+        verbose_name_plural = "Domain event outbox entries"
+
+    def __str__(self) -> str:
+        return f"{self.name}:{self.event_id} ({self.status})"

@@ -24,7 +24,7 @@ from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 PLUGIN_ID = "soak_traffic_plugin"
-PING_PATH = "/api/_soak/ping"
+PING_PATH = f"/api/xadmin-ext/{PLUGIN_ID}/ping"
 SEARCH_POINT = "core.search.provider"
 CONFIG_OVERRIDES_ENV = "XADMIN_CONFIG_OVERRIDES"
 STATE_FILENAME = ".runtime-state.json"
@@ -60,7 +60,7 @@ def plugin_source(value: str) -> str:
                 "",
                 "def register(ctx):",
                 "    ctx.register_route(",
-                "        r'^/api/_soak/ping$', _ping, methods=['GET'], name='soak-ping', replace=True",
+                f"        r'^{PING_PATH}$', _ping, methods=['GET'], name='soak-ping', replace=True",
                 "    )",
                 f"    ctx.register_extension({SEARCH_POINT!r}, f'{{ctx.package_id}}.search', _search, priority=0, replace=True)",
                 "    ctx.register_menu(",
@@ -137,6 +137,10 @@ def build_env(root: Path, extra_overrides: dict[str, Any] | None = None) -> dict
     env["XADMIN_PLUGIN_RUNTIME_WATCH"] = "1"
     env["XADMIN_PLUGIN_RUNTIME_WATCH_JITTER"] = "0"
     env["XADMIN_PLUGIN_RUNTIME_STATE_BACKEND"] = "file"
+    # 本地压测脚本显式关闭严格安全与路由登录校验（模拟 dev 环境；生产不得照搬）
+    env["XADMIN_PLUGIN_STRICT_SECURITY"] = "0"
+    env["XADMIN_DEV_MODE"] = "1"
+    env["XADMIN_RUNTIME_ROUTE_AUTH"] = "0"
     env["PYTHONUNBUFFERED"] = "1"
     overrides = default_overrides()
     raw = env.get(CONFIG_OVERRIDES_ENV, "").strip()

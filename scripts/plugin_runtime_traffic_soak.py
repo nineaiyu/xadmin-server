@@ -2,7 +2,7 @@
 """运行时插件 watcher 与真实 HTTP 流量同进程浸泡验证.
 
 在临时运行时根目录放置一个 inprocess 插件（注册 ``route.register`` 路由
-``GET /api/_soak/ping``、``core.search.provider`` 扩展贡献与菜单贡献），以
+``GET /api/xadmin-ext/soak_traffic_plugin/ping``、``core.search.provider`` 扩展贡献与菜单贡献），以
 ``XADMIN_PROCESS_ROLE=web`` 启动真实宿主进程
 ``python manage.py runserver 127.0.0.1:<port> --noreload``（由
 ``DevtoolsConfig.ready → maybe_start_runtime_watch`` 拉起 watcher），在持续并发 HTTP
