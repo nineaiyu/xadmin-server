@@ -218,8 +218,10 @@ class TestMenuCacheInvalidation:
 
         from django.core.cache import cache
 
+        from system.views.user.routes import _menu_extension_revision
+
         keys = [
-            f"magic_cache_response_UserRoutesAPIView_get_{user.pk}",
+            f"magic_cache_response_UserRoutesAPIView_get_{user.pk}_{_menu_extension_revision()}",
             f"magic_cache_data_get_user_permission_{user.pk}_GET",
         ]
         for key in keys:

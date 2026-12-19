@@ -158,12 +158,22 @@ class MagicCacheResponse:
 
     @staticmethod
     def invalid_caches(keys: Iterable[str]) -> None:
-        delete_keys = [f"magic_cache_response_{key}" for key in keys]
-        if not delete_keys:
+        exact_keys = []
+        pattern_keys = []
+        for key in keys:
+            cache_key = f"magic_cache_response_{key}"
+            if "*" in cache_key:
+                pattern_keys.append(cache_key)
+            else:
+                exact_keys.append(cache_key)
+        if not exact_keys and not pattern_keys:
             return
-        count = cache.delete_many(delete_keys)
+        count = cache.delete_many(exact_keys) if exact_keys else 0
+        for pattern in pattern_keys:
+            count += cache.delete_pattern(pattern)
         logger.debug(
-            f"invalid_response_cache cache_key:{delete_keys[0]}... {len(delete_keys)} count. delete count:{count}"
+            f"invalid_response_cache cache_key:{(exact_keys or pattern_keys)[0]}... "
+            f"{len(exact_keys) + len(pattern_keys)} count. delete count:{count}"
         )
 
     def __call__(self, func: Callable[..., Any]) -> Callable[..., Any]:

@@ -175,6 +175,20 @@ class TestRoutesResponseCache:
         assert children["用户管理"]["meta"]["watermark"] is True
         assert children["角色管理"]["meta"]["watermark"] is False
 
+    def test_menu_meta_change_invalidates_cached_routes(self, auth_client, _menu_tree):
+        """菜单/meta 变化后已缓存路由快照必须即时失效（含扩展点修订号后缀的缓存键）。"""
+        first = payload(auth_client.get(ROUTES_URL))
+        children = {item["name"]: item for item in _fixture_group_children(first)}
+        assert children["用户管理"]["meta"]["watermark"] is False
+
+        child = Menu.objects.get(parent=_menu_tree, name="用户管理")
+        child.meta.watermark = True
+        child.meta.save(update_fields=["watermark"])
+
+        second = payload(auth_client.get(ROUTES_URL))
+        children = {item["name"]: item for item in _fixture_group_children(second)}
+        assert children["用户管理"]["meta"]["watermark"] is True
+
 
 class TestRoutesVersion:
     """version 字段：路由+授权快照内容指纹，前端本地路由缓存据此失效（收权/菜单变更自愈）。"""

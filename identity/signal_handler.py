@@ -38,7 +38,9 @@ def get_cache_data_keys(pks: Any) -> Any:
 
 def get_cache_response_keys(pks: Any) -> Any:
     for pk in pks:
-        yield f"UserRoutesAPIView_get_{pk}"
+        # 路由缓存键带菜单扩展点修订号后缀（UserRoutesAPIView.get_cache_key），
+        # 必须按前缀模式清理，否则修订号变化后精确键删不到真实缓存键。
+        yield f"UserRoutesAPIView_get_{pk}_*"
 
 
 def batch_invalid_cache(pks: Any, batch_length: int = 1000) -> None:
