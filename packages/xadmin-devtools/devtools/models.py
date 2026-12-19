@@ -23,12 +23,21 @@ from django.db import models
 
 
 class RuntimePluginState(models.Model):
-    """运行时插件启用意图（按 ``package_id`` 唯一，代次随控制面写入递增）。"""
+    """运行时插件启用意图（按 ``package_id`` 唯一，代次随控制面写入递增）.
+
+    ``activated_generation`` 只表示已成功完成激活的代次；``activation_claim_*``
+    记录进行中的激活申领与租约（owner + 时间），过期后可被其他进程接管。
+    """
 
     package_id = models.CharField(max_length=128, unique=True, verbose_name="Package ID")
     enabled = models.BooleanField(default=False, verbose_name="Enabled")
     generation = models.BigIntegerField(default=0, verbose_name="Generation")
     activated_generation = models.BigIntegerField(default=-1, verbose_name="Activated generation")
+    activation_claim_generation = models.BigIntegerField(default=-1, verbose_name="Activation claim generation")
+    activation_claim_owner = models.CharField(
+        max_length=128, blank=True, default="", verbose_name="Activation claim owner"
+    )
+    activation_claim_at = models.DateTimeField(null=True, blank=True, verbose_name="Activation claim at")
     permission_generation = models.BigIntegerField(default=0, verbose_name="Permission generation")
     updated_at = models.DateTimeField(auto_now=True, verbose_name="Updated at")
 

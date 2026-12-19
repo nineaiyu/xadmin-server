@@ -12,7 +12,7 @@ from typing import Any
 
 from django.core.exceptions import ImproperlyConfigured
 
-from common.core.package.assembly import load_official_packages, official_manifest_files
+from common.core.package.assembly import OFFICIAL_PACKAGE_IDS, load_official_packages, official_manifest_files
 from common.core.package.manifest import (
     MANIFEST_FILENAME,
     PackageManifestError,
@@ -30,6 +30,9 @@ logger = get_logger(__name__)
 
 # 「未传入」哨兵：区分「调用方没给覆盖行」与「调用方已确认没有覆盖行（None）」
 _UNSET = object()
+
+# 已告警过 legacy ``{app}/modules.py`` 声明的 app（每个 app 只告警一次，避免刷新缓存后反复刷屏）
+_legacy_modules_warned: set[str] = set()
 
 
 def _as_tuple(value: Any) -> tuple[Any, ...]:
@@ -125,7 +128,7 @@ def official_module_specs() -> tuple[ModuleSpec, ...]:
             continue
         seen.add(resolved)
         manifest = _load_app_manifest(manifest_file)
-        if manifest is None or manifest.kind != "official":
+        if manifest is None or not _is_official_manifest_for_app(manifest, app_config):
             continue
         manifests.append(manifest)
     if not manifests:
@@ -152,16 +155,55 @@ def _load_app_manifest(path: Path) -> PackageManifest | None:
         return None
 
 
+def _is_official_manifest_for_app(manifest: PackageManifest | None, config: Any) -> bool:
+    """已装 app 的清单是否真正属于官方包：kind/id 白名单且 id 与已装 app label 一致（防伪 kind）。"""
+    label = str(getattr(config, "label", "") or "") or str(getattr(config, "name", "") or "").rsplit(".", 1)[-1]
+    return (
+        manifest is not None
+        and manifest.kind == "official"
+        and manifest.id in OFFICIAL_PACKAGE_IDS
+        and label == manifest.id
+        and tuple(manifest.backend.apps) in ((), (manifest.id,))
+    )
+
+
+def _warn_legacy_modules_once(app_name: str, module_path: str) -> None:
+    """legacy ``{app}/modules.py`` 声明首次发现时告警一次，提示迁移到清单 ``modules`` 字段。"""
+
+    if app_name in _legacy_modules_warned:
+        return
+    _legacy_modules_warned.add(app_name)
+    logger.warning(
+        "DEPRECATION: %s 仍使用 legacy {app}/modules.py::MODULES 声明模块，请迁移到 {app}/%s 的 modules 字段",
+        module_path,
+        MANIFEST_FILENAME,
+    )
+
+
+def _warn_legacy_modules_ignored_once(app_name: str) -> None:
+    """app 同时存在 ``xadmin.json`` 与 legacy ``modules.py`` 时告警一次（清单优先）。"""
+    key = f"ignored:{app_name}"
+    if key in _legacy_modules_warned:
+        return
+    _legacy_modules_warned.add(key)
+    logger.warning(
+        "DEPRECATION: %s 同时存在 %s 与 legacy modules.py，已忽略 modules.py 并优先使用清单",
+        app_name,
+        MANIFEST_FILENAME,
+    )
+
+
 @lru_cache(maxsize=1)
 def discovered_modules() -> tuple[Any, ...]:
-    """已安装 app 声明的第三方模块（清单优先，``{app}/modules.py`` 保留兼容）。
+    """已安装 app 声明的第三方模块（清单优先，``{app}/modules.py`` 仅兼容保留）。
 
     - 已装 app 目录带 ``xadmin.json`` 且不是官方清单 → 取清单 ``modules``；
       官方 app 的模块已由 :func:`official_module_specs` 从已装官方 app 的
       ``xadmin.json`` 载入，此处去重跳过；
     - 无 ``xadmin.json`` 的已装 app → 扫描 ``{app}/modules.py`` 的 ``MODULES`` 元组
-      （与 ``XADMIN_APPS`` → ``{app}/config.py`` 路由注册对称的二开契约）。
-      声明未写 ``routes`` 时按 app 的 ``config.py::URLPATTERNS`` 推导。
+      （legacy 兼容路径：首次发现某 app 时输出一次 DEPRECATION 告警，提示改用清单）。
+    - 两条路径统一按 ``config.py::URLPATTERNS`` 推导缺省的 ``routes``（显式声明优先，
+      与真实路由不一致时告警）。
     """
 
     from django.apps import apps as django_apps
@@ -176,12 +218,15 @@ def discovered_modules() -> tuple[Any, ...]:
         app_path = _config_path(app_config)
         manifest_file = app_path / MANIFEST_FILENAME if app_path is not None else None
         if manifest_file is not None and manifest_file.is_file():
-            if manifest_file.resolve() in official_paths:
-                continue
             manifest = _load_app_manifest(manifest_file)
-            if manifest is None or manifest.kind == "official":
+            if manifest is None:
                 continue
-            discovered.extend(_declaration_to_spec(declaration) for declaration in manifest.modules if declaration.id)
+            if app_path is not None and (app_path / "modules.py").is_file():
+                _warn_legacy_modules_ignored_once(app_config.name)
+            if manifest_file.resolve() in official_paths or _is_official_manifest_for_app(manifest, app_config):
+                continue
+            specs = tuple(_declaration_to_spec(declaration) for declaration in manifest.modules if declaration.id)
+            discovered.extend(_apply_derived_routes(app_config.name, specs))
             continue
         module_path = f"{app_config.name}.modules"
         try:
@@ -189,11 +234,12 @@ def discovered_modules() -> tuple[Any, ...]:
             declared = tuple(getattr(module, "MODULES", ()) or ())
         except ModuleNotFoundError:
             continue
-        except Exception as exc:  # noqa: BLE001 扩展声明异常不影响内核启动
+        except BaseException as exc:  # noqa: BLE001 扩展声明异常（含 SystemExit）不影响内核启动
             logger.warning("load module declaration failed: %s (%s)", module_path, exc)
             continue
         if not declared:
             continue
+        _warn_legacy_modules_once(app_config.name, module_path)
         logger.info("module declaration found: %s (%s 个)", module_path, len(declared))
         discovered.extend(_apply_derived_routes(app_config.name, declared))
     return tuple(discovered)
@@ -376,6 +422,8 @@ def reset_module_state() -> None:
     # 一次性清理标记同步复位：下一次解析重新按新的生效组合清理缓存
     global _trim_cache_invalidated
     _trim_cache_invalidated = False
+    # legacy modules.py 告警标记同步复位：下一轮发现重新提示一次
+    _legacy_modules_warned.clear()
 
 
 def enabled_module_ids() -> frozenset[Any]:

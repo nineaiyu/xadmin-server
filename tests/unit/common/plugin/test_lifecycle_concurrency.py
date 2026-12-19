@@ -166,3 +166,33 @@ def test_concurrent_enable_disable_same_plugin_serialized(tmp_path):
     assert status.state is PluginState.ENABLED
     assert status.last_error == ""
     assert get_capability(DEFAULT_CAPABILITY)() == "v1"
+    assert manager._plugin_locks == {}  # noqa: SLF001
+
+
+def test_plugin_locks_removed_after_concurrent_operations(tmp_path):
+    manager = PluginRuntimeManager()
+    root = write_plugin(tmp_path / "locks", "pkg_locks", _serial_source(), permissions=DEFAULT_PERMISSIONS)
+    manager.register(root)
+    assert manager.enable("pkg_locks").state is PluginState.ENABLED
+    errors: list[BaseException] = []
+    barrier = threading.Barrier(4)
+
+    def worker() -> None:
+        try:
+            barrier.wait(timeout=5.0)
+            for _ in range(3):
+                assert manager.disable("pkg_locks").state is PluginState.DISABLED
+                assert manager.enable("pkg_locks").state is PluginState.ENABLED
+        except BaseException as exc:  # noqa: BLE001 汇总线程内断言 / 异常供主线程断言
+            errors.append(exc)
+
+    threads = [threading.Thread(target=worker) for _ in range(4)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=30.0)
+    assert not any(thread.is_alive() for thread in threads)
+    assert errors == []
+    assert manager._plugin_locks == {}  # noqa: SLF001
+    assert manager.remove("pkg_locks") is True
+    assert manager._plugin_locks == {}  # noqa: SLF001

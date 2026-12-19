@@ -196,7 +196,7 @@ class PersistentPluginWorker:
             value = response.get("value")
             raw_callbacks = value.get("callbacks") if isinstance(value, dict) else []
             self.callbacks = tuple(str(name) for name in raw_callbacks) if isinstance(raw_callbacks, list) else ()
-        except Exception:  # noqa: BLE001 worker 启动 / 加载失败统一清理进程后上抛
+        except BaseException:  # noqa: BLE001 worker 启动 / 加载失败统一清理进程后上抛（含 SystemExit）
             self._finalize_stop()
             raise
 

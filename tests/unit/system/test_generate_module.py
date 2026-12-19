@@ -1,7 +1,6 @@
 # -*- coding: utf-8 -*-
 """`manage.py generate_module` 与「app 侧模块声明」扩展点测试。"""
 
-import importlib.util
 import json
 import sys
 import types
@@ -15,6 +14,7 @@ from django.core.management.base import CommandError
 
 from common.core import modules
 from common.core.modules import ModuleSpec, all_module_specs, module_index
+from common.core.package import load_package_manifest, validate_package_manifest
 
 
 @pytest.fixture
@@ -38,20 +38,32 @@ def run_generate(*args):
 
 
 class TestGenerateModuleCommand:
-    def test_generates_valid_declaration(self, demo_app):
+    def test_generates_valid_manifest(self, demo_app):
         output = run_generate(
             "my_biz", "--app", "demo", "--label", "自有业务", "--menu", "Chat", "--route", "^/api/demo/"
         )
-        target = demo_app / "modules.py"
+        target = demo_app / "xadmin.json"
         assert target.exists()
-        content = target.read_text(encoding="utf-8")
-        compile(content, str(target), "exec")  # 生成物必须是可执行 Python
-        assert 'id="my_biz"' in content
-        assert 'label="自有业务"' in content
-        assert 'level="optional"' in content
-        # 双引号元组字面量：生成物需一次通过 ruff format（quote-style=double）
-        assert 'menus=("Chat",)' in content
-        assert 'routes=("^/api/demo/",)' in content
+        assert not (demo_app / "modules.py").exists()  # 默认不再写 legacy modules.py
+        payload = json.loads(target.read_text(encoding="utf-8"))
+        assert payload["schemaVersion"] == 2
+        assert payload["id"] == "demo"
+        assert payload["name"] == "演示应用"
+        assert payload["version"] == "0.1.0"
+        assert payload["kind"] == "third-party"
+        assert payload["modules"] == [
+            {
+                "id": "my_biz",
+                "name": "自有业务",
+                "level": "optional",
+                "routes": ["^/api/demo/"],
+                "menus": ["Chat"],
+            }
+        ]
+        # 生成物必须能被统一清单解析器加载并通过字段校验
+        manifest = load_package_manifest(target)
+        assert [item.id for item in manifest.modules] == ["my_biz"]
+        assert validate_package_manifest(manifest) == []
         assert "management.py modules" not in output  # 提示文案不含拼写错误
         assert "python manage.py xadmin module list" in output
 
@@ -67,9 +79,9 @@ class TestGenerateModuleCommand:
             "--permission",
             "api/ai/",
         )
-        content = (demo_app / "modules.py").read_text(encoding="utf-8")
-        assert 'menus=("Chat", "AiAssistant"),' in content
-        assert 'permissions=("api/ai/",),' in content
+        module = json.loads((demo_app / "xadmin.json").read_text(encoding="utf-8"))["modules"][0]
+        assert module["menus"] == ["Chat", "AiAssistant"]
+        assert module["permissions"] == ["api/ai/"]
 
     def test_unknown_menu_warns(self, demo_app):
         output = run_generate("my_biz", "--app", "demo", "--menu", "NotExistMenu")
@@ -83,11 +95,45 @@ class TestGenerateModuleCommand:
         with pytest.raises(CommandError, match="未安装的 app"):
             run_generate("my_biz", "--app", "not_installed")
 
-    def test_existing_file_requires_force(self, demo_app):
+    def test_existing_manifest_requires_force_for_same_module(self, demo_app):
         run_generate("my_biz", "--app", "demo")
         with pytest.raises(CommandError, match="已存在"):
             run_generate("my_biz", "--app", "demo")
-        run_generate("my_biz", "--app", "demo", "--force")  # 覆盖成功
+        run_generate("my_biz", "--app", "demo", "--force")  # 覆盖同名模块成功
+        modules = json.loads((demo_app / "xadmin.json").read_text(encoding="utf-8"))["modules"]
+        assert [item["id"] for item in modules] == ["my_biz"]
+
+    def test_merges_into_existing_manifest_without_losing_fields(self, demo_app):
+        existing = {
+            "schemaVersion": 2,
+            "id": "demo",
+            "name": "演示应用",
+            "version": "1.2.3",
+            "kind": "third-party",
+            "description": "手写字段",
+            "modules": [{"id": "existing_biz", "name": "已有模块", "level": "standard"}],
+        }
+        (demo_app / "xadmin.json").write_text(json.dumps(existing, ensure_ascii=False), encoding="utf-8")
+
+        output = run_generate("my_biz", "--app", "demo", "--menu", "Chat")
+        payload = json.loads((demo_app / "xadmin.json").read_text(encoding="utf-8"))
+        assert payload["version"] == "1.2.3"
+        assert payload["description"] == "手写字段"
+        assert [item["id"] for item in payload["modules"]] == ["existing_biz", "my_biz"]
+        assert "已更新" in output
+
+        # --force 只覆盖同名条目，其他模块与清单字段保留
+        run_generate("my_biz", "--app", "demo", "--label", "改名", "--force")
+        payload = json.loads((demo_app / "xadmin.json").read_text(encoding="utf-8"))
+        modules = {item["id"]: item for item in payload["modules"]}
+        assert set(modules) == {"existing_biz", "my_biz"}
+        assert modules["my_biz"]["name"] == "改名"
+        assert payload["version"] == "1.2.3"
+
+    def test_invalid_existing_manifest_rejected(self, demo_app):
+        (demo_app / "xadmin.json").write_text("{broken", encoding="utf-8")
+        with pytest.raises(CommandError, match="无法解析"):
+            run_generate("my_biz", "--app", "demo")
 
 
 class TestSeedSkeleton:
@@ -192,7 +238,7 @@ class TestSeedSkeleton:
 
 
 class TestAppModuleDiscovery:
-    """`{app}/modules.py` 声明随 app 安装自动纳入清单（第三方模块扩展点）。"""
+    """第三方模块声明随 app 安装自动纳入清单（清单 ``modules`` 优先，legacy ``modules.py`` 兼容）。"""
 
     def _register_declaration(self, monkeypatch, specs, module_name="demo.modules"):
         fake = types.ModuleType(module_name)
@@ -213,6 +259,22 @@ class TestAppModuleDiscovery:
         assert "my_biz" in module_index()
         # 声明为 optional：默认 full 预设下自动启用
         assert modules.is_module_enabled("my_biz") is True
+
+    def test_legacy_modules_py_warns_deprecation_once(self, monkeypatch, module_config, caplog):
+        spec = ModuleSpec("my_legacy", "旧式声明", "optional", routes=(r"^/api/demo/",))
+        self._register_declaration(monkeypatch, (spec,))
+        module_config()
+        with caplog.at_level("WARNING"):
+            modules.discovered_modules()
+        warnings = [record for record in caplog.records if "DEPRECATION" in record.message]
+        assert len(warnings) == 1
+        assert "xadmin.json" in warnings[0].message
+        # 清发现缓存后再次发现不重复刷屏（同一进程同一 app 只告警一次）
+        modules.discovered_modules.cache_clear()
+        with caplog.at_level("WARNING"):
+            modules.discovered_modules()
+        warnings = [record for record in caplog.records if "DEPRECATION" in record.message]
+        assert len(warnings) == 1
 
     def test_duplicate_id_rejected(self, monkeypatch, module_config):
         self._register_declaration(monkeypatch, (ModuleSpec("chat", "冲突模块"),))
@@ -236,24 +298,22 @@ class TestAppModuleDiscovery:
         module_config()
         assert modules.discovered_modules() == ()
 
-    def test_generated_file_is_importable_and_discoverable(self, demo_app, monkeypatch, module_config):
+    def test_generated_manifest_is_discoverable(self, demo_app, monkeypatch, module_config):
         """生成 → 真实加载 → 发现机制纳入清单：脚手架产物可直接被扩展点消费。"""
 
         run_generate("my_biz", "--app", "demo", "--label", "自有业务", "--menu", "Chat", "--route", "^/api/demo/")
 
-        target = demo_app / "modules.py"
-        spec = importlib.util.spec_from_file_location("demo.modules", target)
-        generated = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(generated)  # 生成物可直接执行（此前仅 compile 校验）
-        assert [item.id for item in generated.MODULES] == ["my_biz"]
-        assert generated.MODULES[0].menus == ("Chat",)
-        assert generated.MODULES[0].routes == ("^/api/demo/",)
+        target = demo_app / "xadmin.json"
+        manifest = load_package_manifest(target)
+        assert [item.id for item in manifest.modules] == ["my_biz"]
+        assert manifest.modules[0].menus == ("Chat",)
+        assert manifest.modules[0].routes == ("^/api/demo/",)
 
         class _AppConfig:
             name = "demo"
+            path = str(demo_app)
 
         monkeypatch.setattr(django_apps, "get_app_configs", lambda: [_AppConfig()])
-        monkeypatch.setitem(sys.modules, "demo.modules", generated)
         module_config()  # 清缓存触发重新发现
         assert "my_biz" in {item.id for item in modules.discovered_modules()}
         assert "my_biz" in module_index()

@@ -81,6 +81,18 @@ def required_kernel_settings() -> tuple[str, ...]:
     return tuple(sorted(name for name, entry in KERNEL_SETTINGS.items() if entry.default is REQUIRED))
 
 
+def django_settings_module() -> str:
+    """返回当前生效的 Django 配置模块名（无法判定返回空串；仅暴露模块名，不暴露配置值）。"""
+    try:
+        from django.conf import settings
+    except Exception:  # noqa: BLE001 Django 未安装 / 配置不可用时按未知处理
+        return ""
+    try:
+        return str(getattr(settings, "SETTINGS_MODULE", "") or "").strip()
+    except Exception:  # noqa: BLE001 配置未初始化时按未知处理
+        return ""
+
+
 def _entry(name: str) -> KernelSetting:
     entry = KERNEL_SETTINGS.get(name)
     if entry is None:

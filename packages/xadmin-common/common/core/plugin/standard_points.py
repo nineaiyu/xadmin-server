@@ -276,6 +276,11 @@ _STANDARD_SPECS: tuple[ExtensionPointSpec, ...] = (
                 "circuitBreaker": 5,
                 "breakerScope": "contribution",
             },
+            "security": {
+                "host_opt_in": True,
+                "risk": "high",
+                "opt_in_env": "XADMIN_ENABLED_SENSITIVE_EXTENSION_POINTS",
+            },
             "contract": "provider(user, context=None) -> iterable[node]",
             "result_schema": {
                 "node": "dict(name, path, meta, pk?, component?, children?, count?)",

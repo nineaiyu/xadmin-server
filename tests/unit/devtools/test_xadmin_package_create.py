@@ -128,7 +128,6 @@ def test_default_layout_uses_v2_manifest(workspace):
         "xadmin.json",
         "apps.py",
         "config.py",
-        "modules.py",
         "models.py",
         "serializers.py",
         "views.py",
@@ -402,7 +401,7 @@ def test_generated_plugin_uses_stable_sdk_surface(workspace):
     _create(workspace, "--with-demo-model")
     package = package_root / "my_plugin"
 
-    for name in ("models.py", "serializers.py", "views.py", "modules.py"):
+    for name in ("models.py", "serializers.py", "views.py"):
         content = (package / name).read_text(encoding="utf-8")
         assert "from common.plugin_sdk import" in content, name
         assert "from common.core" not in content, name

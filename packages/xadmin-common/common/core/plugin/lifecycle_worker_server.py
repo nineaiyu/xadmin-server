@@ -349,7 +349,7 @@ def _load_module(request: dict[str, Any]) -> dict[str, Any]:
     _install_host_module()
     try:
         exec(compile(text, str(path), "exec"), module.__dict__)  # noqa: S102 插件源码按约定动态加载
-    except Exception:  # noqa: BLE001 worker 边界：清理半初始化模块后上抛由调用方归一
+    except BaseException:  # noqa: BLE001 worker 边界：清理半初始化模块后上抛由调用方归一（含 SystemExit）
         for name in [item for item in list(sys.modules) if item == module_name or item.startswith(f"{module_name}.")]:
             sys.modules.pop(name, None)
         raise
@@ -441,7 +441,7 @@ def handle_request(request: object) -> dict[str, Any]:
     raise ValueError(f"未知操作 op={op!r}")
 
 
-def _error_response(request_id: Any, exc: Exception) -> dict[str, Any]:
+def _error_response(request_id: Any, exc: BaseException) -> dict[str, Any]:
     return {
         "id": request_id,
         "ok": False,
@@ -475,7 +475,7 @@ def main() -> int:
                 if isinstance(parsed, dict):
                     request_id = parsed.get("id")
                 response = handle_request(parsed)
-            except Exception as exc:  # noqa: BLE001 worker 边界：单请求异常转为失败响应继续服务
+            except BaseException as exc:  # noqa: BLE001 worker 边界：单请求异常（含 SystemExit）转为失败响应继续服务
                 response = _error_response(request_id, exc)
             with _WRITE_LOCK:
                 proto_out.write(json.dumps(response, ensure_ascii=False, default=str) + "\n")

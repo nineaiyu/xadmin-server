@@ -48,6 +48,7 @@ from devtools.services.plugin_runtime_control import (
     control_plane_problem,
 )
 from devtools.services.plugin_runtime_history import history_dir
+from devtools.services.plugin_runtime_integrity_cache import invalidate_integrity_cache
 from devtools.services.plugin_runtime_store import (
     BACKEND_DB,
     problem_dict,
@@ -283,6 +284,7 @@ class RuntimeArtifactsMixin:
         history = history_dir(self._root, package_id)
         if history.exists():
             cleanup_dir(history)
+        invalidate_integrity_cache(package_id)
         return None
 
     def _remove_archive_state_locked(self, package_id: str) -> Problem | None:

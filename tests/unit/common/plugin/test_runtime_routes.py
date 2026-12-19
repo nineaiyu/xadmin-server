@@ -13,13 +13,14 @@ from rest_framework.response import Response
 from rest_framework.test import force_authenticate
 from rest_framework.views import APIView
 
-from common.core.package import PackageManifest, RuntimeDeclaration, SandboxDeclaration
+from common.core.package import PackageManifest, RuntimeDeclaration, SandboxDeclaration, TrustResolver
 from common.core.plugin.context import create_plugin_context
 from common.core.plugin.extension_points import ExtensionPointRegistry, reset_extension_points
 from common.core.plugin.hub import get_extension_hub
 from common.core.plugin.permissions import (
     EXTENSION_REGISTER,
     ROUTE_REGISTER,
+    PermissionPolicy,
     PluginPermissionError,
     reset_permission_audit_hooks,
 )
@@ -81,6 +82,14 @@ def _item_handler(request, pk=None):
 
 def _menu_node(name="acme-page", path="/acme/page"):
     return {"name": name, "path": path, "meta": {"title": name}}
+
+
+def _menu_context(package_id="acme_routes", *, registry=None):
+    return create_plugin_context(
+        _manifest(package_id, permissions=(EXTENSION_REGISTER,)),
+        policy=PermissionPolicy(dev_mode=True),
+        registry=registry,
+    )
 
 
 class EchoAPIView(APIView):
@@ -560,7 +569,7 @@ class TestPluginContextRuntimeRoutes:
 
     def test_register_menu_and_cleanup(self):
         user = SimpleNamespace(username="alice")
-        context = create_plugin_context(_manifest(permissions=(EXTENSION_REGISTER,)))
+        context = _menu_context()
         node = _menu_node()
         cid = context.register_menu(node)
         assert cid == "acme_routes.menu"
@@ -576,7 +585,7 @@ class TestPluginContextRuntimeRoutes:
         assert get_extension_hub().call(MENU_PROVIDER_POINT, user).results == ()
 
     def test_multiple_menu_contributions_have_unique_ids(self):
-        context = create_plugin_context(_manifest(permissions=(EXTENSION_REGISTER,)))
+        context = _menu_context()
         first = context.register_menu(_menu_node("page-a", "/a"))
         second = context.register_menu([_menu_node("page-b", "/b"), _menu_node("page-c", "/c")])
         explicit = context.register_menu(_menu_node("page-d", "/d"), contribution_id="acme.custom")
@@ -594,7 +603,7 @@ class TestPluginContextRuntimeRoutes:
         def provider(user, context=None):
             return [_menu_node("dynamic", f"/dynamic/{user.username}")]
 
-        context = create_plugin_context(_manifest(permissions=(EXTENSION_REGISTER,)))
+        context = _menu_context()
         cid = context.register_menu_provider(provider, priority=3)
         assert cid == "acme_routes.menu"
         report = get_extension_hub().call(MENU_PROVIDER_POINT, SimpleNamespace(username="bob"))
@@ -614,14 +623,81 @@ class TestPluginContextRuntimeRoutes:
         ],
     )
     def test_invalid_menu_nodes_raise(self, menu_or_menus):
-        context = create_plugin_context(_manifest(permissions=(EXTENSION_REGISTER,)))
+        context = _menu_context()
         with pytest.raises(RuntimeRouteError):
             context.register_menu(menu_or_menus)
         assert context.registered["extensions"] == 0
 
-    def test_register_menu_restores_standard_point_on_custom_registry(self):
+    @pytest.mark.parametrize(
+        "menu_or_menus",
+        [
+            {"name": "bad-scheme", "path": "/http://evil.example", "meta": {}},
+            {"name": "double-slash", "path": "//evil/path", "meta": {}},
+            {"name": "relative", "path": "acme/page", "meta": {}},
+            {"name": "backslash", "path": "/acme\\page", "meta": {}},
+            {"name": "control", "path": "/acme/\npage", "meta": {}},
+            {"name": "query", "path": "/acme/page?x=1", "meta": {}},
+            {"name": "fragment", "path": "/acme/page#top", "meta": {}},
+            {"name": "traversal", "path": "/acme/../secret", "meta": {}},
+            {"name": "encoded-traversal", "path": "/acme/%2e%2e/secret", "meta": {}},
+            {"name": "bad-component", "path": "/acme/page", "component": "<script>", "meta": {}},
+            {"name": "traversal-component", "path": "/acme/page", "component": "/acme/../page", "meta": {}},
+            {"name": "unknown-field", "path": "/acme/page", "meta": {}, "evil": True},
+            {"name": "bad-meta", "path": "/acme/page", "meta": {"bad": object()}},
+        ],
+    )
+    def test_illegal_menu_nodes_are_rejected(self, menu_or_menus):
+        context = _menu_context()
+        with pytest.raises(RuntimeRouteError):
+            context.register_menu(menu_or_menus)
+        assert context.registered["extensions"] == 0
+
+    def test_too_deep_menu_nodes_are_rejected(self):
+        node = _menu_node("leaf", "/leaf")
+        for index in range(9):
+            node = {"name": f"level-{index}", "path": f"/level-{index}", "meta": {}, "children": [node]}
+        context = _menu_context()
+        with pytest.raises(RuntimeRouteError, match="深度"):
+            context.register_menu(node)
+        assert context.registered["extensions"] == 0
+
+    def test_register_menu_requires_host_opt_in_for_third_party(self):
+        context = create_plugin_context(_manifest(permissions=(EXTENSION_REGISTER,)))
+        with pytest.raises(PluginPermissionError) as exc_info:
+            context.register_menu(_menu_node())
+        assert exc_info.value.code == "XADM-PKG-410"
+        assert context.extensions.list_contributions(MENU_PROVIDER_POINT) == []
+        with pytest.raises(PluginPermissionError):
+            context.register_menu_provider(lambda user, context=None: [])
+        assert context.registered["extensions"] == 0
+        assert context.cleanup() == []
+
+    def test_register_menu_host_opt_in_modes(self, monkeypatch):
+        env_context = create_plugin_context(_manifest("acme_env", permissions=(EXTENSION_REGISTER,)))
+        monkeypatch.setenv("XADMIN_ENABLED_SENSITIVE_EXTENSION_POINTS", MENU_PROVIDER_POINT)
+        assert env_context.register_menu(_menu_node())
+        assert env_context.cleanup() == []
+        monkeypatch.delenv("XADMIN_ENABLED_SENSITIVE_EXTENSION_POINTS")
+
+        builtin_context = create_plugin_context(
+            _manifest("acme_builtin", permissions=(EXTENSION_REGISTER,)),
+            policy=PermissionPolicy(trust_resolver=TrustResolver(official_ids={"acme_builtin"})),
+        )
+        assert builtin_context.register_menu(_menu_node())
+        assert builtin_context.cleanup() == []
+
+    def test_denied_menu_registration_does_not_mutate_custom_registry(self):
         registry = ExtensionPointRegistry()
         context = create_plugin_context(_manifest(permissions=(EXTENSION_REGISTER,)), registry=registry)
+        with pytest.raises(PluginPermissionError):
+            context.register_menu(_menu_node())
+        assert registry.get(MENU_PROVIDER_POINT) is None
+        assert registry.list_points() == []
+        assert context.cleanup() == []
+
+    def test_register_menu_restores_standard_point_on_custom_registry(self):
+        registry = ExtensionPointRegistry()
+        context = _menu_context(registry=registry)
         cid = context.register_menu(_menu_node())
         assert registry.get(MENU_PROVIDER_POINT) is not None
         assert registry.get(MENU_PROVIDER_POINT, cid) is not None

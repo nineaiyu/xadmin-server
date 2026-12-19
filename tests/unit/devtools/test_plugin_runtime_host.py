@@ -21,12 +21,13 @@ from devtools.services.plugin_runtime_host import (
     maybe_start_runtime_watch,
     reset_runtime_host,
 )
-from devtools.services.plugin_runtime_store import read_state, state_file, write_state
+from devtools.services.plugin_runtime_store import read_state, snapshot_files, state_file, write_state
 from tests.unit.devtools._plugin_runtime_helpers import (
     build_plugin_archive,
     clean_runtime_globals,  # noqa: F401 自动清理插件进程级单例
     events_for,
     plugin_source,
+    records_for,
     write_plugin,
 )
 
@@ -724,6 +725,62 @@ class TestWatcher:
         host = RuntimePluginHost(tmp_path)
         with pytest.raises(ValueError):
             host.start_watcher(interval=0)
+
+    def test_reload_changed_version_bump_hot_swaps_once_and_same_version_reloads(self, tmp_path):
+        plugin_dir = write_plugin(tmp_path, "acme_p", version="1.0.0", source=plugin_source("v1", search=True))
+        write_state(tmp_path, ["acme_p"])
+        host = RuntimePluginHost(tmp_path)
+        host.sync()
+        host.scan_changes()
+
+        manifest_path = plugin_dir / "xadmin.json"
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        manifest["version"] = "2.0.0"
+        manifest_path.write_text(json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
+        (plugin_dir / "plugin.py").write_text(plugin_source("v2", search=True), encoding="utf-8")
+        version_result = host.reload_changed()
+
+        assert version_result["changed"] is True
+        assert version_result["reloaded"] == []
+        assert host.manager.get("acme_p").version == "2.0.0"
+        assert host.manager.get("acme_p").restart_count == 1
+        assert [item["value"] for item in records_for("acme_p", "on_load")] == ["v1", "v2"]
+        assert [item["value"] for item in records_for("acme_p", "on_enable")] == ["v1", "v2"]
+
+        (plugin_dir / "plugin.py").write_text(plugin_source("v3", search=True), encoding="utf-8")
+        same_result = host.reload_changed()
+
+        assert same_result["changed"] is True
+        assert same_result["reloaded"] == ["acme_p"]
+        assert [item["value"] for item in records_for("acme_p", "on_load")] == ["v1", "v2", "v3"]
+        assert [item["value"] for item in records_for("acme_p", "on_enable")] == ["v1", "v2", "v3"]
+
+
+class TestSnapshotFiles:
+    def test_snapshot_files_ignores_cache_symlinks_and_returns_relative_signatures(self, tmp_path):
+        plugin_root = tmp_path / "plugin"
+        (plugin_root / "sub" / "nested").mkdir(parents=True)
+        for ignored_dir in ("__pycache__", ".git", "node_modules"):
+            (plugin_root / ignored_dir).mkdir()
+            (plugin_root / ignored_dir / "ignored.txt").write_text("x", encoding="utf-8")
+        (plugin_root / "plugin.py").write_text("VALUE = 1\n", encoding="utf-8")
+        data_file = plugin_root / "sub" / "nested" / "data.json"
+        data_file.write_text("{}", encoding="utf-8")
+        (plugin_root / ".DS_Store").write_text("x", encoding="utf-8")
+        (plugin_root / "cache.pyc").write_text("x", encoding="utf-8")
+        (plugin_root / "cache.pyo").write_text("x", encoding="utf-8")
+        outside = tmp_path / "outside.txt"
+        outside.write_text("outside", encoding="utf-8")
+        (plugin_root / "link.txt").symlink_to(outside)
+        (plugin_root / "dirlink").symlink_to(tmp_path, target_is_directory=True)
+
+        snapshot = snapshot_files(plugin_root)
+
+        assert set(snapshot) == {"plugin.py", "sub/nested/data.json"}
+        for relative in ("plugin.py", "sub/nested/data.json"):
+            stat = (plugin_root / relative).stat()
+            assert snapshot[relative] == [stat.st_mtime_ns, stat.st_size]
+        assert snapshot_files(tmp_path / "missing") == {}
 
 
 class TestStartupAndSingleton:

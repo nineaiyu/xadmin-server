@@ -8,8 +8,9 @@
    覆盖内核契约 ``get_active_superuser_queryset``——宿主零接线，装包即生效；
 2. **契约注入 · AppConfig.ready()**（``apps.py``）：覆盖内核契约 ``guarded_models``——
    需要精确注入时序（先于消费方 import）时走这条；
-3. **应用级扩展点**：``config.py::URLPATTERNS``（路由自动注入）、``modules.py``（功能模块
-   声明，参与模块裁剪与发行预设）、``tasks.py``（周期任务）、``routing.py``（WS 通道）。
+3. **应用级扩展点**：``config.py::URLPATTERNS``（路由自动注入）、``xadmin.json`` 的
+   ``modules``（功能模块声明，参与模块裁剪与发行预设）、``tasks.py``（周期任务）、
+   ``routing.py``（WS 通道）。
 
 契约面白名单与解析序见 ``packages/xadmin-common/common/contracts.py``；
 模块声明与六层裁剪见 ``packages/xadmin-common/common/core/modules/``；

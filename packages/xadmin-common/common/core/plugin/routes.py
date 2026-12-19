@@ -30,6 +30,11 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
+from common.core.plugin.extension_point_models import (
+    MENU_NODE_MAX_DEPTH as MENU_NODE_MAX_DEPTH,
+)
+from common.core.plugin.extension_point_models import normalize_menu_nodes
+from common.core.plugin.extension_point_models import sanitize_menu_node as sanitize_menu_node
 from common.core.plugin.extension_points import ExtensionPointRegistry
 from common.core.plugin.permissions import EXTENSION_REGISTER, ROUTE_REGISTER
 from common.core.plugin.route_prefix import RuntimeRouteError, pattern_has_reserved_prefix
@@ -323,33 +328,6 @@ def _copy_menu_value(value: Any) -> Any:
     return value
 
 
-def _normalize_menu_node(raw: Any) -> dict[str, Any]:
-    """校验并复制单个菜单节点（至少含非空 path 字符串与 mapping 类型 meta）。"""
-    if not isinstance(raw, Mapping):
-        raise RuntimeRouteError("菜单节点必须是映射（dict）")
-    path, meta = raw.get("path"), raw.get("meta")
-    if not isinstance(path, str) or not path:
-        raise RuntimeRouteError("菜单节点缺少非空字符串 path")
-    if not isinstance(meta, Mapping):
-        raise RuntimeRouteError("菜单节点缺少映射类型 meta")
-    node = {key: _copy_menu_value(value) for key, value in raw.items()}
-    node["meta"] = {key: _copy_menu_value(value) for key, value in meta.items()}
-    return node
-
-
-def normalize_menu_nodes(menu_or_menus: Mapping[str, Any] | Sequence[Mapping[str, Any]]) -> tuple[dict[str, Any], ...]:
-    """规整单个菜单节点或节点列表（校验 path / meta，返回深拷贝元组）。"""
-    if isinstance(menu_or_menus, Mapping):
-        items: Sequence[Any] = [menu_or_menus]
-    elif isinstance(menu_or_menus, (list, tuple)):
-        items = menu_or_menus
-    else:
-        raise RuntimeRouteError("菜单节点须为映射或映射列表")
-    if not items:
-        raise RuntimeRouteError("菜单节点列表不能为空")
-    return tuple(_normalize_menu_node(item) for item in items)
-
-
 def build_menu_provider(nodes: Sequence[Mapping[str, Any]]) -> Callable[..., list[dict[str, Any]]]:
     """构造 ``core.menu.provider`` 贡献：每次调用返回节点副本列表。"""
     frozen = tuple(_copy_menu_value(dict(node)) for node in nodes)
@@ -464,6 +442,9 @@ def _register_menu_provider(
     priority: int,
     replace: bool,
 ) -> str:
+    from common.core.plugin import point_security
+
+    point_security.ensure_point_registration_allowed(context.security_context, MENU_PROVIDER_POINT, context.extensions)
     restore_standard_point(context.extensions, MENU_PROVIDER_POINT)
     cid = contribution_id
     if cid is None:

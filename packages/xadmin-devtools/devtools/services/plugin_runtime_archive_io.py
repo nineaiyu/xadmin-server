@@ -5,8 +5,8 @@
 from __future__ import annotations
 
 import os
+import re
 import shutil
-import zipfile
 from pathlib import Path
 
 from common.core.package import (
@@ -21,21 +21,20 @@ from common.plugin_sdk import PLUGIN_SDK_VERSION
 from devtools.services.plugin_runtime_history import archive_target, prune_history
 
 from .plugin_runtime_integrity import INSTALLED_CHECKSUMS_FILENAME
+from .plugin_runtime_integrity_cache import invalidate_integrity_cache
+from .xadmin_cli.archive_safety import read_zip_bounded
 from .xadmin_cli.package_archive import CHECKSUMS_ENTRY, FILES_PREFIX, MANIFEST_ENTRY
 from .xadmin_cli.package_frontend import FRONTEND_PREFIX
+
+_DRIVE_PREFIX = re.compile(r"^[A-Za-z]:")
 
 
 def safe_relative(name: str) -> bool:
     """相对路径安全校验：拒绝空段 / ``.`` / ``..`` / 反斜杠 / 绝对路径与盘符。"""
 
-    if not name or name.startswith("/") or "\\" in name:
+    if not name or name.startswith("/") or "\\" in name or _DRIVE_PREFIX.match(name):
         return False
-    parts = name.split("/")
-    if any(part in ("", ".", "..") for part in parts):
-        return False
-    if len(parts[0]) == 2 and parts[0][1] == ":":
-        return False
-    return True
+    return all(part not in ("", ".", "..") for part in name.split("/"))
 
 
 def cleanup_dir(path: Path) -> None:
@@ -43,17 +42,19 @@ def cleanup_dir(path: Path) -> None:
 
 
 def read_archive_members(archive_path: Path) -> tuple[dict[str, bytes] | None, Problem | None]:
-    try:
-        with zipfile.ZipFile(archive_path) as archive:
-            members: dict[str, bytes] = {}
-            for info in archive.infolist():
-                name = info.filename
-                if info.is_dir():
-                    continue
-                if name in (MANIFEST_ENTRY, CHECKSUMS_ENTRY) or name.startswith((FILES_PREFIX, FRONTEND_PREFIX)):
-                    members[name] = archive.read(info)
-    except (OSError, zipfile.BadZipFile, KeyError, RuntimeError, zipfile.LargeZipFile) as exc:
-        return None, Problem(code="XADM-PKG-401", message=f"读取归档失败：{exc}", path=str(archive_path))
+    """有界流式读取归档，仅返回 manifest / checksums / files / frontend 成员."""
+
+    entries, messages = read_zip_bounded(archive_path, safe_name=safe_relative, label="归档")
+    if entries is None:
+        return (
+            None,
+            Problem(code="XADM-PKG-401", message=f"读取归档失败：{'；'.join(messages)}", path=str(archive_path)),
+        )
+    members = {
+        name: data
+        for name, data in entries.items()
+        if name in (MANIFEST_ENTRY, CHECKSUMS_ENTRY) or name.startswith((FILES_PREFIX, FRONTEND_PREFIX))
+    }
     if MANIFEST_ENTRY not in members:
         return None, Problem(code="XADM-PKG-401", message="归档缺少 manifest.json", path=str(archive_path))
     return members, None
@@ -173,6 +174,7 @@ def replace_target(
         )
     if backup is not None:
         prune_history(root, package_id)
+    invalidate_integrity_cache(package_id)
     return None, backup
 
 
@@ -199,3 +201,4 @@ def rollback_backend(target_dir: Path, backup: Path | None) -> None:
             candidate.rmdir()
         except OSError:
             pass
+    invalidate_integrity_cache(target_dir.name)

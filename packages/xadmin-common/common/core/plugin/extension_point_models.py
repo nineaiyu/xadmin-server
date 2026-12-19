@@ -8,10 +8,16 @@
 """
 
 import inspect
+import json
 import re
-from collections.abc import Callable, Mapping
+import threading
+import weakref
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
+from urllib.parse import unquote
+
+from common.core.plugin.route_prefix import RuntimeRouteError
 
 _POINT_ID_RE = re.compile(r"^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)+$")
 _CONTRIBUTION_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_.:-]*$")
@@ -146,9 +152,195 @@ def _wrap_adapter(provider: Callable[..., Any], adapter: Callable[..., Any]) -> 
     return wrapped
 
 
-def _accepts_context(provider: Callable[..., Any]) -> bool:
+#: 菜单节点允许字段白名单（动态提供方 / 静态注册共用）
+MENU_NODE_ALLOWED_FIELDS = frozenset(
+    {"name", "pk", "path", "component", "meta", "parent", "children", "count", "rank", "redirect"}
+)
+MENU_NODE_MAX_DEPTH = 8
+MENU_NODE_META_MAX_BYTES = 16384
+_MENU_COMPONENT_RE = re.compile(r"^[A-Za-z0-9_./@-]+$")
+_SIGNATURE_CACHE_LOCK = threading.RLock()
+_ACCEPTS_CONTEXT_CACHE: weakref.WeakKeyDictionary[Callable[..., Any], bool] = weakref.WeakKeyDictionary()
+_ACCEPTS_CONTRIBUTION_ID_CACHE: weakref.WeakKeyDictionary[Callable[..., Any], bool] = weakref.WeakKeyDictionary()
+
+
+def _compute_accepts_context(provider: Callable[..., Any]) -> bool:
     try:
         params = inspect.signature(provider).parameters.values()
         return any(p.name == "context" or p.kind is inspect.Parameter.VAR_KEYWORD for p in params)
     except (TypeError, ValueError):
         return False
+
+
+def _compute_accepts_contribution_id(executor: Callable[..., Any]) -> bool:
+    try:
+        return any(param.name == "contribution_id" for param in inspect.signature(executor).parameters.values())
+    except (TypeError, ValueError):
+        return False
+
+
+def _cached_callable_flag(
+    cache: weakref.WeakKeyDictionary[Callable[..., Any], bool],
+    callback: Callable[..., Any],
+    compute: Callable[[Callable[..., Any]], bool],
+) -> bool:
+    try:
+        with _SIGNATURE_CACHE_LOCK:
+            if callback in cache:
+                return cache[callback]
+    except TypeError:
+        return compute(callback)
+    result = compute(callback)
+    try:
+        with _SIGNATURE_CACHE_LOCK:
+            cache[callback] = result
+    except TypeError:
+        pass
+    return result
+
+
+def _accepts_context(provider: Callable[..., Any]) -> bool:
+    return _cached_callable_flag(_ACCEPTS_CONTEXT_CACHE, provider, _compute_accepts_context)
+
+
+def _accepts_contribution_id(executor: Callable[..., Any]) -> bool:
+    return _cached_callable_flag(_ACCEPTS_CONTRIBUTION_ID_CACHE, executor, _compute_accepts_contribution_id)
+
+
+def _check_menu_path_text(value: str) -> None:
+    if any(ord(char) < 0x20 or ord(char) == 0x7F for char in value):
+        raise RuntimeRouteError(f"非法菜单节点 path {value!r}：不得含控制字符")
+    if "\\" in value or "?" in value or "#" in value or "://" in value:
+        raise RuntimeRouteError(f"非法菜单节点 path {value!r}：不得含反斜杠 / 查询 / 片段 / URL scheme")
+    if any(part == ".." for part in value.split("/")):
+        raise RuntimeRouteError(f"非法菜单节点 path {value!r}：不得含 .. 段")
+
+
+def _validate_menu_path(value: Any) -> str:
+    if not isinstance(value, str) or not value:
+        raise RuntimeRouteError("菜单节点 path 必须是非空字符串")
+    if not value.startswith("/") or value.startswith("//"):
+        raise RuntimeRouteError(f"非法菜单节点 path {value!r}：须以单个 / 开头")
+    _check_menu_path_text(value)
+    decoded = unquote(value)
+    if decoded != value:
+        if decoded.startswith("//"):
+            raise RuntimeRouteError(f"非法菜单节点 path {value!r}：编码后不得以 // 开头")
+        _check_menu_path_text(decoded)
+    return value
+
+
+def _validate_menu_component(value: Any) -> str:
+    if not isinstance(value, str) or not value:
+        raise RuntimeRouteError("菜单节点 component 必须是非空字符串")
+    decoded = unquote(value)
+    if value != "LAYOUT" and (".." in value or ".." in decoded or _MENU_COMPONENT_RE.match(value) is None):
+        raise RuntimeRouteError(f"非法菜单节点 component {value!r}")
+    return value
+
+
+def _validate_menu_meta(value: Any) -> dict[str, Any]:
+    if not isinstance(value, Mapping):
+        raise RuntimeRouteError("菜单节点 meta 必须是映射（dict）")
+    try:
+        payload = json.dumps(dict(value), ensure_ascii=False, allow_nan=False)
+    except (TypeError, ValueError, RecursionError) as exc:
+        raise RuntimeRouteError(f"菜单节点 meta 必须可 JSON 序列化：{exc}") from exc
+    if len(payload.encode("utf-8")) > MENU_NODE_META_MAX_BYTES:
+        raise RuntimeRouteError("菜单节点 meta 超过大小限制")
+    decoded = json.loads(payload)
+    if not isinstance(decoded, dict):
+        raise RuntimeRouteError("菜单节点 meta 必须是映射（dict）")
+    return decoded
+
+
+def _validate_menu_parent(value: Any) -> Any:
+    if value is None or isinstance(value, str):
+        return value
+    if isinstance(value, Mapping):
+        parent: dict[str, Any] = {}
+        for key in ("pk", "name"):
+            if key in value:
+                item = value[key]
+                if item is not None and not isinstance(item, (str, int)):
+                    raise RuntimeRouteError(f"菜单节点 parent.{key} 类型非法")
+                parent[key] = item
+        return parent
+    raise RuntimeRouteError("菜单节点 parent 类型非法")
+
+
+def _validate_menu_int(value: Any, label: str) -> int | None:
+    if value is None:
+        return None
+    if not isinstance(value, int) or isinstance(value, bool):
+        raise RuntimeRouteError(f"菜单节点 {label} 必须是整数或 null")
+    return value
+
+
+def _normalize_menu_node_fields(raw: Mapping[str, Any], depth: int, *, reject_unknown: bool) -> dict[str, Any]:
+    if depth > MENU_NODE_MAX_DEPTH:
+        raise RuntimeRouteError("菜单节点嵌套深度超过上限")
+    unknown = set(raw) - MENU_NODE_ALLOWED_FIELDS
+    if unknown and reject_unknown:
+        raise RuntimeRouteError(f"菜单节点含不支持的字段：{sorted(str(item) for item in unknown)}")
+    node: dict[str, Any] = {"path": _validate_menu_path(raw.get("path")), "meta": _validate_menu_meta(raw.get("meta"))}
+    for key in ("name", "pk", "redirect"):
+        if key in raw:
+            value = raw[key]
+            if value is not None and (not isinstance(value, str) or not value):
+                raise RuntimeRouteError(f"菜单节点 {key} 必须是非空字符串")
+            if key == "redirect" and value is not None:
+                _validate_menu_path(value)
+            node[key] = value
+    if raw.get("component") is not None:
+        node["component"] = _validate_menu_component(raw["component"])
+    if "parent" in raw:
+        node["parent"] = _validate_menu_parent(raw["parent"])
+    if "rank" in raw:
+        node["rank"] = _validate_menu_int(raw["rank"], "rank")
+    if "count" in raw:
+        node["count"] = _validate_menu_int(raw["count"], "count")
+    children = raw.get("children")
+    if children is not None:
+        if not isinstance(children, (list, tuple)):
+            raise RuntimeRouteError("菜单节点 children 必须是节点列表")
+        node["children"] = [
+            _normalize_menu_node_fields(child, depth + 1, reject_unknown=reject_unknown) for child in children
+        ]
+    return node
+
+
+def normalize_menu_nodes(menu_or_menus: Mapping[str, Any] | Sequence[Mapping[str, Any]]) -> tuple[dict[str, Any], ...]:
+    """静态菜单注册规整：严格白名单 / path / component / meta / 深度校验，非法抛 ``RuntimeRouteError``。"""
+    if isinstance(menu_or_menus, Mapping):
+        items: Sequence[Any] = [menu_or_menus]
+    elif isinstance(menu_or_menus, (list, tuple)):
+        items = menu_or_menus
+    else:
+        raise RuntimeRouteError("菜单节点须为映射或映射列表")
+    if not items:
+        raise RuntimeRouteError("菜单节点列表不能为空")
+    normalized: list[dict[str, Any]] = []
+    for item in items:
+        if not isinstance(item, Mapping):
+            raise RuntimeRouteError("菜单节点必须是映射（dict）")
+        normalized.append(_normalize_menu_node_fields(item, 0, reject_unknown=True))
+    return tuple(normalized)
+
+
+def sanitize_menu_node(raw: Any, depth: int = 0) -> dict[str, Any] | None:
+    """动态菜单节点规整：过滤未知字段并补默认值；非法节点返回 ``None`` 由调用方跳过。"""
+    if not isinstance(raw, Mapping):
+        return None
+    try:
+        node = _normalize_menu_node_fields(raw, depth, reject_unknown=False)
+    except RuntimeRouteError:
+        return None
+    name = str(node.get("name") or node["path"])
+    node["name"] = name
+    node["pk"] = str(node.get("pk") or name)
+    node["component"] = node.get("component") or "LAYOUT"
+    node.setdefault("parent", None)
+    if "children" in node:
+        node["count"] = len(node["children"])
+    return node

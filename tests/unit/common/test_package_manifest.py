@@ -716,6 +716,46 @@ class TestPermissionsAndSandboxDeclaration:
 
         assert manifest.permissions == ("event.*", "event.publish")
 
+    def test_sandbox_upper_bounds_accepted(self, tmp_path):
+        payload = _minimal(
+            sandbox={
+                "timeoutMs": 300_000,
+                "maxConcurrency": 64,
+                "circuitBreakerThreshold": 100,
+                "resetMs": 3_600_000,
+                "memoryMb": 4096,
+                "cpuSeconds": 3600,
+            }
+        )
+        manifest = load_package_manifest(_write_manifest(tmp_path / "max_sandbox", payload))
+        assert manifest.sandbox.timeout_ms == 300_000
+        assert manifest.sandbox.max_concurrency == 64
+        assert manifest.sandbox.circuit_breaker_threshold == 100
+        assert manifest.sandbox.reset_ms == 3_600_000
+        assert manifest.sandbox.memory_mb == 4096
+        assert manifest.sandbox.cpu_seconds == 3600
+        assert validate_package_manifest(manifest) == []
+
+    @pytest.mark.parametrize(
+        "sandbox",
+        [
+            {"timeoutMs": 300_001},
+            {"maxConcurrency": 65},
+            {"circuitBreakerThreshold": 101},
+            {"resetMs": 3_600_001},
+            {"memoryMb": 4097},
+            {"cpuSeconds": 3601},
+        ],
+    )
+    def test_sandbox_over_upper_bound_raises_102(self, tmp_path, sandbox):
+        directory = _write_manifest(tmp_path / "over_limit_sandbox", _minimal(sandbox=sandbox))
+
+        with pytest.raises(PackageManifestError) as exc_info:
+            load_package_manifest(directory)
+
+        assert exc_info.value.code == "XADM-PKG-102"
+        assert "超过上限" in str(exc_info.value)
+
     @pytest.mark.parametrize(
         "sandbox",
         [
@@ -772,6 +812,17 @@ class TestPermissionsAndSandboxDeclaration:
             SandboxDeclaration(cpu_seconds=-1),
         ):
             assert "XADM-PKG-102" in _codes(validate_package_manifest(_manifest(sandbox=bad))), bad
+        for over in (
+            SandboxDeclaration(timeout_ms=300_001),
+            SandboxDeclaration(max_concurrency=65),
+            SandboxDeclaration(circuit_breaker_threshold=101),
+            SandboxDeclaration(reset_ms=3_600_001),
+            SandboxDeclaration(memory_mb=4097),
+            SandboxDeclaration(cpu_seconds=3601),
+        ):
+            problems = validate_package_manifest(_manifest(sandbox=over))
+            assert "XADM-PKG-102" in _codes(problems), over
+            assert any("超过上限" in problem.message for problem in problems), over
         assert "XADM-PKG-102" in _codes(
             validate_package_manifest(_manifest(sandbox=SandboxDeclaration(max_concurrency=True)))
         )

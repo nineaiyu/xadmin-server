@@ -37,6 +37,7 @@ from common.core.plugin.lifecycle_worker import PersistentPluginWorker, Persiste
 from common.core.plugin.permissions import (
     EXTENSION_REGISTER,
     ROUTE_REGISTER,
+    PermissionPolicy,
     reset_permission_audit_hooks,
 )
 from common.core.plugin.routes import get_runtime_route_registry, reset_runtime_routes
@@ -134,10 +135,11 @@ def _record(
     *,
     permissions: tuple[str, ...] = (),
     worker: Any = None,
+    policy: Any = None,
 ) -> tuple[PluginRecord, Any]:
     manifest = _manifest(package_id, permissions=permissions)
     descriptor = PluginDescriptor(package_id=package_id, version="1.0.0", path=Path("."), manifest=manifest)
-    context = create_plugin_context(manifest)
+    context = create_plugin_context(manifest, policy=policy)
     record = PluginRecord(
         descriptor=descriptor,
         status=PluginStatus(package_id=package_id, version="1.0.0"),
@@ -225,7 +227,7 @@ def test_worker_host_module_register_methods_validate_arguments(monkeypatch):
 
 
 def test_host_handler_register_menu_registers_and_cleanup_revokes():
-    record, context = _record(permissions=(EXTENSION_REGISTER,))
+    record, context = _record(permissions=(EXTENSION_REGISTER,), policy=PermissionPolicy(dev_mode=True))
     handler = build_host_call_handler(record, context)
     node = _menu_node()
     user = SimpleNamespace(username="alice")
@@ -279,7 +281,7 @@ def test_host_handler_register_menu_permission_denied():
     ],
 )
 def test_host_handler_register_menu_invalid_params(params):
-    record, context = _record(permissions=(EXTENSION_REGISTER,))
+    record, context = _record(permissions=(EXTENSION_REGISTER,), policy=PermissionPolicy(dev_mode=True))
     handler = build_host_call_handler(record, context)
     response = build_host_call_response(handler, {"id": 1, "method": "register_menu", "params": params})
     assert response["ok"] is False
@@ -725,7 +727,7 @@ def test_real_subprocess_worker_registers_menu_and_route(tmp_path):
         permissions=("extension.register", "route.register"),
         source=_HOST_ROUTE_SOURCE,
     )
-    manager = PluginRuntimeManager()
+    manager = PluginRuntimeManager(permission_policy=PermissionPolicy(dev_mode=True))
     _MANAGERS.append(manager)
     manager.register(root)
     assert manager.enable(package_id).state is PluginState.ENABLED

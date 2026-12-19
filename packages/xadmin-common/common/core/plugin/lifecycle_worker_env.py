@@ -1,6 +1,9 @@
 #!/usr/bin/env python
 # -*- coding:utf-8 -*-
-"""持久子进程 worker 的启动命令与环境（隔离包装钩子 + 隔离数据目录）.
+"""插件子进程 worker 的启动命令与环境（隔离包装钩子 + 隔离数据目录）.
+
+持久 worker 与一次性子进程沙箱共用本模块的最小环境白名单、隔离数据目录、wrapper / bwrap
+命令构造与实测探测逻辑（一次性沙箱以 ``sandbox_worker.py`` 为脚本路径调用 ``worker_command``）。
 
 - ``XADMIN_PLUGIN_WORKER_WRAPPER``：运维注入的隔离命令前缀（bwrap / nsjail / docker run 等），
   经 ``shlex.split`` 解析后置于解释器命令之前（优先级最高）；空值或解析失败仅告警并回退基础命令；
@@ -26,12 +29,18 @@ from pathlib import Path
 from typing import Any
 
 from common.core.plugin.lifecycle_snapshot_store import SNAPSHOT_DIR_PREFIX
+from common.core.plugin.sandbox_worker import _BLOCKED_HOST_MODULES
 from common.utils import get_logger
 
 logger = get_logger(__name__)
 
 #: worker 服务端脚本路径
 WORKER_SCRIPT = Path(__file__).with_name("lifecycle_worker_server.py")
+#: 一次性子进程沙箱传入 worker 的宿主边界环境变量（``os.pathsep`` 分隔；worker 读取后移除）
+HOST_BLOCKED_MODULES_ENV = "XADMIN_SANDBOX_BLOCKED_MODULES"
+HOST_BLOCKED_ROOTS_ENV = "XADMIN_SANDBOX_BLOCKED_ROOTS"
+#: 内核包 ``common`` 目录（宿主导入边界之一，按当前文件位置推断，不读取任何配置值）
+_COMMON_PACKAGE_DIR = Path(__file__).resolve().parents[2]
 #: 运维注入的隔离命令包装前缀环境变量（如 bwrap / nsjail / container）
 WORKER_WRAPPER_ENV = "XADMIN_PLUGIN_WORKER_WRAPPER"
 #: 内置隔离模式：auto（默认，bwrap 实测可用则用）/ off（显式关闭）/ bwrap（要求 bwrap，不可用回退并告警）
@@ -152,7 +161,11 @@ def _python_runtime_paths() -> list[Path]:
     return paths
 
 
-def _bwrap_wrapper(module_root: str | Path | None, package_id: str) -> list[str] | None:
+def _bwrap_wrapper(
+    module_root: str | Path | None,
+    package_id: str,
+    script_path: str | Path | None = None,
+) -> list[str] | None:
     """构造 bwrap 隔离包装前缀（空根 tmpfs + 最小只读绑定 + 独立 PID/网络命名空间 + 可写数据目录）。"""
     bwrap = shutil.which("bwrap")
     if not bwrap:
@@ -176,7 +189,7 @@ def _bwrap_wrapper(module_root: str | Path | None, package_id: str) -> list[str]
         _append_ro_bind(wrapper, bound, Path(raw_path))
     for path in _python_runtime_paths():
         _append_ro_bind(wrapper, bound, path)
-    _append_ro_bind(wrapper, bound, WORKER_SCRIPT)
+    _append_ro_bind(wrapper, bound, Path(script_path) if script_path is not None else WORKER_SCRIPT)
     resolved_root: Path | None = None
     if module_root is not None:
         resolved_root = Path(module_root).resolve()
@@ -209,9 +222,18 @@ def _bwrap_probe(bwrap_path: str) -> bool:
     return completed.returncode == 0
 
 
-def _worker_command(module_root: str | Path | None = None, package_id: str = "") -> list[str]:
-    """构造 worker 启动命令：显式 wrapper 优先，其次内置 bwrap 隔离，否则基础命令。"""
-    base = [sys.executable, str(WORKER_SCRIPT)]
+def worker_command(
+    script_path: str | Path | None = None,
+    module_root: str | Path | None = None,
+    package_id: str = "",
+) -> list[str]:
+    """构造 worker 启动命令：显式 wrapper 优先，其次内置 bwrap 隔离，否则基础命令。
+
+    ``script_path`` 缺省为持久 worker 服务端脚本；一次性子进程沙箱传入
+    ``sandbox_worker.py``，与持久 worker 共用同一 wrapper / bwrap 选择与最小绑定逻辑。
+    """
+    script = Path(script_path) if script_path is not None else WORKER_SCRIPT
+    base = [sys.executable, str(script)]
     raw = os.environ.get(WORKER_WRAPPER_ENV, "").strip()
     if raw:
         try:
@@ -228,7 +250,7 @@ def _worker_command(module_root: str | Path | None = None, package_id: str = "")
         return base
     bwrap = shutil.which("bwrap")
     if bwrap and bwrap_available():
-        bwrap_wrapper = _bwrap_wrapper(module_root, package_id)
+        bwrap_wrapper = _bwrap_wrapper(module_root, package_id, script)
         if bwrap_wrapper is not None:
             logger.info("插件 worker 使用内置 bwrap 隔离启动（mode=%s）", mode)
             return [*bwrap_wrapper, *base]
@@ -246,6 +268,11 @@ def _worker_command(module_root: str | Path | None = None, package_id: str = "")
             package_id or "-",
         )
     return base
+
+
+def _worker_command(module_root: str | Path | None = None, package_id: str = "") -> list[str]:
+    """构造持久 worker 启动命令（委托共享 ``worker_command``，保持既有调用签名）。"""
+    return worker_command(WORKER_SCRIPT, module_root, package_id)
 
 
 def _worker_data_dir(module_root: str | Path | None, package_id: str) -> Path | None:
@@ -270,8 +297,8 @@ def _worker_data_dir(module_root: str | Path | None, package_id: str) -> Path | 
     return data_dir
 
 
-def _worker_env(module_root: str | Path | None = None, package_id: str = "") -> dict[str, str]:
-    """构造 worker 子进程最小环境白名单（不继承宿主密钥 / PYTHONPATH；可选注入隔离数据目录）。"""
+def minimal_worker_env() -> dict[str, str]:
+    """构造 worker 子进程最小环境白名单（不继承宿主密钥 / PYTHONPATH）。"""
     env = {key: os.environ[key] for key in _WORKER_ENV_PASSTHROUGH if key in os.environ}
     env.setdefault("PATH", os.defpath)
     env.update(
@@ -281,6 +308,12 @@ def _worker_env(module_root: str | Path | None = None, package_id: str = "") -> 
             "PYTHONUNBUFFERED": "1",
         }
     )
+    return env
+
+
+def _worker_env(module_root: str | Path | None = None, package_id: str = "") -> dict[str, str]:
+    """构造 worker 子进程最小环境白名单（不继承宿主密钥 / PYTHONPATH；可选注入隔离数据目录）。"""
+    env = minimal_worker_env()
     data_dir = _worker_data_dir(module_root, package_id)
     if data_dir is not None:
         text = str(data_dir)
@@ -288,3 +321,107 @@ def _worker_env(module_root: str | Path | None = None, package_id: str = "") -> 
         env["HOME"] = text
         env["TMPDIR"] = text
     return env
+
+
+def _resolved_path(raw: Any) -> Path | None:
+    """把路径 / PathLike 解析为绝对路径（类型非法或解析失败返回 ``None``）。"""
+    try:
+        return Path(os.fspath(raw)).resolve()
+    except (TypeError, ValueError, OSError):
+        return None
+
+
+def _path_within(path: Path, root: Path) -> bool:
+    return path == root or path.is_relative_to(root)
+
+
+def _runtime_roots() -> tuple[Path, ...]:
+    """Python 运行时 / venv / site-packages 目录（来源校验时排除，避免误伤第三方库）。"""
+    raw_roots = [item for item in (sys.prefix, sys.base_prefix, sys.exec_prefix, sys.base_exec_prefix) if item]
+    try:
+        import site
+
+        raw_roots.extend(str(item) for item in site.getsitepackages())
+    except (ImportError, AttributeError, OSError):
+        pass
+    roots: list[Path] = []
+    for entry in raw_roots:
+        resolved = _resolved_path(entry)
+        if resolved is not None and resolved not in roots:
+            roots.append(resolved)
+    return tuple(roots)
+
+
+def _django_app_configs() -> list[Any]:
+    """返回已就绪 Django 应用注册表的 AppConfig 列表（缺失 / 未就绪 / 异常时返回空）。"""
+    try:
+        from django.apps import apps
+    except ImportError:
+        return []
+    try:
+        if not apps.ready:
+            return []
+        return list(apps.get_app_configs())
+    except Exception:  # noqa: BLE001 动态宿主边界收集失败时降级为静态名单
+        return []
+
+
+def _django_host_boundary(runtime_roots: tuple[Path, ...]) -> tuple[set[str], list[str]]:
+    """从 Django 应用注册表收集宿主顶层模块名与目录（跳过 venv 内的第三方已装应用）。"""
+    modules: set[str] = set()
+    roots: list[str] = []
+    for config in _django_app_configs():
+        name = str(getattr(config, "name", "") or "").strip()
+        raw_path = getattr(config, "path", None)
+        path = _resolved_path(raw_path) if raw_path else None
+        if path is not None and any(_path_within(path, root) for root in runtime_roots):
+            continue
+        if name:
+            modules.add(name.split(".", 1)[0])
+        if path is not None:
+            roots.append(str(path))
+    return modules, roots
+
+
+def _settings_config_directory(runtime_roots: tuple[Path, ...]) -> str | None:
+    """当前 Django 配置模块所在目录（仅包目录且非测试档；无法安全判定返回 ``None``）。"""
+    name = os.environ.get("DJANGO_SETTINGS_MODULE", "").strip()
+    if not name:
+        from common.settings_contract import django_settings_module
+
+        name = django_settings_module()
+    if "." not in name:
+        return None
+    if name.split(".", 1)[0] in {"tests", "test"}:
+        return None
+    module = sys.modules.get(name) or sys.modules.get(name.rsplit(".", 1)[0])
+    file_path = getattr(module, "__file__", None)
+    resolved_file = _resolved_path(file_path) if file_path else None
+    directory = resolved_file.parent if resolved_file is not None else None
+    if directory is None or directory.name in {"tests", "test"} or not (directory / "__init__.py").is_file():
+        return None
+    if any(_path_within(directory, root) for root in runtime_roots):
+        return None
+    return str(directory)
+
+
+def host_import_boundary() -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """收集宿主导入边界：静态保留名单 + Django 已装宿主应用顶层名 / 目录 + 内核与配置目录。
+
+    不读取也不传递任何配置值；仅返回被禁模块顶层名与目录路径，供一次性 worker 拦截宿主导入。
+    """
+    runtime_roots = _runtime_roots()
+    dynamic_modules, dynamic_roots = _django_host_boundary(runtime_roots)
+    modules = set(_BLOCKED_HOST_MODULES) | dynamic_modules
+    candidates = [str(_COMMON_PACKAGE_DIR), _settings_config_directory(runtime_roots), *dynamic_roots]
+    roots: list[str] = []
+    for raw in candidates:
+        if not raw:
+            continue
+        resolved = _resolved_path(raw)
+        if resolved is None or any(_path_within(resolved, root) for root in runtime_roots):
+            continue
+        text = str(resolved)
+        if text not in roots:
+            roots.append(text)
+    return tuple(sorted(modules)), tuple(roots)

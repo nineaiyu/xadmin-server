@@ -2,7 +2,7 @@
 # -*- coding:utf-8 -*-
 """官方包清单扫描与 ``INSTALLED_APPS`` 装配规则（纯函数，不读取 Django settings）。
 
-官方包（17 个内置 app）各自在 ``<app>/xadmin.json`` 声明 ``backend.assembly`` /
+官方包（18 个内置 app）各自在 ``<app>/xadmin.json`` 声明 ``backend.assembly`` /
 ``order`` / ``appConfigs``；本模块把清单按装配语义归并为三段：
 
 - ``core``：按 ``(order, package id)`` 升序展开 ``appConfigs``；
@@ -17,7 +17,7 @@ fail-fast 口径包装成 ``ImproperlyConfigured`` 并带清单路径与问题�
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -36,6 +36,33 @@ ASSEMBLY_DEMO_SEED = "demo-seed"
 ASSEMBLY_MANUAL = "manual"
 #: 触发 demo-seed 条件装配的 app label
 DEMO_APP_LABEL = "demo"
+#: 官方包 id 白名单（内置 18 个官方包；目录布局仅用于定位，官方身份以 id 白名单为准）
+OFFICIAL_PACKAGE_IDS: frozenset[str] = frozenset(
+    {
+        "ai",
+        "approval",
+        "audit",
+        "captcha",
+        "dataset",
+        "demo",
+        "demo_seed",
+        "devtools",
+        "file",
+        "identity",
+        "integrations",
+        "message",
+        "mfa",
+        "notifications",
+        "open_platform",
+        "settings",
+        "system",
+        "task",
+    }
+)
+
+
+def _official_id_set(official_ids: Iterable[str]) -> frozenset[str]:
+    return frozenset(str(item).strip() for item in official_ids if item is not None and str(item).strip())
 
 
 @dataclass(frozen=True)
@@ -47,13 +74,22 @@ class InstalledAppsAssembly:
     demo_seed_app_configs: tuple[str, ...]
 
 
-def official_manifest_files(project_dir: str | Path) -> tuple[Path, ...]:
+def official_manifest_files(
+    project_dir: str | Path,
+    *,
+    official_ids: Iterable[str] = OFFICIAL_PACKAGE_IDS,
+) -> tuple[Path, ...]:
     """扫描官方包清单：根目录内置 app 与工作区成员 app（去重、排序稳定）。
 
     覆盖两种布局：``<project_dir>/*/xadmin.json``（仓库根目录内置 app）与
     ``<project_dir>/packages/*/*/xadmin.json``（uv workspace 成员分发包）。
+    仅保留目录名命中 ``official_ids`` 白名单的清单（官方布局下目录名即包 id），
+    项目根或 ``packages/*/*`` 下的第三方清单一律不算官方包。
     """
 
+    allowed = _official_id_set(official_ids)
+    if not allowed:
+        return ()
     base = Path(project_dir)
     if not base.is_dir():
         return ()
@@ -61,7 +97,7 @@ def official_manifest_files(project_dir: str | Path) -> tuple[Path, ...]:
         path
         for pattern in (f"*/{MANIFEST_FILENAME}", f"packages/*/*/{MANIFEST_FILENAME}")
         for path in base.glob(pattern)
-        if path.is_file()
+        if path.is_file() and path.parent.name in allowed
     }
     return tuple(sorted(found))
 
@@ -76,10 +112,18 @@ def _validate_official(path: Path, manifest: PackageManifest) -> None:
         raise PackageManifestError(f"官方包清单缺少 AppConfig：{path}（backend.appConfigs 为空）", "XADM-PKG-103")
 
 
-def load_official_packages(project_dir: str | Path) -> tuple[PackageManifest, ...]:
-    """加载并校验官方包装配清单；无清单 / 清单非法 / AppConfig 缺失即 fail-fast。"""
+def load_official_packages(
+    project_dir: str | Path,
+    *,
+    official_ids: Iterable[str] = OFFICIAL_PACKAGE_IDS,
+) -> tuple[PackageManifest, ...]:
+    """加载并校验官方包装配清单；无清单 / 清单非法 / AppConfig 缺失 / id 越界即 fail-fast。
 
-    files = official_manifest_files(project_dir)
+    ``official_ids`` 默认使用官方包白名单；测试临时目录可显式传入自定义集合。
+    """
+
+    allowed = _official_id_set(official_ids)
+    files = official_manifest_files(project_dir, official_ids=allowed)
     if not files:
         raise PackageManifestError(
             f"未发现官方包清单：{Path(project_dir)}/*/{MANIFEST_FILENAME} 或 "
@@ -91,6 +135,11 @@ def load_official_packages(project_dir: str | Path) -> tuple[PackageManifest, ..
     for path in files:
         manifest = load_package_manifest(path)
         _validate_official(path, manifest)
+        if manifest.id not in allowed:
+            raise PackageManifestError(
+                f"官方包清单 id 不在官方白名单：{path}（id={manifest.id!r}）",
+                "XADM-PKG-102",
+            )
         first = seen.get(manifest.id)
         if first is not None:
             raise PackageManifestError(
@@ -121,9 +170,19 @@ def _app_label(item: str) -> str:
     return item.strip().split(".", 1)[0]
 
 
+def _is_official_for_assembly(package: PackageManifest) -> bool:
+    """是否可参与官方装配替换：白名单官方包，或非 manual 且声明了 AppConfig。"""
+
+    if package.id in OFFICIAL_PACKAGE_IDS:
+        return True
+    return package.backend.assembly != ASSEMBLY_MANUAL and bool(package.backend.app_configs)
+
+
 def _official_by_label(packages: Sequence[PackageManifest]) -> dict[str, PackageManifest]:
     mapping: dict[str, PackageManifest] = {}
     for package in packages:
+        if not _is_official_for_assembly(package):
+            continue
         for label in (*package.backend.apps, package.id):
             if label:
                 mapping.setdefault(label, package)
@@ -138,10 +197,12 @@ def _resolve_xadmin_apps(packages: Sequence[PackageManifest], xadmin_apps: Seque
         if not stripped:
             continue
         package = by_label.get(_app_label(stripped))
-        if package is None:
+        configs = _app_configs(package) if package is not None else ()
+        if not configs:
+            # 第三方 manual 清单 / 未声明 AppConfig 的项原样保留，不替换为空元组
             resolved.append(stripped)
             continue
-        resolved.extend(_app_configs(package))
+        resolved.extend(configs)
     return tuple(resolved)
 
 

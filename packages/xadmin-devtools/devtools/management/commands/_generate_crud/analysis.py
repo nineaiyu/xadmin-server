@@ -292,12 +292,23 @@ class AnalysisMixin(FrontendArtifactsMixin, FieldPlanMixin, SeedIngestMixin):
         return artifacts
 
     def _module_artifact(self, ctx: dict[str, Any], options: dict[str, Any]) -> dict[str, Any]:
-        """可选产物：{app}/modules.py 模块声明（可裁剪模块的脚手架）。
+        """可选产物：{app}/xadmin.json 的模块声明（可裁剪模块的脚手架）。
 
         模块 id 已存在时不中断生成，降级为提示（换 --module-id 或去掉 --with-module）；
-        模板与 `generate_module` 同源（packages/xadmin-common/common/core/modules/scaffold.py）。
+        声明与 `generate_module` 同源（packages/xadmin-common/common/core/modules/scaffold.py）：
+        无清单时生成最小合法 v2 第三方清单，已有清单只合并 modules 字段（保留其余字段），
+        同名模块条目用 --force 覆盖。
         """
-        from common.core.modules import derive_route_prefixes, module_id_conflict, render_modules_source
+        from common.core.modules import derive_route_prefixes, module_id_conflict
+        from common.core.modules.scaffold import (
+            ModuleManifestError,
+            build_module_entry,
+            declared_module_ids,
+            dump_manifest_json,
+            manifest_path,
+            merge_module_into_payload,
+            read_manifest_payload,
+        )
 
         module_id = options["module_id"] or ctx["app_label"]
         key = f"modules-{ctx['app_label']}"
@@ -317,19 +328,47 @@ class AnalysisMixin(FrontendArtifactsMixin, FieldPlanMixin, SeedIngestMixin):
         # 见 packages/xadmin-common/common/core/modules/routes.py）；没有才写显式兜底声明（如内置 app 的
         # 路由挂在 server/urls.py，无可推导来源）。
         routes = () if derive_route_prefixes(ctx["app_label"]) else (f"^/api/{ctx['app_label']}/",)
+        entry = build_module_entry(
+            module_id=module_id,
+            label=module_id,
+            level=options["module_level"],
+            menus=menus,
+            routes=routes,
+        )
+        target = manifest_path(ctx["app_dir"])
+        app_title = str(app_config.verbose_name or app_config.name)
+        try:
+            payload = read_manifest_payload(target) if target.exists() else None
+            if payload is not None and module_id in declared_module_ids(payload) and not options["force"]:
+                return {
+                    "label": "模块声明",
+                    "path": None,
+                    "content": "",
+                    "mode": "notice",
+                    "key": key,
+                    "notice": f"模块 id 已存在：{module_id}（换 --module-id，或不加 --with-module）",
+                }
+            preview, _ = merge_module_into_payload(
+                payload,
+                entry,
+                app=ctx["app_label"],
+                app_title=app_title,
+                force=options["force"],
+            )
+        except ModuleManifestError as exc:
+            message = str(exc)
+            if str(target) not in message:
+                message = f"{message}：{target}"
+            raise CommandError(message) from exc
         return {
             "label": "模块声明",
-            "path": Path(ctx["app_dir"]) / "modules.py",
-            "content": render_modules_source(
-                app_title=app_config.verbose_name or app_config.name,
-                module_id=module_id,
-                label=module_id,
-                level=options["module_level"],
-                menus=menus,
-                routes=routes,
-            ),
-            "mode": "create",
+            "path": target,
+            "content": dump_manifest_json(preview),
+            "mode": "module_manifest",
             "key": key,
+            "module_entry": entry,
+            "app": ctx["app_label"],
+            "app_title": app_title,
         }
 
 

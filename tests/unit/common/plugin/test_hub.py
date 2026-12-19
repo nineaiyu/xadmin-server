@@ -306,6 +306,78 @@ class TestExecutionPolicy:
         assert any("slowish" in record.getMessage() and "1500" in record.getMessage() for record in caplog.records)
 
 
+class TestExecutionStateCleanup:
+    KEY = f"extension.{POINT}"
+
+    def test_unregister_discards_contribution_execution_state(self, registry):
+        from common.core.plugin.sandbox import SandboxManager, SandboxPolicy
+
+        manager = SandboxManager(SandboxPolicy(timeout_ms=1000, circuit_breaker_threshold=1, reset_ms=60000))
+        hub = ExtensionHub(registry=registry, sandbox_manager=manager)
+        try:
+
+            def broken():
+                raise RuntimeError("provider boom")
+
+            hub.register(POINT, "bad", broken)
+            assert hub.call(POINT).failures
+            key = f"{self.KEY}.bad"
+            assert manager.breaker.state(key) == "open"
+
+            assert hub.unregister(POINT, "bad") is True
+            snapshot = manager.health_snapshot()
+            assert key not in snapshot["circuits"]
+            assert snapshot["inprocess"]["executed"] == 0
+            assert snapshot["inprocess"]["failed"] == 0
+            assert all(bucket != key for bucket, _limit in manager._inprocess._gate._semaphores)  # noqa: SLF001
+        finally:
+            manager.shutdown(wait=False)
+
+    def test_register_replace_clears_old_execution_state(self, registry):
+        from common.core.plugin.sandbox import SandboxManager, SandboxPolicy
+
+        manager = SandboxManager(SandboxPolicy(timeout_ms=1000, circuit_breaker_threshold=1, reset_ms=60000))
+        hub = ExtensionHub(registry=registry, sandbox_manager=manager)
+        try:
+
+            def broken():
+                raise RuntimeError("provider boom")
+
+            hub.register(POINT, "replace_me", broken)
+            assert hub.call(POINT).failures
+            key = f"{self.KEY}.replace_me"
+            assert manager.breaker.state(key) == "open"
+
+            hub.register(POINT, "replace_me", lambda: "fresh", replace=True)
+            assert manager.breaker.state(key) == "closed"
+            assert key not in manager.breaker.snapshot()
+            assert hub.call(POINT).results == ("fresh",)
+        finally:
+            manager.shutdown(wait=False)
+
+    def test_discard_extension_execution_state_clears_global_manager_state(self):
+        from common.core.plugin.hub import discard_extension_execution_state
+        from common.core.plugin.sandbox import get_sandbox_manager, reset_sandbox_manager
+
+        reset_sandbox_manager()
+        try:
+            manager = get_sandbox_manager()
+            key = f"{self.KEY}.global"
+            assert manager.execute(key, lambda: 1).ok is True
+            manager.breaker.configure(key, threshold=1, reset_ms=60000)
+            manager.breaker.record_failure(key)
+            assert manager.breaker.state(key) == "open"
+            assert manager.health_snapshot()["inprocess"]["executed"] == 1
+
+            assert discard_extension_execution_state(POINT, "global") is True
+            snapshot = manager.health_snapshot()
+            assert snapshot["circuits"] == {}
+            assert snapshot["inprocess"]["executed"] == 0
+            assert all(bucket != key for bucket, _limit in manager._inprocess._gate._semaphores)  # noqa: SLF001
+        finally:
+            reset_sandbox_manager()
+
+
 class TestCapabilities:
     def test_provide_and_get_capability(self, registry):
         hub = ExtensionHub(registry=registry)

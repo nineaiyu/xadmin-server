@@ -56,7 +56,7 @@ def build_host_call_response(handler: HostCallHandler | None, message: Mapping[s
         if handler is None:
             raise RuntimeError(f"插件 worker 未绑定宿主调用处理器，无法执行 {method}")
         return {"id": call_id, "ok": True, "value": handler(method, params)}
-    except Exception as exc:  # noqa: BLE001 宿主回调故障隔离：错误转为 host_call 错误响应，不终止 worker
+    except BaseException as exc:  # noqa: BLE001 宿主回调故障隔离（含 SystemExit）：错误转为 host_call 错误响应，不终止 worker
         return _error_envelope(call_id, exc)
 
 

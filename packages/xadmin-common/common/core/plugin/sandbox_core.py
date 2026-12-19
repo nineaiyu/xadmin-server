@@ -10,9 +10,15 @@ from __future__ import annotations
 
 import threading
 import time
+from collections import OrderedDict
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
+
+from .sandbox_gate import MAX_TRACKED_KEYS as MAX_TRACKED_KEYS
+from .sandbox_gate import _ConcurrencyGate as _ConcurrencyGate
+from .sandbox_gate import _GatePermit as _GatePermit
+from .sandbox_gate import _GateSlot as _GateSlot
 
 _MISSING: Any = object()
 _SANDBOX_MODES = frozenset({"inprocess", "subprocess"})
@@ -119,22 +125,28 @@ class CircuitBreaker:
         threshold: int = 5,
         reset_ms: int = 30000,
         clock: Callable[[], float] | None = None,
+        *,
+        max_keys: int = MAX_TRACKED_KEYS,
     ) -> None:
         if isinstance(threshold, bool) or not isinstance(threshold, int) or threshold <= 0:
             raise ValueError(f"circuit breaker threshold 必须是正整数，得到 {threshold!r}")
         if isinstance(reset_ms, bool) or not isinstance(reset_ms, int) or reset_ms <= 0:
             raise ValueError(f"circuit breaker reset_ms 必须是正整数，得到 {reset_ms!r}")
+        if isinstance(max_keys, bool) or not isinstance(max_keys, int) or max_keys <= 0:
+            raise ValueError(f"circuit breaker max_keys 必须是正整数，得到 {max_keys!r}")
         self._threshold = threshold
         self._reset_seconds = reset_ms / 1000.0
         self._clock: Callable[[], float] = clock or time.monotonic
         self._lock = threading.RLock()
-        self._entries: dict[str, _CircuitEntry] = {}
-        self._configs: dict[str, tuple[int, float]] = {}
+        self._max_keys = max_keys
+        self._entries: OrderedDict[str, _CircuitEntry] = OrderedDict()
+        self._configs: OrderedDict[str, tuple[int, float]] = OrderedDict()
 
     def configure(self, key: str, *, threshold: int, reset_ms: int) -> None:
         """为单个键设定点级阈值 / 冷却（``execute(policy=...)`` 每次调用前注入）。
 
-        未单独配置的键沿用构造时的默认值；同一键再次配置立即生效。
+        未单独配置的键沿用构造时的默认值；同一键再次配置立即生效。键数超过
+        ``max_keys`` 时淘汰最久未使用的配置与状态。
         """
 
         if isinstance(threshold, bool) or not isinstance(threshold, int) or threshold <= 0:
@@ -143,18 +155,28 @@ class CircuitBreaker:
             raise ValueError(f"circuit breaker reset_ms 必须是正整数，得到 {reset_ms!r}")
         reset_seconds = reset_ms / 1000.0
         with self._lock:
+            if key in self._configs:
+                self._configs.move_to_end(key)
+            else:
+                while len(self._configs) >= self._max_keys:
+                    self._configs.popitem(last=False)
             self._configs[key] = (threshold, reset_seconds)
             entry = self._entries.get(key)
             if entry is not None:
                 entry.threshold = threshold
                 entry.reset_seconds = reset_seconds
+                self._entries.move_to_end(key)
 
     def _entry(self, key: str) -> _CircuitEntry:
         entry = self._entries.get(key)
         if entry is None:
+            while len(self._entries) >= self._max_keys:
+                self._entries.popitem(last=False)
             threshold, reset_seconds = self._configs.get(key, (self._threshold, self._reset_seconds))
             entry = _CircuitEntry(threshold=threshold, reset_seconds=reset_seconds)
             self._entries[key] = entry
+        else:
+            self._entries.move_to_end(key)
         return entry
 
     def _refresh(self, entry: _CircuitEntry, now: float) -> None:
@@ -242,17 +264,51 @@ class CircuitBreaker:
                 self._entries.pop(key, None)
                 self._configs.pop(key, None)
 
+    def contains(self, key: str) -> bool:
+        """该键是否存在熔断状态或配置（供管理器批量清理时一次判定精确 / 前缀语义）。"""
+
+        with self._lock:
+            return key in self._entries or key in self._configs
+
+    def discard(self, key_or_prefix: str | None = None, *, prefix: bool | None = None) -> int:
+        """清理熔断状态（``None`` 全清；``prefix`` 为 ``None`` 时精确键未命中按前缀匹配）。"""
+
+        with self._lock:
+            if key_or_prefix is None:
+                removed = len(set(self._entries) | set(self._configs))
+                self._entries.clear()
+                self._configs.clear()
+                return removed
+            exact = key_or_prefix in self._entries or key_or_prefix in self._configs
+            use_prefix = (not exact) if prefix is None else prefix
+            keys = set(self._entries) | set(self._configs)
+            targets = [key for key in keys if (key.startswith(key_or_prefix) if use_prefix else key == key_or_prefix)]
+            for key in targets:
+                self._entries.pop(key, None)
+                self._configs.pop(key, None)
+            return len(targets)
+
 
 class _Stats:
-    """线程安全的按 key 计数器（字段见 ``STAT_KEYS``）。"""
+    """线程安全的按 key 计数器（字段见 ``STAT_KEYS``；条目数有上界，超出按 LRU 淘汰）。"""
 
-    def __init__(self) -> None:
+    def __init__(self, max_keys: int = MAX_TRACKED_KEYS) -> None:
+        if isinstance(max_keys, bool) or not isinstance(max_keys, int) or max_keys <= 0:
+            raise ValueError(f"stats max_keys 必须是正整数，得到 {max_keys!r}")
+        self._max_keys = max_keys
         self._lock = threading.Lock()
-        self._entries: dict[str, dict[str, int]] = {}
+        self._entries: OrderedDict[str, dict[str, int]] = OrderedDict()
 
     def incr(self, key: str, name: str) -> None:
         with self._lock:
-            bucket = self._entries.setdefault(key, dict.fromkeys(STAT_KEYS, 0))
+            bucket = self._entries.get(key)
+            if bucket is None:
+                while len(self._entries) >= self._max_keys:
+                    self._entries.popitem(last=False)
+                bucket = dict.fromkeys(STAT_KEYS, 0)
+                self._entries[key] = bucket
+            else:
+                self._entries.move_to_end(key)
             bucket[name] = bucket.get(name, 0) + 1
 
     def snapshot(self, key: str | None = None) -> dict[str, int]:
@@ -274,28 +330,30 @@ class _Stats:
             else:
                 self._entries.pop(key, None)
 
-
-class _ConcurrencyGate:
-    """按（桶, 上限）分桶的非阻塞并发闸门（超限即拒绝，不排队）。
-
-    ``bucket`` 传调用点的键（扩展点 / 贡献 id / 插件 id）：不同点互不挤占并发额度，
-    同一桶内按上限计数；不再按 ``limit`` 数值跨点共享信号量。
-    """
-
-    def __init__(self) -> None:
-        self._lock = threading.Lock()
-        self._semaphores: dict[tuple[str, int], threading.BoundedSemaphore] = {}
-
-    def acquire(self, limit: int, bucket: str = "") -> threading.BoundedSemaphore | None:
-        """尝试获取 ``bucket`` 桶的一个名额；成功返回已占用的信号量（调用方负责 ``release``），否则 ``None``。"""
+    def contains(self, key: str) -> bool:
+        """该键是否存在统计条目。"""
 
         with self._lock:
-            slot = (bucket, limit)
-            semaphore = self._semaphores.get(slot)
-            if semaphore is None:
-                semaphore = threading.BoundedSemaphore(limit)
-                self._semaphores[slot] = semaphore
-        return semaphore if semaphore.acquire(blocking=False) else None
+            return key in self._entries
+
+    def discard(self, key_or_prefix: str | None = None, *, prefix: bool | None = None) -> int:
+        """清理统计条目（``None`` 全清；``prefix`` 为 ``None`` 时精确键未命中按前缀匹配）。"""
+
+        with self._lock:
+            if key_or_prefix is None:
+                removed = len(self._entries)
+                self._entries.clear()
+                return removed
+            exact = key_or_prefix in self._entries
+            use_prefix = (not exact) if prefix is None else prefix
+            targets = (
+                [key for key in self._entries if key.startswith(key_or_prefix)]
+                if use_prefix
+                else [key for key in self._entries if key == key_or_prefix]
+            )
+            for key in targets:
+                self._entries.pop(key, None)
+            return len(targets)
 
 
 def _elapsed_ms(start: float) -> float:

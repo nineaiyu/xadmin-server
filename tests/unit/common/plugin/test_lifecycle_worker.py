@@ -225,7 +225,7 @@ def test_persistent_worker_keeps_state_across_callbacks_and_exposes_status(tmp_p
     records = _read_log(log)
     unload_record = [item for item in records if item["kind"] == "on_unload"][-1]
     assert unload_record["pid"] == new_pid
-    assert unload_record["state"] == ["on_enable", "handle_hook", "on_unload"]
+    assert unload_record["state"] == ["on_enable", "handle_hook", "on_disable", "on_unload"]
     _assert_no_worker_process()
 
 

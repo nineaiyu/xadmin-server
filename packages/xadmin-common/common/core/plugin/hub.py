@@ -58,6 +58,12 @@ DISABLED_EXTENSION_POINTS_ENV = "XADMIN_DISABLED_EXTENSION_POINTS"
 _UNSET: Any = object()
 
 
+def _execution_key(point_id: Any, contribution_id: Any = "") -> str:
+    """扩展贡献的沙箱执行状态键（与默认执行器、清理入口共用同一口径）。"""
+
+    return f"{_SANDBOX_KEY_PREFIX}{point_id}.{contribution_id or '_'}"
+
+
 def disabled_extension_points() -> frozenset[str]:
     """读取应急旁路禁用的扩展点集合（环境变量 + Django settings，懒读取）。"""
     names: set[str] = set()
@@ -144,7 +150,7 @@ class ExtensionHub:
             contribution_id: str = "",
             **kwargs: Any,
         ) -> Any:
-            key = f"{_SANDBOX_KEY_PREFIX}{point_id}.{contribution_id or '_'}"
+            key = _execution_key(point_id, contribution_id)
             result = manager.execute(key, provider, *args, policy=policy, **kwargs)
             elapsed_ms = getattr(result, "elapsed_ms", 0.0) or 0.0
             if elapsed_ms >= _SLOW_CALL_WARN_MS:
@@ -265,8 +271,12 @@ class ExtensionHub:
         metadata: Mapping[str, Any] | None = None,
         replace: bool = False,
     ) -> ExtensionContribution:
-        """向扩展点登记贡献（重复登记未显式 ``replace=True`` 即 fail-fast）。"""
-        return self._registry.register(
+        """向扩展点登记贡献（重复登记未显式 ``replace=True`` 即 fail-fast）。
+
+        ``replace=True`` 替换既有贡献时同步清理旧版本的执行状态（熔断 / 统计 / 并发桶），
+        避免旧版本熔断打开影响新版本调用。
+        """
+        contribution = self._registry.register(
             point_id,
             contribution_id,
             provider,
@@ -276,10 +286,31 @@ class ExtensionHub:
             metadata=metadata,
             replace=replace,
         )
+        if replace:
+            self._discard_execution_state(point_id, contribution_id)
+        return contribution
+
+    def _discard_execution_state(self, point_id: Any, contribution_id: Any) -> bool:
+        """清理单个贡献的沙箱执行状态（管理器未实现 ``discard`` 时静默跳过）。"""
+        manager = self._get_sandbox_manager()
+        if manager is None:
+            return False
+        discard = getattr(manager, "discard", None)
+        if not callable(discard):
+            return False
+        key = _execution_key(point_id, contribution_id)
+        try:
+            discard(key, prefix=False)
+        except TypeError:  # 兼容仅接受单个键参数的旧式 / 测试管理器
+            discard(key)
+        return True
 
     def unregister(self, point_id: Any, contribution_id: Any) -> bool:
-        """移除扩展点贡献（幂等；不存在返回 ``False``）。"""
-        return self._registry.unregister(point_id, contribution_id)
+        """移除扩展点贡献并清理其执行状态（幂等；不存在返回 ``False``）。"""
+        removed = self._registry.unregister(point_id, contribution_id)
+        if removed:
+            self._discard_execution_state(point_id, contribution_id)
+        return removed
 
     def provide_capability(
         self,
@@ -321,3 +352,8 @@ def get_extension_hub() -> ExtensionHub:
         if _DEFAULT_HUB is None:
             _DEFAULT_HUB = ExtensionHub()
         return _DEFAULT_HUB
+
+
+def discard_extension_execution_state(point_id: Any, contribution_id: Any = "") -> bool:
+    """清理扩展贡献的沙箱执行状态（熔断 / 统计 / 并发桶；幂等，无默认管理器返回 ``False``）。"""
+    return get_extension_hub()._discard_execution_state(point_id, contribution_id)  # noqa: SLF001 复用门面清理路径

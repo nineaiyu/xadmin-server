@@ -5,7 +5,9 @@
 后台执行使用内部管理的 **有界 daemon 工作线程池**：超时后调用线程立即返回，**并发名额
 当场归还**（不会泄漏），但 Python 线程无法被强杀，目标任务仍会在后台继续运行直至自然
 结束；daemon 线程不会阻塞解释器退出。工作线程数按并发上限懒扩容并保持有界（硬上限
-``2 × max_concurrency``）：超时泄漏占满工作线程时补位一个线程，避免额度回收后仍无线程可用。
+``2 × max_concurrency`` 且不超过池总上限 64）：超时泄漏占满工作线程时补位一个线程，
+避免额度回收后仍无线程可用。插件抛出的任意异常（含 ``SystemExit`` / ``KeyboardInterrupt``
+等 ``BaseException``）都归一化为失败结果，不穿透调用方。
 """
 
 from __future__ import annotations
@@ -45,7 +47,7 @@ class _Slot:
 
     __slots__ = ("_lock", "_released", "_semaphore")
 
-    def __init__(self, semaphore: threading.BoundedSemaphore) -> None:
+    def __init__(self, semaphore: Any) -> None:
         self._semaphore = semaphore
         self._lock = threading.Lock()
         self._released = False
@@ -66,6 +68,8 @@ class _DaemonWorkerPool:
     """
 
     _IDLE_POLL_SECONDS = 0.05
+    #: 工作线程总数硬上限（防超大 max_concurrency 或超时泄漏造成线程无限增长）
+    MAX_WORKERS = 64
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
@@ -85,14 +89,15 @@ class _DaemonWorkerPool:
         with self._lock:
             self._stopping = False
             self._grow(workers)
-            self._cap = max(self._cap, workers * 2)
+            self._cap = min(max(self._cap, workers * 2), self.MAX_WORKERS)
             if self._busy >= self._target and self._target < self._cap:
                 self._grow(self._target + 1)
             self._queue.put(job)
 
     def _grow(self, count: int) -> None:
         # 调用方持有 self._lock
-        while self._target < count:
+        target = min(count, self.MAX_WORKERS)
+        while self._target < target:
             thread = threading.Thread(target=self._worker, name=f"xadmin-sandbox-{self._target}", daemon=True)
             thread.start()
             self._workers.append(thread)
@@ -201,45 +206,55 @@ class InProcessSandbox:
         policy: SandboxPolicy | None = None,
         key: str = "",
         fallback: Any = _MISSING,
+        bypass_breaker: bool = False,
+        cleanup: bool = False,
         **kwargs: Any,
     ) -> SandboxResult:
-        """在进程内沙箱执行 ``fn(*args, **kwargs)``（失败不抛，统一返回 :class:`SandboxResult`）。"""
+        """在进程内沙箱执行 ``fn(*args, **kwargs)``（失败不抛，统一返回 :class:`SandboxResult`）。
+
+        ``bypass_breaker=True`` 时不查询 / 不记录熔断状态（供生命周期清理回调使用，避免清理被
+        业务熔断短路），仍受超时、并发上限与异常归一化约束。
+        ``cleanup=True`` 时进一步使用独立并发桶（不与业务调用争抢名额）且不写入业务统计。
+        """
 
         start = time.perf_counter()
         effective = policy or self._policy
-        self._stats.incr(key, "executed")
-        self._breaker.configure(
-            key,
-            threshold=effective.circuit_breaker_threshold,
-            reset_ms=effective.reset_ms,
-        )
-        if not self._breaker.allow(key):
-            return self._finish(
+        if not cleanup:
+            self._stats.incr(key, "executed")
+        if not bypass_breaker:
+            self._breaker.configure(
                 key,
-                _failure_result(
-                    error=f"熔断器已打开：key={key!r}",
-                    error_type="CircuitOpen",
-                    elapsed_ms=_elapsed_ms(start),
-                    runner="inprocess",
-                    fallback=fallback,
-                    circuit_open=True,
-                ),
+                threshold=effective.circuit_breaker_threshold,
+                reset_ms=effective.reset_ms,
             )
-        semaphore = self._gate.acquire(effective.max_concurrency, bucket=key)
-        if semaphore is None:
-            return self._finish(
-                key,
-                _failure_result(
-                    error=f"并发已满：max_concurrency={effective.max_concurrency}",
-                    error_type="ConcurrencyLimit",
-                    elapsed_ms=_elapsed_ms(start),
-                    runner="inprocess",
-                    fallback=fallback,
-                    busy=True,
-                ),
+            if not self._breaker.allow(key):
+                return self._finish(
+                    key,
+                    _failure_result(
+                        error=f"熔断器已打开：key={key!r}",
+                        error_type="CircuitOpen",
+                        elapsed_ms=_elapsed_ms(start),
+                        runner="inprocess",
+                        fallback=fallback,
+                        circuit_open=True,
+                    ),
+                )
+        bucket = f"cleanup:{key}" if cleanup else key
+        permit = self._gate.acquire(effective.max_concurrency, bucket=bucket)
+        if permit is None:
+            result = _failure_result(
+                error=f"并发已满：max_concurrency={effective.max_concurrency}",
+                error_type="ConcurrencyLimit",
+                elapsed_ms=_elapsed_ms(start),
+                runner="inprocess",
+                fallback=fallback,
                 busy=True,
             )
-        return self._finish(key, self._run(fn, args, kwargs, effective, key, start, fallback, _Slot(semaphore)))
+            return result if cleanup else self._finish(key, result, busy=True)
+        result = self._run(
+            fn, args, kwargs, effective, key, start, fallback, _Slot(permit), bypass_breaker=bypass_breaker
+        )
+        return result if cleanup else self._finish(key, result)
 
     def _run(
         self,
@@ -251,11 +266,14 @@ class InProcessSandbox:
         start: float,
         fallback: Any,
         slot: _Slot,
+        *,
+        bypass_breaker: bool = False,
     ) -> SandboxResult:
         try:
             task = self._start_task(fn, args, kwargs, slot, workers=policy.max_concurrency)
         except RuntimeError as exc:
-            self._breaker.record_failure(key)
+            if not bypass_breaker:
+                self._breaker.record_failure(key)
             return _failure_result(
                 error=f"提交执行失败：{exc}",
                 error_type=type(exc).__name__,
@@ -265,7 +283,8 @@ class InProcessSandbox:
             )
         if not task.done.wait(policy.timeout_ms / 1000.0):
             slot.release()
-            self._breaker.record_failure(key)
+            if not bypass_breaker:
+                self._breaker.record_failure(key)
             return _failure_result(
                 error=(
                     f"执行超时：超过 {policy.timeout_ms} ms（并发名额已归还；Python 线程不可强杀，"
@@ -278,9 +297,8 @@ class InProcessSandbox:
                 timed_out=True,
             )
         if task.error is not None:
-            if not isinstance(task.error, Exception):
-                raise task.error
-            self._breaker.record_failure(key)
+            if not bypass_breaker:
+                self._breaker.record_failure(key)
             return _failure_result(
                 error=f"{type(task.error).__name__}: {task.error}",
                 error_type=type(task.error).__name__,
@@ -288,7 +306,8 @@ class InProcessSandbox:
                 runner="inprocess",
                 fallback=fallback,
             )
-        self._breaker.record_success(key)
+        if not bypass_breaker:
+            self._breaker.record_success(key)
         return SandboxResult(ok=True, value=task.value, elapsed_ms=_elapsed_ms(start), runner="inprocess")
 
     def _finish(self, key: str, result: SandboxResult, *, busy: bool = False) -> SandboxResult:
@@ -305,6 +324,18 @@ class InProcessSandbox:
 
         self._stats.reset(key)
         self._breaker.reset(key)
+
+    def contains(self, key: str) -> bool:
+        """该键是否存在执行状态（统计 / 熔断 / 并发桶）。"""
+
+        return self._stats.contains(key) or self._breaker.contains(key) or self._gate.contains(key)
+
+    def discard(self, key_or_prefix: str | None = None, *, prefix: bool | None = None) -> None:
+        """清理指定键 / 前缀（或全部）的统计、熔断与并发桶状态。"""
+
+        self._stats.discard(key_or_prefix, prefix=prefix)
+        self._breaker.discard(key_or_prefix, prefix=prefix)
+        self._gate.discard(key_or_prefix, prefix=prefix)
 
     def shutdown(self, wait: bool = True) -> None:
         """等待在途后台任务结束（daemon 线程不阻塞进程退出；``wait=False`` 立即返回）。"""

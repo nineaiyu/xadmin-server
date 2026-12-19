@@ -4,20 +4,27 @@
 from __future__ import annotations
 
 import threading
+from pathlib import Path
 
 import pytest
 from django.db import connections
 
+from common.core.capability import get_capability
 from common.core.plugin.container import ServiceContainer
 from common.core.plugin.extension_points import ExtensionPointRegistry
-from common.core.plugin.lifecycle import PluginRuntimeManager
+from common.core.plugin.lifecycle import PluginRuntimeManager, PluginState
 from common.core.plugin.permissions import PermissionPolicy
 from common.core.plugin.sandbox import SandboxManager
-from devtools.models import RuntimePluginControl, RuntimePluginState
+from devtools.models import PackageLifecycleEvent, RuntimePluginControl, RuntimePluginState
 from devtools.services import plugin_runtime_ops as runtime_ops
-from devtools.services.plugin_control_plane import grant_permissions, revoke_permissions
+from devtools.services.plugin_control_plane import (
+    grant_permissions,
+    revoke_permissions,
+    upsert_installation,
+)
 from devtools.services.plugin_runtime_control import CONTROL_ROW_PK
 from devtools.services.plugin_runtime_host import RuntimePluginHost
+from devtools.services.plugin_runtime_store import write_state
 from tests.unit.devtools._plugin_runtime_helpers import (
     build_plugin_archive,
     clean_runtime_globals,  # noqa: F401  autouse 清理进程级单例
@@ -64,6 +71,23 @@ def _spy_reloads(manager: PluginRuntimeManager, calls: list[str]) -> None:
 
 def _count(package_id: str, event: str) -> int:
     return events_for(package_id).count(event)
+
+
+def _flaky_activation_source(attempt: Path, success: Path, deactivated: Path) -> str:
+    """首次 ``on_activate`` 抛错、之后成功；``on_deactivate`` 写入独立计数文件。"""
+
+    return (
+        "from pathlib import Path\n"
+        "def on_activate(ctx):\n"
+        f"    attempt = Path({str(attempt)!r})\n"
+        "    count = int(attempt.read_text(encoding='utf-8')) if attempt.exists() else 0\n"
+        "    attempt.write_text(str(count + 1), encoding='utf-8')\n"
+        "    if count == 0:\n"
+        "        raise RuntimeError('activate boom')\n"
+        f"    Path({str(success)!r}).open('a', encoding='utf-8').write('1')\n"
+        "def on_deactivate(ctx):\n"
+        f"    Path({str(deactivated)!r}).open('a', encoding='utf-8').write('1')\n"
+    )
 
 
 @pytest.mark.django_db
@@ -335,3 +359,230 @@ def test_concurrent_enable_serializes_and_keeps_both_packages(tmp_path):
     enabled = set(RuntimePluginState.objects.filter(enabled=True).values_list("package_id", flat=True))
     assert enabled == {"alpha", "beta"}
     assert all(host_a.manager.get(package_id).state.value == "enabled" for package_id in ("alpha", "beta"))
+
+
+@pytest.mark.django_db
+def test_revoke_reload_failure_fails_closed_and_retries_after_fix(tmp_path):
+    capability = "acme.revoke.value"
+    plugin_dir = write_plugin(tmp_path, "alpha", source=plugin_source("v1", capability=capability))
+    host = RuntimePluginHost(tmp_path, manager=_isolated_manager(), state_backend="db")
+    upsert_installation("alpha", version="1.0.0")
+    required_permissions = ["service.register", "capability.register", "data.read"]
+    grant_permissions("alpha", required_permissions)
+    assert host.enable("alpha")["ok"] is True
+    assert get_capability(capability)() == "v1"
+    control = RuntimePluginControl.objects.get(pk=CONTROL_ROW_PK)
+    applied_before = host._applied_permission_generations["alpha"]
+    assert applied_before == int(control.permission_generation)
+
+    # 撤销一个额外权限推进权限代次并触发 reload；插件自身所需权限仍保留以便修复后恢复
+    revoke_permissions("alpha", ["data.read"])
+    control.refresh_from_db()
+    revoked_generation = int(control.permission_generation)
+    (plugin_dir / "plugin.py").write_text("def broken(:\n", encoding="utf-8")
+    failed = host.sync()
+
+    assert failed["ok"] is False
+    assert failed["reloaded"] == []
+    assert failed["permission_reload_failed"] == ["alpha"]
+    assert any(item["code"] == "XADM-PKG-409" for item in failed["problems"])
+    assert host.manager.get("alpha").state is not PluginState.ENABLED
+    assert get_capability(capability) is None
+    assert host._applied_permission_generations["alpha"] == applied_before
+    assert host._applied_permission_generations["alpha"] != revoked_generation
+
+    (plugin_dir / "plugin.py").write_text(plugin_source("v2", capability=capability), encoding="utf-8")
+    recovered = host.sync()
+
+    assert recovered["ok"] is True, recovered
+    assert recovered["permission_reload_failed"] == []
+    assert recovered["reloaded"] == ["alpha"]
+    assert host.manager.get("alpha").state is PluginState.ENABLED
+    assert get_capability(capability)() == "v2"
+    assert host._applied_permission_generations["alpha"] == revoked_generation
+
+
+@pytest.mark.django_db
+def test_permission_sync_failure_fails_closed_without_advancing(tmp_path, monkeypatch):
+    capability = "acme.syncfail.value"
+    write_plugin(tmp_path, "alpha", source=plugin_source("v1", capability=capability))
+    host = RuntimePluginHost(tmp_path, manager=_isolated_manager(), state_backend="db")
+    upsert_installation("alpha", version="1.0.0")
+    grant_permissions("alpha", ["service.register", "capability.register"])
+    assert host.enable("alpha")["ok"] is True
+    applied_before = host._applied_permission_generations["alpha"]
+
+    grant_permissions("alpha", ["data.read"])
+
+    def boom(package_id: str, manifest, *, enabled: bool) -> None:
+        raise RuntimeError("sync boom")
+
+    monkeypatch.setattr(host, "_sync_plugin_locked", boom)
+    synced = host.sync()
+
+    assert synced["ok"] is False
+    assert synced["permission_reload_failed"] == ["alpha"]
+    assert host.manager.get("alpha").state is not PluginState.ENABLED
+    assert get_capability(capability) is None
+    assert host._applied_permission_generations["alpha"] == applied_before
+
+
+@pytest.mark.django_db
+def test_db_activation_failure_rolls_back_claim_and_retries_once(tmp_path):
+    attempt = tmp_path / "attempt.count"
+    success = tmp_path / "success.count"
+    deactivated = tmp_path / "deactivate.count"
+    root = tmp_path / "runtime"
+    write_plugin(root, "alpha", source=_flaky_activation_source(attempt, success, deactivated))
+    host = RuntimePluginHost(root, manager=_isolated_manager(), state_backend="db")
+
+    enabled = host.enable("alpha")
+    assert enabled["ok"] is True, enabled
+    assert host.manager.get("alpha").state is PluginState.ENABLED
+    assert "alpha" not in host._activated_ids
+    assert "alpha" not in host._activation_checked
+    state = RuntimePluginState.objects.get(package_id="alpha")
+    assert state.activated_generation == -1
+    assert state.activation_claim_generation == -1
+    assert state.activation_claim_owner == ""
+    assert state.activation_claim_at is None
+    assert attempt.read_text(encoding="utf-8") == "1"
+    assert not success.exists()
+    payloads = list(
+        PackageLifecycleEvent.objects.filter(package_id="alpha", action="activate")
+        .order_by("created_at", "id")
+        .values_list("payload", flat=True)
+    )
+    assert [item["ok"] for item in payloads] == [False]
+
+    retried = host.sync()
+    assert retried["activated"] == ["alpha"]
+    assert success.read_text(encoding="utf-8") == "1"
+    assert attempt.read_text(encoding="utf-8") == "2"
+    assert "alpha" in host._activated_ids
+    assert "alpha" in host._activation_checked
+    state.refresh_from_db()
+    assert state.activated_generation == 1
+    assert state.activation_claim_generation == -1
+    assert state.activation_claim_owner == ""
+    assert state.activation_claim_at is None
+    payloads = list(
+        PackageLifecycleEvent.objects.filter(package_id="alpha", action="activate")
+        .order_by("created_at", "id")
+        .values_list("payload", flat=True)
+    )
+    assert [item["ok"] for item in payloads] == [False, True]
+
+    settled = host.sync()
+    assert settled["activated"] == []
+    assert attempt.read_text(encoding="utf-8") == "2"
+    assert host.disable("alpha")["ok"] is True
+    assert deactivated.read_text(encoding="utf-8") == "1"
+
+
+@pytest.mark.django_db
+def test_crashed_activation_claim_is_reclaimed_after_lease_expiry(tmp_path):
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from devtools.services.plugin_control_plane import (
+        claim_activation_state,
+        commit_activation,
+        rollback_activation_claim,
+    )
+    from devtools.services.plugin_runtime_control import db_write_state
+
+    write_plugin(tmp_path, "alpha", source=_activation_source("alpha-v1"))
+    host = RuntimePluginHost(tmp_path, manager=_isolated_manager(), state_backend="db")
+    db_write_state(["alpha"])
+    generation = RuntimePluginState.objects.get(package_id="alpha").generation
+    assert generation >= 1
+    assert claim_activation_state("alpha", generation, owner="crashed", ttl_seconds=120) == (True, -1)
+
+    blocked = host.sync()
+    assert blocked["activated"] == []
+    assert _count("alpha", "on_activate") == 0
+    state = RuntimePluginState.objects.get(package_id="alpha")
+    assert state.activated_generation == -1
+    assert state.activation_claim_owner == "crashed"
+
+    RuntimePluginState.objects.filter(package_id="alpha").update(
+        activation_claim_at=timezone.now() - timedelta(seconds=600)
+    )
+    recovered = host.sync()
+    assert recovered["activated"] == ["alpha"]
+    assert _count("alpha", "on_activate") == 1
+    state.refresh_from_db()
+    assert state.activated_generation == generation
+    assert state.activation_claim_generation == -1
+    assert state.activation_claim_owner == ""
+    assert state.activation_claim_at is None
+
+    settled = host.sync()
+    assert settled["activated"] == []
+    assert _count("alpha", "on_activate") == 1
+    assert commit_activation("alpha", generation, owner="crashed") is False
+    assert rollback_activation_claim("alpha", generation, owner="crashed") is False
+    state.refresh_from_db()
+    assert state.activated_generation == generation
+    success_payloads = [
+        item["ok"]
+        for item in PackageLifecycleEvent.objects.filter(package_id="alpha", action="activate")
+        .order_by("created_at", "id")
+        .values_list("payload", flat=True)
+    ]
+    assert success_payloads == [True]
+
+
+@pytest.mark.django_db
+def test_non_leader_does_not_record_activation_or_call_deactivate(tmp_path):
+    attempt = tmp_path / "attempt.count"
+    success = tmp_path / "success.count"
+    deactivated = tmp_path / "deactivate.count"
+    root = tmp_path / "runtime"
+    source = _flaky_activation_source(attempt, success, deactivated).replace(
+        "    if count == 0:\n        raise RuntimeError('activate boom')\n", ""
+    )
+    write_plugin(root, "alpha", source=source)
+    host_a = RuntimePluginHost(root, manager=_isolated_manager(), state_backend="db")
+    assert host_a.enable("alpha")["ok"] is True
+    assert success.read_text(encoding="utf-8") == "1"
+
+    host_b = RuntimePluginHost(root, manager=_isolated_manager(), state_backend="db")
+    synced = host_b.sync()
+
+    assert synced["activated"] == []
+    assert "alpha" not in host_b._activated_ids
+    assert "alpha" not in host_b._activation_checked
+    assert host_b.manager.get("alpha").state is PluginState.ENABLED
+    assert host_b.disable("alpha")["ok"] is True
+    assert not deactivated.exists()
+
+
+def test_file_backend_activation_failure_retries_and_disable_is_symmetric(tmp_path):
+    attempt = tmp_path / "attempt.count"
+    success = tmp_path / "success.count"
+    deactivated = tmp_path / "deactivate.count"
+    write_plugin(tmp_path, "alpha", source=_flaky_activation_source(attempt, success, deactivated))
+    write_state(tmp_path, ["alpha"])
+    host = RuntimePluginHost(tmp_path)
+
+    first = host.sync()
+    assert first["activated"] == []
+    assert host.manager.get("alpha").state is PluginState.ENABLED
+    assert "alpha" not in host._activated_ids
+    assert attempt.read_text(encoding="utf-8") == "1"
+    assert not success.exists()
+
+    second = host.sync()
+    assert second["activated"] == ["alpha"]
+    assert success.read_text(encoding="utf-8") == "1"
+    assert attempt.read_text(encoding="utf-8") == "2"
+    assert "alpha" in host._activated_ids
+
+    settled = host.sync()
+    assert settled["activated"] == []
+    assert attempt.read_text(encoding="utf-8") == "2"
+    assert host.disable("alpha")["ok"] is True
+    assert deactivated.read_text(encoding="utf-8") == "1"

@@ -10,9 +10,12 @@
         --label "自有业务" --menu MyBizMenu --route "^/api/demo/" \
         --with-seeds --sync
 
-生成 ``{app}/modules.py``（模块级 ``MODULES`` 声明），随 app 安装自动纳入
+默认写入 ``{app}/xadmin.json`` 的 ``modules`` 字段（schemaVersion 2 第三方清单）：
+清单不存在则生成最小合法清单；已存在则只合并 ``modules``，保留原清单字段与已有模块
+（同名模块条目需 ``--force`` 覆盖）。随 app 安装自动纳入
 ``python manage.py xadmin module list`` 清单与 config.yml 裁剪体系，无需改动本项目源码。
-只写目标 app 自己的文件，不修改 core 的任何代码。
+只写目标 app 自己的文件，不修改 core 的任何代码。``{app}/modules.py`` 仅作 legacy
+兼容读取（首次发现会告警一次），本命令不再生成。
 
 ``--with-seeds`` 一并生成种子四件套骨架（manifest/menu/menumeta/空字段容器）
 与 ``ai_declarations.py`` 骨架；``--sync`` 串联既有命令闭环：
@@ -30,7 +33,16 @@ from django.apps import apps
 from django.core.management import call_command
 from django.core.management.base import BaseCommand, CommandError
 
-from common.core.modules import CORE, all_module_specs, module_id_conflict, render_modules_source
+from common.core.modules import CORE, all_module_specs, module_id_conflict
+from common.core.modules.scaffold import (
+    ModuleManifestError,
+    build_module_entry,
+    declared_module_ids,
+    dump_manifest_json,
+    manifest_path,
+    merge_module_into_payload,
+    read_manifest_payload,
+)
 from system.services.module_scaffold import render_seed_skeleton
 
 
@@ -51,7 +63,7 @@ class Command(BaseCommand):
         )
         parser.add_argument("--route", action="append", default=[], help="请求路由前缀正则（可多次，如 ^/api/demo/）")
         parser.add_argument("--permission", action="append", default=[], help="补充权限点 path 前缀（可多次）")
-        parser.add_argument("--force", action="store_true", help="覆盖已存在的 {app}/modules.py")
+        parser.add_argument("--force", action="store_true", help="覆盖 xadmin.json 中已存在的同名模块声明")
         parser.add_argument("--with-seeds", action="store_true", help="一并生成种子四件套 + ai_declarations 骨架")
         parser.add_argument(
             "--sync",
@@ -78,12 +90,8 @@ class Command(BaseCommand):
         known_menus = {name for spec in all_module_specs() for name in spec.menus}
         unknown_menus = [name for name in options["menu"] if name not in known_menus]
 
-        target = os.path.join(app_config.path, "modules.py")
-        if os.path.exists(target) and not options["force"]:
-            raise CommandError(f"目标文件已存在：{target}（如需覆盖加 --force）")
-
-        content = render_modules_source(
-            app_title=app_config.verbose_name or app_config.name,
+        target_path = manifest_path(app_config.path)
+        entry = build_module_entry(
             module_id=module_id,
             label=options["label"] or module_id,
             level=options["level"],
@@ -91,10 +99,39 @@ class Command(BaseCommand):
             routes=tuple(options["route"]),
             permissions=tuple(options["permission"]),
         )
-        with open(target, "w", encoding="utf-8") as fp:
-            fp.write(content)
+        try:
+            payload = read_manifest_payload(target_path) if target_path.exists() else None
+            if payload is not None and module_id in declared_module_ids(payload) and not options["force"]:
+                raise CommandError(f"模块 id 已存在：{module_id}（{target_path} 已声明同名模块；如需覆盖加 --force）")
+            merged, action = merge_module_into_payload(
+                payload,
+                entry,
+                app=app_config.label,
+                app_title=str(app_config.verbose_name or app_config.name),
+                force=options["force"],
+            )
+        except ModuleManifestError as exc:
+            message = str(exc)
+            if str(target_path) not in message:
+                message = f"{message}：{target_path}"
+            raise CommandError(message) from exc
+        with open(target_path, "w", encoding="utf-8") as fp:
+            fp.write(dump_manifest_json(merged))
 
-        self.stdout.write(f"已生成：{os.path.relpath(target, os.path.dirname(app_config.path))}")
+        rel_target = os.path.relpath(target_path, os.path.dirname(app_config.path))
+        if action == "created":
+            self.stdout.write(f"已生成：{rel_target}")
+        else:
+            action_text = "追加模块声明" if action == "added" else "覆盖模块声明"
+            self.stdout.write(f"已更新：{rel_target}（{action_text}）")
+        legacy_path = os.path.join(app_config.path, "modules.py")
+        if os.path.exists(legacy_path):
+            self.stdout.write(
+                self.style.WARNING(
+                    f"注意：{app_label} 仍存在 legacy modules.py——xadmin.json 优先于 modules.py，"
+                    "请把其中的模块声明迁入 xadmin.json 并删除 modules.py"
+                )
+            )
         if unknown_menus:
             self.stdout.write(
                 self.style.WARNING(

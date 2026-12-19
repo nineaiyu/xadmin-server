@@ -26,6 +26,8 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 PLUGIN_ID = "soak_traffic_plugin"
 PING_PATH = f"/api/xadmin-ext/{PLUGIN_ID}/ping"
 SEARCH_POINT = "core.search.provider"
+MENU_PROVIDER_POINT = "core.menu.provider"
+SENSITIVE_EXTENSION_POINTS_ENV = "XADMIN_ENABLED_SENSITIVE_EXTENSION_POINTS"
 CONFIG_OVERRIDES_ENV = "XADMIN_CONFIG_OVERRIDES"
 STATE_FILENAME = ".runtime-state.json"
 HOT_TMP_FILENAME = ".traffic-hot.tmp"
@@ -141,6 +143,11 @@ def build_env(root: Path, extra_overrides: dict[str, Any] | None = None) -> dict
     env["XADMIN_PLUGIN_STRICT_SECURITY"] = "0"
     env["XADMIN_DEV_MODE"] = "1"
     env["XADMIN_RUNTIME_ROUTE_AUTH"] = "0"
+    # soak 插件是注册菜单的第三方 inprocess 插件：压测宿主显式开启菜单提供点（不削弱生产默认策略）
+    enabled_points = [item for item in env.get(SENSITIVE_EXTENSION_POINTS_ENV, "").replace(",", " ").split() if item]
+    if MENU_PROVIDER_POINT not in enabled_points:
+        enabled_points.append(MENU_PROVIDER_POINT)
+    env[SENSITIVE_EXTENSION_POINTS_ENV] = " ".join(enabled_points)
     env["PYTHONUNBUFFERED"] = "1"
     overrides = default_overrides()
     raw = env.get(CONFIG_OVERRIDES_ENV, "").strip()

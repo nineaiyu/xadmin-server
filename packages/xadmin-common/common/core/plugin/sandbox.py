@@ -41,9 +41,9 @@ fallback）；``timed_out`` / ``circuit_open`` / ``busy`` 为对应原因次数�
 
 超时语义：
 
-- ``InProcessSandbox`` 的 Python 线程无法被强杀，超时后立即返回；后台线程是 daemon，
-  解释器退出时不等待其结束；该任务占用的并发名额在任务真正结束时归还（超时期间仍占用）；
-- ``SubprocessSandbox`` 超时直接 ``kill`` 子进程并回收，不遗留子进程。
+- ``InProcessSandbox`` 的 Python 线程无法被强杀，超时后立即返回并**当场归还并发名额**；
+  后台线程是 daemon，解释器退出时不等待其结束，目标任务仍会在后台继续运行直至自然结束；
+- ``SubprocessSandbox`` 超时按 POSIX 进程组 ``SIGKILL`` 回收并清理管道，不遗留同进程组子进程。
 """
 
 from __future__ import annotations
@@ -86,9 +86,18 @@ __all__ = [
     "SandboxPolicy",
     "SandboxResult",
     "SubprocessSandbox",
+    "discard_sandbox_state",
     "get_sandbox_manager",
     "reset_sandbox_manager",
 ]
+
+
+def _discard_runner_state(runner: Any, key_or_prefix: str | None, *, prefix: bool | None) -> None:
+    for attr in ("_stats", "_gate"):
+        state = getattr(runner, attr, None)
+        discard = getattr(state, "discard", None)
+        if callable(discard):
+            discard(key_or_prefix, prefix=prefix)
 
 
 class SandboxManager:
@@ -124,6 +133,8 @@ class SandboxManager:
         *args: Any,
         policy: SandboxPolicy | None = None,
         fallback: Any = _MISSING,
+        bypass_breaker: bool = False,
+        cleanup: bool = False,
         **kwargs: Any,
     ) -> SandboxResult:
         """以 ``plugin_id`` 为键在进程内沙箱执行 ``fn``。"""
@@ -134,6 +145,30 @@ class SandboxManager:
             policy=policy or self._policy,
             key=plugin_id,
             fallback=fallback,
+            bypass_breaker=bypass_breaker,
+            cleanup=cleanup,
+            **kwargs,
+        )
+
+    def execute_cleanup(
+        self,
+        plugin_id: str,
+        fn: Callable[..., Any],
+        *args: Any,
+        policy: SandboxPolicy | None = None,
+        fallback: Any = _MISSING,
+        **kwargs: Any,
+    ) -> SandboxResult:
+        """生命周期清理回调专用执行：跳过熔断 / 业务统计与业务并发桶，保留超时与异常归一化。"""
+
+        return self.execute(
+            plugin_id,
+            fn,
+            *args,
+            policy=policy,
+            fallback=fallback,
+            bypass_breaker=True,
+            cleanup=True,
             **kwargs,
         )
 
@@ -152,6 +187,7 @@ class SandboxManager:
         module_source: str | None = None,
         module_root: str | None = None,
         adapt_arity: bool = False,
+        cleanup: bool = False,
     ) -> SandboxResult:
         """以 ``plugin_id`` 为键在子进程沙箱执行 ``target``（支持 args/kwargs 与源码加载协议）。"""
 
@@ -168,6 +204,7 @@ class SandboxManager:
             module_source=module_source,
             module_root=module_root,
             adapt_arity=adapt_arity,
+            cleanup=cleanup,
         )
 
     def record_subprocess_result(self, plugin_id: str, result: SandboxResult, *, busy: bool = False) -> None:
@@ -200,6 +237,25 @@ class SandboxManager:
         self._inprocess.reset(plugin_id)
         self._subprocess.reset(plugin_id)
 
+    def discard(self, key_or_prefix: str | None = None, *, prefix: bool | None = None) -> None:
+        """清理执行状态（统计 / 熔断 / 并发桶；``None`` 全清，``prefix=None`` 时精确键未命中按前缀匹配）。"""
+
+        effective_prefix = prefix
+        if effective_prefix is None and key_or_prefix is not None:
+            # 两层沙箱共用熔断器：先统一判定精确 / 前缀语义，避免第一次清理后第二次误按前缀扩大清理范围
+            inprocess_contains = getattr(self._inprocess, "contains", None)
+            subprocess_contains = getattr(self._subprocess, "contains", None)
+            exact = bool(inprocess_contains and inprocess_contains(key_or_prefix)) or bool(
+                subprocess_contains and subprocess_contains(key_or_prefix)
+            )
+            effective_prefix = not exact
+        self._inprocess.discard(key_or_prefix, prefix=effective_prefix)
+        subprocess_discard = getattr(self._subprocess, "discard", None)
+        if callable(subprocess_discard):
+            subprocess_discard(key_or_prefix, prefix=effective_prefix)
+        else:  # 兼容自定义子进程沙箱实现
+            _discard_runner_state(self._subprocess, key_or_prefix, prefix=effective_prefix)
+
     def shutdown(self, wait: bool = True) -> None:
         """等待在途后台线程结束（daemon 线程不阻塞进程退出）。"""
 
@@ -208,6 +264,17 @@ class SandboxManager:
 
 _MANAGER_LOCK = threading.Lock()
 _MANAGER: SandboxManager | None = None
+
+
+def discard_sandbox_state(manager: Any, key: str | None = None, *, prefix: bool | None = False) -> None:
+    """尽力清理指定管理器的沙箱执行状态（默认精确匹配；管理器未实现 ``discard`` 时静默跳过）。"""
+
+    discard = getattr(manager, "discard", None)
+    if callable(discard):
+        try:
+            discard(key, prefix=prefix)
+        except TypeError:  # 兼容仅接受单个键参数的旧式 / 测试管理器
+            discard(key)
 
 
 def get_sandbox_manager(policy: SandboxPolicy | None = None) -> SandboxManager:

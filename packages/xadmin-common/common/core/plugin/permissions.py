@@ -202,11 +202,7 @@ def _build_trust_resolver(
     base = default_trust_resolver()
     if not extra_ids and not extra_paths:
         return base
-    return TrustResolver(
-        official_ids=(*base.official_ids, *extra_ids),
-        official_paths=(*base.official_paths, *extra_paths),
-        verified_ids=base.verified_ids,
-    )
+    return base.with_extra(official_ids=extra_ids, official_paths=extra_paths)
 
 
 def _as_trust_level(value: TrustLevel | str | None, resolver: TrustResolver, manifest: Any) -> TrustLevel:

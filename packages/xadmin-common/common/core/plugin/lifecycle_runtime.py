@@ -32,6 +32,7 @@ from common.core.plugin.lifecycle_callbacks import (
     module_root_for_record,
     run_activation_callback,
     run_plugin_callback,
+    safe_context_cleanup,
     safe_plugin_callback,
 )
 from common.core.plugin.lifecycle_errors import (
@@ -68,7 +69,7 @@ from common.core.plugin.lifecycle_subprocess import (
     stop_record_worker,
 )
 from common.core.plugin.permissions import PermissionPolicy
-from common.core.plugin.sandbox import SandboxManager, get_sandbox_manager
+from common.core.plugin.sandbox import SandboxManager, discard_sandbox_state, get_sandbox_manager
 from common.core.plugin.standard_points import LIFECYCLE_HOOK_POINT, restore_standard_point
 
 
@@ -295,7 +296,7 @@ class PluginRuntimeManager(PluginLockMixin, LifecycleQueryMixin):
                 errors.append(message)
         stop_record_worker(record, drop=True)
         if context is not None:
-            errors.extend(context.cleanup())
+            errors.extend(safe_context_cleanup(context))
         if record.status.module_name:
             unload_plugin_module(record.status.module_name)
         cleanup_snapshot_dir(record.snapshot_dir)
@@ -365,7 +366,7 @@ class PluginRuntimeManager(PluginLockMixin, LifecycleQueryMixin):
                     module_file=module_file,
                     record=record,
                 )
-            except Exception as exc:  # noqa: BLE001 插件加载失败统一清理并置 failed
+            except BaseException as exc:  # noqa: BLE001 插件加载失败（含 SystemExit 等 BaseException）统一清理并置 failed
                 self._fail_with_cleanup(record, exc)
                 raise PluginLoadError(package_id, error_message(exc), stage="load") from exc
             self._commit_status(record, state=PluginState.LOADED, loaded_at=_now(), last_error="")
@@ -404,7 +405,7 @@ class PluginRuntimeManager(PluginLockMixin, LifecycleQueryMixin):
                     module_root=module_root_for_record(record),
                     record=record,
                 )
-            except Exception as exc:  # noqa: BLE001 启用回调失败回滚并置 failed
+            except BaseException as exc:  # noqa: BLE001 启用回调失败（含 SystemExit 等 BaseException）回滚并置 failed
                 self._fail_with_cleanup(record, exc)
                 raise PluginLoadError(package_id, error_message(exc), stage="enable") from exc
             self._commit_status(record, state=PluginState.ENABLED, last_error="")
@@ -422,7 +423,7 @@ class PluginRuntimeManager(PluginLockMixin, LifecycleQueryMixin):
                 message = self._safe_callback(record, record.context, record.module, "on_disable")
                 if message:
                     errors.append(message)
-                errors.extend(record.context.cleanup())
+                errors.extend(safe_context_cleanup(record.context))
             last_error = "; ".join(errors)
             self._commit_status(record, state=PluginState.DISABLED, last_error=last_error)
             self._notify(record, "disable", PluginState.DISABLED, error=last_error)
@@ -443,7 +444,8 @@ class PluginRuntimeManager(PluginLockMixin, LifecycleQueryMixin):
             if record.status.state is PluginState.DISCOVERED:
                 return self._copy_status(record)
             ensure_transition(package_id, record.status.state, PluginState.DISCOVERED)
-            errors = self._teardown(record, call_disable=False, run_callbacks=True)
+            call_disable = record.status.state is PluginState.ENABLED
+            errors = self._teardown(record, call_disable=call_disable, run_callbacks=True)
             last_error = "; ".join(errors)
             self._commit_status(
                 record,
@@ -463,8 +465,7 @@ class PluginRuntimeManager(PluginLockMixin, LifecycleQueryMixin):
             record = self._records.get(package_id)
             if record is None:
                 return False
-            lock = self._plugin_lock_for(package_id)
-        with lock:
+        with self._plugin_lock_scope(package_id):
             with self._lock:
                 if self._records.get(package_id) is not record:
                     return False
@@ -472,6 +473,7 @@ class PluginRuntimeManager(PluginLockMixin, LifecycleQueryMixin):
                 self.unload(package_id)
             with self._lock:
                 self._records.pop(package_id, None)
+            discard_sandbox_state(self._sandbox_manager, package_id)
             return True
 
     def unregister(self, package_id: str) -> bool:

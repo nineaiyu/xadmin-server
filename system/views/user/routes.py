@@ -16,6 +16,7 @@ from common.base.crypto import format_menu_data, menu_list_to_tree
 from common.core.modelset import CacheDetailResponseMixin
 from common.core.modules import filter_menu_queryset
 from common.core.permission import get_user_menu_queryset
+from common.core.plugin.routes import sanitize_menu_node
 from common.core.response import ApiResponse
 from common.decorators import cache_response
 from common.utils import get_logger
@@ -24,38 +25,10 @@ from system.serializers.route import RouteSerializer
 
 logger = get_logger(__name__)
 
-#: 动态菜单节点最大嵌套深度（防止提供方返回环状 / 过深结构）
-MENU_NODE_MAX_DEPTH = 8
-
 
 def _normalize_menu_node(raw: Any, depth: int = 0) -> dict[str, Any] | None:
-    """校验并规整扩展点返回的菜单树节点（结构非法返回 None，由调用方跳过）。"""
-    if depth > MENU_NODE_MAX_DEPTH or not isinstance(raw, Mapping):
-        return None
-    path, meta = raw.get("path"), raw.get("meta")
-    if not isinstance(path, str) or not path or not isinstance(meta, Mapping):
-        return None
-    node = dict(raw)
-    name = str(raw.get("name") or path)
-    node["name"] = name
-    node["pk"] = str(raw.get("pk") or name)
-    node["path"] = path
-    node["meta"] = dict(meta)
-    node["component"] = str(raw.get("component") or "LAYOUT")
-    node.setdefault("parent", None)
-    children = raw.get("children")
-    if children is not None:
-        if not isinstance(children, (list, tuple)):
-            return None
-        normalized_children: list[dict[str, Any]] = []
-        for child in children:
-            normalized = _normalize_menu_node(child, depth + 1)
-            if normalized is None:
-                return None
-            normalized_children.append(normalized)
-        node["children"] = normalized_children
-        node["count"] = len(normalized_children)
-    return node
+    """校验并规整扩展点返回的菜单树节点（非法节点返回 None，由调用方跳过）。"""
+    return sanitize_menu_node(raw, depth)
 
 
 def _extension_menu_nodes(user: Any) -> list[dict[str, Any]]:

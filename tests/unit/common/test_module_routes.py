@@ -5,8 +5,10 @@
 的路径而忘记同步声明，不会再出现「停用模块旧前缀仍可访问」或「新前缀漏拦」的静默漏网。
 """
 
+import json
 import sys
 import types
+from typing import Any
 
 import pytest
 from django.apps import apps as django_apps
@@ -167,3 +169,60 @@ class TestDiscoveryAppliesDerivation:
             spec = module_index()["probe_builtin_biz"]
         assert spec.routes == ()
         assert any("停用后其接口不会被拦截" in record.message for record in caplog.records)
+
+
+class TestManifestModuleDerivation:
+    """第三方 ``xadmin.json`` 的 ``modules`` 与 ``modules.py`` 同口径：缺省 routes 同样推导。"""
+
+    @staticmethod
+    def _install_app(monkeypatch, tmp_path, module: dict[str, Any], patterns):
+        manifest = {
+            "schemaVersion": 2,
+            "id": "probe_ext",
+            "name": "探针扩展",
+            "version": "0.1.0",
+            "kind": "third-party",
+            "modules": [module],
+        }
+        (tmp_path / "xadmin.json").write_text(json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
+        config = types.ModuleType(f"{PROBE_APP}.config")
+        config.URLPATTERNS = patterns
+        monkeypatch.setitem(sys.modules, f"{PROBE_APP}.config", config)
+
+        class _AppConfig:
+            name = PROBE_APP
+            path = str(tmp_path)
+
+        monkeypatch.setattr(django_apps, "get_app_configs", lambda: [_AppConfig()])
+
+    def _urlpatterns(self, monkeypatch):
+        _install_fake_urlconf(monkeypatch)
+        return [path("api/probe/", include(f"{PROBE_APP}.urls"))]
+
+    def test_manifest_module_without_routes_gets_derived(self, monkeypatch, tmp_path):
+        self._install_app(
+            monkeypatch,
+            tmp_path,
+            {"id": "probe_manifest_biz", "name": "清单业务", "level": OPTIONAL},
+            self._urlpatterns(monkeypatch),
+        )
+        reset_module_state()
+        assert module_index()["probe_manifest_biz"].routes == ("^/api/probe/",)
+
+    def test_manifest_explicit_routes_win_and_drift_warns(self, monkeypatch, tmp_path, caplog):
+        self._install_app(
+            monkeypatch,
+            tmp_path,
+            {
+                "id": "probe_manifest_biz",
+                "name": "清单业务",
+                "level": OPTIONAL,
+                "routes": [r"^/api/legacy/"],
+            },
+            self._urlpatterns(monkeypatch),
+        )
+        reset_module_state()
+        with caplog.at_level("WARNING"):
+            spec = module_index()["probe_manifest_biz"]
+        assert spec.routes == (r"^/api/legacy/",)
+        assert any("声明与真实路由可能漂移" in record.message for record in caplog.records)

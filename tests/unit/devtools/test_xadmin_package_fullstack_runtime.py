@@ -106,7 +106,6 @@ def test_fullstack_runtime_generates_backend_and_standalone_frontend(tmp_path):
         "my_plugin/xadmin.json",
         "my_plugin/apps.py",
         "my_plugin/config.py",
-        "my_plugin/modules.py",
         "my_plugin/models.py",
         "my_plugin/serializers.py",
         "my_plugin/views.py",

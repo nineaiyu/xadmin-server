@@ -34,6 +34,7 @@ from common.core.events import emit_event as emit_domain_event
 from common.core.events import register_event_handler, unregister_event_handler
 from common.core.package.i18n import PackageTranslator
 from common.core.package.models import PackageManifest
+from common.core.plugin import point_security
 from common.core.plugin.container import ServiceContainer, ServiceNotRegisteredError
 from common.core.plugin.extension_points import ExtensionPointRegistry, ExtensionPointSpec, get_extension_registry
 from common.core.plugin.permissions import (
@@ -48,7 +49,6 @@ from common.core.plugin.permissions import (
     require_permission,
     security_scope,
 )
-from common.core.plugin.point_security import ensure_point_registration_allowed
 from common.core.plugin.routes import (
     RouteRecord,
     register_context_menu,
@@ -194,7 +194,7 @@ class PluginContext(StorageContextMixin):
         """解析服务：先本地容器，再宿主容器；均无时按 ``default`` 语义处理。"""
         if self.container.has(token):
             return self.container.resolve(token)
-        if self.host_container is not None and self.host_container.has(token):
+        if self.host_container is not None and self.host_container.is_plugin_accessible(token):
             return self.host_container.resolve(token)
         if default is not _MISSING:
             return default
@@ -217,7 +217,7 @@ class PluginContext(StorageContextMixin):
     ) -> Any:
         """登记扩展点贡献（权限 ``extension.register``），清理时自动撤销。"""
         with self._permission(EXTENSION_REGISTER):
-            ensure_point_registration_allowed(self.security_context, point_id, self.extensions)
+            point_security.ensure_point_registration_allowed(self.security_context, point_id, self.extensions)
             contribution = self.extensions.register(
                 point_id,
                 contribution_id,
@@ -228,7 +228,11 @@ class PluginContext(StorageContextMixin):
                 metadata=metadata,
                 replace=replace,
             )
-        self._record_undo(lambda: self.extensions.unregister(point_id, contribution_id))
+        self._record_undo(
+            lambda: point_security.unregister_extension_contribution(
+                self.extensions, point_id, contribution_id, sandbox_manager=self.sandbox_manager
+            )
+        )
         self._count("extensions")
         return contribution
 
@@ -246,6 +250,7 @@ class PluginContext(StorageContextMixin):
         """定义扩展点（权限 ``extension.register``）；清理时移除或恢复原定义。"""
         with self._permission(EXTENSION_REGISTER):
             existing = cast(ExtensionPointSpec | None, self.extensions.get(point_id))
+            point_security.ensure_point_definition_allowed(point_id, metadata, existing)
             spec = self.extensions.define(
                 point_id,
                 version=version,
@@ -258,17 +263,8 @@ class PluginContext(StorageContextMixin):
         if existing is None:
             self._record_undo(lambda: self._drop_defined_point(point_id))
         else:
-            self._record_undo(
-                lambda: self.extensions.define(
-                    existing.point_id,
-                    version=existing.version,
-                    category=existing.category,
-                    description=existing.description,
-                    error_policy=existing.error_policy,
-                    metadata=dict(existing.metadata),
-                    replace=True,
-                )
-            )
+            snapshot = point_security.snapshot_point_spec(existing)
+            self._record_undo(lambda: point_security.restore_point_spec(self.extensions, snapshot))
         self._count("extension_points")
         return spec
 
@@ -344,7 +340,11 @@ class PluginContext(StorageContextMixin):
                 priority=priority,
                 package=self.package_id,
             )
-        self._record_undo(lambda: self.extensions.unregister(LIFECYCLE_HOOK_POINT, cid))
+        self._record_undo(
+            lambda: point_security.unregister_extension_contribution(
+                self.extensions, LIFECYCLE_HOOK_POINT, cid, sandbox_manager=self.sandbox_manager
+            )
+        )
         self._count("lifecycle_hooks")
         return cid
 
@@ -452,18 +452,18 @@ class PluginContext(StorageContextMixin):
         for callback in callbacks:
             try:
                 callback()
-            except Exception as exc:  # noqa: BLE001 撤销回调故障隔离：单个撤销失败不阻断其余清理
+            except BaseException as exc:  # noqa: BLE001 撤销回调故障隔离：单个撤销失败不阻断其余清理
                 logger.exception("插件 %s 撤销回调失败：%r", self.package_id, callback)
                 errors.append(f"{type(exc).__name__}: {exc}")
         try:
             self.container.clear()
-        except Exception as exc:  # noqa: BLE001 容器释放故障隔离：清理必须继续并记录错误
+        except BaseException as exc:  # noqa: BLE001 容器释放故障隔离：清理必须继续并记录错误
             logger.exception("插件 %s 释放本地容器失败", self.package_id)
             errors.append(f"container.clear: {type(exc).__name__}: {exc}")
         if self._owns_sandbox:
             try:
                 self.sandbox_manager.shutdown(wait=False)
-            except Exception as exc:  # noqa: BLE001 沙箱关闭故障隔离：不阻断清理
+            except BaseException as exc:  # noqa: BLE001 沙箱关闭故障隔离：不阻断清理
                 logger.exception("插件 %s 关闭本地沙箱失败", self.package_id)
                 errors.append(f"sandbox.shutdown: {type(exc).__name__}: {exc}")
         return errors

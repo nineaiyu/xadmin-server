@@ -4,19 +4,27 @@
 from __future__ import annotations
 
 import logging
+import threading
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from common.core.plugin.lifecycle import PluginState
+from devtools.models import PackageInstallation
 from devtools.services.plugin_control_plane import get_installation, upsert_installation
 from devtools.services.plugin_runtime_host import RuntimePluginHost
 from devtools.services.plugin_runtime_integrity import (
     INSTALLED_CHECKSUMS_FILENAME,
     LOCAL_VERIFY_ENV,
+    InstallationIntegrity,
+    RuntimeIntegrityMixin,
+    integrity_status_map,
     local_verify_mode,
     verify_installation_integrity,
+    verify_installations,
 )
+from devtools.services.plugin_runtime_integrity_cache import invalidate_integrity_cache
 from tests.unit.devtools._plugin_runtime_helpers import (  # noqa: F401 自动清理插件进程级单例
     build_plugin_archive,
     clean_runtime_globals,
@@ -28,6 +36,35 @@ from tests.unit.devtools._plugin_runtime_helpers import (  # noqa: F401 自动�
 @pytest.fixture(autouse=True)
 def _clean_verify_env(monkeypatch):
     monkeypatch.delenv(LOCAL_VERIFY_ENV, raising=False)
+    invalidate_integrity_cache()
+    yield
+    invalidate_integrity_cache()
+
+
+class _BrokenInstallationManager:
+    def filter(self, *args, **kwargs):
+        raise RuntimeError("control plane database unavailable")
+
+
+class _FakeIntegrityHost(RuntimeIntegrityMixin):
+    def __init__(self, root: Path, *, order: tuple[str, ...] = (), state_backend: str = "db") -> None:
+        self._root = root
+        self._lock = threading.RLock()
+        self._order = order
+        self._manifests: dict[str, object] = {}
+        self._manager = SimpleNamespace(get=lambda _package_id: None)
+        self._sync_problems = []
+        self.state_backend = state_backend
+        self.deactivated: list[str] = []
+
+    def _discover_locked(self):
+        return []
+
+    def _deactivate_locked(self, package_id: str) -> None:
+        self.deactivated.append(package_id)
+
+    def _record_watch_failure(self, message: str) -> None:
+        return None
 
 
 def _archive(tmp_path: Path, package_id: str = "acme_int", version: str = "0.1.0") -> Path:
@@ -78,6 +115,7 @@ class TestIntegrityVerification:
         plugin = next(item for item in summary["plugins"] if item["id"] == "acme_int")
         assert plugin["enabled"] is False
         assert "XADM-PKG-402" in plugin["error"]
+        assert any(item["source"] == "integrity" and item["code"] == "XADM-PKG-402" for item in plugin["error_details"])
         assert host.manager.get("acme_int").state is not PluginState.ENABLED
 
     @pytest.mark.django_db
@@ -162,3 +200,69 @@ class TestIntegrityVerification:
         assert result["ok"] is False
         assert result["integrity"] == "skipped"
         assert result["problems"][0]["code"] == "XADM-PKG-301"
+
+
+class TestIntegrityUnavailable:
+    def test_db_read_failure_returns_unavailable_blocking_and_deactivates(self, tmp_path, monkeypatch):
+        host = _FakeIntegrityHost(tmp_path, order=("acme_int",))
+        monkeypatch.setattr(PackageInstallation, "objects", _BrokenInstallationManager())
+
+        reports = host._integrity_reports_locked()
+
+        report = reports["acme_int"]
+        assert report.status == "unavailable"
+        assert report.blocking is True
+        assert report.ok is False
+        assert report.problems[0].code == "XADM-PKG-402"
+        assert "控制面" in report.problems[0].message
+        assert host._apply_integrity_locked("acme_int", report) is False
+        assert host.deactivated == ["acme_int"]
+        assert host._sync_problems
+
+    def test_warn_mode_allows_unavailable_with_warning(self, tmp_path, monkeypatch, caplog):
+        monkeypatch.setenv(LOCAL_VERIFY_ENV, "warn")
+        host = _FakeIntegrityHost(tmp_path, order=("acme_int",))
+        monkeypatch.setattr(PackageInstallation, "objects", _BrokenInstallationManager())
+
+        with caplog.at_level(logging.WARNING):
+            report = host._integrity_reports_locked()["acme_int"]
+            allowed = host._apply_integrity_locked("acme_int", report)
+
+        assert report.status == "unavailable" and report.blocking is True
+        assert allowed is True
+        assert host.deactivated == []
+        assert any("控制面安装记录不可用" in record.getMessage() for record in caplog.records)
+
+    def test_off_mode_skips_unavailable_check(self, tmp_path, monkeypatch):
+        monkeypatch.setenv(LOCAL_VERIFY_ENV, "off")
+        host = _FakeIntegrityHost(tmp_path, order=("acme_int",))
+        (tmp_path / "acme_int").mkdir()
+        monkeypatch.setattr(PackageInstallation, "objects", _BrokenInstallationManager())
+
+        assert host._integrity_reports_locked() == {}
+        result = host.verify_installation("acme_int")
+        assert result["ok"] is True and result["integrity"] == "skipped"
+
+    def test_promote_path_is_not_silently_skipped_on_db_failure(self, tmp_path, monkeypatch):
+        host = _FakeIntegrityHost(tmp_path, order=("acme_int",))
+        monkeypatch.setattr(PackageInstallation, "objects", _BrokenInstallationManager())
+
+        report = host._promote_if_needed_locked("acme_int", InstallationIntegrity("acme_int", "ok"))
+        assert report.status == "unavailable" and report.blocking is True and report.ok is False
+
+        allowed = host._apply_integrity_locked("acme_int", InstallationIntegrity("acme_int", "ok"), enabled=True)
+        assert allowed is False
+        assert host.deactivated == ["acme_int"]
+
+    def test_verify_installations_and_status_map_expose_unavailable(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(PackageInstallation, "objects", _BrokenInstallationManager())
+        root = tmp_path / "runtime"
+
+        strict = verify_installations(["acme_int"], root)
+        assert strict["acme_int"].status == "unavailable"
+        assert strict["acme_int"].blocking is True and strict["acme_int"].ok is False
+        assert integrity_status_map(["acme_int"], root) == {"acme_int": "unavailable"}
+
+        relaxed = verify_installations(["acme_int"], root, fail_closed=False)
+        assert relaxed["acme_int"].status == "skipped" and relaxed["acme_int"].ok is True
+        assert integrity_status_map(["acme_int"], root, fail_closed=False) == {"acme_int": "skipped"}

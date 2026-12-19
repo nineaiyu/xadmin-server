@@ -36,7 +36,7 @@ def _call_hook_point(manager: PluginRuntimeManager, payload: dict[str, Any]) -> 
         from common.core.plugin.hub import get_extension_hub
 
         get_extension_hub().call(LIFECYCLE_HOOK_POINT, dict(payload))
-    except Exception:  # noqa: BLE001 生命周期钩子广播故障隔离：不得阻断状态迁移
+    except BaseException:  # noqa: BLE001 生命周期钩子广播故障隔离（含 SystemExit）：不得阻断状态迁移
         logger.exception("生命周期钩子调用失败：%s", payload)
 
 
@@ -44,7 +44,7 @@ def _call_plugin_hook(record: PluginRecord, payload: dict[str, Any]) -> None:
     if record.status.mode == "subprocess" and record.module is None:
         try:
             result = run_subprocess_hook(record, payload)
-        except Exception:  # noqa: BLE001 子进程 handle_hook 异常隔离
+        except BaseException:  # noqa: BLE001 子进程 handle_hook 异常隔离（含 SystemExit）
             logger.exception("插件 handle_hook 子进程调用失败：%s", payload)
             return
         if result is not None and not result.ok:
@@ -55,7 +55,7 @@ def _call_plugin_hook(record: PluginRecord, payload: dict[str, Any]) -> None:
         return
     try:
         result = record.context.execute(callback, payload.get("hook"), dict(payload))
-    except Exception:  # noqa: BLE001 插件 handle_hook 异常隔离
+    except BaseException:  # noqa: BLE001 插件 handle_hook 异常隔离（含 SystemExit）
         logger.exception("插件 handle_hook 调用失败：%s", payload)
         return
     if not result.ok:
@@ -66,7 +66,7 @@ def _call_audit_hooks(hooks: list[Any], payload: dict[str, Any]) -> None:
     for hook in hooks:
         try:
             hook(dict(payload))
-        except Exception:  # noqa: BLE001 生命周期审计回调故障隔离：不得阻断状态迁移
+        except BaseException:  # noqa: BLE001 生命周期审计回调故障隔离（含 SystemExit）：不得阻断状态迁移
             logger.exception("生命周期审计回调失败：%r", hook)
 
 
@@ -87,15 +87,15 @@ def notify_lifecycle(
     }
     if error:
         payload["error"] = error
-    with manager._lock:  # noqa: SLF001 仅短持全局锁更新观测字段，广播与用户回调一律在锁外执行
-        manager._last_transition = dict(payload)  # noqa: SLF001 观测快照更新
-        hooks = list(manager._audit_hooks)  # noqa: SLF001 审计回调快照
+    from common.core.plugin.lifecycle_port import LifecycleHostPort
+
+    hooks = LifecycleHostPort(manager).record_transition(payload)
     _call_hook_point(manager, payload)
     _call_plugin_hook(record, payload)
     _call_audit_hooks(hooks, payload)
     try:
         emit_event(LIFECYCLE_EVENT_NAME, dict(payload), version="1", source="xadmin")
-    except Exception:  # noqa: BLE001 生命周期事件广播失败不影响主流程
+    except BaseException:  # noqa: BLE001 生命周期事件广播失败（含 SystemExit）不影响主流程
         logger.exception("生命周期事件广播失败：%s", payload)
     logger.info("插件生命周期：package=%s action=%s state=%s", payload["package_id"], action, state)
     return payload

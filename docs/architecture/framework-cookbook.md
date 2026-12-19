@@ -38,13 +38,13 @@
 | 一个工具类/装饰器想被多个 app 复用 | 放 `packages/xadmin-common/common/`（内核），**不得**反过来 import 业务 app |
 | 跨 app 调用另一个 app 的能力 | 走目标 app 的 `services` 契约层，不直接 import 其 models/views |
 | 业务专属的字段/渲染逻辑 | 留在业务 app 的 serializer（`input_type` 已是开放扩展点） |
-| 工程级装配（新中间件/路由注入） | `server/`；业务可插拔配置走 `config.yml` + `modules.py` |
+| 工程级装配（新中间件/路由注入） | `server/`；业务可插拔配置走 `config.yml` + `xadmin.json` 的 `modules` |
 
 ## 一、一个业务模块的最小组件链
 
 > 骨架可用代码生成器一键产出：`python manage.py generate_crud <app_label>.<ModelName>`
-> （序列化器/视图/路由/配置 + 前端页面三件套 + 菜单种子，加 `--with-module` 顺带生成
-> `{app}/modules.py` 可裁剪模块声明；见 [ADR-027](../adr/ADR-027-code-generator.md)）。
+> （序列化器/视图/路由/配置 + 前端页面三件套 + 菜单种子，加 `--with-module` 顺带写入 / 合并
+> `{app}/xadmin.json` 的 `modules` 可裁剪声明；见 [ADR-027](../adr/ADR-027-code-generator.md)）。
 > 生成的代码是普通仓库代码、按本页范式产出，仍需 **人工复核关联字段 `input_type` 与菜单挂载位置**后再提交；
 > 输出尾部的「后续步骤」清单给出权限点灌库 / 授权 / 自检的可复制命令。
 
@@ -216,5 +216,5 @@ python manage.py xadmin module list --preset standard --config   # 预演并输�
 物理移除：`python manage.py module remove <id>`（计划）→ `--apply`（种子清理 + 归档回滚）。
 
 新增业务模块：`generate_crud` 起骨架 → `XADMIN_APPS` 注册 →
-`python manage.py generate_module` 生成 `{app}/modules.py` 声明（或在内置 `MODULES` 补一条）
+`python manage.py generate_module` 写入 / 合并 `{app}/xadmin.json` 的 `modules` 声明（legacy `{app}/modules.py` 仅兼容读取；内置走同名清单）
 → `python manage.py xadmin module list` 验证（详见架构文档 §七/§九）。

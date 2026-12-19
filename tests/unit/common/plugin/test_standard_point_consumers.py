@@ -168,6 +168,41 @@ class TestMenuProviderConsumer:
         body = _route_payload(auth_client.get(ROUTES_URL))
         assert _route_child_names(body) == ["seed-menu"]
 
+    def test_illegal_nodes_and_unknown_fields_are_filtered(self, auth_client, superuser):
+        deep_node = {"name": "deep-leaf", "path": "/deep/leaf", "meta": {}}
+        for index in range(9):
+            deep_node = {
+                "name": f"deep-{index}",
+                "path": f"/deep/{index}",
+                "meta": {},
+                "children": [deep_node],
+            }
+
+        def provider(user, context=None):
+            return [
+                {"name": "bad-path", "path": "//evil", "meta": {}},
+                {"name": "traversal", "path": "/acme/../secret", "meta": {}},
+                {"name": "bad-component", "path": "/bad/component", "component": "../escape", "meta": {}},
+                {
+                    "name": "bad-child-parent",
+                    "path": "/bad/child-parent",
+                    "meta": {},
+                    "children": [{"name": "bad-child", "path": "/bad/child", "component": "bad component", "meta": {}}],
+                },
+                deep_node,
+                {"name": "valid", "path": "/valid/page", "component": "/valid/page/index", "meta": {"title": "Valid"}},
+                {"name": "valid-extra", "path": "/valid/extra", "meta": {"title": "Extra"}, "evil": "leak"},
+            ]
+
+        get_extension_hub().register(MENU_PROVIDER_POINT, "unit.filter_menu", provider)
+        body = _route_payload(auth_client.get(ROUTES_URL))
+        names = _route_child_names(body)
+        assert "valid" in names
+        assert "valid-extra" in names
+        for rejected in ("bad-path", "traversal", "bad-component", "bad-child-parent", "deep-8"):
+            assert rejected not in names
+        assert "leak" not in json.dumps(body, ensure_ascii=False)
+
 
 class TestRoutesCacheKeyRevision:
     """路由缓存键随菜单扩展点修订号变化（贡献注册 / 卸载即换键）。"""

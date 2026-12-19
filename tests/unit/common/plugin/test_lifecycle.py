@@ -138,6 +138,21 @@ def on_unload(ctx):
 """
 
 
+def _system_exit_source(*, raise_in):
+    lines = [
+        "from tests.unit.common.plugin._runtime_plugin_fixtures import record_event",
+        "",
+        "def register(ctx):",
+        "    record_event(ctx.package_id, 'register')",
+    ]
+    lines.append("    raise SystemExit(3)" if raise_in == "register" else "    pass")
+    lines.extend(["", "def on_load(ctx):", "    record_event(ctx.package_id, 'on_load')"])
+    lines.append("    raise SystemExit(3)" if raise_in == "on_load" else "    pass")
+    lines.extend(["", "def on_enable(ctx):", "    record_event(ctx.package_id, 'on_enable')"])
+    lines.append("    raise SystemExit(3)" if raise_in == "on_enable" else "    pass")
+    return "\n".join(lines) + "\n"
+
+
 def _callbacks(package_id=PACKAGE_ID):
     ignored = {"handle_hook", "hook"}
     return [event for event in events_for(package_id) if event not in ignored]
@@ -588,6 +603,121 @@ class TestLifecycleObservations:
         manager.load(PACKAGE_ID)
         received[0]["hook"] = "mutated"
         assert manager.last_transition["hook"] == "load"
+
+
+class TestBaseExceptionIsolation:
+    def test_on_load_system_exit_marks_failed_and_cleans_up(self, tmp_path):
+        manager = PluginRuntimeManager()
+        manager.register(_plugin_dir(tmp_path, source=_system_exit_source(raise_in="on_load")))
+        with pytest.raises(PluginLoadError) as exc_info:
+            manager.load(PACKAGE_ID)
+        assert exc_info.value.stage == "load"
+        assert "SystemExit" in str(exc_info.value)
+        status = manager.get(PACKAGE_ID)
+        assert status.state is PluginState.FAILED
+        assert status.module_name == ""
+        assert status.module_path == ""
+        assert status.last_error and "SystemExit" in status.last_error
+        assert _sys_module_names() == []
+        assert manager._plugin_locks == {}  # noqa: SLF001
+
+    def test_register_system_exit_rolls_back_enable(self, tmp_path):
+        manager = PluginRuntimeManager()
+        manager.register(_plugin_dir(tmp_path, source=_system_exit_source(raise_in="register")))
+        with pytest.raises(PluginLoadError) as exc_info:
+            manager.enable(PACKAGE_ID)
+        assert exc_info.value.stage == "enable"
+        status = manager.get(PACKAGE_ID)
+        assert status.state is PluginState.FAILED
+        assert status.module_name == ""
+        assert status.module_path == ""
+        assert status.last_error and "SystemExit" in status.last_error
+        assert _sys_module_names() == []
+        assert manager._plugin_locks == {}  # noqa: SLF001
+
+    def test_on_enable_system_exit_rolls_back(self, tmp_path):
+        manager = PluginRuntimeManager()
+        manager.register(_plugin_dir(tmp_path, source=_system_exit_source(raise_in="on_enable")))
+        with pytest.raises(PluginLoadError) as exc_info:
+            manager.enable(PACKAGE_ID)
+        assert exc_info.value.stage == "enable"
+        status = manager.get(PACKAGE_ID)
+        assert status.state is PluginState.FAILED
+        assert status.module_path == ""
+        assert status.last_error and "SystemExit" in status.last_error
+        assert _sys_module_names() == []
+        assert manager._plugin_locks == {}  # noqa: SLF001
+
+    def test_handle_hook_and_audit_hook_system_exit_do_not_escape(self, tmp_path):
+        source = """from tests.unit.common.plugin._runtime_plugin_fixtures import record_event
+
+
+def register(ctx):
+    record_event(ctx.package_id, 'register')
+
+
+def handle_hook(event, payload):
+    record_event('hook', event)
+    raise SystemExit(9)
+
+
+def on_disable(ctx):
+    record_event(ctx.package_id, 'on_disable')
+"""
+        manager = PluginRuntimeManager()
+        manager.register(_plugin_dir(tmp_path, source=source))
+
+        def audit(payload: dict[str, object]) -> None:
+            raise SystemExit(8)
+
+        manager.register_lifecycle_audit_hook(audit)
+        assert manager.enable(PACKAGE_ID).state is PluginState.ENABLED
+        assert "load" in events_for("hook") and "enable" in events_for("hook")
+        status = manager.disable(PACKAGE_ID)
+        assert status.state is PluginState.DISABLED
+        assert "on_disable" in _callbacks()
+        manager.unload(PACKAGE_ID)
+        assert _sys_module_names() == []
+        assert manager._plugin_locks == {}  # noqa: SLF001
+
+
+class TestCleanupCallbacks:
+    def test_unload_from_enabled_runs_on_disable_then_on_unload(self, tmp_path):
+        manager = PluginRuntimeManager()
+        manager.register(_plugin_dir(tmp_path))
+        manager.enable(PACKAGE_ID)
+        assert _callbacks() == ["on_load", "register", "on_enable"]
+        status = manager.unload(PACKAGE_ID)
+        assert status.state is PluginState.DISCOVERED
+        assert _callbacks()[-2:] == ["on_disable", "on_unload"]
+        assert get_capability(DEFAULT_CAPABILITY) is None
+        assert _sys_module_names() == []
+
+    def test_cleanup_callbacks_run_when_breaker_open(self, tmp_path):
+        manager = PluginRuntimeManager()
+        manager.register(_plugin_dir(tmp_path))
+        manager.enable(PACKAGE_ID)
+        manager.sandbox_manager.breaker.configure(PACKAGE_ID, threshold=1, reset_ms=60000)
+        manager.sandbox_manager.breaker.record_failure(PACKAGE_ID)
+        assert manager.sandbox_manager.breaker.state(PACKAGE_ID) == "open"
+
+        status = manager.disable(PACKAGE_ID)
+        assert status.state is PluginState.DISABLED
+        assert _callbacks()[-1] == "on_disable"
+        assert get_capability(DEFAULT_CAPABILITY) is None
+        assert manager.sandbox_manager.breaker.state(PACKAGE_ID) == "open"
+
+        manager.sandbox_manager.breaker.reset(PACKAGE_ID)
+        assert manager.enable(PACKAGE_ID).state is PluginState.ENABLED
+        manager.sandbox_manager.breaker.configure(PACKAGE_ID, threshold=1, reset_ms=60000)
+        manager.sandbox_manager.breaker.record_failure(PACKAGE_ID)
+        assert manager.sandbox_manager.breaker.state(PACKAGE_ID) == "open"
+
+        status = manager.unload(PACKAGE_ID)
+        assert status.state is PluginState.DISCOVERED
+        assert _callbacks()[-2:] == ["on_disable", "on_unload"]
+        assert get_capability(DEFAULT_CAPABILITY) is None
+        assert _sys_module_names() == []
 
 
 class TestHotReload:
@@ -1176,6 +1306,31 @@ class TestConcurrency:
         assert records_for(PACKAGE_ID, "register") and len(records_for(PACKAGE_ID, "register")) == 1
         assert get_capability(DEFAULT_CAPABILITY)() == "v1"
         assert manager.get(PACKAGE_ID).state is PluginState.ENABLED
+
+    def test_plugin_locks_removed_after_operations(self, tmp_path):
+        manager = PluginRuntimeManager()
+        root = _plugin_dir(tmp_path)
+        manager.register(root)
+        assert manager._plugin_locks == {}  # noqa: SLF001
+        manager.enable(PACKAGE_ID)
+        assert manager._plugin_locks == {}  # noqa: SLF001
+        manager.reload(PACKAGE_ID)
+        assert manager._plugin_locks == {}  # noqa: SLF001
+        manager.disable(PACKAGE_ID)
+        manager.unload(PACKAGE_ID)
+        assert manager._plugin_locks == {}  # noqa: SLF001
+        assert manager.remove(PACKAGE_ID) is True
+        assert manager._plugin_locks == {}  # noqa: SLF001
+
+    def test_remove_discards_sandbox_execution_state(self, tmp_path):
+        manager = PluginRuntimeManager()
+        manager.register(_plugin_dir(tmp_path))
+        manager.enable(PACKAGE_ID)
+        assert manager.sandbox_manager.health_snapshot()["inprocess"]["executed"] > 0
+        assert manager.remove(PACKAGE_ID) is True
+        snapshot = manager.sandbox_manager.health_snapshot()
+        assert snapshot["inprocess"]["executed"] == 0
+        assert PACKAGE_ID not in snapshot["circuits"]
 
 
 def _boom(label):

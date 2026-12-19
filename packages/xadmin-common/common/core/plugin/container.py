@@ -1,13 +1,6 @@
 #!/usr/bin/env python
 # -*- coding:utf-8 -*-
-"""插件依赖注入容器（依赖注入体系核心）.
-
-支持 ``singleton`` / ``transient`` / ``scoped`` 生命周期；``scoped`` 需通过 ``create_scope()`` 获取作用域缓存，
-无作用域 ``resolve`` 退化为 transient（不缓存）。``register`` 的 ``dependencies=None`` 走自动注入（``inspect.signature``
-必需参数，优先类型注解、其次参数名，失败抛 ``ServiceResolutionError`` 携带依赖链），显式 ``dependencies`` 按序注入；
-循环依赖抛 ``CircularDependencyError``；重复注册未显式 ``replace=True`` 即 fail-fast；``override`` 退出恢复原描述符与缓存；
-全局锁只保护注册表 / 缓存，工厂调用在锁外按 token 串行构造；``create_scope`` 退出逆序释放 ``dispose``。
-"""
+"""插件依赖注入容器（依赖注入体系核心）：singleton / transient / scoped 生命周期与插件可见性校验。"""
 
 import inspect
 import threading
@@ -220,6 +213,13 @@ class ServiceContainer:
         key = _validate_token(token)
         with self._lock:
             return key in self._descriptors
+
+    def is_plugin_accessible(self, token: Any) -> bool:
+        """服务是否允许插件上下文解析（metadata.plugin_accessible=True；缺省拒绝）。"""
+        key = _validate_token(token)
+        with self._lock:
+            descriptor = self._descriptors.get(key)
+        return descriptor is not None and descriptor.metadata.get("plugin_accessible") is True
 
     def resolve(self, token: Any, *, default: Any = _MISSING) -> Any:
         """解析服务（未注册抛 ``ServiceNotRegisteredError`` 或返回 ``default``）；无作用域 ``SCOPED`` 退化为 transient。"""

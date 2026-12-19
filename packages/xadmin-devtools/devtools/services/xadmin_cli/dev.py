@@ -42,6 +42,7 @@ from common.core.package import (
     validate_package_manifest,
 )
 from common.core.plugin.lifecycle import PluginRuntimeManager, PluginState
+from common.core.plugin.permissions import PermissionPolicy
 from common.plugin_sdk import PLUGIN_SDK_VERSION
 from common.utils import get_logger
 from devtools.services.plugin_runtime_store import problem_dict, safe_problem, snapshot_files
@@ -129,7 +130,9 @@ def sleep_interval(interval: float) -> None:
 
 
 def _default_manager() -> PluginRuntimeManager:
-    return PluginRuntimeManager()
+    """本地调试管理器：dev_mode 放行敏感扩展点，权限仍按清单声明 / 授权判定。"""
+
+    return PluginRuntimeManager(permission_policy=PermissionPolicy(dev_mode=True))
 
 
 class DevSession:

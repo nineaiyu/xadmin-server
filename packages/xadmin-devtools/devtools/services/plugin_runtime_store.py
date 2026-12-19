@@ -11,21 +11,30 @@
 DB 后端（``db``，见 ``plugin_runtime_control``）把启用意图与代次存到控制面表，
 ``read_state_for`` / ``write_state_for`` / ``update_state_for`` 按后端分发，
 默认后端仍是 ``file`` 以保持既有文件状态与直接构造行为兼容。
+另提供 watcher 统计 / 抖动辅助与授权账本读取降级状态（进程内、线程安全）。
 """
 
 from __future__ import annotations
 
+import importlib
 import json
 import os
 import tempfile
+import threading
+import time
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from common.core.package import Problem
 from common.core.plugin.lifecycle_errors import error_message, problem_codes
 
+#: watcher 轮询间隔抖动环境变量（取值 0~1；0 关闭抖动）
+WATCH_JITTER_ENV = "XADMIN_PLUGIN_RUNTIME_WATCH_JITTER"
+#: 默认抖动比例（±10% 间隔，避免多进程同一时刻集中扫描）
+DEFAULT_JITTER_RATIO = 0.1
 #: 状态文件名（位于运行时插件根目录下）
 STATE_FILENAME = ".runtime-state.json"
 #: 状态文件跨进程锁文件名（位于运行时插件根目录下）
@@ -201,6 +210,16 @@ def update_state_for(
     return update_state(root, mutate)
 
 
+def status_signature(status: Any) -> tuple[str, str, str]:
+    """插件状态签名（版本 / 路径 / 生命周期状态），用于判断同步是否已完成热更新。"""
+
+    return (
+        str(getattr(status, "version", "")),
+        str(getattr(status, "path", "")),
+        str(getattr(status, "state", "")),
+    )
+
+
 def safe_problem(package_id: str, exc: BaseException) -> Problem:
     """把生命周期 / 校验异常转为统一 ``Problem``（优先取异常携带的问题码，兜底 409）。"""
 
@@ -222,12 +241,180 @@ def problem_dict(problem: Problem) -> dict[str, str]:
     return data
 
 
+# ---------------------------------------------------------------- watcher 配置 / 统计辅助
+
+
+def watchdog_available() -> bool:
+    """可选依赖 watchdog 是否可导入（仅探测，不安装、不联网）。"""
+
+    try:
+        importlib.import_module("watchdog.observers")
+        importlib.import_module("watchdog.events")
+    except Exception:  # noqa: BLE001 可选依赖缺失或损坏一律视为不可用，回退轮询
+        return False
+    return True
+
+
+def utc_now() -> str:
+    """当前 UTC 时间的 ISO-8601 字符串（健康统计时间戳口径）。"""
+
+    return datetime.now(UTC).isoformat(timespec="milliseconds")
+
+
+def resolve_jitter_ratio(value: float | None) -> float:
+    """解析抖动比例：显式参数优先，其次环境变量，非法环境值回落默认；范围 0~1。"""
+
+    ratio = value
+    if ratio is None:
+        raw = os.environ.get(WATCH_JITTER_ENV, "").strip()
+        if raw:
+            try:
+                ratio = float(raw)
+            except ValueError:
+                ratio = DEFAULT_JITTER_RATIO
+        else:
+            ratio = DEFAULT_JITTER_RATIO
+    try:
+        resolved = float(ratio)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"jitter_ratio 必须为数字，得到 {value!r}") from exc
+    if resolved < 0 or resolved > 1:
+        raise ValueError(f"jitter_ratio 必须在 0~1 之间，得到 {resolved!r}")
+    return resolved
+
+
+def new_watch_stats() -> dict[str, Any]:
+    """watcher 运行统计的初始快照（JSON 友好；``start_watcher`` 时清零）。"""
+
+    return {
+        "interval": None,
+        "fallback_interval": None,
+        "jitter_ratio": 0.0,
+        "driver": "",
+        "watch_events": 0,
+        "started_at": None,
+        "stopped_at": None,
+        "last_poll_at": None,
+        "last_change_at": None,
+        "polls": 0,
+        "changes": 0,
+        "reloads": 0,
+        "syncs": 0,
+        "failures": 0,
+        "last_error": "",
+    }
+
+
+# ---------------------------------------------------------------- 授权账本读取降级面
+
+
+_GRANT_LEDGER_LOCK = threading.RLock()
+_GRANT_LEDGER_STATE: dict[str, Any] = {
+    "active": False,
+    "message": "",
+    "since": "",
+    "failures": 0,
+    "failed_at": 0.0,
+    "last_success_at": "",
+}
+
+
+def _utc_iso(timestamp: float | None = None) -> str:
+    moment = datetime.fromtimestamp(timestamp, UTC) if timestamp is not None else datetime.now(UTC)
+    return moment.isoformat(timespec="milliseconds")
+
+
+def grant_ledger_read_token() -> float:
+    """记录一次授权账本读取的开始时刻（用于成功恢复时避免覆盖更晚的失败）."""
+
+    return time.time()
+
+
+def record_grant_ledger_failure(package_id: str, exc: BaseException) -> None:
+    """标记授权账本读取失败（进程内降级状态；仅保留最近错误摘要）."""
+
+    now = time.time()
+    detail = f"{type(exc).__name__}: {exc}".strip()[:200]
+    with _GRANT_LEDGER_LOCK:
+        state = _GRANT_LEDGER_STATE
+        state["active"] = True
+        state["message"] = f"读取插件授权账本失败（package={package_id or '-'}）：{detail}"
+        state["since"] = state["since"] or _utc_iso(now)
+        state["failures"] = int(state["failures"]) + 1
+        state["failed_at"] = now
+
+
+def record_grant_ledger_success(token: float) -> None:
+    """记录一次授权账本读取成功；仅当没有更晚的失败时恢复非降级状态."""
+
+    now = time.time()
+    with _GRANT_LEDGER_LOCK:
+        state = _GRANT_LEDGER_STATE
+        state["last_success_at"] = _utc_iso(now)
+        if state["active"] and float(state.get("failed_at") or 0.0) <= float(token):
+            state["active"] = False
+            state["message"] = ""
+            state["since"] = ""
+            state["failures"] = 0
+
+
+def grant_ledger_health() -> dict[str, Any]:
+    """授权账本读取降级状态快照（线程安全、JSON 友好）."""
+
+    with _GRANT_LEDGER_LOCK:
+        state = _GRANT_LEDGER_STATE
+        return {
+            "active": bool(state["active"]),
+            "message": str(state["message"]),
+            "since": str(state["since"]),
+            "failures": int(state["failures"]),
+            "last_success_at": str(state["last_success_at"]),
+        }
+
+
+def reset_grant_ledger_health() -> None:
+    """重置授权账本降级状态（测试隔离与显式清理用）."""
+
+    with _GRANT_LEDGER_LOCK:
+        _GRANT_LEDGER_STATE.update(
+            {"active": False, "message": "", "since": "", "failures": 0, "failed_at": 0.0, "last_success_at": ""}
+        )
+
+
 def _stat_entry(path: Path) -> list[int] | None:
     try:
         stat = path.stat()
     except OSError:
         return None
     return [stat.st_mtime_ns, stat.st_size]
+
+
+def _scan_snapshot_dir(directory: str, prefix: str, files: dict[str, list[int]]) -> None:
+    """单层扫描目录并递归子目录（``os.scandir`` 不复跟符号链接，忽略缓存与隐藏垃圾）。"""
+
+    try:
+        with os.scandir(directory) as iterator:
+            entries = sorted(iterator, key=lambda item: item.name)
+    except OSError:
+        return
+    for entry in entries:
+        if entry.name in _SNAPSHOT_IGNORED_NAMES:
+            continue
+        try:
+            if entry.is_symlink():
+                continue
+            if entry.is_dir(follow_symlinks=False):
+                if entry.name not in _SNAPSHOT_IGNORED_DIRS:
+                    _scan_snapshot_dir(entry.path, f"{prefix}{entry.name}/", files)
+                continue
+            if not entry.is_file(follow_symlinks=False):
+                continue
+            if os.path.splitext(entry.name)[1] in _SNAPSHOT_IGNORED_SUFFIXES:
+                continue
+            stat = entry.stat(follow_symlinks=False)
+        except OSError:
+            continue
+        files[f"{prefix}{entry.name}"] = [stat.st_mtime_ns, stat.st_size]
 
 
 def snapshot_files(base: Path) -> dict[str, list[int]]:
@@ -237,17 +424,7 @@ def snapshot_files(base: Path) -> dict[str, list[int]]:
     root = Path(base)
     if not root.is_dir():
         return files
-    for path in sorted(root.rglob("*")):
-        if not path.is_file() or path.is_symlink():
-            continue
-        relative = path.relative_to(root)
-        if any(part in _SNAPSHOT_IGNORED_DIRS for part in relative.parts):
-            continue
-        if path.name in _SNAPSHOT_IGNORED_NAMES or path.suffix in _SNAPSHOT_IGNORED_SUFFIXES:
-            continue
-        entry = _stat_entry(path)
-        if entry is not None:
-            files[relative.as_posix()] = entry
+    _scan_snapshot_dir(str(root), "", files)
     return files
 
 

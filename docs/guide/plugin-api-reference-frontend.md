@@ -250,6 +250,7 @@ runtime 扩展词条由宿主侧管理，**不属于 `@xadmin-io/sdk` 门面导�
 | `xadmin-client/src/plugins/i18n.ts` → `registerRuntimeExtensionLocale` | `(dir, lang, messages) -> void`；语言归一 `zh-CN` / `zh` → `zh-CN`、`en` → `en`，其它抛错；顶层命名空间与宿主 / 静态扩展 / 已加载模块 / 其它 runtime 扩展冲突 fail-fast；同 dir + 同语言相同内容幂等、不同内容抛冲突错；zh 即时生效，en 未懒加载时先登记、宿主 en 合并时并入 |
 | `xadmin-client/src/plugins/i18n.ts` → `replaceRuntimeExtensionLocales` | `(extensionId, entries: readonly {lang, messages}[]) -> void`；`extensionId` 可传扩展 id 或 `runtime:` 前缀（内部归一到 `runtime:<id>`）；先完整校验（语言 / 词条值 / 顶层键冲突）再原子切换登记表与归属；**仅移除该扩展注入且归属未变的键**（宿主 / 其它扩展同名键不受影响）；按语言刷新 i18n 语料与响应式版本（en 仅在宿主 en 已加载时写入，否则只登记）；校验失败不留下变更 |
 | `xadmin-client/src/plugins/i18n.ts` → `unregisterRuntimeExtensionLocales` | `(extensionId) -> void`；等价 `replaceRuntimeExtensionLocales(extensionId, [])`，清空该扩展注入的全部词条 |
+| `xadmin-client/src/plugins/runtimeExtensions.ts` → `getRuntimeExtensionsInitState` / `retryRuntimeExtensionsInit` / `resetRuntimeExtensionsHost` | 初始化诊断与重试：`getRuntimeExtensionsInitState() -> {status, attempts, error?}`；`retryRuntimeExtensionsInit(options?) -> Promise<void>`；`resetRuntimeExtensionsHost()` 中止在途初始化、清理未决重试计时器并复位状态（测试辅助，不卸载已加载扩展） |
 
 - 词条语言仅支持 `zh-CN`（`zh` 归一）与 `en`；词条值仅接受字符串 / 数组 / 对象嵌套；顶层命名空间归属表用于冲突定位与安全移除。
 - 加载路径：`loadRuntimeExtension` 成功后由宿主接入或 `reloadRuntimeExtension` 调 `syncRuntimeExtensionLocales`；`unloadRuntimeExtension`
@@ -262,8 +263,12 @@ runtime 扩展词条由宿主侧管理，**不属于 `@xadmin-io/sdk` 门面导�
 - `xadmin-client/src/plugins/runtimeExtensions.ts` → `initRuntimeExtensions(options?)`：**默认开启**，仅当 `VITE_RUNTIME_EXTENSIONS`
   显式为 `"0"` / `"false"`（忽略大小写与首尾空白）时关闭（判定收敛在 `isRuntimeExtensionsEnabled()`，`main.ts` 与共享运行时注入
   `build/runtimeExtensionShared.ts` 共用同一语义）；开启时拉取 `${baseUrl}/index.json`（形状 `{"extensions": [manifest, ...]}`）并逐个
-  `loadRuntimeExtension` + `syncRuntimeExtensionLocales`；单条清单非法 / 加载失败只告警跳过，不阻塞启动；重复调用复用同一 Promise（幂等）；
-  `resetRuntimeExtensionsHost()` 为测试辅助（重置幂等标记，不卸载已加载扩展）。
+  `loadRuntimeExtension` + `syncRuntimeExtensionLocales`；单条清单非法 / 加载失败只告警跳过，不阻塞启动；重复调用复用同一 Promise（幂等）。
+  **索引级失败重试**：网络 / HTTP / 超时 / 非法格式失败按 `retryDelaysMs`（默认 `[1000, 2000, 4000]`，最多重试 3 次；传 `[]` 关闭；负数 / 非有限值被忽略，超大值钳制到 `setTimeout` 安全上限 `2147483647`）做有界退避重试；
+  重试耗尽后状态置 `failed` 并清空在途 Promise 缓存（失败不永久缓存，再次调用可重新发起）。
+  `getRuntimeExtensionsInitState()` 返回 `{status: "idle" | "loading" | "ready" | "failed", attempts, error?}` 快照；
+  `retryRuntimeExtensionsInit(options?)` 手动重试（加载中复用 Promise、已就绪不重复拉取、空闲 / 失败重新发起）；
+  单扩展失败不触发整批重试。`resetRuntimeExtensionsHost()` 为测试辅助（递增代次、中止在途初始化请求并清理未决重试计时器、重置幂等标记与状态，不卸载已加载扩展）；外部 `signal` 已中止时不发起索引请求并回到 `idle`。
 - 资产路径：`/api/xadmin/extensions/<id>/<version>/<relative_path>`（与清单 `files` 校验和协议配套）；同源托管，`baseUrl` 可用 `options.baseUrl` 覆盖。
 - 清单 `signature` 前端只做结构校验（`algorithm="ed25519"`、`keyId`、base64 `value`），**验签以服务端信任策略为准**。
 - 版本兼容：`hostVersion` 默认取构建注入 `__XADMIN_HOST_VERSION__`（`XADMIN_HOST_VERSION` 环境变量 > `package.json` 的 `version`；

@@ -25,8 +25,11 @@ def _status_snapshot(record: PluginRecord) -> PluginStatus:
 
 def describe_plugin(manager: PluginRuntimeManager, package_id: str) -> dict[str, Any]:
     """单插件描述：状态快照 + 上下文累计登记计数 + 持久 worker 状态。"""
-    with manager._lock:  # noqa: SLF001 与状态迁移共用管理器可重入锁
-        record = manager._require(package_id)  # noqa: SLF001 管理器内部查询
+    from common.core.plugin.lifecycle_port import LifecycleHostPort
+
+    port = LifecycleHostPort(manager)
+    with port.observation_lock():
+        record = port.require_record(package_id)
         data = _status_snapshot(record).to_dict()
         if record.context is not None:
             data["registered"] = record.context.registered
@@ -35,9 +38,12 @@ def describe_plugin(manager: PluginRuntimeManager, package_id: str) -> dict[str,
 
 def health_snapshot(manager: PluginRuntimeManager) -> dict[str, Any]:
     """运行时健康快照：插件状态、错误、沙箱统计 / 熔断与最近一次转换。"""
-    with manager._lock:  # noqa: SLF001 与状态迁移共用管理器可重入锁
-        statuses = [_status_snapshot(manager._records[key]) for key in sorted(manager._records)]  # noqa: SLF001
-        last_transition = dict(manager._last_transition) if manager._last_transition is not None else None  # noqa: SLF001
+    from common.core.plugin.lifecycle_port import LifecycleHostPort
+
+    port = LifecycleHostPort(manager)
+    with port.observation_lock():
+        statuses = [_status_snapshot(record) for record in port.record_snapshots()]
+        last_transition = port.last_transition()
         hook_count = len(manager.extension_registry.list_contributions(LIFECYCLE_HOOK_POINT))
     return {
         "plugins": [status.to_dict() for status in statuses],

@@ -246,6 +246,113 @@ class TestInProcessSandbox:
         assert sandbox.stats("demo")["failed"] == 1
         assert sandbox.stats("demo")["succeeded"] == 0
 
+    def test_base_exception_is_normalized_to_failure_result(self, inprocess_factory):
+        sandbox = inprocess_factory(policy=SandboxPolicy(circuit_breaker_threshold=1, reset_ms=1000))
+
+        def exits():
+            raise SystemExit(7)
+
+        result = sandbox.execute(exits, key="exit")
+        assert result.ok is False
+        assert result.value is None
+        assert result.error_type == "SystemExit"
+        assert "SystemExit: 7" in result.error
+        assert (result.timed_out, result.degraded, result.circuit_open) == (False, False, False)
+        assert sandbox.stats("exit")["failed"] == 1
+        assert sandbox.breaker.state("exit") == "open"
+
+        def interrupts():
+            raise KeyboardInterrupt()
+
+        result = sandbox.execute(interrupts, key="interrupt")
+        assert result.ok is False
+        assert result.error_type == "KeyboardInterrupt"
+        assert sandbox.breaker.state("interrupt") == "open"
+
+    def test_cleanup_execution_bypasses_open_breaker(self, inprocess_factory):
+        sandbox = inprocess_factory(policy=SandboxPolicy(circuit_breaker_threshold=1, reset_ms=60000))
+
+        def boom():
+            raise RuntimeError("fail")
+
+        assert sandbox.execute(boom, key="demo").ok is False
+        assert sandbox.breaker.state("demo") == "open"
+
+        cleaned = sandbox.execute(lambda: "cleaned", key="demo", bypass_breaker=True)
+        assert cleaned.ok is True
+        assert cleaned.value == "cleaned"
+        assert sandbox.breaker.state("demo") == "open"
+
+        refused = sandbox.execute(lambda: "never", key="demo")
+        assert refused.ok is False
+        assert refused.circuit_open is True
+
+    def test_discard_clears_stats_breaker_and_concurrency_bucket(self, inprocess_factory):
+        sandbox = inprocess_factory(policy=SandboxPolicy(circuit_breaker_threshold=1, reset_ms=60000))
+        sandbox.execute(lambda: 1, key="plugin.a")
+        sandbox.execute(lambda: 1, key="plugin.a2")
+        sandbox.breaker.record_failure("plugin.a")
+        assert sandbox.breaker.state("plugin.a") == "open"
+
+        sandbox.discard("plugin.a")
+        assert sandbox.breaker.state("plugin.a") == "closed"
+        assert "plugin.a" not in sandbox.breaker.snapshot()
+        assert "plugin.a2" in sandbox.breaker.snapshot()
+        assert sandbox.stats()["executed"] == 1
+        assert all(bucket != "plugin.a" for bucket, _limit in sandbox._gate._semaphores)  # noqa: SLF001
+
+        sandbox.discard()
+        assert sandbox.breaker.snapshot() == {}
+        assert sandbox.stats()["executed"] == 0
+        assert sandbox._gate._semaphores == {}  # noqa: SLF001
+
+    def test_discard_supports_prefix(self, inprocess_factory):
+        sandbox = inprocess_factory()
+        sandbox.execute(lambda: 1, key="extension.point.a")
+        sandbox.execute(lambda: 1, key="extension.point.b")
+        sandbox.execute(lambda: 1, key="other")
+        sandbox.discard("extension.", prefix=True)
+        assert sandbox.stats()["executed"] == 1
+        assert list(sandbox._gate._semaphores) == [("other", 4)]  # noqa: SLF001
+        assert set(sandbox.breaker.snapshot()) == {"other"}
+
+    def test_gate_evicts_only_idle_buckets_and_does_not_evict_active(self):
+        from common.core.plugin.sandbox_core import _ConcurrencyGate
+
+        gate = _ConcurrencyGate(max_buckets=2)
+        permit_a = gate.acquire(1, "a")
+        permit_b = gate.acquire(1, "b")
+        assert permit_a is not None and permit_b is not None
+        assert gate.acquire(1, "c") is None  # 两个桶都有在途名额：不得抢占
+        permit_a.release()
+        permit_c = gate.acquire(1, "c")
+        assert permit_c is not None
+        assert set(gate._semaphores) == {("b", 1), ("c", 1)}  # noqa: SLF001
+        permit_b.release()
+        permit_c.release()
+
+    def test_state_tables_are_bounded(self):
+        from common.core.plugin.sandbox_core import MAX_TRACKED_KEYS, _ConcurrencyGate, _Stats
+        from common.core.plugin.sandbox_core import CircuitBreaker as CoreBreaker
+
+        stats = _Stats(max_keys=2)
+        for key in ("a", "b", "c"):
+            stats.incr(key, "executed")
+        assert list(stats._entries) == ["b", "c"]  # noqa: SLF001
+
+        breaker = CoreBreaker(max_keys=2)
+        for key in ("a", "b", "c"):
+            breaker.record_failure(key)
+        assert set(breaker.snapshot()) == {"b", "c"}
+
+        gate = _ConcurrencyGate(max_buckets=2)
+        for bucket in ("a", "b", "c"):
+            semaphore = gate.acquire(1, bucket)
+            assert semaphore is not None
+            semaphore.release()
+        assert len(gate._semaphores) <= 2  # noqa: SLF001
+        assert MAX_TRACKED_KEYS >= 2
+
     def test_fallback_on_exception(self, inprocess_factory):
         sandbox = inprocess_factory()
 
@@ -879,6 +986,97 @@ class TestSandboxManager:
             snapshot = manager.health_snapshot()
             assert snapshot["circuits"] == {}
             assert snapshot["inprocess"]["executed"] == 0
+        finally:
+            manager.shutdown(wait=False)
+
+    def test_execute_cleanup_bypasses_open_breaker(self):
+        manager = SandboxManager(SandboxPolicy(circuit_breaker_threshold=1, reset_ms=60000))
+        try:
+
+            def boom():
+                raise RuntimeError("fail")
+
+            assert manager.execute("plugin.a", boom).ok is False
+            assert manager.breaker.state("plugin.a") == "open"
+
+            cleaned = manager.execute_cleanup("plugin.a", lambda: "cleaned")
+            assert cleaned.ok is True
+            assert cleaned.value == "cleaned"
+            assert manager.breaker.state("plugin.a") == "open"
+            assert manager.execute("plugin.a", lambda: "never").circuit_open is True
+        finally:
+            manager.shutdown(wait=False)
+
+    def test_execute_cleanup_not_blocked_by_business_bucket_and_skips_stats(self):
+        import threading
+
+        manager = SandboxManager(SandboxPolicy(max_concurrency=1, timeout_ms=1000))
+        started = threading.Event()
+        release = threading.Event()
+
+        def busy():
+            started.set()
+            assert release.wait(2.0)
+            return "busy"
+
+        try:
+            worker = threading.Thread(target=lambda: manager.execute("plugin.a", busy), daemon=True)
+            worker.start()
+            assert started.wait(1.0)
+            cleaned = manager.execute_cleanup("plugin.a", lambda: "cleaned")
+            assert cleaned.ok is True
+            assert cleaned.value == "cleaned"
+            release.set()
+            worker.join(timeout=2.0)
+            stats = manager.health_snapshot()["inprocess"]
+            assert stats["executed"] == 1
+            assert stats["succeeded"] == 1
+        finally:
+            release.set()
+            manager.shutdown(wait=False)
+
+    def test_subprocess_sandbox_discard_clears_own_state(self):
+        manager = SandboxManager(SandboxPolicy(circuit_breaker_threshold=1, reset_ms=60000))
+        try:
+            subprocess_sandbox = manager._subprocess  # noqa: SLF001 验证对齐的 discard API
+            result = subprocess_sandbox.execute(_target("echo"), {"ok": True}, key="plugin.sub")
+            assert result.ok is True
+            subprocess_sandbox.discard("plugin.sub")
+            assert subprocess_sandbox.stats()["executed"] == 0
+            assert subprocess_sandbox.breaker.snapshot() == {}
+            assert subprocess_sandbox._gate._semaphores == {}  # noqa: SLF001
+        finally:
+            manager.shutdown(wait=False)
+
+    def test_discard_clears_runner_state_and_respects_exact_key(self):
+        manager = SandboxManager(SandboxPolicy(circuit_breaker_threshold=1, reset_ms=60000))
+        try:
+            manager.execute("plugin.a", lambda: 1)
+            manager.execute("plugin.a2", lambda: 1)
+            manager.breaker.record_failure("plugin.a")
+            assert manager.breaker.state("plugin.a") == "open"
+
+            manager.discard("plugin.a")
+            snapshot = manager.health_snapshot()
+            assert "plugin.a" not in snapshot["circuits"]
+            assert "plugin.a2" in snapshot["circuits"]
+            assert snapshot["inprocess"]["executed"] == 1
+            assert all(bucket != "plugin.a" for bucket, _limit in manager._inprocess._gate._semaphores)  # noqa: SLF001
+
+            sub = manager.execute_subprocess("plugin.b", _target("echo"), {"ok": True})
+            assert sub.ok is True
+            assert manager.health_snapshot()["subprocess"]["executed"] == 1
+            manager.discard("plugin.b")
+            snapshot = manager.health_snapshot()
+            assert snapshot["subprocess"]["executed"] == 0
+            assert "plugin.b" not in snapshot["circuits"]
+            assert all(bucket != "plugin.b" for bucket, _limit in manager._subprocess._gate._semaphores)  # noqa: SLF001
+
+            manager.discard()
+            snapshot = manager.health_snapshot()
+            assert snapshot["circuits"] == {}
+            assert snapshot["inprocess"]["executed"] == 0
+            assert snapshot["subprocess"]["executed"] == 0
         finally:
             manager.shutdown(wait=False)
 

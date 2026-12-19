@@ -5,11 +5,14 @@
 故障隔离 / fail_fast / executor / context / call_first / chain / reset。
 """
 
+import gc
 import json
+import weakref
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
+from common.core.plugin.extension_point_models import _accepts_context
 from common.core.plugin.extension_points import (
     ExtensionCallReport,
     ExtensionContribution,
@@ -17,6 +20,7 @@ from common.core.plugin.extension_points import (
     ExtensionPointError,
     ExtensionPointRegistry,
     ExtensionPointSpec,
+    _accepts_contribution_id,
     get_extension_registry,
     reset_extension_points,
 )
@@ -452,6 +456,73 @@ class TestCall:
             registry.call_or_raise(POINT)
         assert excinfo.value.code == "provider_failed"
         assert "bad" in str(excinfo.value)
+
+
+class TestBaseExceptionIsolation:
+    def test_call_isolates_system_exit(self, registry):
+        def exiting():
+            raise SystemExit(3)
+
+        registry.register(POINT, "exit.one", exiting, priority=2)
+        registry.register(POINT, "ok.one", lambda: "ok", priority=1)
+        report = registry.call(POINT)
+        assert report.results == ("ok",)
+        assert report.failures[0].contribution_id == "exit.one"
+        assert report.failures[0].error_type == "SystemExit"
+        assert report.degraded is True
+
+        fail_fast = registry.call(POINT, fail_fast=True)
+        assert fail_fast.results == ()
+        assert fail_fast.skipped == 1
+
+    def test_call_first_and_chain_isolate_system_exit(self):
+        reg = ExtensionPointRegistry()
+        reg.define(POINT)
+        reg.register(POINT, "none.one", lambda: None, priority=3)
+
+        def exit_first():
+            raise SystemExit(2)
+
+        reg.register(POINT, "exit.first", exit_first, priority=2)
+        reg.register(POINT, "hit.one", lambda: "hit", priority=1)
+        assert reg.call_first(POINT) == "hit"
+
+        chain_point = OTHER_POINT
+        reg.define(chain_point)
+        reg.register(chain_point, "step.one", lambda value: value + 1, priority=3)
+        reg.register(chain_point, "exit.step", lambda value: (_ for _ in ()).throw(SystemExit(4)), priority=2)
+        reg.register(chain_point, "step.two", lambda value: value * 10, priority=1)
+        value, report = reg.chain(chain_point, 1)
+        assert value == 20
+        assert report.failures[0].contribution_id == "exit.step"
+        assert report.failures[0].error_type == "SystemExit"
+
+
+class TestSignatureCacheWeakness:
+    def test_signature_cache_does_not_keep_provider_alive(self):
+        class _Executor:
+            def __call__(self, provider, *args, contribution_id=""):
+                return provider(*args)
+
+        executor = _Executor()
+        assert _accepts_contribution_id(executor) is True
+        reference = weakref.ref(executor)
+        del executor
+        gc.collect()
+        assert reference() is None
+
+    def test_signature_cache_handles_unweakrefable_callables(self):
+        class _SlotsProvider:
+            __slots__ = ()
+
+            def __call__(self, value, context=None, contribution_id=""):
+                return value
+
+        provider = _SlotsProvider()
+        with pytest.raises(TypeError):
+            weakref.ref(provider)
+        assert _accepts_context(provider) is True
+        assert _accepts_contribution_id(provider) is True
 
 
 class TestCallFirstAndChain:

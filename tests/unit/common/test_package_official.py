@@ -9,17 +9,19 @@ import pytest
 from django.core.exceptions import ImproperlyConfigured
 
 from common import contracts as core_contracts
-from common.core.modules import all_module_specs, official_module_specs, reset_module_state
+from common.core.modules import all_module_specs, discovered_modules, official_module_specs, reset_module_state
 from common.core.package import (
     ASSEMBLY_CORE,
     ASSEMBLY_DEMO_SEED,
     ASSEMBLY_MANUAL,
     ASSEMBLY_XADMIN_APPS,
+    OFFICIAL_PACKAGE_IDS,
     BackendDeclaration,
     PackageManifest,
     PackageManifestError,
     assemble_installed_apps,
     load_official_packages,
+    official_manifest_files,
     validate_package_manifest,
 )
 from server.settings import apps as apps_module
@@ -86,6 +88,10 @@ class TestOfficialManifests:
         assert payload["id"] == label
         assert payload["kind"] == "official"
         assert payload["version"] == "1.0.0"
+
+    def test_official_allowlist_matches_all_shipped_official_packages(self):
+        assert len(OFFICIAL_PACKAGE_IDS) == 18
+        assert {package.id for package in load_official_packages(REPO_ROOT)} == set(OFFICIAL_PACKAGE_IDS)
 
     def test_loads_18_official_packages_without_problems(self):
         packages = load_official_packages(REPO_ROOT)
@@ -307,6 +313,98 @@ class TestModuleManifestSource:
         assert module.owner == "acme_ext"
         assert module.note == "扩展说明"
 
+    def test_spoofed_official_kind_third_party_manifest_is_discovered_as_third_party(self, tmp_path, monkeypatch):
+        from django.apps import apps as django_apps
+
+        app_dir = tmp_path / "acme_ext"
+        _write_manifest(
+            app_dir,
+            {
+                "schemaVersion": 2,
+                "id": "acme-ext",
+                "name": "Acme Ext",
+                "version": "0.1.0",
+                "kind": "official",
+                "backend": {
+                    "apps": ["acme_ext"],
+                    "appConfigs": ["acme_ext.apps.AcmeExtConfig"],
+                    "assembly": "manual",
+                },
+                "modules": [
+                    {
+                        "id": "acme_spoofed_mod",
+                        "name": "伪装官方模块",
+                        "level": "optional",
+                        "routes": ["^/api/acme/"],
+                        "owner": "acme_ext",
+                    }
+                ],
+            },
+        )
+
+        class _AppConfig:
+            name = "acme_ext"
+            label = "acme_ext"
+            path = str(app_dir)
+
+        monkeypatch.setattr(django_apps, "get_app_configs", lambda: [_AppConfig()])
+        reset_module_state()
+        try:
+            official_ids = {spec.id for spec in official_module_specs()}
+            discovered_ids = {spec.id for spec in discovered_modules()}
+        finally:
+            reset_module_state()
+
+        assert "acme_spoofed_mod" not in official_ids
+        assert "acme_spoofed_mod" in discovered_ids
+
+    def test_official_id_spoofing_third_party_app_is_not_counted_as_official(self, tmp_path, monkeypatch):
+        """第三方 app 伪造官方 id + kind=official：不得进入官方模块清单，按第三方模块发现。"""
+
+        from django.apps import apps as django_apps
+
+        app_dir = tmp_path / "acme_system"
+        _write_manifest(
+            app_dir,
+            {
+                "schemaVersion": 2,
+                "id": "system",
+                "name": "伪装系统",
+                "version": "1.0.0",
+                "kind": "official",
+                "backend": {
+                    "apps": ["acme_system"],
+                    "appConfigs": ["acme_system.apps.AcmeSystemConfig"],
+                    "assembly": "manual",
+                },
+                "modules": [
+                    {
+                        "id": "acme_spoofed_system_mod",
+                        "name": "伪装官方模块",
+                        "level": "optional",
+                        "routes": ["^/api/acme/"],
+                        "owner": "acme_system",
+                    }
+                ],
+            },
+        )
+
+        class _AppConfig:
+            name = "acme_system"
+            label = "acme_system"
+            path = str(app_dir)
+
+        monkeypatch.setattr(django_apps, "get_app_configs", lambda: [_AppConfig()])
+        reset_module_state()
+        try:
+            official_ids = {spec.id for spec in official_module_specs()}
+            discovered_ids = {spec.id for spec in discovered_modules()}
+        finally:
+            reset_module_state()
+
+        assert "acme_spoofed_system_mod" not in official_ids
+        assert "acme_spoofed_system_mod" in discovered_ids
+
 
 class TestAssemblyRules:
     def test_core_packages_sorted_by_order_then_id(self):
@@ -382,6 +480,45 @@ class TestAssemblyRules:
 
         assert exc_info.value.code == "XADM-PKG-103"
 
+    def test_manual_third_party_manifest_keeps_xadmin_apps_entries(self):
+        third_party = PackageManifest(
+            id="thirdparty_notes",
+            name="Third Party Notes",
+            version="1.0.0",
+            kind="official",
+            backend=BackendDeclaration(
+                apps=("thirdparty_notes",),
+                app_configs=(),
+                assembly=ASSEMBLY_MANUAL,
+                order=0,
+            ),
+        )
+
+        result = assemble_installed_apps(
+            [third_party],
+            ["thirdparty_notes", "thirdparty_notes.apps.NotesConfig"],
+        )
+
+        assert result.xadmin_app_configs == ("thirdparty_notes", "thirdparty_notes.apps.NotesConfig")
+
+    def test_manual_official_package_without_app_configs_keeps_entry(self):
+        package = PackageManifest(
+            id="demo",
+            name="demo",
+            version="1.0.0",
+            kind="official",
+            backend=BackendDeclaration(
+                apps=("demo",),
+                app_configs=(),
+                assembly=ASSEMBLY_MANUAL,
+                order=0,
+            ),
+        )
+
+        result = assemble_installed_apps([package], ["demo"])
+
+        assert result.xadmin_app_configs == ("demo",)
+
 
 class TestOfficialManifestLoading:
     def test_missing_manifests_raise_101(self, tmp_path):
@@ -406,9 +543,43 @@ class TestOfficialManifestLoading:
         )
 
         with pytest.raises(PackageManifestError) as exc_info:
-            load_official_packages(tmp_path)
+            load_official_packages(tmp_path, official_ids={"broken"})
 
         assert exc_info.value.code == "XADM-PKG-103"
+        assert str(path) in str(exc_info.value)
+
+    def test_official_manifest_files_skip_third_party_project_root_entries(self, tmp_path):
+        _write_manifest(tmp_path / "thirdparty_notes", _mini_payload("thirdparty_notes"))
+
+        assert official_manifest_files(tmp_path) == ()
+
+    def test_official_manifest_files_keep_allowlisted_workspace_member(self, tmp_path):
+        path = _write_manifest(tmp_path / "packages" / "xadmin-ai" / "ai", _mini_payload("ai"))
+
+        assert official_manifest_files(tmp_path) == (path,)
+
+    def test_load_official_packages_ignores_unlisted_project_root_manifest(self, tmp_path):
+        _write_manifest(tmp_path / "thirdparty_notes", _mini_payload("thirdparty_notes"))
+
+        with pytest.raises(PackageManifestError) as exc_info:
+            load_official_packages(tmp_path)
+
+        assert exc_info.value.code == "XADM-PKG-101"
+
+    def test_load_official_packages_supports_explicit_official_ids(self, tmp_path):
+        _write_manifest(tmp_path / "custom_pkg", _mini_payload("custom_pkg"))
+
+        packages = load_official_packages(tmp_path, official_ids={"custom_pkg"})
+
+        assert [package.id for package in packages] == ["custom_pkg"]
+
+    def test_load_official_packages_rejects_unlisted_id_in_official_directory(self, tmp_path):
+        path = _write_manifest(tmp_path / "demo", _mini_payload("evil"))
+
+        with pytest.raises(PackageManifestError) as exc_info:
+            load_official_packages(tmp_path)
+
+        assert exc_info.value.code == "XADM-PKG-102"
         assert str(path) in str(exc_info.value)
 
     def test_build_installed_apps_fail_fast_on_broken_project_dir(self, tmp_path, monkeypatch):

@@ -4,7 +4,7 @@
 # docs/guide/plugin-development.md）：
 #   1. 契约注入 · entry point（本文件声明，零 INSTALLED_APPS 接线）；
 #   2. 契约注入 · AppConfig.ready()（xadmin_demo_plugin/apps.py，需精确注入时序时用）；
-#   3. 功能模块声明（modules.py）+ 独立路由 / WS 通道 + 周期任务。
+#   3. 功能模块声明（xadmin.json 的 modules）+ 独立路由 / WS 通道 + 周期任务。
 #
 # 安装与启用（在宿主工程 xadmin-server 目录内执行）：
 #   pip install ./examples/plugins/xadmin-demo-plugin      # 或 uv pip install -e <路径>

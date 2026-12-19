@@ -9,30 +9,29 @@
 > [plugin-api-reference-lifecycle.md](plugin-api-reference-lifecycle.md)、[plugin-api-reference-cli.md](plugin-api-reference-cli.md)、
 > [plugin-api-reference-frontend.md](plugin-api-reference-frontend.md)。
 >
-> 口径：只写**当前真实实现与已登记结论**，已修复项不再列为遗留。最近同步：2026-12-18（标准扩展点 `execution` 与
-> 贡献级熔断、路由权限点 / 公开路由、`@xadmin-io/sdk` 自包含类型、签名默认 `signed-only`、`xadmin dev up` 最小运行时、
-> `fullstack-runtime` 默认 `subprocess`、worker 隔离 `auto` + bwrap 最小只读绑定、本地完整性复核、授权代次收敛、
-> 制品版本强收敛、事务 outbox / DLQ、深度校验严格与四向对账、SBOM 与漏洞扫描）。
+> 口径：只写**当前真实实现与已登记结论**，已修复项不再列为遗留。最近同步：2026-12-19（标准扩展点 `execution` /
+> 熔断、路由权限、`@xadmin-io/sdk` 自包含类型、签名 `signed-only`、`xadmin dev up`、`fullstack-runtime`、worker `auto`/bwrap、
+> 本地完整性、授权代次、制品强收敛、outbox/DLQ、深度校验与 SBOM；远程实机见远程验证页）。
 
 ## 一、能力边界与已知限制
 
 ### 1.1 进程内沙箱：超时不能强杀线程
 
-- `inprocess` 模式由**有界 daemon 工作线程池**执行回调（按 `maxConcurrency` 懒扩容，超时任务不会无限增线程；不用非 daemon `ThreadPoolExecutor` 以免拖住退出），`timeoutMs` 到期立即返回超时结果（`SandboxResult`），但 **Python 线程无法强杀**：超时任务后台继续运行至结束才释放并发名额。需硬超时 / 资源隔离用 `subprocess`。
+- `inprocess` 模式由**有界 daemon 工作线程池**执行回调（按 `maxConcurrency` 懒扩容，硬上限 64；不用非 daemon `ThreadPoolExecutor` 以免拖住退出），`timeoutMs` 到期立即返回超时结果并**当场归还并发名额**，但 **Python 线程无法强杀**：后台任务继续运行至自然结束。需硬超时 / 资源隔离用 `subprocess`；任意 `BaseException`（含 `SystemExit`）归一化为失败结果。
 - **DI 容器并发**：全局锁不再包裹工厂调用，改为按 token 的构造锁串行同 token 构造、不同 token 可并发；
   无作用域 `resolve()` 的 `SCOPED` 退化为 transient（需 `create_scope()` 才缓存）。
 - 资源限制（`memoryMb` → `RLIMIT_AS`、`cpuSeconds` → `RLIMIT_CPU`）为 **best-effort 且仅 POSIX**：
   设置失败或非 POSIX 平台安静跳过，0 表示不设。
 - `inprocess` 模块在 load 阶段由宿主导入，模块顶层副作用在宿主进程执行；沙箱只包回调与受控注册面，
   不受信代码应使用 `subprocess`。设计取舍见 [ADR-109](../adr/ADR-109-plugin-runtime-framework.md) §三。
-- **统一执行器与应急旁路**：`ExtensionHub` 默认懒获取 `get_sandbox_manager()` 作执行器（按扩展点 `metadata["execution"]` 构造策略、9 个标准点均已声明、缺省 5000ms、`executor: "inline"` 直连、键 `extension.<point_id>.<contribution_id>` 贡献级熔断、≥1000ms 慢调用告警）；`XADMIN_DISABLED_EXTENSION_POINTS` 可禁用指定扩展点（禁用时 `call` 空报告、`call_first` 返回 `default`、`chain` 返回 `(initial, 空报告)`、`call_contribution` 返回 `None`）。
+- **统一执行器与应急旁路**：`ExtensionHub` 默认懒获取 `get_sandbox_manager()` 作执行器（按 `metadata["execution"]` 构造策略、9 个标准点均已声明、缺省 5000ms、`inline` 直连、贡献级熔断、≥1000ms 慢调用告警；贡献卸载 / 替换清理执行状态）；`XADMIN_DISABLED_EXTENSION_POINTS` 应急旁路禁用点（`call` 空报告、`call_first` 返回 `default`、`chain` 返回 `(initial, 空报告)`、`call_contribution` 返回 `None`）。
 
 ### 1.2 subprocess 插件：持久 worker 契约与边界
 
 - **进程边界**：插件源码永不导入宿主进程（仅 AST 预检）；入口只调用 `on_load` / `on_enable` /
   `on_disable` / `on_unload` / `on_activate` / `on_deactivate` / `handle_hook`，**不调用 `register(ctx)`、不提供宿主 `PluginContext` 对象**。
 - **声明式 Host 代理（已实现）**：`on_load` / `on_enable` 可返回 `{"extensions","capabilities","events"}` 声明，宿主按清单权限校验后注册**代理**（`extension.register` / `capability.register` / `event.subscribe`），调用经持久 worker `invoke` 执行入口顶层函数；`on_disable` / `unload` 逆序撤销。
-  **运行期 Host API（`xadmin_host`）**：worker 内可 `import xadmin_host` 调用 `emit_event`、`register_extension`（同受敏感点 opt-in 校验）、`provide_capability`、`register_menu`、`register_route`（请求转字典 payload，返回 `{status, body, headers, content_type, body_encoding?}`，失败 502 JSON）、`get_config` 与 `host_call`；权限校验后执行，注册随 `cleanup()` 撤销；重入调用立即失败；禁止直接 `import common.*`。
+  **运行期 Host API（`xadmin_host`）**：worker 内可 `import xadmin_host` 调用 `emit_event`、`register_extension`、`provide_capability`、`register_menu`（`core.menu.provider` 敏感点，受 opt-in 校验）、`register_route`（强制宿主保留前缀，失败 502 JSON）、`get_config` 与 `host_call`；权限校验后执行，注册随 `cleanup()` 撤销；重入调用立即失败；禁止直接 `import common.*`。
   **仍保留的边界**：`register(ctx)` 不调用；参数 / 返回值须 JSON 可序列化；`context` kw 被丢弃；事件 handler 收 `{name, payload, version, source}`；路由 handler 为同步 worker 顶层函数、二进制走 base64；无本地 DI 服务注册面（需要时用 `inprocess`；外部函数可经 `execute_remote`，需 `sandbox.spawn`）。
 - **状态生命周期**：同一启用周期复用持久 worker 进程与模块对象，跨回调模块级状态保留；`disable` / `unload`
   关闭 worker，再次 `enable` 启动新 worker（新 `pid` / `generation`，模块状态重置，`restarts = generation - 1`）；
@@ -40,8 +39,8 @@
 - **资源与超时**：每次 RPC 受 `timeoutMs` 硬超时约束，POSIX 下按进程组 `SIGKILL`（非 POSIX 仅
   `proc.kill()`，孙进程不保证回收且 `rlimit` 跳过）；`RLIMIT_CPU` 在 worker `load` 时施加、按 **worker 进程累计**
   （不随单次回调重置）；清单 `memoryMb` / `cpuSeconds` 为 0 时 worker `load` 请求默认 256 MB / 300 秒。
-- **环境白名单与导入拦截**：`lifecycle_worker_env._worker_env` 只透传 `PATH/LANG/LC_ALL/LC_CTYPE/TZ/TMPDIR` 并固定 `PYTHONIOENCODING`/`PYTHONDONTWRITEBYTECODE`/`PYTHONUNBUFFERED`，不继承宿主 `os.environ` 与 `PYTHONPATH`；提供 `module_root` 时创建隔离数据目录（`XADMIN_PLUGIN_DATA_DIR_ROOT` 或 `<module_root.parent>/.plugin-data/<package_id>`）并注入 `XADMIN_PLUGIN_DATA_DIR` / `HOME` / `TMPDIR`（失败仅告警）；`_HostImportBlocker` 阻止导入宿主顶层模块（`common` 及各业务 app，不拦 `settings`）。
-- **隔离默认 `auto` 与 bwrap 最小绑定**：`_worker_command()` 优先 `XADMIN_PLUGIN_WORKER_WRAPPER`（`shlex.split`，空值 / 非法回退）；其次 `XADMIN_PLUGIN_WORKER_ISOLATION` 默认 `auto`（`bwrap` 探测可用才启用最小只读绑定隔离，缺失或失败告警回退无隔离），`bwrap` 要求内置 bwrap，`off`/`0`/`false`/`no` 显式关闭，非法值告警回落 `off`。内置 bwrap：`--die-with-parent --new-session --unshare-all`（断网 / 独立 PID）+ `--tmpfs /` + `--proc /proc` + `--dev /dev` + `--tmpfs /tmp`，仅只读绑定存在的系统必要路径、Python 运行时、worker 脚本与 `module_root`，数据目录 `--bind` 可写；**不绑定宿主根 / 项目目录 / 配置目录**。**回退 / 关闭时无 OS 隔离**：同用户可读宿主文件、可联网；无 seccomp；bwrap 依赖系统安装与 user namespace / 特权；`rlimit` 仅 POSIX best-effort；不受信代码建议容器隔离。**严格模式按实测 `effective` 判定**：`none` 时 doctor fail 且第三方 subprocess 被拒；镜像已实际构建：默认容器 userns 被拒、`--privileged` 7/7。
+- **环境白名单与导入拦截**：`_worker_env` 只透传 `PATH/LANG/LC_ALL/LC_CTYPE/TZ/TMPDIR` 并固定三个 `PYTHON*` 变量，不继承宿主 `os.environ` 与 `PYTHONPATH`；一次性 `SubprocessSandbox` 复用同一白名单（`PYTHONPATH` 来自宿主 `sys.path`，`extra_env` 可追加），并动态收集宿主导入边界（Django 已装宿主 app 顶层名 / 目录，跳过 venv / site-packages 与 tests，补 `common` 根与当前配置目录；仅传名 / 目录不传配置值），经 `XADMIN_SANDBOX_BLOCKED_MODULES` / `XADMIN_SANDBOX_BLOCKED_ROOTS` 写入（覆盖 `extra_env`，worker 读后移除）；`_HostImportBlocker` 拦静态 + 动态顶层名并 `PathFinder` 来源路径落在宿主根即拒（排除插件根 / stdlib / venv；`tests.*` / 第三方 / 插件模块放行）；`trusted_host_imports=False` 默认关且插件上下文不暴露；无 Django 脚本仅静态名单 + `common` 根；可篡改 `sys.meta_path` 绕过、不阻止读文件系统（OS 边界靠 bwrap / 容器）。
+- **隔离默认 `auto` 与 bwrap 最小绑定**：`worker_command()` 优先 `XADMIN_PLUGIN_WORKER_WRAPPER`，否则 `XADMIN_PLUGIN_WORKER_ISOLATION` 默认 `auto`（`bwrap` 探测可用才启用最小只读绑定，缺失 / 失败告警回退）；`off` 关闭；一次性沙箱复用。bwrap：`--die-with-parent --new-session --unshare-all` + 空根 + `/proc` `/dev` `/tmp` + 只读绑定系统必要路径、Python 运行时、worker 脚本与 `module_root`，数据目录 `--bind` 可写；不绑定宿主根 / 项目 / 配置。回退 / 关闭时同用户可读宿主文件、可联网；无 seccomp；`rlimit` 仅 POSIX best-effort。严格模式按实测 `effective` 判定：`none` 时 doctor fail 且第三方 subprocess 被拒；镜像默认容器 userns 被拒、`--privileged` 7/7；POSIX 超时进程组 `SIGKILL`。
 - **标准输出协议**：worker 把 Python 层 `sys.stdout` 重定向到 stderr，但插件代码**直接写 fd 1**
   （如 `os.write(1, ...)` 或自行重开 stdout）会污染 JSON lines 协议，导致输出非法 JSON / 响应 id 失配；
   宿主会中止并清理该 worker，回调转为失败结果。
@@ -70,8 +69,8 @@
 ### 1.5 watcher 与多进程状态文件
 
 - **事件 / 轮询驱动**：watcher 后台 daemon 线程，默认 **1 秒**轮询 + **±10% jitter**
-  （`XADMIN_PLUGIN_RUNTIME_WATCH_JITTER`，`0` 关闭），轮询模式延迟秒级；
-  装有可选 `watchdog` 时由文件系统事件唤醒（事件合并 + 间隔上限兜底）。
+  （`XADMIN_PLUGIN_RUNTIME_WATCH_JITTER`，`0` 关闭），`snapshot_files` 用 `os.scandir`；
+  `watchdog>=4` 默认依赖（缺失回退）；事件唤醒（合并 + 兜底 `fallback_interval`）；版本变化仅一次热切换，空闲 tick 不做全树扫描。
 - **进程角色门控（已实现）**：`process_role()` 按 `XADMIN_PROCESS_ROLE`（`web` / `worker` / `beat` / `cli` / `test`，
   环境变量优先）或 argv（`celery` / `beat` / `pytest` / `xadmin` 与管理命令）识别角色；仅 `web` 角色执行
   `sync()` + 启动 watcher，`worker` / `beat` / `cli` / `test` 跳过，避免多容器重复托管。
@@ -79,17 +78,16 @@
   `<root>/.runtime-state.lock` 的 `state_lock()`（POSIX `fcntl.flock`）与 `update_state()` 串行化，enable / disable
   在锁内读改写并合并、失败回滚只撤销本次操作的意图，避免并发启停丢更新；无 `fcntl` 平台或锁文件不可创建时安静降级为无锁。
   未知 id 保留、损坏回退空启用列表。
-- **DB 控制面 / 代次 / 单写者（已实现）**：`XADMIN_PLUGIN_RUNTIME_STATE_BACKEND` 取 `file`/`db`/`auto`（非法回落 `auto`；`auto` 探测连接与状态表，显式 `db` 不可用抛 `RuntimeError`）；直接构造宿主默认 `file`，`get_runtime_host()` / `xadmin runtime` 用 `auto`。控制面模型含 `RuntimePluginState` / `RuntimePluginControl` / `RuntimePluginRecord`、`PackageInstallation` / `PackagePermissionGrant` / `PackageLifecycleEvent` / `PackageArtifact` / `DomainEventOutbox`（迁移 `0001`~`0005`）；多节点制品分发已实现（见 §1.15）；`db_update_state` 事务内 `select_for_update()` 按差异更新并递增代次；`sync()` 载荷含 `generation` / `state_backend` / `state_imported` / `migrated_from_file` / `activated` 并维护 `applied_generation`。**文件→DB 导入**：`import_file_state` / `ensure_file_state_imported` 首次一次性导入 `.runtime-state.json`（已有行非 `force` 不覆盖）。**租约锁**：`control_plane_lock(...)` 短事务持行锁、同 owner 可重入，忙 `ControlPlaneBusyError` / `XADM-PKG-409`；接入安装 / 升级 / 回滚 / remove / purge（dry-run 不取锁）。**激活单写**：DB 后端 `claim_activation` 同代次仅 leader 执行 `on_activate`，停用 / 移除仅实际激活过的进程执行 `on_deactivate` 并 `reset_activation`。
-- **已知边界**：进程退出 / 强杀后租约到期自动失效，其他写者可接管；续租线程异常只告警并继续下一轮，不保证无限续租；
-  DB 已有状态行时文件意图不覆盖（`force=True` 才重导）；非 POSIX 无文件跨进程锁。
+- **DB 控制面 / 代次 / 单写者（已实现）**：`XADMIN_PLUGIN_RUNTIME_STATE_BACKEND` 取 `file`/`db`/`auto`（非法回落 `auto`；显式 `db` 不可用抛错）；宿主默认 `file`，CLI 用 `auto`。控制面模型（迁移 `0001`~`0008`），`db_update_state` 事务锁行按差异更新并递增代次；`sync()` 载荷含 `generation` / `state_backend` / `activated` / `reloaded` / `permission_reload_failed`。**导入 / 租约锁**：`ensure_file_state_imported` 首次导入 `.runtime-state.json`（非 `force` 不覆盖已有行）；`control_plane_lock` 短事务行锁、同 owner 可重入，忙 `XADM-PKG-409`（安装 / 升级 / 回滚 / remove / purge）。**激活申领租约与崩溃恢复**：`activated_generation` 仅表示成功完成（迁移 `0008`）；`claim_activation_state(owner=...)` 行锁申领返回 `(claimed, activated_generation)`，TTL 默认 120s（`XADMIN_PLUGIN_ACTIVATION_CLAIM_TTL_SECONDS`），过期 claim 可接管；同代次仅 leader 执行 `on_activate`，回调成功 / 无回调均须 `commit_activation` 成功才记已激活并写 ok 事件；失败（含 `BaseException`）回滚 claim（只清 claim，释放失败入 `_pending_activation_rollbacks` 下轮先重试）并退避（前两次立即、第 3 次失败后 2s 起至 30s）；`reset_activation` 清激活标记与 claim；崩溃后等 TTL 接管；回调成功但 commit 失败为 at-least-once（插件须幂等）。**权限撤销 fail-closed**：权限代次变化后 reload 失败立即停用卸载旧上下文（`disable` 失败仍 `unload`；停用失败兜底清空上下文权限并标 `revoked`）、不推进已应用代次并保留 dirty 供后续重试；权限代次读取失败本轮跳过对账。
+- **边界**：租约到期失效，其他写者可接管；续租线程异常只告警；DB 已有状态行时文件意图不覆盖（`force=True` 才重导）；非 POSIX 无文件跨进程锁。
 - **持久化审计（已实现）**：生命周期转换与 enable / disable / reload、install / upgrade 写入 `OperationLog`
   （`module="plugin:lifecycle"`，经 `devtools/services/plugin_audit.py`）；审计是旁路，无库 / 未迁移 / 写入失败只告警不阻断。
 - **已验证范围**：单进程 1 秒轮询 120 秒、3 进程共享根 60 秒（`cycles=1032`、0 失败、全部收敛、无泄漏）；
   100 插件 / 1101 文件 20 秒（`polls=270`、轮询均值 20.7ms、CPU 28.27%、内存峰值 167MB、模块增长 0、单插件热更新收敛
   83.7ms）与真实 HTTP 同进程流量 25 秒 / 6 线程 / 102066 请求（0 5xx、0 连接错误、p95 2.6ms、热更新收敛约 1.07s、
-  日志无异常）；DB 控制面 / 单写者锁多容器实机联调。**未验证 / 边界**：天级连续驻留、多 worker / ASGI 生产形态；
-  热更新 teardown→assembly 非原子，重载窗口内存在极短 404（实测 6/102066 均在窗口内）；轮询成本随文件数线性增长。
-  复跑命令见 [plugin-verification-and-roadmap.md](plugin-verification-and-roadmap.md)。
+  日志无异常）；DB 控制面 / 单写者锁多容器与跨主机实机联调。**已验证补充（2026-12-19）**：3 进程 60 秒、
+  15 分钟长时浸泡与 gunicorn ASGI 3 worker 热更新收敛（见 [plugin-verification-remote.md](plugin-verification-remote.md)）；
+  天级 24h 连续驻留仍待夜间观察；热更新 teardown→assembly 非原子（窗口内极短 404），轮询成本随文件数线性增长。
 
 ### 1.6 前端 runtime 扩展：取消与词条边界
 
@@ -104,6 +102,8 @@
   取消或超时，**新版本保持加载、旧词条保留**（不因词条阶段失败回滚扩展本体），重载调用返回取消结果。
 - **宿主版本与开关语义**：`hostVersion` 默认取 `__XADMIN_HOST_VERSION__`（环境变量优先，其次 `package.json`，再回退 `VITE_APP_VERSION` / `"0.0.0"`）；
   `VITE_RUNTIME_EXTENSIONS` 默认开启，仅显式 `"0"` / `"false"` 关闭，`main.ts` 与共享运行时注入共用同一判定。
+  **初始化重试**：索引级失败按 `retryDelaysMs`（默认 `[1000, 2000, 4000]`，`[]` 关闭；无效值忽略、超大值钳制）有界重试，失败不永久缓存 Promise；
+  `getRuntimeExtensionsInitState()` 暴露 `idle/loading/ready/failed + attempts + error`，`retryRuntimeExtensionsInit()` 手动重试，`resetRuntimeExtensionsHost()` 中止在途初始化并清理计时器；单扩展失败只告警。
 - **后端扩展索引信任**：`extensions_trust.is_manifest_trusted(manifest, trusted_keys, *, policy=None)`——已签名仅 `trusted` 可信；未签名仅 `policy=="allow-unsigned"` 可信；`policy=None` 读 `package_signature_policy()`（异常回退 `signed-only`）；`extensions_store` / `extensions_install` 透传当前策略，生产 `signed-only` 且无可信公钥时未签名扩展不进索引。
 - **页面贡献与动态宿主（已实现 `pages` 热更新 / 卸载回退）**：`ExtensionDefinition.pages` 键匹配 `^[a-z0-9][a-z0-9_./:-]*$` 且不含 `..`
   （拒绝非法字符与路径穿越），值为组件对象或异步 loader；`getRegisteredPage` 精确匹配优先、
@@ -150,17 +150,17 @@
 
 ### 1.10 信任模型、扩展点成熟度与统一门面
 
-- **宿主信任模型（已实现）**：清单自声明的 `kind: "official"` 不再授予 `*`；信任等级由宿主 `TrustResolver` 判定
-  （`builtin` / `verified` / `unverified`），仅 `builtin` 或 `allow_all=True` 授予 `*`，其余仅清单 `permissions` +
-  宿主 `trusted_permissions`。默认解析器扫描 `settings.PROJECT_DIR` 下官方清单（`*/xadmin.json`、
-  `packages/*/*/xadmin.json`），`XADMIN_OFFICIAL_PACKAGES` 追加官方 id；`verified_ids` / `official_ids` / `official_paths` 可注入；元数据留 `kind` / `claimed_kind` / `trust_level`。
-- **授权账本、风险分级与严格模式**：`PermissionPolicy` 支持 `grant_resolver` / `enforce_grants`（集合与清单声明求交集；`None` 未托管 legacy；`True` 空授权 fail-closed）/ `enforce_trust`（严格模式按执行信任矩阵：第三方默认须 `subprocess` 且实测到生效隔离 `bwrap` / `wrapper`；`inprocess` 仅管理员逐包 `package inprocess-opt-in` 后放行（放行时告警）；`builtin` / `official` 放行；详见 security §一）；风险分级 `PERMISSION_RISKS` / `HIGH_RISK_PERMISSIONS` / `is_high_risk_permission`（high 8 / medium 4 / low 3，见沙箱 API）。托管包 = `PackageInstallation` 有记录，授权经 `PackagePermissionGrant` 与 `xadmin package grant|revoke|grants`（拒 `*`；未托管 `XADM-PKG-301`；权限名非法 `XADM-PKG-103`）；`grant`/`revoke` 后 `bump_control_generation()` 推进代次，`sync()` 对已启用已加载包 `reload()`（`on_activate` 不重复）。严格模式 `runtime_strict_security_enabled()`：`XADMIN_PLUGIN_STRICT_SECURITY` 优先；pytest / `DEBUG` / `DEBUG_DEV` 关闭；其余开启；`security_posture_summary()` / `runtime_security_findings()` 供启动告警与 `doctor`；详见 [plugin-security-and-trust.md](../architecture/plugin-security-and-trust.md) §一/§二。**注意**：严格模式下未托管运行时插件按空授权 fail-closed。
+- **宿主信任模型（已实现）**：清单自声明的 `kind: "official"` 不授予 `*`；信任等级由宿主 `TrustResolver` 判定
+  （`builtin` / `verified` / `unverified`），仅 `builtin` 或 `allow_all=True` 授予 `*`，其余仅清单 `permissions` + 宿主 `trusted_permissions`。
+  官方身份仅由 `OFFICIAL_PACKAGE_IDS` 白名单（内置 18 个）与 `XADMIN_OFFICIAL_PACKAGES` 判定：`official_manifest_files` 只认白名单目录 + id；
+  `default_trust_resolver` 扫描到的 id 绑定官方目录（`path_bound_ids`，非官方目录的同名第三方清单不提权），显式 `XADMIN_OFFICIAL_PACKAGES` 命中即 `builtin`；项目根 / `packages/*/*` 的第三方清单不算官方；元数据留 `kind` / `claimed_kind` / `trust_level`。
+- **授权账本、风险分级与严格模式**：`PermissionPolicy` 支持 `grant_resolver` / `enforce_grants`（`None` 未托管 legacy；`True` 空授权 fail-closed）/ `enforce_trust`（第三方须 `subprocess` + 实测隔离 `bwrap`/`wrapper`；`inprocess` 仅逐包 `package inprocess-opt-in`；`builtin` 放行）；风险分级 `PERMISSION_RISKS` / `HIGH_RISK_PERMISSIONS` / `is_high_risk_permission`。托管包 = `PackageInstallation` 有记录，授权经 `PackagePermissionGrant` 与 `xadmin package grant|revoke`（拒 `*`；未托管 `XADM-PKG-301`）；`grant`/`revoke` 后 `bump_permission_generation()` 推进权限代次，`sync()` 对受影响包 `reload()`（`on_activate` 不重复；失败立即 fail-closed 并保留 dirty 重试）。严格模式 `runtime_strict_security_enabled()`：`XADMIN_PLUGIN_STRICT_SECURITY` 优先；pytest / `DEBUG` / `DEBUG_DEV` 关闭；其余开启；详见 [plugin-security-and-trust.md](../architecture/plugin-security-and-trust.md) §一/§二。严格模式下未托管运行时插件按空授权 fail-closed。
 - **扩展点成熟度（9 个标准点全部 `stable`）**：`ExtensionPointSpec.stability` 取 `stable` / `experimental` / `internal`（自定义点默认 `experimental`）；宿主真实消费点均已接线并带守护测试（契约细节见 [plugin-api-reference.md](plugin-api-reference.md) §三）：
   `core.lifecycle.hook`、`core.search.provider`、`core.menu.provider`、`core.approval.biz_renderer`、`core.http.interceptor`、`core.auth.policy`（任一 `False` / `"deny"` 即 `PermissionDenied` 含超管）、`core.data.export_formatter`、`core.ai.action`、`core.notification.channel`。
-- **统一门面（已实现）**：`ExtensionHub` / `get_extension_hub()` 统一 `call` / `call_first` / `chain` / `call_contribution` / `register` / `unregister` / `provide_capability` / `get_capability` / `describe`，默认以 `get_sandbox_manager()` 作执行器（按点 `metadata["execution"]`、缺省 5000ms、贡献级键 `extension.<point_id>.<contribution_id>`、慢调用 ≥1000ms 告警、`inline` 直连），`XADMIN_DISABLED_EXTENSION_POINTS` 应急旁路可禁用指定点；`STABLE_EXTENSION_POINTS` 与 `ExtensionHub` 已从 `xadmin.sdk` / `common.plugin_sdk` 导出。
-- **敏感扩展点 host opt-in（已实现）**：`core.auth.policy` / `core.http.interceptor` 声明 `metadata.security.host_opt_in=True`；第三方经 `PluginContext.register_extension` / `xadmin_host.register_extension` 注册须宿主显式开启 `XADMIN_ENABLED_SENSITIVE_EXTENSION_POINTS`（环境变量或同名 settings，逗号 / 空白或 list / tuple / set），否则抛 `XADM-PKG-410` 且无副作用；`builtin` 与 `dev_mode=True` 免开关，宿主直接 `ExtensionHub.register` 不受限。
-- **runtime 路由 / 菜单注册**：进程级单例 `RuntimeRouteRegistry`；`PluginContext.register_route`（权限 `route.register`）与 `xadmin_host.register_route` 强制 `^/api/xadmin-ext/<package_id>/`（否则 `RuntimeRouteError`）；metadata `permission` 与 `public`（须清单 `runtime.publicRoutes` 声明，`requires_auth=false`），其余 `requires_auth=true`；`re.match`、首个匹配、冲突抛错、`replace=True` 替换；`register_menu` / `register_menu_provider` 登记 `core.menu.provider`（`extension.register`）。`RuntimePluginRouteMiddleware`：public 放行（Cookie 非安全方法仍先过同源 CSRF）；否则宿主 DRF 认证器（非 Django session）→ 未登录 401（`WWW-Authenticate`）→ `enforce_auth_policy`（失败 / 超时 / 熔断 / 并发满 / 显式拒绝均 403，含超管）→ `permission`（403，超管放行，通配）；`XADMIN_RUNTIME_ROUTE_AUTH=0` 仅 `DEBUG` / `XADMIN_DEV_MODE`；响应须 `HttpResponse`。普通 handler 不经 DRF 视图派发（不执行视图级 `permission_classes` / throttling）。只读表：`GET /api/xadmin/plugins/routes`（`routes:SystemCodeGen`）与 `xadmin runtime routes [--json]`（详见 [plugin-security-and-trust.md](../architecture/plugin-security-and-trust.md) §五）。**边界**：`inprocess` 才可注册；`subprocess` 走声明式或 `xadmin_host`；不经 URL 解析 / `process_view` CSRF；不支持 Django 模型 / 迁移（用 `context.storage` / `runtime.seeds`）；`runtime` 段可声明 `capabilities` / `seeds` / `requiresRestart` / `publicRoutes`（`models`/`migrations` 报 `XADM-PKG-102`）。
-- **后端插件 i18n（已实现轻量 JSON 命名空间）**：`common/core/package/i18n.py` 读取包根 `locales/<lang>.json`（嵌套 dict 展平点分 key，叶子 `str/int/float/bool` 转 str，其余跳过告警；坏 JSON / 非对象告警跳过）；`PackageTranslator` 延迟加载 + `RLock` + `reload()` / `translate` / `has_key` / `catalog`；语言解析：显式 `language`（精确归一化 → 主语言前缀）→ Django `get_language()` → `default_language` → `en` → `zh` → 首个可用；缺失回退 `default` / `key`；导入期不读 Django settings。`PluginContext.translate` 延迟缓存 `PackageTranslator(self.root)`（无 root 返回 `default` / `key`；无需额外权限，`cleanup()` 不清缓存）。**边界**：仅 JSON，不支持 YAML / `.po`，与宿主 gettext 独立。
+- **统一门面（已实现）**：`ExtensionHub` / `get_extension_hub()` 统一调用 / 注册 / 能力查询 / `describe`，默认以 `get_sandbox_manager()` 作执行器（按点 `metadata["execution"]`、贡献级键 `extension.<point_id>.<contribution_id>`、`inline` 直连），`XADMIN_DISABLED_EXTENSION_POINTS` 应急旁路；`STABLE_EXTENSION_POINTS` 与 `ExtensionHub` 已从 SDK 导出。
+- **敏感扩展点与宿主保留（已实现）**：`core.auth.policy` / `core.http.interceptor` / `core.menu.provider` 声明 `host_opt_in`（自定义注册表未注册标准点时按 `HOST_OPT_IN_POINTS` 兜底拦截）；第三方注册须开启 `XADMIN_ENABLED_SENSITIVE_EXTENSION_POINTS`（env 或同名 settings），否则抛 `XADM-PKG-410` 无副作用；`builtin` / `dev_mode=True` 免开关，宿主 `ExtensionHub.register` 不受限；禁止插件定义 / 覆盖标准点或带 `execution` / `security` / `host_owned` 元数据的宿主保留点（`host_point_protected` / `reserved_metadata`），撤销按快照恢复 `stability`。
+- **runtime 路由 / 菜单注册**：进程级单例 `RuntimeRouteRegistry`；`register_route` 强制 `^/api/xadmin-ext/<package_id>/`（否则 `RuntimeRouteError`）；metadata `permission` 与 `public`（须清单 `runtime.publicRoutes` 声明，`requires_auth=false`），其余 `requires_auth=true`；`re.match`、首个匹配、冲突抛错、`replace=True` 替换；`register_menu` / `register_menu_provider` 登记 `core.menu.provider`（敏感点；节点白名单 / path / meta ≤16KB / 深度 ≤8；动态非法过滤、静态拒绝）。`RuntimePluginRouteMiddleware`：public 放行（Cookie 非安全方法先过同源 CSRF）；否则 DRF 认证（401）→ `enforce_auth_policy`（失败 / 超时 / 熔断 / 并发满 / 拒绝 403，含超管）→ `permission`（403，超管放行，通配）；`XADMIN_RUNTIME_ROUTE_AUTH=0` 仅 `DEBUG` / `XADMIN_DEV_MODE`；响应须 `HttpResponse`，普通 handler 不经 DRF 视图派发。只读路由表见 [plugin-security-and-trust.md](../architecture/plugin-security-and-trust.md) §五。**边界**：仅 `inprocess` 可注册；`subprocess` 走声明式 / `xadmin_host`；不支持 Django 模型 / 迁移；`runtime` 段声明 `capabilities` / `seeds` / `requiresRestart` / `publicRoutes`（`models`/`migrations` 报 `XADM-PKG-102`）。
+- **后端插件 i18n（已实现轻量 JSON 命名空间）**：`common/core/package/i18n.py` 读取包根 `locales/<lang>.json`（嵌套 dict 展平点分 key，叶子转 str，坏 JSON / 非对象告警跳过）；`PackageTranslator` 延迟加载 + `RLock` + `reload/translate/has_key/catalog`；语言解析：显式 `language` → Django `get_language()` → `default_language` → `en` → `zh` → 首个可用；缺失回退 `default` / `key`；导入期不读 Django settings。`PluginContext.translate` 延迟缓存 `PackageTranslator(self.root)`（无 root 返回 `default` / `key`；`cleanup()` 不清缓存）。**边界**：仅 JSON，不支持 YAML / `.po`，与宿主 gettext 独立。
 
 ### 1.11 第三方深度校验与归属查询（已实现）
 
@@ -202,16 +202,16 @@
 
 ### 1.14 收尾客观边界
 
-- **子进程 OS 隔离默认 `auto`**：`bwrap` 探测可用才启用最小只读绑定（空根 + `--unshare-all` + 只读绑定 + 数据目录可写），缺失/探测失败告警回退无隔离（严格模式下 doctor fail、第三方 subprocess 被拒）；`off` 显式关闭；`XADMIN_PLUGIN_WORKER_WRAPPER` 优先；OrbStack 特权容器实机 7/7 PASS（脚本 `scripts/verify_worker_bwrap_linux.sh`）；无 seccomp，bwrap 依赖 user namespace / 特权，不受信代码建议容器隔离；镜像已实际构建：默认容器 userns 被拒、`--privileged` 7/7。
+- **子进程 OS 隔离默认 `auto`**：`bwrap` 探测可用才启用最小只读绑定，缺失 / 失败告警回退（严格模式 doctor fail、第三方 subprocess 被拒）；`off` 关闭；`XADMIN_PLUGIN_WORKER_WRAPPER` 优先；privileged 容器 root 7/7 PASS（`scripts/verify_worker_bwrap_linux.sh`）；Ubuntu 24.04 AppArmor 限制非特权 userns 时默认容器 1001 探测失败并降级 `effective=none`（远程页 §四）；无 seccomp。
 - **多节点制品分发与事件出箱边界**：制品分发 / 版本强收敛 / 超大归档目录回退、事务 outbox / DLQ 已实现（§1.15）；剩余：事件竞争消费不广播（无本地订阅者不领取）、自动分派依赖 web watcher 或 `xadmin_outbox dispatch --loop`。
 - **独立分发与前端剩余边界**：`xadmin-cli` 文件命令零宿主可用，`dev up` 无宿主 `manage.py` 走最小运行时（5.1.1 镜像实跑健康 200；`--runtime-image` / `--host-repo`）；公网已发布（PyPI `xadmin-io`/`xadmin-cli` 等、npm `@xadmin-io/sdk` / `@xadmin-io/cli`）；已发布 5.1.0/5.1.1 镜像不含插件框架（矩阵脚本报 `host_unsupported`，待新镜像）；多宿主静态矩阵与 watch 预算门禁已接入 CI；`plugin_metrics.py` 提供 Prometheus 聚合；前端构建期裁剪已实现。
 - 严格模式下存储后端注册失败 fail-fast（非严格告警放行）；`watchdog>=4` 已声明为默认依赖（`uv.lock` / `requirements.txt`，基础镜像重建后生效），缺失时回退 1 秒轮询（±10% 抖动）。
-- 天级 soak、多 worker（ASGI / gunicorn）、跨主机多节点、干净 Linux 安装升级、下一个 web 镜像发布属发版 / CI / 环境门禁；热更新 teardown→assembly 非原子，重载窗口内存在极短 404；subprocess 路由 handler 仅同步 worker 顶层函数、二进制走 base64；runtime 插件 Django 模型 / 迁移仍走 Django-app 形态（无迁移持久化由 JSON 存储 + `runtime.seeds` + `clear-storage` 闭环）。
+- 天级 24h 浸泡与下一个 web 镜像发布属发版 / CI / 门禁（干净 Linux 安装升级、跨主机多节点、多 worker 见 [plugin-verification-remote.md](guide/plugin-verification-remote.md)）；热更新 teardown→assembly 非原子，重载窗口存在极短 404；subprocess 路由 handler 仅同步 worker 顶层函数、二进制走 base64；runtime 模型 / 迁移仍走 Django-app 形态（无迁移持久化由 JSON 存储 + `runtime.seeds` + `clear-storage` 闭环）。
 
 ### 1.15 多节点制品分发与领域事件出箱（已实现）
 
-- **多节点制品分发**：归档安装 / 升级写 `PackageArtifact`（`(package_id, artifact_sha256)` 唯一，保留最近 2 个）。DB 后端 `sync()` 发现前对已启用 `runtime_archive` 记录：本地缺失 `overwrite=False` 拉取；本地版本与控制面 `PackageInstallation.version` 不同 `overwrite=True` 强收敛（旧版本入 `.history`；`XADMIN_PLUGIN_ARTIFACT_SYNC_VERSION=0` 关闭仅补缺失）；`record_installation=False` 不覆盖 `path`、不调 `claim_activation`。制品上限默认 8 MiB（`XADMIN_PLUGIN_ARTIFACT_MAX_BYTES`），超限 / DB 失败且配置 `XADMIN_PLUGIN_ARTIFACT_DIR` 时落目录回退（读取 DB 优先再回退并校验 sha256）。**本地完整性复核**：`sync()` 加载前在私有快照复核（`XADMIN_PLUGIN_LOCAL_VERIFY=strict|warn|off`，默认 strict，`XADM-PKG-402`，strict 停用跳过）；锚定 `PackageInstallation.artifact_sha256` + `PackageArtifact`，覆盖全量落位 / 前端目录的额外文件、符号链接与清单身份，缺锚点 strict 阻断，`.xadminpkg-checksums` 仅供参考；`xadmin runtime verify <id>` 只读校验；`list/status/health` 带 `integrity`（详见 [plugin-security-and-trust.md](../architecture/plugin-security-and-trust.md) §四）。问题码：缺制品 `404`、摘要不一致 `402`、落位失败 `409`。
-- **领域事件 outbox / DLQ**：`emit_event` 生成 `event_id` / `occurred_at`，先调全部 outbox sink 再本地分发；事务块内经 `transaction.on_commit` 延迟入箱（回滚不产生行），非事务立即入箱；入箱失败计数见 `outbox_enqueue_failure_stats()`。`DomainEventOutbox` 状态 `pending/processing/delivered/dead`；`dispatch_outbox()` 回收过期租约后仅领取本地有订阅方的事件名（`skip_locked` 竞争消费），成功 `delivered`，失败按 `retry_base * 2^(attempts-1)` 退避，达 `max_attempts` 进 `dead`（DLQ），`replay_dead_letter` 复位 `pending`。**边界**：一个事件只由集群中一个有订阅 handler 的进程领取投递（不广播）；无本地订阅者不领取；SQLite 不支持 `skip_locked`；replay 清空历史错误。开关 `XADMIN_EVENT_OUTBOX_ENABLED` / `MAX_ATTEMPTS` / `RETRY_BASE_SECONDS` / `LEASE_SECONDS` / `DISPATCH_INTERVAL_SECONDS`；watcher 经 `maybe_dispatch_outbox()` 自动分派，无 watcher 用 `xadmin_outbox dispatch --loop [--interval] [--limit]`；命令 `xadmin_outbox list|dispatch|dead-letters|replay`。
+- **多节点制品分发**：归档安装 / 升级写 `PackageArtifact`（唯一，保留最近 2 个）。DB 后端 `sync()` 发现前对已启用 `runtime_archive` 记录：本地缺失 `overwrite=False` 拉取，版本不同 `overwrite=True` 强收敛（旧版入 `.history`；`XADMIN_PLUGIN_ARTIFACT_SYNC_VERSION=0` 关闭）；`record_installation=False` 不覆盖 `path`、不调 `claim_activation`。制品上限默认 8 MiB（`XADMIN_PLUGIN_ARTIFACT_MAX_BYTES`），超限 / DB 失败且配置 `XADMIN_PLUGIN_ARTIFACT_DIR` 时目录回退并校验 sha256。**本地完整性复核**：`sync()` 加载前在私有快照复核（`XADMIN_PLUGIN_LOCAL_VERIFY` 默认 strict，`XADM-PKG-402`）；锚定 `PackageInstallation.artifact_sha256` + `PackageArtifact`，覆盖落位 / 前端目录，缺锚点或读取失败 `unavailable` strict 阻断，`.xadminpkg-checksums` 仅参考；缓存 512（键含目录指纹），promote / verify 重算；归档流式有界（4096 / 32 MiB / 128 MiB）；`verify` 只读；`list/status/health` 带 `integrity` / `error_details`，`health` / `status` 另带 `degraded` 三项（见 [plugin-security-and-trust.md](../architecture/plugin-security-and-trust.md) §四）。问题码 `404` / `402` / `409`。
+- **领域事件 outbox / DLQ**：`emit_event` 生成 `event_id` / `occurred_at`，先调全部 outbox sink 再本地分发；事务块内经 `transaction.on_commit` 延迟入箱，非事务立即入箱；入箱失败计数见 `outbox_enqueue_failure_stats()`。`DomainEventOutbox` 状态 `pending/processing/delivered/dead`；`dispatch_outbox()` 回收过期租约后仅领取本地有订阅方的事件名（`skip_locked`），成功 `delivered`，失败按 `retry_base * 2^(attempts-1)` 退避，达 `max_attempts` 进 `dead`（DLQ），`replay_dead_letter` 复位 `pending`。**边界**：单事件仅由一个有订阅 handler 的进程领取（不广播）；无本地订阅不领取；SQLite 无 `skip_locked`；replay 清历史错误。开关 `XADMIN_EVENT_OUTBOX_ENABLED` / `MAX_ATTEMPTS` / `RETRY_BASE_SECONDS` / `LEASE_SECONDS` / `DISPATCH_INTERVAL_SECONDS`；watcher 经 `maybe_dispatch_outbox()` 自动分派，无 watcher 用 `xadmin_outbox dispatch --loop [--interval] [--limit]`；命令 `xadmin_outbox list|dispatch|dead-letters|replay`。
 
 ## 二、相关文档与维护约定
 

@@ -8,7 +8,7 @@
 | 契约注入 · entry point | `pyproject.toml` 的 `[project.entry-points."xadmin.contracts"]` | 覆盖 `get_active_superuser_queryset`（告警收件人白名单） |
 | 契约注入 · `AppConfig.ready()` | `xadmin_demo_plugin/apps.py` | 覆盖 `guarded_models`（插件模型纳入删除影响面守卫） |
 | 路由自动注入 | `xadmin_demo_plugin/config.py::URLPATTERNS` | `/api/plugin-demo/` → 便签 CRUD |
-| 功能模块声明 | `xadmin_demo_plugin/modules.py` | 模块 id `demo_plugin`（`optional`，参与发行预设与六层裁剪） |
+| 功能模块声明 | `xadmin_demo_plugin/xadmin.json` 的 `modules` 字段 | 模块 id `demo_plugin`（`optional`，参与发行预设与六层裁剪） |
 | WebSocket 通道 | `xadmin_demo_plugin/routing.py` + `consumers.py` | `ws/plugin-demo/` 就绪回执（模块停用即 4404） |
 | 周期任务 | `xadmin_demo_plugin/tasks.py` | 每日 04:30 统计（模块停用不注册） |
 | 自有数据面 | `models.py` + `migrations/` | 插件表 `PluginNote`（宿主只跑本插件迁移） |

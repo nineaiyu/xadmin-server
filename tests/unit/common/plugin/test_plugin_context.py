@@ -18,7 +18,12 @@ from common.core.events import list_event_handlers, reset_event_handlers, unregi
 from common.core.package import PackageManifest, SandboxDeclaration, TrustResolver
 from common.core.plugin.container import ServiceContainer, ServiceNotRegisteredError, reset_container
 from common.core.plugin.context import PluginContext, create_plugin_context, sandbox_policy_from_manifest
-from common.core.plugin.extension_points import ExtensionPointRegistry, get_extension_registry, reset_extension_points
+from common.core.plugin.extension_points import (
+    ExtensionPointError,
+    ExtensionPointRegistry,
+    get_extension_registry,
+    reset_extension_points,
+)
 from common.core.plugin.permissions import (
     CAPABILITY_REGISTER,
     EVENT_PUBLISH,
@@ -35,7 +40,7 @@ from common.core.plugin.permissions import (
     security_scope,
 )
 from common.core.plugin.sandbox import SandboxPolicy, reset_sandbox_manager
-from common.core.plugin.standard_points import LIFECYCLE_HOOK_POINT
+from common.core.plugin.standard_points import AUTH_POLICY_POINT, LIFECYCLE_HOOK_POINT
 
 TARGET_MODULE = "tests.unit.common.plugin._sandbox_targets"
 
@@ -200,7 +205,7 @@ class TestPermissionEnforcement:
 class TestRegistrationAndCleanup:
     def test_full_registration_cleanup_and_stats(self):
         host = ServiceContainer()
-        host.register("host.svc", lambda: "host")
+        host.register("host.svc", lambda: "host", metadata={"plugin_accessible": True})
         host.register("shared", lambda: "host-shared")
         context = create_plugin_context(_manifest(permissions=ALL_PERMISSIONS), host_container=host)
         context.define_extension_point("acme.ctx.hook", category="test", description="ctx point", metadata={"k": 1})
@@ -354,6 +359,7 @@ class TestRegistrationAndCleanup:
             category="original",
             description="original desc",
             metadata={"origin": True},
+            stability="stable",
         )
         context = create_plugin_context(_manifest(permissions=(EXTENSION_REGISTER,)))
         context.define_extension_point(
@@ -368,6 +374,7 @@ class TestRegistrationAndCleanup:
         context.cleanup()
         restored = registry.get("acme.ctx.sharedh")
         assert restored == original
+        assert restored.stability == "stable"
 
     def test_defined_point_cleanup_removes_point_and_leftover_contributions(self):
         registry = get_extension_registry()
@@ -396,13 +403,62 @@ class TestRegistrationAndCleanup:
         assert registry.list_aliases() == {}
         assert registry.list_points() == []
 
-    def test_defined_standard_point_cleanup_restores_custom_registry_state(self):
+    def test_plugin_cannot_define_standard_point_even_on_custom_registry(self):
         registry = ExtensionPointRegistry()
         context = create_plugin_context(_manifest(permissions=ALL_PERMISSIONS), registry=registry)
-        context.define_extension_point(LIFECYCLE_HOOK_POINT, category="custom")
-        assert registry.get(LIFECYCLE_HOOK_POINT) is not None
+        with pytest.raises(ExtensionPointError) as exc_info:
+            context.define_extension_point(LIFECYCLE_HOOK_POINT, category="custom")
+        assert exc_info.value.code == "host_point_protected"
+        assert registry.get(LIFECYCLE_HOOK_POINT) is None
+        assert context.registered["extension_points"] == 0
         assert context.cleanup() == []
         assert registry.get(LIFECYCLE_HOOK_POINT) is None
+
+    def test_plugin_cannot_replace_standard_point(self):
+        registry = get_extension_registry()
+        before = registry.get(AUTH_POLICY_POINT)
+        context = create_plugin_context(_manifest(permissions=(EXTENSION_REGISTER,)))
+        with pytest.raises(ExtensionPointError) as exc_info:
+            context.define_extension_point(AUTH_POLICY_POINT, category="hijack", metadata={"x": 1}, replace=True)
+        assert exc_info.value.code == "host_point_protected"
+        assert registry.get(AUTH_POLICY_POINT) == before
+        assert context.registered["extension_points"] == 0
+        assert context.cleanup() == []
+
+    def test_plugin_cannot_override_host_owned_point_or_reserved_metadata(self):
+        registry = get_extension_registry()
+        registry.define("acme.ctx.hostowned", metadata={"security": {"host_opt_in": True}})
+        context = create_plugin_context(_manifest(permissions=(EXTENSION_REGISTER,)))
+        with pytest.raises(ExtensionPointError) as exc_info:
+            context.define_extension_point("acme.ctx.hostowned", description="override", replace=True)
+        assert exc_info.value.code == "host_point_protected"
+        assert registry.get("acme.ctx.hostowned").metadata == {"security": {"host_opt_in": True}}
+        for reserved in ({"execution": {"executor": "hub"}}, {"security": {"host_opt_in": True}}, {"host_owned": True}):
+            with pytest.raises(ExtensionPointError) as exc_info:
+                context.define_extension_point("acme.ctx.reserved", metadata=reserved)
+            assert exc_info.value.code == "reserved_metadata"
+        assert registry.get("acme.ctx.reserved") is None
+        assert context.cleanup() == []
+
+    def test_plugin_cannot_replace_standard_point_through_alias(self):
+        registry = get_extension_registry()
+        registry.define_alias("acme.ctx.alias_auth", AUTH_POLICY_POINT)
+        context = create_plugin_context(_manifest(permissions=(EXTENSION_REGISTER,)))
+        with pytest.raises(ExtensionPointError) as exc_info:
+            context.define_extension_point("acme.ctx.alias_auth", description="override", replace=True)
+        assert exc_info.value.code == "host_point_protected"
+        assert registry.get(AUTH_POLICY_POINT).description != "override"
+        assert context.cleanup() == []
+        registry.reset_point("acme.ctx.alias_auth")
+
+    def test_custom_extension_point_still_works_for_plugin(self):
+        registry = get_extension_registry()
+        context = create_plugin_context(_manifest(permissions=(EXTENSION_REGISTER,)))
+        spec = context.define_extension_point("acme.ctx.allowed", category="custom", metadata={"k": "v"})
+        assert spec.point_id == "acme.ctx.allowed"
+        assert context.registered["extension_points"] == 1
+        assert context.cleanup() == []
+        assert registry.get("acme.ctx.allowed") is None
 
     def test_register_lifecycle_hook_on_custom_registry_defines_point(self):
         registry = ExtensionPointRegistry()
@@ -412,6 +468,62 @@ class TestRegistrationAndCleanup:
         assert registry.get(LIFECYCLE_HOOK_POINT, hook_id) is not None
         context.cleanup()
         assert registry.get(LIFECYCLE_HOOK_POINT, hook_id) is None
+
+
+class TestHostServiceAccess:
+    def test_host_service_requires_plugin_accessible_metadata(self):
+        host = ServiceContainer()
+        host.register("host.public", lambda: "public", metadata={"plugin_accessible": True})
+        host.register("host.private", lambda: "private")
+        context = create_plugin_context(_manifest(permissions=ALL_PERMISSIONS), host_container=host)
+        assert host.is_plugin_accessible("host.public") is True
+        assert host.is_plugin_accessible("host.private") is False
+        assert host.is_plugin_accessible("host.missing") is False
+        assert context.resolve_service("host.public") == "public"
+        assert context.resolve_service("host.private", "fallback") == "fallback"
+        with pytest.raises(ServiceNotRegisteredError):
+            context.resolve_service("host.private")
+
+    def test_local_service_still_resolves_without_host_marker(self):
+        host = ServiceContainer()
+        host.register("shared", lambda: "host", metadata={"plugin_accessible": True})
+        context = create_plugin_context(_manifest(permissions=ALL_PERMISSIONS), host_container=host)
+        context.provide_service("local.private", lambda: "local")
+        assert context.resolve_service("local.private") == "local"
+        assert context.resolve_service("shared") == "host"
+
+
+class TestExtensionExecutionStateCleanup:
+    def test_cleanup_discards_extension_execution_state(self, monkeypatch):
+        calls = []
+
+        def fake_discard(point_id, contribution_id):
+            calls.append((point_id, contribution_id))
+
+        monkeypatch.setattr("common.core.plugin.hub.discard_extension_execution_state", fake_discard, raising=False)
+        context = create_plugin_context(_manifest(permissions=ALL_PERMISSIONS))
+        context.define_extension_point("acme.ctx.exec")
+        context.register_extension("acme.ctx.exec", "acme.ctx.cid", lambda: "x")
+        assert context.cleanup() == []
+        assert ("acme.ctx.exec", "acme.ctx.cid") in calls
+
+    def test_cleanup_tolerates_missing_or_failing_execution_state_discard(self, monkeypatch):
+        monkeypatch.delattr("common.core.plugin.hub.discard_extension_execution_state", raising=False)
+        context = create_plugin_context(_manifest(permissions=ALL_PERMISSIONS))
+        context.define_extension_point("acme.ctx.exec")
+        context.register_extension("acme.ctx.exec", "acme.ctx.cid", lambda: "x")
+        assert context.cleanup() == []
+        assert context.extensions.get("acme.ctx.exec", "acme.ctx.cid") is None
+
+        def broken_discard(point_id, contribution_id):
+            raise RuntimeError("state boom")
+
+        monkeypatch.setattr("common.core.plugin.hub.discard_extension_execution_state", broken_discard, raising=False)
+        context = create_plugin_context(_manifest(permissions=ALL_PERMISSIONS))
+        context.define_extension_point("acme.ctx.exec")
+        context.register_extension("acme.ctx.exec", "acme.ctx.cid", lambda: "x")
+        assert context.cleanup() == []
+        assert context.extensions.get("acme.ctx.exec", "acme.ctx.cid") is None
 
 
 class TestTranslate:

@@ -35,8 +35,8 @@
   [--key-id <id>] [--json]`（`@xadmin-io/cli`，位于 `xadmin-client/packages/xadmin-cli/`）；宿主仓内兼容入口
   `pnpm --dir ../xadmin-client build:runtime-extension -- <src> --out <out>`。
 - **安装时校验锚点**：归档安装 / 升级记录 `PackageInstallation.artifact_sha256` 并保存 `PackageArtifact`；
-  本地完整性以该摘要与已验签归档为信任根，`.xadminpkg-checksums` 仅作参考副本，加载前在私有快照完成复核
-  （见 [plugin-security-and-trust.md](../architecture/plugin-security-and-trust.md) §四）。
+  本地完整性以该摘要与已验签归档为信任根（归档读取复用有界流式 `read_zip_bounded`），`.xadminpkg-checksums` 仅作参考副本，加载前在私有快照完成复核；
+  复核结果进程内有界缓存 512（键含目录指纹，`promote` / `verify` 强制重算）；`strict` 下控制面安装记录读取失败返回 `unavailable`（blocking）并停用插件，不冒充「未托管」（见 [plugin-security-and-trust.md](../architecture/plugin-security-and-trust.md) §四）。
 - **深度校验与漏洞扫描**：`xadmin package validate <路径> --deep [--strict] [--json]`（`--deep` 默认严格；
   问题码 `501/502/503/504`）；`XADMIN_PACKAGE_AUDIT=1` 时构建调用 `pip-audit` / `npm audit`，
   `XADMIN_PACKAGE_AUDIT_STRICT=1` 以 `XADM-PKG-405` 阻断；SBOM 优先解析锁文件。
@@ -97,11 +97,11 @@
 
 - **角色矩阵**：仅 `web` 角色（`XADMIN_PROCESS_ROLE=web` 或进程识别为 web）执行 `sync()` + watcher；
   `worker` / `beat` / `cli` / `test` 跳过。watcher 默认 1 秒轮询 + ±10% 抖动
-  （`XADMIN_PLUGIN_RUNTIME_WATCH_JITTER`），`watchdog` 已声明为默认运行依赖（`watchdog>=4`，进入 `uv.lock` /
-  `requirements.txt`；已有基础镜像需按 workflow 重建后生效），可用时事件驱动（`driver="watchdog"`），
+  （`XADMIN_PLUGIN_RUNTIME_WATCH_JITTER`；快照用 `os.scandir`，版本变化只做一次热切换，`sync()` 已重载包跳过重载，`sync()` 异常保留旧快照供下轮重试），`watchdog` 已声明为默认运行依赖（`watchdog>=4`，进入 `uv.lock` /
+  `requirements.txt`；已有基础镜像需按 workflow 重建后生效），可用时事件驱动（`driver="watchdog"`，空闲 tick 只计 `polls` / `last_poll_at` 并分出箱、不做全树快照；兜底扫描间隔 `fallback_interval = min(max(interval, 0.05) × 5, 30)`），
   否则回退轮询（`driver="polling"`）；`XADMIN_PLUGIN_RUNTIME_WATCH=0` 关闭。
-- **代次收敛**：DB 控制面下启停 / 授权变更推进全局 `generation`，各进程 `sync()` 按代次收敛并热重载受影响包；
-  `on_activate` 经 `claim_activation` 同代次单写，不重复执行。
+- **代次收敛**：DB 控制面下启停推进激活 `generation`、授权变更推进包级 `permission_generation`，各进程 `sync()` 按代次收敛并热重载受影响包；
+  `on_activate` 经 `claim_activation_state(owner=...)` 租约申领 + `commit_activation` 提交（迁移 `0008` 新增 claim 三字段；TTL 默认 120s，`XADMIN_PLUGIN_ACTIVATION_CLAIM_TTL_SECONDS` 可覆盖，过期 claim 可接管；失败含 `BaseException` 回滚 claim 并下轮重试，前两次立即、第 3 次失败后 2s 起退避至 30s；无回调缓存不写事件；回调成功但 commit 失败为 at-least-once），不重复执行；权限代次读取失败本轮跳过授权对账、保持已应用代次并展示上次值；权限代次变化重载失败立即 fail-closed（`disable` 失败仍 `unload`，停用失败兜底清空运行上下文权限并标 `revoked`），载荷 `permission_reload_failed` 记录失败包，下次 sync 重试；watcher 版本变化只触发一次热切换。
 - **出箱运维**：`xadmin_outbox list [--status ...] [--limit 50] [--json]`、
   `dispatch [--limit 100] [--json]`、`dispatch --loop [--interval 5] [--limit 100] [--json]`、
   `dead-letters [--limit 100] [--json]`、`replay <event_id> [--json]`；事务内 `on_commit` 入箱，
@@ -109,8 +109,8 @@
   `dispatch --loop` 或定时任务补充分派；watcher 存在时经 `maybe_dispatch_outbox()` 节流自动分派。
   `dispatch --loop` 收到 SIGTERM 会跑完当前轮再退出并释放本 owner 的 `processing` 行（`attempts` 保留、epoch 递增）；
   出箱按 epoch / owner fencing，晚到的 worker 不能覆盖已 `delivered` / `dead` 的行。
-- **健康输出**：`xadmin runtime health --json` 含 `plugins[]`（含 `integrity`）、`watcher` 统计、`manager` 健康；
-  `xadmin runtime status <id> --json` 含 `integrity` / `extensions` / `registered` / `watcher`。
+- **健康输出**：`xadmin runtime health --json` 含 `degraded` 三项（`permission_ledger {active,message,since,failures,last_success_at}` / `integrity {active,mode:strict|warn|off|unknown,unavailable,mismatch,message}` / `worker_isolation {active,configured,effective,available,message}`；`health.ok` 不因 degraded 改变）、`plugins[]`（含 `integrity` / `error_details` / `observed` / `drift`）、`watcher` 统计（含 `fallback_interval`）、`manager` 健康；`health` 顶层 `error_details` 汇总项另带 `package` 字段；
+  `xadmin runtime status <id> --json` 含 `integrity` / `error_details` / `degraded`（含未知包分支）/ `extensions` / `registered` / `watcher`（`list` 条目不含 `degraded`）。
 
 ## 六、工具链与门禁现状
 
@@ -166,6 +166,34 @@
   标准顺序为 `runtime install <pkg>` → `package grant <id> <permissions...>` → `runtime enable <id>`。
 - **watchdog 声明**：`watchdog>=4` 已加入根 `[project].dependencies` 并同步 `uv.lock` / `requirements.txt`；
   `HOME=/Users/isummer uv lock --check` 通过；`Dockerfile-base` 经 `requirements.txt` 安装，重建基础镜像即自动携带。
+
+## 七之三、远程 Linux 实机验证（2026-12-19）
+
+完整记录见 [plugin-verification-remote.md](plugin-verification-remote.md)，结论摘要：
+
+- **跨主机多节点**：Tailscale 内网两台 Ubuntu 24.04 节点（ubuntu 172.16.33.151 / test 172.16.33.152）
+  共享独立 PG17 + Redis 8.10.4；两节点交叉安装不同归档后 `sync()` 收敛同一 generation、双方均从
+  `PackageArtifact` 拉取对端制品并启用、`PackageInstallation.path` 保持原安装节点、`on_activate`
+  每包仅安装节点执行一次（本地标记验证）；A 升级版本后 B 强收敛至新版本且不重复激活；
+  `control_plane_lock` 跨主机争用忙拒（1.530s）→ 强杀持有进程后 2.302s 接管（epoch 递增）；
+  watcher 驱动出箱 5/5 自动投递；两节点并发出箱 200 条事件无重复无遗漏（110/90）。
+- **干净 Linux 安装/升级与签名包**：ubuntu 上由当前源码构建 amd64 server/web 镜像并生成
+  `scripts/images/*.zst`（545 MB）；`./xadmin.sh install < /dev/null` 离线加载成功，全容器 healthy、
+  `/api/common/api/health` 全 true；`/web/health/` 返回单 `Content-Type: application/json` 与完整安全头；
+  Ed25519 签名包 `verify`（正确公钥通过 / 错误公钥与未签名 `XADM-PKG-403`）、`package install --key`
+  → `package remove` → `purge`（备份 + 审计）→ `upgrade_check` 无阻断游离记录；生产默认 `signed-only`
+  拒绝未签名、显式 `allow-unsigned` 与 `--key` 均通过；`upgrade v6.0.0` 与
+  `INPLACE_ALIGN=1 ./xadmin.sh upgrade v6.0.0 < /dev/null` 均 `EXIT=0`、数据保留、回滚指引含本次备份路径
+  （主确认在显式无人值守开关下跳过，默认仍为 `n`）。
+- **bwrap / userns 前提**：`--privileged --user 0` 容器内 `verify_worker_bwrap_linux.py` **7/7 PASS**；
+  Ubuntu 24.04 宿主机 `kernel.apparmor_restrict_unprivileged_userns=1` 使非特权 `uid=1001` 的 bwrap /
+  `unshare -Ur` 被拒（`loopback RTM_NEWADDR` / `uid_map EPERM`），默认非特权容器探测失败并降级
+  `effective=none`（严格模式拒第三方 subprocess）。目标机需允许非特权 userns 或用 `XADMIN_PLUGIN_WORKER_WRAPPER`
+  / 容器隔离；不要把 `--privileged` 作为默认部署建议。
+- **watcher / 多 worker / SDK**：3 进程共享根 60s 浸泡（`ok=true`、0 失败、无模块增长）与 15 分钟
+  `--tracemalloc` 长时浸泡见远程页；gunicorn ASGI 3 worker（无 `--reload`）下插件路由 3 个 worker
+  全部由 `v1` 热更新为 `v2` 且 pid 不变；`@xadmin-io/sdk@1.0.1` / `@xadmin-io/cli@1.0.2` npm 干净
+  安装、Vite 构建与 TS 类型检查（消费者补 CSS 声明）通过。
 
 ## 八、参考
 

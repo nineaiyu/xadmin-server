@@ -134,3 +134,26 @@ class TestObservedEntry:
         assert entry["observed"]["last_error"] == status.last_error
         assert entry["drift"]["mismatch"] is True
         assert "desired enabled" in entry["drift"]["reason"]
+        assert entry["error_details"] == entry["plugin"]["error_details"]
+        manager_detail = next(item for item in entry["error_details"] if item["source"] == "manager")
+        assert manager_detail["message"] == status.last_error
+
+    def test_invalid_and_health_payloads_expose_structured_error_details(self, tmp_path):
+        broken = tmp_path / "broken"
+        broken.mkdir()
+        (broken / "xadmin.json").write_text("{not json", encoding="utf-8")
+        host = _host(tmp_path)
+
+        entry = next(item for item in host.list_plugins() if item["id"] == "broken")
+
+        assert entry["state"] == "invalid"
+        assert "XADM-PKG-101" in entry["error"]
+        assert entry["error_details"]
+        assert all(item["source"] == "host" for item in entry["error_details"])
+        assert entry["error_details"][0]["code"] == "XADM-PKG-101"
+
+        health = host.health()
+        exposed = [item for item in health["error_details"] if item["package"] == "broken"]
+        assert exposed
+        assert exposed[0]["source"] == "host"
+        assert exposed[0]["code"] == "XADM-PKG-101"

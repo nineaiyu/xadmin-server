@@ -13,13 +13,23 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import lzma
 import re
 import zipfile
+import zlib
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from common.core.package import Problem
+
+from .xadmin_cli.archive_safety import (
+    MAX_ARCHIVE_ENTRIES,
+    MAX_ENTRY_BYTES,
+    MAX_TOTAL_BYTES,
+    READ_CHUNK_BYTES,
+)
 
 CHECKSUM_LINE = re.compile(r"^([0-9a-f]{64})  (.+)$")
 _FILES_PREFIX = "files/"
@@ -29,8 +39,19 @@ _CHECKSUMS_ENTRY = "checksums.txt"
 _SIGNATURE_ENTRY = "signature.ed25519"
 _EXTENSION_MANIFEST = "xadmin.extension.json"
 _INSTALLED_CHECKSUMS = ".xadminpkg-checksums"
-#: 归档解压后的总字节上限（防止异常归档膨胀耗尽内存）
-_MAX_UNPACKED_BYTES = 256 * 1024 * 1024
+_FRONTEND_MANIFEST_ENTRY = f"{_FRONTEND_PREFIX}{_EXTENSION_MANIFEST}"
+#: 解析期需要保留原文的小体积元数据；其余成员只做流式摘要
+_METADATA_ENTRIES = frozenset({_MANIFEST_ENTRY, _CHECKSUMS_ENTRY, _SIGNATURE_ENTRY, _FRONTEND_MANIFEST_ENTRY})
+_ARCHIVE_READ_ERRORS = (
+    OSError,
+    zipfile.BadZipFile,
+    RuntimeError,
+    NotImplementedError,
+    zlib.error,
+    lzma.LZMAError,
+    EOFError,
+)
+_EMPTY_SHA256 = hashlib.sha256(b"").hexdigest()
 
 
 def _field(installation: Any, key: str) -> str:
@@ -107,19 +128,83 @@ def _load_artifact_bytes(package_id: str, sha256: str) -> tuple[bytes | None, bo
         return None, False, _problem(package_id, f"读取插件制品内容失败：{exc}")
 
 
-def _read_entries(content: bytes, package_id: str) -> tuple[dict[str, bytes] | None, Problem | None]:
+@dataclass(frozen=True)
+class ArchiveDigests:
+    """归档成员流式摘要与小体积元数据原文（避免整份解压内容驻留内存）."""
+
+    digests: dict[str, str]
+    metadata: dict[str, bytes]
+
+
+def _stream_member(
+    archive: zipfile.ZipFile,
+    info: zipfile.ZipInfo,
+    package_id: str,
+    remaining: int,
+    keep_bytes: bool,
+) -> tuple[str, bytes | None, Problem | None]:
+    name = info.filename
+    declared = int(info.file_size or 0)
+    if declared < 0:
+        return "", None, _problem(package_id, f"归档成员声明大小非法：{name}")
+    if declared > MAX_ENTRY_BYTES:
+        return (
+            "",
+            None,
+            _problem(package_id, f"归档单成员解压大小超过上限：{name}（{declared} > {MAX_ENTRY_BYTES} 字节）"),
+        )
+    if declared > remaining:
+        return "", None, _problem(package_id, f"归档累计解压大小超过上限：{name}")
+    digest = hashlib.sha256()
+    chunks: list[bytes] = []
+    total = 0
+    try:
+        with archive.open(info) as stream:
+            while True:
+                chunk = stream.read(READ_CHUNK_BYTES)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > declared or total > MAX_ENTRY_BYTES:
+                    return "", None, _problem(package_id, f"归档成员实际解压大小超过声明或上限：{name}")
+                digest.update(chunk)
+                if keep_bytes:
+                    chunks.append(chunk)
+    except _ARCHIVE_READ_ERRORS as exc:
+        return "", None, _problem(package_id, f"读取制品归档成员失败：{name}（{exc}）")
+    if total != declared:
+        return "", None, _problem(package_id, f"归档成员实际解压大小与声明不一致：{name}（{total} != {declared}）")
+    return digest.hexdigest(), (b"".join(chunks) if keep_bytes else None), None
+
+
+def _scan_archive(content: bytes, package_id: str) -> tuple[ArchiveDigests | None, Problem | None]:
+    """流式读取归档：逐成员分块计算摘要，仅保留少量元数据原文."""
+
     try:
         with zipfile.ZipFile(io.BytesIO(content)) as archive:
+            infos = archive.infolist()
+            if len(infos) > MAX_ARCHIVE_ENTRIES:
+                return None, _problem(package_id, f"归档条目数量超过上限：{len(infos)} > {MAX_ARCHIVE_ENTRIES}")
+            digests: dict[str, str] = {}
+            metadata: dict[str, bytes] = {}
+            seen: set[str] = set()
             total = 0
-            entries: dict[str, bytes] = {}
-            for info in archive.infolist():
+            for info in infos:
+                name = info.filename
+                if name in seen:
+                    return None, _problem(package_id, f"归档包含重复成员：{name}")
+                seen.add(name)
                 if info.is_dir():
                     continue
-                total += int(info.file_size)
-                if total > _MAX_UNPACKED_BYTES:
-                    return None, _problem(package_id, "归档解压内容超过完整性复核上限")
-                entries[info.filename] = archive.read(info)
-            return entries, None
+                keep = name in _METADATA_ENTRIES
+                digest, data, problem = _stream_member(archive, info, package_id, MAX_TOTAL_BYTES - total, keep)
+                if problem is not None:
+                    return None, problem
+                total += int(info.file_size or 0)
+                digests[name] = digest
+                if data is not None:
+                    metadata[name] = data
+            return ArchiveDigests(digests, metadata), None
     except (OSError, zipfile.BadZipFile, KeyError, RuntimeError, zipfile.LargeZipFile) as exc:
         return None, _problem(package_id, f"读取制品归档失败：{exc}")
 
@@ -145,24 +230,25 @@ def _parse_checksums(text: str, package_id: str) -> tuple[dict[str, str], list[P
     return entries, problems
 
 
-def _verify_archive_entries(entries: dict[str, bytes], checksums: dict[str, str], package_id: str) -> list[Problem]:
+def _verify_archive_entries(archive: ArchiveDigests, checksums: dict[str, str], package_id: str) -> list[Problem]:
     problems: list[Problem] = []
-    expected = set(entries) - {_CHECKSUMS_ENTRY, _SIGNATURE_ENTRY}
+    expected = set(archive.digests) - {_CHECKSUMS_ENTRY, _SIGNATURE_ENTRY}
     for name in sorted(expected - set(checksums)):
         problems.append(_problem(package_id, f"校验和清单未登记归档成员：{name}"))
     for name in sorted(set(checksums) - expected):
         problems.append(_problem(package_id, f"校验和清单登记的成员不存在：{name}"))
     for name in sorted(set(checksums) & expected):
-        actual = _sha256_bytes(entries[name])
-        if actual != checksums[name]:
+        if archive.digests[name] != checksums[name]:
             problems.append(_problem(package_id, f"归档成员摘要不一致：{name}"))
     return problems
 
 
-def _manifest_identity(entries: dict[str, bytes], package_id: str, installation: Any) -> tuple[str, str, list[Problem]]:
+def _manifest_identity(
+    metadata: Mapping[str, bytes], package_id: str, installation: Any
+) -> tuple[str, str, list[Problem]]:
     problems: list[Problem] = []
     try:
-        data = json.loads(entries[_MANIFEST_ENTRY].decode("utf-8"))
+        data = json.loads(metadata[_MANIFEST_ENTRY].decode("utf-8"))
     except (KeyError, OSError, UnicodeDecodeError, ValueError) as exc:
         return "", "", [_problem(package_id, f"归档 manifest.json 无法解析：{exc}")]
     if not isinstance(data, dict):
@@ -193,6 +279,9 @@ def _frontend_context(
     if not extension_id or not version or not root_text:
         problems.append(_problem(package_id, "归档含前端扩展，但安装记录缺少前端标识 / 版本 / 扩展目录"))
         return None, problems
+    if any(not _safe_relative(part) or "/" in part for part in (extension_id, version)):
+        problems.append(_problem(package_id, "前端扩展标识或版本包含非法路径片段"))
+        return None, problems
     manifest_raw = None
     for name in frontend_members:
         if name == _EXTENSION_MANIFEST:
@@ -205,11 +294,10 @@ def _frontend_context(
 
 
 def _frontend_identity(
-    entries: dict[str, bytes], tree: TrustedInstallTree, extension_id: str, version: str
+    metadata: Mapping[str, bytes], tree: TrustedInstallTree, extension_id: str, version: str
 ) -> list[Problem]:
-    key = f"{_FRONTEND_PREFIX}{_EXTENSION_MANIFEST}"
     try:
-        data = json.loads(entries[key].decode("utf-8"))
+        data = json.loads(metadata[_FRONTEND_MANIFEST_ENTRY].decode("utf-8"))
     except (KeyError, UnicodeDecodeError, ValueError) as exc:
         return [_problem(tree.package_id, f"前端扩展清单无法解析：{exc}")]
     if not isinstance(data, dict):
@@ -223,7 +311,7 @@ def _frontend_identity(
 
 
 def _expected_trees(
-    entries: dict[str, bytes],
+    archive: ArchiveDigests,
     checksums: dict[str, str],
     package_id: str,
     installation: Any,
@@ -244,14 +332,14 @@ def _expected_trees(
                 problems.append(_problem(package_id, f"前端文件路径非法：{name}"))
                 continue
             frontend[rel] = digest
-    backend["xadmin.json"] = _sha256_bytes(entries.get(_MANIFEST_ENTRY, b""))
-    backend[_INSTALLED_CHECKSUMS] = _sha256_bytes(entries.get(_CHECKSUMS_ENTRY, b""))
+    backend["xadmin.json"] = archive.digests.get(_MANIFEST_ENTRY, _EMPTY_SHA256)
+    backend[_INSTALLED_CHECKSUMS] = archive.digests.get(_CHECKSUMS_ENTRY, _EMPTY_SHA256)
     frontend_root, ctx_problems = _frontend_context(installation, package_id, frontend)
     problems.extend(ctx_problems)
     if frontend and frontend_root is not None:
         problems.extend(
             _frontend_identity(
-                entries,
+                archive.metadata,
                 TrustedInstallTree(package_id, backend, frontend, frontend_root),
                 _field(installation, "frontend_id").strip(),
                 _field(installation, "frontend_version").strip(),
@@ -320,11 +408,11 @@ def load_trusted_installation(
         return TrustResolution(problems=(load_problem,) if load_problem else (), missing_artifact=missing)
     if _sha256_bytes(content) != artifact_sha:
         return TrustResolution(problems=(_problem(package_id, "制品库归档摘要与安装记录不一致"),))
-    entries, read_problem = _read_entries(content, package_id)
-    if read_problem is not None or entries is None:
+    archive, read_problem = _scan_archive(content, package_id)
+    if read_problem is not None or archive is None:
         return TrustResolution(problems=(read_problem,) if read_problem else ())
     try:
-        checksums_text = entries[_CHECKSUMS_ENTRY].decode("utf-8")
+        checksums_text = archive.metadata[_CHECKSUMS_ENTRY].decode("utf-8")
     except (KeyError, UnicodeDecodeError) as exc:
         return TrustResolution(problems=(_problem(package_id, f"制品归档缺少合法校验和清单：{exc}"),))
     checksums, parse_problems = _parse_checksums(checksums_text, package_id)
@@ -332,10 +420,10 @@ def load_trusted_installation(
         return TrustResolution(problems=tuple(parse_problems))
     if not checksums:
         return TrustResolution(problems=(_problem(package_id, "制品归档校验和清单为空"),))
-    problems = _verify_archive_entries(entries, checksums, package_id)
-    _manifest_id, _manifest_version, identity_problems = _manifest_identity(entries, package_id, installation)
+    problems = _verify_archive_entries(archive, checksums, package_id)
+    _manifest_id, _manifest_version, identity_problems = _manifest_identity(archive.metadata, package_id, installation)
     problems.extend(identity_problems)
-    tree, tree_problems = _expected_trees(entries, checksums, package_id, installation)
+    tree, tree_problems = _expected_trees(archive, checksums, package_id, installation)
     problems.extend(tree_problems)
     if problems or tree is None:
         return TrustResolution(problems=tuple(problems) or (_problem(package_id, "无法构造可信清单"),))

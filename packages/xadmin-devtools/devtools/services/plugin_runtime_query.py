@@ -9,8 +9,8 @@ from typing import TYPE_CHECKING, Any
 
 from common.core.capability import list_capabilities
 from common.core.package import PackageManifest, Problem, manifest_to_dict, runtime_requires_restart
-from devtools.services.plugin_runtime_integrity import integrity_status_map
-from devtools.services.plugin_runtime_store import BACKEND_DB, problem_dict
+from devtools.services.plugin_runtime_integrity import integrity_status_map, local_verify_mode
+from devtools.services.plugin_runtime_store import BACKEND_DB, grant_ledger_health, problem_dict
 
 if TYPE_CHECKING:
     from common.core.plugin.lifecycle import PluginRuntimeManager
@@ -48,11 +48,88 @@ class RuntimeQueryMixin:
                 messages.append(f"[{item.code}] {item.message}")
         return "; ".join(dict.fromkeys(messages))
 
-    def _integrity_status_map_locked(self, package_ids: list[str]) -> dict[str, str]:
-        """批量复核本地完整性状态（失败 / 未托管 / off 策略均回落 skipped）。"""
+    def _plugin_error_details(self, package_id: str, status: Any) -> list[dict[str, str]]:
+        """结构化错误分诊：区分 manager 最近错误与 host / 完整性阻断问题."""
+
+        details: list[dict[str, str]] = []
+        if status is not None and status.last_error:
+            details.append({"source": "manager", "code": "", "message": str(status.last_error)})
+        seen: set[tuple[str, str, str]] = set()
+        for item in self.problems:
+            if item.package != package_id:
+                continue
+            source = "integrity" if item.code == "XADM-PKG-402" else "host"
+            key = (source, item.code, item.message)
+            if key in seen:
+                continue
+            seen.add(key)
+            details.append({"source": source, "code": item.code, "message": item.message})
+        return details
+
+    def _degraded_snapshot(
+        self, *, integrity: dict[str, str] | None = None, observation: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
+        """进程内降级面（授权账本 / 本地完整性 / worker 隔离；恢复后 active 自动回到 False）."""
 
         try:
-            return integrity_status_map(package_ids, self._root)
+            ledger = grant_ledger_health()
+        except Exception:  # noqa: BLE001 降级快照读取失败不得阻断只读查询
+            ledger = {"active": False, "message": "", "since": "", "failures": 0, "last_success_at": ""}
+
+        statuses = integrity or {}
+        try:
+            mode = str(local_verify_mode() or "unknown")
+        except Exception:  # noqa: BLE001 完整性策略读取异常按 unknown 处理
+            mode = "unknown"
+        if mode not in {"strict", "warn", "off"}:
+            mode = "unknown"
+        unavailable = sum(1 for value in statuses.values() if value == "unavailable")
+        mismatch = sum(1 for value in statuses.values() if value == "mismatch")
+        notes = {
+            "warn": "本地完整性策略为 warn（发现问题仍放行）",
+            "off": "本地完整性复核已关闭（off）",
+            "unknown": "本地完整性策略无法读取（unknown）",
+        }
+        parts = [notes[mode]] if mode in notes else []
+        parts += [f"{unavailable} 个插件完整性状态为 unavailable"] if unavailable else []
+        parts += [f"{mismatch} 个插件本地完整性不匹配"] if mismatch else []
+
+        isolation: Any = (observation or {}).get("isolation")
+        if not isinstance(isolation, dict):
+            isolation = self._worker_isolation_snapshot()
+        configured = str(isolation.get("configured") or "unknown")
+        effective = str(isolation.get("effective") or "unknown")
+        unreachable = configured != "off" and effective == "none"
+        if effective == "unknown":
+            isolation_message = f"worker 隔离探测失败（configured={configured}, effective=unknown）"
+        elif unreachable:
+            isolation_message = f"worker 隔离配置为 {configured} 但实际未生效（effective=none）"
+        else:
+            isolation_message = "worker 隔离已显式关闭（configured=off）" if configured == "off" else ""
+        return {
+            "permission_ledger": ledger,
+            "integrity": {
+                "active": bool(parts),
+                "mode": mode,
+                "unavailable": unavailable,
+                "mismatch": mismatch,
+                "message": "；".join(parts),
+            },
+            "worker_isolation": {
+                "active": effective == "unknown" or unreachable,
+                "configured": configured,
+                "effective": effective,
+                "available": bool(isolation.get("available")),
+                "message": isolation_message,
+            },
+        }
+
+    def _integrity_status_map_locked(self, package_ids: list[str]) -> dict[str, str]:
+        """批量复核本地完整性状态（控制面读取异常按策略可用 unavailable 表示）."""
+
+        try:
+            backend = str(getattr(self, "state_backend", "") or "")
+            return integrity_status_map(package_ids, self._root, fail_closed=backend != "file")
         except Exception:  # noqa: BLE001 完整性查询异常不得阻断列表 / 健康输出
             return {}
 
@@ -204,6 +281,7 @@ class RuntimeQueryMixin:
             "requires_restart": requires_restart,
             "path": path,
             "error": self._plugin_error(package_id, status),
+            "error_details": self._plugin_error_details(package_id, status),
             "integrity": (integrity_map or {}).get(package_id, "skipped"),
             "observed": self._observed_entry(
                 package_id,
@@ -218,6 +296,7 @@ class RuntimeQueryMixin:
     def _invalid_entry_locked(self, package_id: str, observation: dict[str, Any] | None = None) -> dict[str, Any]:
         errors = [item for item in self._manifest_errors if item.package == package_id]
         message = "; ".join(f"[{item.code}] {item.message}" for item in errors)
+        details = [{"source": "host", "code": item.code, "message": item.message} for item in errors]
         path = errors[0].path if errors and errors[0].path else ""
         observation = observation or self._runtime_observation_locked()
         observed = self._observed_entry(
@@ -240,6 +319,7 @@ class RuntimeQueryMixin:
             "requires_restart": False,
             "path": path,
             "error": message,
+            "error_details": details,
             "integrity": "skipped",
             "observed": observed,
             "drift": {"mismatch": False, "reason": ""},
@@ -306,13 +386,16 @@ class RuntimeQueryMixin:
                     "runtime_capabilities": [],
                     "requires_restart": False,
                     "error": problem.message,
+                    "error_details": [{"source": "host", "code": problem.code, "message": problem.message}],
                     "problems": [problem_dict(problem)],
+                    "degraded": self._degraded_snapshot(),
                 }
             observation = self._runtime_observation_locked()
+            integrity_map = self._integrity_status_map_locked([plugin_id])
             entry = self._plugin_entry_locked(
                 plugin_id,
                 self._enabled_ids_locked(),
-                self._integrity_status_map_locked([plugin_id]),
+                integrity_map,
                 observation=observation,
             )
             described = self._manager.describe(plugin_id) if status is not None else {}
@@ -335,6 +418,7 @@ class RuntimeQueryMixin:
                 "requires_restart": entry["requires_restart"],
                 "integrity": entry["integrity"],
                 "error": entry["error"],
+                "error_details": entry["error_details"],
                 "observed": entry["observed"],
                 "drift": entry["drift"],
                 "manifest": manifest_to_dict(manifest) if manifest is not None else None,
@@ -347,6 +431,7 @@ class RuntimeQueryMixin:
                 "health": self._manager.health(),
                 "watcher": self.watch_stats(),
                 "problems": [],
+                "degraded": self._degraded_snapshot(integrity=integrity_map, observation=observation),
             }
 
     def health(self) -> dict[str, Any]:
@@ -377,8 +462,13 @@ class RuntimeQueryMixin:
                 for item in plugins
                 if item["drift"]["mismatch"]
             ]
+            integrity = {
+                item["id"]: str(item.get("integrity") or "skipped") for item in plugins if item["state"] != "invalid"
+            }
+            degraded = self._degraded_snapshot(integrity=integrity, observation=observation)
             return {
                 "ok": not problems and counts["errors"] == 0,
+                "degraded": degraded,
                 "root": str(self._root),
                 "watching": self.is_watching(),
                 "watcher": self.watch_stats(),
@@ -402,6 +492,9 @@ class RuntimeQueryMixin:
                     "inprocess_opt_in": list(observation["inprocess_opt_in"]),
                 },
                 "plugins": plugins,
+                "error_details": [
+                    {"package": item["id"], **detail} for item in plugins for detail in item.get("error_details", [])
+                ],
                 "problems": [problem_dict(item) for item in problems],
                 "manager": self._manager.health(),
             }

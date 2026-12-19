@@ -218,6 +218,8 @@ class TestTrafficCommon:
         assert env["XADMIN_PLUGIN_RUNTIME_WATCH"] == "1"
         assert env["XADMIN_PLUGIN_RUNTIME_WATCH_JITTER"] == "0"
         assert env["XADMIN_PLUGIN_RUNTIME_STATE_BACKEND"] == "file"
+        enabled_points = env[traffic_common.SENSITIVE_EXTENSION_POINTS_ENV].split()
+        assert traffic_common.MENU_PROVIDER_POINT in enabled_points
         overrides = json.loads(env["XADMIN_CONFIG_OVERRIDES"])
         assert overrides["CUSTOM_KEY"] == "x"
         assert overrides["DB_PORT"] == 1234

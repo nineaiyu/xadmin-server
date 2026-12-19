@@ -1,13 +1,10 @@
 #!/usr/bin/env python
 # -*- coding:utf-8 -*-
-"""托管包控制面服务：安装记录、权限授权、生命周期事件、激活单写与信任策略.
+"""托管包控制面服务：安装记录、权限授权、生命周期事件、激活申领与信任策略.
 
-- 安装记录：``PackageInstallation`` 的写入 / 更新 / 查询（异常仅告警，不阻断主流程）；
-- 权限授权：``PackagePermissionGrant`` 的授予 / 撤销 / 查询与 ``package_granted_permissions``
-  （未托管包返回 ``None``，交由 ``PermissionPolicy`` 的 legacy 语义）；
-- 生命周期事件：``PackageLifecycleEvent`` 结构化事件 best-effort 写入；
-- 激活单写：``claim_activation`` 在行锁事务内推进 ``RuntimePluginState.activated_generation``，
-  同一代次只有一个进程执行插件 ``on_activate``；``reset_activation`` 在停用时清除标记。
+激活申领以租约（owner + 时间）单写：``claim_activation_state`` 申领、
+``commit_activation`` 在回调成功后提交 ``activated_generation``、
+``rollback_activation_claim`` 释放失败申领，``reset_activation`` 在停用时全部清除。
 """
 
 from __future__ import annotations
@@ -33,6 +30,11 @@ from devtools.services.plugin_archive_records import (
 )
 from devtools.services.plugin_archive_records import (
     sync_installations as sync_installations,
+)
+from devtools.services.plugin_runtime_store import (
+    grant_ledger_read_token,
+    record_grant_ledger_failure,
+    record_grant_ledger_success,
 )
 
 logger = get_logger(__name__)
@@ -287,16 +289,21 @@ def package_granted_permissions(package_id: str) -> frozenset[str] | None:
     package_text = str(package_id or "").strip()
     if not package_text or not _django_ready():
         return None
+    token = grant_ledger_read_token()
     try:
         from devtools.models import PackageInstallation, PackagePermissionGrant
 
         if not PackageInstallation.objects.filter(package_id=package_text).exists():
+            record_grant_ledger_success(token)
             return None
         values = PackagePermissionGrant.objects.filter(package_id=package_text).values_list("permission", flat=True)
-        return frozenset(str(value) for value in values)
-    except Exception as exc:  # noqa: BLE001 容错：查询失败按未托管处理
-        logger.debug("读取包授权失败（按未托管处理）：package=%s error=%s", package_text, exc)
+        granted = frozenset(str(value) for value in values)
+    except Exception as exc:  # noqa: BLE001 容错：查询失败按未托管处理并标记降级
+        record_grant_ledger_failure(package_text, exc)
+        logger.warning("读取包授权失败（按未托管处理）：package=%s error=%s", package_text, exc)
         return None
+    record_grant_ledger_success(token)
+    return granted
 
 
 def list_grants(package_id: str) -> list[dict[str, Any]]:
@@ -409,48 +416,84 @@ def revoke_permissions(package_id: str, permissions: Iterable[str]) -> list[dict
     return list_grants(package_text)
 
 
-# ---------------------------------------------------------------- 激活单写
+# ---------------------------------------------------------------- 激活申领
 
 
-def claim_activation(package_id: str, generation: int) -> bool:
-    """DB 单写者激活判定：把 ``activated_generation`` 推进到 ``generation``，重复代次返回 ``False``。"""
+def claim_activation_state(
+    package_id: str,
+    generation: int,
+    *,
+    owner: str = "",
+    ttl_seconds: float | None = None,
+) -> tuple[bool, int]:
+    """DB 单写者激活申领（租约）：返回 ``(是否申领成功, 当前 activated_generation)``。"""
 
     package_text = str(package_id or "").strip()
     if not package_text or not _django_ready():
-        return False
+        return False, -1
     try:
         from django.db import transaction
 
         from devtools.models import RuntimePluginControl, RuntimePluginState
+        from devtools.services.plugin_runtime_activation import activation_claim_is_active, activation_claim_window
 
         claimed_generation = int(generation)
+        now, ttl = activation_claim_window(ttl_seconds)
         with transaction.atomic():
             RuntimePluginControl.objects.select_for_update().get_or_create(pk=_CONTROL_ROW_PK)
             row, _created = RuntimePluginState.objects.select_for_update().get_or_create(
                 package_id=package_text,
                 defaults={"enabled": True, "generation": claimed_generation, "activated_generation": -1},
             )
-            if int(row.activated_generation) >= claimed_generation:
-                return False
-            row.activated_generation = claimed_generation
-            row.save(update_fields=["activated_generation", "updated_at"])
-            return True
+            previous = int(row.activated_generation)
+            if previous >= claimed_generation:
+                return False, previous
+            if activation_claim_is_active(row, claimed_generation, now, ttl):
+                return False, previous
+            row.activation_claim_generation = claimed_generation
+            row.activation_claim_owner = str(owner or "").strip()[:128]
+            row.activation_claim_at = now
+            update_fields = [
+                "activation_claim_generation",
+                "activation_claim_owner",
+                "activation_claim_at",
+                "updated_at",
+            ]
+            row.save(update_fields=update_fields)
+            return True, previous
     except Exception as exc:  # noqa: BLE001 异常按不激活处理（安全侧：不重复激活）
         logger.warning("插件激活单写判定失败（按不激活处理）：package=%s error=%s", package_text, str(exc))
+        return False, -1
+
+
+def commit_activation(package_id: str, generation: int, *, owner: str = "") -> bool:
+    """条件提交激活成功（委托运行时激活模块的条件更新实现）."""
+
+    from devtools.services.plugin_runtime_activation import commit_activation as _commit
+
+    return _commit(package_id, generation, owner=owner)
+
+
+def claim_activation(package_id: str, generation: int) -> bool:
+    """兼容包装：申领成功后立即提交，``activated_generation`` 立即推进到 ``generation``."""
+
+    claimed, _previous = claim_activation_state(package_id, generation)
+    if not claimed:
         return False
+    return commit_activation(package_id, generation)
+
+
+def rollback_activation_claim(package_id: str, generation: int, previous: int = -1, *, owner: str = "") -> bool:
+    """激活失败时条件释放申领（委托运行时激活模块；不改 ``activated_generation``）."""
+
+    from devtools.services.plugin_runtime_activation import rollback_activation_claim as _rollback
+
+    return _rollback(package_id, generation, previous, owner=owner)
 
 
 def reset_activation(package_id: str) -> bool:
-    """清除激活标记（停用 / 清理时调用，允许再次启用后重新激活）。"""
+    """清除激活标记与申领租约（委托运行时激活模块；停用 / 清理时调用）."""
 
-    package_text = str(package_id or "").strip()
-    if not package_text or not _django_ready():
-        return False
-    try:
-        from devtools.models import RuntimePluginState
+    from devtools.services.plugin_runtime_activation import reset_activation as _reset
 
-        updated = RuntimePluginState.objects.filter(package_id=package_text).update(activated_generation=-1)
-        return int(updated) > 0
-    except Exception as exc:  # noqa: BLE001 清除失败仅告警
-        logger.warning("清除插件激活标记失败：package=%s error=%s", package_text, str(exc))
-        return False
+    return _reset(package_id)

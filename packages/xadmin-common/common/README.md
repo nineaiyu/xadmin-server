@@ -21,7 +21,7 @@
 | `core/response.py` | `ApiResponse`：统一响应壳（`code=1000` 成功），协议冻结于 `docs/schema/` | 业务视图一律返回 `ApiResponse` |
 | `core/pagination.py` / `core/throttle.py` / `core/auth.py` / `core/exception.py` / `core/middleware.py` / `core/routers.py` | 分页（`DynamicPageNumber`）/ 限流 / 认证（JWT+PAT）/ 异常归一 / 请求中间件 / 路由器 | — |
 | `core/config/` | 配置体系：`SysConfig`（config.yml → DB 热更新）/ `UserConfig`（个人配置）/ `system_conf` 属性注册表 | 新配置键在 `system_conf.py` 注册 property |
-| `core/modules/` | 功能模块注册表与六层裁剪（路由 404 / WS 通道 / 菜单 / 周期任务 / 种子 / 缓存） | 内置 `MODULES`（registry.py）+ `{app}/modules.py` 扩展点（scaffold.py 渲染模板） |
+| `core/modules/` | 功能模块注册表与六层裁剪（路由 404 / WS 通道 / 菜单 / 周期任务 / 种子 / 缓存） | 内置清单 + `xadmin.json` 的 `modules` 声明；legacy `{app}/modules.py` 仅兼容读取（首次发现告警一次） |
 | `core/db/` | 连接健康检查（半开连接快速失败参数） | — |
 | `core/approval.py` / `core/import_mapping.py` / `core/task_request.py` / `core/validators.py` / `core/utils.py` | 审批协议挂载点 / 导入映射契约 / 异步任务请求上下文 / 校验器 / 通用工具 | — |
 | `drf/` | DRF 层扩展：`metadata.py`（`get_field_type` 的 `input_type` 判定，**必须 isinstance**）/ parsers / renders（含 SSE）/ const | 元数据判定新增类型走 isinstance 分支 |

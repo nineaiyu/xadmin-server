@@ -506,22 +506,28 @@ class TestGenerateVerifyStrict:
 
 
 class TestModuleDeclaration:
-    """--with-module：顺带生成 {app}/modules.py（模板与 generate_module 同源）。"""
+    """--with-module：写入/合并 {app}/xadmin.json 的模块声明（模板与 generate_module 同源）。"""
 
-    def test_with_module_writes_declaration(self, workspace):
+    def test_with_module_writes_manifest(self, workspace):
+        from common.core.package import load_package_manifest
+
         # 真实 app 声明（demo 示例模块）已占用 id "demo"：样板改用不冲突的 id
         backend, _ = _generate(workspace, "--with-module", "--module-id", "demo_ext")
-        target = backend / "demo" / "modules.py"
+        target = backend / "demo" / "xadmin.json"
         assert target.exists()
-        content = target.read_text(encoding="utf-8")
-        assert 'id="demo_ext"' in content
-        assert 'level="optional"' in content
-        assert 'menus=("DemoBook",),' in content
+        assert not (backend / "demo" / "modules.py").exists()
+        payload = json.loads(target.read_text(encoding="utf-8"))
+        assert payload["schemaVersion"] == 2
+        assert payload["id"] == "demo"
+        assert payload["kind"] == "third-party"
+        module = payload["modules"][0]
+        assert module["id"] == "demo_ext"
+        assert module["level"] == "optional"
+        assert module["menus"] == ["DemoBook"]
         # demo 有 config.py::URLPATTERNS：路由前缀交由运行期推导（单一事实源），
-        # 声明侧不重复书写；生成物 docstring 说明该口径
-        assert "routes=" not in content
-        assert "URLPATTERNS" in content
-        compile(content, str(target), "exec")  # 生成物可直接执行
+        # 声明侧不重复书写
+        assert "routes" not in module
+        assert [item.id for item in load_package_manifest(target).modules] == ["demo_ext"]
         _assert_ruff_clean(backend)
 
     def test_with_module_keeps_routes_without_urlpatterns(self, workspace, monkeypatch):
@@ -529,20 +535,70 @@ class TestModuleDeclaration:
 
         monkeypatch.setattr("common.core.modules.derive_route_prefixes", lambda app_label: ())
         backend, _ = _generate(workspace, "--with-module", "--module-id", "demo_ext")
-        content = (backend / "demo" / "modules.py").read_text(encoding="utf-8")
-        assert 'routes=("^/api/demo/",),' in content
+        payload = json.loads((backend / "demo" / "xadmin.json").read_text(encoding="utf-8"))
+        assert payload["modules"][0]["routes"] == ["^/api/demo/"]
         _assert_ruff_clean(backend)
 
     def test_module_id_conflict_degrades_to_notice(self, workspace, capsys):
         backend, _ = workspace
         _generate(workspace, "--with-module", "--module-id", "chat")
-        assert not (backend / "demo" / "modules.py").exists()
+        assert not (backend / "demo" / "xadmin.json").exists()
         assert "模块 id 已存在" in capsys.readouterr().out
 
     def test_module_level_option(self, workspace):
         backend, _ = _generate(workspace, "--with-module", "--module-id", "demo_ext", "--module-level", "standard")
-        content = (backend / "demo" / "modules.py").read_text(encoding="utf-8")
-        assert 'level="standard"' in content
+        payload = json.loads((backend / "demo" / "xadmin.json").read_text(encoding="utf-8"))
+        assert payload["modules"][0]["level"] == "standard"
+
+    def test_with_module_merges_existing_manifest(self, workspace):
+        backend, _ = workspace
+        app_dir = backend / "demo"
+        app_dir.mkdir(parents=True, exist_ok=True)
+        (app_dir / "xadmin.json").write_text(
+            json.dumps(
+                {
+                    "schemaVersion": 2,
+                    "id": "demo",
+                    "name": "演示应用",
+                    "version": "2.0.0",
+                    "kind": "third-party",
+                    "description": "自定义清单",
+                    "modules": [{"id": "existing_mod", "name": "已有", "level": "standard"}],
+                },
+                ensure_ascii=False,
+            ),
+            encoding="utf-8",
+        )
+        _generate(workspace, "--with-module", "--module-id", "demo_ext")
+        payload = json.loads((app_dir / "xadmin.json").read_text(encoding="utf-8"))
+        assert payload["version"] == "2.0.0"
+        assert payload["description"] == "自定义清单"
+        assert [item["id"] for item in payload["modules"]] == ["existing_mod", "demo_ext"]
+
+    def test_with_module_duplicate_id_in_manifest_degrades_to_notice(self, workspace, capsys):
+        backend, _ = workspace
+        app_dir = backend / "demo"
+        app_dir.mkdir(parents=True, exist_ok=True)
+        original = json.dumps(
+            {
+                "schemaVersion": 2,
+                "id": "demo",
+                "name": "演示应用",
+                "version": "2.0.0",
+                "kind": "third-party",
+                "modules": [{"id": "demo_ext", "name": "旧声明", "level": "optional"}],
+            },
+            ensure_ascii=False,
+        )
+        manifest_file = app_dir / "xadmin.json"
+        manifest_file.write_text(original, encoding="utf-8")
+        _generate(workspace, "--with-module", "--module-id", "demo_ext")
+        assert "模块 id 已存在" in capsys.readouterr().out
+        assert manifest_file.read_text(encoding="utf-8") == original
+        # --force 只覆盖同名模块条目
+        _generate(workspace, "--with-module", "--module-id", "demo_ext", "--force")
+        payload = json.loads(manifest_file.read_text(encoding="utf-8"))
+        assert [item["id"] for item in payload["modules"]] == ["demo_ext"]
 
     def test_dry_run_writes_no_module_file(self, workspace):
         backend, client = workspace

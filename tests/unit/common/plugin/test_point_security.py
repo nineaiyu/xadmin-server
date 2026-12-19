@@ -30,6 +30,7 @@ from common.core.plugin.sandbox import reset_sandbox_manager
 from common.core.plugin.standard_points import (
     AUTH_POLICY_POINT,
     HTTP_INTERCEPTOR_POINT,
+    MENU_PROVIDER_POINT,
     SEARCH_PROVIDER_POINT,
     STANDARD_EXTENSION_POINTS,
     describe_standard_points,
@@ -102,11 +103,16 @@ def _context(package_id="acme-sec", *, policy=None):
 
 class TestSensitivePointMetadata:
     def test_sensitive_points_declare_host_opt_in_metadata(self):
-        for point_id in (AUTH_POLICY_POINT, HTTP_INTERCEPTOR_POINT):
+        expected_risks = {
+            AUTH_POLICY_POINT: "critical",
+            HTTP_INTERCEPTOR_POINT: "critical",
+            MENU_PROVIDER_POINT: "high",
+        }
+        for point_id, risk in expected_risks.items():
             metadata = STANDARD_EXTENSION_POINTS[point_id].metadata
             assert metadata["security"] == {
                 "host_opt_in": True,
-                "risk": "critical",
+                "risk": risk,
                 "opt_in_env": SENSITIVE_EXTENSION_POINTS_ENV,
             }
             assert describe_standard_points()[point_id]["metadata"]["security"]["host_opt_in"] is True
@@ -117,7 +123,7 @@ class TestSensitivePointMetadata:
 
 
 class TestSensitivePointHostOptIn:
-    @pytest.mark.parametrize("point_id", [AUTH_POLICY_POINT, HTTP_INTERCEPTOR_POINT])
+    @pytest.mark.parametrize("point_id", [AUTH_POLICY_POINT, HTTP_INTERCEPTOR_POINT, MENU_PROVIDER_POINT])
     def test_third_party_requires_host_opt_in(self, point_id):
         context = _context()
         assert context.security_context.trust_level == "unverified"
@@ -163,6 +169,8 @@ class TestSensitivePointHostOptIn:
             HTTP_INTERCEPTOR_POINT, "acme.builtin_http", lambda *args, **kwargs: None
         )
         assert contribution.contribution_id == "acme.builtin_http"
+        menu = context.register_extension(MENU_PROVIDER_POINT, "acme.builtin_menu", lambda *args, **kwargs: [])
+        assert menu.contribution_id == "acme.builtin_menu"
         context.cleanup()
 
     def test_dev_mode_policy_allows_sensitive_registration(self):
@@ -170,6 +178,15 @@ class TestSensitivePointHostOptIn:
         assert context.security_context.metadata["dev_mode"] is True
         contribution = context.register_extension(AUTH_POLICY_POINT, "acme.dev_auth", lambda *args, **kwargs: None)
         assert contribution.contribution_id == "acme.dev_auth"
+        menu = context.register_menu({"name": "acme-dev-menu", "path": "/acme/dev", "meta": {"title": "Dev Menu"}})
+        assert menu.startswith("acme-sec.menu")
+        context.cleanup()
+
+    def test_env_opt_in_enables_menu_provider(self, monkeypatch):
+        monkeypatch.setenv(SENSITIVE_EXTENSION_POINTS_ENV, MENU_PROVIDER_POINT)
+        context = _context()
+        contribution = context.register_extension(MENU_PROVIDER_POINT, "acme.env_menu", lambda *args, **kwargs: [])
+        assert contribution.contribution_id == "acme.env_menu"
         context.cleanup()
 
     def test_ordinary_point_unaffected_and_host_registration_allowed(self):

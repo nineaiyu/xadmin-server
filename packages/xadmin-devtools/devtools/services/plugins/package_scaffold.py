@@ -55,7 +55,6 @@ from .scaffold import (
 from .templates_backend import (
     APPS_TEMPLATE,
     CONFIG_TEMPLATE,
-    MODULES_TEMPLATE,
 )
 from .templates_frontend import (
     API_TEMPLATE,
@@ -428,10 +427,6 @@ def _backend_files(request: ScaffoldRequest) -> list[tuple[Path, str]]:
         (
             package / "config.py",
             render(CONFIG_TEMPLATE, with_imports(ctx, ["from django.urls import include, path"], [])),
-        ),
-        (
-            package / "modules.py",
-            render(MODULES_TEMPLATE, with_imports(ctx, [], ["from common.plugin_sdk import OPTIONAL, ModuleSpec"])),
         ),
         (package / "migrations" / "__init__.py", ""),
         (

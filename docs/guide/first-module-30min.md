@@ -102,7 +102,7 @@ python manage.py generate_crud crm.Customer             # 落盘
 
 补充参数：`--register-app`（自动写入 `XADMIN_APPS` 注册）、`--with-import-export`（加导入导出）、
 `--component CrmCustomer`（自定义组件名）、`--parent <菜单pk>`（挂到指定目录）、
-`--with-module`（顺带生成 `crm/modules.py` 可裁剪模块声明）、`--skip-frontend`；重复执行是幂等的。
+`--with-module`（顺带写入 / 合并 `crm/xadmin.json` 的 `modules` 可裁剪模块声明；`modules.py` 仅兼容读取）、`--skip-frontend`；重复执行是幂等的。
 
 生成器输出尾部的「后续步骤」清单即下面步骤 4~5 的可复制命令，照着执行即可；
 另请务必复核两点：关联字段 `input_type` 是否符合数据量；菜单是否要挂到已有目录。
@@ -150,7 +150,7 @@ python manage.py sync_menu_permissions --update-seed   # 按应用归属回写�
 可选进阶：
 
 - 把模块声明为「可裁剪」（config.yml 一键关闭）：生成时加 `--with-module`，或
-  `python manage.py generate_module crm --app crm --level optional --route ^/api/crm/`；
+  `python manage.py generate_module crm --app crm --level optional --route ^/api/crm/`（写入 `crm/xadmin.json` 的 `modules`，已有清单只合并该字段）；
 - 补一条 E2E：参考 `xadmin-client/e2e/README.md` 的既有用例模式；
 - 字段权限/数据权限：角色页勾选字段白名单、数据权限规则（见 `docs/architecture/permission.md`）。
 

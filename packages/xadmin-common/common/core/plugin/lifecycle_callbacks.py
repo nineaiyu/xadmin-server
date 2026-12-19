@@ -5,8 +5,9 @@
 from __future__ import annotations
 
 import types
+from collections.abc import Callable
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from common.core.plugin.context import PluginContext
 from common.core.plugin.lifecycle_errors import PluginLoadError, PluginState
@@ -27,6 +28,8 @@ from common.core.plugin.lifecycle_subprocess import (
     invoke_lifecycle_callback,
     sync_record_worker,
 )
+from common.core.plugin.permissions import security_scope
+from common.core.plugin.sandbox import SandboxResult
 from common.core.plugin.storage import load_declared_seeds
 from common.utils import get_logger
 
@@ -40,6 +43,36 @@ logger = get_logger(__name__)
 
 def _is_subprocess(descriptor: PluginDescriptor, module: types.ModuleType | None, context: PluginContext) -> bool:
     return context.sandbox_policy.mode == "subprocess" and module is None
+
+
+def safe_context_cleanup(context: PluginContext) -> list[str]:
+    """执行上下文清理并隔离任意异常（清理路径必须继续完成）。"""
+
+    try:
+        return context.cleanup()
+    except BaseException as exc:  # noqa: BLE001 清理故障隔离：不得阻断 teardown 与状态提交
+        logger.warning("插件 %s 上下文清理失败（已隔离）：%r", context.package_id, exc)
+        return [f"cleanup: {type(exc).__name__}: {exc}"]
+
+
+def _execute_cleanup_callback(context: PluginContext, callback: Callable[..., Any]) -> SandboxResult:
+    """在权限作用域内以跳过熔断的方式执行清理回调（仍受超时 / 并发 / 异常归一化约束）。"""
+
+    security_context = context.security_context
+
+    def runner() -> Any:
+        with security_scope(security_context):
+            return callback(context)
+
+    manager = context.sandbox_manager
+    with security_scope(security_context):
+        cleanup_execute = getattr(manager, "execute_cleanup", None)
+        if callable(cleanup_execute):
+            return cast(SandboxResult, cleanup_execute(context.package_id, runner, policy=context.sandbox_policy))
+        try:
+            return manager.execute(context.package_id, runner, policy=context.sandbox_policy, bypass_breaker=True)
+        except TypeError:  # 兼容不接受 bypass_breaker 的旧式 / 测试管理器
+            return manager.execute(context.package_id, runner, policy=context.sandbox_policy)
 
 
 def apply_declared_seeds(descriptor: PluginDescriptor, context: PluginContext) -> int:
@@ -67,6 +100,8 @@ def _run_persistent_callback(
     module_file: Path | None,
     module_root: Path | None,
     name: str,
+    *,
+    record_result: bool = True,
 ) -> Any:
     """经记录的持久 worker 执行子进程回调；无对应回调返回 ``None``。"""
     if name not in SUBPROCESS_CALLBACKS:
@@ -80,7 +115,8 @@ def _run_persistent_callback(
     payload = build_context_payload(descriptor, root=root)
     try:
         result = worker.call(name, [payload], adapt_arity=True)
-        context.sandbox_manager.record_subprocess_result(descriptor.package_id, result)
+        if record_result:
+            context.sandbox_manager.record_subprocess_result(descriptor.package_id, result)
     finally:
         sync_record_worker(record)
     if not result.ok:
@@ -110,7 +146,7 @@ def run_plugin_callback(
                 return _run_persistent_callback(record, descriptor, context, module_file, module_root, name)
             except PluginLoadError:
                 raise
-            except Exception as exc:  # noqa: BLE001 持久 worker 启动 / 协议异常统一包装为生命周期失败
+            except BaseException as exc:  # noqa: BLE001 持久 worker 启动 / 协议异常统一包装为生命周期失败
                 raise PluginLoadError(descriptor.package_id, f"回调 {name} 执行失败：{exc}", stage=name) from exc
         try:
             result = invoke_lifecycle_callback(
@@ -121,7 +157,7 @@ def run_plugin_callback(
                 name=name,
                 policy=context.sandbox_policy,
             )
-        except Exception as exc:  # noqa: BLE001 子进程回调协议 / 预检异常统一包装为生命周期失败
+        except BaseException as exc:  # noqa: BLE001 子进程回调协议 / 预检异常统一包装为生命周期失败
             raise PluginLoadError(descriptor.package_id, f"回调 {name} 执行失败：{exc}", stage=name) from exc
         if result is None:
             return None
@@ -156,11 +192,13 @@ def safe_plugin_callback(
             return ""
         if record is not None:
             try:
-                _run_persistent_callback(record, descriptor, context, module_file, module_root, name)
+                _run_persistent_callback(
+                    record, descriptor, context, module_file, module_root, name, record_result=False
+                )
             except PluginLoadError as exc:
                 logger.warning("插件回调 %s 失败（已隔离）：package=%s error=%s", name, descriptor.package_id, exc)
                 return f"回调 {name} 失败：{exc}"
-            except Exception as exc:  # noqa: BLE001 子进程回调异常隔离：卸载 / 禁用继续清理
+            except BaseException as exc:  # noqa: BLE001 子进程回调异常隔离：卸载 / 禁用继续清理
                 logger.warning("插件回调 %s 失败（已隔离）：package=%s error=%s", name, descriptor.package_id, exc)
                 return f"回调 {name} 失败：{exc}"
             return ""
@@ -172,8 +210,9 @@ def safe_plugin_callback(
                 module_root=module_root,
                 name=name,
                 policy=context.sandbox_policy,
+                cleanup=True,
             )
-        except Exception as exc:  # noqa: BLE001 子进程回调异常隔离：卸载 / 禁用继续清理
+        except BaseException as exc:  # noqa: BLE001 子进程回调异常隔离：卸载 / 禁用继续清理
             logger.warning("插件回调 %s 失败（已隔离）：package=%s error=%s", name, descriptor.package_id, exc)
             return f"回调 {name} 失败：{exc}"
         if result is None or result.ok:
@@ -183,7 +222,11 @@ def safe_plugin_callback(
     callback = get_callback(module, name)
     if callback is None:
         return ""
-    result = context.execute(callback, context)
+    try:
+        result = _execute_cleanup_callback(context, callback)
+    except BaseException as exc:  # noqa: BLE001 清理回调异常隔离：卸载 / 禁用继续清理
+        logger.warning("插件回调 %s 失败（已隔离）：package=%s error=%s", name, descriptor.package_id, exc)
+        return f"回调 {name} 失败：{exc}"
     if result.ok:
         return ""
     logger.warning("插件回调 %s 失败（已隔离）：package=%s error=%s", name, descriptor.package_id, result.error)
@@ -241,13 +284,21 @@ def run_activation_callback(manager: PluginRuntimeManager, package_id: str, name
     """在已启用插件的权限作用域与沙箱内执行旁路回调（失败隔离、不改变状态）。"""
     if name not in SUBPROCESS_CALLBACKS:
         return False
-    with manager._plugin_scope(package_id) as record:  # noqa: SLF001 管理器内部串行锁复用
+    from common.core.plugin.lifecycle_port import LifecycleHostPort
+
+    port = LifecycleHostPort(manager)
+    with port.plugin_scope(package_id) as record:
         if record.status.state is not PluginState.ENABLED or record.context is None:
             return False
-        if not _has_activation_callback(record, name):
+        try:
+            has_callback = _has_activation_callback(record, name)
+        except BaseException as exc:  # noqa: BLE001 回调探测异常隔离：不改变已启用状态
+            logger.warning("插件回调 %s 探测失败（已隔离）：package=%s error=%s", name, package_id, exc)
+            return False
+        if not has_callback:
             return False
         try:
-            manager._run_callback(  # noqa: SLF001 管理器内部回调执行器复用（权限作用域 + 沙箱）
+            port.run_callback(
                 record.descriptor,
                 record.context,
                 record.module,
@@ -256,8 +307,8 @@ def run_activation_callback(manager: PluginRuntimeManager, package_id: str, name
                 module_root=module_root_for_record(record),
                 record=record,
             )
-        except Exception as exc:  # noqa: BLE001 激活旁路失败隔离：不改变已启用状态
+        except BaseException as exc:  # noqa: BLE001 激活旁路失败隔离：不改变已启用状态
             logger.warning("插件回调 %s 失败（已隔离）：package=%s error=%s", name, package_id, exc)
-            manager._commit_status(record, last_error=f"回调 {name} 失败：{exc}")  # noqa: SLF001 记录旁路错误
+            port.commit_status(record, last_error=f"回调 {name} 失败：{exc}")
             return False
         return True

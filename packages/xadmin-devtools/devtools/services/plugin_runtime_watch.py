@@ -4,8 +4,7 @@
 
 可导入 ``watchdog`` 且提供根目录时由文件系统事件唤醒（事件合并 + interval 上限兜底轮询），
 缺失或初始化失败自动回退轮询；只负责回调 ``callback()``（支持可选间隔抖动避免多进程同刻集中扫描）；
-文件快照比较与 ``sync()`` / ``reload`` 由
-:class:`devtools.services.plugin_runtime_host.RuntimePluginHost` 完成。
+文件快照比较与 ``sync()`` / ``reload`` 由 :class:`devtools.services.plugin_runtime_host.RuntimePluginHost` 完成。
 回调抛出的任何异常都在此隔离并记录日志，线程不会因此退出；宿主通过
 ``watch_stats()`` 暴露 polls / changes / reloads / syncs / failures / last_error /
 时间戳 / 存活线程数等 JSON 友好统计（``start_watcher`` 清零、``reset_watch_stats`` 可显式重置）。
@@ -14,11 +13,10 @@
 from __future__ import annotations
 
 import importlib
-import os
 import random
 import threading
+import time
 from collections.abc import Callable, Sequence
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -26,8 +24,19 @@ from common.utils import get_logger
 from devtools.services.plugin_runtime_store import (
     BACKEND_DB,
     diff_snapshots,
+    new_watch_stats,
+    resolve_jitter_ratio,
     safe_problem,
     snapshot_root,
+    status_signature,
+    utc_now,
+    watchdog_available,
+)
+from devtools.services.plugin_runtime_store import (
+    DEFAULT_JITTER_RATIO as DEFAULT_JITTER_RATIO,
+)
+from devtools.services.plugin_runtime_store import (
+    WATCH_JITTER_ENV as WATCH_JITTER_ENV,
 )
 
 if TYPE_CHECKING:
@@ -36,72 +45,8 @@ if TYPE_CHECKING:
 
 logger = get_logger(__name__)
 
-#: watcher 轮询间隔抖动环境变量（取值 0~1；0 关闭抖动）
-WATCH_JITTER_ENV = "XADMIN_PLUGIN_RUNTIME_WATCH_JITTER"
-#: 默认抖动比例（±10% 间隔，避免多进程同一时刻集中扫描）
-DEFAULT_JITTER_RATIO = 0.1
 #: watcher 线程名（测试与健康统计按此识别）
 WATCHER_THREAD_NAME = "xadmin-plugin-runtime-watcher"
-
-
-def watchdog_available() -> bool:
-    """可选依赖 watchdog 是否可导入（仅探测，不安装、不联网）。"""
-
-    try:
-        importlib.import_module("watchdog.observers")
-        importlib.import_module("watchdog.events")
-    except Exception:  # noqa: BLE001 可选依赖缺失或损坏一律视为不可用，回退轮询
-        return False
-    return True
-
-
-def utc_now() -> str:
-    """当前 UTC 时间的 ISO-8601 字符串（健康统计时间戳口径）。"""
-
-    return datetime.now(UTC).isoformat(timespec="milliseconds")
-
-
-def resolve_jitter_ratio(value: float | None) -> float:
-    """解析抖动比例：显式参数优先，其次环境变量，非法环境值回落默认；范围 0~1。"""
-
-    ratio = value
-    if ratio is None:
-        raw = os.environ.get(WATCH_JITTER_ENV, "").strip()
-        if raw:
-            try:
-                ratio = float(raw)
-            except ValueError:
-                ratio = DEFAULT_JITTER_RATIO
-        else:
-            ratio = DEFAULT_JITTER_RATIO
-    try:
-        resolved = float(ratio)
-    except (TypeError, ValueError) as exc:
-        raise ValueError(f"jitter_ratio 必须为数字，得到 {value!r}") from exc
-    if resolved < 0 or resolved > 1:
-        raise ValueError(f"jitter_ratio 必须在 0~1 之间，得到 {resolved!r}")
-    return resolved
-
-
-def new_watch_stats() -> dict[str, Any]:
-    """watcher 运行统计的初始快照（JSON 友好；``start_watcher`` 时清零）。"""
-
-    return {
-        "interval": None,
-        "jitter_ratio": 0.0,
-        "driver": "",
-        "watch_events": 0,
-        "started_at": None,
-        "stopped_at": None,
-        "last_poll_at": None,
-        "last_change_at": None,
-        "polls": 0,
-        "changes": 0,
-        "reloads": 0,
-        "syncs": 0,
-        "failures": 0,
-        "last_error": "",
-    }
 
 
 def watcher_thread_count() -> int:
@@ -136,12 +81,25 @@ class RuntimeWatcher:
         self._stop_event = threading.Event()
         self._watch_event = threading.Event()
         self._watch_events = 0
+        self._fallback_interval = min(max(self._interval, 0.05) * 5.0, 30.0)
+        self._next_scan_at = 0.0
+        self._last_tick_event = True
         self._observer: Any = None
         self._thread = threading.Thread(target=self._run, name=name, daemon=True)
 
     @property
     def interval(self) -> float:
         return self._interval
+
+    @property
+    def fallback_interval(self) -> float:
+        return self._fallback_interval
+
+    @property
+    def last_tick_event(self) -> bool:
+        """最近一次唤醒回调是否由文件事件 / 兜底全量扫描触发（事件驱动空闲 tick 为 False）。"""
+
+        return self._last_tick_event
 
     @property
     def jitter_ratio(self) -> float:
@@ -219,9 +177,15 @@ class RuntimeWatcher:
                 triggered = self._watch_event.wait(timeout=self._next_delay())
                 if self._stop_event.is_set():
                     break
+                now = time.monotonic()
                 if triggered:
                     self._watch_event.clear()
                     self._watch_events += 1
+                if triggered or now >= self._next_scan_at:
+                    self._last_tick_event = True
+                    self._next_scan_at = now + self._fallback_interval
+                else:
+                    self._last_tick_event = False
             elif self._stop_event.wait(self._next_delay()):
                 break
             self._invoke_callback()
@@ -291,6 +255,7 @@ class RuntimeWatchMixin:
             stats = new_watch_stats()
             if alive and watcher is not None:
                 stats["interval"] = watcher.interval
+                stats["fallback_interval"] = watcher.fallback_interval
                 stats["jitter_ratio"] = watcher.jitter_ratio
                 stats["started_at"] = utc_now()
                 stats["driver"] = watcher.driver
@@ -308,11 +273,14 @@ class RuntimeWatchMixin:
         with self._lock:
             self._watch_stats["polls"] = int(self._watch_stats["polls"]) + 1
             self._watch_stats["last_poll_at"] = utc_now()
-        try:
-            self.reload_changed()
-        except Exception as exc:  # noqa: BLE001 统计失败后原样抛出，由轮询线程隔离记录
-            self._record_watch_failure(f"{type(exc).__name__}: {exc}")
-            raise
+        watcher = self._watcher
+        idle_tick = watcher is not None and watcher.driver == "watchdog" and not watcher.last_tick_event
+        if not idle_tick:
+            try:
+                self.reload_changed()
+            except Exception as exc:  # noqa: BLE001 统计失败后原样抛出，由轮询线程隔离记录
+                self._record_watch_failure(f"{type(exc).__name__}: {exc}")
+                raise
         self._dispatch_outbox_once()
 
     def _dispatch_outbox_once(self) -> None:
@@ -385,18 +353,29 @@ class RuntimeWatchMixin:
                 self._snapshot = current
                 return self._changed_payload(False, [], [], [], {})
             diff = diff_snapshots(self._snapshot, current)
-            self._snapshot = current
             generation_changed = self._generation_changed_locked()
             if not diff["changed"] and not generation_changed:
+                self._snapshot = current
                 return self._changed_payload(False, [], [], [], {})
             old_manifests = dict(self._manifests)
             removed_ids = self._map_dirs(diff["removed"], old_manifests)
             existing_before = set(self._manager.status_map())
+            before_status: dict[str, tuple[str, str, str]] = {}
+            for package_id in self._map_dirs(diff["added"] + diff["modified"], old_manifests):
+                status = self._manager.get(package_id) if package_id in existing_before else None
+                if status is not None:
+                    before_status[package_id] = status_signature(status)
             summary = self.sync()
+            self._snapshot = current
             changed_ids = self._map_dirs(diff["added"] + diff["modified"], self._manifests)
+            sync_reloaded = set(summary.get("reloaded") or [])
             reloaded: list[str] = []
             for package_id in changed_ids:
+                if package_id in sync_reloaded:
+                    continue
                 if package_id not in existing_before or self._manager.get(package_id) is None:
+                    continue
+                if before_status.get(package_id) != status_signature(self._manager.get(package_id)):
                     continue
                 if self._reload_integrity_problems_locked(package_id):
                     continue
@@ -465,6 +444,7 @@ class RuntimeWatchMixin:
             watcher = RuntimeWatcher(self._poll_once, interval=interval, jitter_ratio=resolved_jitter, root=self._root)
             stats = new_watch_stats()
             stats["interval"] = float(interval)
+            stats["fallback_interval"] = watcher.fallback_interval
             stats["jitter_ratio"] = resolved_jitter
             stats["started_at"] = utc_now()
             self._watch_stats = stats

@@ -8,7 +8,8 @@
   **绝不在持有它时执行插件回调或生命周期通知**；
 - ``self._plugin_locks`` 为每个插件维护独立可重入锁，串行同一插件的
   ``load`` / ``enable`` / ``disable`` / ``unload`` / ``remove`` / ``reload`` / ``update``，
-  不同插件之间互不阻塞；
+  不同插件之间互不阻塞；锁条目带引用计数，最后一个持有 / 等待者退出后即从
+  ``self._plugin_locks`` 移除（长期插件 churn 不残留锁对象）；
 - 获取顺序固定为「单插件锁 → 全局锁」，全局锁下不再获取单插件锁。
 """
 
@@ -23,12 +24,22 @@ from common.core.plugin.lifecycle_errors import PluginNotFoundError
 from common.core.plugin.lifecycle_models import PluginRecord, PluginStatus, copy_status
 
 
+class _PluginLockEntry:
+    """单插件锁条目：可重入锁 + 当前持有 / 等待引用计数。"""
+
+    __slots__ = ("lock", "refs")
+
+    def __init__(self) -> None:
+        self.lock = threading.RLock()
+        self.refs = 0
+
+
 class PluginLockMixin:
     """全局短锁与单插件串行锁的公共访问方法。"""
 
     _lock: Any
     _records: dict[str, PluginRecord]
-    _plugin_locks: dict[str, Any]
+    _plugin_locks: dict[str, _PluginLockEntry]
 
     def _require(self, package_id: str) -> PluginRecord:
         record = self._records.get(package_id)
@@ -36,21 +47,31 @@ class PluginLockMixin:
             raise PluginNotFoundError(package_id)
         return record
 
-    def _plugin_lock_for(self, package_id: str) -> Any:
-        """取 / 建单插件锁（调用方须持有 ``self._lock``）。"""
-        lock = self._plugin_locks.get(package_id)
-        if lock is None:
-            lock = threading.RLock()
-            self._plugin_locks[package_id] = lock
-        return lock
+    @contextmanager
+    def _plugin_lock_scope(self, package_id: str) -> Iterator[Any]:
+        """按 package_id 持有单插件锁；引用计数归零（无人持有 / 等待）时移除锁条目。"""
+        with self._lock:
+            entry = self._plugin_locks.get(package_id)
+            if entry is None:
+                entry = _PluginLockEntry()
+                self._plugin_locks[package_id] = entry
+            entry.refs += 1
+            lock = entry.lock
+        try:
+            with lock:
+                yield lock
+        finally:
+            with self._lock:
+                entry.refs -= 1
+                if entry.refs <= 0 and self._plugin_locks.get(package_id) is entry:
+                    self._plugin_locks.pop(package_id, None)
 
     @contextmanager
     def _plugin_scope(self, package_id: str) -> Iterator[PluginRecord]:
         """短持全局锁取记录与单插件锁，释放全局锁后在单插件锁内执行操作。"""
         with self._lock:
             record = self._require(package_id)
-            lock = self._plugin_lock_for(package_id)
-        with lock:
+        with self._plugin_lock_scope(package_id):
             with self._lock:
                 if self._records.get(package_id) is not record:
                     raise PluginNotFoundError(package_id)

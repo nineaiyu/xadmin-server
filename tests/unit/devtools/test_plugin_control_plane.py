@@ -26,6 +26,15 @@ from devtools.models import (
 )
 from devtools.services import plugin_control_plane as control
 from devtools.services import plugin_control_plane as control_module
+from devtools.services.plugin_control_plane import (
+    claim_activation_state as claim_state_under_test,
+)
+from devtools.services.plugin_control_plane import (
+    commit_activation as commit_activation_under_test,
+)
+from devtools.services.plugin_control_plane import (
+    rollback_activation_claim as rollback_claim_under_test,
+)
 from devtools.services.plugin_runtime_control import (
     build_runtime_permission_policy,
     claim_activation,
@@ -181,9 +190,102 @@ class TestControlPlaneServices:
         assert claim_activation("acme", 1) is False
         assert claim_activation("acme", 2) is True
         assert reset_activation("acme") is True
-        assert claim_activation("acme", 2) is True
         row = RuntimePluginState.objects.get(package_id="acme")
+        assert row.activated_generation == -1
+        assert row.activation_claim_generation == -1
+        assert row.activation_claim_owner == ""
+        assert row.activation_claim_at is None
+        assert claim_activation("acme", 2) is True
+        row.refresh_from_db()
         assert row.activated_generation == 2
+        assert row.activation_claim_generation == -1
+        assert row.activation_claim_at is None
+
+    @pytest.mark.django_db
+    def test_claim_activation_state_and_conditional_rollback(self):
+        assert claim_state_under_test("acme", 1, owner="a") == (True, -1)
+        assert claim_state_under_test("acme", 1, owner="b") == (False, -1)
+        assert claim_state_under_test("acme", 2, owner="b") == (True, -1)
+        row = RuntimePluginState.objects.get(package_id="acme")
+        assert row.activated_generation == -1
+        assert row.activation_claim_generation == 2
+        assert row.activation_claim_owner == "b"
+        assert row.activation_claim_at is not None
+        assert rollback_claim_under_test("acme", 1, -1, owner="a") is False
+        assert commit_activation_under_test("acme", 1, owner="a") is False
+        assert rollback_claim_under_test("acme", 2, -1, owner="a") is False
+        assert commit_activation_under_test("acme", 2, owner="a") is False
+        assert rollback_claim_under_test("acme", 2, -1, owner="b") is True
+        row.refresh_from_db()
+        assert row.activated_generation == -1
+        assert row.activation_claim_generation == -1
+        assert row.activation_claim_owner == ""
+        assert row.activation_claim_at is None
+        assert claim_state_under_test("acme", 2, owner="b") == (True, -1)
+        assert commit_activation_under_test("acme", 2, owner="b") is True
+        row.refresh_from_db()
+        assert row.activated_generation == 2
+        assert row.activation_claim_generation == -1
+        assert row.activation_claim_owner == ""
+        assert row.activation_claim_at is None
+        assert claim_state_under_test("acme", 2, owner="b") == (False, 2)
+        assert claim_state_under_test("acme", 3, owner="b") == (True, 2)
+
+    @pytest.mark.django_db
+    def test_activation_claim_lease_blocks_and_expired_claim_can_be_taken_over(self):
+        from datetime import timedelta
+
+        from django.utils import timezone
+
+        assert claim_state_under_test("acme", 1, owner="a", ttl_seconds=60) == (True, -1)
+        assert claim_state_under_test("acme", 1, owner="b", ttl_seconds=60) == (False, -1)
+        RuntimePluginState.objects.filter(package_id="acme").update(
+            activation_claim_at=timezone.now() - timedelta(seconds=120)
+        )
+        assert claim_state_under_test("acme", 1, owner="b", ttl_seconds=60) == (True, -1)
+        row = RuntimePluginState.objects.get(package_id="acme")
+        assert row.activation_claim_owner == "b"
+        assert commit_activation_under_test("acme", 1, owner="a") is False
+        assert rollback_claim_under_test("acme", 1, previous=-1, owner="a") is False
+        assert commit_activation_under_test("acme", 1, owner="b") is True
+        row.refresh_from_db()
+        assert row.activated_generation == 1
+        assert row.activation_claim_generation == -1
+        assert row.activation_claim_owner == ""
+        assert row.activation_claim_at is None
+
+    @pytest.mark.django_db
+    def test_activation_claim_zero_ttl_allows_immediate_takeover(self):
+        assert claim_state_under_test("acme", 1, owner="a", ttl_seconds=0) == (True, -1)
+        assert claim_state_under_test("acme", 1, owner="b", ttl_seconds=0) == (True, -1)
+        assert commit_activation_under_test("acme", 1, owner="a") is False
+        assert commit_activation_under_test("acme", 1, owner="b") is True
+
+    def test_activation_claim_window_ttl_env_override_and_invalid_fallback(self, monkeypatch):
+        from devtools.services.plugin_runtime_activation import activation_claim_window
+
+        monkeypatch.setenv("XADMIN_PLUGIN_ACTIVATION_CLAIM_TTL_SECONDS", "5.5")
+        now, ttl = activation_claim_window()
+        assert ttl == 5.5
+        assert now.tzinfo is not None and now.utcoffset().total_seconds() == 0
+        monkeypatch.setenv("XADMIN_PLUGIN_ACTIVATION_CLAIM_TTL_SECONDS", "not-a-number")
+        assert activation_claim_window()[1] == 120.0
+        assert activation_claim_window(ttl_seconds=0)[1] == 0.0
+        assert activation_claim_window(ttl_seconds=-1)[1] == 120.0
+
+    @pytest.mark.django_db
+    def test_package_granted_permissions_read_error_warns_and_returns_none(self, monkeypatch, caplog):
+        upsert_installation("acme", version="1.0.0")
+
+        class _BrokenManager:
+            def filter(self, *args, **kwargs):
+                raise RuntimeError("grant ledger unavailable")
+
+        monkeypatch.setattr(PackagePermissionGrant, "objects", _BrokenManager())
+        with caplog.at_level("WARNING"):
+            assert package_granted_permissions("acme") is None
+        assert "grant ledger unavailable" in caplog.text
+        assert "acme" in caplog.text
 
     @pytest.mark.django_db
     def test_build_runtime_permission_policy_uses_host_resolver(self, monkeypatch):
@@ -328,6 +430,11 @@ class TestHostActivationAndEvents:
         result = host.enable("acme_bad_act")
         assert result["ok"] is True
         assert host.manager.get("acme_bad_act").state is PluginState.ENABLED
+        state = RuntimePluginState.objects.get(package_id="acme_bad_act")
+        assert state.activated_generation == -1
+        assert state.activation_claim_generation == -1
+        assert state.activation_claim_owner == ""
+        assert state.activation_claim_at is None
         event = PackageLifecycleEvent.objects.filter(package_id="acme_bad_act", action="activate").first()
         assert event is not None and event.payload["ok"] is False
 

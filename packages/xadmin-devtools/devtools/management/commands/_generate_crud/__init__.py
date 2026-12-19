@@ -37,6 +37,7 @@ from .constants import (
     SEED_NAMESPACE,
 )
 from .merging import MergeMixin
+from .module_manifest import ModuleManifestMixin
 from .registration import RegistrationMixin
 from .renderers import RenderMixin
 
@@ -54,7 +55,7 @@ __all__ = [
 ]
 
 
-class Command(AnalysisMixin, RegistrationMixin, MergeMixin, RenderMixin, BaseCommand):
+class Command(AnalysisMixin, ModuleManifestMixin, RegistrationMixin, MergeMixin, RenderMixin, BaseCommand):
     help = "Generate CRUD scaffold (serializer/views/urls/config + client page + menu seed) for an existing model"
 
     def add_arguments(self, parser: Any) -> None:
@@ -98,7 +99,9 @@ class Command(AnalysisMixin, RegistrationMixin, MergeMixin, RenderMixin, BaseCom
         parser.add_argument("--with-import-export", action="store_true", help="ViewSet 追加导入导出 Mixin 与权限码")
         parser.add_argument("--with-tags", action="store_true", help="AI 声明文件附带标签接入声明（白名单）")
         parser.add_argument("--with-tests", action="store_true", help="生成 pytest 测试骨架（tests/unit/<app>/）")
-        parser.add_argument("--with-module", action="store_true", help="同时生成 {app}/modules.py 模块声明（可裁剪）")
+        parser.add_argument(
+            "--with-module", action="store_true", help="同时写入/合并 {app}/xadmin.json 的模块声明（可裁剪）"
+        )
         parser.add_argument(
             "--register-app",
             action="store_true",

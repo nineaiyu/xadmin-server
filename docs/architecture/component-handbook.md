@@ -23,7 +23,7 @@
 后端（xadmin-server）                          前端（xadmin-client）
 ┌──────────────────────────────┐              ┌──────────────────────────────┐
 │ 业务 app    models / serializers / views /  │  页面层    views/**（RePlusPage 声明式页面）
-│             services / tasks / modules.py   │           └ utils/hook.tsx 逻辑收敛层
+│     services / tasks / xadmin.json.modules │           └ utils/hook.tsx 逻辑收敛层
 ├──────────────────────────────┤              ├──────────────────────────────┤
 │ 工程层      server/（settings 拼装 / urls / │  组件层    RePlusPage / ReDialog / ReDrawer /
 │             asgi / celery / middleware）    │           ReIcon / RePlusSearch / ReAuth …
@@ -69,7 +69,7 @@
 | 让业务走审批 | `approval_flow.engine.create_instance(biz_type=..., biz_id=...)` + 终态信号 |
 | 对外投递事件 | `packages/xadmin-open-platform/open_platform/services/webhook/delivery.py::emit_webhook_event`（事件先登记 `EVENT_CATALOG`） |
 | 枚举文案可运营 | `DictChoiceField` + 字典页维护 |
-| 让功能可裁剪 | `{app}/modules.py`（`generate_module`）+ `config.yml` 的 `MODULE_*` |
+| 让功能可裁剪 | `{app}/xadmin.json` 的 `modules`（`generate_module`；`modules.py` 仅兼容）+ `config.yml` 的 `MODULE_*` |
 | 升级后收尾 | `manage.py post_upgrade` / `doctor` |
 
 ### 4.2 扩展点总表
@@ -92,7 +92,7 @@
 | 通知消息类型 | `@register_message` + `register_backend_msg` | 渲染映射补齐各渠道 | `notifications/notifications.py` |
 | Webhook 事件 | `EVENT_CATALOG` 登记 + `emit_webhook_event` | 事件契约守护测试 | `packages/xadmin-open-platform/open_platform/services/webhook/` |
 | 审批业务绑定 | `create_instance(biz_type, biz_id)` + 监听 `approval_instance_finished` | 终态信号在 `system/signal.py` | 请假业务 `approval/utils/leave.py` |
-| 可裁剪模块 | `{app}/modules.py`（`ModuleSpec`） | `generate_module` 生成 | `packages/xadmin-common/common/core/modules/registry.py` |
+| 可裁剪模块 | `{app}/xadmin.json` 的 `modules`（`ModuleSpec`；legacy `modules.py` 兼容） | `generate_module` 写入 / 合并清单 | `packages/xadmin-common/common/core/modules/registry.py` |
 | 配置键 | 部署期 `config_example.yml`+`defaults.py`；运行期 `system_conf.py`+种子 | 两处同名；种子守护测试 | — |
 | 中间件 | `MIDDLEWARE` 插入 | 开关用 `MiddlewareNotUsed` | `server/middleware.py` |
 | 自定义渲染器（SSE 等） | `packages/xadmin-common/common/drf/renders/` + ViewSet `get_renderers()` | **ViewSet 必须覆写 `get_renderers`**（装饰器只对 `@api_view` 生效） | `message/views.py::ChatAiViewSet` |

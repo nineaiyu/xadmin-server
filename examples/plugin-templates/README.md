@@ -9,8 +9,8 @@
 
 | 模板目录 | 对应命令 | 适用场景 | 后端产物 | 前端产物 |
 | --- | --- | --- | --- | --- |
-| [`fullstack/`](./fullstack) | `xadmin package create my-plugin --template fullstack --with-demo-model` | 需要「后端 CRUD + 前端页面」的完整插件（本样例带示例模型 `PluginNote`） | `xadmin.json`、`apps.py`/`config.py`/`modules.py`、`plugin.py` 运行时入口、示例 CRUD（models/serializers/views/urls/migration）、`seeds/`、冒烟测试 | `src/extensions/<dir>/index.vue` + `utils/api.ts` + `utils/hook.tsx` + `locales/` |
-| [`backend/`](./backend) | `xadmin package create my-plugin --template backend` | 仅后端 / 纯运行时插件（最小权限与沙箱声明、`plugin.py` 生命周期回调） | `xadmin.json`、`plugin.py`、`apps.py`/`config.py`/`modules.py`、空模型源码骨架、`seeds/`、冒烟测试 | 无 |
+| [`fullstack/`](./fullstack) | `xadmin package create my-plugin --template fullstack --with-demo-model` | 需要「后端 CRUD + 前端页面」的完整插件（本样例带示例模型 `PluginNote`） | `xadmin.json`（含 `modules` 声明）、`apps.py`/`config.py`、`plugin.py` 运行时入口、示例 CRUD（models/serializers/views/urls/migration）、`seeds/`、冒烟测试 | `src/extensions/<dir>/index.vue` + `utils/api.ts` + `utils/hook.tsx` + `locales/` |
+| [`backend/`](./backend) | `xadmin package create my-plugin --template backend` | 仅后端 / 纯运行时插件（最小权限与沙箱声明、`plugin.py` 生命周期回调） | `xadmin.json`（含 `modules` 声明）、`plugin.py`、`apps.py`/`config.py`、空模型源码骨架、`seeds/`、冒烟测试 | 无 |
 | [`adapter/`](./adapter) | `xadmin package create my-plugin --template adapter` | 能力适配器 / SPI 贡献（无路由与模型） | `xadmin.json`、`adapter.py`（`register_capability` 示例）、`apps.py`、冒烟测试 | 无 |
 | [`widget/`](./widget) | `xadmin package create my-plugin --template widget` | 轻量前端扩展（`defineExtension` 贡献） | 最小清单包（无 Django app，用于 validate / build / install） | `src/extensions/<dir>/index.ts` + `Widget.vue` + `style.css` + `locales/` + README |
 

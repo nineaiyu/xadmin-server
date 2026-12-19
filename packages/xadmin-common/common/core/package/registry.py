@@ -13,7 +13,7 @@ from typing import Any
 from common.settings_contract import kernel_required_setting
 from common.utils import get_logger
 
-from .assembly import official_manifest_files
+from .assembly import OFFICIAL_PACKAGE_IDS, official_manifest_files
 from .manifest import (
     MANIFEST_FILENAME,
     PACKAGE_ENTRY_POINT_GROUP,
@@ -192,6 +192,8 @@ def _discover_official_packages(
             continue
         manifest = _try_load(path)
         if manifest is None:
+            continue
+        if manifest.id not in OFFICIAL_PACKAGE_IDS:
             continue
         app_labels = set(manifest.backend.apps)
         if manifest.id in covered_apps or app_labels & covered_apps:

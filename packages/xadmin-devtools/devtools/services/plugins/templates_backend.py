@@ -17,7 +17,7 @@ APPS_TEMPLATE = '''\
 
 装配链：宿主 ``config.yml`` 的 ``XADMIN_APPS`` 追加 ``$package`` 后，
 ``server/settings/apps.py::build_installed_apps`` 把它装配进 INSTALLED_APPS；
-``config.py::URLPATTERNS`` 的路由随之自动注入，``modules.py`` 的模块声明自动进入清单。
+``config.py::URLPATTERNS`` 的路由随之自动注入，``xadmin.json`` 的 ``modules`` 声明自动进入清单。
 
 需要精确控制注入时序（如内核契约注入）时写在 ``ready()`` 里：它先于
 ``common.apps.CommonConfig.ready()`` 执行，注入即刻生效。
@@ -54,33 +54,6 @@ URLPATTERNS = [
 
 # 请求白名单（正则，免登录可访问）：本插件无匿名端点
 PERMISSION_WHITE_REURL: list[str] = []
-'''
-
-MODULES_TEMPLATE = '''\
-#!/usr/bin/env python
-# -*- coding:utf-8 -*-
-"""功能模块声明（二开扩展点）：包内提供 ``MODULES`` 元组即随安装自动进入模块清单。
-
-发现路径：``common/core/modules/registry.py::discovered_modules`` 遍历已安装 app 的
-``{app}.modules``，读取模块级 ``MODULES``；导入失败只告警跳过（扩展点故障不拖垮内核启动）。
-
-声明进入清单后与内置模块同待遇：发行预设（core / standard / full）按 ``level``
-决定默认开关；六层裁剪（请求 404 / WS 4404 / 菜单权限点隐藏 / 任务跳过 / 种子过滤 /
-缓存失效）统一生效；``depends`` 未满足时启动期 fail-fast。
-"""
-
-$imports
-
-MODULES = (
-    ModuleSpec(
-        "$module_id",
-        "$display_name",
-        OPTIONAL,
-        # 菜单根 name（与 seeds/menu.json 的页面菜单 name 一致）：覆盖其全部后代菜单与权限点
-        menus=("$component",),
-        note="$display_name 插件（optional：仅 full 预设默认开启）",
-    ),
-)
 '''
 
 MODELS_TEMPLATE = '''\
@@ -225,7 +198,7 @@ URLS_TEMPLATE = '''\
 """插件路由表：由 ``config.py::URLPATTERNS`` 经宿主总路由自动注入。
 
 路径前缀 ``api/<插件 id>/`` 与内核一致，同时是模块裁剪的拦截面
-（``modules.py`` 未声明 ``routes`` 时按 ``URLPATTERNS`` 前缀推导）。
+（``xadmin.json`` 的 ``modules`` 未声明 ``routes`` 时按 ``URLPATTERNS`` 前缀推导）。
 """
 
 $imports

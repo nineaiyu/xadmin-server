@@ -173,6 +173,7 @@ def invoke_lifecycle_callback(
     policy: SandboxPolicy,
     args: Sequence[Any] | None = None,
     adapt_arity: bool = True,
+    cleanup: bool = False,
 ) -> SandboxResult | None:
     """按源码在子进程执行插件回调；无入口文件 / 无对应回调返回 ``None``。"""
 
@@ -195,6 +196,7 @@ def invoke_lifecycle_callback(
         module_root=str(root),
         args=call_args,
         adapt_arity=adapt_arity,
+        cleanup=cleanup,
     )
 
 
