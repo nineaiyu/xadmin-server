@@ -62,7 +62,8 @@
 | 前端开发（xadmin-client） | 页面 / E2E / 契约入口见 [xadmin-client/docs/README.md](https://github.com/nineaiyu/xadmin-client/blob/dev/docs/README.md)；页面写法见 [recipes.md](guide/recipes.md) R9–R14 / R22、[handbook-frontend.md](architecture/handbook-frontend.md) |
 | **故障排查 FAQ** | [guide/troubleshooting.md](guide/troubleshooting.md)：登录 / 容器 / 权限 / 模块裁剪 / CSP / 时区等高频现象 → 原因与处置（运维故障清册见 [ops/runbook.md](ops/runbook.md)，静默失效坑见 [dev-pitfalls.md](dev-pitfalls.md)） |
 | **升级常见问题** | [guide/upgrade-faq.md](guide/upgrade-faq.md)：升级前后最常问 / 易错（判定与流程权威口径见 [ops/upgrade-stock.md](ops/upgrade-stock.md)、[ops/deployment-upgrade.md](ops/deployment-upgrade.md)） |
-| **AI 施工手册** | [ai-dev-playbook.md](ai-dev-playbook.md)：AI 编码代理（及人）的通用开工协议——8 类任务（列表页 / 接口权限 / 表单弹层 / 模型迁移 / 新 app / 缺陷修复 / 重构性能 / 依赖升级）各自的必读文档、样例路径、施工步骤、门禁命令与完成判据；任何 AI 工具通用，Qoder 用户可经 `/xadmin-dev-playbook` 技能自动加载 |
+| **AI 施工手册** | [ai-dev-playbook.md](ai-dev-playbook.md)：AI 编码代理（及人）的通用开工协议——8 类任务（列表页 / 接口权限 / 表单弹层 / 模型迁移 / 新 app / 缺陷修复 / 重构性能 / 依赖升级）各自的必读文档、样例路径、施工步骤、门禁命令与完成判据；与工具无关，任何支持 `.agents/skills/` 的编码代理均可按任务自动加载 |
+| **AI 编程技能（通用 skill）** | [../.agents/skills/README.md](../.agents/skills/README.md)：按任务组织的通用技能目录——开发 / 后端 / 前端 / 插件开发 / 启动审查 / 排障 / 部署 / 平台发版 / PyPI / npm / installer 十一类 skill，含触发条件、规则入口、流程、证据与停止条件；规范源随服务端仓库版本化，工作区根 `.agents/skills/` 为 `--sync` 生成的只读镜像 |
 | **AI 平台启用与运维** | [guide/ai-platform.md](guide/ai-platform.md)：AI 助手 / 知识库 / MCP 的启用步骤、文档格式与索引重建、MCP 令牌 scope、流式与取消、自检清单与排障表 |
 
 ## 三、部署与运维（ops/）
@@ -81,6 +82,7 @@
 | [ops/log-archive.md](ops/log-archive.md) | 审计日志冷归档（归档水位驱动清理 / 离线恢复查询 / 校验与演练） |
 | [ops/storage.md](ops/storage.md) | 文件存储后端：声明式可插拔（local / S3）+ 搬迁校验命令 + health 探针 + 排障 |
 | [ops/kernel-release.md](ops/kernel-release.md) | 内核分发包（xadmin-common）发布渠道与版本策略：私有源接入 / 发版流程 / 宿主升级与回滚 |
+| [ops/release-channels.md](ops/release-channels.md) | **全部对外发布通道的唯一明细矩阵**：平台镜像 / installer / docs / PyPI / npm / 基础镜像的版本源、tag、触发、顺序、凭据入口与新增通道强制清单 |
 | [ops/workspace-health.md](ops/workspace-health.md) | 工作区级跨仓一致性健康报告：五个同源面（CSP / 权限种子 / 契约 schema / 词条 / 版本矩阵）+ 门禁聚合的只读校验、退出码与周报 CI |
 | [ops/observability.md](ops/observability.md) | 可观测性与 SLO（指标 / 告警分级 / 追踪评估；历史演练记录已清理） |
 | [ops/monitoring-stack.md](ops/monitoring-stack.md) | 监控参考栈（Prometheus + Grafana + blackbox + 告警桥接 + systemd 单元） |

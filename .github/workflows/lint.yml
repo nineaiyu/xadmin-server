@@ -241,6 +241,29 @@ jobs:
         # 防单篇文档巨型化：单篇 >40 KB 新增即失败；只读归档目录前缀豁免、单篇豁免只减不增
         run: python scripts/check_doc_size.py
 
+  ai-skills:
+    name: AI skills gate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+
+      - name: Validate AI skills and workspace mirror
+        # 规范源在 .agents/skills/；同一工作区检出时校验工作区根只读镜像无漂移（单仓检出自动跳过）
+        run: python scripts/check_ai_skills.py
+
+      - name: Validate release channel matrix
+        # 发布型 workflow / tag 前缀 / 发布 skill / 五仓事实卡均不得漏登记（单仓检出跳过兄弟仓）
+        run: python scripts/check_release_channels.py
+
+      - name: Validate AGENTS guide budgets and links
+        # 常驻入口只留路由 / 红线；体量、必需链接、skill 路由与相对链接可达（单仓检出跳过兄弟仓）
+        run: python scripts/check_agent_guides.py
+
   kernel-package:
     name: Kernel package (version / build)
     runs-on: ubuntu-latest

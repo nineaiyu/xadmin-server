@@ -1,11 +1,11 @@
 # AI 施工手册（任务级开工指引）
 
-> 面向所有 AI 编码代理（Qoder / Cursor / Claude Code / CLI 等）以及人类开发者的**任务级施工图**：
+> 面向所有 AI 编码代理（Cursor / Claude Code / Codex / CLI 等）以及人类开发者的**任务级施工图**：
 > 按任务类型取对应章节，每节给「必读 → 样例 → 步骤 → 门禁 → 完成判据」。
 >
 > **定位**：工作区根 `AGENTS.md` 与各仓 `AGENTS.md` 是「在这个仓库里该怎么做」的规则，
 > 本手册是「这类活具体怎么干」的施工说明。规则细节不在这里复制——冲突时以 AGENTS.md
-> 与代码为准，并回写本手册。Qoder 用户可用 `/xadmin-dev-playbook` 技能自动加载本手册。
+> 与代码为准，并回写本手册。按任务选择 `.agents/skills/` 下的通用 skill 即可获得规则入口与完成判据。
 
 ## 任务路由表
 
@@ -15,7 +15,8 @@
 | 新增接口 / `@action` / 集成端点 | [§二](#二新增接口--权限点viewset-action) | `docs/guide/framework-cookbook.md` |
 | 表单 / 弹层 / 前端组件 | [§三](#三新增表单--弹层--前端组件) | `docs/architecture/component-handbook.md` §六 |
 | 模型 / 迁移 / 种子 / 字典 | [§四](#四模型变更--迁移--种子) | `docs/guide/recipes.md` R1 |
-| 新增 app / 模块 / 二开插件 | [§五](#五新增-app--模块) | `docs/guide/first-module-30min.md` |
+| 新增 app / 模块 | [§五](#五新增-app--模块) | `docs/guide/first-module-30min.md` |
+| 二开插件 / runtime 扩展 | [§五](#五新增-app--模块)；先加载 `xadmin-plugin-dev` | `docs/guide/plugin-quickstart.md` |
 | 修 bug / 回归 / 静默失效 | [§六](#六缺陷修复) | `docs/dev-pitfalls.md` |
 | 重构 / 拆分 / 性能优化 / UI 一致性 | [§七](#七重构--拆分--性能优化) | `docs/architecture/framework-cookbook.md` |
 | 依赖 / 运行时版本升级 | [§八](#八依赖升级--版本窗口) | `docs/plans/触发制任务清单-长期.md` §四 |
@@ -170,7 +171,7 @@ pnpm check:contract && pnpm check:contract-usage && pnpm check:openapi-types && 
 **适用**：新增 / 修改弹窗表单、抽屉、常驻面板、可复用组件。
 
 **必读**：`docs/architecture/component-handbook.md` §六（表单选型判定）、
-`docs/guide/recipes.md` R10 / R12、`xadmin-client/AGENTS.md` §三 / §五
+`docs/guide/recipes.md` R10 / R12、`xadmin-client/AGENTS.md`（前端红线）
 （客户端仓库）、`src/components/README.md`（客户端组件三范式）。
 
 **施工步骤**：
@@ -251,11 +252,13 @@ python scripts/check_cache_keys.py --strict            # 动了缓存才需要
 
 ## 五、新增 app / 模块
 
-**适用**：新增业务 app、可裁剪模块、二开插件。
+**适用**：新增业务 app、可裁剪模块、二开插件。二开插件先加载 `xadmin-plugin-dev`，
+按 `plugin-quickstart.md` / `plugin-15min.md` 的插件通道走，不把插件混进宿主 app 的改动面。
 
 **必读**：`docs/guide/first-module-30min.md`（生成器主线）、
 `docs/architecture/模块化与功能裁剪.md`（六层裁剪）、
-`docs/guide/plugin-development.md`（二开插件）、
+`docs/guide/plugin-quickstart.md`（插件三步接入）、`docs/guide/plugin-15min.md`（完整插件主线）、
+`docs/guide/plugin-development.md`（插件机制与边界）、
 `docs/plans/应用级种子拆分执行计划-2026.10.md`（种子归属）。
 
 **施工步骤**：

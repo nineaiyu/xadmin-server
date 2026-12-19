@@ -77,7 +77,7 @@ def test_console_script_declared_only_by_cli_package():
 def test_cli_package_depends_on_devtools_workspace_member():
     project = _member_pyproject(CLI_PYPROJECT)["project"]
     assert project["name"] == "xadmin-cli"
-    assert "xadmin-devtools" in project["dependencies"]
+    assert "xadmin-devtools>=1.0.0,<2" in project["dependencies"]
     wheel_packages = _member_pyproject(CLI_PYPROJECT)["tool"]["hatch"]["build"]["targets"]["wheel"]["packages"]
     assert wheel_packages == ["xadmin_cli"]
 
@@ -140,7 +140,7 @@ def test_wheel_is_lightweight_and_exposes_entry_point(built_wheel):
     )
     assert re.search(r"^Name: xadmin-cli$", metadata, re.MULTILINE)
     assert re.search(r"^Version: 1\.0\.0$", metadata, re.MULTILINE)
-    assert re.search(r"^Requires-Dist: xadmin-devtools$", metadata, re.MULTILINE)
+    assert re.search(r"^Requires-Dist: xadmin-devtools<2,>=1\.0\.0$", metadata, re.MULTILINE)
     assert "[console_scripts]" in entry_points
     assert f"xadmin = {EXPECTED_SCRIPT}" in entry_points
 

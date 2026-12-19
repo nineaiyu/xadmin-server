@@ -203,6 +203,19 @@ class TestCiWiring:
         )
         assert "缺少 KERNEL_PUBLISH_URL secret" in text, "发布 workflow 未对缺失凭据 fail-fast"
 
+    def test_publish_workflow_enforces_common_release_tag(self):
+        text = PUBLISH_WORKFLOW.read_text(encoding="utf-8")
+        tag_start = text.index("name: Enforce release tag")
+        tag_end = text.index("name: Validate publish configuration")
+        tag_step = text[tag_start:tag_end]
+        assert "if: ${{ !inputs.dry_run }}" in tag_step, "tag 门禁只拦真实发布，dry-run 在任意分支可演练"
+        assert "GITHUB_REF_TYPE: ${{ github.ref_type }}" in tag_step
+        assert "GITHUB_REF_NAME: ${{ github.ref_name }}" in tag_step
+        assert "scripts/release_pypi_package.py check-tag" in tag_step
+        assert "--package xadmin-common" in tag_step and "--tag-prefix common-v" in tag_step
+        assert "common-v${{ steps.version.outputs.version }}" in text, "Release tag 应为 common-v<版本>"
+        assert tag_start < text.index("name: Upload to private index"), "tag 门禁必须先于上传步骤"
+
 
 class TestSupplyChainWiring:
     """发布流水线的 SBOM 与构建溯源接线守护（仅 release 流水线，不进 PR 门禁）。"""

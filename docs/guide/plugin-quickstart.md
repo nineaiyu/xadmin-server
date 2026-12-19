@@ -182,7 +182,7 @@ uv run python manage.py xadmin runtime health --json                      # ok=t
 uv run python manage.py xadmin package list --json                        # 路线 A：registered=true
 uv run python manage.py doctor --plugin my_notes                          # 路线 A：插件自检
 uv run python manage.py sync_menu_permissions --dry-run                   # 路线 A：期望「缺口 0 条」
-uv run pytest plugins/my-notes/tests -q                                   # 骨架自带冒烟
+uv run pytest plugins/my-notes/my_notes/tests -q                          # 骨架自带冒烟
 ```
 
 ## 二、模板选择矩阵

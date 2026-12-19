@@ -41,6 +41,7 @@ GATES = [
     Gate("doc-facts", "xadmin-server", [sys.executable, "scripts/check_doc_facts.py"]),
     Gate("doc-index", "xadmin-server", [sys.executable, "scripts/check_doc_index.py"]),
     Gate("doc-paths", "xadmin-server", [sys.executable, "scripts/check_doc_paths.py"]),
+    Gate("ai-skills", "xadmin-server", [sys.executable, "scripts/check_ai_skills.py"]),
     Gate("tutorial-mirror", "xadmin-server", [sys.executable, "scripts/check_tutorial_mirror.py"]),
     Gate("cache-keys", "xadmin-server", [sys.executable, "scripts/check_cache_keys.py", "--strict"]),
     Gate("docs-site-nav", "xadmin-server", [sys.executable, "scripts/check_docs_site_nav.py"]),

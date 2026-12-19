@@ -14,7 +14,8 @@ version = "1.0.0"
 description = "xadmin 统一 CLI（xadmin 命令）独立分发入口包"
 requires-python = ">=3.14"
 dependencies = [
-    "xadmin-devtools",
+    # 内部依赖下界对齐当前 devtools 版本（1.0.0），上界锁定到下一主版本
+    "xadmin-devtools>=1.0.0,<2",
 ]
 
 [project.scripts]

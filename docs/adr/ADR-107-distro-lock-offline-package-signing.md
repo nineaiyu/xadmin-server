@@ -75,7 +75,7 @@ signature.ed25519       # 可选：Ed25519(checksums.txt 原始字节) 的 base6
   - 所有安装/升级/卸载/回滚写审计日志（操作者、包 id/版本、变更前后状态、迁移清单）。
 - 分发口径：后端镜像按锁安装对应 Python 包，前端按锁构建 bundled 模块；离线介质同时可携带
   `.xadminpkg`（wheel + 前端 bundle + 清单 + 签名 + 依赖闭包）；不做公共插件市场/在线交易。
-- 既有镜像链路约束不变（五仓构建顺序、`provenance: false`、版本号同步面见根 AGENTS.md §十）。
+- 既有镜像链路约束不变（五仓构建顺序、`provenance: false`、版本号同步面见工作区根 `AGENTS.md` 与 `docs/ops/release-channels.md`）。
 
 ## 三、后果
 

@@ -1,143 +1,31 @@
 name: Publish xadmin-cli
 
-# 独立 CLI 分发入口包（xadmin-cli ↔ xadmin_cli）上传私有源。默认 dry_run=true：
-# 只做版本一致性校验、uv build 与 wheel 内容校验，不上传；真上传需仓库 secrets
-# XADMIN_CLI_PUBLISH_URL 与 XADMIN_CLI_PUBLISH_TOKEN（映射 UV_PUBLISH_TOKEN），缺失即 fail-fast。
-# 供应链：解包 wheel 生成 CycloneDX SBOM（与内核分发包发布流水线同口径）。
+# xadmin-cli 独立入口保留为薄包装：实际版本校验、tag 门禁、构建/产物校验、SBOM、构建溯源、
+# 上传与 Release 统一走 publish-pypi.yml（package 固定 xadmin-cli），避免复制多份相似 YAML。
+# 真实发布必须从专属 tag xadmin-cli-vX.Y.Z 触发；默认 dry_run=true，任意分支可演练。
+# 凭据：XADMIN_CLI_PUBLISH_URL / XADMIN_CLI_PUBLISH_TOKEN；缺失时真实发布 fail-fast。
 on:
   workflow_dispatch:
     inputs:
       dry_run:
-        description: "只做 dry-run（校验 + 构建 + SBOM，不上传）"
+        description: "只做 dry-run（校验 + 构建 + SBOM + 溯源，不上传、不建 Release）"
         type: boolean
         default: true
 
 permissions:
-  contents: read
+  contents: write
+  id-token: write
+  attestations: write
 
 jobs:
   publish:
     name: Publish xadmin-cli
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Set up Python
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.14"
-
-      - name: Install uv
-        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-
-      - name: Check version consistency
-        # 分发元数据（packages/xadmin-cli/pyproject.toml）与入口包 __version__ 必须一致
-        run: |
-          python - <<'PY'
-          import re
-          import tomllib
-          from pathlib import Path
-
-          pyproject = tomllib.loads(Path("packages/xadmin-cli/pyproject.toml").read_text(encoding="utf-8"))
-          version = str(pyproject["project"]["version"]).strip()
-          init_text = Path("packages/xadmin-cli/xadmin_cli/__init__.py").read_text(encoding="utf-8")
-          matched = re.search(r'^__version__\s*=\s*"([^"]+)"', init_text, re.MULTILINE)
-          if not matched:
-              raise SystemExit("xadmin_cli/__init__.py 缺少 __version__ 声明")
-          if matched.group(1).strip() != version:
-              raise SystemExit(f"版本不一致：pyproject={version} __init__={matched.group(1).strip()}")
-          print(f"xadmin-cli 版本一致：{version}")
-          PY
-
-      - name: Build xadmin-cli artifacts
-        run: uv build --package xadmin-cli --out-dir dist-cli
-
-      - name: Verify wheel content
-        # wheel 只含 xadmin_cli 入口包本体，不得混入宿主 server/ 或业务 app / devtools 实现
-        run: |
-          python - <<'PY'
-          import re
-          import tomllib
-          import zipfile
-          from pathlib import Path
-
-          version = str(tomllib.loads(Path("packages/xadmin-cli/pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]).strip()
-          wheels = sorted(Path("dist-cli").glob("xadmin_cli-*.whl"))
-          if not wheels:
-              raise SystemExit("未找到 xadmin_cli wheel 产物")
-          required = (
-              "xadmin_cli/__init__.py",
-              "xadmin_cli/__main__.py",
-              "xadmin_cli/entrypoint.py",
-              "xadmin_cli/minimal_settings.py",
-          )
-          forbidden = (
-              "server/", "system/", "devtools/", "approval/", "dataset/", "ai/", "message/",
-              "identity/", "audit/", "file/", "task/", "integrations/", "demo/", "demo_seed/",
-              "notifications/", "mfa/", "captcha/", "settings/", "open_platform/",
-          )
-          problems = []
-          with zipfile.ZipFile(wheels[-1]) as archive:
-              names = archive.namelist()
-              metadata_name = next((name for name in names if name.endswith(".dist-info/METADATA")), None)
-              if metadata_name is None:
-                  problems.append("wheel 缺少 .dist-info/METADATA")
-              else:
-                  metadata = archive.read(metadata_name).decode("utf-8")
-                  if f"Name: xadmin-cli" not in metadata:
-                      problems.append("wheel 元数据分发名不是 xadmin-cli")
-                  if not re.search(rf"^Version: {re.escape(version)}$", metadata, re.MULTILINE):
-                      problems.append(f"wheel 元数据版本不是 {version}")
-              entry_points = next((name for name in names if name.endswith(".dist-info/entry_points.txt")), None)
-              if entry_points is None or "xadmin = xadmin_cli.entrypoint:main" not in archive.read(entry_points).decode("utf-8"):
-                  problems.append("wheel 缺少 xadmin console script 入口声明")
-              for item in required:
-                  if item not in names:
-                      problems.append(f"wheel 缺少 {item}")
-              for name in names:
-                  if name.startswith(forbidden):
-                      problems.append(f"wheel 混入宿主/业务内容：{name}")
-          print(f"校验产物：{wheels[-1].name}（{len(wheels[-1].read_bytes())} bytes）")
-          if problems:
-              raise SystemExit("wheel 内容校验失败：\n  - " + "\n  - ".join(problems))
-          print("wheel 内容与元数据校验通过")
-          PY
-
-      - name: Unpack distribution for SBOM
-        run: |
-          mkdir -p sbom/unpacked
-          python -m zipfile -e dist-cli/xadmin_cli-*.whl sbom/unpacked/
-
-      - name: Generate SBOM (CycloneDX)
-        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
-        with:
-          path: sbom/unpacked
-          format: cyclonedx-json
-          output-file: sbom/sbom-xadmin-cli.cdx.json
-          upload-artifact: false
-          upload-release-assets: false
-
-      - name: Validate publish configuration
-        if: ${{ !inputs.dry_run }}
-        env:
-          XADMIN_CLI_PUBLISH_URL: ${{ secrets.XADMIN_CLI_PUBLISH_URL }}
-          UV_PUBLISH_TOKEN: ${{ secrets.XADMIN_CLI_PUBLISH_TOKEN }}
-        run: |
-          test -n "$XADMIN_CLI_PUBLISH_URL" || { echo "::error::缺少 XADMIN_CLI_PUBLISH_URL secret（xadmin-cli 上传端点）"; exit 1; }
-          test -n "$UV_PUBLISH_TOKEN" || { echo "::error::缺少 XADMIN_CLI_PUBLISH_TOKEN secret（xadmin-cli 上传凭据）"; exit 1; }
-
-      - name: Upload to private index
-        if: ${{ !inputs.dry_run }}
-        env:
-          XADMIN_CLI_PUBLISH_URL: ${{ secrets.XADMIN_CLI_PUBLISH_URL }}
-          UV_PUBLISH_TOKEN: ${{ secrets.XADMIN_CLI_PUBLISH_TOKEN }}
-        run: >-
-          uv publish
-          dist-cli/*.whl dist-cli/*.tar.gz
-          --publish-url "$XADMIN_CLI_PUBLISH_URL"
-          --check-url "$XADMIN_CLI_PUBLISH_URL"
-
-      - name: Dry-run summary
-        if: ${{ inputs.dry_run }}
-        run: |
-          echo "dry-run 完成（未上传）：dist-cli/ 与 sbom/sbom-xadmin-cli.cdx.json 已生成；确认无误后以 dry_run=false 触发真上传"
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    uses: ./.github/workflows/publish-pypi.yml
+    with:
+      package: xadmin-cli
+      dry_run: ${{ inputs.dry_run }}
+    secrets: inherit

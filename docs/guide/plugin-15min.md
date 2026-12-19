@@ -196,8 +196,7 @@ class MyNote(DbAuditModel):
 
 ```bash
 python manage.py generate_crud my_notes.MyNote --plugin my_notes
-# 插件尚未装进 XADMIN_APPS（模型取不到）时改用路径：
-python manage.py generate_crud my_notes.MyNote --plugin-path plugins/my-notes
+# --plugin-path 只定位清单；模型须先 install + 重启注册（见下方“前置”）
 ```
 
 - **前置**：目标模型必须已在 `INSTALLED_APPS`（即插件已进 `XADMIN_APPS`）。否则报
@@ -269,12 +268,12 @@ const { api, auth, tableRef } = useMyNotes();
 
 需要弹层 / 只读表格时继续用同一入口：`addDialog` / `addDrawer`（命令式弹层）、
 `DataTable`（只读或弹窗内表格）。三者的选型与红线见
-[recipes.md](recipes.md) R12 与前端仓 `AGENTS.md` §三。
+[recipes.md](recipes.md) R12 与前端仓 `AGENTS.md`（前端红线）。
 
 ### 第 5 步：测试 / 自检 / 重启（约 2 分钟）
 
 ```bash
-uv run pytest plugins/my-notes/tests -q           # 骨架自带冒烟（清单 / 种子 / 结构）
+uv run pytest plugins/my-notes/my_notes/tests -q   # 骨架自带冒烟（清单 / 种子 / 结构）
 python manage.py xadmin package list                      # 列出可发现插件与注册状态（--json 机器可读）
 python manage.py doctor --plugin my_notes         # 插件自检（检查项见本节下文）
 python manage.py sync_menu_permissions --dry-run  # 期望「缺口 0 条」
@@ -445,7 +444,7 @@ docker restart xadmin-server xadmin-celery-worker xadmin-celery-heavy xadmin-cel
 | doctor：`迁移未应用：<app>（插件自有表不存在，接口会 500）` | 忘了建表 | `python manage.py migrate <app>` |
 | doctor：`插件未提供 seeds/ 目录` / `seeds/ 缺少 manifest.json` | 静态种子三件套缺失，菜单与权限点不入库 | 补 `seeds/manifest.json` + `menu.json` + `menumeta.json`，再 `load_init_json` |
 | 接口 403（非超管），超管正常 | 权限点没入库（**新增 action 只写代码不算完**） | `python manage.py sync_menu_permissions --update-seed` → `python manage.py load_init_json` → `sync_menu_permissions --dry-run` 确认缺口 0 |
-| `未找到模型 my_notes.MyNote（模型需已注册在 INSTALLED_APPS）` | `generate_crud` 时插件还没进 `XADMIN_APPS` / 进程未读到新配置 | 先完成 `xadmin package install` + 重启；或改用 `--plugin-path <插件根>` |
+| `未找到模型 my_notes.MyNote（模型需已注册在 INSTALLED_APPS）` | `generate_crud` 时插件还没进 `XADMIN_APPS` / 进程未读到新配置 | 先完成 `xadmin package install` + 重启；`--plugin-path` 不解析未注册模型 |
 | 页面白屏 / 菜单点了没反应（前端断链） | `defineOptions({ name })`、菜单种子 `component`、权限点后缀三者不一致 | `pnpm check:menu-components` 定位；让组件名 / `component` 统一到 `extensions/my-notes/index` 这一套 |
 | 菜单出现但列表空、单元格空白 | ViewSet 没混入 `SearchFieldsAction` / `SearchColumnsAction` 或序列化器缺 `table_fields` | 按 [plugin-development.md](plugin-development.md) 与元数据协议补声明 |
 | 停用模块后接口 / WS 仍可用 | `xadmin.json` 的 `modules`（或 `modules.py`）未声明 `routes` / `ws_routes`（WS 是「声明即拦截」） | 补声明后重启进程（见 [模块化与功能裁剪](../architecture/模块化与功能裁剪.md)） |
@@ -469,7 +468,7 @@ docker restart xadmin-server xadmin-celery-worker xadmin-celery-heavy xadmin-cel
 5. **自检与回滚**：
    ```bash
    python manage.py doctor --plugin <id>     # 插件自检：清单 / 注册 / 迁移 / 可导入为失败项
-   uv run pytest plugins/my-notes/tests -q
+   uv run pytest plugins/my-notes/my_notes/tests -q
    ```
    回滚 = 从 `config.yml` 的 `XADMIN_APPS` 移除该 app 并重启（路由 / WS / 周期任务 / 种子
    一并下线，**插件表与数据默认保留**，重新登记即可继续用）；确需清库再

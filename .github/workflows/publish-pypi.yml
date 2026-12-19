@@ -1,0 +1,140 @@
+name: Publish PyPI package
+
+# xadmin-devtools / xadmin-cli / xadmin-io 的统一发布流水线（`workflow_dispatch` 选择包，
+# 也可被 publish-xadmin-cli.yml 之类的薄包装经 workflow_call 调用）。
+# 默认 dry_run=true：只在任意分支做版本校验、构建、产物校验、SBOM 与构建溯源，不上传/不建 Release。
+# 真实发布（dry_run=false）必须从专属 tag 触发且 tag 名严格等于 <prefix><version>：
+#   xadmin-devtools -> xadmin-devtools-vX.Y.Z；xadmin-cli -> xadmin-cli-vX.Y.Z；
+#   xadmin-io -> xadmin-io-vX.Y.Z；xadmin-common 由 publish-kernel.yml 校验 common-vX.Y.Z。
+# 凭据来自仓库 secrets（devtools/cli/io 各自 XADMIN_*_PUBLISH_URL / XADMIN_*_PUBLISH_TOKEN），
+# 缺失即 fail-fast；上传端点与凭据经环境变量传入发布脚本，不写死任何真实 token。
+on:
+  workflow_dispatch:
+    inputs:
+      package:
+        description: "要发布的 PyPI 独立分发包"
+        type: choice
+        options:
+          - xadmin-devtools
+          - xadmin-cli
+          - xadmin-io
+        default: xadmin-devtools
+      dry_run:
+        description: "只做 dry-run（校验 + 构建 + SBOM + 溯源，不上传、不建 Release）"
+        type: boolean
+        default: true
+  workflow_call:
+    inputs:
+      package:
+        description: "要发布的 PyPI 独立分发包"
+        required: true
+        type: string
+      dry_run:
+        description: "只做 dry-run（不上传、不建 Release）"
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+  id-token: write
+  attestations: write
+
+jobs:
+  publish:
+    name: Publish ${{ inputs.package }}
+    runs-on: ubuntu-latest
+    env:
+      PACKAGE: ${{ inputs.package }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+
+      - name: Check version consistency
+        # pyproject 静态版本 == 包内版本事实源；内部依赖区间必须带上下界并与产物一致
+        run: python scripts/release_pypi_package.py check --package "$PACKAGE"
+
+      - name: Read package metadata
+        id: meta
+        run: python scripts/release_pypi_package.py meta --package "$PACKAGE" >> "$GITHUB_OUTPUT"
+
+      - name: Enforce release tag
+        # 真实发布只允许专属 tag（如 xadmin-cli-v1.0.0）；dry-run 在任意分支可演练。
+        # 脚本按固定映射校验 github.ref_type == tag 且 github.ref_name == <prefix><version>。
+        if: ${{ !inputs.dry_run }}
+        env:
+          GITHUB_REF_TYPE: ${{ github.ref_type }}
+          GITHUB_REF_NAME: ${{ github.ref_name }}
+        run: python scripts/release_pypi_package.py check-tag --package "$PACKAGE"
+
+      - name: Validate publish configuration
+        if: ${{ !inputs.dry_run }}
+        env:
+          XADMIN_PYPI_PUBLISH_URL: ${{ inputs.package == 'xadmin-devtools' && secrets.XADMIN_DEVTOOLS_PUBLISH_URL || inputs.package == 'xadmin-cli' && secrets.XADMIN_CLI_PUBLISH_URL || inputs.package == 'xadmin-io' && secrets.XADMIN_IO_PUBLISH_URL || '' }}
+          UV_PUBLISH_TOKEN: ${{ inputs.package == 'xadmin-devtools' && secrets.XADMIN_DEVTOOLS_PUBLISH_TOKEN || inputs.package == 'xadmin-cli' && secrets.XADMIN_CLI_PUBLISH_TOKEN || inputs.package == 'xadmin-io' && secrets.XADMIN_IO_PUBLISH_TOKEN || '' }}
+        run: |
+          test -n "$XADMIN_PYPI_PUBLISH_URL" || { echo "::error::缺少 $PACKAGE 的发布地址 secret（devtools/cli/io 分别使用 XADMIN_DEVTOOLS/XADMIN_CLI/XADMIN_IO_PUBLISH_URL）"; exit 1; }
+          test -n "$UV_PUBLISH_TOKEN" || { echo "::error::缺少 $PACKAGE 的发布凭据 secret（devtools/cli/io 分别使用 XADMIN_DEVTOOLS/XADMIN_CLI/XADMIN_IO_PUBLISH_TOKEN）"; exit 1; }
+          python scripts/release_pypi_package.py check-config --package "$PACKAGE" --upload
+
+      - name: Build and verify artifacts
+        # 只接受当前版本 wheel/sdist；旧版本、错包或混入非本包内容会直接失败
+        run: python scripts/release_pypi_package.py build --package "$PACKAGE" --out-dir dist
+
+      - name: Unpack distribution for SBOM
+        # wheel 是 zip 分发包，扫描器（syft）经 .dist-info/METADATA 识别分发包本体及其声明的依赖
+        run: |
+          mkdir -p sbom/unpacked
+          python -m zipfile -e dist/*.whl sbom/unpacked/
+
+      - name: Generate SBOM (CycloneDX)
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          path: sbom/unpacked
+          format: cyclonedx-json
+          output-file: sbom/sbom-${{ inputs.package }}.cdx.json
+          upload-artifact: false
+          upload-release-assets: false
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            dist/*.whl
+            dist/*.tar.gz
+
+      - name: Upload to private index
+        if: ${{ !inputs.dry_run }}
+        env:
+          XADMIN_PYPI_PUBLISH_URL: ${{ inputs.package == 'xadmin-devtools' && secrets.XADMIN_DEVTOOLS_PUBLISH_URL || inputs.package == 'xadmin-cli' && secrets.XADMIN_CLI_PUBLISH_URL || inputs.package == 'xadmin-io' && secrets.XADMIN_IO_PUBLISH_URL || '' }}
+          UV_PUBLISH_TOKEN: ${{ inputs.package == 'xadmin-devtools' && secrets.XADMIN_DEVTOOLS_PUBLISH_TOKEN || inputs.package == 'xadmin-cli' && secrets.XADMIN_CLI_PUBLISH_TOKEN || inputs.package == 'xadmin-io' && secrets.XADMIN_IO_PUBLISH_TOKEN || '' }}
+        run: python scripts/release_pypi_package.py publish --package "$PACKAGE" --out-dir dist --upload
+
+      - name: Create package release
+        # 和内核 Release 一样必须 prerelease：installer 用 releases/latest 取平台版本，
+        # PyPI 独立包 Release 不能进入 latest；dry-run 不建 Release，避免污染发布记录。
+        if: ${{ inputs.dry_run == false }}
+        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          prerelease: true
+          files: |
+            dist/*.whl
+            dist/*.tar.gz
+            sbom/sbom-${{ inputs.package }}.cdx.json
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Dry-run summary
+        if: ${{ inputs.dry_run }}
+        run: |
+          echo "dry-run 完成（未上传、未建 Release）：$PACKAGE ${{ steps.meta.outputs.version }}"
+          echo "产物：dist/；SBOM：sbom/sbom-${{ inputs.package }}.cdx.json；专属 tag：${{ steps.meta.outputs.tag }}"
+          echo "真实发布必须在该专属 tag 上以 dry_run=false 触发，由 check-tag 强制校验 tag 名与版本"

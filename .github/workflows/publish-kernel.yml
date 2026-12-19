@@ -2,6 +2,8 @@ name: Publish kernel package
 
 # 内核分发包（xadmin-common）上传私有源。渠道形态、版本策略与宿主升级口径见
 # docs/ops/kernel-release.md；日常「版本一致 + 产物内容」校验在 lint.yml 的 kernel-package job。
+# 真实发布（dry_run=false）必须从专属 tag `common-vX.Y.Z` 触发（github.ref_type=tag 且
+# ref_name 严格等于脚本校验的 tag）；普通分支只能 dry-run；凭据缺失时真实发布 fail-fast。
 #
 # 供应链：为构建产物生成 CycloneDX SBOM 与 GitHub 构建溯源（SLSA build provenance），
 # 真上传时另建 GitHub Release（prerelease，附 SBOM 与 wheel/sdist）供消费方验证，见文档 §六。
@@ -22,10 +24,6 @@ jobs:
       contents: write
       id-token: write
       attestations: write
-    env:
-      # 私有源上传端点与凭据（仓库 secrets；缺失即 fail-fast，不静默跳过）
-      XADMIN_COMMON_PUBLISH_URL: ${{ secrets.KERNEL_PUBLISH_URL }}
-      UV_PUBLISH_TOKEN: ${{ secrets.KERNEL_PUBLISH_TOKEN }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -37,7 +35,20 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
 
+      - name: Enforce release tag
+        # 真实发布只允许专属 tag common-v<版本>；dry-run 在任意分支可演练。
+        if: ${{ !inputs.dry_run }}
+        env:
+          GITHUB_REF_TYPE: ${{ github.ref_type }}
+          GITHUB_REF_NAME: ${{ github.ref_name }}
+        run: python scripts/release_pypi_package.py check-tag --package xadmin-common --tag-prefix common-v
+
       - name: Validate publish configuration
+        if: ${{ !inputs.dry_run }}
+        env:
+          # 私有源上传端点与凭据（仓库 secrets；缺失即 fail-fast，不静默跳过）
+          XADMIN_COMMON_PUBLISH_URL: ${{ secrets.KERNEL_PUBLISH_URL }}
+          UV_PUBLISH_TOKEN: ${{ secrets.KERNEL_PUBLISH_TOKEN }}
         run: |
           test -n "$XADMIN_COMMON_PUBLISH_URL" || { echo "::error::缺少 KERNEL_PUBLISH_URL secret（内核包上传端点）"; exit 1; }
           test -n "$UV_PUBLISH_TOKEN" || { echo "::error::缺少 KERNEL_PUBLISH_TOKEN secret（内核包上传凭据）"; exit 1; }
@@ -81,7 +92,11 @@ jobs:
             dist/*.tar.gz
 
       - name: Upload to private index
-        # dry_run 默认 true：先跑通流程再真上传（真上传加 --upload）
+        # dry_run 默认 true：先跑通流程再真上传（真上传加 --upload）。dry-run 使用占位端点，
+        # 不依赖真实 secrets，任意分支都可演练；真实发布已由前置步骤校验凭据。
+        env:
+          XADMIN_COMMON_PUBLISH_URL: ${{ inputs.dry_run && 'https://dry-run.invalid/legacy/' || secrets.KERNEL_PUBLISH_URL }}
+          UV_PUBLISH_TOKEN: ${{ inputs.dry_run && 'dry-run-token' || secrets.KERNEL_PUBLISH_TOKEN }}
         run: python scripts/release_kernel.py publish ${{ inputs.dry_run && '' || '--upload' }}
 
       # SBOM 与构建溯源在 dry-run / 真上传两条路径都生成（用于验证流水线接线），
