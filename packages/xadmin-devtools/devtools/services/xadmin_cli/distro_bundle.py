@@ -121,31 +121,36 @@ def _infer_package_id(filename: str, package_ids: list[str]) -> str:
 def _collect_artifacts(
     artifacts_dir: Path,
     lock: dict[str, Any],
-) -> tuple[list[dict[str, Any]], dict[str, bytes], Problem | None]:
+) -> tuple[list[dict[str, Any]], dict[str, bytes], list[str], Problem | None]:
     if not artifacts_dir.is_dir():
         problem = Problem(code="XADM-PKG-401", message=f"制品目录不存在：{artifacts_dir}", path=str(artifacts_dir))
-        return [], {}, problem
+        return [], {}, [], problem
     package_ids = [str(item.get("id") or "") for item in lock.get("packages") or []]
     entries: list[dict[str, Any]] = []
     files: dict[str, bytes] = {}
+    skipped: list[str] = []
     for source in sorted(path for path in artifacts_dir.rglob(f"*{ARTIFACT_SUFFIX}") if path.is_file()):
         relative_source = source.relative_to(artifacts_dir).as_posix()
+        package_id = _infer_package_id(source.name, package_ids)
+        if not package_id:
+            skipped.append(f"{relative_source}（未匹配锁内包 id，已跳过）")
+            continue
         relative = f"{ARTIFACTS_DIR}/{relative_source}"
         try:
             data = source.read_bytes()
         except OSError as exc:
             problem = Problem(code="XADM-PKG-401", message=f"读取制品失败：{exc}", path=str(source))
-            return [], {}, problem
+            return [], {}, [], problem
         files[relative] = data
         entries.append(
             {
                 "path": relative,
                 "sha256": _sha256_hex(data),
                 "size": len(data),
-                "package_id": _infer_package_id(source.name, package_ids),
+                "package_id": package_id,
             }
         )
-    return entries, files, None
+    return entries, files, skipped, None
 
 
 def _build_bundle_manifest(
@@ -217,6 +222,8 @@ def export_bundle(
         "bytes": 0,
         "files": [],
         "artifacts": [],
+        "warnings": [],
+        "skipped_artifacts": [],
         "lock": None,
         "problems": [],
     }
@@ -224,7 +231,7 @@ def export_bundle(
         return _export_failure(payload, problems)
     if target.exists() and not force:
         problem = Problem(
-            code="XADM-PKG-404", message=f"离线介质已存在：{target}（使用 --force 覆盖）", path=str(target)
+            code="XADM-PKG-421", message=f"离线介质已存在：{target}（使用 --force 覆盖）", path=str(target)
         )
         return _export_failure(payload, [problem])
     try:
@@ -235,8 +242,9 @@ def export_bundle(
     packages, package_files = _collect_package_entries(lock, _discover_manifests())
     artifacts: list[dict[str, Any]] = []
     artifact_files: dict[str, bytes] = {}
+    skipped_artifacts: list[str] = []
     if artifacts_dir is not None and str(artifacts_dir).strip():
-        artifacts, artifact_files, artifact_problem = _collect_artifacts(Path(artifacts_dir), lock)
+        artifacts, artifact_files, skipped_artifacts, artifact_problem = _collect_artifacts(Path(artifacts_dir), lock)
         if artifact_problem is not None:
             return _export_failure(payload, [artifact_problem])
     files: dict[str, bytes] = {LOCK_FILENAME: lock_bytes}
@@ -252,6 +260,7 @@ def export_bundle(
     except OSError as exc:
         problem = Problem(code="XADM-PKG-001", message=f"写入离线介质失败：{exc}", path=str(target))
         return _export_failure(payload, [problem])
+    warnings = [f"跳过锁外制品：{item}" for item in skipped_artifacts]
     lock_modules = lock.get("modules") or {}
     payload.update(
         {
@@ -261,6 +270,8 @@ def export_bundle(
             "bytes": len(bundle_bytes),
             "files": sorted(entries),
             "artifacts": artifacts,
+            "warnings": warnings,
+            "skipped_artifacts": skipped_artifacts,
             "lock": {
                 "preset": str(lock.get("preset") or ""),
                 "hostVersion": str(lock.get("hostVersion") or ""),

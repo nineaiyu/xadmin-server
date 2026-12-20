@@ -12,7 +12,7 @@
 | 替换全局某个「单实现」行为（查询集、权限过滤、存储、通知渲染等） | **契约** | `register_contract` + entry point `xadmin.contracts` 或 `AppConfig.ready()` | 启动期（早于消费方 import） | 仅 `_CONTRACT_PROVIDERS` 白名单内可注入；单提供方；重复注入 fail-fast |
 | 按名消费单提供方 SPI（通知渠道、AI 动作、审批业务摘要等尚未迁移的消费点） | **能力**（兼容桥） | `register_capability` / `context.provide_capability` | 注册即生效（运行期可覆盖） | 同名单提供方；覆盖需显式 `replace=True`，撤销自动恢复旧值；新代码优先扩展点 |
 | 多贡献、可排序、可隔离、可版本适配的挂点 | **扩展点** | `ExtensionPointRegistry` / `ExtensionHub` / `PluginContext.register_extension` / `define_extension_point` | 运行期注册即生效 | 标准点与 `execution`/`security`/`host_owned` 元数据宿主保留；敏感点需宿主 opt-in |
-| 进程内「发生了什么」通知，发送方不关心订阅方 | **领域事件** | `common.core.events`：`register_event_handler` / `emit_event`；插件 `on_event` / `emit_event` | 运行期订阅；跨节点经出箱 | 进程内广播；多节点仅投递给有本地订阅者的一个进程；生命周期事件 `core.plugin.lifecycle` |
+| 进程内「发生了什么」通知，发送方不关心订阅方 | **领域事件** | `common.core.events`：`register_event_handler` / `emit_event`；插件 `on_event` / `emit_event` | 运行期订阅；跨节点经出箱 | 进程内同步分发；出箱按订阅方去重（每个订阅方恰好一次、失败至少一次），只补投给尚未处理的订阅方；处理器经插件沙箱与权限作用域执行；生命周期事件 `core.plugin.lifecycle` |
 | 让一块业务功能可被发行预设裁剪 | **模块** | `{app}/xadmin.json` 的 `modules` 字段（`ModuleSpec`） | 启动期解析，改配置需重启 | `core` 级不可关；停用只隐藏 / 拦截六层，不删数据；与 runtime 启停正交 |
 | 把功能打成可安装、可验签、可授权的分发单元 | **包** | `xadmin.json`（schemaVersion 2）+ `.xadminpkg` + `PackageInstallation` | 安装 / 启用 / 同步 | 清单只声明不授权；信任由宿主判定（官方 allowlist / 验签 / 授权账本） |
 | runtime 插件需要 HTTP 接口、动态菜单、持久化或词条 | **runtime 能力面** | `context.register_route` / `register_menu(_provider)` / `context.storage` / `locales/<lang>.json` | 插件 `register(ctx)` / 回调期注册 | 路由强制宿主保留前缀与鉴权栈；菜单点敏感且节点白名单校验；存储按 `package_id` 隔离 |
@@ -25,18 +25,19 @@
 
 - **定位**：全局「换实现不换接口」的唯一缝；入口 `packages/xadmin-common/common/contracts.py`，白名单 `_CONTRACT_PROVIDERS` 是唯一可注入面，新能力先登记白名单（同步 `scripts/check_cross_app_imports.py` 的 `CONTRACT_SEAMS`）。
 - **装配**：entry point `[project.entry-points."xadmin.contracts"]`（`common.ready()` 加载）或 `AppConfig.ready()`；两条路径按契约二选一，重复注入启动期报错。
-- **边界**：属性访问在调用期解析、`from common.contracts import xxx` 在 import 期绑定，注入必须早于消费方 import；覆盖 `SystemConfig` / `Menu` / 数据权限类契约会改全局语义，能走应用级扩展点或配置项时不要用契约。
+- **编写边界**：属性访问在调用期解析、`from common.contracts import xxx` 在 import 期绑定，注入必须早于消费方 import；覆盖 `SystemConfig` / `Menu` / 数据权限类契约会改全局语义，能走应用级扩展点或配置项时不要用契约。
+- **第三方包间运行期绑定（已实现）**：清单 `contracts.provides` / `contracts.requires` 为静态声明；inprocess 插件在 `register(ctx)` 用 `ctx.provide_contract(name, provider, *, version=None)` 把实现登记进内核级 `ContractRuntimeRegistry`（须已在本包清单 `provides` 声明，未声明 `XADM-PKG-214`，单提供方重复提供 `XADM-PKG-215`，核心契约名由宿主层 1 独占、运行期提供拒绝 `XADM-PKG-211`），随上下文 `cleanup()` / 禁用自动撤销；消费方用 `ctx.require_contract(name, major=None)` 动态解析（核心契约名取 `common.contracts` 层 1 提供方，其余取已启用插件运行期提供方；缺失 / 主版本不匹配 fail-closed 抛 `ContractRuntimeError` 且 `code="XADM-PKG-205"`）。插件启用时由 `ensure_manifest_requires_available` 复核 `contracts.requires` 每项主版本在当前生效提供方（其他已启用插件 / 宿主核心契约，`kind=official` 提供核心契约视为宿主覆盖）可满足，不满足拒绝启用并带 `XADM-PKG-205`；提供方禁用后解析立即失效、重新启用后恢复。清单与运行期解耦：静态 `resolve_contracts` 仍负责注册表校验 / `package contracts` 诊断，运行期绑定负责实际调用。
 
 ### 2.2 能力（Capability）
 
 - **定位**：单提供方 SPI 注册表（`packages/xadmin-common/common/core/capability.py`），按名 `get_capability(name)` / `list_capabilities()`；`PluginContext.provide_capability(name, provider, replace=...)` 需 `capability.register` 权限，清理时撤销或恢复被覆盖的旧能力。
-- **与扩展点关系**：标准扩展点目录（`packages/xadmin-common/common/core/plugin/standard_points.py`）为存量能力名提供向前兼容命名；通知渠道 / AI 动作 / 审批渲染器同时存在能力名与标准点，新代码优先用扩展点，能力兼容层保留至少两个小版本，逐步收口。
+- **与扩展点关系**：标准扩展点目录（`packages/xadmin-common/common/core/plugin/standard_points.py`）为存量能力名提供向前兼容命名；通知渠道 / AI 动作 / 审批渲染器同时存在能力名与标准点，新代码优先用扩展点。**过渡态收口**：跨路径冲突判定统一经内核单一函数 `common.core.plugin.spi_conflicts.resolve_spi_conflict`（`strict` / `capability-first` / `existing-wins`，保持各域既有优先级语义），三域扩展点贡献消费统一走 `ExtensionHub.call_contribution`（超时 / 熔断 / 异常隔离）；旧 `register_*` API 保留为能力兼容桥（同 key 仍冲突或能力优先，单一生效来源），能力兼容层后续版本继续收口。
 
 ### 2.3 扩展点（Extension Point）
 
 - **定位**：多贡献 + 优先级（`priority` 降序、同级登记序）+ 主版本适配器（`register_adapter`）+ 别名（`define_alias`）+ 异常策略（`isolate` / `collect` / `fail`）+ 调用报告（`call` / `call_first` / `chain` / `call_contribution`）。
 - **异常隔离**：`call` / `call_first` / `chain` 对 `BaseException`（含 `SystemExit`）同样按既有 `error_policy` 隔离并记录 `ExtensionFailure`，不穿透调用方；`ExtensionHub` 默认按贡献级熔断键 `extension.<point_id>.<contribution_id>` 经沙箱执行（`metadata["execution"]` 声明超时 / 并发 / 熔断阈值）；清理与状态释放走独立 `cleanup:<key>` 桶且不写业务统计。
-- **宿主保留**：9 个标准点由宿主声明（`STANDARD_EXTENSION_POINTS`，全部 `stable`）；插件 `define_extension_point` 不得定义或覆盖标准点及带 `execution` / `security` / `host_owned` 元数据的宿主保留点（错误码 `host_point_protected` / `reserved_metadata`）；回滚按快照完整恢复 `stability` 与 `metadata`。贡献卸载 / 替换后清理对应沙箱执行状态（`discard`），避免旧熔断影响新版本。
+- **宿主保留**：9 个标准点由宿主声明（`STANDARD_EXTENSION_POINTS`，全部 `stable`）；插件 `define_extension_point` 不得定义或覆盖标准点及带 `execution` / `security` / `host_owned` 元数据的宿主保留点（稳定错误码 `XADM-PKG-411`（`reason="host_point_protected"`）/ `XADM-PKG-412`（`reason="reserved_metadata"`），未知点 `XADM-PKG-413`、别名环 `XADM-PKG-414`）；回滚按快照完整恢复 `stability` 与 `metadata`。贡献卸载 / 替换后清理对应沙箱执行状态（`discard`），避免旧熔断影响新版本。
 - **敏感点 host opt-in**：`core.auth.policy`（拒绝可作用于超管）、`core.http.interceptor`（可短路任意响应）、`core.menu.provider`（可注入路由菜单树）默认拒绝第三方注册；宿主通过 `XADMIN_ENABLED_SENSITIVE_EXTENSION_POINTS`（环境变量或同名 settings）显式开启；`builtin` 信任与 `PermissionPolicy(dev_mode=True)` 调试上下文免开关（`xadmin dev` 与浸泡脚本已显式配置）。
 - **自定义点**：插件新建扩展点应使用独立命名空间（如 `acme.*`），不得携带宿主保留元数据键。
 
@@ -68,6 +69,7 @@
 | 动态 / 静态菜单 | `context.register_menu(...)` / `register_menu_provider(provider)`（`extension.register`，登记 `core.menu.provider`） | `core.menu.provider` 是敏感点，第三方须宿主开启 `XADMIN_ENABLED_SENSITIVE_EXTENSION_POINTS=core.menu.provider`（`builtin` / `dev_mode` 免开关）；节点仅允许白名单字段（`name` / `pk` / `path` / `component` / `meta` / `parent` / `children` / `count` / `rank` / `redirect`），`path` 须单个 `/` 开头且禁控制字符 / `\` / `?` / `#` / scheme / `..` 段，`component` 白名单字符，`meta` 可 JSON 且 ≤ 16 KB，嵌套深度 ≤ 8；静态注册非法直接 `RuntimeRouteError`，动态提供方非法节点被过滤并告警；`/api/system/routes` 缓存键含扩展点注册表修订号 |
 | 持久化 | `context.storage`（`get` / `list` / `set` / `delete` / `clear` / `seed`；读需 `data.read`、写需 `data.write`） | 按 `package_id` 隔离、深拷贝；默认内存后端，宿主可切 Django ORM（`RuntimePluginRecord`）；`cleanup()` / 卸载不清数据；清单 `runtime.seeds` 幂等灌入；无迁移、适合无 schema 的配置 / 状态 |
 | 后端词条 | 包根 `locales/<lang>.json` + `context.translate(key, default=None, language=None)` | 仅 JSON（不支持 YAML / `.po`），与宿主 gettext 独立；坏文件告警跳过；无 root 时返回 `default` / `key` |
+| 宿主服务 DI | `context.resolve_service(token, default=<未传>)`；token 常量 `HOST_EVENT_PUBLISHER_TOKEN` / `HOST_SETTINGS_READER_TOKEN` / `HOST_REQUEST_SERVICE_TOKEN`（SDK 导出） | 本地容器优先，再宿主容器；仅 `plugin_accessible=True` 且具备 `required_permission` 的服务可解析；`settings_reader.get(key, default)` 按本包配置 Schema 读取；PEP 563 限制见 §四.4 |
 | 前端 runtime 扩展 | `@xadmin-io/sdk` / `xadmin.extensions` 清单 + `src/plugins/runtimeExtensions.ts` | 索引失败有界自动重试（`retryDelaysMs` 默认 `[1000, 2000, 4000]`，`[]` 关闭，负数 / 非有限值忽略、超大值钳制到定时器安全上限；`getRuntimeExtensionsInitState()` 暴露 `idle/loading/ready/failed + attempts + error`；`retryRuntimeExtensionsInit()` 手动重试；`resetRuntimeExtensionsHost()` 中止在途初始化、清理重试计时器与状态）；单扩展失败仍告警跳过；生产托管走 `xadmin extension verify/install` 与 `.xadminpkg` |
 
 ## 三、两条接入通道：Django app 通道 vs runtime 通道
@@ -91,7 +93,7 @@
 1. 标准扩展点声明与 `execution` / `security` / `host_owned` 元数据；插件只能贡献实现、不能替换标准点或覆盖宿主治理策略（`ensure_point_definition_allowed`）。
 2. 敏感扩展点开关：`core.auth.policy` / `core.http.interceptor` / `core.menu.provider` 须宿主显式 opt-in，`builtin` 与 `dev_mode` 免开关。
 3. 官方身份：`builtin` 仅由 `OFFICIAL_PACKAGE_IDS` 白名单与 `XADMIN_OFFICIAL_PACKAGES` 判定；任何目录布局或清单 `kind` 都不能提升信任。
-4. 宿主容器服务：`PluginContext.resolve_service` 回退宿主容器时仅允许 `metadata.plugin_accessible=True` 的服务（`ServiceContainer.is_plugin_accessible`），缺省拒绝。
+4. 宿主容器服务：`PluginContext.resolve_service` 回退宿主容器时仅允许 `metadata.plugin_accessible=True` 且解析时通过 `metadata.required_permission` 权限校验的服务；管理器默认接线首批宿主服务：`xadmin.host.event_publisher`（`HOST_EVENT_PUBLISHER_TOKEN`，`event.publish`）、`xadmin.host.settings_reader`（`HOST_SETTINGS_READER_TOKEN`，`settings.read`，按本包 `settingsSchema` 走 `get_package_setting`）、`xadmin.host.request`（`HOST_REQUEST_SERVICE_TOKEN`，`data.read`）；未开放服务不可解析，报错列出可用宿主 token 或「当前宿主未提供服务 token」。注意带 `from __future__ import annotations`（PEP 563）的模块中类型注解为字符串，类 token 往往无法匹配；请用字符串 token 常量或与已注册 token 同名的参数名（错误信息带指路提示）。
 5. 菜单节点字段 / 路径 / 组件 / 大小 / 深度白名单（动态节点非法即过滤，静态注册非法即拒绝）。
 6. 沙箱资源与执行：manifest `sandbox` 六项上限——`timeoutMs ≤ 300000`、`maxConcurrency ≤ 64`、`circuitBreakerThreshold ≤ 100`、`resetMs ≤ 3600000`、`memoryMb ≤ 4096`、`cpuSeconds ≤ 3600`（超界 `XADM-PKG-102`）；`InProcessSandbox` 工作线程池硬上限 64；执行状态（统计 / 熔断 / 并发桶）支持 `discard` 清理且有界（`MAX_TRACKED_KEYS=1024`）；清理回调走独立 `cleanup:<key>` 并发桶、绕过熔断且不写业务统计，`_ConcurrencyGate` 只淘汰 `active==0` 空闲桶；`SandboxManager.discard` 一次判定精确 / 前缀语义。
 7. 子进程安全基线：一次性 `SubprocessSandbox` 与持久 worker 共用最小环境白名单（不继承宿主敏感 env / `PYTHONPATH`；`PYTHONPATH` 仅来自宿主 `sys.path`，`extra_env` 可显式注入）、`_HostImportBlocker` 拦宿主顶层模块、复用 `worker_command` 的 wrapper / bwrap 选择；POSIX 超时按进程组 `SIGKILL` 回收孙进程。宿主导入边界动态收集（Django app registry 顶层名与目录，跳过 venv / site-packages 与 tests 配置，补 `common` 根与当前配置目录，仅传名 / 目录不传配置值），经 `XADMIN_SANDBOX_BLOCKED_MODULES` / `XADMIN_SANDBOX_BLOCKED_ROOTS` 传给一次性 worker（覆盖 `extra_env` 写入、worker 读后移除）；`_HostImportBlocker` 同时按顶层名与 `PathFinder` 来源路径（排除插件根 / stdlib / venv）拦截；`trusted_host_imports=True` 为显式受信开关（默认关，插件上下文不暴露）。

@@ -30,6 +30,12 @@ def crash(payload=None):
     os._exit(3)
 
 
+def import_host_core(payload=None):
+    import common  # noqa: F401 测试宿主导入拦截
+
+    return "imported"
+
+
 def non_json(payload=None):
     return object()
 

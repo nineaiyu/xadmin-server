@@ -12,17 +12,20 @@
     xadmin extension remove  <id> [--version <v>] [--dir <extensions_dir>] [--json]
     xadmin extension pack    <built_dir> --output <zip> [--trusted-keys <dir>]
         [--signature-policy signed-only|allow-unsigned] [--json]
-    xadmin extension publish <built_dir> --url <host_base_url> --token <bearer_token> [--force]
+    xadmin extension publish <built_dir> --url <host_base_url> [--token <bearer_token>] [--force]
         [--trusted-keys <dir>] [--signature-policy signed-only|allow-unsigned] [--json]
 
 ``--dir`` 省略时使用 ``<BASE_DIR>/extensions``；``--trusted-keys`` 省略时读
 ``<BASE_DIR>/extensions/trusted_keys/*.pub``；``--signature-policy`` 省略时按
-``trust_store.package_signature_policy()`` 解析。``--json`` 时 stdout 只输出单个合法
-JSON，错误与问题码走 stderr，退出码 0 / 1（未知子命令 2）。
+``trust_store.package_signature_policy()`` 解析。``publish`` 令牌优先级：显式 ``--token`` >
+环境变量 ``XADMIN_EXT_PUBLISH_TOKEN``（推荐用环境变量，避免进程列表可见）；本地网络 / 响应
+失败问题码 ``XADM-PKG-437``（远端返回的问题码原样保留）。``--json`` 时 stdout 只输出单个
+合法 JSON，错误与问题码走 stderr，退出码 0 / 1（未知子命令 2）。
 """
 
 from __future__ import annotations
 
+import os
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -43,14 +46,16 @@ from devtools.services.extensions_publish import (
     publish_extension,
 )
 from devtools.services.extensions_store import EXTENSIONS_DIR_NAME
+from devtools.services.plugin_audit import record_extension_audit
 
-from .output import CliResult, format_problem, format_table, problem_to_dict
+from .output import CliResult, format_problem, format_table, problem_to_dict, resolve_cli_actor
 
 __all__ = ["register_extension_parsers", "run_extension_command"]
 
 _DIR_HELP = "扩展根目录（默认 <BASE_DIR>/extensions）"
 _TRUSTED_KEYS_HELP = "可信公钥目录（*.pub，默认 <BASE_DIR>/extensions/trusted_keys）"
 _POLICY_HELP = "签名策略（默认按 XADMIN_PACKAGE_SIGNATURE_POLICY / 运行环境解析）"
+PUBLISH_TOKEN_ENV = "XADMIN_EXT_PUBLISH_TOKEN"
 
 
 def _add_dir(parser: Any) -> None:
@@ -78,6 +83,7 @@ def register_extension_parsers(groups: Any, add_json_flag: Callable[[Any], None]
     actions = parser.add_subparsers(dest="action", required=True, metavar="<action>")
     list_parser = actions.add_parser("list", help="列出已安装 runtime 扩展与信任状态")
     _add_dir(list_parser)
+    list_parser.add_argument("--trusted-keys", default=None, dest="trusted_keys", help=_TRUSTED_KEYS_HELP)
     add_json_flag(list_parser)
     verify_parser = actions.add_parser("verify", help="校验 runtime 扩展构建产物（清单 / 哈希 / 签名）")
     verify_parser.add_argument("built_dir", metavar="built_dir", help="构建产物目录（含 xadmin.extension.json）")
@@ -87,11 +93,13 @@ def register_extension_parsers(groups: Any, add_json_flag: Callable[[Any], None]
     install_parser.add_argument("built_dir", metavar="built_dir", help="构建产物目录（含 xadmin.extension.json）")
     _add_dir(install_parser)
     install_parser.add_argument("--force", action="store_true", help="同版本已存在时覆盖")
+    install_parser.add_argument("--actor", default="", help="审计操作者（默认 XADMIN_CLI_ACTOR 或 cli）")
     _add_trust_options(install_parser)
     add_json_flag(install_parser)
     remove_parser = actions.add_parser("remove", help="移除指定版本或该 id 全部扩展")
     remove_parser.add_argument("extension_id", metavar="id", help="runtime 扩展 id")
     remove_parser.add_argument("--version", default=None, help="只移除指定版本（省略则移除该 id 全部版本）")
+    remove_parser.add_argument("--actor", default="", help="审计操作者（默认 XADMIN_CLI_ACTOR 或 cli）")
     _add_dir(remove_parser)
     add_json_flag(remove_parser)
     pack_parser = actions.add_parser("pack", help="校验构建产物并打包为可上传 zip（布局 <id>/<version>/...）")
@@ -102,7 +110,11 @@ def register_extension_parsers(groups: Any, add_json_flag: Callable[[Any], None]
     publish_parser = actions.add_parser("publish", help="校验打包并上传到远端扩展管理端点")
     publish_parser.add_argument("built_dir", metavar="built_dir", help="构建产物目录（含 xadmin.extension.json）")
     publish_parser.add_argument("--url", required=True, help="远端站点根地址（如 https://xadmin.example.com）")
-    publish_parser.add_argument("--token", required=True, help="Bearer 访问令牌")
+    publish_parser.add_argument(
+        "--token",
+        default="",
+        help="Bearer 访问令牌（不推荐：进程列表可见；优先用环境变量 XADMIN_EXT_PUBLISH_TOKEN；显式 --token 优先）",
+    )
     publish_parser.add_argument("--force", action="store_true", help="远端同版本已存在时覆盖")
     _add_trust_options(publish_parser)
     add_json_flag(publish_parser)
@@ -201,6 +213,24 @@ def run_install(options: dict[str, Any]) -> CliResult:
         trusted_keys=_trusted_keys_dir(options),
         policy=_signature_policy(options),
     )
+    record_extension_audit(
+        "extension-install",
+        result.extension_id,
+        version=result.version,
+        ok=result.ok,
+        error=result.problems[0].message if result.problems else "",
+        detail={
+            "source": "cli",
+            "dir": str(extensions_dir),
+            "path": result.path,
+            "trust": result.trust,
+            "signed": result.signed,
+            "policy": result.policy,
+            "warnings": list(result.warnings),
+            "problems": _problem_dicts(result.problems),
+        },
+        actor=resolve_cli_actor(options),
+    )
     payload = _install_payload(result, extensions_dir)
     cli = CliResult(payload=payload, exit_code=0 if result.ok else 1)
     cli.error_lines.extend(_error_lines(result.problems))
@@ -230,7 +260,7 @@ def _extension_table(entries: list[dict[str, Any]]) -> str:
 
 def run_list(options: dict[str, Any]) -> CliResult:
     extensions_dir = _extensions_dir(options)
-    entries = list_installed_extensions(extensions_dir)
+    entries = list_installed_extensions(extensions_dir, trusted_keys_dir=_trusted_keys_dir(options))
     payload = {
         "ok": True,
         "action": "list",
@@ -269,6 +299,21 @@ def run_remove(options: dict[str, Any]) -> CliResult:
         str(options.get("extension_id") or ""),
         extensions_dir=extensions_dir,
         version=version,
+    )
+    record_extension_audit(
+        "extension-remove",
+        result.extension_id,
+        version=result.version,
+        ok=result.ok,
+        error=result.problems[0].message if result.problems else "",
+        detail={
+            "source": "cli",
+            "dir": str(extensions_dir),
+            "path": result.path,
+            "removed": list(result.removed),
+            "problems": _problem_dicts(result.problems),
+        },
+        actor=resolve_cli_actor(options),
     )
     payload = _remove_payload(result, extensions_dir)
     cli = CliResult(payload=payload, exit_code=0 if result.ok else 1)
@@ -328,11 +373,16 @@ def _publish_payload(result: ExtensionPublishResult) -> dict[str, Any]:
     }
 
 
+def _publish_token(options: dict[str, Any]) -> str:
+    explicit = str(options.get("token") or "").strip()
+    return explicit or os.environ.get(PUBLISH_TOKEN_ENV, "").strip()
+
+
 def run_publish(options: dict[str, Any]) -> CliResult:
     result = publish_extension(
         str(options.get("built_dir") or ""),
         url=str(options.get("url") or ""),
-        token=str(options.get("token") or ""),
+        token=_publish_token(options),
         force=bool(options.get("force")),
         trusted_keys=_trusted_keys_dir(options),
         policy=_signature_policy(options),

@@ -50,6 +50,9 @@ SIGNATURE_STATUS_UNTRUSTED: SignatureStatus = "untrusted"
 POLICY_SIGNED_ONLY = "signed-only"
 POLICY_ALLOW_UNSIGNED = "allow-unsigned"
 TrustedKeys = dict[str, Ed25519PublicKey]
+#: 可信公钥目录缓存：目录路径 → (目录指纹, 公钥映射)；清单 / 信任目录变化自动失效
+_KEYS_CACHE: dict[str, tuple[tuple[Any, ...], TrustedKeys]] = {}
+_KEYS_CACHE_LIMIT = 64
 
 
 def _extensions_dir(base_dir: str | Path | None = None) -> Path:
@@ -76,13 +79,48 @@ def _load_public_key(data: bytes) -> Ed25519PublicKey | None:
     return None
 
 
+def trusted_keys_dir_signature(directory: str | Path | None = None) -> tuple[Any, ...]:
+    """可信公钥目录指纹：目录 mtime + 各 ``*.pub`` 文件 mtime/size，变化即缓存失效."""
+
+    if directory is None:
+        return ()
+    root = Path(directory)
+    try:
+        dir_stat = root.stat()
+    except OSError:
+        return ()
+    entries: list[tuple[str, int, int]] = []
+    try:
+        for path in sorted(root.glob(f"*{TRUSTED_KEY_SUFFIX}")):
+            try:
+                st = path.stat()
+            except OSError:
+                continue
+            entries.append((path.name, int(st.st_mtime_ns), int(st.st_size)))
+    except OSError:
+        entries = []
+    return (int(dir_stat.st_mtime_ns), tuple(entries))
+
+
+def reset_trusted_keys_cache() -> None:
+    """清空可信公钥目录缓存（测试用）。"""
+
+    _KEYS_CACHE.clear()
+
+
 def load_trusted_keys_from_dir(directory: str | Path | None = None) -> TrustedKeys:
-    """加载指定可信公钥目录下的 ``*.pub``；目录缺失或空返回空映射，非法文件告警忽略。"""
+    """加载指定可信公钥目录下的 ``*.pub``（按目录指纹进程内缓存）；缺失 / 空返回空映射."""
 
     if directory is None:
         return {}
     root = Path(directory)
+    key = str(root)
+    signature = trusted_keys_dir_signature(root)
+    cached = _KEYS_CACHE.get(key)
+    if cached is not None and cached[0] == signature and signature:
+        return dict(cached[1])
     if not root.is_dir():
+        _KEYS_CACHE.pop(key, None)
         return {}
     keys: TrustedKeys = {}
     for path in sorted(root.glob(f"*{TRUSTED_KEY_SUFFIX}")):
@@ -102,6 +140,9 @@ def load_trusted_keys_from_dir(directory: str | Path | None = None) -> TrustedKe
             logger.warning("可信公钥文件 %s 不是合法的 Ed25519 公钥，已忽略", path)
             continue
         keys[key_id] = public_key
+    _KEYS_CACHE[key] = (signature, dict(keys))
+    while len(_KEYS_CACHE) > _KEYS_CACHE_LIMIT:
+        _KEYS_CACHE.pop(next(iter(_KEYS_CACHE)))
     return keys
 
 
@@ -110,6 +151,27 @@ def load_trusted_keys(base_dir: str | Path | None = None) -> TrustedKeys:
 
     directory = _extensions_dir(base_dir) / TRUSTED_KEYS_DIR_NAME
     return load_trusted_keys_from_dir(directory)
+
+
+def resolve_trusted_keys_dir(trusted_keys_dir: str | Path | None = None, *, base_dir: str | Path | None = None) -> Path:
+    """统一解析可信公钥目录：显式参数优先，其次基线目录，默认 ``<BASE_DIR>/extensions/trusted_keys``.
+
+    显式传目录时兼容传入含 ``extensions/trusted_keys`` 的基线目录。
+    """
+
+    if trusted_keys_dir is not None and str(trusted_keys_dir).strip():
+        path = Path(str(trusted_keys_dir)).expanduser()
+        nested = path / EXTENSIONS_DIR_NAME / TRUSTED_KEYS_DIR_NAME
+        return nested if nested.is_dir() else path
+    return _extensions_dir(base_dir) / TRUSTED_KEYS_DIR_NAME
+
+
+def load_trusted_keys_for(
+    trusted_keys_dir: str | Path | None = None, *, base_dir: str | Path | None = None
+) -> TrustedKeys:
+    """按统一解析函数加载可信公钥（列表 / 托管 / 校验同源）。"""
+
+    return load_trusted_keys_from_dir(resolve_trusted_keys_dir(trusted_keys_dir, base_dir=base_dir))
 
 
 def canonical_signature_payload(manifest: Mapping[str, Any]) -> bytes:

@@ -112,7 +112,8 @@
         "SplitPanes": {}
       },
       "secret": false,
-      "requiresRestart": false
+      "requiresRestart": false,
+      "dottedKey": "settings.core.web_site_config"
     },
     {
       "key": "WEB_SITE_URL",
@@ -122,7 +123,8 @@
       "default": "",
       "secret": false,
       "requiresRestart": false,
-      "env": "WEB_SITE_URL"
+      "env": "WEB_SITE_URL",
+      "dottedKey": "settings.core.web_site_url"
     }
   ]
 }

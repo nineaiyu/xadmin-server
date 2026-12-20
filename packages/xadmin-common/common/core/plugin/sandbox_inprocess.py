@@ -31,13 +31,18 @@ from .sandbox_core import (
 )
 
 
-class _Task:
-    """一次后台执行的完成槽：结果 / 异常与完成事件。"""
+class _PoolSaturatedError(RuntimeError):
+    """工作线程池已满：没有空闲线程且无法继续扩容（立即拒绝，不进入排队等超时）."""
 
-    __slots__ = ("done", "value", "error")
+
+class _Task:
+    """一次后台执行的完成槽：结果 / 异常、完成事件与取消标记。"""
+
+    __slots__ = ("done", "value", "error", "cancelled")
 
     def __init__(self) -> None:
         self.done = threading.Event()
+        self.cancelled = threading.Event()
         self.value: Any = None
         self.error: BaseException | None = None
 
@@ -81,10 +86,11 @@ class _DaemonWorkerPool:
         self._stopping = False
 
     def submit(self, job: Callable[[], None], *, workers: int) -> None:
-        """提交任务；必要时把工作线程扩容到 ``workers``（按历史最大并发度有界）。
+        """提交任务；必要时把工作线程扩容到 ``workers``，池满时立即拒绝（``_PoolSaturatedError``）.
 
         超时任务仍占着工作线程：当线程全忙而并发名额已被回收时，在 ``2 × workers`` 的
-        硬上限内补一个线程，避免超时泄漏永久吞掉并发额度。
+        硬上限内补一个线程；达到硬上限仍无线程可用时立即抛 ``_PoolSaturatedError``，
+        不再把任务排进队列等待超时后才延迟执行。
         """
         with self._lock:
             self._stopping = False
@@ -92,6 +98,8 @@ class _DaemonWorkerPool:
             self._cap = min(max(self._cap, workers * 2), self.MAX_WORKERS)
             if self._busy >= self._target and self._target < self._cap:
                 self._grow(self._target + 1)
+            if self._busy >= self._target:
+                raise _PoolSaturatedError(f"工作线程池已满（workers={self._target}，上限={self.MAX_WORKERS}）")
             self._queue.put(job)
 
     def _grow(self, count: int) -> None:
@@ -184,6 +192,11 @@ class InProcessSandbox:
         task = _Task()
 
         def _job() -> None:
+            if task.cancelled.is_set():
+                # 调用方已按超时返回：排队中的任务不得在之后延迟执行
+                slot.release()
+                task.done.set()
+                return
             try:
                 task.value = fn(*args, **kwargs)
             except BaseException as exc:  # noqa: BLE001 沙箱边界：把插件抛出的任意异常（含 SystemExit）带回调用方
@@ -254,7 +267,8 @@ class InProcessSandbox:
         result = self._run(
             fn, args, kwargs, effective, key, start, fallback, _Slot(permit), bypass_breaker=bypass_breaker
         )
-        return result if cleanup else self._finish(key, result)
+        busy = result.error_type == "ConcurrencyLimit"
+        return result if cleanup else self._finish(key, result, busy=busy)
 
     def _run(
         self,
@@ -271,6 +285,15 @@ class InProcessSandbox:
     ) -> SandboxResult:
         try:
             task = self._start_task(fn, args, kwargs, slot, workers=policy.max_concurrency)
+        except _PoolSaturatedError as exc:
+            return _failure_result(
+                error=f"并发已满：{exc}（未进入排队，立即拒绝）",
+                error_type="ConcurrencyLimit",
+                elapsed_ms=_elapsed_ms(start),
+                runner="inprocess",
+                fallback=fallback,
+                busy=True,
+            )
         except RuntimeError as exc:
             if not bypass_breaker:
                 self._breaker.record_failure(key)
@@ -282,13 +305,14 @@ class InProcessSandbox:
                 fallback=fallback,
             )
         if not task.done.wait(policy.timeout_ms / 1000.0):
+            task.cancelled.set()
             slot.release()
             if not bypass_breaker:
                 self._breaker.record_failure(key)
             return _failure_result(
                 error=(
-                    f"执行超时：超过 {policy.timeout_ms} ms（并发名额已归还；Python 线程不可强杀，"
-                    "后台任务仍会继续运行到自然结束）"
+                    f"执行超时：超过 {policy.timeout_ms} ms（并发名额已归还；尚未开始的排队任务会被取消，"
+                    "正在运行的后台任务因 Python 线程不可强杀仍会继续运行到自然结束）"
                 ),
                 error_type="TimeoutError",
                 elapsed_ms=_elapsed_ms(start),

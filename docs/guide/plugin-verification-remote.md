@@ -79,8 +79,10 @@
   `unshare -Ur` 报 `write failed /proc/self/uid_map: Operation not permitted`；宿主机 root 与
   `--privileged --user 0` 容器 7/7 通过；默认非特权容器（`uid=1001`）探测失败并如实降级
   `effective=none`（`degraded.worker_isolation.active=true`）、第三方 subprocess 在严格模式下被拒。
-  结论：目标机需允许非特权 user namespace（或配置 `XADMIN_PLUGIN_WORKER_WRAPPER` / 容器隔离/
-  特权形态）；不要把 `--privileged` 作为默认部署建议。
+  结论：目标机需允许非特权 user namespace（或配置经实测生效的 `XADMIN_PLUGIN_WORKER_WRAPPER`，或管理员逐包
+  `xadmin package inprocess-opt-in <id>` 走 inprocess；不要以 `--privileged` 或关闭严格模式作为默认方案）。
+  `doctor --plugin <id>` 已把「严格模式 + effective=none + 第三方 subprocess」列为阻断项并输出上述处置入口；
+  部署前提完整口径见 [plugin-distribution-and-ops.md](plugin-distribution-and-ops.md) §七之二。
 
 ## 五、watcher 长时 / 多进程 / gunicorn ASGI 多 worker — PASS
 

@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from common.core.package import PackageManifest, SandboxDeclaration
+from common.core.package import PackageManifest, RuntimeDeclaration, RuntimeSeedDeclaration, SandboxDeclaration
 from common.core.plugin.context import create_plugin_context
 from common.core.plugin.permissions import DATA_READ, DATA_WRITE, PluginPermissionError
 from common.core.plugin.storage import (
@@ -19,6 +19,7 @@ from common.core.plugin.storage import (
     PluginStorage,
     StorageBackend,
     get_storage_backend,
+    load_declared_seeds,
     register_storage_backend,
     reset_storage_backend,
 )
@@ -289,3 +290,53 @@ class TestStorageBackendRegistry:
             register_storage_backend(object())  # type: ignore[arg-type]
         with pytest.raises(TypeError):
             register_storage_backend(StorageBackend)  # type: ignore[arg-type]
+
+    def test_storage_without_explicit_backend_follows_process_default(self):
+        """未显式注入后端的实例每次操作解析进程级默认后端：后注册的后端对已创建实例生效（PM-60）."""
+
+        context = _context()
+        storage = context.storage
+        assert isinstance(storage.backend, InMemoryStorageBackend)
+        storage.set("items", "before", {"phase": "kernel-default"})
+
+        registered_later = InMemoryStorageBackend()  # 模拟宿主在上下文创建之后才注册的持久化后端
+        register_storage_backend(registered_later)
+
+        assert storage.backend is registered_later
+        storage.set("items", "after", {"phase": "registered"})
+        assert registered_later.get("acme_storage", "items", "after") == {"phase": "registered"}
+        assert registered_later.get("acme_storage", "items", "before") is None
+        assert storage.get("items", "before") is None, "换了后端后读的是新后端，而不是创建时抓到的旧实例"
+        context.cleanup()
+
+    def test_explicit_backend_is_never_rebound(self):
+        explicit = InMemoryStorageBackend()
+        storage = PluginStorage("acme_storage", backend=explicit)
+
+        register_storage_backend(InMemoryStorageBackend())
+        storage.set("items", "a", {"v": 1})
+
+        assert storage.backend is explicit
+        assert explicit.get("acme_storage", "items", "a") == {"v": 1}
+
+    def test_declared_seeds_use_backend_registered_after_context_creation(self, tmp_path):
+        """带声明式种子的插件在回调前经 ``context.storage.backend`` 灌种子：后注册的后端必须生效。"""
+
+        context = _context("acme_storage")
+        (tmp_path / "items.json").write_text('[{"key": "a", "name": "A"}]', encoding="utf-8")
+        manifest = PackageManifest(
+            id="acme_storage",
+            name="Acme Storage",
+            version="1.0.0",
+            kind="third-party",
+            runtime=RuntimeDeclaration(seeds=(RuntimeSeedDeclaration(collection="items", file="items.json"),)),
+            root=tmp_path,
+        )
+        registered_later = InMemoryStorageBackend()
+        register_storage_backend(registered_later)
+
+        written = load_declared_seeds("acme_storage", manifest, tmp_path, backend=context.storage.backend)
+
+        assert written == 1
+        assert registered_later.get("acme_storage", "items", "a") == {"key": "a", "name": "A"}
+        context.cleanup()

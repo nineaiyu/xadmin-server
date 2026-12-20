@@ -10,7 +10,8 @@
       "secret": false,
       "requiresRestart": false,
       "env": "APPROVAL_APPROVER_ROLES",
-      "module": "approval"
+      "module": "approval",
+      "dottedKey": "approval.approval.approval_approver_roles"
     },
     {
       "key": "APPROVAL_FLOW_KEEP_DAYS",
@@ -21,7 +22,8 @@
       "secret": false,
       "requiresRestart": false,
       "env": "APPROVAL_FLOW_KEEP_DAYS",
-      "module": "approval_flow"
+      "module": "approval_flow",
+      "dottedKey": "approval.approval_flow.approval_flow_keep_days"
     },
     {
       "key": "APPROVAL_KEEP_DAYS",
@@ -32,7 +34,8 @@
       "secret": false,
       "requiresRestart": false,
       "env": "APPROVAL_KEEP_DAYS",
-      "module": "approval"
+      "module": "approval",
+      "dottedKey": "approval.approval.approval_keep_days"
     },
     {
       "key": "APPROVAL_MFA_REQUIRED_ACTIONS",
@@ -43,7 +46,8 @@
       "secret": false,
       "requiresRestart": false,
       "env": "APPROVAL_MFA_REQUIRED_ACTIONS",
-      "module": "approval"
+      "module": "approval",
+      "dottedKey": "approval.approval.approval_mfa_required_actions"
     },
     {
       "key": "APPROVAL_PENDING_TIMEOUT",
@@ -54,7 +58,8 @@
       "secret": false,
       "requiresRestart": false,
       "env": "APPROVAL_PENDING_TIMEOUT",
-      "module": "approval"
+      "module": "approval",
+      "dottedKey": "approval.approval.approval_pending_timeout"
     },
     {
       "key": "APPROVAL_REMIND_HOURS",
@@ -65,7 +70,8 @@
       "secret": false,
       "requiresRestart": false,
       "env": "APPROVAL_REMIND_HOURS",
-      "module": "approval"
+      "module": "approval",
+      "dottedKey": "approval.approval.approval_remind_hours"
     },
     {
       "key": "APPROVAL_REQUIRED_PATHS",
@@ -76,7 +82,8 @@
       "secret": false,
       "requiresRestart": false,
       "env": "APPROVAL_REQUIRED_PATHS",
-      "module": "approval"
+      "module": "approval",
+      "dottedKey": "approval.approval.approval_required_paths"
     },
     {
       "key": "APPROVAL_RETURN_RESET_COUNT",
@@ -87,7 +94,8 @@
       "secret": false,
       "requiresRestart": false,
       "env": "APPROVAL_RETURN_RESET_COUNT",
-      "module": "approval_flow"
+      "module": "approval_flow",
+      "dottedKey": "approval.approval_flow.approval_return_reset_count"
     },
     {
       "key": "APPROVAL_TOKEN_TTL",
@@ -98,7 +106,8 @@
       "secret": false,
       "requiresRestart": false,
       "env": "APPROVAL_TOKEN_TTL",
-      "module": "approval"
+      "module": "approval",
+      "dottedKey": "approval.approval.approval_token_ttl"
     },
     {
       "key": "LEAVE_APPROVAL_FLOW_CODE",
@@ -109,7 +118,8 @@
       "secret": false,
       "requiresRestart": false,
       "env": "LEAVE_APPROVAL_FLOW_CODE",
-      "module": "approval_flow"
+      "module": "approval_flow",
+      "dottedKey": "approval.approval_flow.leave_approval_flow_code"
     }
   ]
 }

@@ -36,6 +36,26 @@ LOCALES_DIR_NAME = "locales"
 #: 默认语言（调用方未指定且 Django 当前语言不可用时回退）
 DEFAULT_LANGUAGE = "en"
 
+#: 进程级词条文件缓存：键 = (包根目录真实路径, locale 文件名)，值 = 扁平词条表或 None（坏文件）
+_LOCALE_CACHE: dict[tuple[str, str], dict[str, str] | None] = {}
+_CACHE_LOCK = threading.RLock()
+
+
+def _root_key(root: str | Path) -> str:
+    return str(Path(root).resolve())
+
+
+def clear_package_locale_cache(root: str | Path | None = None) -> None:
+    """清空包级词条进程缓存；传入包目录时只清该包（测试隔离 / reload 用）。"""
+
+    with _CACHE_LOCK:
+        if root is None:
+            _LOCALE_CACHE.clear()
+            return
+        root_key = _root_key(root)
+        for key in [key for key in _LOCALE_CACHE if key[0] == root_key]:
+            _LOCALE_CACHE.pop(key, None)
+
 
 def _locales_dir(root: str | Path) -> Path:
     return Path(root) / LOCALES_DIR_NAME
@@ -76,10 +96,24 @@ def _read_locale_file(path: Path, language: str) -> dict[str, str] | None:
     return catalog
 
 
+def _read_locale_file_cached(path: Path, language: str, root_key: str) -> dict[str, str] | None:
+    key = (root_key, language)
+    with _CACHE_LOCK:
+        if key in _LOCALE_CACHE:
+            cached = _LOCALE_CACHE[key]
+            return dict(cached) if cached is not None else None
+    catalog = _read_locale_file(path, language)
+    with _CACHE_LOCK:
+        _LOCALE_CACHE[key] = catalog
+    return dict(catalog) if catalog is not None else None
+
+
 def load_package_locales(root: str | Path) -> dict[str, dict[str, str]]:
     """加载包根 ``locales/`` 下的全部 JSON 词条（语言 → 扁平词条表）。
 
-    目录不存在返回空 dict；坏文件告警后跳过，不影响其他语言。
+    目录不存在返回空 dict；坏文件告警后跳过，不影响其他语言。词条按
+    （包目录、locale）进程级缓存，修改文件后需调用 ``clear_package_locale_cache``
+    或 ``PackageTranslator.reload()`` 刷新。
     """
 
     directory = _locales_dir(root)
@@ -90,6 +124,7 @@ def load_package_locales(root: str | Path) -> dict[str, dict[str, str]]:
     except OSError as exc:
         logger.warning("包词条目录 %s 读取失败，已跳过：%s", directory, exc)
         return {}
+    root_key = _root_key(root)
     catalogs: dict[str, dict[str, str]] = {}
     for path in entries:
         if not path.is_file() or path.suffix.lower() != ".json":
@@ -97,7 +132,7 @@ def load_package_locales(root: str | Path) -> dict[str, dict[str, str]]:
         language = path.stem
         if not language:
             continue
-        catalog = _read_locale_file(path, language)
+        catalog = _read_locale_file_cached(path, language, root_key)
         if catalog is not None:
             catalogs[language] = catalog
     return catalogs
@@ -179,10 +214,11 @@ class PackageTranslator:
         return self._root
 
     def reload(self) -> None:
-        """清空已加载词条缓存，下次访问重新读取目录。"""
+        """清空已加载词条缓存（含该包的进程级缓存），下次访问重新读取目录。"""
 
         with self._lock:
             self._catalogs = None
+        clear_package_locale_cache(self._root)
 
     def _load_catalogs(self) -> dict[str, dict[str, str]]:
         with self._lock:

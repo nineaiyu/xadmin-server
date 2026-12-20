@@ -65,7 +65,10 @@ def _execution_key(point_id: Any, contribution_id: Any = "") -> str:
 
 
 def disabled_extension_points() -> frozenset[str]:
-    """读取应急旁路禁用的扩展点集合（环境变量 + Django settings，懒读取）。"""
+    """读取应急旁路禁用的扩展点集合（环境变量 + Django settings，懒读取）.
+
+    每次调用重读配置：应急旁路即时生效是有意特性（与启动期解析的模块 / 路由开关口径区分）。
+    """
     names: set[str] = set()
     raw = os.environ.get(DISABLED_EXTENSION_POINTS_ENV, "")
     names.update(item for item in raw.replace(",", " ").split() if item)
@@ -81,7 +84,7 @@ def disabled_extension_points() -> frozenset[str]:
 
 
 def is_point_disabled(point_id: Any) -> bool:
-    """扩展点是否被应急旁路禁用。"""
+    """扩展点是否被应急旁路禁用（每次调用懒读配置，旁路即时生效为有意特性）。"""
     return isinstance(point_id, str) and point_id in disabled_extension_points()
 
 

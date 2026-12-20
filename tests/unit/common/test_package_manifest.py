@@ -448,6 +448,29 @@ class TestValidatePackageManifest:
             validate_package_manifest(_manifest(modules=(ModuleDeclaration(id="acme_crm", depends=("Bad-Dep",)),)))
         )
 
+    @pytest.mark.parametrize("field", ["routes", "ws"])
+    def test_uncompilable_module_route_regex_reports_212(self, field):
+        module = ModuleDeclaration(id="acme_crm", **{field: ("^/api/acme/[",)})
+        manifest = _manifest(modules=(module,))
+
+        problems = validate_package_manifest(manifest)
+
+        regex_problems = [problem for problem in problems if problem.code == "XADM-PKG-212"]
+        assert len(regex_problems) == 1
+        assert regex_problems[0].module == "acme_crm"
+        assert "^/api/acme/[" in regex_problems[0].message
+        assert field in regex_problems[0].message
+
+    def test_compilable_module_route_regex_passes(self):
+        module = ModuleDeclaration(
+            id="acme_crm",
+            routes=("^/api/acme-crm/",),
+            ws=("^/ws/acme-crm/$",),
+        )
+        manifest = _manifest(modules=(module,))
+
+        assert "XADM-PKG-212" not in _codes(validate_package_manifest(manifest))
+
     @pytest.mark.parametrize(
         "manifest",
         [
@@ -847,6 +870,86 @@ class TestPermissionsAndSandboxDeclaration:
             "data",
         }
 
+    def test_sandbox_validation_messages_use_camel_case_field_names(self):
+        problems = validate_package_manifest(_manifest(sandbox=SandboxDeclaration(timeout_ms=0)))
+        assert "XADM-PKG-102" in _codes(problems)
+        assert any("sandbox.timeoutMs" in problem.message for problem in problems)
+        assert not any("sandbox.timeout_ms" in problem.message for problem in problems)
+
+
+class TestPublisherMetadata:
+    METADATA = {
+        "authors": ["Alice", "Bob"],
+        "license": "MIT",
+        "homepage": "https://example.com/acme",
+        "repository": "https://github.com/acme/crm",
+        "tags": ["crm", "sales"],
+        "icon": "assets/icon.png",
+        "$schema": "https://xadmin.io/schema/xadmin-package.schema.json",
+    }
+
+    def test_loads_publisher_metadata_and_round_trips(self, tmp_path):
+        directory = _write_manifest(tmp_path / "meta", _minimal(**self.METADATA))
+
+        manifest = load_package_manifest(directory)
+
+        assert manifest.authors == ("Alice", "Bob")
+        assert manifest.license == "MIT"
+        assert manifest.homepage == "https://example.com/acme"
+        assert manifest.repository == "https://github.com/acme/crm"
+        assert manifest.tags == ("crm", "sales")
+        assert manifest.icon == "assets/icon.png"
+        assert manifest.schema_ref == "https://xadmin.io/schema/xadmin-package.schema.json"
+        assert validate_package_manifest(manifest) == []
+        data = manifest_to_dict(manifest)
+        assert data["authors"] == ["Alice", "Bob"]
+        assert data["license"] == "MIT"
+        assert data["homepage"] == "https://example.com/acme"
+        assert data["repository"] == "https://github.com/acme/crm"
+        assert data["tags"] == ["crm", "sales"]
+        assert data["icon"] == "assets/icon.png"
+        assert data["$schema"] == "https://xadmin.io/schema/xadmin-package.schema.json"
+        assert load_package_manifest(_write_manifest(tmp_path / "meta", data)) == manifest
+
+    def test_empty_publisher_metadata_is_omitted_from_serialization(self, tmp_path):
+        manifest = load_package_manifest(_write_manifest(tmp_path / "plain_meta", _minimal()))
+
+        data = manifest_to_dict(manifest)
+
+        for key in (*self.METADATA, "$schema"):
+            assert key not in data
+
+    @pytest.mark.parametrize(
+        ("field", "value"),
+        [
+            ("authors", "Alice"),
+            ("authors", [1]),
+            ("license", 1),
+            ("homepage", ["https://example.com"]),
+            ("repository", True),
+            ("tags", "crm"),
+            ("tags", [1]),
+            ("icon", 2),
+            ("$schema", 3),
+        ],
+    )
+    def test_wrong_publisher_metadata_types_raise_102(self, tmp_path, field, value):
+        directory = _write_manifest(tmp_path / "bad_meta", _minimal(**{field: value}))
+
+        with pytest.raises(PackageManifestError) as exc_info:
+            load_package_manifest(directory)
+
+        assert exc_info.value.code == "XADM-PKG-102"
+
+    def test_validate_reports_wrong_publisher_metadata_types_for_direct_manifest(self):
+        manifest = _manifest(authors="Alice", tags=("crm", 1), license=1)  # type: ignore[arg-type]
+        problems = validate_package_manifest(manifest)
+
+        assert "XADM-PKG-102" in _codes(problems)
+        assert any("authors" in problem.message for problem in problems)
+        assert any("tags" in problem.message for problem in problems)
+        assert any("license" in problem.message for problem in problems)
+
 
 class TestRuntimeDeclaration:
     def test_loads_capabilities_in_declared_order_and_round_trips(self, tmp_path):
@@ -1058,3 +1161,47 @@ class TestRuntimeDeclaration:
 
         bad_type = _manifest(runtime=RuntimeDeclaration(public_routes=("x",)))  # type: ignore[arg-type]
         assert "XADM-PKG-102" in _codes(validate_package_manifest(bad_type))
+
+
+def test_frontend_package_is_optional_and_validated_when_present(tmp_path):
+    minimal = _write_manifest(tmp_path / "acme-opt", _minimal())
+    loaded = load_package_manifest(minimal)
+    assert loaded.frontend.package == ""
+    assert validate_package_manifest(loaded) == []
+
+    bad = _write_manifest(tmp_path / "acme-bad", _minimal(frontend={"package": "@Bad/Name"}))
+    manifest = load_package_manifest(bad)
+    problems = validate_package_manifest(manifest)
+    assert "XADM-PKG-102" in _codes(problems)
+    assert any("frontend.package" in problem.message for problem in problems)
+
+
+def test_module_label_key_and_impact_tables_optional_roundtrip(tmp_path):
+    payload = _minimal(
+        modules=[
+            {
+                "id": "acme_crm",
+                "name": "CRM",
+                "labelKey": "modules.acmeCrm.title",
+                "impactTables": ["chat", "ai"],
+            }
+        ]
+    )
+    loaded = load_package_manifest(_write_manifest(tmp_path / "acme-mod", payload))
+    module = loaded.modules[0]
+    assert (module.label_key, module.impact_tables) == ("modules.acmeCrm.title", ("chat", "ai"))
+    assert validate_package_manifest(loaded) == []
+    data = manifest_to_dict(loaded)
+    assert data["modules"][0]["labelKey"] == "modules.acmeCrm.title"
+    assert data["modules"][0]["impactTables"] == ["chat", "ai"]
+
+    bad = _minimal(modules=[{"id": "acme_crm", "impactTables": ["Bad-Table"]}])
+    problems = validate_package_manifest(load_package_manifest(_write_manifest(tmp_path / "acme-bad", bad)))
+    assert "XADM-PKG-104" in _codes(problems)
+
+
+def test_module_spec_resolves_label_key_default():
+    from common.core.modules.specs import ModuleSpec
+
+    assert ModuleSpec(id="demo", label="示例").resolved_label_key == "modules.demo.label"
+    assert ModuleSpec(id="demo", label="示例", label_key="custom.key").resolved_label_key == "custom.key"

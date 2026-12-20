@@ -16,6 +16,7 @@ from devtools.services.xadmin_cli import module as cli_module
 DTO_KEYS = {
     "id",
     "name",
+    "labelKey",
     "level",
     "depends",
     "owner",
@@ -58,18 +59,49 @@ def test_list_json_default_fields(module_config):
 
     analysis = next(item for item in payload["modules"] if item["id"] == "analysis")
     assert analysis["name"] == "数据分析（数据集/仪表盘/报表/大屏）"
+    assert analysis["labelKey"] == "modules.analysis.label"
     assert analysis["level"] == "optional"
     assert analysis["depends"] == ["core_file", "core_notify", "core_rbac", "task_center"]
     assert analysis["owner"] == "dataset"
     assert analysis["menus"] == ["DataDashboard", "DataDataset", "DataReport", "DataScreen"]
     assert "^/ws/screen/" in analysis["ws"]
-    assert analysis["tasks"] == []
+    assert analysis["tasks"] == [
+        "dataset.analysis_tasks.dispatch_cron_reports",
+        "dataset.analysis_tasks.dispatch_scheduled_reports",
+        "dataset.analysis_tasks.push_dashboard_data",
+        "dataset.analysis_tasks.push_screen_data",
+    ]
     assert analysis["permissions"] == []
     assert analysis["enabled"] is True
     assert analysis["source"] == "builtin"
 
     demo = next(item for item in payload["modules"] if item["id"] == "demo")
     assert demo["source"] == "builtin"
+    assert demo["tasks"] == []
+
+
+def test_list_and_show_tasks_follow_periodic_registry(module_config, monkeypatch):
+    """Shell DTO tasks 来自 @register_as_period_task(module=...) 注册表（不再恒为 []）。"""
+
+    module_config(preset="full")
+    monkeypatch.setattr(
+        "common.celery.decorator.get_register_period_tasks",
+        lambda: [
+            {"demo_sync_job": {"task": "demo.tasks.sync_job", "module": "demo"}},
+            {"chat_clean_job": {"task": "message.tasks.clean_chat", "module": "chat"}},
+            {"core_job": {"task": "system.tasks.core_job", "module": None}},
+        ],
+    )
+    code, stdout, _stderr = _run("module", "list", "--json")
+    assert code == 0
+    by_id = {item["id"]: item for item in json.loads(stdout)["modules"]}
+    assert by_id["demo"]["tasks"] == ["demo.tasks.sync_job"]
+    assert by_id["chat"]["tasks"] == ["message.tasks.clean_chat"]
+    assert by_id["core_rbac"]["tasks"] == []
+
+    code, stdout, _stderr = _run("module", "show", "demo", "--json")
+    assert code == 0
+    assert json.loads(stdout)["module"]["tasks"] == ["demo.tasks.sync_job"]
 
 
 def test_list_json_preview_preset_and_overrides(module_config):
@@ -362,6 +394,124 @@ class TestModuleOverride:
         assert "xadmin module clear-override" in stderr
         assert "后台覆盖行" in stderr_show
         assert "后台覆盖行" in stderr_config
+
+
+@pytest.mark.django_db
+class TestModuleToggle:
+    """``xadmin module enable/disable``：写后台覆盖行（等价模块管理页），重启后生效。"""
+
+    @staticmethod
+    def _cleanup():
+        from common.core.modules import clear_override, reset_module_state
+
+        clear_override()
+        reset_module_state()
+
+    def test_enable_writes_override_and_is_idempotent(self, module_config):
+        from common.core.modules import load_override, reset_module_state, resolve_modules
+
+        module_config(preset="core")
+        try:
+            assert "chat" not in resolve_modules().enabled  # 先固化当前生效解析（不热更新）
+            code, stdout, _stderr = _run("module", "enable", "chat")
+            assert code == 0
+            assert "重启进程后生效" in stdout
+            row = load_override()
+            assert row is not None and row.preset == "core"
+            assert "chat" in row.enable
+            # 当前进程生效态不变（装配期语义，重启才生效）
+            assert "chat" not in resolve_modules().enabled
+
+            code, stdout, _stderr = _run("module", "enable", "chat", "--json")
+            payload = json.loads(stdout)
+            assert code == 0 and payload["ok"] is True
+            assert payload["changes"] == []
+            assert payload["enable"] == ["chat"]
+
+            reset_module_state()
+            assert "chat" in resolve_modules().enabled
+        finally:
+            self._cleanup()
+
+    def test_enable_under_standard_records_minimal_override(self, module_config):
+        from common.core.modules import load_override
+
+        module_config(preset="standard")
+        try:
+            code, _stdout, _stderr = _run("module", "enable", "chat", "--json")
+            assert code == 0
+            row = load_override()
+            assert row is not None and row.preset == "standard"
+            assert row.enable == ("chat",)
+            assert row.disable == ()
+        finally:
+            self._cleanup()
+
+    def test_disable_already_disabled_module_is_noop(self, module_config):
+        from common.core.modules import load_override
+
+        module_config(preset="standard")
+        try:
+            code, stdout, _stderr = _run("module", "disable", "chat", "--json")
+            assert code == 0
+            payload = json.loads(stdout)
+            assert payload["changes"] == []
+            assert load_override() is None
+        finally:
+            self._cleanup()
+
+    def test_disable_plugin_runtime_reports_hint_and_notice(self, module_config):
+        from common.core.modules import load_override
+
+        module_config(preset="full")
+        try:
+            code, stdout, _stderr = _run("module", "disable", "plugin_runtime", "--json")
+            assert code == 0
+            payload = json.loads(stdout)
+            assert payload["changes"] == [{"id": "plugin_runtime", "enabled": False}]
+            assert "停用 plugin_runtime 会停用运行时插件宿主" in payload["notice"]
+            row = load_override()
+            assert row is not None and "plugin_runtime" in row.disable
+        finally:
+            self._cleanup()
+
+        module_config(preset="full")
+        try:
+            code, stdout, _stderr = _run("module", "disable", "plugin_runtime")
+            assert code == 0
+            assert "停用 plugin_runtime 会停用运行时插件宿主" in stdout
+            assert "重启进程后生效" in stdout
+        finally:
+            self._cleanup()
+
+    def test_list_human_hints_plugin_runtime_disabled(self, module_config):
+        module_config(disable=["plugin_runtime"])
+        code, stdout, _stderr = _run("module", "list")
+        assert code == 0
+        assert "停用 plugin_runtime 会停用运行时插件宿主" in stdout
+
+    def test_toggle_rejects_unknown_core_and_dependency_failure(self, module_config):
+        from common.core.modules import load_override
+
+        module_config(preset="full")
+        try:
+            code, stdout, stderr = _run("module", "enable", "ghost", "--json")
+            assert code == 1
+            payload = json.loads(stdout)
+            assert payload["ok"] is False
+            assert payload["problems"][0]["code"] == "XADM-MOD-001"
+            assert "未知模块" in stderr
+
+            code, _stdout, stderr = _run("module", "disable", "core_rbac", "--json")
+            assert code == 1
+            assert "内核模块不可关闭" in stderr
+
+            code, _stdout, stderr = _run("module", "disable", "task_center", "--json")
+            assert code == 1
+            assert "依赖未满足" in stderr
+            assert load_override() is None
+        finally:
+            self._cleanup()
 
     def test_warning_silent_without_override(self, module_config):
         from common.core.modules import clear_override, reset_module_state

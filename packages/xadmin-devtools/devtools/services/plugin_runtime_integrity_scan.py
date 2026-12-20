@@ -20,6 +20,7 @@ from pathlib import Path
 from common.core.package import Problem
 
 from .plugin_runtime_integrity_trust import TrustedInstallTree
+from .xadmin_cli.package_archive_files import BYTECODE_DIR_NAMES, BYTECODE_SUFFIXES
 
 _SCAN_READ_SIZE = 65536
 
@@ -65,6 +66,10 @@ def _walk_actual(package_id: str, root: Path, base: Path, problems: list[Problem
                 continue
             if stat.S_ISLNK(mode):
                 problems.append(_problem(package_id, f"{label}包含符号链接：{rel}", path))
+                continue
+            if stat.S_ISDIR(mode) and child.name in BYTECODE_DIR_NAMES:
+                continue
+            if stat.S_ISREG(mode) and child.name.endswith(BYTECODE_SUFFIXES):
                 continue
             try:
                 resolved = path.resolve(strict=True)

@@ -15,6 +15,8 @@
 模块导入使用 ``importlib.util.spec_from_file_location`` + 每次递增 generation 的
 唯一模块名（``_xadmin_runtime_plugin_<id>_<generation>``），保证热更新重新读取磁盘
 代码且不污染其他版本；入口模块以独立 package 形式执行（带 ``__path__`` 指向入口目录）。
+导入由进程级 ``_IMPORT_LOCK`` 串行化（默认 120s 获取超时，可用
+``XADMIN_PLUGIN_IMPORT_LOCK_TIMEOUT_SECONDS`` 调整，0 = 不限时）。
 导入通过 :class:`~common.core.plugin.lifecycle_imports.PluginImportContext` 在私有模块
 命名空间内解析同目录 / 插件根辅助模块（``from .helper import ...`` 与 ``import helper``
 均可用）：不修改全局 ``sys.path`` / ``sys.meta_path``，插件目录不暴露给宿主其他线程，
@@ -26,11 +28,13 @@
 from __future__ import annotations
 
 import importlib.util
+import os
 import re
 import sys
 import threading
 import types
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, cast
 
@@ -52,7 +56,43 @@ _MODULE_PACKAGE_ATTR = "__xadmin_plugin_package_id__"
 _MODULE_HELPERS_ATTR = "__xadmin_plugin_helpers__"
 
 #: 导入隔离锁（私有命名空间唯一，串行化同一进程内的插件加载）
+#: 边界说明：这是**进程级** ``RLock``，在整个入口模块 ``exec`` 期间持有；获取锁带超时
+#: （默认 120s，``XADMIN_PLUGIN_IMPORT_LOCK_TIMEOUT_SECONDS`` 可调，0 = 不限），避免
+#: 单个插件模块级阻塞（网络 / 等待输入）无限拖死本进程其他插件的加载与热更新。
 _IMPORT_LOCK = threading.RLock()
+#: 导入锁获取超时环境变量（秒；缺省 120；0 或负数 = 不限）
+IMPORT_LOCK_TIMEOUT_ENV = "XADMIN_PLUGIN_IMPORT_LOCK_TIMEOUT_SECONDS"
+#: 默认导入锁获取超时（秒）
+DEFAULT_IMPORT_LOCK_TIMEOUT = 120.0
+
+
+def _import_lock_timeout() -> float:
+    raw = os.environ.get(IMPORT_LOCK_TIMEOUT_ENV, "").strip()
+    if not raw:
+        return DEFAULT_IMPORT_LOCK_TIMEOUT
+    try:
+        return float(raw)
+    except ValueError:
+        return DEFAULT_IMPORT_LOCK_TIMEOUT
+
+
+@contextmanager
+def _plugin_import_lock(package_id: str) -> Iterator[None]:
+    """获取进程级导入锁（带超时）；超时抛 ``PluginLoadError(stage="import")``。"""
+
+    timeout = _import_lock_timeout()
+    if timeout <= 0:
+        _IMPORT_LOCK.acquire()
+    elif not _IMPORT_LOCK.acquire(timeout=timeout):
+        raise PluginLoadError(
+            package_id,
+            f"获取插件导入锁超时（{timeout:g}s）：其它插件模块导入阻塞中，请排查模块级阻塞代码",
+            stage="import",
+        )
+    try:
+        yield
+    finally:
+        _IMPORT_LOCK.release()
 
 
 def module_name_for(package_id: str, generation: int) -> str:
@@ -133,7 +173,7 @@ def load_plugin_module(
         if directory not in search_dirs:
             search_dirs.append(directory)
     context = PluginImportContext(package_id, module_name, path, search_dirs)
-    with _IMPORT_LOCK:
+    with _plugin_import_lock(package_id):
         try:
             try:
                 text = source if source is not None else path.read_text(encoding="utf-8")

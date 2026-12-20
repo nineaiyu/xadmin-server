@@ -127,7 +127,7 @@
 - `tests/unit/devtools/test_plugin_artifact_distribution.py`（**8 passed**）：归档安装写 `PackageArtifact` 并按最新 sha 清理旧制品；节点 B 在 DB 状态后端 `sync()` 自动拉取缺失制品并启用；不重复 `claim_activation`（激活单写）；缺制品 `XADM-PKG-404`、摘要不一致 `XADM-PKG-402`、超上限不入库、`remove_archive` 清理本地 / 安装记录 / 制品、`plugin_artifact_store` 单测。
 - `tests/unit/common/test_events_outbox.py`（出箱 sink、`dispatch_event`、`EventDispatchReport`、`DomainEvent.event_id` / `occurred_at`）与 `tests/unit/devtools/test_event_outbox.py`（入队幂等、领取 / 退避 / 死信、无 handler 回退 `pending`、租约回收、`replay_dead_letter`、`purge_delivered_outbox`、`maybe_dispatch_outbox` 节流、`xadmin_outbox` 命令 `list|dispatch|dead-letters|replay`）：定向回归 `86 passed`（`tests/unit/common/plugin`、`tests/unit/common/test_events*.py`、`tests/unit/devtools`、`tests/unit/server/test_middleware.py`）。
 - 静态与门禁：`ruff format --check` / `ruff check` / `mypy` 通过；`python manage.py makemigrations --check --dry-run` 输出 `No changes detected`；文档门禁 `check_doc_index.py` / `check_doc_paths.py` / `check_doc_size.py` / `check_doc_facts.py` / `check_legacy_mechanisms.py` 通过。
-- **未验证 / 边界**：跨主机多节点制品拉取、watcher 驱动的真实出箱自动分派与生产消息量未做实机联调（当前由定向单测与真 PG 测试栈覆盖）；SQLite 不支持 `skip_locked`；超大归档（>8 MiB 默认）可经 `XADMIN_PLUGIN_ARTIFACT_DIR` 共享目录回退（见 §1.13），未配置目录才告警不入库。
+- **未验证 / 边界**：跨主机多节点制品拉取、watcher 驱动的真实出箱自动分派与生产消息量未做实机联调（当前由定向单测与真 PG 测试栈覆盖）；SQLite 不支持 `skip_locked`；超大归档（>20 MiB 默认，`XADMIN_PLUGIN_ARTIFACT_MAX_BYTES` 可调）可经 `XADMIN_PLUGIN_ARTIFACT_DIR` 共享目录回退（见 §1.13），未配置目录则安装失败 `XADM-PKG-427`。
 
 ### 1.11 兼容矩阵门禁（静态矩阵，已接入 CI）
 

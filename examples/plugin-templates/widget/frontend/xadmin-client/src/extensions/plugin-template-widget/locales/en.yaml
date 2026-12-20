@@ -1,3 +1,9 @@
 # Plugin Template Widget extension messages (top-level key is the extension namespace; zh-CN / en keys must stay symmetric)
 pluginTemplateWidget:
   title: Plugin Template Widget
+  permissions:
+    list: List
+    create: Create
+    retrieve: View
+    update: Update
+    destroy: Delete

@@ -587,12 +587,22 @@ def test_validate_registry_host_option_and_empty(monkeypatch):
 
     code, stdout, _stderr = _run("package", "validate", "--json", "--host", "9.9.0")
     assert code == 0
-    assert json.loads(stdout) == {"ok": True, "checked": 1, "problems": []}
+    registry_payload = json.loads(stdout)
+    assert registry_payload["ok"] is True
+    assert registry_payload["checked"] == 1
+    assert registry_payload["problems"] == []
+    assert registry_payload["deep"] is False
+    assert "注册表模式不支持深度校验" in registry_payload["notice"]
 
     monkeypatch.setattr(cli_package, "discover_package_records", lambda: [])
     code, stdout, _stderr = _run("package", "validate", "--json")
     assert code == 0
-    assert json.loads(stdout) == {"ok": True, "checked": 0, "problems": []}
+    empty_payload = json.loads(stdout)
+    assert empty_payload["ok"] is True
+    assert empty_payload["checked"] == 0
+    assert empty_payload["problems"] == []
+    assert empty_payload["deep"] is False
+    assert "注册表模式不支持深度校验" in empty_payload["notice"]
 
 
 def test_usage_errors_raise_command_error():
@@ -611,3 +621,46 @@ def test_legacy_source_filters_are_rejected():
     ):
         with pytest.raises(CommandError):
             call_command("xadmin", *args, stdout=io.StringIO(), stderr=io.StringIO())
+
+
+def test_list_source_entry_point_filter_and_all_flag_removed(monkeypatch):
+    records = [
+        _make_record("local-pkg", source="xadmin.json", entry="local_pkg", manifest_path="/tmp/local/xadmin.json"),
+        _make_record("entry-pkg", source="xadmin.json", entry="entry_pkg", manifest_path="/tmp/entry/xadmin.json"),
+    ]
+    from pathlib import Path
+
+    _patch_registry(monkeypatch, records)
+    monkeypatch.setattr(
+        cli_package, "_entry_point_manifest_paths", lambda: {str(Path("/tmp/entry/xadmin.json").resolve())}
+    )
+
+    code, stdout, _stderr = _run("package", "list", "--json")
+    assert code == 0
+    assert {item["id"] for item in json.loads(stdout)["packages"]} == {"local-pkg", "entry-pkg"}
+
+    code, stdout, _stderr = _run("package", "list", "--source", "entry-point", "--json")
+    assert code == 0
+    assert {item["id"] for item in json.loads(stdout)["packages"]} == {"entry-pkg"}
+
+    with pytest.raises(CommandError):
+        call_command("xadmin", "package", "list", "--all", stdout=io.StringIO(), stderr=io.StringIO())
+
+
+def test_format_table_aligns_cjk_and_ascii_columns():
+    from devtools.services.xadmin_cli.output import _display_width, format_table
+
+    table = format_table(("名称", "版本"), [("中文名", "1.0.0"), ("abc", "2.0")])
+    lines = table.splitlines()
+    first_column_width = max(_display_width(cell) for cell in ("名称", "中文名", "abc"))
+    separator_width = first_column_width + 2
+
+    def second_column(line: str) -> str:
+        width = 0
+        for index, char in enumerate(line):
+            if width >= separator_width:
+                return line[index:]
+            width += _display_width(char)
+        return ""
+
+    assert [second_column(line) for line in lines] == ["版本", "1.0.0", "2.0"]

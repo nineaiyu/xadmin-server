@@ -148,6 +148,8 @@ DEFERRED_CALLABLES: tuple[str, ...] = (
     "migrate_captcha_settings",
     # AI 会话存量消息归集（同 ORM/默认连接口径）：对齐路径跳过，由 post_upgrade 归组补偿
     "migrate_legacy_messages",
+    # inprocess 授权状态从生命周期事件回填（同 ORM/默认连接口径）：对齐路径跳过，常规 migrate 执行
+    "backfill_runtime_inprocess_opt_in",
 )
 
 

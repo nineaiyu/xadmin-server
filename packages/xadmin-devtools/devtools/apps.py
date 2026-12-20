@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-# -*- coding:utf-8 -*-
+# -*- coding: utf-8 -*-
 from django.apps import AppConfig
 
 
@@ -8,17 +8,29 @@ class DevtoolsConfig(AppConfig):
     name = "devtools"
 
     def ready(self) -> None:
-        """接入运行时插件热加载、存储后端与控制面（严格模式下存储后端 fail-fast）。"""
+        """接入存储后端、授权解析器、出箱 sink 与审计钩子，最后启动运行时插件热加载（严格模式下存储后端 fail-fast）.
+
+        顺序约定：``maybe_start_runtime_watch()`` 内部会 ``sync()`` 加载插件并执行生命周期 /
+        激活回调，必须排在全部接线**之后**——否则进程启动时就已启用的插件在首次 ``sync()``
+        期间拿到的是内核默认的内存存储后端，其生命周期事件也赶不上出箱 sink。
+        """
 
         from django.core.exceptions import ImproperlyConfigured
 
         from common.utils import get_logger
+        from devtools import tasks  # noqa: F401 周期任务（出箱自动分派）须显式 import 才会执行装饰器完成注册
         from devtools.services.plugin_runtime_startup import maybe_start_runtime_watch, process_role
         from devtools.services.plugin_runtime_storage import register_django_storage_backend
         from devtools.services.plugin_trust_policy import runtime_strict_security_enabled
 
         logger = get_logger(__name__)
-        maybe_start_runtime_watch()
+        try:
+            from common.metrics import register_metrics_collector
+            from devtools.services.plugin_metrics import collect_plugin_metrics_prometheus
+
+            register_metrics_collector(collect_plugin_metrics_prometheus)
+        except Exception:  # noqa: BLE001 指标采集器登记失败不得阻断宿主启动
+            logger.warning("登记插件指标采集器失败（已忽略）", exc_info=True)
         if not register_django_storage_backend():
             if runtime_strict_security_enabled():
                 raise ImproperlyConfigured(
@@ -41,6 +53,7 @@ class DevtoolsConfig(AppConfig):
         except Exception:  # noqa: BLE001 出箱 sink 接线失败不得阻断宿主启动
             logger.warning("登记领域事件出箱 sink 失败（已忽略）", exc_info=True)
         if process_role() in {"test", "cli"}:
+            # 测试 / CLI 角色不登记全局审计钩子，也不启动运行时宿主（热加载仅限常驻 web 角色）
             return
         try:
             from devtools.services.plugin_audit import register_plugin_audit_hooks
@@ -48,3 +61,4 @@ class DevtoolsConfig(AppConfig):
             register_plugin_audit_hooks()
         except Exception:  # noqa: BLE001 审计接线失败不得阻断宿主启动
             logger.warning("接入运行时插件审计钩子失败（已忽略）", exc_info=True)
+        maybe_start_runtime_watch()

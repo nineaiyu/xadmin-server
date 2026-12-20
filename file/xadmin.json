@@ -48,7 +48,6 @@
     "order": 20
   },
   "frontend": {
-    "package": "@xadmin-io/file-ui",
     "mode": "bundled",
     "i18n": "",
     "contributions": "",

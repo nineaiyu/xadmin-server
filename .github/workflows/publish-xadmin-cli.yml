@@ -17,6 +17,12 @@ permissions:
   id-token: write
   attestations: write
 
+# 与 publish-pypi.yml（package=xadmin-cli）共用同名并发组：两处同时 dispatch 也串行，
+# 配合 --check-url 幂等，不竞争上传。
+concurrency:
+  group: xadmin-cli-publish
+  cancel-in-progress: false
+
 jobs:
   publish:
     name: Publish xadmin-cli

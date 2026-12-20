@@ -216,32 +216,40 @@ def _seed_manifest(request: ScaffoldRequest) -> dict[str, Any]:
 
 
 def _menu_seed(request: ScaffoldRequest) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """页面菜单 + 权限点；无示例模型时只有页面菜单（没有接口就没有可登记的权限点）。"""
+    """页面菜单 + 权限点：仅生成前端页时产出页面菜单；无前端时不产生打不开的菜单。
+
+    标题统一用扩展词条 key 风格（``<locale>.title`` / ``<locale>.permissions.<action>``），
+    与扩展 locales 文件同名空间对应，由前端 ``transformI18n`` 翻译。
+    """
 
     names = request.names
-    menu_pk = _seed_pk(names, "menu")
-    meta_pk = _seed_pk(names, "meta")
-    page_meta = dict(MENU_META_FIELDS)
-    page_meta["title"] = names.display_name
-    menus: list[dict[str, Any]] = [
-        {
-            "model": "system.menu",
-            "pk": menu_pk,
-            "fields": {
-                "parent": None,
-                "menu_type": 1,
-                "name": names.component,
-                "rank": 1,
-                "path": f"/{names.frontend_dir}/index",
-                "component": f"extensions/{names.frontend_dir}/index",
-                "is_active": True,
-                "meta": meta_pk,
-                "method": "",
-                "model": [],
-            },
-        }
-    ]
-    metas: list[dict[str, Any]] = [{"model": "system.menumeta", "pk": meta_pk, "fields": page_meta}]
+    menus: list[dict[str, Any]] = []
+    metas: list[dict[str, Any]] = []
+    page_menu_pk: str | None = None
+    if frontend_page_dir(request) is not None:
+        page_menu_pk = _seed_pk(names, "menu")
+        meta_pk = _seed_pk(names, "meta")
+        page_meta = dict(MENU_META_FIELDS)
+        page_meta["title"] = f"{names.locale_name}.title"
+        menus.append(
+            {
+                "model": "system.menu",
+                "pk": page_menu_pk,
+                "fields": {
+                    "parent": None,
+                    "menu_type": 1,
+                    "name": names.component,
+                    "rank": 1,
+                    "path": f"/{names.frontend_dir}/index",
+                    "component": f"extensions/{names.frontend_dir}/index",
+                    "is_active": True,
+                    "meta": meta_pk,
+                    "method": "",
+                    "model": [],
+                },
+            }
+        )
+        metas.append({"model": "system.menumeta", "pk": meta_pk, "fields": page_meta})
     if not request.with_demo_model:
         return menus, metas
     for rank, (action, method, path_template) in enumerate(STANDARD_ACTIONS, start=1):
@@ -251,7 +259,7 @@ def _menu_seed(request: ScaffoldRequest) -> tuple[list[dict[str, Any]], list[dic
                 "model": "system.menu",
                 "pk": action_meta_pk,
                 "fields": {
-                    "parent": menu_pk,
+                    "parent": page_menu_pk,
                     "menu_type": 2,
                     "name": f"{action}:{names.component}",
                     "rank": rank,
@@ -268,7 +276,7 @@ def _menu_seed(request: ScaffoldRequest) -> tuple[list[dict[str, Any]], list[dic
             {
                 "model": "system.menumeta",
                 "pk": action_meta_pk,
-                "fields": {"title": f"{names.display_name}-{action}"},
+                "fields": {"title": f"{names.locale_name}.permissions.{action}"},
             }
         )
     return menus, metas

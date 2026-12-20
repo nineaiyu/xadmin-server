@@ -83,6 +83,7 @@ def test_dev_up_isolated_db_dry_run_plans_database_step(tmp_path, monkeypatch):
     assert payload["isolated_db"] is True
     assert payload["database"] == expected
     assert payload["db_name"] == expected
+    assert payload["warnings"] == []
     assert [step["name"] for step in payload["steps"]] == [
         "workspace",
         "database",
@@ -137,6 +138,8 @@ def test_dev_up_without_isolated_db_reports_empty_database(tmp_path, monkeypatch
     assert payload["isolated_db"] is False
     assert payload["database"] == ""
     assert payload["db_name"] == ""
+    assert payload["warnings"]
+    assert any("--isolated-db" in item for item in payload["warnings"])
     assert [step["name"] for step in payload["steps"]] == ["workspace", "migrate", "load_init_json", "serve"]
 
 
@@ -158,11 +161,11 @@ def test_dev_up_isolated_db_invalid_db_name_short_circuits(tmp_path, monkeypatch
     assert payload["isolated_db"] is True
     assert payload["database"] == ""
     assert payload["db_name"] == bad
-    assert payload["problems"][0]["code"] == "XADM-PKG-409"
+    assert payload["problems"][0]["code"] == "XADM-PKG-430"
     assert payload["steps"][0]["status"] == "skipped"
     assert calls == {"ensure": 0, "command": 0, "spawn": 0}
     assert not root.exists()
-    assert "XADM-PKG-409" in stderr
+    assert "XADM-PKG-430" in stderr
 
 
 def test_dev_up_invalid_db_name_without_isolated_db_is_rejected(tmp_path, monkeypatch):
@@ -177,10 +180,10 @@ def test_dev_up_invalid_db_name_without_isolated_db_is_rejected(tmp_path, monkey
     assert payload["ok"] is False
     assert payload["isolated_db"] is False
     assert payload["database"] == ""
-    assert payload["problems"][0]["code"] == "XADM-PKG-409"
+    assert payload["problems"][0]["code"] == "XADM-PKG-430"
     assert commands == []
     assert not root.exists()
-    assert "XADM-PKG-409" in stderr
+    assert "XADM-PKG-430" in stderr
 
 
 def test_dev_up_valid_db_name_without_isolated_db_is_ignored(tmp_path, monkeypatch):
@@ -269,7 +272,7 @@ def test_dev_up_isolated_db_create_failure_short_circuits(tmp_path, monkeypatch)
     assert code == 1
     payload = json.loads(stdout)
     assert payload["ok"] is False
-    assert payload["problems"][0]["code"] == "XADM-PKG-409"
+    assert payload["problems"][0]["code"] == "XADM-PKG-431"
     assert "boom" in payload["problems"][0]["message"]
     assert ensured == [dev_host.derive_db_name(root.resolve())]
     assert commands == []
@@ -281,7 +284,7 @@ def test_dev_up_isolated_db_create_failure_short_circuits(tmp_path, monkeypatch)
         "load_init_json": "skipped",
         "serve": "skipped",
     }
-    assert "XADM-PKG-409" in stderr
+    assert "XADM-PKG-431" in stderr
 
 
 def test_dev_up_isolated_db_serve_injects_db_database_env(tmp_path, monkeypatch):

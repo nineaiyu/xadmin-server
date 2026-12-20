@@ -108,7 +108,6 @@
     "order": 30
   },
   "frontend": {
-    "package": "@xadmin-io/audit-ui",
     "mode": "bundled",
     "i18n": "",
     "contributions": "",

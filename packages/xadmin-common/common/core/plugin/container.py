@@ -11,12 +11,19 @@ from enum import StrEnum
 from types import MappingProxyType
 from typing import Any, Literal, cast
 
+from common.core.plugin.container_visibility import PluginVisibilityMixin
+from common.core.plugin.service_errors import (
+    CircularDependencyError as CircularDependencyError,
+)
+from common.core.plugin.service_errors import ServiceError as ServiceError
+from common.core.plugin.service_errors import ServiceNotRegisteredError as ServiceNotRegisteredError
+from common.core.plugin.service_errors import ServiceResolutionError as ServiceResolutionError
+from common.core.plugin.service_errors import Token as Token
+from common.core.plugin.service_errors import _token_label, _validate_token
 from common.utils import get_logger
 
 logger = get_logger(__name__)
 
-#: 服务 token：非空字符串或类型对象
-Token = str | type[Any]
 _MISSING: Any = object()
 
 
@@ -24,41 +31,6 @@ class ServiceLifetime(StrEnum):
     SINGLETON = "singleton"
     TRANSIENT = "transient"
     SCOPED = "scoped"
-
-
-def _token_label(token: Any) -> str:
-    return token.__qualname__ if isinstance(token, type) else (token if isinstance(token, str) else repr(token))
-
-
-class ServiceError(ValueError):
-    """依赖注入错误基类（继承 ``ValueError`` 兼容非法配置口径）。"""
-
-
-class ServiceNotRegisteredError(ServiceError, LookupError):
-    """请求的服务未注册。"""
-
-    def __init__(self, token: Any) -> None:
-        self.token = token
-        super().__init__(f"service {_token_label(token)} is not registered")
-
-
-class CircularDependencyError(ServiceError):
-    """检测到循环依赖。"""
-
-    def __init__(self, token: Any, chain: Iterable[Any] = ()) -> None:
-        self.token, self.chain = token, tuple(chain)
-        path = " -> ".join(_token_label(item) for item in (self.chain or (token, token)))
-        super().__init__(f"circular dependency detected: {path}")
-
-
-class ServiceResolutionError(ServiceError):
-    """服务解析 / 创建失败（携带依赖链与原始原因）。"""
-
-    def __init__(self, message: str, *, token: Any = _MISSING, chain: Iterable[Any] = ()) -> None:
-        self.token, self.chain = token, tuple(chain)
-        if self.chain:
-            message = f"{message} (dependency chain: {' -> '.join(_token_label(i) for i in self.chain)})"
-        super().__init__(message)
 
 
 @dataclass(frozen=True)
@@ -71,32 +43,26 @@ class ServiceDescriptor:
     metadata: Mapping[str, Any] = field(default_factory=dict)
 
 
-def _validate_token(token: Any) -> Token:
-    if isinstance(token, str):
-        if not token.strip():
-            raise ServiceError("service token must be a non-empty string")
-        return token
-    if isinstance(token, type):
-        return token
-    raise ServiceError(f"service token must be str or type, got {type(token).__name__}")
-
-
 def _normalize_lifetime(lifetime: Any) -> ServiceLifetime:
     if isinstance(lifetime, ServiceLifetime):
         return lifetime
     if not isinstance(lifetime, str):
-        raise ServiceError(f"service lifetime must be str or ServiceLifetime, got {type(lifetime).__name__}")
+        raise ServiceError(
+            f"服务 lifetime 必须是 str 或 ServiceLifetime（service lifetime must be str or ServiceLifetime），收到 {type(lifetime).__name__}"
+        )
     try:
         return ServiceLifetime(lifetime)
     except ValueError as exc:
-        raise ServiceError(f"invalid service lifetime {lifetime!r}") from exc
+        raise ServiceError(f"非法服务 lifetime（invalid service lifetime）{lifetime!r}") from exc
 
 
 def _normalize_dependencies(dependencies: Any) -> tuple[Token, ...] | None:
     if dependencies is None:
         return None
     if isinstance(dependencies, (str, bytes, Mapping)) or not isinstance(dependencies, Iterable):
-        raise ServiceError("service dependencies must be an iterable of tokens")
+        raise ServiceError(
+            "服务 dependencies 必须是 token 可迭代对象（service dependencies must be an iterable of tokens）"
+        )
     return tuple(_validate_token(dep) for dep in dependencies)
 
 
@@ -104,7 +70,9 @@ def _freeze_metadata(metadata: Any) -> Mapping[str, Any]:
     if metadata is None:
         return MappingProxyType({})
     if not isinstance(metadata, Mapping):
-        raise TypeError(f"service metadata must be a mapping, got {type(metadata).__name__}")
+        raise TypeError(
+            f"服务 metadata 必须是映射（service metadata must be a mapping），收到 {type(metadata).__name__}"
+        )
     return MappingProxyType(dict(metadata))
 
 
@@ -113,9 +81,9 @@ def _build_descriptor(
 ) -> ServiceDescriptor:
     key = _validate_token(token)
     if not callable(factory):
-        raise TypeError(f"service factory must be callable, got {type(factory).__name__}")
+        raise TypeError(f"服务 factory 必须可调用（service factory must be callable），收到 {type(factory).__name__}")
     if dispose is not None and not callable(dispose):
-        raise TypeError(f"service dispose must be callable, got {type(dispose).__name__}")
+        raise TypeError(f"服务 dispose 必须可调用（service dispose must be callable），收到 {type(dispose).__name__}")
     return ServiceDescriptor(
         token=key,
         factory=factory,
@@ -143,7 +111,7 @@ class _ScopeState:
         self.cache_scoped = cache_scoped
 
 
-class ServiceContainer:
+class ServiceContainer(PluginVisibilityMixin):
     """线程安全的依赖注入容器。"""
 
     def __init__(self) -> None:
@@ -160,7 +128,9 @@ class ServiceContainer:
         key = descriptor.token
         existing = self._descriptors.get(key)
         if existing is not None and not replace:
-            raise ServiceError(f"service {_token_label(key)} already registered（替换请显式 replace=True）")
+            raise ServiceError(
+                f"服务 {_token_label(key)} 已注册（service {_token_label(key)} already registered；替换请显式 replace=True）"
+            )
         if existing is not None:
             self._drop_singleton(key, dispose=True)
         self._descriptors[key] = descriptor
@@ -214,13 +184,6 @@ class ServiceContainer:
         with self._lock:
             return key in self._descriptors
 
-    def is_plugin_accessible(self, token: Any) -> bool:
-        """服务是否允许插件上下文解析（metadata.plugin_accessible=True；缺省拒绝）。"""
-        key = _validate_token(token)
-        with self._lock:
-            descriptor = self._descriptors.get(key)
-        return descriptor is not None and descriptor.metadata.get("plugin_accessible") is True
-
     def resolve(self, token: Any, *, default: Any = _MISSING) -> Any:
         """解析服务（未注册抛 ``ServiceNotRegisteredError`` 或返回 ``default``）；无作用域 ``SCOPED`` 退化为 transient。"""
         return self._resolve_for_scope(token, self._root_state, default)
@@ -241,7 +204,7 @@ class ServiceContainer:
         """全局锁下读描述符与缓存：命中缓存返回 ``(None, 实例)``，否则返回 ``(描述符, _MISSING)``。"""
         with self._lock:
             if state.closed:
-                raise ServiceError("service scope is closed")
+                raise ServiceError("服务作用域已关闭（service scope is closed）")
             descriptor = self._descriptors.get(key)
             if descriptor is None:
                 raise ServiceNotRegisteredError(key)
@@ -305,9 +268,15 @@ class ServiceContainer:
                 continue
             token = self._pick_token(param)
             if token is None:
+                hint = ""
+                if isinstance(param.annotation, str):
+                    hint = (
+                        "；提示：若模块使用 from __future__ import annotations（PEP 563），类型注解是字符串、"
+                        "类 token 无法匹配；请改用字符串 token 或与已注册 token 同名的参数名"
+                    )
                 raise ServiceResolutionError(
-                    f"cannot resolve parameter {name!r} (annotation={param.annotation!r})"
-                    f" for service {_token_label(descriptor.token)}",
+                    f"无法解析服务 {_token_label(descriptor.token)} 的参数 {name!r}"
+                    f"（cannot resolve parameter；annotation={param.annotation!r}）{hint}",
                     token=descriptor.token,
                     chain=(*self._stack(), f"<param:{name}>"),
                 )
@@ -318,7 +287,14 @@ class ServiceContainer:
         candidates = [param.name]
         annotation = param.annotation
         if annotation is not inspect.Parameter.empty and annotation is not None:
-            candidates.insert(0, annotation if not isinstance(annotation, str) else annotation or param.name)
+            if isinstance(annotation, str):
+                cleaned = annotation.strip()
+                if len(cleaned) >= 2 and cleaned[0] == cleaned[-1] and cleaned[0] in "'\"":
+                    cleaned = cleaned[1:-1]
+                if cleaned:
+                    candidates.insert(0, cleaned)
+            else:
+                candidates.insert(0, annotation)
         with self._lock:
             for candidate in candidates:
                 try:
@@ -337,17 +313,17 @@ class ServiceContainer:
                     self._singleton_order.append(descriptor.token)
             elif descriptor.lifetime is ServiceLifetime.SCOPED and state.cache_scoped:
                 if state.closed:
-                    raise ServiceError("service scope is closed")
+                    raise ServiceError("服务作用域已关闭（service scope is closed）")
                 state.cache[descriptor.token] = instance
                 if descriptor.dispose is not None:
                     state.disposals.append((instance, descriptor.dispose))
 
     def _resolve_all_for_scope(self, tag: Any, state: _ScopeState) -> list[Any]:
         if not isinstance(tag, str) or not tag.strip():
-            raise ServiceError("service tag must be a non-empty string")
+            raise ServiceError("服务 tag 必须是非空字符串（service tag must be a non-empty string）")
         with self._lock:
             if state.closed:
-                raise ServiceError("service scope is closed")
+                raise ServiceError("服务作用域已关闭（service scope is closed）")
             keys = [key for key, desc in self._descriptors.items() if _tag_matches(desc.metadata, tag)]
         return [self._resolve_key(key, state) for key in keys]
 
@@ -355,7 +331,7 @@ class ServiceContainer:
         try:
             callback(instance)
         except Exception:  # noqa: BLE001 单个 dispose 失败不得阻断其他实例释放
-            logger.exception("service dispose failed: instance=%r", instance)
+            logger.exception("服务 dispose 失败（service dispose failed）：instance=%r", instance)
 
     def _dispose_state(self, state: _ScopeState) -> None:
         state.closed = True
@@ -394,7 +370,7 @@ class ServiceContainer:
     def _resolve_for_scope(self, token: Any, state: _ScopeState, default: Any = _MISSING) -> Any:
         with self._lock:
             if state.closed:
-                raise ServiceError("service scope is closed")
+                raise ServiceError("服务作用域已关闭（service scope is closed）")
             key = _validate_token(token)
             if key not in self._descriptors:
                 if default is not _MISSING:

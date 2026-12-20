@@ -46,7 +46,10 @@
           "chat/index.ts"
         ],
         "i18n": []
-      }
+      },
+      "impactTables": [
+        "chat"
+      ]
     }
   ],
   "backend": {
@@ -61,7 +64,6 @@
     "order": 130
   },
   "frontend": {
-    "package": "@xadmin-io/message-ui",
     "mode": "bundled",
     "i18n": "",
     "contributions": "",

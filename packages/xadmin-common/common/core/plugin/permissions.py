@@ -23,6 +23,7 @@ from typing import Any
 from common.core.package.models import is_valid_declared_permission_name, is_valid_permission_name
 from common.core.package.trust import TrustLevel, TrustResolver, default_trust_resolver
 from common.core.plugin.execution_trust import evaluate_execution_denial
+from common.core.plugin.loose_policy_warning import warn_default_loose_policy
 from common.utils import get_logger
 
 logger = get_logger(__name__)
@@ -252,6 +253,8 @@ class PermissionPolicy:
         self._enforce_trust = bool(enforce_trust)
         self._inprocess_opt_in_resolver = inprocess_opt_in_resolver
         self._worker_isolation_resolver = worker_isolation_resolver
+        if self._enforce_grants is None and not self._enforce_trust and not self._dev_mode and not self._allow_all:
+            warn_default_loose_policy()
 
     @property
     def dev_mode(self) -> bool:

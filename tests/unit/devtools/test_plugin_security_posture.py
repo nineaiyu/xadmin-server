@@ -182,6 +182,9 @@ class TestIsolationMeasurement:
         findings = plugin_trust_policy.runtime_security_findings()
         assert findings[0]["level"] == "fail"
         assert "拒绝加载" in findings[0]["detail"]
+        assert "XADMIN_PLUGIN_WORKER_WRAPPER" in findings[0]["fix"]
+        assert "kernel.apparmor_restrict_unprivileged_userns" in findings[0]["fix"]
+        assert "xadmin package inprocess-opt-in" in findings[0]["fix"]
 
     def test_fake_path_without_bwrap_is_not_effective(self, monkeypatch, tmp_path):
         monkeypatch.delenv("XADMIN_PLUGIN_WORKER_WRAPPER", raising=False)
@@ -196,8 +199,39 @@ class TestIsolationMeasurement:
         monkeypatch.setenv("XADMIN_PLUGIN_WORKER_WRAPPER", "/usr/bin/env ISOLATED=1")
         self._patch_which(monkeypatch, False)
         summary = plugin_trust_policy.security_posture_summary()
-        assert summary["isolation"] == {"configured": "wrapper", "effective": "wrapper", "available": False}
+        assert summary["isolation"] == {
+            "configured": "wrapper",
+            "effective": "wrapper",
+            "available": False,
+            "probed": True,
+        }
         assert summary["worker_isolation"] == "wrapper"
+
+    def test_nonexistent_wrapper_is_not_effective(self, monkeypatch, tmp_path):
+        missing = tmp_path / "missing-isolation-wrapper"
+        monkeypatch.setenv("XADMIN_PLUGIN_WORKER_WRAPPER", str(missing))
+        monkeypatch.setenv("XADMIN_PLUGIN_WORKER_ISOLATION", "auto")
+        monkeypatch.delenv("XADMIN_PLUGIN_STRICT_SECURITY", raising=False)
+        self._patch_which(monkeypatch, False)
+        summary = plugin_trust_policy.security_posture_summary()
+        assert summary["isolation"]["configured"] == "wrapper"
+        assert summary["isolation"]["effective"] == "none"
+        assert summary["isolation"]["probed"] is False
+        assert "不存在" in summary["isolation"]["probe_error"] or "不可执行" in summary["isolation"]["probe_error"]
+        assert summary["worker_isolation"] == "none"
+
+        monkeypatch.setenv("XADMIN_PLUGIN_STRICT_SECURITY", "1")
+        manifest = SimpleNamespace(
+            id="thirdparty_wrapper_bad",
+            kind="third-party",
+            permissions=(),
+            sandbox=SimpleNamespace(mode="subprocess"),
+        )
+        policy = plugin_trust_policy.build_runtime_permission_policy()
+        denial = policy.execution_denial(manifest)
+        assert denial and "OS 隔离" in denial
+        assert "XADMIN_PLUGIN_WORKER_WRAPPER" in denial
+        assert "inprocess-opt-in" in denial
 
     def test_strict_findings_fail_when_isolation_not_effective(self, monkeypatch):
         monkeypatch.setenv("XADMIN_PLUGIN_STRICT_SECURITY", "1")

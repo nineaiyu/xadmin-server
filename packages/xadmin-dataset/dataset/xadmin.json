@@ -62,7 +62,13 @@
           "dataScreen",
           "dataReport"
         ]
-      }
+      },
+      "impactTables": [
+        "dataset",
+        "dashboard",
+        "screen",
+        "report"
+      ]
     },
     {
       "id": "dform",
@@ -96,7 +102,10 @@
           "dataset/dform.ts"
         ],
         "i18n": []
-      }
+      },
+      "impactTables": [
+        "form"
+      ]
     }
   ],
   "backend": {
@@ -110,7 +119,6 @@
     "order": 80
   },
   "frontend": {
-    "package": "@xadmin-io/dataset-ui",
     "mode": "bundled",
     "i18n": "",
     "contributions": "",

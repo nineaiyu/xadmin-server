@@ -30,6 +30,9 @@ from typing import Any
 import yaml
 
 from common.core.package import MANIFEST_FILENAME, PackageManifest, Problem
+from common.core.plugin.host_import_boundary import ALWAYS_BLOCKED_MODULES, HOST_APP_MODULES
+from devtools.services.package_host_roots import host_extension_dirs as host_extension_dirs
+from devtools.services.package_host_roots import runtime_extension_ids
 from devtools.services.package_locale_check import RECONCILE_CODE as RECONCILE_CODE
 from devtools.services.package_locale_check import (
     check_backend_locales,
@@ -45,28 +48,10 @@ SEED_CODE = "XADM-PKG-502"
 #: 问题码：前端贡献与词条问题
 FRONTEND_CODE = "XADM-PKG-503"
 
-#: 禁止第三方包导入的宿主 app 顶层模块
-FORBIDDEN_HOST_MODULES = frozenset(
-    {
-        "system",
-        "identity",
-        "file",
-        "audit",
-        "task",
-        "dataset",
-        "approval",
-        "ai",
-        "message",
-        "notifications",
-        "mfa",
-        "captcha",
-        "settings",
-        "integrations",
-        "devtools",
-    }
-)
-#: ``common.core`` 下允许的公共面前缀
-ALLOWED_COMMON_CORE_PREFIXES = ("common.core.modules",)
+#: 禁止第三方包导入的宿主模块（与 worker 沙箱共用单一规范名单：common / server + 宿主 app）
+FORBIDDEN_HOST_MODULES = frozenset(ALWAYS_BLOCKED_MODULES | HOST_APP_MODULES)
+#: 宿主公开面允许的导入前缀（``common`` 内只放行这两个公开面）
+ALLOWED_COMMON_CORE_PREFIXES = ("common.core.modules", "common.plugin_sdk")
 #: 扫描时跳过的目录名（隐藏目录另按前缀跳过）
 _SKIP_DIRS = frozenset({"tests", "migrations", "__pycache__", "node_modules", "dist", "build"})
 #: 前端扩展源码后缀
@@ -105,13 +90,10 @@ def _iter_python_files(root: Path) -> list[Path]:
 def _is_forbidden_module(name: str) -> bool:
     if not name:
         return False
+    if any(name == prefix or name.startswith(prefix + ".") for prefix in ALLOWED_COMMON_CORE_PREFIXES):
+        return False
     root = name.split(".", 1)[0]
-    if root in FORBIDDEN_HOST_MODULES:
-        return True
-    if name == "common.core" or name.startswith("common.core."):
-        allowed = any(name == prefix or name.startswith(prefix + ".") for prefix in ALLOWED_COMMON_CORE_PREFIXES)
-        return not allowed
-    return False
+    return root in FORBIDDEN_HOST_MODULES
 
 
 def _import_targets(node: ast.AST) -> list[str]:
@@ -361,6 +343,12 @@ def _frontend_roots(manifest: PackageManifest) -> list[Path]:
     return roots
 
 
+def _host_extension_dirs(manifest: PackageManifest) -> list[Path]:
+    """宿主前端仓里 ``src/extensions/<dir>`` 已存在的扩展目录。"""
+
+    return host_extension_dirs(manifest.frontend.extensions)
+
+
 def _iter_named_dirs(roots: Sequence[Path], name: str) -> list[Path]:
     found: list[Path] = []
     seen: set[Path] = set()
@@ -377,25 +365,33 @@ def _iter_named_dirs(roots: Sequence[Path], name: str) -> list[Path]:
     return found
 
 
-def _check_extensions(manifest: PackageManifest, roots: Sequence[Path], problems: list[Problem]) -> None:
+def _check_extension_code(manifest: PackageManifest, candidate: Path, problems: list[Problem]) -> None:
+    extension_name = manifest.frontend.extensions.strip() or candidate.name
+    code_files = [
+        path
+        for path in candidate.rglob("*")
+        if path.is_file()
+        and path.suffix in _FRONTEND_CODE_SUFFIXES
+        and not _skip_relative(path.relative_to(candidate).parts[:-1])
+    ]
+    if not code_files:
+        problems.append(
+            _problem(FRONTEND_CODE, f"前端扩展目录 {extension_name} 缺少页面/组件源码", manifest, str(candidate))
+        )
+
+
+def _check_extensions(manifest: PackageManifest, roots: Sequence[Path], problems: list[Problem]) -> list[Path]:
     extension_name = manifest.frontend.extensions.strip()
     if not extension_name:
-        return
+        return []
+    found: list[Path] = []
     for extensions_root in _iter_named_dirs(roots, "extensions"):
         candidate = extensions_root / extension_name
         if not candidate.is_dir():
             continue
-        code_files = [
-            path
-            for path in candidate.rglob("*")
-            if path.is_file()
-            and path.suffix in _FRONTEND_CODE_SUFFIXES
-            and not _skip_relative(path.relative_to(candidate).parts[:-1])
-        ]
-        if not code_files:
-            problems.append(
-                _problem(FRONTEND_CODE, f"前端扩展目录 {extension_name} 缺少页面/组件源码", manifest, str(candidate))
-            )
+        found.append(candidate)
+        _check_extension_code(manifest, candidate, problems)
+    return found
 
 
 def _flatten_keys(data: dict[str, Any], prefix: str = "") -> set[str]:
@@ -446,13 +442,33 @@ def _check_locales(manifest: PackageManifest, locales_dir: Path, problems: list[
 
 
 def check_frontend(manifest: PackageManifest) -> list[Problem]:
-    """校验前端扩展源码存在性与 zh/en 词条键集合对称。"""
+    """校验前端扩展源码存在性与 zh/en 词条键集合对称（含宿主前端仓扩展目录）。"""
 
     problems: list[Problem] = []
     roots = _frontend_roots(manifest)
-    _check_extensions(manifest, roots, problems)
-    for locales_dir in _iter_named_dirs(roots, "locales"):
+    declared = manifest.frontend.extensions.strip()
+    found = _check_extensions(manifest, roots, problems)
+    host_dirs = _host_extension_dirs(manifest) if declared else []
+    for host_dir in host_dirs:
+        if host_dir not in found:
+            _check_extension_code(manifest, host_dir, problems)
+    locale_roots = [*roots, *host_dirs]
+    for locales_dir in _iter_named_dirs(locale_roots, "locales"):
         _check_locales(manifest, locales_dir, problems)
+    if declared and not found and not host_dirs and declared not in runtime_extension_ids(roots):
+        manifest_path = str(Path(manifest.root) / MANIFEST_FILENAME)
+        problems.append(
+            Problem(
+                code=FRONTEND_CODE,
+                message=(
+                    f"未找到前端目录：清单声明 frontend.extensions={declared}，"
+                    f"包内与宿主前端仓（XADMIN_CLIENT_DIR/src/extensions/{declared}）均未找到"
+                ),
+                package=manifest.id,
+                path=manifest_path,
+                severity="warning",
+            )
+        )
     return problems
 
 

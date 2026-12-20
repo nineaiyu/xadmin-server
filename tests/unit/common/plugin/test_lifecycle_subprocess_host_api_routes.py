@@ -18,7 +18,7 @@ from rest_framework.test import force_authenticate
 
 from common.core.capability import reset_capabilities
 from common.core.events import reset_event_handlers
-from common.core.package import PackageManifest, SandboxDeclaration
+from common.core.package import PackageManifest, RuntimeDeclaration, SandboxDeclaration
 from common.core.plugin import lifecycle_worker_server
 from common.core.plugin.container import reset_container
 from common.core.plugin.context import create_plugin_context
@@ -51,7 +51,11 @@ _MANAGERS: list[PluginRuntimeManager] = []
 
 
 class _AuthUser:
+    id = 7
+    username = "alice"
     is_authenticated = True
+    is_superuser = False
+    is_staff = True
 
 
 _AUTH_USER = _AuthUser()
@@ -59,6 +63,12 @@ _AUTH_USER = _AuthUser()
 
 def _auth(request):
     force_authenticate(request, user=_AUTH_USER)
+    return request
+
+
+def _auth_superuser(request):
+    user = SimpleNamespace(id=1, username="root", is_authenticated=True, is_superuser=True, is_staff=True)
+    force_authenticate(request, user=user)
     return request
 
 
@@ -87,7 +97,12 @@ def _clean_globals():
     reset_plugin_manager()
 
 
-def _manifest(package_id: str = "acme_host_routes", *, permissions: tuple[str, ...] = ()) -> PackageManifest:
+def _manifest(
+    package_id: str = "acme_host_routes",
+    *,
+    permissions: tuple[str, ...] = (),
+    public_routes: tuple[str, ...] = (),
+) -> PackageManifest:
     return PackageManifest(
         id=package_id,
         name="Acme Host Routes",
@@ -95,6 +110,7 @@ def _manifest(package_id: str = "acme_host_routes", *, permissions: tuple[str, .
         kind="third-party",
         permissions=tuple(permissions),
         sandbox=SandboxDeclaration(mode="subprocess"),
+        runtime=RuntimeDeclaration(public_routes=tuple(public_routes)),
         root=Path(),
     )
 
@@ -136,8 +152,9 @@ def _record(
     permissions: tuple[str, ...] = (),
     worker: Any = None,
     policy: Any = None,
+    public_routes: tuple[str, ...] = (),
 ) -> tuple[PluginRecord, Any]:
-    manifest = _manifest(package_id, permissions=permissions)
+    manifest = _manifest(package_id, permissions=permissions, public_routes=public_routes)
     descriptor = PluginDescriptor(package_id=package_id, version="1.0.0", path=Path("."), manifest=manifest)
     context = create_plugin_context(manifest, policy=policy)
     record = PluginRecord(
@@ -382,7 +399,7 @@ def test_host_handler_register_route_invalid_params(params):
     handler = build_host_call_handler(record, context)
     response = build_host_call_response(handler, {"id": 1, "method": "register_route", "params": params})
     assert response["ok"] is False
-    assert response["errorType"] in {"ValueError", "RuntimeRouteError"}
+    assert response["errorType"] in {"ValueError", "RuntimeRouteError", "RuntimeRouteTypeError"}
     assert get_runtime_route_registry().has_routes() is False
 
 
@@ -532,6 +549,12 @@ def test_route_proxy_request_payload_serialization():
             data=json.dumps({"name": "x"}),
             content_type="application/json",
             HTTP_X_CUSTOM="yes",
+            HTTP_X_REQUEST_ID="req-123",
+            HTTP_ACCEPT_LANGUAGE="zh-CN",
+            HTTP_COOKIE="sessionid=secret-cookie",
+            HTTP_AUTHORIZATION="Bearer secret-token",
+            HTTP_X_CSRFTOKEN="secret-csrf",
+            HTTP_X_FORWARDED_FOR="10.0.0.1",
         )
     )
     response = _middleware()(request)
@@ -539,11 +562,25 @@ def test_route_proxy_request_payload_serialization():
     assert captured["method"] == "POST"
     assert captured["path"] == f"{prefix}/items/7"
     assert captured["query"] == {"tag": ["a", "b"], "q": ["1"]}
-    assert captured["headers"]["X-Custom"] == "yes"
+    # 请求头按默认白名单转发：仅非凭据元数据；凭据 / 代理头 / 未列出的自定义头不转发
+    assert captured["headers"].get("X-Request-Id") == "req-123"
+    assert captured["headers"].get("Accept-Language") == "zh-CN"
+    for forbidden in ("X-Custom", "Cookie", "Authorization", "X-CSRFToken", "X-Forwarded-For"):
+        assert forbidden not in captured["headers"], forbidden
+    assert "secret-cookie" not in json.dumps(captured["headers"])
+    assert "secret-token" not in json.dumps(captured["headers"])
     assert captured["content_type"] == "application/json"
     assert captured["body"] == '{"name": "x"}'
     assert "body_encoding" not in captured
     assert captured["path_params"] == {"pk": "7"}
+    assert captured["user"] == {
+        "id": 7,
+        "username": "alice",
+        "is_superuser": False,
+        "is_staff": True,
+        "is_authenticated": True,
+    }
+    assert captured["granted_permission"] is None
     context.cleanup()
 
 
@@ -573,6 +610,67 @@ def test_route_proxy_binary_request_body_uses_base64():
     assert captured["body_encoding"] == "base64"
     assert base64.b64decode(captured["body"]) == b"\xff\xfe\x00"
     assert captured["content_type"] == "application/octet-stream"
+    context.cleanup()
+
+
+def test_route_proxy_forwards_granted_permission_and_rejects_anonymous_user(tmp_path):
+    captured: dict[str, Any] = {}
+    prefix = "/api/xadmin-ext/acme_host_routes"
+
+    def responder(function: str, args: list[Any], kwargs: dict[str, Any]) -> dict[str, Any]:
+        captured.update(args[0])
+        return {"body": "ok"}
+
+    record, context = _record(permissions=(ROUTE_REGISTER,), worker=_FakeWorker(responder))
+    handler = build_host_call_handler(record, context)
+    assert (
+        _host_call(
+            handler,
+            "register_route",
+            pattern=rf"^{prefix}/secured$",
+            handler="secured_view",
+            methods=["GET"],
+            metadata={"permission": "acme:secure_run"},
+        )["ok"]
+        is True
+    )
+    response = _middleware()(_auth_superuser(rf.get(f"{prefix}/secured")))
+    assert response.status_code == 200
+    assert captured["granted_permission"] == "acme:secure_run"
+    assert captured["user"] == {
+        "id": 1,
+        "username": "root",
+        "is_superuser": True,
+        "is_staff": True,
+        "is_authenticated": True,
+    }
+    context.cleanup()
+
+    # 公开路由跳过认证：payload 的 user / granted_permission 为 None
+    captured.clear()
+    public_pattern = rf"^{prefix}/public$"
+    record, context = _record(
+        permissions=(ROUTE_REGISTER,),
+        worker=_FakeWorker(responder),
+        public_routes=(public_pattern,),
+    )
+    handler = build_host_call_handler(record, context)
+    assert (
+        _host_call(
+            handler,
+            "register_route",
+            pattern=public_pattern,
+            handler="public_view",
+            methods=["GET"],
+            metadata={"public": True, "requires_auth": False, "permission": "acme:ignored"},
+        )["ok"]
+        is True
+    )
+    public_request = rf.get(f"{prefix}/public")
+    response = _middleware()(public_request)
+    assert response.status_code == 200
+    assert captured["user"] is None
+    assert captured["granted_permission"] is None
     context.cleanup()
 
 
@@ -635,11 +733,60 @@ def test_route_proxy_worker_unavailable_returns_502_json():
         is True
     )
     record.worker = None
+    record.module_file = None  # 无入口文件，重拉失败 -> 明确错误并转 502
 
     response = _middleware()(_auth(rf.get("/api/xadmin-ext/acme_host_routes/gone")))
     assert response.status_code == 502
     assert json.loads(response.content)["code"] == 1001
     context.cleanup()
+
+
+def test_route_proxy_relaunches_worker_on_demand_and_continues(tmp_path):
+    package_id = "sub_host_routes"
+    root = _write_plugin(
+        tmp_path / "pkg",
+        package_id,
+        permissions=("extension.register", "route.register"),
+        source=_HOST_ROUTE_SOURCE,
+    )
+    manager = PluginRuntimeManager(permission_policy=PermissionPolicy(dev_mode=True))
+    _MANAGERS.append(manager)
+    manager.register(root)
+    assert manager.enable(package_id).state is PluginState.ENABLED
+    record = manager._records[package_id]  # noqa: SLF001 测试核验 worker 重拉
+    old_info = manager.describe(package_id)["worker"]
+    assert old_info["alive"] is True
+    stop_record_worker(record, drop=True)
+    assert record.worker is None
+
+    response = _middleware()(
+        _auth(
+            rf.get(
+                "/api/xadmin-ext/sub_host_routes/hello/bob?q=2",
+                HTTP_X_REQUEST_ID="req-relaunch",
+            )
+        )
+    )
+    assert response.status_code == 201
+    payload = json.loads(response.content)
+    assert payload["method"] == "GET"
+    assert payload["name"] == "bob"
+    assert payload["query"] == {"q": ["2"]}
+    assert payload["request_id"] == "req-relaunch"
+    assert payload["user"] == {
+        "id": 7,
+        "username": "alice",
+        "is_superuser": False,
+        "is_staff": True,
+        "is_authenticated": True,
+    }
+    assert payload["granted_permission"] is None
+    info = manager.describe(package_id)["worker"]
+    assert info["alive"] is True
+    assert info["pid"] != old_info["pid"]
+    assert manager.get(package_id).restart_count >= 1
+    manager.unload(package_id)
+    _assert_no_worker_process()
 
 
 def test_route_proxy_works_in_async_middleware_chain():
@@ -698,7 +845,9 @@ def hello_view(request):
             "method": request["method"],
             "name": request["path_params"]["name"],
             "query": request["query"],
-            "custom": request["headers"].get("X-Custom"),
+            "request_id": request["headers"].get("X-Request-Id"),
+            "user": request.get("user"),
+            "granted_permission": request.get("granted_permission"),
         },
         "headers": {"X-From-Plugin": "yes"},
     }
@@ -717,6 +866,18 @@ def _write_plugin(root: Path, package_id: str, *, permissions: tuple[str, ...], 
     write_manifest(root, package_id, permissions=permissions, sandbox={"mode": "subprocess"})
     write_plugin_source(root, source, rel="plugin.py")
     return root
+
+
+def _assert_no_worker_process() -> None:
+    psutil = pytest.importorskip("psutil")
+    import os
+
+    leftovers = [
+        child
+        for child in psutil.Process(os.getpid()).children(recursive=True)
+        if "lifecycle_worker_server" in " ".join(child.cmdline())
+    ]
+    assert leftovers == []
 
 
 def test_real_subprocess_worker_registers_menu_and_route(tmp_path):
@@ -744,7 +905,16 @@ def test_real_subprocess_worker_registers_menu_and_route(tmp_path):
     assert match.kwargs == {"name": "bob"}
 
     middleware = _middleware()
-    response = middleware(_auth(rf.get("/api/xadmin-ext/sub_host_routes/hello/bob?q=1", HTTP_X_CUSTOM="host-header")))
+    response = middleware(
+        _auth(
+            rf.get(
+                "/api/xadmin-ext/sub_host_routes/hello/bob?q=1",
+                HTTP_X_REQUEST_ID="host-req-1",
+                HTTP_AUTHORIZATION="Bearer should-not-forward",
+                HTTP_COOKIE="sessionid=secret",
+            )
+        )
+    )
     assert response.status_code == 201
     assert response["X-From-Plugin"] == "yes"
     assert response["Content-Type"].startswith("application/json")
@@ -752,8 +922,17 @@ def test_real_subprocess_worker_registers_menu_and_route(tmp_path):
         "method": "GET",
         "name": "bob",
         "query": {"q": ["1"]},
-        "custom": "host-header",
+        "request_id": "host-req-1",
+        "user": {
+            "id": 7,
+            "username": "alice",
+            "is_superuser": False,
+            "is_staff": True,
+            "is_authenticated": True,
+        },
+        "granted_permission": None,
     }
+    assert "should-not-forward" not in response.content.decode("utf-8")
 
     broken = middleware(_auth(rf.get("/api/xadmin-ext/sub_host_routes/broken")))
     assert broken.status_code == 502

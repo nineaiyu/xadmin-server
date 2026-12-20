@@ -1,7 +1,11 @@
 # xadmin 二开插件示例（xadmin-demo-plugin）
 
-一个**可独立分发**的插件包骨架，演示 xadmin 二开的全部接入通道，并作为
+宿主仓内 **bundled 前端** 插件示例：后端是宿主源码 Django app，配套前端页面在宿主前端仓
+`xadmin-client/src/extensions/demo-plugin/`（清单 `frontend.mode="bundled"`），因此**不**是可独立分发的
+插件包骨架；演示 xadmin 二开的全部接入通道，并作为
 [`docs/guide/plugin-development.md`](../../../docs/guide/plugin-development.md) 教程的可运行样本。
+需要自带独立前端源码、可独立分发的样例请用 `xadmin package create <name> --template fullstack-runtime`
+（见 [plugin-quickstart.md](../../../docs/guide/plugin-quickstart.md) 与 `examples/plugin-templates/`）。
 
 | 通道 | 载体 | 本插件用它做什么 |
 | --- | --- | --- |
@@ -48,12 +52,14 @@ python manage.py load_init_json
 ## 验证清单（装完即可对照执行）
 
 ```bash
-# ① 契约注入生效：告警收件人被收敛到插件白名单（空配置 = 与内核默认一致）
-python - <<'PY'
-import django; django.setup()
-import common.contracts as contracts
-print(contracts.get_active_superuser_queryset.__module__)  # → xadmin_demo_plugin.providers
-PY
+# ① 契约注入生效：告警收件人被收敛到插件白名单（空配置 = 与内核默认一致；在宿主 xadmin-server 根执行）
+python manage.py shell -c "import common.contracts as contracts; print(contracts.get_active_superuser_queryset.__module__)"
+# 或显式指定设置模块：
+# DJANGO_SETTINGS_MODULE=server.settings python - <<'PY'
+# import django; django.setup()
+# import common.contracts as contracts
+# print(contracts.get_active_superuser_queryset.__module__)  # → xadmin_demo_plugin.providers
+# PY
 
 # ② 模块声明进入清单（发行预设语义：optional 仅 full 预设默认开启）
 python manage.py xadmin module list | grep demo_plugin
@@ -79,14 +85,15 @@ curl -i http://127.0.0.1:8896/api/plugin-demo/note     # ④ 路由层：404 + {
   `from common.contracts import xxx` 形态在消费方 import 期绑定，属性访问式消费点
   （`contracts.xxx(...)`）调用期解析、注册后即时生效。
 - **停用 ≠ 卸载**：模块停用只做「隐藏 + 拦截」（请求 404 / WS 4404 / 菜单隐藏 / 任务不注册），
-  不删插件数据；彻底移除再走 `pip uninstall` + 宿主 `XADMIN_APPS` 摘除。
+  不删插件数据；彻底移除统一走 `python manage.py xadmin package remove xadmin_demo_plugin --confirm xadmin_demo_plugin`。
 
 ## 卸载与回滚
 
 ```bash
-# 1. 先从 config.yml 的 XADMIN_APPS 摘除插件并重启（路由/模块/通道即时下线）
-# 2. 数据面按需保留：插件表与迁移记录不动，回滚后重新启用即可继续用
-pip uninstall xadmin-demo-plugin
+# 从 XADMIN_APPS 移除注册并写墓碑（保留插件表与数据），按输出提示重启进程
+python manage.py xadmin package remove xadmin_demo_plugin --confirm xadmin_demo_plugin
+# 数据面按需保留：插件表与迁移记录不动，回滚后重新 package install 即可继续用；
+# 确认清理数据：python manage.py xadmin package purge xadmin_demo_plugin --backup <备份目录> --confirm xadmin_demo_plugin
 ```
 
 

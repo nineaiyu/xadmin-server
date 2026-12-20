@@ -288,8 +288,8 @@ def test_adopt_output_rejects_overwrite_until_force(tmp_path):
     assert code == 1
     payload = json.loads(stdout)
     assert payload["ok"] is False
-    assert payload["problems"][0]["code"] == "XADM-PKG-409"
-    assert "XADM-PKG-409" in stderr
+    assert payload["problems"][0]["code"] == "XADM-PKG-421"
+    assert "XADM-PKG-421" in stderr
     assert output.read_text(encoding="utf-8") == before
 
     code, stdout, stderr = _run("package", "adopt", str(app_dir), "--output", str(output), "--force", "--json")
@@ -321,8 +321,8 @@ def test_adopt_existing_app_manifest_requires_force(tmp_path):
     code, stdout, stderr = _run("package", "adopt", str(app_dir), "--json")
     assert code == 1
     payload = json.loads(stdout)
-    assert payload["problems"][0]["code"] == "XADM-PKG-409"
-    assert "XADM-PKG-409" in stderr
+    assert payload["problems"][0]["code"] == "XADM-PKG-421"
+    assert "XADM-PKG-421" in stderr
     assert existing.read_text(encoding="utf-8") == '{"existing": true}\n'
 
     code, stdout, stderr = _run("package", "adopt", str(app_dir), "--force", "--json")
@@ -519,8 +519,8 @@ def test_migrate_plugin_output_rejects_overwrite_until_force(tmp_path):
     assert code == 1
     payload = json.loads(stdout)
     assert payload["ok"] is False
-    assert payload["problems"][0]["code"] == "XADM-PKG-409"
-    assert "XADM-PKG-409" in stderr
+    assert payload["problems"][0]["code"] == "XADM-PKG-421"
+    assert "XADM-PKG-421" in stderr
     assert output.read_text(encoding="utf-8") == before
 
     code, stdout, stderr = _run(
@@ -552,8 +552,8 @@ def test_migrate_plugin_refuses_overwriting_source_even_with_force(tmp_path):
 
     assert code == 1
     payload = json.loads(stdout)
-    assert payload["problems"][0]["code"] == "XADM-PKG-409"
-    assert "XADM-PKG-409" in stderr
+    assert payload["problems"][0]["code"] == "XADM-PKG-423"
+    assert "XADM-PKG-423" in stderr
     assert plugin_path.read_text(encoding="utf-8") == original
 
 
@@ -613,3 +613,29 @@ def test_migrate_plugin_error_problems(tmp_path, case, expected):
     codes = {problem["code"] for problem in payload["problems"]}
     assert expected in codes
     assert expected in stderr
+
+
+def test_migrate_plugin_warns_default_inprocess_sandbox(tmp_path):
+    payload_v1 = {
+        "id": "legacy_demo",
+        "name": "Legacy Demo",
+        "version": "1.0.0",
+        "host": _expected_host(),
+        "apps": ["legacy_demo"],
+    }
+    plugin_path = _write_plugin_json(tmp_path / "legacy", payload_v1)
+    code, stdout, stderr = _run("package", "migrate-plugin", str(plugin_path), "--json")
+
+    assert code == 0, stderr
+    payload = json.loads(stdout)
+    warnings = " ".join(payload["warnings"])
+    assert "sandbox" in warnings and "inprocess" in warnings
+    assert "inprocess-opt-in" in warnings and "subprocess" in warnings
+
+    missing_mode = _write_plugin_json(
+        tmp_path / "no-mode",
+        {**payload_v1, "id": "legacy_demo2", "apps": ["legacy_demo2"], "sandbox": {"timeoutMs": 8000}},
+    )
+    code, stdout, _stderr = _run("package", "migrate-plugin", str(missing_mode), "--json")
+    assert code == 0
+    assert any("sandbox" in item and "inprocess" in item for item in json.loads(stdout)["warnings"])

@@ -6,17 +6,23 @@ from __future__ import annotations
 
 import copy
 import math
+import os
 from typing import Any
 
 from common.utils import get_logger
 
+from .settings_constraints import value_schema_problem
 from .settings_schema import (
     PackageSettingsSchema,
     SettingSchemaEntry,
     SettingValueError,
+    _same_value,
 )
 
 logger = get_logger(__name__)
+
+#: 区分「未保存」与已保存值的哨兵（仅用于不支持 get_data 的配置对象）
+_UNSET = object()
 
 
 def _type_error(entry: SettingSchemaEntry) -> SettingValueError:
@@ -92,23 +98,14 @@ def coerce_setting_value(entry: SettingSchemaEntry, value: Any) -> Any:
 
 
 def validate_setting_value(entry: SettingSchemaEntry, value: Any) -> Any:
-    """按条目类型与枚举校验并返回归一化值。"""
+    """按条目类型、枚举与值约束校验并返回归一化值。"""
     normalized = coerce_setting_value(entry, value)
     if entry.enum and not any(_same_value(item, normalized) for item in entry.enum):
         raise SettingValueError(f"配置 {entry.key} 的值 {value!r} 不在枚举 {list(entry.enum)} 内")
+    problem = value_schema_problem(entry.value_node(), normalized, entry.key)
+    if problem:
+        raise SettingValueError(problem)
     return normalized
-
-
-def _same_value(left: Any, right: Any) -> bool:
-    if isinstance(left, bool) or isinstance(right, bool):
-        return isinstance(left, bool) and isinstance(right, bool) and left == right
-    if isinstance(left, (int, float)) and isinstance(right, (int, float)):
-        return float(left) == float(right)
-    if isinstance(left, list) and isinstance(right, list):
-        return len(left) == len(right) and all(_same_value(a, b) for a, b in zip(left, right, strict=True))
-    if isinstance(left, dict) and isinstance(right, dict):
-        return set(left) == set(right) and all(_same_value(left[key], right[key]) for key in left)
-    return type(left) is type(right) and left == right
 
 
 def mask_setting_value(entry: SettingSchemaEntry, value: Any) -> Any:
@@ -130,6 +127,18 @@ def _fallback_default(entry: SettingSchemaEntry) -> Any:
     return validate_setting_value(entry, copy.deepcopy(entry.default))
 
 
+def _read_stored_value(source: Any, storage_key: str) -> Any:
+    """读取库中已保存值；未保存返回 ``_UNSET``。优先用 ``get_data`` 区分缺席与默认值。"""
+
+    get_data = getattr(source, "get_data", None)
+    if callable(get_data):
+        data = get_data(storage_key, None)
+        if isinstance(data, dict) and data.get("key") == storage_key:
+            return data.get("value", _UNSET)
+        return _UNSET
+    return source.get_value(storage_key, _UNSET)
+
+
 def get_package_setting(
     schema: PackageSettingsSchema,
     key: str,
@@ -138,7 +147,11 @@ def get_package_setting(
     mask_secret: bool = False,
     strict: bool = False,
 ) -> Any:
-    """按 Schema 读取配置键的 typed 值（复用 ``SysConfig`` 缓存链；支持存量别名）。"""
+    """按 Schema 读取配置键的 typed 值（复用 ``SysConfig`` 缓存链；支持存量别名）。
+
+    配置键未在库中保存且条目声明了 ``env`` 时回退读取同名环境变量（按 Schema 类型收敛）；
+    库中已保存值优先于环境变量与 Schema 默认值。
+    """
     entry = schema.get(key)
     if entry is None:
         raise KeyError(f"配置键 {key} 未在配置 Schema 中声明")
@@ -149,16 +162,21 @@ def get_package_setting(
         source: Any = SysConfig
     else:
         source = config
-    raw = source.get_value(entry.storage_key, default)
-    if raw is None:
-        raw = default
+    stored = _read_stored_value(source, entry.storage_key)
+    if stored is _UNSET or stored is None:
+        if entry.env and entry.env in os.environ:
+            raw: Any = os.environ[entry.env]
+        else:
+            raw = default
+    else:
+        raw = stored
     try:
         value = validate_setting_value(entry, raw)
     except SettingValueError:
         if strict:
             raise
         logger.warning(
-            "setting %s value does not match settings schema type %s; fallback to default",
+            "配置 %s 的值不符合配置 Schema 类型 %s，已回退默认值",
             entry.storage_key,
             entry.type,
         )

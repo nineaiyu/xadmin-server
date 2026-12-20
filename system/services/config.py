@@ -3,6 +3,8 @@
 """SystemConfig 写入服务：typed 设置页复用既有校验 / 加密 / 缓存失效。"""
 
 import copy
+import time
+from pathlib import Path
 from typing import Any
 
 from common.core.config import SysConfig, UserConfig
@@ -16,10 +18,15 @@ from common.core.package import (
     mask_setting_value,
     validate_setting_value,
 )
+from common.settings_contract import kernel_required_setting
 from common.utils import get_logger
 from system.models import SystemConfig
 
 logger = get_logger(__name__)
+
+#: 插件配置视图元数据缓存 TTL（秒）：短 TTL + 根目录 mtime 失效，不新增 Django cache 键
+PACKAGE_SETTINGS_VIEWS_TTL_SECONDS = 30.0
+_VIEWS_CACHE: dict[str, tuple[float, tuple[float, ...], list[dict[str, Any]]]] = {}
 
 
 def save_system_config_value(
@@ -90,7 +97,7 @@ def save_package_setting(
 
 def _package_entry_view(schema: PackageSettingsSchema, entry: SettingSchemaEntry) -> dict[str, Any]:
     """单个 Schema 条目 + 当前生效值（密钥条目出口掩码，绝不下发明文）。"""
-    return {
+    view: dict[str, Any] = {
         "key": entry.key,
         "storage_key": entry.storage_key,
         "type": entry.type,
@@ -104,21 +111,66 @@ def _package_entry_view(schema: PackageSettingsSchema, entry: SettingSchemaEntry
         "enum": [copy.deepcopy(item) for item in entry.enum],
         "value": read_package_setting(schema, entry.key, mask_secret=True),
     }
+    for name, value in (
+        ("dotted_key", entry.dotted_key or None),
+        ("items", entry.items.to_dict() if entry.items is not None else None),
+        ("properties", {key: node.to_dict() for key, node in entry.properties} or None),
+        ("minimum", entry.minimum),
+        ("maximum", entry.maximum),
+        ("min_length", entry.min_length),
+        ("max_length", entry.max_length),
+        ("pattern", entry.pattern or None),
+    ):
+        if value is not None:
+            view[name] = value
+    return view
 
 
-def list_package_settings_views() -> list[dict[str, Any]]:
-    """声明配置 Schema 的包清单：包摘要 + 条目元数据 + 当前生效值。
+def _project_root() -> Path:
+    return Path(str(kernel_required_setting("PROJECT_DIR")))
 
-    包按 ID 排序保证响应稳定；Schema 文件损坏时该包保留摘要并携带
-    ``schema_error``（不阻断其余包，也不 500）。
-    """
-    packages: list[dict[str, Any]] = []
+
+def _root_mtime_signature(root: Path) -> tuple[float, ...]:
+    """根目录与清单 / Schema 文件 mtime 指纹：目录或文件变更即刷新缓存。"""
+
+    mtimes: list[float] = []
+    for candidate in (root, root / "packages"):
+        try:
+            mtimes.append(candidate.stat().st_mtime)
+        except OSError:
+            continue
+    for pattern in (
+        "*/xadmin.json",
+        "packages/*/*/xadmin.json",
+        "*/settings.schema.json",
+        "packages/*/*/settings.schema.json",
+    ):
+        try:
+            paths = sorted(root.glob(pattern))
+        except OSError:
+            continue
+        for path in paths:
+            try:
+                mtimes.append(path.stat().st_mtime)
+            except OSError:
+                continue
+    return tuple(mtimes)
+
+
+def clear_package_settings_views_cache() -> None:
+    """清空插件配置视图元数据进程缓存（测试隔离 / 显式刷新用）。"""
+
+    _VIEWS_CACHE.clear()
+
+
+def _load_package_settings_descriptors() -> list[dict[str, Any]]:
+    descriptors: list[dict[str, Any]] = []
     for record in sorted(discover_package_records(), key=lambda item: item.manifest.id):
         manifest = record.manifest
         relative = manifest.backend.settings_schema
         if not relative:
             continue
-        item: dict[str, Any] = {
+        descriptor: dict[str, Any] = {
             "package_id": manifest.id,
             "id": manifest.id,
             "name": manifest.name,
@@ -126,15 +178,48 @@ def list_package_settings_views() -> list[dict[str, Any]]:
             "kind": manifest.kind,
             "path": relative,
             "registered": record.registered,
-            "entries": [],
+            "schema": None,
             "schema_error": None,
         }
         try:
-            schema = load_package_settings_schema(manifest)
+            descriptor["schema"] = load_package_settings_schema(manifest)
         except SettingsSchemaError as exc:
-            item["schema_error"] = {"code": exc.code, "message": str(exc)}
-            packages.append(item)
-            continue
-        item["entries"] = [_package_entry_view(schema, entry) for entry in schema.entries]
-        packages.append(item)
-    return packages
+            descriptor["schema_error"] = {"code": exc.code, "message": str(exc)}
+        descriptors.append(descriptor)
+    return descriptors
+
+
+def _render_package_settings_view(descriptor: dict[str, Any]) -> dict[str, Any]:
+    schema: PackageSettingsSchema | None = descriptor["schema"]
+    schema_error = descriptor["schema_error"]
+    return {
+        "package_id": descriptor["package_id"],
+        "id": descriptor["id"],
+        "name": descriptor["name"],
+        "version": descriptor["version"],
+        "kind": descriptor["kind"],
+        "path": descriptor["path"],
+        "registered": descriptor["registered"],
+        "entries": [_package_entry_view(schema, entry) for entry in schema.entries] if schema is not None else [],
+        "schema_error": copy.deepcopy(schema_error) if schema_error else None,
+    }
+
+
+def list_package_settings_views() -> list[dict[str, Any]]:
+    """声明配置 Schema 的包清单：包摘要 + 条目元数据 + 当前生效值。
+
+    包按 ID 排序保证响应稳定；Schema 文件损坏时该包保留摘要并携带
+    ``schema_error``（不阻断其余包，也不 500）。发现与 Schema 解析元数据按
+    （根目录 + mtime 指纹 + 短 TTL）进程内缓存，当前值每次实时读取。
+    """
+    root = _project_root()
+    now = time.monotonic()
+    signature = _root_mtime_signature(root)
+    cache_key = str(root)
+    cached = _VIEWS_CACHE.get(cache_key)
+    if cached is None or now >= cached[0] or cached[1] != signature:
+        descriptors = _load_package_settings_descriptors()
+        _VIEWS_CACHE[cache_key] = (now + PACKAGE_SETTINGS_VIEWS_TTL_SECONDS, signature, descriptors)
+    else:
+        descriptors = cached[2]
+    return [_render_package_settings_view(descriptor) for descriptor in descriptors]

@@ -37,6 +37,8 @@ ASSET_CONTENTS: dict[str, bytes] = {
 
 
 def _base_manifest(**overrides: Any) -> dict[str, Any]:
+    import hashlib
+
     manifest: dict[str, Any] = {
         "schemaVersion": 1,
         "id": "acme-demo",
@@ -44,7 +46,7 @@ def _base_manifest(**overrides: Any) -> dict[str, Any]:
         "version": "1.0.0",
         "entry": "entry.js",
         "styles": ["style.css"],
-        "files": {"entry.js": "0" * 64, "style.css": "0" * 64},
+        "files": {rel: hashlib.sha256(data).hexdigest() for rel, data in ASSET_CONTENTS.items()},
     }
     manifest.update(overrides)
     return manifest
@@ -380,3 +382,51 @@ def test_sample_acme_demo_signature_is_trusted():
     asset = resolve_runtime_extension_asset(repo_root, "acme-demo", "1.0.0", "entry.js")
     assert asset is not None
     assert asset.relative_path == "entry.js"
+
+
+def test_manifest_and_trust_cache_invalidate_on_file_changes(tmp_path: Path, settings, key_pair):
+    from devtools.services.extensions_store import reset_extension_caches
+
+    reset_extension_caches()
+    settings.BASE_DIR = str(tmp_path)
+    private_key, public_key = key_pair
+    _write_trusted_key(tmp_path, "acme-demo", public_key)
+    signed = _sign_manifest(_base_manifest(), private_key)
+    _write_extension(tmp_path, signed)
+
+    assert [item["id"] for item in load_runtime_extension_manifests(tmp_path)] == ["acme-demo"]
+    assert _asset_response().status_code == 200
+
+    # 清单信任/内容变化（同路径改写、mtime/size 变化）后缓存失效
+    changed = dict(signed)
+    changed["version"] = "1.1.0"
+    changed = _sign_manifest(changed, private_key)
+    ext_dir_v2 = tmp_path / "extensions" / "acme-demo" / "1.1.0"
+    ext_dir_v2.mkdir(parents=True)
+    (ext_dir_v2 / MANIFEST_FILENAME).write_text(json.dumps(changed, ensure_ascii=False), encoding="utf-8")
+    for relative_path, content in ASSET_CONTENTS.items():
+        target = ext_dir_v2 / relative_path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(content)
+    assert "1.1.0" in [item["version"] for item in load_runtime_extension_manifests(tmp_path)]
+
+    # 可信公钥目录变化（删除公钥）后缓存失效，清单不再可信
+    for path in (tmp_path / "extensions" / "trusted_keys").glob("*.pub"):
+        path.unlink()
+    assert load_runtime_extension_manifests(tmp_path) == []
+    assert _asset_response().status_code == 404
+
+
+def test_index_skips_manifest_missing_files_or_entry(tmp_path: Path, settings):
+    settings.BASE_DIR = str(tmp_path)
+    missing_files = tmp_path / "extensions" / "no-files" / "1.0.0"
+    missing_files.mkdir(parents=True)
+    (missing_files / MANIFEST_FILENAME).write_text(
+        json.dumps({"id": "no-files", "version": "1.0.0", "entry": "entry.js"}), encoding="utf-8"
+    )
+    missing_entry = tmp_path / "extensions" / "no-entry" / "1.0.0"
+    missing_entry.mkdir(parents=True)
+    (missing_entry / MANIFEST_FILENAME).write_text(
+        json.dumps({"id": "no-entry", "version": "1.0.0", "files": {"entry.js": "0" * 64}}), encoding="utf-8"
+    )
+    assert load_runtime_extension_manifests(tmp_path) == []

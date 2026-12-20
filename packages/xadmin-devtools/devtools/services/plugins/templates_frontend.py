@@ -88,7 +88,7 @@ const Page = defineComponent({
 export default defineExtension({
   id: "$frontend_dir",
   name: "$display_name",
-  version: "0.1.0",
+  version: "$plugin_version",
   pages: {
     "extensions/$frontend_dir/index": Page
   }
@@ -126,19 +126,20 @@ FRONTEND_README_TEMPLATE = """\
 
 ## 构建与打包
 
-在插件包根目录执行：
+步骤 1 可在插件包根目录用独立 `xadmin-ext` 执行；步骤 2-3 依赖宿主 DB / 控制面，
+在宿主 `xadmin-server` 根目录用 `python manage.py xadmin ...` 执行（`<插件目录>` 替换为包根路径）：
 
 ```bash
 # 1. 构建 runtime 扩展产物（输出 <out>/<id>/<version>/；xadmin-ext 来自 @xadmin-io/cli）
 xadmin-ext frontend --out dist-ext
 
-# 2. 打包一体离线包（后端插件 + 前端扩展产物）
-python manage.py xadmin package build . \\
-  --frontend-dir dist-ext/$frontend_dir/0.1.0 \\
-  --output $frontend_dir-0.1.0.xadminpkg --force --json
+# 2. 打包一体离线包（后端插件 + 前端扩展产物；宿主根执行）
+python manage.py xadmin package build <插件目录> \\
+  --frontend-dir dist-ext/$frontend_dir/$plugin_version \\
+  --output $frontend_dir-$plugin_version.xadminpkg --force --json
 
 # 3. 安装并启用（同时落位后端 runtime 插件与前端扩展）
-python manage.py xadmin runtime install $frontend_dir-0.1.0.xadminpkg --enable --json
+python manage.py xadmin runtime install $frontend_dir-$plugin_version.xadminpkg --enable --json
 # 严格权限模式需显式授权菜单注册权限
 python manage.py xadmin package grant $package extension.register
 ```
@@ -147,6 +148,8 @@ python manage.py xadmin package grant $package extension.register
 
 后端 `plugin.py` 默认 `sandbox.mode="subprocess"`（安全默认）：`on_enable` 经 `import xadmin_host`
 调用 `register_menu` 等受控宿主 API；确需进程内 `ctx` 能力的受信插件才用
-`--trusted-inprocess`（或环境变量 `XADMIN_PACKAGE_TRUSTED_INPROCESS=1`）生成 inprocess 版本。
-生产发布需签名归档（可信公钥）并在安装后显式授权（`xadmin package grant`），严格模式才会放行。
+`--trusted-inprocess`（或等价环境变量 `XADMIN_PACKAGE_TRUSTED_INPROCESS=1`）生成 inprocess 版本。
+生产严格模式下第三方 subprocess 需宿主实测生效的 OS 隔离（`bwrap` / `XADMIN_PLUGIN_WORKER_WRAPPER`）
+或管理员逐包 `xadmin package inprocess-opt-in $package`；生产发布需签名归档（可信公钥）并在安装后
+显式授权（`xadmin package grant`），严格模式才会放行。
 """

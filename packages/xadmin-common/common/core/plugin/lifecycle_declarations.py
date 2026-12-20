@@ -10,7 +10,8 @@
         "events": [{"event": "acme.demo", "handler": "on_demo", "priority": 0}],
     }
 
-本模块只做形状与类型校验（非法声明抛 ``ValueError``，错误信息带插件与条目下标）；
+本模块只做形状与类型校验（非法声明 / 同一声明内重复键均抛 ``ValueError``，错误信息带插件
+与条目下标；跨 ``on_load`` / ``on_enable`` 的同键由生命周期层按覆盖 / 合并语义处理）；
 权限校验与宿主代理注册由 ``lifecycle_subprocess.apply_declaration_payload`` 经
 ``PluginContext`` 完成。
 """
@@ -71,7 +72,12 @@ def _parse_extension_declarations(package_id: str, raw: Any) -> dict[tuple[str, 
         point_id = _declaration_text(item, "point_id", label=label)
         contribution_id = _declaration_text(item, "contribution_id", label=label)
         handler = _declaration_text(item, "handler", label=label)
-        parsed[(point_id, contribution_id)] = {
+        key = (point_id, contribution_id)
+        if key in parsed:
+            raise ValueError(
+                f"{label} 声明冲突：重复的扩展点贡献 (point_id, contribution_id)={key!r}（同一声明中不得重复）"
+            )
+        parsed[key] = {
             "point_id": point_id,
             "contribution_id": contribution_id,
             "handler": handler,
@@ -95,6 +101,8 @@ def _parse_capability_declarations(package_id: str, raw: Any) -> dict[str, dict[
             raise ValueError(f"{label} 必须是对象")
         name = _declaration_text(item, "name", label=label)
         provider = _declaration_text(item, "provider", label=label)
+        if name in parsed:
+            raise ValueError(f"{label} 声明冲突：重复的能力名 name={name!r}（同一声明中不得重复）")
         parsed[name] = {
             "name": name,
             "provider": provider,
@@ -117,6 +125,8 @@ def _parse_event_declarations(package_id: str, raw: Any) -> dict[str, dict[str, 
             raise ValueError(f"{label} 必须是对象")
         event = _declaration_text(item, "event", label=label)
         handler = _declaration_text(item, "handler", label=label)
+        if event in parsed:
+            raise ValueError(f"{label} 声明冲突：重复的事件名 event={event!r}（同一声明中不得重复）")
         parsed[event] = {
             "event": event,
             "handler": handler,

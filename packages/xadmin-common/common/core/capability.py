@@ -53,19 +53,23 @@ _EXTRAS: dict[str, CapabilityRecord] = {}
 
 def _validate_name(name: Any) -> str:
     if not isinstance(name, str) or not _CAPABILITY_NAME_RE.match(name):
-        raise ValueError(f"capability name {name!r} is invalid（需为小写点分命名，如 '<domain>.<capability>'）")
+        raise ValueError(
+            f"能力名 {name!r} 不合法（capability name is invalid；需为小写点分命名，如 '<domain>.<capability>'）"
+        )
     return name
 
 
 def _validate_version(version: Any) -> str:
     if not isinstance(version, str) or not _VERSION_RE.match(version):
-        raise ValueError(f"capability version {version!r} is invalid（需为数字点分串，如 '1' / '1.2'）")
+        raise ValueError(
+            f"能力版本 {version!r} 不合法（capability version is invalid；需为数字点分串，如 '1' / '1.2'）"
+        )
     return version
 
 
 def _validate_package(package: Any) -> str:
     if not isinstance(package, str) or (package and not _PACKAGE_RE.match(package)):
-        raise ValueError(f"capability package {package!r} is invalid（需为小写点分包名或空串）")
+        raise ValueError(f"能力归属包 {package!r} 不合法（capability package is invalid；需为小写点分包名或空串）")
     return package
 
 
@@ -80,7 +84,9 @@ def _build_record(
     _validate_version(version)
     _validate_package(package)
     if metadata is not None and not isinstance(metadata, Mapping):
-        raise TypeError(f"capability metadata must be a mapping, got {type(metadata).__name__}")
+        raise TypeError(
+            f"能力 metadata 必须是映射（capability metadata must be a mapping），收到 {type(metadata).__name__}"
+        )
     return CapabilityRecord(
         name=name,
         provider=provider,
@@ -114,7 +120,9 @@ def register_capability(
     record = _build_record(name, provider, version, package, metadata)
     with _LOCK:
         if not replace and (name in _EXTRAS or name in _BUILTINS):
-            raise ValueError(f"capability {name!r} already registered（重复注册；替换请显式 replace=True）")
+            raise ValueError(
+                f"能力 {name!r} 已注册（capability already registered；重复注册；替换请显式 replace=True）"
+            )
         _EXTRAS[name] = record
     return provider
 
@@ -131,7 +139,7 @@ def register_builtin_capability(
     record = _build_record(name, provider, version, package, metadata)
     with _LOCK:
         if name in _BUILTINS or name in _EXTRAS:
-            raise ValueError(f"builtin capability {name!r} already declared")
+            raise ValueError(f"内置能力 {name!r} 已声明（builtin capability already declared；重复注册）")
         _BUILTINS[name] = record
     return provider
 

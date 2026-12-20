@@ -70,6 +70,17 @@ def _call_audit_hooks(hooks: list[Any], payload: dict[str, Any]) -> None:
             logger.exception("生命周期审计回调失败：%r", hook)
 
 
+def _actor_text(actor: Any) -> str:
+    """载荷 actor 归一为可 JSON 序列化的文本标识（用户名 / 字符串）。"""
+
+    if isinstance(actor, str):
+        return actor.strip()[:128]
+    username = getattr(actor, "username", None)
+    if username:
+        return str(username).strip()[:128]
+    return str(actor).strip()[:128]
+
+
 def notify_lifecycle(
     manager: PluginRuntimeManager,
     record: PluginRecord,
@@ -77,6 +88,7 @@ def notify_lifecycle(
     state: PluginState,
     *,
     error: str = "",
+    actor: Any = None,
 ) -> dict[str, Any]:
     """广播一次生命周期转换并返回载荷（异常全部隔离，不影响调用方）。"""
     payload: dict[str, Any] = {
@@ -87,6 +99,8 @@ def notify_lifecycle(
     }
     if error:
         payload["error"] = error
+    if actor is not None:
+        payload["actor"] = _actor_text(actor)
     from common.core.plugin.lifecycle_port import LifecycleHostPort
 
     hooks = LifecycleHostPort(manager).record_transition(payload)

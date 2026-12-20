@@ -76,6 +76,7 @@ class ModuleDeclaration:
 
     id: str
     name: str = ""
+    label_key: str = ""
     level: str = "optional"
     depends: tuple[str, ...] = ()
     routes: tuple[str, ...] = ()
@@ -85,6 +86,7 @@ class ModuleDeclaration:
     permissions: tuple[str, ...] = ()
     owner: str = ""
     note: str = ""
+    impact_tables: tuple[str, ...] = ()
     frontend: ModuleFrontendDeclaration = field(default_factory=ModuleFrontendDeclaration)
 
 
@@ -208,6 +210,13 @@ class PackageManifest:
     schema_version: int = 2
     kind: str = "third-party"
     description: str = ""
+    authors: tuple[str, ...] = ()
+    license: str = ""
+    homepage: str = ""
+    repository: str = ""
+    tags: tuple[str, ...] = ()
+    icon: str = ""
+    schema_ref: str = ""
     host: str = ""
     sdk_backend: str = ""
     sdk_frontend: str = ""
@@ -242,6 +251,10 @@ def _module_dict(module: ModuleDeclaration) -> dict[str, Any]:
         "owner": module.owner,
         "note": module.note,
     }
+    if module.label_key:
+        data["labelKey"] = module.label_key
+    if module.impact_tables:
+        data["impactTables"] = list(module.impact_tables)
     if module.frontend.views or module.frontend.api or module.frontend.i18n:
         data["frontend"] = {
             "views": list(module.frontend.views),
@@ -299,4 +312,18 @@ def manifest_to_dict(manifest: PackageManifest) -> dict[str, Any]:
         data["sandbox"] = manifest.sandbox.to_dict()
     if not manifest.runtime.is_default:
         data["runtime"] = manifest.runtime.to_dict()
+    if manifest.authors:
+        data["authors"] = list(manifest.authors)
+    if manifest.license:
+        data["license"] = manifest.license
+    if manifest.homepage:
+        data["homepage"] = manifest.homepage
+    if manifest.repository:
+        data["repository"] = manifest.repository
+    if manifest.tags:
+        data["tags"] = list(manifest.tags)
+    if manifest.icon:
+        data["icon"] = manifest.icon
+    if manifest.schema_ref:
+        data["$schema"] = manifest.schema_ref
     return data

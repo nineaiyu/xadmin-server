@@ -264,6 +264,7 @@ class TestTrafficCommon:
                     "Traceback (most recent call last):",
                     "[ERROR] boom",
                     "[ WARN] 运行时插件热重载失败（已隔离）",
+                    "[ INFO] 运行时插件 watcher 正常摘要",
                 ]
             ),
             encoding="utf-8",
@@ -273,6 +274,25 @@ class TestTrafficCommon:
         assert any("Traceback" in item for item in errors)
         assert len(watcher_lines) == 1
         assert "热重载失败" in watcher_lines[0]
+
+    def test_scan_log_only_flags_alert_level_watcher_failures(self, tmp_path):
+        log = tmp_path / "host.log"
+        log.write_text(
+            "\n".join(
+                [
+                    "2026-12-19 10:00:00.001 [abc INFO] [SYSTEM] [devtools.services.plugin_runtime_watch.tick:1] 运行时插件 watcher 正常",
+                    '{"time": "2026-12-19T10:00:00.002+08:00", "level": "INFO", "message": "运行时插件 watcher 正常"}',
+                    "2026-12-19 10:00:00.003 [ WARN] [SYSTEM] [devtools.services.plugin_runtime_watch._poll_once:414] 运行时插件热重载失败（已隔离）：package=soak error=boom",
+                    '{"level": "ERROR", "logger": "devtools.services.plugin_runtime_watch", "message": "运行时插件热重载轮询失败（已隔离）"}',
+                ]
+            ),
+            encoding="utf-8",
+        )
+        _errors, watcher_lines = traffic_common.scan_log(log)
+        assert len(watcher_lines) == 2
+        assert any("热重载失败" in item for item in watcher_lines)
+        assert any("热重载轮询失败" in item for item in watcher_lines)
+        assert not any("正常" in item for item in watcher_lines)
 
 
 class TestTrafficSoak:

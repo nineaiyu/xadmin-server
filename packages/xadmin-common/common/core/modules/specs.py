@@ -52,6 +52,15 @@ class ModuleSpec:
     ws_routes: tuple[str, ...] = ()
     note: str = ""
     owner: str = ""
+    label_key: str = ""
+    #: 业务域表名匹配 hint（模块影响面预览；缺省回退内核内置清单）
+    impact_tables: tuple[str, ...] = ()
+
+    @property
+    def resolved_label_key(self) -> str:
+        """词条键：显式 ``labelKey`` 或默认 ``modules.<id>.label``。"""
+
+        return self.label_key or f"modules.{self.id}.label"
 
 
 @dataclass(frozen=True)

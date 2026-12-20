@@ -16,7 +16,7 @@ from common.core.plugin.extension_points import ExtensionPointRegistry
 from common.core.plugin.lifecycle import PluginRuntimeManager
 from common.core.plugin.permissions import PermissionPolicy
 from common.core.plugin.sandbox import SandboxManager
-from devtools.models import PackageLifecycleEvent, RuntimePluginControl
+from devtools.models import PackageLifecycleEvent, RuntimeInprocessOptIn, RuntimePluginControl
 from devtools.services.plugin_control_plane import grant_permissions, upsert_installation
 from devtools.services.plugin_inprocess_opt_in import (
     INPROCESS_OPT_IN_ACTION,
@@ -249,3 +249,91 @@ def test_revoke_inprocess_opt_in_deactivates_enabled_plugin_on_sync(tmp_path, mo
     restored = host.sync()
     assert restored["ok"] is True, restored
     assert host.manager.get("alpha").state.name == "ENABLED"
+
+
+@pytest.mark.django_db
+def test_inprocess_opt_in_ids_cache_by_permission_generation():
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    from devtools.services.plugin_inprocess_opt_in import reset_inprocess_opt_in_cache
+
+    reset_inprocess_opt_in_cache()
+    upsert_installation("acme", version="1.0.0")
+    grant_inprocess_opt_in("acme", actor="admin", reason="reviewed")
+    assert inprocess_opt_in_ids() == frozenset({"acme"})
+
+    with CaptureQueriesContext(connection) as context:
+        assert inprocess_opt_in_ids() == frozenset({"acme"})
+        assert inprocess_opt_in_ids() == frozenset({"acme"})
+        assert is_inprocess_opted_in("acme") is True
+    event_queries = [
+        query["sql"] for query in context.captured_queries if "devtools_package_lifecycle_event" in query["sql"]
+    ]
+    assert event_queries == []
+
+    grant_inprocess_opt_in("beta", actor="admin", reason="reviewed")
+    assert inprocess_opt_in_ids() == frozenset({"acme", "beta"})
+    revoke_inprocess_opt_in("acme", actor="admin", reason="rollback")
+    assert inprocess_opt_in_ids() == frozenset({"beta"})
+
+
+@pytest.mark.django_db
+def test_grant_and_revoke_materialize_current_row():
+    upsert_installation("acme", version="1.0.0")
+    grant_inprocess_opt_in("acme", actor="admin", reason="first")
+    row = RuntimeInprocessOptIn.objects.get(package_id="acme")
+    assert row.enabled is True and row.actor == "admin" and row.reason == "first"
+
+    revoke_inprocess_opt_in("acme", actor="admin2", reason="rollback")
+    row.refresh_from_db()
+    assert row.enabled is False and row.actor == "admin2" and row.reason == "rollback"
+    assert inprocess_opt_in_ids() == frozenset()
+
+
+@pytest.mark.django_db
+def test_backfill_materializes_latest_event_state():
+    import importlib
+
+    from django.apps import apps as django_apps
+
+    from devtools.services.plugin_control_plane import record_lifecycle_event
+    from devtools.services.plugin_inprocess_opt_in import reset_inprocess_opt_in_cache
+
+    record_lifecycle_event("alpha", INPROCESS_OPT_IN_ACTION, actor="admin1", payload={"reason": "first"})
+    record_lifecycle_event("alpha", INPROCESS_OPT_IN_REVOKE_ACTION, actor="admin2", payload={"reason": "rollback"})
+    record_lifecycle_event("beta", INPROCESS_OPT_IN_ACTION, actor="admin3", payload={"reason": "reviewed"})
+    RuntimeInprocessOptIn.objects.all().delete()
+    reset_inprocess_opt_in_cache()
+
+    migration = importlib.import_module("devtools.migrations.0011_runtime_inprocess_opt_in")
+    migration.backfill_runtime_inprocess_opt_in(django_apps, None)
+
+    rows = {row.package_id: row for row in RuntimeInprocessOptIn.objects.all()}
+    assert rows["alpha"].enabled is False and rows["alpha"].actor == "admin2" and rows["alpha"].reason == "rollback"
+    assert rows["beta"].enabled is True and rows["beta"].actor == "admin3" and rows["beta"].reason == "reviewed"
+    assert inprocess_opt_in_ids() == frozenset({"beta"})
+
+
+@pytest.mark.django_db
+def test_prune_lifecycle_events_keeps_materialized_opt_in_state():
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from devtools.services.plugin_control_plane import record_lifecycle_event
+    from devtools.services.plugin_lifecycle_retention import prune_lifecycle_events
+
+    upsert_installation("acme", version="1.0.0")
+    grant_inprocess_opt_in("acme", actor="admin", reason="old")
+    record_lifecycle_event("acme", "activate", payload={"ok": True})
+    PackageLifecycleEvent.objects.filter(package_id="acme").update(created_at=timezone.now() - timedelta(days=10))
+    record_lifecycle_event("beta", "activate", payload={"ok": True})
+
+    deleted = prune_lifecycle_events(older_than_days=5)
+
+    assert deleted == 2
+    assert not PackageLifecycleEvent.objects.filter(package_id="acme").exists()
+    assert PackageLifecycleEvent.objects.filter(package_id="beta", action="activate").exists()
+    assert is_inprocess_opted_in("acme") is True
+    assert inprocess_opt_in_ids() == frozenset({"acme"})

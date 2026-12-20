@@ -174,7 +174,35 @@ class TestTempMatrix:
         payload = json.loads(capsys.readouterr().out)
         assert payload["ok"] is False
         assert any(problem["code"] == "XADM-PKG-209" for problem in payload["problems"])
+        assert any(
+            "未检出" in problem["message"] for problem in payload["problems"] if problem["code"] == "XADM-PKG-209"
+        )
         assert payload["skipped"]
+
+    def test_default_client_root_falls_back_to_subdirectory(self, gate, tmp_path, monkeypatch, capsys, versions):
+        monkeypatch.delenv("XADMIN_CLIENT_DIR", raising=False)
+        root = tmp_path / "repo"
+        _write_compatible_pair(root, versions)
+        client = _write_client(root / "xadmin-client")
+        assert gate.resolve_client_root(root) == client
+        assert gate.main(["--root", str(root), "--json"]) == 0
+        payload = json.loads(capsys.readouterr().out)
+        assert payload["ok"] is True
+        assert payload["sdk_frontend"] == "1.0.0"
+        assert payload["skipped"] == []
+
+    def test_checked_out_client_without_sdk_version_reports_path_hint(
+        self, gate, tmp_path, monkeypatch, capsys, versions
+    ):
+        monkeypatch.delenv("XADMIN_CLIENT_DIR", raising=False)
+        root = tmp_path / "repo"
+        _write_compatible_pair(root, versions)
+        (root / "xadmin-client").mkdir()
+        assert gate.main(["--root", str(root), "--json"]) == 1
+        payload = json.loads(capsys.readouterr().out)
+        problem = next(item for item in payload["problems"] if item["code"] == "XADM-PKG-209")
+        assert "已检出" in problem["message"]
+        assert "XADMIN_CLIENT_DIR" in problem["message"]
 
     def test_missing_client_text_output_shows_failure_and_hint(self, gate, tmp_path, monkeypatch, capsys, versions):
         root = tmp_path / "repo"
@@ -223,13 +251,13 @@ class TestTempMatrix:
         problems = _problems_for(payload, "gamma")
         assert any(problem["code"] == "XADM-PKG-205" for problem in problems)
 
-    def test_dependency_cycle_fails_207(self, gate, tmp_path, monkeypatch, capsys, versions):
+    def test_package_dependency_cycle_fails_213(self, gate, tmp_path, monkeypatch, capsys, versions):
         root = tmp_path / "repo"
         _write_manifest(root, "alpha", "alpha", versions, requires=["beta"])
         _write_manifest(root, "beta", "beta", versions, requires=["alpha"])
         code, payload = _run_json(gate, tmp_path, monkeypatch, capsys, root)
         assert code == 1
-        assert any(problem["code"] == "XADM-PKG-207" for item in payload["packages"] for problem in item["problems"])
+        assert any(problem["code"] == "XADM-PKG-213" for item in payload["packages"] for problem in item["problems"])
 
     def test_manifest_load_error_carries_code(self, gate, tmp_path, monkeypatch, capsys, versions):
         root = tmp_path / "repo"

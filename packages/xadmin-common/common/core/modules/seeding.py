@@ -20,7 +20,8 @@ class ModuleSeedFilter:
     - ``system.menu``：剔除隐藏子树；记录剩下菜单引用的 meta；
     - ``system.menumeta``：仅被剔除菜单引用的 meta 一并剔除（原有孤儿 meta 保留）；
     - 其他文件：标量 ``menu`` 外键指向被剔除菜单的行整行剔除（如字段权限），
-      列表型 ``menu``（角色绑定、数据权限菜单）中被剔除的主键从列表中移除。
+      列表型 ``menu``（角色绑定、数据权限菜单）中被剔除的主键从列表中移除；其余
+      业务字符串列表（如 rules / tags）不参与菜单主键剔除（避免误删业务值）。
     """
 
     MENU_MODEL = "system.menu"
@@ -76,16 +77,14 @@ class ModuleSeedFilter:
         for row in rows:
             fields = row["fields"]
             menu_ref = fields.get("menu")
-            # 标量 menu 外键（如字段权限）指向被剔除菜单 → 整行剔除；
-            # 列表型 menu（角色/数据权限的 m2m）在下方逐项清理
+            # 只处理名为 menu 的关联字段：标量 menu 外键（如字段权限）指向被剔除菜单 → 整行剔除；
+            # 列表型 menu（角色/数据权限到 Menu 的 m2m）逐项移除被隐藏主键。其余业务字符串
+            # 列表（rules/tags 等）即使值偶然等于菜单主键也不得误删。
             if isinstance(menu_ref, str) and menu_ref in self.hidden:
                 continue
-            for key, value in fields.items():
-                # 只处理字符串列表（m2m 主键列表）；rules/layout/schema 等
-                # 结构化列表原样保留
-                if isinstance(value, list) and any(isinstance(item, str) for item in value):
-                    remaining = [item for item in value if not (isinstance(item, str) and item in self.hidden)]
-                    if len(remaining) != len(value):
-                        fields[key] = remaining
+            if isinstance(menu_ref, list):
+                remaining = [item for item in menu_ref if not (isinstance(item, str) and item in self.hidden)]
+                if len(remaining) != len(menu_ref):
+                    fields["menu"] = remaining
             kept.append(row)
         return kept

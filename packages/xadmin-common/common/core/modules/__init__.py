@@ -6,7 +6,8 @@
 # date : 2026/09/17
 """功能模块注册表（可裁剪架构）。
 
-本文件是「哪些功能存在、哪些默认开启」的唯一事实源（单一数据源）：
+模块声明的事实源是各包 ``xadmin.json`` 的 ``modules`` 字段（内置官方包与第三方 app 同一
+口径）：本包负责加载 / 校验 / 解析这些声明，不另存一份模块清单。
 
 - 每个模块声明：等级 / 依赖 / 菜单子树 / 请求路由前缀 / 补充权限路径；
 - 装配开关来自 config.yml 的 ``MODULE_PRESET`` / ``MODULE_ENABLE`` / ``MODULE_DISABLE``；
@@ -25,7 +26,8 @@
     3. 依赖未满足时启动期 fail-fast，不做隐式连带禁用；
     4. 默认 ``preset=full``（全部开启），与改造前行为零差异。
 
-已知边界：前端构建产物仍包含全部页面（按需构建裁剪见后续批次）。
+前端构建期脚手架构：``xadmin-client/build/modulePrune.ts`` 读取由官方清单派生的
+``src/modules/manifest.json``，按 ``VITE_MODULE_*`` 裁剪视图 / 路由声明 / 语言包。
 边界与后续计划见 docs/adr 模块化裁剪档案。
 
 本包按职责拆分（specs / registry / gate / seeding），对外 API 由本文件统一再导出，
@@ -76,6 +78,7 @@ from .registry import (
 from .routes import derive_route_prefixes
 from .scaffold import module_id_conflict, render_modules_source
 from .seeding import ModuleSeedFilter
+from .signature import module_combination_signature
 from .specs import (
     CORE,
     DEFAULT_PRESET,
@@ -125,6 +128,7 @@ __all__ = [
     "load_override",
     "menu_module_info_map",
     "module_diff",
+    "module_combination_signature",
     "module_id_conflict",
     "module_index",
     "module_signature",

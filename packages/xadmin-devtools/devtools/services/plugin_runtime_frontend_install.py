@@ -15,11 +15,14 @@ from typing import Any
 from common.core.package import Problem
 from devtools.services import extensions_install, extensions_package, extensions_store, trust_store
 
+from .extensions_trust import SIGNATURE_STATUS_TRUSTED
 from .plugin_runtime_archive_io import rollback_backend, safe_relative
 from .xadmin_cli.package_frontend import FRONTEND_PREFIX
 
 #: 扩展清单文件名（与前端构建产物约定一致）
 EXTENSION_MANIFEST_FILENAME = "xadmin.extension.json"
+#: 内层清单未通过签名策略时的处置提示（安装与打包共用口径）
+FRONTEND_SIGN_HINT = extensions_package.FRONTEND_SIGN_HINT
 
 
 @dataclass(frozen=True)
@@ -31,6 +34,10 @@ class FrontendArchive:
     extension_id: str = ""
     version: str = ""
     extensions_dir: str = ""
+    trust: str = ""
+    signer: str = ""
+    policy: str = ""
+    trusted: bool = False
 
 
 def _extract_frontend(members: Mapping[str, bytes], archive_path: str) -> tuple[Path | None, Problem | None]:
@@ -73,7 +80,7 @@ def _frontend_keys(frontend_dir: Path, key_path: Path | None, trusted_keys: Any)
     if key_path is None:
         return keys
     key_id = _manifest_key_id(frontend_dir)
-    if not key_id:
+    if not key_id or key_id in keys:
         return keys
     try:
         keys[key_id] = trust_store.load_ed25519_public(Path(key_path))
@@ -97,18 +104,26 @@ def prepare_archive_frontend(
     if temp_dir is None:
         return FrontendArchive(), []
     keys = _frontend_keys(temp_dir, key_path, trusted_keys)
-    verified = extensions_package.verify_built_extension(
-        temp_dir, trusted_keys=keys, policy=trust_store.POLICY_ALLOW_UNSIGNED
-    )
+    resolved_policy = trust_store.package_signature_policy()
+    verified = extensions_package.verify_built_extension(temp_dir, trusted_keys=keys, policy=resolved_policy)
     if not verified.ok:
         shutil.rmtree(temp_dir, ignore_errors=True)
-        problems = [Problem(code=item.code, message=item.message, path=archive_path) for item in verified.problems]
+        problems = []
+        for item in verified.problems:
+            message = item.message
+            if item.code == "XADM-PKG-403":
+                message = f"{message}；{FRONTEND_SIGN_HINT}"
+            problems.append(Problem(code=item.code, message=message, path=archive_path))
         return FrontendArchive(), problems
     context = FrontendArchive(
         temp_dir=temp_dir,
         keys=keys,
         extension_id=verified.extension_id,
         version=verified.version,
+        trust=verified.trust,
+        signer=_manifest_key_id(temp_dir),
+        policy=resolved_policy,
+        trusted=verified.signed and verified.trust == SIGNATURE_STATUS_TRUSTED,
     )
     return context, []
 
@@ -125,12 +140,14 @@ def install_archive_frontend(
     if frontend.temp_dir is None:
         return frontend, []
     root = Path(extensions_dir).expanduser() if extensions_dir is not None else extensions_store._extensions_root()
+    policy = frontend.policy or trust_store.package_signature_policy()
     result = extensions_install.install_built_extension(
         frontend.temp_dir,
         extensions_dir=root,
         force=True,
         trusted_keys=frontend.keys,
-        policy=trust_store.POLICY_ALLOW_UNSIGNED,
+        policy=policy,
+        allow_managed_overwrite=True,
     )
     if not result.ok:
         rollback_backend(target_dir, backup)

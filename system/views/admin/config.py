@@ -148,7 +148,7 @@ class SystemConfigViewSet(BaseModelSet, InvalidConfigCacheAction, ImportExportDa
             return ApiResponse(code=1001, detail=str(exc))
         except ValidationError as exc:
             return ApiResponse(code=1001, detail=_validation_error_text(exc))
-        return ApiResponse(data={"key": entry.key, "value": value})
+        return ApiResponse(data={"key": entry.key, "value": value, "restart_required": entry.requires_restart})
 
 
 class UserPersonalConfigFilter(SystemConfigFilter):

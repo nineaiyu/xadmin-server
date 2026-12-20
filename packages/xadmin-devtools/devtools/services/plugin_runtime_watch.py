@@ -5,9 +5,11 @@
 可导入 ``watchdog`` 且提供根目录时由文件系统事件唤醒（事件合并 + interval 上限兜底轮询），
 缺失或初始化失败自动回退轮询；只负责回调 ``callback()``（支持可选间隔抖动避免多进程同刻集中扫描）；
 文件快照比较与 ``sync()`` / ``reload`` 由 :class:`devtools.services.plugin_runtime_host.RuntimePluginHost` 完成。
-回调抛出的任何异常都在此隔离并记录日志，线程不会因此退出；宿主通过
-``watch_stats()`` 暴露 polls / changes / reloads / syncs / failures / last_error /
-时间戳 / 存活线程数等 JSON 友好统计（``start_watcher`` 清零、``reset_watch_stats`` 可显式重置）。
+控制面触发约定（见 `docs/adr/` 插件运行时框架文档 §六）：watcher 每轮比较控制面全局代次（启停 / 升级）与权限代次
+（授权 / 撤权 / inprocess 撤销 / ``runtime reload`` 留下的按包重载标记），领先即 ``sync()`` 收敛；
+文件后端的启用意图在状态文件里，只比较权限代次。回调抛出的任何异常都在此隔离并记录日志，
+线程不会因此退出；宿主通过 ``watch_stats()`` 暴露 polls / changes / reloads / syncs / failures /
+last_error / 时间戳 / 存活线程数等 JSON 友好统计（``start_watcher`` 清零、``reset_watch_stats`` 可显式重置）。
 """
 
 from __future__ import annotations
@@ -222,10 +224,12 @@ class RuntimeWatchMixin:
     _watch_stats: dict[str, Any]
     state_backend: str
     _applied_generation: int
+    _applied_permission_generation: int
+    _control_readable: bool | None
 
     if TYPE_CHECKING:
 
-        def sync(self) -> dict[str, Any]: ...
+        def sync(self, *, actor: Any = None) -> dict[str, Any]: ...
 
         def _sync_payload_locked(self, removed: list[str]) -> dict[str, Any]: ...
 
@@ -331,21 +335,43 @@ class RuntimeWatchMixin:
             diff["changed_ids"] = self._map_dirs(diff["added"] + diff["modified"], self._manifests)
             return diff
 
-    def _generation_changed_locked(self) -> bool:
-        """DB 后端下检查控制面代次是否领先于本进程已应用代次。"""
+    def _control_plane_readable_locked(self) -> bool:
+        """控制面是否可读（DB 后端恒为真；文件后端探测一次并缓存，数据库不可达时不读控制面）."""
 
-        if getattr(self, "state_backend", "file") != BACKEND_DB:
-            return False
-        from devtools.services.plugin_runtime_control import db_generation
+        if self.state_backend == BACKEND_DB:
+            return True
+        if self._control_readable is None:
+            from devtools.services.plugin_runtime_control import _db_unavailable_reason
+
+            self._control_readable = not _db_unavailable_reason()
+        return self._control_readable
+
+    def _control_generations_locked(self) -> tuple[int, int] | None:
+        """读取控制面 ``(全局代次, 权限代次)``；不可读 / 抖动时返回 ``None``（本轮按无变化处理）。"""
+
+        if not self._control_plane_readable_locked():
+            return None
+        from devtools.services.plugin_runtime_control import db_control_generations
 
         try:
-            return db_generation() != self._applied_generation
+            return db_control_generations()
         except Exception as exc:  # noqa: BLE001 DB 抖动时本轮按无变化处理，下一轮再收敛
             self._record_watch_failure(f"generation: {exc}")
+            return None
+
+    def _generation_changed_locked(self) -> bool:
+        """控制面代次是否领先于本进程已应用代次（DB 后端看全局 + 权限代次；文件后端只看权限代次）."""
+
+        current = self._control_generations_locked()
+        if current is None:
             return False
+        generation, permission_generation = current
+        if self.state_backend == BACKEND_DB and generation != self._applied_generation:
+            return True
+        return permission_generation != self._applied_permission_generation
 
     def reload_changed(self) -> dict[str, Any]:
-        """检测变化并同步 / 热重载变更插件（DB 后端额外按控制面代次收敛）。"""
+        """检测变化并同步 / 热重载变更插件（DB 后端按控制面全局代次与权限代次收敛，文件后端按权限代次）."""
 
         with self._lock:
             current = snapshot_root(self._root)

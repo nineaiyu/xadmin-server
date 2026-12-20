@@ -13,6 +13,7 @@ __all__ = [
     "ai_draft",  # noqa: F822
     "gui",  # noqa: F822
     "runtime_security_findings",
+    "runtime_strict_security_enabled",
 ]
 
 # 子模块型导出的惰性映射：契约名 -> 子模块路径（返回模块对象本身）
@@ -24,6 +25,7 @@ _LAZY_MODULES = {
 # 函数型导出的惰性映射：契约名 -> 提供方模块（返回同源对象，不复制实现）
 _LAZY_EXPORTS = {
     "runtime_security_findings": "devtools.services.plugin_trust_policy",
+    "runtime_strict_security_enabled": "devtools.services.plugin_trust_policy",
 }
 
 
@@ -32,6 +34,9 @@ if TYPE_CHECKING:
     import devtools.services.codegen.ai_draft as ai_draft  # noqa: F401
     import devtools.services.codegen.gui as gui  # noqa: F401
     from devtools.services.plugin_trust_policy import runtime_security_findings as runtime_security_findings
+    from devtools.services.plugin_trust_policy import (
+        runtime_strict_security_enabled as runtime_strict_security_enabled,
+    )
 
 
 def __getattr__(name: str) -> Any:

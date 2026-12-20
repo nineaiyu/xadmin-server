@@ -13,8 +13,11 @@ from common.core.plugin import lifecycle_worker_env
 from common.core.plugin.lifecycle_worker_env import (
     WORKER_ISOLATION_ENV,
     WORKER_SCRIPT,
+    WORKER_WRAPPER_ENV,
     _bwrap_probe,
     _worker_command,
+    _wrapper_probe,
+    worker_isolation_status,
 )
 
 _BWRAP = "/usr/bin/bwrap"
@@ -24,8 +27,10 @@ _BWRAP = "/usr/bin/bwrap"
 def _clear_probe_cache():
     """每个用例清掉 per-path 缓存，避免 fake bwrap 路径的缓存贯通测试。"""
     _bwrap_probe.cache_clear()
+    _wrapper_probe.cache_clear()
     yield
     _bwrap_probe.cache_clear()
+    _wrapper_probe.cache_clear()
 
 
 def _patch_which(monkeypatch, found: bool) -> None:
@@ -145,3 +150,52 @@ def test_worker_command_off_skips_probe(monkeypatch, tmp_path):
 
     monkeypatch.setattr(lifecycle_worker_env, "_bwrap_probe", fail)
     assert _worker_command(module_root, "acme_off") == [sys.executable, str(WORKER_SCRIPT)]
+
+
+def test_nonexistent_wrapper_is_not_effective_and_warns(monkeypatch, tmp_path, caplog):
+    missing = tmp_path / "no-such-wrapper"
+    monkeypatch.setenv(WORKER_WRAPPER_ENV, str(missing))
+    monkeypatch.setenv(WORKER_ISOLATION_ENV, "off")
+    _patch_which(monkeypatch, False)
+    with caplog.at_level("WARNING"):
+        status = worker_isolation_status()
+    assert status["configured"] == "wrapper"
+    assert status["probed"] is False
+    assert status["effective"] == "none"
+    assert status["probe_error"]
+    assert any("隔离包装" in record.getMessage() for record in caplog.records)
+    with caplog.at_level("WARNING"):
+        command = _worker_command(tmp_path / "pkg", "acme_bad_wrapper")
+    assert command == [sys.executable, str(WORKER_SCRIPT)]
+    assert any("探测失败" in record.getMessage() for record in caplog.records)
+
+
+def test_executable_wrapper_passes_probe_and_is_effective(monkeypatch, tmp_path):
+    script = tmp_path / "isolate.sh"
+    script.write_text('#!/bin/sh\nexec "$@"\n', encoding="utf-8")
+    script.chmod(0o755)
+    monkeypatch.setenv(WORKER_WRAPPER_ENV, str(script))
+    monkeypatch.setenv(WORKER_ISOLATION_ENV, "off")
+    _patch_which(monkeypatch, False)
+    status = worker_isolation_status()
+    assert status["configured"] == "wrapper"
+    assert status["probed"] is True
+    assert status["effective"] == "wrapper"
+    assert status["probe_error"] == ""
+    module_root = tmp_path / "pkg"
+    module_root.mkdir()
+    command = _worker_command(module_root, "acme_good_wrapper")
+    assert command[:2] == [str(script), sys.executable]
+    assert command[-1] == str(WORKER_SCRIPT)
+
+
+def test_wrapper_probe_failure_falls_back_to_bwrap_when_available(monkeypatch, tmp_path):
+    missing = tmp_path / "missing-wrapper"
+    monkeypatch.setenv(WORKER_WRAPPER_ENV, str(missing))
+    monkeypatch.setenv(WORKER_ISOLATION_ENV, "auto")
+    _patch_which(monkeypatch, True)
+    monkeypatch.setattr(lifecycle_worker_env, "_bwrap_probe", lambda path: True)
+    status = worker_isolation_status()
+    assert status["configured"] == "wrapper"
+    assert status["probed"] is False
+    assert status["effective"] == "bwrap"

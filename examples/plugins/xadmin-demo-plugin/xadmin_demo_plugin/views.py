@@ -7,7 +7,7 @@
 - 继承 ``BaseModelSet``：一次拿到增删改查 + ``search-fields`` / ``search-columns``
   元数据端点（前端 RePlusPage 依赖它们装配搜索区与列表列）；
 - 类注释必须写（菜单/操作日志展示该 docstring 作为资源名）；
-- ``ControllerFilter`` 声明搜索字段与 ``Meta.fields``（``fields`` 的第 1 项即搜索区
+- ``BaseFilterSet`` 声明搜索字段与 ``Meta.fields``（``fields`` 的第 1 项即搜索区
   首字段，收起的搜索区只显示前几个字段，顺序即体验）；
 - 删除/批量删除的引用保护由 Contracts 契约 ``guarded_models`` 驱动——本插件已在
   ``apps.py::ready()`` 把自有模型并入守卫清单，无需改视图。

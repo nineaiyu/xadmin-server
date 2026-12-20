@@ -482,3 +482,50 @@ class TestAuditHooks:
         assert perms.unregister_permission_audit_hook(hook) is False
         with pytest.raises(TypeError):
             perms.register_permission_audit_hook("not-callable")
+
+
+class TestDefaultLoosePolicyWarning:
+    def test_warns_once_outside_pytest_and_debug(self, monkeypatch, caplog):
+        from django.conf import settings
+
+        from common.core.plugin import loose_policy_warning
+
+        monkeypatch.setattr(loose_policy_warning, "_EMITTED", False)
+        monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
+        monkeypatch.setattr(settings, "DEBUG", False)
+        monkeypatch.setattr(settings, "DEBUG_DEV", False)
+        with caplog.at_level("WARNING"):
+            PermissionPolicy()
+            PermissionPolicy()
+        messages = [record.getMessage() for record in caplog.records if "默认宽松策略" in record.getMessage()]
+        assert len(messages) == 1
+        assert "内核默认宽松策略被构造；生产严格策略由托管层装配" in messages[0]
+        assert "enforce_grants=None" in messages[0]
+
+    def test_no_warning_under_pytest_or_debug_or_strict_policy(self, monkeypatch, caplog):
+        from django.conf import settings
+
+        from common.core.plugin import loose_policy_warning
+
+        monkeypatch.setattr(loose_policy_warning, "_EMITTED", False)
+        monkeypatch.setenv("PYTEST_CURRENT_TEST", "tests/demo.py::test_x")
+        monkeypatch.setattr(settings, "DEBUG", False)
+        monkeypatch.setattr(settings, "DEBUG_DEV", False)
+        with caplog.at_level("WARNING"):
+            PermissionPolicy()
+        assert not any("默认宽松策略" in record.getMessage() for record in caplog.records)
+
+        monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
+        monkeypatch.setattr(loose_policy_warning, "_EMITTED", False)
+        monkeypatch.setattr(settings, "DEBUG", True)
+        with caplog.at_level("WARNING"):
+            PermissionPolicy()
+        assert not any("默认宽松策略" in record.getMessage() for record in caplog.records)
+
+        monkeypatch.setattr(settings, "DEBUG", False)
+        monkeypatch.setattr(loose_policy_warning, "_EMITTED", False)
+        with caplog.at_level("WARNING"):
+            PermissionPolicy(enforce_grants=True, enforce_trust=True)
+        assert not any("默认宽松策略" in record.getMessage() for record in caplog.records)
+        # 收尾重置，避免影响后续用例
+        monkeypatch.setattr(loose_policy_warning, "_EMITTED", False)

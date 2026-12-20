@@ -20,9 +20,53 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from django.db.models import Q
+
 from common.utils import get_logger
 
 logger = get_logger(__name__)
+
+
+def _actor_text(actor: Any) -> str:
+    if actor is None:
+        return ""
+    if isinstance(actor, str):
+        return actor.strip()[:128]
+    username = getattr(actor, "username", None)
+    if username:
+        return str(username).strip()[:128]
+    return str(actor).strip()[:128]
+
+
+def record_lifecycle_event(
+    package_id: str,
+    action: str,
+    *,
+    from_state: str = "",
+    to_state: str = "",
+    actor: Any = None,
+    payload: Mapping[str, Any] | None = None,
+    raise_on_error: bool = False,
+) -> bool:
+    """写入一条包生命周期结构化事件（默认旁路容错；``raise_on_error`` 供授权事务回滚）."""
+
+    try:
+        from devtools.models import PackageLifecycleEvent
+
+        PackageLifecycleEvent.objects.create(
+            package_id=str(package_id or "")[:128],
+            action=str(action or "")[:64],
+            from_state=str(from_state or "")[:32],
+            to_state=str(to_state or "")[:32],
+            actor=_actor_text(actor),
+            payload=dict(payload or {}),
+        )
+        return True
+    except Exception as exc:  # noqa: BLE001 事件写入是旁路，失败只告警
+        if raise_on_error:
+            raise
+        logger.warning("写入包生命周期事件失败：package=%s action=%s error=%s", package_id, action, str(exc))
+        return False
 
 
 def sync_installations(
@@ -53,10 +97,14 @@ def sync_installations(
         root_prefix = ""
         if root:
             root_prefix = root.rstrip("/") + "/"
+        queryset = PackageInstallation.objects.all()
+        if root_prefix:
+            condition = Q(path__startswith=root_prefix)
+            if known:
+                condition |= Q(package_id__in=known)
+            queryset = queryset.filter(condition)
         updated = 0
-        for row in PackageInstallation.objects.all():
-            if root_prefix and not str(row.path or "").startswith(root_prefix) and row.package_id not in known:
-                continue
+        for row in queryset:
             wanted_enabled = row.package_id in enabled
             wanted_error = str(errors.get(row.package_id, "") or "")
             changed: list[str] = []
@@ -78,8 +126,8 @@ def sync_installations(
         return 0
 
 
-def archive_install_metadata(archive_path: str | Path, verified: Any) -> dict[str, str]:
-    """计算归档 sha256 并判定信任等级（ed25519 验签通过 → verified）。"""
+def archive_install_metadata(archive_path: str | Path, verified: Any) -> dict[str, Any]:
+    """计算归档 sha256、信任等级与签发者 keyId（ed25519 验签通过 → verified；旧裸签名签名者 None）。"""
 
     try:
         digest = hashlib.sha256()
@@ -90,9 +138,21 @@ def archive_install_metadata(archive_path: str | Path, verified: Any) -> dict[st
     except OSError as exc:
         logger.warning("计算归档 sha256 失败（按空值处理）：%s error=%s", archive_path, str(exc))
         sha256 = ""
+    signer_key_id = getattr(verified, "signer_key_id", None)
+    key_id_text = str(signer_key_id).strip() if signer_key_id else None
     if getattr(verified, "signature", "") == "ed25519" and getattr(verified, "signature_ok", None) is True:
-        return {"trust_level": "verified", "signature_algorithm": "ed25519", "artifact_sha256": sha256}
-    return {"trust_level": "unverified", "signature_algorithm": "", "artifact_sha256": sha256}
+        return {
+            "trust_level": "verified",
+            "signature_algorithm": "ed25519",
+            "signer_key_id": key_id_text,
+            "artifact_sha256": sha256,
+        }
+    return {
+        "trust_level": "unverified",
+        "signature_algorithm": "",
+        "signer_key_id": None,
+        "artifact_sha256": sha256,
+    }
 
 
 # ---------------------------------------------------------------- 共享制品目录文件操作
@@ -332,6 +392,7 @@ def record_archive_install(
     trust_level: str,
     signature_algorithm: str,
     artifact_sha256: str,
+    signer_key_id: str | None = None,
     frontend_id: str = "",
     frontend_version: str = "",
     extensions_dir: str = "",
@@ -348,6 +409,7 @@ def record_archive_install(
         path=str(target_dir),
         trust_level=trust_level,
         signature_algorithm=signature_algorithm,
+        signer_key_id=signer_key_id,
         artifact_sha256=artifact_sha256,
         frontend_id=frontend_id,
         frontend_version=frontend_version,
@@ -369,6 +431,10 @@ def delete_installation(package_id: str) -> bool:
         from devtools.models import PackageInstallation
 
         deleted, _detail = PackageInstallation.objects.filter(package_id=package_text).delete()
+        if deleted:
+            from devtools.services.plugin_trust_policy import reset_trust_resolver_cache
+
+            reset_trust_resolver_cache()
         return int(deleted) > 0
     except Exception as exc:  # noqa: BLE001 删除失败仅告警
         logger.warning("删除包安装记录失败：package=%s error=%s", package_text, str(exc))
@@ -376,18 +442,31 @@ def delete_installation(package_id: str) -> bool:
 
 
 def record_archive_install_failure(package_id: str, message: str) -> bool:
-    """归档安装失败时更新已有记录的 ``last_error``（无记录时不做任何事）。"""
+    """归档安装失败时更新已有记录的 ``last_error``（运行中 / 已启用记录不覆盖，失败走返回值与审计）。"""
 
     text = str(message or "").strip()
     if not package_id or not text:
         return False
 
-    from devtools.services.plugin_control_plane import update_installation
+    from devtools.services.plugin_control_plane import _django_ready
 
-    return update_installation(package_id, last_error=text[:4000])
+    if not _django_ready():
+        return False
+    try:
+        from devtools.models import PackageInstallation
+
+        row = PackageInstallation.objects.filter(package_id=str(package_id).strip()).first()
+        if row is None or row.enabled:
+            return False
+        row.last_error = text[:4000]
+        row.save(update_fields=["last_error", "updated_at"])
+        return True
+    except Exception as exc:  # noqa: BLE001 失败信息写入仅旁路，不掩盖安装失败主结果
+        logger.warning("更新归档安装失败信息失败：package=%s error=%s", package_id, str(exc))
+        return False
 
 
-def _record_archive_audit(action: str, result: Any, payload: dict[str, Any]) -> None:
+def _record_archive_audit(action: str, result: Any, payload: dict[str, Any], *, actor: Any = None) -> None:
     """归档安装 / 升级的可选持久化审计（``plugin_audit`` 缺失或写入失败都不阻断主流程）。"""
 
     try:
@@ -408,6 +487,7 @@ def _record_archive_audit(action: str, result: Any, payload: dict[str, Any]) -> 
             version=result.version or str(payload.get("version") or ""),
             error=str(payload.get("error") or ""),
             detail=detail,
+            actor=actor,
         )
     except Exception as exc:  # noqa: BLE001 审计记录失败不得阻断安装 / 升级主流程
         logger.warning("运行时插件归档操作审计写入失败：%s", str(exc))

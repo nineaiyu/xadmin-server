@@ -4,8 +4,10 @@
 
 from __future__ import annotations
 
+import atexit
 import shutil
 import tempfile
+import threading
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -18,6 +20,19 @@ logger = get_logger(__name__)
 
 #: 快照临时目录前缀（便于观测与清理核对）
 SNAPSHOT_DIR_PREFIX = "xadmin_plugin_snapshot_"
+#: 进程内仍存活的快照临时目录（进程退出时 best-effort 兜底清理残留）
+_ACTIVE_SNAPSHOT_DIRS: set[Path] = set()
+_ACTIVE_SNAPSHOT_LOCK = threading.Lock()
+
+
+def _cleanup_active_snapshot_dirs() -> None:
+    with _ACTIVE_SNAPSHOT_LOCK:
+        paths = list(_ACTIVE_SNAPSHOT_DIRS)
+    for path in paths:
+        cleanup_snapshot_dir(path)
+
+
+atexit.register(_cleanup_active_snapshot_dirs)
 
 
 def snapshot_entry_name(snapshot: ModuleSnapshot) -> str:
@@ -39,6 +54,8 @@ def materialize_snapshot(snapshot: ModuleSnapshot) -> Path:
     """把快照全部文件写入独立临时目录并返回根路径（入口、辅助模块与资源保持相对布局）。"""
 
     root = Path(tempfile.mkdtemp(prefix=SNAPSHOT_DIR_PREFIX))
+    with _ACTIVE_SNAPSHOT_LOCK:
+        _ACTIVE_SNAPSHOT_DIRS.add(root)
     try:
         files: dict[str, str | bytes] = {str(rel): content for rel, content in (snapshot.files or {}).items()}
         entry = snapshot_entry_name(snapshot)
@@ -76,6 +93,8 @@ def cleanup_snapshot_dir(path: Path | None) -> None:
 
     if path is None:
         return
+    with _ACTIVE_SNAPSHOT_LOCK:
+        _ACTIVE_SNAPSHOT_DIRS.discard(Path(path))
     try:
         shutil.rmtree(path, ignore_errors=True)
     except Exception:  # noqa: BLE001 快照目录清理故障隔离：不得影响状态迁移

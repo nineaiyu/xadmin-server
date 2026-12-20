@@ -1,3 +1,9 @@
 # Plugin Template Fullstack 扩展词条（顶层键为扩展命名空间；zh-CN / en 键集合保持对称）
 pluginTemplateFullstack:
   title: Plugin Template Fullstack
+  permissions:
+    list: 列表
+    create: 新建
+    retrieve: 详情
+    update: 更新
+    destroy: 删除

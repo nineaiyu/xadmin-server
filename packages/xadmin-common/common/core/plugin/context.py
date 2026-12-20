@@ -12,7 +12,8 @@
   ``XADM-PKG-410``），同时登记逆序撤销回调；
 - **安全执行**：``execute`` / ``execute_remote`` 在权限作用域内按插件
   ``SandboxPolicy`` 经 ``SandboxManager`` 执行，异常 / 超时 / 熔断转为
-  ``SandboxResult``；
+  ``SandboxResult``；``on_event`` 登记的处理器同样经 ``execute`` 执行（见
+  :mod:`common.core.plugin.event_handlers`）；
 - **幂等清理**：``cleanup`` 逆序执行撤销回调（异常隔离并记录），最后释放本地
   容器；可重复调用，且外部提前撤销注册不会报错。
 """
@@ -31,16 +32,17 @@ from common.core.capability import (
     unregister_capability,
 )
 from common.core.events import emit_event as emit_domain_event
-from common.core.events import register_event_handler, unregister_event_handler
 from common.core.package.i18n import PackageTranslator
 from common.core.package.models import PackageManifest
 from common.core.plugin import point_security
-from common.core.plugin.container import ServiceContainer, ServiceNotRegisteredError
+from common.core.plugin.container import ServiceContainer
+from common.core.plugin.contracts_runtime import ContractContextMixin
+from common.core.plugin.event_handlers import EventSubscriptionMixin
 from common.core.plugin.extension_points import ExtensionPointRegistry, ExtensionPointSpec, get_extension_registry
+from common.core.plugin.host_services import HostServiceContextMixin
 from common.core.plugin.permissions import (
     CAPABILITY_REGISTER,
     EVENT_PUBLISH,
-    EVENT_SUBSCRIBE,
     EXTENSION_REGISTER,
     SANDBOX_SPAWN,
     SERVICE_REGISTER,
@@ -91,7 +93,7 @@ def sandbox_policy_from_manifest(manifest: Any) -> SandboxPolicy:
     return SandboxPolicy(**kwargs) if kwargs else SandboxPolicy()
 
 
-class PluginContext(StorageContextMixin):
+class PluginContext(ContractContextMixin, HostServiceContextMixin, EventSubscriptionMixin, StorageContextMixin):
     """单个插件的运行时上下文（本地容器 + 权限作用域 + 自动撤销 + 数据存储）。"""
 
     def __init__(
@@ -190,16 +192,6 @@ class PluginContext(StorageContextMixin):
             )
         self._count("services")
 
-    def resolve_service(self, token: Any, default: Any = _MISSING) -> Any:
-        """解析服务：先本地容器，再宿主容器；均无时按 ``default`` 语义处理。"""
-        if self.container.has(token):
-            return self.container.resolve(token)
-        if self.host_container is not None and self.host_container.is_plugin_accessible(token):
-            return self.host_container.resolve(token)
-        if default is not _MISSING:
-            return default
-        raise ServiceNotRegisteredError(token)
-
     def scope(self) -> Any:
         """创建本地容器作用域（退出自动释放 scoped 实例）。"""
         return self.container.create_scope()
@@ -272,14 +264,6 @@ class PluginContext(StorageContextMixin):
         """清理本上下文新建的扩展点（经注册表正式移除 API；点已不存在时幂等）。"""
         self.extensions.remove_point(point_id, remove_contributions=True, allow_standard=True)
 
-    def on_event(self, event_name: str, handler: Callable[..., Any], *, priority: int = 0) -> Callable[..., Any]:
-        """订阅领域事件（权限 ``event.subscribe``），清理时自动撤销。"""
-        with self._permission(EVENT_SUBSCRIBE):
-            registered = register_event_handler(event_name, handler, priority=priority)
-        self._record_undo(lambda: unregister_event_handler(event_name, handler))
-        self._count("events")
-        return registered
-
     def provide_capability(
         self,
         name: str,
@@ -317,7 +301,12 @@ class PluginContext(StorageContextMixin):
         return result
 
     def emit_event(self, name: str, payload: Any = None, *, version: str = "1") -> int:
-        """广播领域事件（权限 ``event.publish``）；事件载荷在宿主上下文分发。"""
+        """广播领域事件（权限 ``event.publish``）；返回本地成功处理的订阅方数.
+
+        本地同步分发继承**调用方当前安全作用域**：插件回调内发布时按该插件作用域判定，
+        宿主发布时按宿主作用域判定；经 ``on_event`` 登记的处理器始终在各自插件作用域与
+        沙箱内执行。先本地分发、再交付出箱 sink（跨进程副本按订阅方去重）。
+        """
         with self._permission(EVENT_PUBLISH):
             pass
         return emit_domain_event(name, payload, version=version, source=self.package_id)

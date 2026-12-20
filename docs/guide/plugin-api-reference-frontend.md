@@ -40,24 +40,33 @@
 **分发契约（2026-12-18 20:05 核对）**：`@xadmin-io/sdk` 已发布并确认 npmjs latest 1.0.1（`@xadmin-io/cli` latest 1.0.2）；`peerDependencies` 6 项全部 optional（`vue ^3.5.0`、`vue-router ^5.6.0`、`pinia ^4.0.0`、`element-plus ^2.14.0`、`@element-plus/icons-vue ^2.3.0`、`echarts ^6.0.0`），消费方需自行安装（按需）这 6 个共享包，其余 66 个第三方包已内联，`@xadmin-io/sdk` 自身不再 external；`node scripts/verify-sdk-package.mjs` → `{ok:true, files:[README.md, dist-bundle/THIRD_PARTY_NOTICES.md, dist-bundle/index.d.ts, dist-bundle/index.js, dist-bundle/style.css, dist/index.d.ts, dist/index.js, package.json], size:2542940}`。
 bundle `index.js` 8,686,285 B（gzip 2,495,271 B）+ 223 KB 样式（较旧外置版 4.38 MB 约翻倍）；2026-12-18 本地 tarball 干净消费者实测通过（npm 1.0.1 发布后的干净消费者复验待补）；
 默认 `dist/` 入口仍约 35 KB（宿主桥接声明，依赖宿主源码树解析）。
+**两个入口的定位**：宿主耦合统一收敛到 `xadmin-client/src/sdk/plugin/hostBridge.ts` 单点桥接（`src/sdk/plugin/**` 其余生产模块不再直接导入 `@/…`）；默认入口仍为宿主绑定（`@/…` 外置，由宿主 alias / `paths` 解析），`./bundle` 自带一份宿主实现，
+其扩展注册表与宿主**不是同一份**（`registerExtension` 写进的是私有注册表，宿主看不到），只适用于不运行在宿主页面里的独立项目；
+**runtime 扩展不要用 `./bundle`**（源码写 `@xadmin-io/sdk`，构建时外置、运行时由宿主 import map 提供；`xadmin-ext` 会拒绝 `@xadmin-io/sdk/bundle`）。
+详见 `xadmin-client/packages/xadmin-sdk/README.md`「两个入口的定位」。
 
 **runtime 扩展构建工具**：独立包 `@xadmin-io/cli`（`xadmin-client/packages/xadmin-cli/`，bin `xadmin-ext`，规范实现 `src/build-runtime-extension.mjs` + `src/lib/runtime-extension-manifest.mjs`）；
 宿主 `pnpm build:runtime-extension`（`scripts/build-runtime-extension.mjs`）兼容转发到该包，行为不变。
 命令：`xadmin-ext <source-dir> --out <out-dir> [--version <x.y.z>] [--minify] [--sign-key <pem>] [--key-id <id>] [--json]`（宿主脚本同参数）。
 输出 `<out-dir>/<id>/<version>/`：`xadmin.extension.json`、`entry.js`、`style.css`、`locales/*.json`；清单 `entry` 统一重写为 `entry.js`，
 剔除旧 `files` / `signature` 后按实际产物重算 SHA-256；共享运行时 **7 项**（`vue` / `vue-router` / `pinia` / `element-plus` / `@element-plus/icons-vue` /
-`echarts` / `@xadmin-io/sdk`）外置，唯一清单源 `packages/xadmin-cli/src/runtime-shared.json`；其它裸模块（含 `@/`、`@build/`）**构建期直接报错**，扩展自身相对导入打包；支持 `.ts/.tsx/.js/.jsx/.vue`（`.vue` 依赖已安装的 `@vitejs/plugin-vue`）。
+`echarts` / `@xadmin-io/sdk`）外置，唯一清单源 `packages/xadmin-cli/src/runtime-shared.json`；**普通 npm 依赖会被打包**——能在扩展目录（或其上层）`node_modules` 解析到的依赖由 Vite 打进单文件 `entry.js`（ESM / CommonJS 均可，不复制进产物目录）；宿主内部路径（`@/`、`@build/`、`@xadmin-io/sdk/*` 子路径）、解析不到的裸说明符与 Node 内置模块**构建期直接报错**，构建后再核对产物只残留相对导入与共享清单内的裸说明符；扩展自身相对导入打包；支持 `.ts/.tsx/.js/.jsx/.vue`（`.vue` 依赖已安装的 `@vitejs/plugin-vue`）。
+构建机需 Node ≥ 26（`@xadmin-io/cli` 唯一的运行时依赖是 `vite ^8.3.5`，与宿主前端仓对齐的硬要求）。同版本覆盖已有输出目录且内容已变时输出告警（stderr 与摘要 `warnings`）——宿主按版本目录缓存资产，**发布新内容请升版本**。
+源码样例 `xadmin-server/examples/extensions/acme-demo/`（含 `shellSlots` / `pages` / `extensionPoints` 贡献与带归属的扩展点定义）。
 宿主仓根目录没有 `xadmin-ext` bin：`pnpm exec xadmin-ext` 会报 not found，仓内用 `pnpm build:runtime-extension` 或 `node packages/xadmin-cli/bin/xadmin-ext.mjs`。
 `--sign-key` 为 Ed25519 PKCS8 PEM，签名输入与宿主 `extensions_trust.canonical_signature_payload` 一致（递归排序 key、无空格、`ensure_ascii=False`、
 Python 风格控制字符转义），输出 `signature: {algorithm:"ed25519", keyId, value}`（已与 Python `cryptography` 交叉验证）；`--json` 输出
-`{ok, id, version, outDir, manifestPath, files, entry, styles, locales, signed, problems}`。
+`{ok, id, version, outDir, manifestPath, files, entry, styles, locales, signed, problems, warnings}`（`warnings` 为不阻断构建的提醒，始终是数组）。
 产物校验与托管：`xadmin extension verify <built-dir>` / `xadmin extension install <built-dir> --dir <BASE_DIR>/extensions`
 （校验清单 / `files` SHA-256 / 签名策略后原子落位；`list` / `remove` 管理；`pack` 打 zip、`publish <built-dir> --url <host> --token <t>`
 上传到宿主 `/api/xadmin/extensions-admin/install`；详见 [CLI 参考](plugin-api-reference-cli.md)）。
 宿主前端「代码生成 → 扩展管理」抽屉（`src/views/system/codegen/components/ExtensionAdminPanel.vue` + `src/api/system/extensionAdmin.ts`）
 提供已安装扩展列表、zip 上传安装（可选 `force`）与移除，按 `list|install|remove:ExtensionAdmin` 权限门控，无需新增菜单 / 路由。
-`@xadmin-io/sdk` 发布链路：`pnpm publish:sdk`（默认 dry-run 预演；`--publish` 需 `NPM_TOKEN`/`NODE_AUTH_TOKEN` 与 registry 配置，token 不落日志；
-`--registry` 须为 `http://`/`https://` 完整 URL，尾部斜杠自动补齐；离线端到端路径由 `build/__tests__/sdkPublishE2e.spec.ts` 的本地桩 registry / 桩 npm 覆盖）。
+安装 / 移除 / 刷新后抽屉联动运行时（`rescanRuntimeExtensions()` 重新扫描索引：新装的扩展在当前页面即生效，已不在索引中的扩展被卸载），
+并以「本页加载状态」列展示每个扩展在当前页面的加载结果（`getRuntimeExtensionLoadStates()`）；同步失败时提示刷新页面。
+`@xadmin-io/sdk` 发布链路：`pnpm publish:sdk`（默认 dry-run 预演；`--publish` 需 `NPM_TOKEN`/`NODE_AUTH_TOKEN`，token 不落日志；
+`--registry` 默认且只接受 npm 公共仓 `https://registry.npmjs.org/`（仅 https）或本机回环地址（仅供 dry-run / 本地桩测试），
+任意外部主机在参数解析阶段报错；CI workflow 不提供 registry 输入，发布目标固定为 npmjs；离线端到端路径由 `build/__tests__/sdkPublishE2e.spec.ts` 的本地桩 registry / 桩 npm 覆盖）。
 
 **门面导出（只增不删）**：
 
@@ -196,7 +205,9 @@ Python 风格控制字符转义），输出 `signature: {algorithm:"ed25519", ke
 - 路由回退（`async-routes.ts`）：叶子菜单静态 `src/views` / `src/extensions` 未命中时挂载动态宿主组件（按 `component` 响应式读取 `getRegisteredPage(target)`）：
   路由构建后才注册的页面自动渲染、runtime 扩展重载后自动切换到新组件、卸载后回退兜底提示（与 `MissingRoutePage` 同文案）；
   命中同步组件对象直接渲染，函数值按异步 loader 解析（兼容组件或 `{ default: Component }`），以代次守卫丢弃旧 loader 迟到结果，加载失败告警并回退；
-  构建时未命中仍 `console.error` 一次；目录节点 / 空目录行为不变。
+  目录节点 / 空目录行为不变。叶子菜单未命中时**不立即报错**：运行时扩展页面在路由构建时尚未加载（初始化在 `app.mount()` 之后），
+  `async-routes.ts` 经 `whenRuntimeExtensionsSettled()` 等初始化结束（就绪 / 失败 / 功能关闭）后仍未命中才 `console.error` 一条
+  「动态路由组件未匹配」（同一片段一轮初始化窗口内只判定一次；等待过程本身失败也照常报错），保留真正缺页面文件时的诊断线索。
 - 示例：`defineExtension({ id: "acme", pages: { "extensions/acme/page": () => import("./pages/Page.vue") } })`，菜单种子 `component` 写 `extensions/acme/page` 即可命中。
 - **边界**：函数值按异步 loader 处理，函数组件建议用 `defineComponent` 包裹（避免被误当 loader 调用）；loader 加载期间渲染空占位。
 
@@ -214,7 +225,7 @@ Python 风格控制字符转义），输出 `signature: {algorithm:"ed25519", ke
 | 导出 | 签名 / 语义 |
 | --- | --- |
 | `defineExtensionPoint` | `(def: ExtensionPointDefinition) -> ExtensionPointDefinition`；校验并冻结副本（不写注册表）；`id` 匹配 `^[a-z][a-z0-9_.:-]*$`，可选 `version`（非空串，缺省 `"1"`）、`description`（字符串）、`adapter`（函数） |
-| `registerExtensionPoint` | `(def) -> void`；同 id 重复注册 fail-fast（抛错）；写入响应式注册表 |
+| `registerExtensionPoint` | `(def, options?: { owner?: string }) -> void`；同 id 重复注册 fail-fast（抛错）；写入响应式注册表。`options.owner` 记录归属（扩展 id）：runtime 扩展**卸载**时它注册的扩展点定义一并清理；不卸载直接**重载**且入口地址变化时，加载器先摘除旧定义再求值新入口，新入口未成功提交（失败 / 取消 / 冲突）则恢复旧定义，入口地址未变时旧定义保持不动。不带 `owner` 的扩展点不随任何扩展清理 |
 | `unregisterExtensionPoint` | `(id) -> void`；仅移除扩展点定义（含适配器 / 版本元数据），不存在 no-op |
 | `getExtensionPointContributions` | `(pointId) -> ResolvedExtensionPointContribution[]`；空 / 非法 id 返回 `[]`；按 `priority` 降序（缺省 0）、同级保持注册顺序；返回副本并附 `extensionId` |
 | `invokeExtensionPoint` | `invokeExtensionPoint<R>(pointId, ...args) -> Promise<ExtensionPointInvokeResult<R>>`；按优先级依次 `await` 带 `handler` 的贡献；单个抛错记入 `errors` 并 `console.warn`，不影响其它贡献；`ok = errors.length === 0` |
@@ -251,6 +262,9 @@ runtime 扩展词条由宿主侧管理，**不属于 `@xadmin-io/sdk` 门面导�
 | `xadmin-client/src/plugins/i18n.ts` → `replaceRuntimeExtensionLocales` | `(extensionId, entries: readonly {lang, messages}[]) -> void`；`extensionId` 可传扩展 id 或 `runtime:` 前缀（内部归一到 `runtime:<id>`）；先完整校验（语言 / 词条值 / 顶层键冲突）再原子切换登记表与归属；**仅移除该扩展注入且归属未变的键**（宿主 / 其它扩展同名键不受影响）；按语言刷新 i18n 语料与响应式版本（en 仅在宿主 en 已加载时写入，否则只登记）；校验失败不留下变更 |
 | `xadmin-client/src/plugins/i18n.ts` → `unregisterRuntimeExtensionLocales` | `(extensionId) -> void`；等价 `replaceRuntimeExtensionLocales(extensionId, [])`，清空该扩展注入的全部词条 |
 | `xadmin-client/src/plugins/runtimeExtensions.ts` → `getRuntimeExtensionsInitState` / `retryRuntimeExtensionsInit` / `resetRuntimeExtensionsHost` | 初始化诊断与重试：`getRuntimeExtensionsInitState() -> {status, attempts, error?}`；`retryRuntimeExtensionsInit(options?) -> Promise<void>`；`resetRuntimeExtensionsHost()` 中止在途初始化、清理未决重试计时器并复位状态（测试辅助，不卸载已加载扩展） |
+| `xadmin-client/src/plugins/runtimeExtensions.ts` → `rescanRuntimeExtensions` | `(options?) -> Promise<RuntimeExtensionsInitState>`；重新扫描扩展索引（管理面板安装 / 移除 / 刷新后的联动入口）：中止在途初始化并重新拉取 `index.json`、逐个加载；已加载的扩展按新索引重新校验加载，索引中已不存在的已加载扩展被卸载；返回结束后的状态快照 |
+| `xadmin-client/src/plugins/runtimeExtensions.ts` → `getRuntimeExtensionLoadStates` | `() -> Array<{id, version, status: "loaded" \| "failed", code?, error?}>`；最近一轮初始化中每个扩展的加载结果（按索引顺序，返回副本）；单条失败只告警、不拖垮其余扩展，失败原因可读 |
+| `xadmin-client/src/plugins/runtimeExtensions.ts` → `whenRuntimeExtensionsSettled` / `isRuntimeExtensionsSettled` | `() -> Promise<RuntimeExtensionsInitState>` / `() -> boolean`；等待（或同步判断）初始化结束，只等待、不发起初始化；供动态路由把「组件未匹配」的判定推迟到扩展加载完成之后 |
 
 - 词条语言仅支持 `zh-CN`（`zh` 归一）与 `en`；词条值仅接受字符串 / 数组 / 对象嵌套；顶层命名空间归属表用于冲突定位与安全移除。
 - 加载路径：`loadRuntimeExtension` 成功后由宿主接入或 `reloadRuntimeExtension` 调 `syncRuntimeExtensionLocales`；`unloadRuntimeExtension`
@@ -270,10 +284,14 @@ runtime 扩展词条由宿主侧管理，**不属于 `@xadmin-io/sdk` 门面导�
   `retryRuntimeExtensionsInit(options?)` 手动重试（加载中复用 Promise、已就绪不重复拉取、空闲 / 失败重新发起）；
   单扩展失败不触发整批重试。`resetRuntimeExtensionsHost()` 为测试辅助（递增代次、中止在途初始化请求并清理未决重试计时器、重置幂等标记与状态，不卸载已加载扩展）；外部 `signal` 已中止时不发起索引请求并回到 `idle`。
 - 资产路径：`/api/xadmin/extensions/<id>/<version>/<relative_path>`（与清单 `files` 校验和协议配套）；同源托管，`baseUrl` 可用 `options.baseUrl` 覆盖。
+  **资产地址带内容哈希**：清单为入口提供 SHA-256 时为 `…/<entry>?v=<sha256 前 16 位>`，样式 / 词条 / `files` 资产同样按对应文件哈希追加（缺项保持原地址）；校验和拉取、样式 `<link href>`、词条拉取与资产加载共用同一带哈希地址，内容变化即地址变化，同版本重发不会命中浏览器模块映射里的旧实例。
+  **入口校验字节即执行字节**：校验通过的入口响应字节经 `Blob`（`text/javascript`）blob URL 执行并在结束后 revoke（入口 fetch 只拉取一次，同入口 URL 复用已校验模块不重复求值）；环境无 `URL.createObjectURL`、CSP 禁止 `blob:` 或入口含相对导入（非自包含）时回退入口 URL 动态导入并告警一次。清单未提供哈希时地址不带查询串（需升版本）；
+  **发布新内容请升版本**（同版本重发须重新签名并在服务端覆盖安装，`xadmin-ext` 对「同版本覆盖且内容已变」给出告警）。
 - 清单 `signature` 前端只做结构校验（`algorithm="ed25519"`、`keyId`、base64 `value`），**验签以服务端信任策略为准**。
 - 版本兼容：`hostVersion` 默认取构建注入 `__XADMIN_HOST_VERSION__`（`XADMIN_HOST_VERSION` 环境变量 > `package.json` 的 `version`；
   未注入回退 `VITE_APP_VERSION` 再 `"0.0.0"`，不再硬编码 `5.1.1`），`sdkVersion` 默认 `PLUGIN_SDK_VERSION`；`host` / `sdk` 范围在加载前校验，
-  不满足返回 `XADM-EXT-003`。
+  不满足返回 `XADM-EXT-003`。区间由前端 `src/sdk/plugin/runtimeVersion.ts` 自行解析（npm 语义化版本子集：`^ ~ >= < ||`，预发布段只做字符串比较），
+  与后端 `host` / `sdk.backend` 的区间解析不是同一套实现，算符差异以后端插件作者文档为准。
 - 超时：`timeoutMs` 为**单阶段**超时（拉取资源、读取响应体、校验和、动态加载解析、索引拉取均有各自计时），非整个加载总时长；
   `loadRuntimeExtension` / `reloadRuntimeExtension` 默认 `15000`，`runtimeExtensionLocales` 未指定时默认 `5000`（`options.timeoutMs` 可覆盖两者）。
 - 取消：`options.signal` 中止或 `unloadRuntimeExtension` / `resetRuntimeExtensions` 触发代次取消时返回 `XADM-EXT-009`（`cancelled: true`），

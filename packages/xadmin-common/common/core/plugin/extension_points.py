@@ -9,6 +9,7 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import replace as dataclass_replace
 from typing import Any
 
+from common.core.package.issue_codes import CODE_ALIAS_CYCLE, CODE_UNKNOWN_POINT
 from common.core.plugin.extension_point_models import (
     _ERROR_POLICIES,
     _OPTIONAL_KEYS,
@@ -63,7 +64,9 @@ class ExtensionPointRegistry(RevisionMixin):
         current, seen = point_id, set()
         while current in self._aliases:
             if current in seen:
-                raise ExtensionPointError(f"alias cycle at {current}", "alias_cycle")
+                raise ExtensionPointError(
+                    f"扩展点别名存在环（alias cycle at {current}）", CODE_ALIAS_CYCLE, reason="alias_cycle"
+                )
             seen.add(current)
             current = self._aliases[current]
         return current
@@ -73,7 +76,9 @@ class ExtensionPointRegistry(RevisionMixin):
         canonical = self._canonical(pid)
         spec = self._points.get(canonical)
         if spec is None:
-            raise ExtensionPointError(f"extension point {point_id!r} not defined", "unknown_point")
+            raise ExtensionPointError(
+                f"扩展点 {point_id!r} 未定义（not defined）", CODE_UNKNOWN_POINT, reason="unknown_point"
+            )
         return canonical, spec
 
     def _sorted_entries(self, point_id: str) -> list[_Entry]:
@@ -105,17 +110,19 @@ class ExtensionPointRegistry(RevisionMixin):
     ) -> ExtensionPointSpec:
         pid, ver = _validate_point_id(point_id), _validate_version(version)
         if error_policy not in _ERROR_POLICIES:
-            raise ExtensionPointError(f"invalid error_policy {error_policy!r}", "invalid_error_policy")
+            raise ExtensionPointError(
+                f"非法 error_policy（invalid error_policy）：{error_policy!r}", "invalid_error_policy"
+            )
         stability = _validate_stability(stability)
         spec = ExtensionPointSpec(
             pid, ver, category, description, error_policy, _validate_metadata(metadata), stability
         )
         with self._lock:
             if pid in self._aliases:
-                raise ExtensionPointError(f"{pid} is an alias", "alias_conflict")
+                raise ExtensionPointError(f"扩展点 {pid} 是别名（is an alias）", "alias_conflict")
             existing = self._points.get(pid)
             if existing is not None and not replace:
-                raise ExtensionPointError(f"point {pid} already defined", "point_exists")
+                raise ExtensionPointError(f"扩展点 {pid} 已定义（point already defined）", "point_exists")
             rebound: dict[str, _Entry] | None = None
             if existing is not None:
                 rebound = {}
@@ -134,12 +141,14 @@ class ExtensionPointRegistry(RevisionMixin):
         alias, target = _validate_point_id(alias_id), _validate_point_id(point_id)
         with self._lock:
             if alias in self._points:
-                raise ExtensionPointError(f"{alias} is a defined point", "alias_conflict")
+                raise ExtensionPointError(f"别名 {alias} 是已定义扩展点（is a defined point）", "alias_conflict")
             if alias in self._aliases:
-                raise ExtensionPointError(f"alias {alias} exists", "alias_exists")
+                raise ExtensionPointError(f"别名 {alias} 已存在（alias exists）", "alias_exists")
             canonical = self._canonical(target)
             if canonical not in self._points:
-                raise ExtensionPointError(f"alias target {point_id!r} not defined", "unknown_point")
+                raise ExtensionPointError(
+                    f"别名目标 {point_id!r} 未定义（not defined）", CODE_UNKNOWN_POINT, reason="unknown_point"
+                )
             self._aliases[alias] = canonical
         return canonical
 
@@ -149,14 +158,14 @@ class ExtensionPointRegistry(RevisionMixin):
 
     def register_adapter(self, point_id: Any, from_major: int, adapter: Callable[..., Any]) -> Callable[..., Any]:
         if not isinstance(from_major, int) or isinstance(from_major, bool) or from_major < 0:
-            raise ExtensionPointError(f"invalid from_major {from_major!r}", "invalid_version")
+            raise ExtensionPointError(f"非法 from_major {from_major!r}（invalid from_major）", "invalid_version")
         if not callable(adapter):
-            raise TypeError(f"adapter must be callable, got {type(adapter).__name__}")
+            raise TypeError(f"adapter 必须可调用（callable），收到 {type(adapter).__name__}")
         with self._lock:
             canonical = self._require_point(point_id)[0]
             key = (canonical, from_major)
             if key in self._adapters:
-                raise ExtensionPointError(f"adapter exists: {canonical}@{from_major}", "adapter_exists")
+                raise ExtensionPointError(f"适配器已存在（adapter exists）：{canonical}@{from_major}", "adapter_exists")
             self._adapters[key] = adapter
             self._bump_revision()
         return adapter
@@ -175,11 +184,11 @@ class ExtensionPointRegistry(RevisionMixin):
     ) -> ExtensionContribution:
         cid, ver = _validate_contribution_id(contribution_id), _validate_version(version)
         if not callable(provider):
-            raise TypeError(f"contribution provider must be callable, got {type(provider).__name__}")
+            raise TypeError(f"contribution provider 必须可调用（callable），收到 {type(provider).__name__}")
         if not isinstance(priority, int) or isinstance(priority, bool):
-            raise TypeError(f"contribution priority must be int, got {priority!r}")
+            raise TypeError(f"contribution priority 必须是 int（must be int），收到 {priority!r}")
         if not isinstance(package, str):
-            raise TypeError(f"contribution package must be str, got {type(package).__name__}")
+            raise TypeError(f"contribution package 必须是 str（must be str），收到 {type(package).__name__}")
         meta = _validate_metadata(metadata)
         with self._lock:
             canonical, spec = self._require_point(point_id)
@@ -188,7 +197,7 @@ class ExtensionPointRegistry(RevisionMixin):
             entries = self._entries.setdefault(canonical, {})
             existing = entries.get(cid)
             if existing is not None and not replace:
-                raise ExtensionPointError(f"contribution {cid} already registered", "duplicate_contribution")
+                raise ExtensionPointError(f"贡献 {cid} 已注册（already registered）", "duplicate_contribution")
             sequence = existing.sequence if existing is not None else next(self._sequence)
             entries[cid] = _Entry(contribution, sequence, provider)
             self._bump_revision()
@@ -227,7 +236,7 @@ class ExtensionPointRegistry(RevisionMixin):
 
     def unregister_package(self, package_id: str) -> int:
         if not isinstance(package_id, str) or not package_id:
-            raise ExtensionPointError("invalid package_id", "invalid_package")
+            raise ExtensionPointError("非法 package_id（invalid package_id）", "invalid_package")
         removed = 0
         with self._lock:
             for pid, entries in list(self._entries.items()):
@@ -265,15 +274,12 @@ class ExtensionPointRegistry(RevisionMixin):
             if canonical not in self._points:
                 return False
             if not allow_standard and self._is_standard_point(canonical):
-                raise ExtensionPointError(
-                    f"standard extension point {canonical!r} cannot be removed",
-                    "standard_point",
-                )
+                raise ExtensionPointError(f"标准扩展点 {canonical!r} 不可移除（cannot be removed）", "standard_point")
             entries = self._entries.get(canonical, {})
             if entries and not remove_contributions:
                 raise ExtensionPointError(
-                    f"extension point {canonical!r} still has {len(entries)} contributions; "
-                    "unregister them first or pass remove_contributions=True",
+                    f"扩展点 {canonical!r} 仍有 {len(entries)} 个贡献（still has contributions）；"
+                    "请先撤销或传 remove_contributions=True",
                     "point_has_contributions",
                 )
             self._points.pop(canonical, None)

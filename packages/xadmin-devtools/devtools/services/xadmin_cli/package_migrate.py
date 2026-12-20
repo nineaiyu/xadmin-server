@@ -317,8 +317,15 @@ def _parse_contracts(value: Any, file: Path, warnings: list[str]) -> ContractsDe
     raise MigrateError("XADM-PKG-102", f"{file} 的 contracts 必须是字符串数组或 JSON 对象", str(file))
 
 
+_SANDBOX_INPROCESS_WARNING = (
+    "已默认 sandbox.mode=inprocess；严格模式下第三方 inprocess 需管理员 "
+    "`xadmin package inprocess-opt-in <id>` 授权，或显式改为 subprocess 沙箱"
+)
+
+
 def _parse_sandbox(value: Any, file: Path, warnings: list[str]) -> SandboxDeclaration:
     if value is None:
+        warnings.append(f"v1 缺少 sandbox，{_SANDBOX_INPROCESS_WARNING}")
         return SandboxDeclaration()
     if not isinstance(value, dict):
         raise MigrateError("XADM-PKG-102", f"{file} 的 sandbox 必须是 JSON 对象", str(file))
@@ -328,10 +335,14 @@ def _parse_sandbox(value: Any, file: Path, warnings: list[str]) -> SandboxDeclar
     raw_mode = value.get("mode")
     if raw_mode is None:
         mode = defaults.mode
+        if mode == "inprocess":
+            warnings.append(f"v1 sandbox 未声明 mode，{_SANDBOX_INPROCESS_WARNING}")
     elif not isinstance(raw_mode, str):
         raise MigrateError("XADM-PKG-102", f"{file} 的 sandbox.mode 必须是字符串", str(file))
     else:
         mode = raw_mode.strip() or defaults.mode
+        if not raw_mode.strip() and mode == "inprocess":
+            warnings.append(f"v1 sandbox.mode 为空，{_SANDBOX_INPROCESS_WARNING}")
     ints: dict[str, int] = {}
     for source_key, (field_name, fallback, minimum) in _SANDBOX_INT_FIELDS.items():
         raw = value.get(source_key)

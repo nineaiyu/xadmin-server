@@ -158,21 +158,21 @@ def check_sandbox(manifest: PackageManifest, add: Any) -> None:
         choices = " / ".join(sorted(_SANDBOX_MODES))
         add("XADM-PKG-102", f"sandbox.mode {sandbox.mode!r} 不合法：仅支持 {choices}")
     positives = (
-        ("timeout_ms", sandbox.timeout_ms),
-        ("max_concurrency", sandbox.max_concurrency),
-        ("circuit_breaker_threshold", sandbox.circuit_breaker_threshold),
-        ("reset_ms", sandbox.reset_ms),
+        ("timeoutMs", "timeout_ms", sandbox.timeout_ms),
+        ("maxConcurrency", "max_concurrency", sandbox.max_concurrency),
+        ("circuitBreakerThreshold", "circuit_breaker_threshold", sandbox.circuit_breaker_threshold),
+        ("resetMs", "reset_ms", sandbox.reset_ms),
     )
-    for label, value in positives:
-        _minimum, maximum = SANDBOX_LIMITS[label]
+    for camel, field_name, value in positives:
+        _minimum, maximum = SANDBOX_LIMITS[field_name]
         if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
-            add("XADM-PKG-102", f"sandbox.{label} {value!r} 不合法：必须是正整数")
+            add("XADM-PKG-102", f"sandbox.{camel} {value!r} 不合法：必须是正整数")
         elif value > maximum:
-            add("XADM-PKG-102", f"sandbox.{label} {value!r} 超过上限 {maximum}")
-    non_negatives = (("memory_mb", sandbox.memory_mb), ("cpu_seconds", sandbox.cpu_seconds))
-    for label, value in non_negatives:
-        _minimum, maximum = SANDBOX_LIMITS[label]
+            add("XADM-PKG-102", f"sandbox.{camel} {value!r} 超过上限 {maximum}")
+    non_negatives = (("memoryMb", "memory_mb", sandbox.memory_mb), ("cpuSeconds", "cpu_seconds", sandbox.cpu_seconds))
+    for camel, field_name, value in non_negatives:
+        _minimum, maximum = SANDBOX_LIMITS[field_name]
         if isinstance(value, bool) or not isinstance(value, int) or value < 0:
-            add("XADM-PKG-102", f"sandbox.{label} {value!r} 不合法：必须是非负整数")
+            add("XADM-PKG-102", f"sandbox.{camel} {value!r} 不合法：必须是非负整数")
         elif value > maximum:
-            add("XADM-PKG-102", f"sandbox.{label} {value!r} 超过上限 {maximum}")
+            add("XADM-PKG-102", f"sandbox.{camel} {value!r} 超过上限 {maximum}")

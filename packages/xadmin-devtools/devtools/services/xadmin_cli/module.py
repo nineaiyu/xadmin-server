@@ -1,6 +1,6 @@
 #!/usr/bin/env python
 # -*- coding:utf-8 -*-
-"""统一 CLI 模块读取面：``xadmin module list / show / clear-override``（只读 + 恢复通道）。"""
+"""统一 CLI 模块入口：``xadmin module list / show / enable / disable / clear-override``。"""
 
 from __future__ import annotations
 
@@ -18,11 +18,14 @@ from common.core.modules import (
     clear_override,
     config_snippet,
     deployment_config,
+    load_override,
     module_index,
     official_module_specs,
     override_active,
+    preset_module_ids,
     preview_modules,
     resolve_modules,
+    save_override,
 )
 from common.core.package import Problem
 
@@ -30,6 +33,10 @@ from .output import CliResult, format_problem, format_table, problem_to_dict
 
 _LEVEL_LABELS = {CORE: "内核", STANDARD: "标配", OPTIONAL: "可选"}
 _LEVEL_ORDER = {CORE: 0, STANDARD: 1, OPTIONAL: 2}
+_PLUGIN_RUNTIME_HINT = (
+    "注意：停用 plugin_runtime 会停用运行时插件宿主（运行时插件控制面端点、公开扩展资产与扩展路由不加载；"
+    "已安装/已启用的运行时插件不会加载）。"
+)
 _OVERRIDE_WARNING = (
     "注意：存在后台覆盖行（系统管理 → 模块管理 写入，存于 system.ModuleOverride 表），"
     "其优先级高于 config.yml / 环境变量——当前修改部署基线不会生效。\n"
@@ -43,6 +50,28 @@ def _builtin_ids() -> set[str]:
     return {spec.id for spec in official_module_specs()}
 
 
+def _module_tasks(module_id: str) -> list[str]:
+    """模块名下登记的周期任务路径（``@register_as_period_task(module=...)`` 装饰器声明）。"""
+
+    from common.celery.decorator import get_register_period_tasks
+
+    try:
+        from task.contracts import ensure_tasks_registered
+
+        ensure_tasks_registered()
+    except Exception:  # noqa: BLE001 测试 / 最小配置下无法补扫任务模块时退回已注册项
+        pass
+    tasks: list[str] = []
+    for entry in get_register_period_tasks():
+        for _name, detail in entry.items():
+            if not isinstance(detail, dict) or detail.get("module") != module_id:
+                continue
+            task = detail.get("task")
+            if task and str(task) not in tasks:
+                tasks.append(str(task))
+    return sorted(tasks)
+
+
 def module_to_dto(spec: Any, *, enabled: bool, builtin_ids: set[str] | None = None) -> dict[str, Any]:
     """ModuleSpec → 协议 ModuleDTO（字段见数据结构文档 §9.2）。"""
 
@@ -50,13 +79,14 @@ def module_to_dto(spec: Any, *, enabled: bool, builtin_ids: set[str] | None = No
     return {
         "id": spec.id,
         "name": spec.label,
+        "labelKey": spec.resolved_label_key,
         "level": spec.level,
         "depends": list(spec.depends),
         "owner": spec.owner,
         "menus": list(spec.menus),
         "routes": list(spec.routes),
         "ws": list(spec.ws_routes),
-        "tasks": [],
+        "tasks": _module_tasks(spec.id),
         "permissions": list(spec.permissions),
         "enabled": bool(enabled),
         "source": "builtin" if spec.id in builtins else "app",
@@ -126,6 +156,8 @@ def _list_lines(resolution: Any, modules: list[dict[str, Any]], *, preview: bool
     disabled = [str(item["id"]) for item in modules if not item["enabled"]]
     if disabled:
         lines.append(f"停用：{', '.join(disabled)}")
+    if "plugin_runtime" in disabled:
+        lines.append(_PLUGIN_RUNTIME_HINT)
     return lines
 
 
@@ -318,9 +350,112 @@ def run_clear_override(options: dict[str, Any]) -> CliResult:
     return result
 
 
+def _toggle_failure(message: str, module_id: str = "") -> CliResult:
+    problem = _module_problem(message, module=module_id)
+    payload = {
+        "ok": False,
+        "changes": [],
+        "preset": None,
+        "enable": [],
+        "disable": [],
+        "problems": [problem_to_dict(problem)],
+    }
+    result = CliResult(payload=payload, exit_code=1)
+    result.error_lines.append(format_problem(problem))
+    return result
+
+
+def _toggle_modules(options: dict[str, Any], *, enable: bool) -> CliResult:
+    """写入后台覆盖行启用/停用模块（等价模块管理页，重启后生效）。"""
+
+    target_ids = list(dict.fromkeys(str(item) for item in (options.get("module_ids") or []) if str(item)))
+    if not target_ids:
+        return _toggle_failure("缺少模块 id")
+    try:
+        index = module_index()
+    except ImproperlyConfigured as exc:
+        return _toggle_failure(str(exc))
+    unknown = [module_id for module_id in target_ids if module_id not in index]
+    if unknown:
+        return _toggle_failure(f"未知模块：{', '.join(unknown)}；可用模块：{', '.join(sorted(index))}")
+    if not enable:
+        core_ids = [module_id for module_id in target_ids if index[module_id].level == CORE]
+        if core_ids:
+            return _toggle_failure(f"内核模块不可关闭：{', '.join(core_ids)}")
+
+    try:
+        override = load_override()
+        if override is not None:
+            preset, base_enable, base_disable = override.preset, list(override.enable), list(override.disable)
+        else:
+            preset, base_enable, base_disable = deployment_config()
+            base_enable, base_disable = list(base_enable), list(base_disable)
+        current = preview_modules(preset=preset, enable=base_enable, disable=base_disable)
+        desired = set(current.enabled)
+        changes: list[dict[str, Any]] = []
+        for module_id in target_ids:
+            if (module_id in desired) == enable:
+                continue
+            if enable:
+                desired.add(module_id)
+            else:
+                desired.discard(module_id)
+            changes.append({"id": module_id, "enabled": enable})
+        defaults = preset_module_ids(preset)
+        new_enable = sorted(desired - defaults)
+        new_disable = sorted(defaults - desired)
+        preview_modules(preset=preset, enable=new_enable, disable=new_disable)
+        if changes:
+            save_override(preset=preset, enable=new_enable, disable=new_disable)
+    except ImproperlyConfigured as exc:
+        return _toggle_failure(str(exc))
+    except Exception as exc:  # noqa: BLE001 数据库不可用时转成可读问题返回
+        return _toggle_failure(f"写入后台覆盖行失败：{exc}")
+
+    payload: dict[str, Any] = {
+        "ok": True,
+        "changes": changes,
+        "preset": preset,
+        "enable": new_enable,
+        "disable": new_disable,
+        "problems": [],
+    }
+    disabling_runtime = not enable and any(item["id"] == "plugin_runtime" for item in changes)
+    if disabling_runtime:
+        payload["notice"] = _PLUGIN_RUNTIME_HINT
+    result = CliResult(payload=payload)
+    if options.get("json_output"):
+        return result
+    if changes:
+        verb = "启用" if enable else "停用"
+        ids_text = ", ".join(item["id"] for item in changes)
+        result.lines.append(
+            f"已写入后台覆盖行（等价后台「模块管理」保存）：{verb} {ids_text}（preset={preset}）。重启进程后生效。"
+        )
+        if disabling_runtime:
+            result.lines.append(_PLUGIN_RUNTIME_HINT)
+    else:
+        result.lines.append("无变化：目标模块已处于请求状态（未写入覆盖行）。")
+    return result
+
+
+def run_enable(options: dict[str, Any]) -> CliResult:
+    """启用模块（写入后台覆盖行，重启后生效）。"""
+
+    return _toggle_modules(options, enable=True)
+
+
+def run_disable(options: dict[str, Any]) -> CliResult:
+    """停用模块（写入后台覆盖行，重启后生效；内核模块不可停用）。"""
+
+    return _toggle_modules(options, enable=False)
+
+
 _HANDLERS: dict[str, Callable[[dict[str, Any]], CliResult]] = {
     "list": run_list,
     "show": run_show,
+    "enable": run_enable,
+    "disable": run_disable,
     "clear-override": run_clear_override,
 }
 

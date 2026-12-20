@@ -15,14 +15,15 @@ from pathlib import Path
 from string import Template
 from typing import Any
 
-from .request import ScaffoldRequest
+from . import request as request_module
+from .request import CREATE_TRUST_TABLE, ScaffoldRequest
 
 # README 里「验证」段的本地服务端口（与宿主 dev 栈 nginx 一致）
 DEV_SERVER_PORT = 8896
 
 
 def template_context(request: ScaffoldRequest) -> dict[str, str]:
-    """模板占位符：命名归一结果 + 宿主版本区间（全部产物共用一份）。"""
+    """模板占位符：命名归一结果 + 宿主版本区间 + 唯一插件版本（全部产物共用一份）。"""
 
     names = request.names
     return {
@@ -36,6 +37,8 @@ def template_context(request: ScaffoldRequest) -> dict[str, str]:
         "note_prefix": names.note_prefix,
         "host": request.host,
         "template": request.template,
+        "plugin_version": request_module.PLUGIN_VERSION,
+        "trust_table": CREATE_TRUST_TABLE,
     }
 
 
@@ -69,9 +72,17 @@ def readme_context(request: ScaffoldRequest, page_dir: Path | None) -> dict[str,
         else f"# 当前无示例模型：加模型后先 python manage.py makemigrations {names.package}，"
         f"再 python manage.py migrate {names.package}"
     )
-    verify = ["```bash", f"python manage.py xadmin module list | grep {names.package}"]
+    verify = [
+        "```bash",
+        "python manage.py xadmin package validate <插件目录> --deep --json",
+        "python manage.py xadmin dev <插件目录> --once --json",
+        f"python manage.py xadmin module list | grep {names.package}",
+    ]
     if request.with_demo_model:
-        verify.append(f"curl -i http://127.0.0.1:{DEV_SERVER_PORT}/{names.note_prefix}")
+        verify.append(
+            f"# 接口需已登录会话（Cookie 或 Authorization: Bearer <token>），未登录返回 401："
+            f"curl -i -H 'Authorization: Bearer <token>' http://127.0.0.1:{DEV_SERVER_PORT}/{names.note_prefix}"
+        )
     else:
         verify.append("# 当前没有示例接口：加模型与视图后在此验证")
     verify.append("```")

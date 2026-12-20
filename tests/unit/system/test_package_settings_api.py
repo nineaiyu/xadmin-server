@@ -107,12 +107,41 @@ class TestPackageSettingsEndpoint:
         )
 
         assert resp.status_code == 200 and resp.data["code"] == 1000
-        assert resp.data["data"] == {"key": "CSP_MODE", "value": "enforce"}
+        assert resp.data["data"] == {"key": "CSP_MODE", "value": "enforce", "restart_required": False}
         row = SystemConfig.objects.get(key="CSP_MODE")
         assert row.value == "enforce"
         assert row.is_active is True
         assert SysConfig.get_value("CSP_MODE") == "enforce"
         assert _entry(_packages(admin_client.get(SCHEMAS_URL))["system"], "CSP_MODE")["value"] == "enforce"
+
+    def test_save_response_reports_restart_required_when_schema_entry_requires_restart(self, admin_client, monkeypatch):
+        import system.views.admin.config as config_view
+        from common.core.package import parse_settings_schema
+
+        schema = parse_settings_schema(
+            {
+                "version": 1,
+                "entries": [
+                    {
+                        "key": "CSP_MODE",
+                        "type": "string",
+                        "default": "report-only",
+                        "enum": ["disabled", "report-only", "enforce"],
+                        "requiresRestart": True,
+                    }
+                ],
+            }
+        )
+        monkeypatch.setattr(config_view, "find_package_settings_schema", lambda package_id: schema)
+
+        resp = admin_client.post(
+            SETTINGS_URL,
+            {"package_id": "system", "key": "CSP_MODE", "value": "enforce"},
+            format="json",
+        )
+
+        assert resp.status_code == 200 and resp.data["code"] == 1000
+        assert resp.data["data"] == {"key": "CSP_MODE", "value": "enforce", "restart_required": True}
 
     def test_saves_secret_encrypted_and_returns_mask(self, admin_client):
         resp = admin_client.post(
@@ -122,7 +151,7 @@ class TestPackageSettingsEndpoint:
         )
 
         assert resp.status_code == 200 and resp.data["code"] == 1000
-        assert resp.data["data"] == {"key": "BACKUP_ALERT_TOKEN", "value": MASK}
+        assert resp.data["data"] == {"key": "BACKUP_ALERT_TOKEN", "value": MASK, "restart_required": False}
         row = SystemConfig.objects.get(key="BACKUP_ALERT_TOKEN")
         assert row.value != "plain-token-123"
         assert decrypt_setting_value("BACKUP_ALERT_TOKEN", row.value) == "plain-token-123"

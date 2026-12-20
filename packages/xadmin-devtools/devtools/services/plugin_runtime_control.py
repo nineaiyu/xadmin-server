@@ -12,6 +12,9 @@
   导入 ``.runtime-state.json`` 的启用列表；DB 已有状态行时只置标记不覆盖。
 - 单写者锁 :func:`control_plane_lock`：基于控制面行的租约，只在获取 / 释放 / 续租的
   短事务内持行锁；不同 owner 超时抛 :class:`ControlPlaneBusyError`（``XADM-PKG-409``）。
+- 触发约定（见 `docs/adr/` 插件运行时框架文档 §六）：全局代次（启停 / 升级）与权限代次（授权 / 撤权 / 按包重载标记
+  :func:`request_package_reload`）都由运行中服务的 watcher 轮询比较 :func:`db_control_generations`
+  收敛；CLI 命令只写控制面，不在 CLI 进程里改变运行中的服务。
 - 控制面服务（授权 / 安装记录 / 生命周期事件 / 激活单写 / 信任策略）在此再导出。
 """
 
@@ -79,6 +82,7 @@ __all__ = [
     "package_granted_permissions",
     "record_installation",
     "record_lifecycle_event",
+    "request_package_reload",
     "reset_activation",
     "revoke_permissions",
     "runtime_strict_security_enabled",
@@ -115,7 +119,9 @@ def _db_unavailable_reason() -> str:
         from django.apps import apps as django_apps
         from django.conf import settings
 
-        if not settings.configured or not django_apps.ready:
+        # models_ready 在 AppConfig.ready() 期间已为 True（apps.ready 要等全部 ready 结束）：
+        # 启动期托管同步需要读取控制面 DB，不得被 ready 标志误判为不可用。
+        if not settings.configured or not django_apps.models_ready:
             return "Django 尚未完成初始化"
         from django.db import connection
 
@@ -184,6 +190,30 @@ def db_generation() -> int:
 
     value = RuntimePluginControl.objects.filter(pk=CONTROL_ROW_PK).values_list("generation", flat=True).first()
     return int(value or 0)
+
+
+def db_control_generations() -> tuple[int, int]:
+    """读取控制面 ``(全局代次, 权限代次)``（控制行缺失时返回 ``(0, 0)``；单次查询）。"""
+
+    from devtools.models import RuntimePluginControl
+
+    row = (
+        RuntimePluginControl.objects.filter(pk=CONTROL_ROW_PK)
+        .values_list("generation", "permission_generation")
+        .first()
+    )
+    return (int(row[0] or 0), int(row[1] or 0)) if row else (0, 0)
+
+
+def request_package_reload(package_id: str) -> int | None:
+    """写按包重载标记：复用权限代次收敛（watcher 发现代次领先 → ``sync()`` 只热重载该包）.
+
+    供 ``xadmin runtime reload`` 在 CLI 进程内重载成功后调用，使运行中的服务也重载该包；
+    不推进全局代次（不迫使所有进程全量 ``sync``）、不重复 ``on_activate``。数据库不可达时
+    返回 ``None``：纯文件后端无法通知常驻服务，需重启或等待运行时根下的文件变化。
+    """
+
+    return bump_permission_generation(package_id)
 
 
 def db_permission_generations() -> dict[str, int]:

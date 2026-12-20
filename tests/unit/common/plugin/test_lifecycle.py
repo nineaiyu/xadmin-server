@@ -31,11 +31,13 @@ from common.core.plugin.lifecycle import (
     can_transition,
     ensure_transition,
     get_plugin_manager,
+    reset_default_plugin_manager,
     reset_plugin_manager,
+    set_default_plugin_manager,
 )
 from common.core.plugin.lifecycle_loader import unload_plugin_module
 from common.core.plugin.lifecycle_models import apply_descriptor_status, status_from_descriptor
-from common.core.plugin.permissions import reset_permission_audit_hooks
+from common.core.plugin.permissions import PermissionPolicy, reset_permission_audit_hooks
 from common.core.plugin.sandbox import reset_sandbox_manager
 from common.core.plugin.standard_points import LIFECYCLE_HOOK_POINT
 from tests.unit.common.plugin._runtime_plugin_fixtures import (
@@ -255,6 +257,14 @@ class TestRegisterAndValidation:
             manager.register(tmp_path / "absent")
         assert getattr(exc_info.value, "code", "") == "XADM-PKG-101"
 
+    def test_unsupported_source_type_message_is_chinese_and_bilingual(self):
+        manager = PluginRuntimeManager()
+        with pytest.raises(TypeError) as exc_info:
+            manager.register(123)  # type: ignore[arg-type]
+        message = str(exc_info.value)
+        assert "不支持的插件来源类型" in message
+        assert "unsupported plugin source" in message
+
     def test_not_found_operations_raise(self):
         manager = PluginRuntimeManager()
         for operation in (manager.load, manager.enable, manager.disable, manager.unload, manager.reload):
@@ -313,6 +323,37 @@ class TestLifecycleFlow:
         assert _callbacks() == ["on_load", "register", "on_enable"]
         manager.disable(PACKAGE_ID)
         assert manager.disable(PACKAGE_ID).state is PluginState.DISABLED
+
+    def test_disable_clears_context_and_registered_counts_do_not_accumulate(self, tmp_path):
+        manager = PluginRuntimeManager()
+        manager.register(_plugin_dir(tmp_path))
+        manager.enable(PACKAGE_ID)
+        first_context = manager._records[PACKAGE_ID].context  # noqa: SLF001 测试核验上下文重建
+        assert first_context is not None
+        assert manager.describe(PACKAGE_ID)["registered"]["capabilities"] == 1
+
+        manager.disable(PACKAGE_ID)
+        assert manager._records[PACKAGE_ID].context is None  # noqa: SLF001 禁用后置空上下文
+        assert "registered" not in manager.describe(PACKAGE_ID)
+        manager.load(PACKAGE_ID)
+        assert manager._records[PACKAGE_ID].context is None  # noqa: SLF001 disabled -> load 不重建上下文
+        manager.enable(PACKAGE_ID)
+        second_context = manager._records[PACKAGE_ID].context  # noqa: SLF001 下次启用新建上下文
+        assert second_context is not None
+        assert second_context is not first_context
+        # 计数按单个启用周期归零重新累计，不跨启用周期叠加
+        assert manager.describe(PACKAGE_ID)["registered"]["capabilities"] == 1
+        manager.unload(PACKAGE_ID)
+
+    def test_transition_error_exposes_canonical_and_alias_fields(self):
+        with pytest.raises(InvalidPluginTransitionError) as exc_info:
+            ensure_transition("acme", PluginState.DISCOVERED, PluginState.DISABLED)
+        exc = exc_info.value
+        assert exc.current_state is PluginState.DISCOVERED
+        assert exc.target_state is PluginState.DISABLED
+        assert exc.current is exc.current_state
+        assert exc.target is exc.target_state
+        assert "插件 acme 状态迁移非法" in str(exc)
 
     def test_enable_from_discovered_auto_loads(self, tmp_path):
         manager = PluginRuntimeManager()
@@ -559,8 +600,10 @@ class TestLifecycleObservations:
         assert manager.unregister_lifecycle_audit_hook(audit_hook) is True
         assert manager.unregister_lifecycle_audit_hook(audit_hook) is False
         manager.register_lifecycle_audit_hook(audit_hook)
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError) as exc_info:
             manager.register_lifecycle_audit_hook(audit_hook)
+        assert "已登记" in str(exc_info.value)
+        assert "already registered" in str(exc_info.value)
 
     def test_broken_hook_audit_event_handlers_do_not_block_transitions(self, tmp_path):
         manager = PluginRuntimeManager()
@@ -1284,6 +1327,33 @@ class TestObservationAndQueries:
         reset_plugin_manager()
         reset_plugin_manager()
 
+    def test_set_default_plugin_manager_registers_and_resets(self):
+        lazy = get_plugin_manager()
+        policy = PermissionPolicy(enforce_grants=True, enforce_trust=True)
+        managed = PluginRuntimeManager(permission_policy=policy)
+
+        set_default_plugin_manager(managed)
+        set_default_plugin_manager(managed)
+        assert get_plugin_manager() is managed
+        assert get_plugin_manager().permission_policy is policy
+
+        # 带 manager 参数的 reset 仅在仍为当前默认时清除
+        reset_default_plugin_manager(lazy)
+        assert get_plugin_manager() is managed
+        reset_default_plugin_manager(managed)
+        assert get_plugin_manager() is not managed
+
+        # 清除后恢复懒创建语义；set_default_plugin_manager(None) 同样清除
+        reset_plugin_manager()
+        created = get_plugin_manager()
+        assert created is not managed
+        set_default_plugin_manager(managed)
+        assert get_plugin_manager() is managed
+        set_default_plugin_manager(None)
+        assert get_plugin_manager() is not managed
+        reset_default_plugin_manager()
+        reset_default_plugin_manager()
+
     def test_manager_accepts_injected_components(self, tmp_path):
         container = ServiceContainer()
         container.register("host.token", lambda: "host-value")
@@ -1335,3 +1405,16 @@ class TestConcurrency:
 
 def _boom(label):
     raise RuntimeError(f"{label} boom")
+
+
+def test_lifecycle_actor_propagates_to_hook_event_and_audit_payloads(tmp_path):
+    manager = PluginRuntimeManager()
+    received = []
+    manager.register_lifecycle_audit_hook(received.append)
+    manager.register(_plugin_dir(tmp_path))
+    manager.load(PACKAGE_ID, actor="ops-bot")
+    manager.enable(PACKAGE_ID, actor="ops-bot")
+    manager.disable(PACKAGE_ID, actor="ops-bot")
+    assert [payload["hook"] for payload in received] == ["load", "enable", "disable"]
+    assert [payload.get("actor") for payload in received] == ["ops-bot", "ops-bot", "ops-bot"]
+    assert manager.last_transition.get("actor") == "ops-bot"

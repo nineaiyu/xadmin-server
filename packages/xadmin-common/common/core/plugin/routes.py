@@ -37,7 +37,11 @@ from common.core.plugin.extension_point_models import normalize_menu_nodes
 from common.core.plugin.extension_point_models import sanitize_menu_node as sanitize_menu_node
 from common.core.plugin.extension_points import ExtensionPointRegistry
 from common.core.plugin.permissions import EXTENSION_REGISTER, ROUTE_REGISTER
-from common.core.plugin.route_prefix import RuntimeRouteError, pattern_has_reserved_prefix
+from common.core.plugin.route_prefix import (
+    RuntimeRouteError,
+    RuntimeRouteTypeError,
+    pattern_has_reserved_prefix,
+)
 from common.core.plugin.standard_points import MENU_PROVIDER_POINT, restore_standard_point
 
 if TYPE_CHECKING:
@@ -57,7 +61,9 @@ def runtime_route_prefix(package_id: str) -> str:
     """返回插件 runtime 路由的宿主保留前缀（``/api/xadmin-ext/<package_id>/``）。"""
 
     if not isinstance(package_id, str) or not _PACKAGE_ID_PATTERN.match(package_id):
-        raise RuntimeRouteError(f"非法插件 package_id：{package_id!r}（须匹配 ^[a-z][a-z0-9_-]*$）")
+        raise RuntimeRouteTypeError(
+            f"非法插件 package_id（invalid package_id）：{package_id!r}（须匹配 ^[a-z][a-z0-9_-]*$）"
+        )
     return f"{RUNTIME_ROUTE_PREFIX}/{package_id}/"
 
 
@@ -103,24 +109,24 @@ def _normalize_methods(methods: Sequence[str] | None) -> tuple[str, ...] | None:
     if methods is None:
         return None
     if isinstance(methods, (str, bytes)) or not isinstance(methods, Iterable):
-        raise RuntimeRouteError(f"methods 须为 HTTP 方法名序列或 None，收到 {methods!r}")
+        raise RuntimeRouteTypeError(f"methods 须为 HTTP 方法名序列或 None（invalid methods type），收到 {methods!r}")
     normalized: set[str] = set()
     for item in methods:
         if not isinstance(item, str):
-            raise RuntimeRouteError(f"非法 HTTP 方法：{item!r}")
+            raise RuntimeRouteTypeError(f"非法 HTTP 方法（invalid HTTP method）：{item!r}")
         method = item.strip().upper()
         if method not in _HTTP_METHODS:
-            raise RuntimeRouteError(f"非法 HTTP 方法：{item!r}")
+            raise RuntimeRouteTypeError(f"非法 HTTP 方法（invalid HTTP method）：{item!r}")
         normalized.add(method)
     if not normalized:
-        raise RuntimeRouteError("methods 不能为空序列（表示全部方法请传 None）")
+        raise RuntimeRouteTypeError("methods 不能为空序列（empty methods；表示全部方法请传 None）")
     return tuple(sorted(normalized))
 
 
 def _compile_pattern(pattern: str) -> re.Pattern[str]:
     """校验并编译路径正则（非空且可编译，否则抛 RuntimeRouteError）。"""
     if not isinstance(pattern, str) or not pattern.strip():
-        raise RuntimeRouteError("pattern 必须是非空正则字符串")
+        raise RuntimeRouteError("pattern 必须是非空正则字符串（invalid route pattern）")
     try:
         return re.compile(pattern)
     except re.error as exc:
@@ -147,15 +153,15 @@ def _build_route(
     """校验入参并构造 (RouteRecord, 编译后的正则)。"""
     regex = _compile_pattern(pattern)
     if not callable(handler):
-        raise TypeError(
+        raise RuntimeRouteTypeError(
             f"runtime 路由处理器必须可调用（callable 或带 as_view 的视图类），收到 {type(handler).__name__}"
         )
     if not isinstance(package_id, str):
-        raise TypeError(f"package_id 必须是 str，收到 {type(package_id).__name__}")
+        raise RuntimeRouteTypeError(f"package_id 必须是 str，收到 {type(package_id).__name__}")
     if not isinstance(name, str):
-        raise TypeError(f"name 必须是 str，收到 {type(name).__name__}")
+        raise RuntimeRouteTypeError(f"name 必须是 str，收到 {type(name).__name__}")
     if metadata is not None and not isinstance(metadata, Mapping):
-        raise TypeError(f"metadata 必须是 mapping，收到 {type(metadata).__name__}")
+        raise RuntimeRouteTypeError(f"metadata 必须是 mapping，收到 {type(metadata).__name__}")
     record = RouteRecord(
         pattern=pattern,
         handler=handler,
@@ -241,7 +247,7 @@ class RuntimeRouteRegistry:
     def unregister(self, package_id: str, pattern: str | None = None) -> int:
         """移除某插件（可选限定 pattern）的全部路由，返回移除数量。"""
         if not isinstance(package_id, str):
-            raise RuntimeRouteError(f"package_id 必须是 str，收到 {type(package_id).__name__}")
+            raise RuntimeRouteTypeError(f"package_id 必须是 str，收到 {type(package_id).__name__}")
         with self._lock:
             kept: list[tuple[RouteRecord, re.Pattern[str]]] = []
             removed = 0
@@ -359,12 +365,12 @@ def _prepare_route_metadata(context: PluginContext, pattern: str, metadata: Any)
     data: dict[str, Any] = dict(metadata or {})
     raw_public = data.get("public", False)
     if not isinstance(raw_public, bool):
-        raise RuntimeRouteError(f"路由 metadata.public 必须是布尔值，收到 {raw_public!r}")
+        raise RuntimeRouteTypeError(f"路由 metadata.public 必须是布尔值，收到 {raw_public!r}")
     permission = data.get("permission")
     if permission is None:
         data.pop("permission", None)
     elif not isinstance(permission, str) or not permission.strip():
-        raise RuntimeRouteError(f"路由 metadata.permission 必须是非空字符串，收到 {permission!r}")
+        raise RuntimeRouteTypeError(f"路由 metadata.permission 必须是非空字符串，收到 {permission!r}")
     else:
         data["permission"] = permission.strip()
     if raw_public:

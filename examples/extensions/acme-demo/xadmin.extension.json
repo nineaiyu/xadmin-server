@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "id": "acme-demo",
+  "name": "Acme Demo",
+  "version": "1.0.0",
+  "host": ">=6.0,<7",
+  "sdk": "^1",
+  "entry": "entry.ts",
+  "styles": ["style.css"],
+  "locales": { "zh-CN": "locales/zh-CN.json", "en": "locales/en.json" }
+}

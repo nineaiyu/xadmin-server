@@ -603,7 +603,16 @@ def test_cli_validate_deep_registry_mode_skips_deep(monkeypatch):
     monkeypatch.setattr(cli_package, "discover_package_records", lambda: [])
     code, stdout, _stderr = _run("package", "validate", "--deep", "--json")
     assert code == 0
-    assert json.loads(stdout) == {"ok": True, "checked": 0, "problems": []}
+    payload = json.loads(stdout)
+    assert payload["ok"] is True
+    assert payload["checked"] == 0
+    assert payload["problems"] == []
+    assert payload["deep"] is False
+    assert payload["notice"] == "注册表模式不支持深度校验；请用 `xadmin package validate <路径> --deep`"
+
+    code, human_stdout, _stderr = _run("package", "validate", "--deep")
+    assert code == 0
+    assert "注册表模式不支持深度校验" in human_stdout
 
 
 # ---------------------------------------------------------------- CLI package check
@@ -705,3 +714,80 @@ def test_cli_package_why_not_found_and_human_output(monkeypatch):
 @pytest.mark.parametrize("action", ["check", "why"])
 def test_cli_check_and_why_are_registered(action):
     assert action in cli_package._HANDLERS
+
+
+def test_host_import_boundary_is_shared_single_source(tmp_path):
+    from common.core.plugin.host_import_boundary import BLOCKED_HOST_MODULES
+    from devtools.services import package_locale_check
+    from devtools.services.package_deep_check import FORBIDDEN_HOST_MODULES
+
+    assert FORBIDDEN_HOST_MODULES == BLOCKED_HOST_MODULES
+    assert package_locale_check._HOST_MODULE_ROOTS == BLOCKED_HOST_MODULES
+
+    root = _make_package(
+        tmp_path,
+        files={
+            "acme_deep/bad.py": (
+                "import server.settings\n"
+                "import demo\n"
+                "import demo_seed\n"
+                "import settings\n"
+                "from common.utils import get_logger\n"
+                "from common.core.permission import get_user_permission\n"
+            ),
+            "acme_deep/good.py": (
+                "import xadmin.sdk\n"
+                "from common.plugin_sdk import AsyncJsonWebsocket\n"
+                "from common.core.modules import ModuleSpec\n"
+            ),
+        },
+    )
+    problems = check_import_boundaries(_load_manifest(root))
+    messages = " ".join(problem.message for problem in problems)
+    for target in ("server.settings", "demo", "demo_seed", "settings", "common.utils", "common.core.permission"):
+        assert target in messages
+    assert "good.py" not in messages
+
+
+def test_frontend_host_client_extension_dir_included_and_missing_warns(tmp_path, monkeypatch):
+    client = tmp_path / "client"
+    host_ext = client / "src" / "extensions" / "host-ext"
+    (host_ext / "locales").mkdir(parents=True)
+    (host_ext / "index.vue").write_text("<template><div /></template>\n", encoding="utf-8")
+    (host_ext / "locales" / "zh-CN.yaml").write_text("hostExt:\n  title: 标题\n  extra: 中文\n", encoding="utf-8")
+    (host_ext / "locales" / "en.yaml").write_text("hostExt:\n  title: Title\n", encoding="utf-8")
+    monkeypatch.setenv("XADMIN_CLIENT_DIR", str(client))
+
+    manifest = {**BASE_MANIFEST, "frontend": {"mode": "bundled", "extensions": "host-ext"}}
+    root = _make_package(tmp_path / "host", manifest=manifest, files={})
+    problems = check_frontend(_load_manifest(root))
+    assert any(problem.code == FRONTEND_CODE and "extra" in problem.message for problem in problems)
+
+    (host_ext / "locales" / "en.yaml").write_text("hostExt:\n  title: Title\n  extra: en\n", encoding="utf-8")
+    assert check_frontend(_load_manifest(root)) == []
+
+    missing_manifest = {**BASE_MANIFEST, "frontend": {"mode": "bundled", "extensions": "absent-ext"}}
+    missing_root = _make_package(tmp_path / "missing", manifest=missing_manifest, files={})
+    warnings = check_frontend(_load_manifest(missing_root))
+    assert any(
+        problem.code == FRONTEND_CODE and problem.severity == "warning" and "未找到前端目录" in problem.message
+        for problem in warnings
+    )
+    deep = check_package_deep(_load_manifest(missing_root), platform_menus=set())
+    assert any(problem.severity == "warning" and "未找到前端目录" in problem.message for problem in deep)
+
+
+def test_pages_keys_parse_nested_objects_and_json_manifest():
+    from devtools.services.package_frontend_pages import pages_keys
+
+    source = (
+        "export default defineExtension({\n"
+        "  pages: {\n"
+        '    "extensions/a/index": { meta: { title: "A", config: { dense: true } } },\n'
+        '    "extensions/a/second": PageComponent,\n'
+        "  },\n"
+        "});\n"
+    )
+    assert pages_keys(source) == {"extensions/a/index", "extensions/a/second"}
+    manifest_json = '{"pages": {"extensions/b/index": {"nested": {"x": 1}}, "extensions/b/other": {}}}'
+    assert pages_keys(manifest_json) == {"extensions/b/index", "extensions/b/other"}

@@ -23,6 +23,13 @@ from common.core.capability import (
     register_capability,
     reset_capabilities,
 )
+from common.core.plugin.spi_conflicts import (
+    POLICY_CAPABILITY_FIRST,
+    POLICY_STRICT,
+    SOURCE_EXTENSION,
+    SpiCandidate,
+    resolve_spi_conflict,
+)
 from common.utils import get_logger
 
 logger = get_logger(__name__)
@@ -152,7 +159,19 @@ def _build_plugin_channel_spec(contribution: Any) -> ChannelSpec | None:
             code,
         )
         return None
-    if code in SPEC_BY_CODE or get_capability_record(channel_capability_name(code)) is not None:
+    capability_conflict = code in SPEC_BY_CODE or get_capability_record(channel_capability_name(code)) is not None
+    decision = resolve_spi_conflict(
+        SpiCandidate(
+            key=code,
+            source=SOURCE_EXTENSION,
+            priority=int(contribution.priority or 0),
+            package=contribution.package,
+            contribution_id=contribution.contribution_id,
+        ),
+        [SpiCandidate(key=code, source="capability", package="notifications")] if capability_conflict else [],
+        policy=POLICY_CAPABILITY_FIRST,
+    )
+    if not decision.accepted:
         logger.warning(
             "plugin notification channel code %r conflicts with existing channel (cid=%s), skip it",
             code,
@@ -194,19 +213,27 @@ def _plugin_channel_entries() -> tuple[tuple[ChannelSpec, Any], ...]:
         logger.warning("notification channel extension point unavailable, ignored", exc_info=True)
         return ()
     entries: list[tuple[ChannelSpec, Any]] = []
-    seen: set[str] = set()
+    accepted: list[SpiCandidate] = []
     for contribution in contributions:
         spec = _build_plugin_channel_spec(contribution)
         if spec is None:
             continue
-        if spec.code in seen:
+        candidate = SpiCandidate(
+            key=spec.code,
+            source=SOURCE_EXTENSION,
+            priority=int(contribution.priority or 0),
+            package=contribution.package,
+            contribution_id=contribution.contribution_id,
+        )
+        decision = resolve_spi_conflict(candidate, accepted, policy=POLICY_CAPABILITY_FIRST)
+        if not decision.accepted:
             logger.warning(
                 "duplicate plugin notification channel code %r (cid=%s), skip it",
                 spec.code,
                 contribution.contribution_id,
             )
             continue
-        seen.add(spec.code)
+        accepted.append(candidate)
         entries.append((spec, contribution))
     return tuple(entries)
 
@@ -229,13 +256,18 @@ def all_channel_specs() -> tuple[ChannelSpec, ...]:
     """内置 + 运行期登记 + 扩展点贡献的全部渠道 spec（消费侧统一入口，勿直接遍历 CHANNEL_SPECS）。"""
     records = list_capabilities(prefix=CHANNEL_CAPABILITY_PREFIX)
     specs = [record.provider for record in records.values() if isinstance(record.provider, ChannelSpec)]
-    seen = {spec.code for spec in specs}
+    existing = [SpiCandidate(key=spec.code, source="capability", package="notifications") for spec in specs]
     extras: list[ChannelSpec] = []
     for spec in plugin_channel_contributions():
-        if spec.code in seen:
+        decision = resolve_spi_conflict(
+            SpiCandidate(key=spec.code, source=SOURCE_EXTENSION, package="plugin"),
+            existing,
+            policy=POLICY_CAPABILITY_FIRST,
+        )
+        if not decision.accepted:
             logger.warning("plugin notification channel code %r conflicts with registered channel, skip it", spec.code)
             continue
-        seen.add(spec.code)
+        existing.append(SpiCandidate(key=spec.code, source=SOURCE_EXTENSION, package="plugin"))
         extras.append(spec)
     if not extras:
         return tuple(specs)
@@ -268,9 +300,26 @@ def register_channel_spec(spec: "ChannelSpec") -> "ChannelSpec":
     if code not in BACKEND.values and not PLUGIN_CHANNEL_CODE_RE.match(code):
         raise ValueError(f"channel spec code {code!r} is invalid (must match {PLUGIN_CHANNEL_CODE_RE.pattern})")
     name = channel_capability_name(code)
+    existing: list[SpiCandidate] = []
     if get_capability_record(name) is not None:
-        raise ValueError(f"channel spec code {code!r} already declared")
-    if plugin_channel_contribution(code) is not None:
+        existing.append(SpiCandidate(key=code, source="capability", package="notifications"))
+    contribution = plugin_channel_contribution(code)
+    if contribution is not None:
+        existing.append(
+            SpiCandidate(
+                key=code,
+                source=SOURCE_EXTENSION,
+                priority=int(getattr(contribution, "priority", 0) or 0),
+                package=getattr(contribution, "package", ""),
+                contribution_id=getattr(contribution, "contribution_id", ""),
+            )
+        )
+    decision = resolve_spi_conflict(
+        SpiCandidate(key=code, source="capability", package="notifications"),
+        existing,
+        policy=POLICY_STRICT,
+    )
+    if not decision.accepted:
         raise ValueError(f"channel spec code {code!r} already declared")
     register_capability(
         name,
@@ -301,10 +350,24 @@ def register_channel_provider(code: str, provider: Callable[..., Any]) -> Callab
     if code in SPEC_BY_CODE:
         raise ValueError(f"channel {code!r} is builtin and does not accept a runtime provider")
     if get_capability_record(channel_capability_name(code)) is None:
-        if plugin_channel_contribution(code) is not None:
-            raise ValueError(
-                f"channel {code!r} is contributed by plugin extension point, runtime provider is not supported"
+        plugin_contribution = plugin_channel_contribution(code)
+        if plugin_contribution is not None:
+            decision = resolve_spi_conflict(
+                SpiCandidate(key=code, source="runtime"),
+                [
+                    SpiCandidate(
+                        key=code,
+                        source=SOURCE_EXTENSION,
+                        priority=int(getattr(plugin_contribution, "priority", 0) or 0),
+                        contribution_id=getattr(plugin_contribution, "contribution_id", ""),
+                    )
+                ],
+                policy=POLICY_STRICT,
             )
+            if not decision.accepted:
+                raise ValueError(
+                    f"channel {code!r} is contributed by plugin extension point, runtime provider is not supported"
+                )
         raise ValueError(f"channel {code!r} is not registered (register its spec first)")
     if not callable(provider):
         raise ValueError(f"channel provider for {code!r} must be callable, got {provider!r}")

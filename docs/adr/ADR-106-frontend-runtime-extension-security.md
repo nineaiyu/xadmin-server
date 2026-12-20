@@ -72,8 +72,11 @@
   不得覆写宿主全局选择器；`style.css` 由加载器按扩展注入、卸载即移除。
 - 权限与菜单仍以后端种子为唯一真源：前端贡献清单只提供组件/渲染器实现，宿主装载时叠加
   权限过滤；贡献 key 为稳定 `pkg:<package>/<module>/<component>`。
-- 完整性基线：运行时校验 SHA-256 + 同源 TLS + 安装审计；扩展包归档签名（Ed25519）由
-  ADR-107 的分发链路校验，未签名包仅在开发模式或显式允许下可装。
+- 完整性基线：运行时校验 SHA-256 + 同源 TLS + 安装审计。**统一归档签名口径（D-5，与 ADR-107 一致）**：
+  外层 `.xadminpkg` 的 `signature.ed25519` 覆盖含 `frontend/` 的 `checksums.txt`，保证归档完整性；
+  内层 `xadmin.extension.json` 的 Ed25519 签名 + `<extensions_dir>/trusted_keys/` 是前端索引 / 资产的信任根。
+  打包、安装与托管使用同一 `XADMIN_PACKAGE_SIGNATURE_POLICY`：生产 `signed-only` 下外层与内层缺一不可，内层未签名 / 未受信
+  直接 `XADM-PKG-403` 且不落位一半；`allow-unsigned` 仅开发 / 测试放行（未签放行并告警，生产仍不进索引）。
 
 ## 三、后果
 

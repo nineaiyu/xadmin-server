@@ -1,15 +1,12 @@
 # 插件运行时框架架构（DI / 扩展点 / 沙箱 / 权限 / 生命周期）
 
-> 本文描述 xadmin 插件**运行时框架**的分层设计、扩展点体系、权限与兼容策略；选型先看 [extension-primitives.md](extension-primitives.md)。
+> 运行时框架的分层设计、扩展点体系、权限与兼容策略（选型先看 [extension-primitives.md](extension-primitives.md)）。
 > 决策：[ADR-109](../adr/ADR-109-plugin-runtime-framework.md)；上手：[plugin-quickstart.md](../guide/plugin-quickstart.md)；
 > API：[plugin-api-reference.md](../guide/plugin-api-reference.md)；流程：[plugin-runtime-lifecycle.md](plugin-runtime-lifecycle.md)；
 > 安全：[plugin-security-and-trust.md](plugin-security-and-trust.md)；分发：[plugin-distribution-and-ops.md](../guide/plugin-distribution-and-ops.md)；
 > 包/契约/模块声明：[plugin-development.md](../guide/plugin-development.md)。
 >
-> **一句话模型**：统一包清单（`xadmin.json`）+ 运行时管理器（`PluginRuntimeManager`）
-> 把「发现 → 装载 → 启用 → 禁用 → 热更新/回滚 → 卸载」变成可观测的状态机；
-> 插件在**权限上下文**与**沙箱策略**内通过 `PluginContext` 注册服务、扩展点、事件与能力，
-> 卸载或禁用时逆序自动撤销。
+> **一句话模型**：`xadmin.json` + `PluginRuntimeManager` 把「发现 → 装载 → 启用 → 禁用 → 热更新/回滚 → 卸载」变成可观测状态机；插件在权限上下文与沙箱内通过 `PluginContext` 注册服务、扩展点、事件与能力，禁用/卸载逆序自动撤销。
 
 ## 一、定位与边界
 
@@ -21,43 +18,27 @@
 | Contract（`register_contract`） | 全局「单提供方」替换缝 | 继续独立工作；运行时**不建立第二套契约注册表** |
 | Capability（`common.core.capability`） | 单提供方 SPI（通知渠道 / AI 动作 / 审批渲染器） | 保留不变；`PluginContext.provide_capability` 加权限校验与自动撤销 |
 | Extension Points | **多贡献、可排序、可版本兼容**挂点 | Capability 换实现，扩展点加贡献；标准点为既有 SPI 提供兼容命名 |
-| Domain Events（`common.core.events`） | 进程内领域事件广播 + 出箱 sink | 生命周期转换广播 `core.plugin.lifecycle`；`on_event` 自动撤销；outbox sink 在本地分发前调用（§3.6） |
+| Domain Events（`common.core.events`） | 进程内领域事件广播 + 出箱 sink | 生命周期转换广播 `core.plugin.lifecycle`；`on_event` 自动撤销、处理器经沙箱代理执行；先本地同步分发再把分发报告交给 outbox sink（§3.6） |
 | 模块裁剪（`ModuleSpec`） | 停用模块时六层裁剪 | 统一由 `xadmin.json` 的 `modules` 声明（`modules.py` 仅兼容读取）；运行时 enable/disable 与模块裁剪正交 |
 | 插件 JSON 存储（`context.storage`） | runtime 无迁移持久化 + 声明式种子 | 与 Django 模型 / 迁移并行；按 `package_id` 隔离，默认内存后端、宿主可切 ORM 后端 |
 
 ### 1.2 设计约束
 
-- 内核实现集中在 `packages/xadmin-common/common/core/plugin/`，不新增平行注册表；宿主接入（CLI / 托管 / 观测）只消费管理器与稳定 SDK，不直接访问内部辅助模块。
-- 插件作者只依赖 `xadmin.sdk`（`common.plugin_sdk` 门面）与 `@xadmin-io/sdk`（前端），不依赖内核内部实现路径。
-- 内核与管理器不访问数据库；托管宿主默认文件状态，DB 控制面为可选后端（不可用回落文件）；`xadmin dev` 不访问数据库、可脱离迁移与种子运行。
+- 内核集中在 `packages/xadmin-common/common/core/plugin/`，不新增平行注册表；宿主接入（CLI / 托管 / 观测）只消费管理器与稳定 SDK，不访问内部辅助模块。
+- 插件作者只依赖 `xadmin.sdk`（`common.plugin_sdk` 门面）与 `@xadmin-io/sdk`（前端），不依赖内核内部路径。
+- 内核与管理器不访问数据库；托管宿主默认文件状态，DB 控制面可选（不可用回落文件）；`xadmin dev` 不访问数据库、可脱离迁移与种子运行。
 - 模块拆分遵守行数门禁（单文件 ≤ 500 行、单函数有效代码 ≤ 100 行）。
 
 ## 二、分层架构总览
 
 ```text
-┌────────────────────────────────────────────────────────────────────────────┐
-│ 宿主接入层（devtools / xadmin-client）                                      │
-│  CLI：xadmin dev / xadmin runtime / xadmin package *                       │
-│  托管：RuntimePluginHost（发现·同步·启停·归档安装·文件轮询）+ 启动期 watcher │
-│  前端：@xadmin-io/sdk（runtime 扩展加载/热重载、动态扩展点）                    │
-├────────────────────────────────────────────────────────────────────────────┤
-│ 生命周期与管理层（lifecycle*）                                              │
-│  PluginRuntimeManager：状态机、注册/加载/启用/禁用/卸载、reload/update 回滚   │
-│  PluginContext：本地 DI 容器 + 权限作用域 + 受控注册面 + 自动撤销 + JSON 存储 │
-│  观测：core.lifecycle.hook / handle_hook / 审计回调 / core.plugin.lifecycle  │
-├────────────────────────────────────────────────────────────────────────────┤
-│ 依赖求解（dependencies）  │ 权限管控（permissions）  │ 沙箱隔离（sandbox*）    │
-│ 包级拓扑排序 / 环检测     │ 上下文·策略·通配·审计    │ 进程内/子进程/熔断降级  │
-├────────────────────────────────────────────────────────────────────────────┤
-│ 扩展点层（extension_points / standard_points）                              │
-│  动态 define/register、优先级、主版本适配器、别名、异常隔离、标准点 9 个      │
-├────────────────────────────────────────────────────────────────────────────┤
-│ 依赖注入层（container）                                                     │
-│  singleton / transient / scoped、自动注入、循环检测、作用域释放、override    │
-├────────────────────────────────────────────────────────────────────────────┤
-│ 清单与发现层（common.core.package，既有）                                    │
-│  xadmin.json 加载/校验（含 permissions/sandbox）、注册表、契约、启动期发现    │
-└────────────────────────────────────────────────────────────────────────────┘
+宿主接入层：xadmin dev / runtime / package * · RuntimePluginHost（发现·同步·启停·归档安装·文件轮询）+ watcher · @xadmin-io/sdk
+生命周期与管理层：PluginRuntimeManager（状态机/reload/update 回滚）· PluginContext（本地 DI + 权限 + 受控注册 + 自动撤销 + JSON 存储）
+  观测：core.lifecycle.hook / handle_hook / 审计回调 / core.plugin.lifecycle
+依赖求解（dependencies） │ 权限管控（permissions） │ 沙箱隔离（sandbox*）
+扩展点层：扩展点 / 标准点（9 个全部 stable）
+依赖注入层（container）：singleton / transient / scoped、自动注入、循环检测、作用域释放、override
+清单与发现层（common.core.package）：xadmin.json 加载/校验（含 permissions/sandbox）、注册表、契约、启动期发现
 ```
 
 ### 2.1 内核模块职责与依赖方向
@@ -74,7 +55,7 @@
 | 插件 JSON 存储 | `storage.py` | `StorageBackend` ABC、`InMemoryStorageBackend`、`PluginStorage`（`get` / `list` / `set` / `delete` / `clear` / `seed`）、`StorageContextMixin`（`context.storage`）与后端注册 |
 | 沙箱 | `sandbox_core.py` / `sandbox_inprocess.py` / `sandbox_subprocess.py` / `sandbox_worker.py` / `sandbox.py` | 策略 / 结果 / 熔断 / 统计；有界 daemon 线程池；一次性子进程 JSON 协议与源码加载；`SandboxManager`（按 `plugin_id` 隔离熔断 / 统计）+ 单例 |
 | 权限与信任 | `permissions.py` / `package/trust.py` | 15 个权限常量、风险分级、安全上下文、`PermissionPolicy`（`grant_resolver` / `enforce_grants` / `enforce_trust`、`execution_denial`）、通配、审计回调、`XADM-PKG-410`；`TrustLevel` / `TrustResolver`（`official_ids` 命中即 `builtin`，`path_bound_ids` 须位于 `official_paths`；`with_extra` 保留路径绑定）/ `default_trust_resolver`（白名单官方清单 + `XADMIN_OFFICIAL_PACKAGES` 显式追加） |
-| 扩展点安全 | `point_security.py` | 敏感点宿主 opt-in：`XADMIN_ENABLED_SENSITIVE_EXTENSION_POINTS`（环境变量或同名 settings）与 `ensure_point_registration_allowed`（`core.auth.policy` / `core.http.interceptor` / `core.menu.provider` 未开启抛 `XADM-PKG-410` 且无副作用）；`ensure_point_definition_allowed` 禁止插件定义 / 覆盖标准点与含 `execution` / `security` / `host_owned` 元数据的宿主保留点（`host_point_protected` / `reserved_metadata`），撤销按快照恢复 `stability` |
+| 扩展点安全 | `point_security.py` | 敏感点宿主 opt-in：`XADMIN_ENABLED_SENSITIVE_EXTENSION_POINTS`（环境变量或同名 settings）与 `ensure_point_registration_allowed`（`core.auth.policy` / `core.http.interceptor` / `core.menu.provider` 未开启抛 `XADM-PKG-410` 且无副作用）；`ensure_point_definition_allowed` 禁止插件定义 / 覆盖标准点与含 `execution` / `security` / `host_owned` 元数据的宿主保留点（`XADM-PKG-411` / `XADM-PKG-412`，`reason` `host_point_protected` / `reserved_metadata`），撤销按快照恢复 `stability` |
 | 严格模式策略 | `services/plugin_trust_policy.py` | `DynamicTrustResolver`（官方条目 + `PackageInstallation.trust_level="verified"`）、`runtime_strict_security_enabled()`（`XADMIN_PLUGIN_STRICT_SECURITY` 优先，pytest / 调试关闭）、`build_runtime_permission_policy()`、`default_runtime_manager` 缓存复用 |
 | 生命周期并发锁 | `lifecycle_locks.py` / `lifecycle_port.py` | `PluginLockMixin`：全局短锁 + per-plugin `RLock`，同插件串行、不同插件不阻塞；锁条目带引用计数，最后一个持有 / 等待者退出即回收；`LifecycleHostPort` 为热更新 / 观测提供内部端口 |
 | 依赖求解 | `dependencies.py` | `requires` 拓扑排序（Kahn + 最小堆）、缺失 / 环 / 兼容问题 |
@@ -88,7 +69,7 @@
 | 清单安全扩展 | `package/security.py` | `permissions`/`sandbox` 解析与校验 |
 | 运行时托管 | `services/plugin_runtime_host.py` 等 `services/plugin_runtime_*.py` | `RuntimePluginHost`：发现 / 同步 / 启停持久化 / 归档安装 / 轮询；`sync()` 先拉取缺失或版本不一致制品、复核完整性，再执行 `on_activate`（`claim_activation_state` 租约 + `commit_activation`、失败回滚退避；TTL 120s）与停用 `on_deactivate`，权限重载失败 fail-closed（权限代次读取失败跳过对账）；`remove_archive` 卸载清理；状态 / 健康快照；`.xadminpkg` 校验 / 解包 / 原子替换；详见 [plugin-runtime-lifecycle.md §三](plugin-runtime-lifecycle.md#三运行时托管与-watcher) |
 | 控制面模型 | `devtools/models.py` + `migrations/0001`~`0008` | `RuntimePluginState`（`activated_generation` 仅成功完成，claim 三字段随 0008）、`RuntimePluginControl`、`RuntimePluginRecord`、`PackageInstallation`、`PackagePermissionGrant`、`PackageLifecycleEvent`、`PackageArtifact`、`DomainEventOutbox`（`dead`=DLQ） |
-| 制品库与事件出箱 | `services/plugin_artifact_store.py` / `services/event_outbox.py` / `devtools/management/commands/xadmin_outbox.py` | 制品存取 / 清理 / 上限（`XADMIN_PLUGIN_ARTIFACT_MAX_BYTES` 默认 8 MiB，目录回退 `XADMIN_PLUGIN_ARTIFACT_DIR`）；出箱：`enqueue_domain_event`（事务内 `on_commit`）、`dispatch_outbox`、`replay_dead_letter`、`maybe_dispatch_outbox`；CLI `xadmin_outbox` |
+| 制品库与事件出箱 | `services/plugin_artifact_store.py` / `services/event_outbox.py` / `devtools/management/commands/xadmin_outbox.py` | 制品存取 / 清理 / 上限（`XADMIN_PLUGIN_ARTIFACT_MAX_BYTES` 默认 20 MiB，与上传上限一致，目录回退 `XADMIN_PLUGIN_ARTIFACT_DIR`；超限且无回退 `XADM-PKG-427`）；出箱：`enqueue_domain_event`（事务内 `on_commit`）、`dispatch_outbox`、`replay_dead_letter`、`maybe_dispatch_outbox`；CLI `xadmin_outbox` |
 | 控制面服务 | `services/plugin_runtime_control.py` / `plugin_control_plane.py` / `services/xadmin_cli/package_grants.py` | 状态后端 / 代次 / 批量查询 / 文件→DB 导入 / `control_plane_lock`；安装记录（验签通过写 `verified` + `ed25519`）、授权账本 `grant_permissions` / `revoke_permissions` / `list_grants` / `package_granted_permissions`（变更 bump 代次）、生命周期事件、激活申领 `claim_activation_state` / `rollback_activation_claim` / `reset_activation`；CLI `xadmin package grant\|revoke\|grants` |
 | 存储后端服务 | `services/plugin_runtime_storage.py` | `DjangoPluginStorageBackend`（ORM 实现 `RuntimePluginRecord`：`update_or_create` / `get_or_create` / 事务 `seed` / 唯一约束冲突回退）与幂等 `register_django_storage_backend()`（`DevtoolsConfig.ready()` 注册，严格模式失败 fail-fast，非严格仅告警） |
 | 深度校验与归属 | `services/package_deep_check.py` / `package_locale_check.py` | `check_package_deep(..., strict=False)`（501/502/503；`strict=True` 含延迟导入）；`package_locale_check` 校验后端 `locales/*.json` 对称（503）；`find_package_matches`（`package why` 反查） |
@@ -119,10 +100,10 @@
 
 ### 3.2 扩展点调用与异常隔离
 
-- **先定义后使用**：`register` / `call` 要求点已定义，否则 `unknown_point`。
+- **先定义后使用**：`register` / `call` 要求点已定义，否则 `unknown_point`（`XADM-PKG-413`）。
 - **排序**：贡献按 `priority` 降序，同级按登记顺序。
 - **版本兼容**：贡献与扩展点主版本一致直接生效；否则查找 `(point_id, 贡献主版本)` 适配器 `register_adapter(point_id, from_major, adapter)`，登记时包装为 `adapter(provider, *args, **kwargs)`；无适配器抛 `version_incompatible`。
-- **别名**：`define_alias(alias_id, point_id)` 让旧点 id 指向新点（解析链检测环 `alias_cycle`）。
+- **别名**：`define_alias(alias_id, point_id)` 让旧点 id 指向新点（解析链检测环 `alias_cycle`，`XADM-PKG-414`）。
 - **异常策略**：`error_policy` 取 `isolate`（默认）/ `collect` / `fail`；`call()` 默认隔离并收集异常（含 `SystemExit` 等 `BaseException`）进 `failures`；`fail_fast=True` 或 `fail` 时首个异常即停、剩余计入 `skipped`；`call_or_raise` 首个失败抛 `ExtensionPointError(code="provider_failed")`。
 - **调用形态**：`call`（聚合报告）、`call_first`（首个非 `None` 结果，失败跳过）、`chain`（值依次转换，出错保留上一值并继续，返回 `(值, 报告)`）、`call_contribution`（按贡献定向调用，未登记返回 `None`，异常不吞由调用方隔离）；均支持 `context` / `executor`。
 - **上下文透传**：仅当提供方签名声明 `context` 参数或 `**kwargs` 时透传 `context`。
@@ -154,7 +135,7 @@
 ### 3.6 多节点制品分发与事件出箱
 
 - **制品分发**：归档安装 / 升级成功写 `PackageArtifact`（升级按最新 sha 清理旧制品）；DB 后端 `sync()` 发现前对已启用 `runtime_archive` 记录：缺失有效目录时拉取制品、校验 sha256 并 `record_installation=False` 落位（不覆盖 `path`、不调 `claim_activation`）；版本与控制面不一致时**版本强收敛**（`overwrite=True` 覆盖，旧版本入 `.history`；`XADMIN_PLUGIN_ARTIFACT_SYNC_VERSION=0` 关闭）；问题码 `XADM-PKG-404` / `402` / `409`。
-- **事件出箱**：`enqueue_domain_event` 为 outbox sink，事务内经 `transaction.on_commit` 延迟入箱，非事务立即入箱；入箱失败计数见 `outbox_enqueue_failure_stats()`；`dispatch_outbox()` 回收过期租约、仅领取本地有订阅方的事件（`skip_locked`）→ 成功 `delivered` / 失败退避 / 达上限进 `dead`（DLQ）；watcher 经 `maybe_dispatch_outbox()` 节流自动分派，运维用 `xadmin_outbox`（`dispatch --loop` 可独立循环）。详见 [plugin-runtime-lifecycle.md §四](plugin-runtime-lifecycle.md#四领域事件出箱与多节点制品分发)。
+- **事件出箱**：`emit_event` 先本地同步分发、再把事件与分发报告交给 `enqueue_domain_event`（outbox sink），事务内经 `transaction.on_commit` 延迟入箱，非事务立即入箱；行上记录已处理 / 待重试的订阅方身份，本地全部成功即 `delivered`；入箱失败计数见 `outbox_enqueue_failure_stats()`；`dispatch_outbox()` 回收过期租约、只领取「本进程仍有订阅方未处理」的行并跳过已处理订阅方（`skip_locked` + 租约围栏）→ 无待重试即 `delivered` / 仍有欠重试只合并 / 失败退避 / 达上限进 `dead`（DLQ）——**同一事件对每个订阅方恰好处理一次，失败至少一次**；watcher 与 devtools 周期任务经 `maybe_dispatch_outbox()` 节流自动分派（顺带按保留期清理），运维用 `xadmin_outbox`（`purge`、`dispatch --loop` 可独立循环）。详见 [plugin-runtime-lifecycle.md §四](plugin-runtime-lifecycle.md#四领域事件出箱与多节点制品分发)。
 
 ## 四、安全边界与已知限制
 
@@ -186,7 +167,7 @@
 ## 五、兼容性与版本策略
 
 1. **SDK 稳定面只增不删**：新增能力先进入 `common.plugin_sdk`，`xadmin.sdk` 同步收录；废弃保留至少两个小版本过渡期。`PLUGIN_SDK_VERSION`（当前 `1`）仅在破坏性变更时递增。
-2. **扩展点版本兼容**：扩展点与贡献均带版本（默认 `1`，格式 `^\d+(?:\.\d+)*$`），主版本一致即兼容；不一致须登记 `register_adapter` 适配器，否则登记被拒；`define_alias` 支持旧点 id 迁移；`define(..., replace=True)` 重定义点按新版本重新绑定既有贡献，插件上下文仅可重定义自有非标准点（标准点 / 保留元数据被拒，`host_point_protected` / `reserved_metadata`）。
+2. **扩展点版本兼容**：扩展点与贡献均带版本（默认 `1`，格式 `^\d+(?:\.\d+)*$`），主版本一致即兼容；不一致须登记 `register_adapter` 适配器，否则登记被拒；`define_alias` 支持旧点 id 迁移；`define(..., replace=True)` 重定义点按新版本重新绑定既有贡献，插件上下文仅可重定义自有非标准点（标准点 / 保留元数据被拒，`XADM-PKG-411` / `XADM-PKG-412`，`reason` `host_point_protected` / `reserved_metadata`）。
 3. **清单向后兼容**：schemaVersion 2 不变；`permissions`（非空输出）与 `sandbox`（非默认稀疏输出）为可选扩展，既有清单往返结果不变；未知字段仍拒收。
 4. **生命周期与状态兼容**：`PluginStatus.to_dict()` 输出稳定字段（`package_id/version/state/path/module_name/module_path/loaded_at/last_error/restart_count/mode/permissions/sandbox/metadata/callbacks/worker`），新增字段只增不删；`SubprocessSandbox.execute` / `SandboxManager.execute_subprocess` 仅追加可选关键字参数；`sync` 载荷新增 `permission_reload_failed`，查询条目新增 `error_details`，`integrity` 新增 `unavailable`。
 5. **前端协议**：runtime 扩展错误码 `XADM-EXT-001~009` 与清单 `schemaVersion: 1` 协议不变（`009` 为卸载 / 重置 / 外部 `options.signal` 取消）；动态扩展点主版本兼容规则与后端一致（`apiVersion ?? version`）。

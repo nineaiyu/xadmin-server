@@ -6,7 +6,7 @@
 - ``--dry-run`` 只探测库是否存在并输出计划，不删除；
 - 非 ``--dry-run`` 必须 ``--confirm <db_name>`` 且与目标库名完全一致，否则返回
   ``XADM-PKG-407``；
-- 删除幂等（库不存在视为成功），连接 / 删除失败返回 ``XADM-PKG-409`` 与退出码 1。
+- 库名非法返回 ``XADM-PKG-430``；连接 / 删除失败返回 ``XADM-PKG-431`` 与退出码 1。
 """
 
 from __future__ import annotations
@@ -75,7 +75,7 @@ def run_dev_clean(options: dict[str, Any], stdout: Any, stderr: Any) -> int:
     problems: list[Problem] = []
     validation = dev_host_db.validate_db_name(db_name)
     if validation:
-        problems.append(Problem(code="XADM-PKG-409", message=validation))
+        problems.append(Problem(code="XADM-PKG-430", message=validation))
     elif not dry_run:
         confirm = options.get("confirm")
         if (str(confirm) if confirm is not None else "") != db_name:
@@ -87,7 +87,7 @@ def run_dev_clean(options: dict[str, Any], stdout: Any, stderr: Any) -> int:
         return 1
     result = dev_host_db.drop_isolated_database(db_name, dry_run=dry_run)
     if result.error:
-        problem = Problem(code="XADM-PKG-409", message=result.error)
+        problem = Problem(code="XADM-PKG-431", message=result.error)
         payload.update({"ok": False, "dropped": False, "problems": [problem_dict(problem)]})
         _emit_clean(stdout, stderr, payload, json_output)
         return 1

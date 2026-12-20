@@ -12,10 +12,7 @@
   },
   "requires": [],
   "contracts": {
-    "provides": [
-      {"name": "get_active_superuser_queryset", "version": "1"},
-      {"name": "guarded_models", "version": "1"}
-    ],
+    "provides": [],
     "requires": []
   },
   "modules": [

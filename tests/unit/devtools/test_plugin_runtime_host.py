@@ -12,7 +12,7 @@ import pytest
 from common.core.capability import get_capability, get_capability_record
 from common.core.events import list_event_handlers
 from common.core.package import load_package_manifest
-from common.core.plugin.lifecycle import PluginState
+from common.core.plugin.lifecycle import PluginState, get_plugin_manager
 from common.core.plugin.permissions import PermissionPolicy
 from devtools.services import plugin_runtime_startup
 from devtools.services.plugin_runtime_host import (
@@ -83,7 +83,7 @@ class TestDiscover:
 
         codes = {problem.code for problem in host.problems}
         assert "XADM-PKG-203" in codes
-        assert "XADM-PKG-207" in codes
+        assert "XADM-PKG-213" in codes
         assert "cycle_x" not in host.order and "cycle_y" not in host.order
         assert host.status("needs_ghost")["available"] is True
 
@@ -795,6 +795,42 @@ class TestStartupAndSingleton:
         reset_runtime_host()
         assert get_runtime_host(tmp_path) is not host
 
+    def test_singleton_host_registers_its_manager_as_process_default(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("XADMIN_PLUGIN_RUNTIME_DIR", str(tmp_path))
+        host = get_runtime_host()
+        assert get_plugin_manager() is host.manager
+        assert get_plugin_manager().permission_policy is host.manager.permission_policy
+        reset_runtime_host()
+        assert get_plugin_manager() is not host.manager
+
+    def test_default_manager_audit_hook_is_idempotent_on_singleton(self, tmp_path, monkeypatch):
+        from devtools.services.plugin_audit import register_plugin_audit_hooks
+
+        monkeypatch.setenv("XADMIN_PLUGIN_RUNTIME_DIR", str(tmp_path))
+        host = get_runtime_host()
+        manager = get_plugin_manager()
+        assert manager is host.manager
+        assert len(manager._audit_hooks) == 1  # noqa: SLF001 宿主构造期已登记审计回调
+        assert register_plugin_audit_hooks() is True
+        assert register_plugin_audit_hooks(manager) is True
+        assert len(manager._audit_hooks) == 1  # noqa: SLF001 WeakSet 幂等，不重复登记
+
+    def test_singleton_strict_policy_visible_through_default_manager(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("XADMIN_PLUGIN_STRICT_SECURITY", "1")
+        monkeypatch.setenv("XADMIN_PLUGIN_RUNTIME_DIR", str(tmp_path))
+        write_plugin(tmp_path, "third_party_x", source=plugin_source(), sandbox={"mode": "inprocess"})
+        manifest = load_package_manifest(tmp_path / "third_party_x")
+        host = get_runtime_host()
+        manager = get_plugin_manager()
+        assert manager is host.manager
+        denial = manager.permission_policy.execution_denial(manifest)
+        assert denial and "默认禁止在宿主进程内执行" in denial
+
+    def test_direct_host_construction_does_not_register_process_default(self, tmp_path):
+        direct = RuntimePluginHost(tmp_path)
+        assert get_plugin_manager() is not direct.manager
+        assert get_plugin_manager().permission_policy is not direct.manager.permission_policy
+
     def test_maybe_start_runtime_watch_enabled_by_default(self, tmp_path, monkeypatch):
         monkeypatch.delenv("XADMIN_PLUGIN_RUNTIME_WATCH", raising=False)
         monkeypatch.setenv("XADMIN_PLUGIN_RUNTIME_DIR", str(tmp_path))
@@ -865,3 +901,13 @@ class TestStartupAndSingleton:
         monkeypatch.setenv("XADMIN_PLUGIN_RUNTIME_DIR", str(tmp_path))
         assert maybe_start_runtime_watch(["manage.py", "runserver"]) is None
         assert plugin_runtime_startup._HOST is None
+
+
+def test_duplicate_django_app_label_manifest_problem_208_blocks_sync(tmp_path):
+    write_plugin(tmp_path, "acme_one", source=plugin_source("v1"), apps=("shared_app",))
+    write_plugin(tmp_path, "acme_two", source=plugin_source("v1"), apps=("shared_app",))
+    host = RuntimePluginHost(tmp_path)
+    summary = host.sync()
+
+    assert summary["ok"] is False
+    assert any(item["code"] == "XADM-PKG-208" for item in summary["problems"])

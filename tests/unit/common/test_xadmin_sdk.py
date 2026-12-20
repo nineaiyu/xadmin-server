@@ -29,16 +29,57 @@ import common.plugin_sdk as plugin_sdk
 REPO_ROOT = Path(__file__).resolve().parents[3]
 COMMON_PACKAGE_DIR = REPO_ROOT / "packages" / "xadmin-common"
 
+#: xadmin.sdk 保留的弃用重置钩子兼容导出（正式夹具在 xadmin.testing）
+DEPRECATED_RESET_EXPORTS = {
+    "reset_capabilities",
+    "reset_container",
+    "reset_event_handlers",
+    "reset_extension_points",
+    "reset_permission_audit_hooks",
+    "reset_plugin_manager",
+    "reset_runtime_routes",
+    "reset_sandbox_manager",
+    "reset_storage_backend",
+}
+
 
 class TestSdkNamespace:
     def test_dunder_all_matches_common_plugin_sdk(self):
-        assert set(sdk.__all__) == set(plugin_sdk.__all__)
+        assert set(sdk.__all__) == set(plugin_sdk.__all__) | DEPRECATED_RESET_EXPORTS
         assert len(sdk.__all__) == len(set(sdk.__all__))
         assert xadmin.sdk is sdk
 
     def test_every_export_is_same_object_as_common_plugin_sdk(self):
         for name in sdk.__all__:
+            if name in DEPRECATED_RESET_EXPORTS:
+                assert name not in plugin_sdk.__all__
+                assert callable(getattr(sdk, name))
+                continue
             assert getattr(sdk, name) is getattr(plugin_sdk, name), name
+
+    def test_deprecated_reset_exports_warn_and_forward(self, monkeypatch):
+        import warnings
+        from importlib import import_module
+
+        sources = {
+            "reset_capabilities": "common.core.capability",
+            "reset_container": "common.core.plugin.container",
+            "reset_event_handlers": "common.core.events",
+            "reset_extension_points": "common.core.plugin.extension_points",
+            "reset_permission_audit_hooks": "common.core.plugin.permissions",
+            "reset_plugin_manager": "common.core.plugin.lifecycle",
+            "reset_runtime_routes": "common.core.plugin.routes",
+            "reset_sandbox_manager": "common.core.plugin.sandbox",
+            "reset_storage_backend": "common.core.plugin.storage",
+        }
+        sentinel = object()
+        for name, module_path in sources.items():
+            monkeypatch.setattr(import_module(module_path), name, lambda *args, **kwargs: sentinel)
+            with pytest.warns(DeprecationWarning, match="xadmin.testing"):
+                assert getattr(sdk, name)() is sentinel
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", DeprecationWarning)
+            assert sdk.PackageTranslator is plugin_sdk.PackageTranslator
 
     def test_unknown_name_raises_attribute_error(self):
         with pytest.raises(AttributeError):
@@ -70,7 +111,7 @@ class TestSdkNamespace:
             timeout=60,
         )
         assert result.returncode == 0, result.stderr
-        assert int(result.stdout.strip()) == len(plugin_sdk.__all__)
+        assert int(result.stdout.strip()) == len(plugin_sdk.__all__) + len(DEPRECATED_RESET_EXPORTS)
 
 
 VALID_MANIFEST = {

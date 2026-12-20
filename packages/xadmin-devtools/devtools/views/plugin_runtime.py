@@ -186,7 +186,7 @@ class PluginRuntimeViewSet(viewsets.ViewSet):
 
         校验存在与依赖后持久化启用意图并加载；失败回滚状态文件。
         """
-        payload = get_runtime_host().enable(str(kwargs.get("pk") or ""))
+        payload = get_runtime_host().enable(str(kwargs.get("pk") or ""), actor=getattr(request, "user", None))
         return _operation_response(payload)
 
     @extend_schema(request=None, responses=get_default_response_schema())
@@ -196,7 +196,7 @@ class PluginRuntimeViewSet(viewsets.ViewSet):
 
         持久化移除启用意图并停用 / 卸载；未知插件返回 404（``XADM-PKG-301``）。
         """
-        payload = get_runtime_host().disable(str(kwargs.get("pk") or ""))
+        payload = get_runtime_host().disable(str(kwargs.get("pk") or ""), actor=getattr(request, "user", None))
         return _operation_response(payload)
 
     @extend_schema(request=None, responses=get_default_response_schema())
@@ -206,7 +206,7 @@ class PluginRuntimeViewSet(viewsets.ViewSet):
 
         热重载保留启用状态；未注册时先按磁盘清单同步注册，失败由管理器回滚旧版本。
         """
-        payload = get_runtime_host().reload(str(kwargs.get("pk") or ""))
+        payload = get_runtime_host().reload(str(kwargs.get("pk") or ""), actor=getattr(request, "user", None))
         return _operation_response(payload)
 
     @extend_schema(request=None, responses=get_default_response_schema())
@@ -218,7 +218,7 @@ class PluginRuntimeViewSet(viewsets.ViewSet):
         无可用历史版本或写入失败返回 409（``XADM-PKG-409``），未知插件返回 404
         （``XADM-PKG-301``），同步失败会换回原版本后返回失败。
         """
-        payload = get_runtime_host().rollback(str(kwargs.get("pk") or ""))
+        payload = get_runtime_host().rollback(str(kwargs.get("pk") or ""), actor=getattr(request, "user", None))
         return _operation_response(payload)
 
     @extend_schema(request=None, responses=get_default_response_schema())
@@ -243,8 +243,16 @@ class PluginRuntimeViewSet(viewsets.ViewSet):
             }
             return _operation_response(payload)
         payload = get_runtime_host().remove_archive(package_id)
-        if payload.get("ok"):
-            record_plugin_audit("remove", package_id, state="removed", detail={"source": "http"})
+        raw_problems = payload.get("problems")
+        problems = list(raw_problems) if isinstance(raw_problems, list) else []
+        record_plugin_audit(
+            "remove",
+            package_id,
+            state="removed" if payload.get("ok") else "failed",
+            error=str(payload.get("error") or ""),
+            detail={"source": "http", "ok": bool(payload.get("ok")), "problems": problems},
+            actor=getattr(request, "user", None),
+        )
         return _operation_response(payload)
 
     @extend_schema(request=_INSTALL_REQUEST, responses=get_default_response_schema())
@@ -292,8 +300,9 @@ class PluginRuntimeViewSet(viewsets.ViewSet):
                 host = get_runtime_host()
                 keys = trusted_keys()
                 policy = package_signature_policy()
+                actor = getattr(request, "user", None)
                 if upgrade:
-                    payload = host.upgrade_archive(archive_path, trusted_keys=keys, policy=policy)
+                    payload = host.upgrade_archive(archive_path, trusted_keys=keys, policy=policy, actor=actor)
                 else:
                     payload = host.install_archive(
                         archive_path,
@@ -301,6 +310,7 @@ class PluginRuntimeViewSet(viewsets.ViewSet):
                         overwrite=_as_bool(data.get("force")),
                         trusted_keys=keys,
                         policy=policy,
+                        actor=actor,
                     )
         except UploadRejected as rejected:
             return _upload_rejection_response(rejected)

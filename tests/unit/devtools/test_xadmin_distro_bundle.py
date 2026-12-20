@@ -84,8 +84,10 @@ def test_export_and_inspect_bundle_with_packages_and_artifacts(tmp_path, module_
     assert len(payload["sha256"]) == 64
     files = set(payload["files"])
     assert {"xadmin.lock", "bundle-manifest.json", f"artifacts/{locked_artifact}"} <= files
-    assert "artifacts/other.xadminpkg" in files
+    assert "artifacts/other.xadminpkg" not in files
     assert "artifacts/ignored.txt" not in files
+    assert payload["skipped_artifacts"] == ["other.xadminpkg（未匹配锁内包 id，已跳过）"]
+    assert any("other.xadminpkg" in item for item in payload["warnings"])
     records = {record.manifest.id: record for record in discover_package_records()}
     expected_manifests = {
         f"packages/{item['id']}/xadmin.json"
@@ -93,7 +95,7 @@ def test_export_and_inspect_bundle_with_packages_and_artifacts(tmp_path, module_
         if item["id"] in records and records[item["id"]].manifest_path
     }
     assert expected_manifests <= files
-    assert {item["package_id"] for item in payload["artifacts"]} == {locked_id, ""}
+    assert {item["package_id"] for item in payload["artifacts"]} == {locked_id}
     assert payload["lock"]["preset"] == "core"
     assert payload["lock"]["packageCount"] == len(lock["packages"])
 
@@ -120,7 +122,7 @@ def test_export_and_inspect_bundle_with_packages_and_artifacts(tmp_path, module_
     assert inspect_payload["lock"]["packageIds"] == sorted(item["id"] for item in lock["packages"])
     assert inspect_payload["lock"]["enabledModules"] == lock["modules"]["enabled"]
     assert inspect_payload["lock"]["disabledModules"] == lock["modules"]["disabled"]
-    assert len(inspect_payload["artifacts"]) == 2
+    assert len(inspect_payload["artifacts"]) == 1
     assert len(inspect_payload["files"]) == len(entries)
     assert json.loads(json.dumps(inspect_payload)) == inspect_payload
 
@@ -129,15 +131,17 @@ def test_export_and_inspect_bundle_with_packages_and_artifacts(tmp_path, module_
     text = "\n".join(human.lines)
     assert "通过" in text
     assert "preset=core" in text
-    assert "制品：2 个" in text
+    assert "制品：1 个" in text
 
 
 def test_export_bundle_is_deterministic(tmp_path, module_config):
     module_config(preset="full")
     lock_path = _build_lock(tmp_path, "--preset", "core")
+    lock = json.loads(lock_path.read_text(encoding="utf-8"))
+    locked_id = lock["packages"][0]["id"]
     artifacts_dir = tmp_path / "artifacts"
     artifacts_dir.mkdir()
-    (artifacts_dir / "demo.xadminpkg").write_bytes(b"same-bytes")
+    (artifacts_dir / f"{locked_id}-1.0.0.xadminpkg").write_bytes(b"same-bytes")
     first = tmp_path / "first.tar.gz"
     second = tmp_path / "second.tar.gz"
 
@@ -184,7 +188,7 @@ def test_export_rejects_existing_output_and_missing_artifacts_dir(tmp_path, modu
     blocked = distro_bundle.export_bundle(lock_path, bundle_path)
     assert blocked.exit_code == 1
     assert blocked.payload["ok"] is False
-    assert blocked.payload["problems"][0]["code"] == "XADM-PKG-404"
+    assert blocked.payload["problems"][0]["code"] == "XADM-PKG-421"
     assert bundle_path.read_bytes() == b"existing"
 
     forced = distro_bundle.export_bundle(lock_path, bundle_path, force=True)
@@ -234,15 +238,17 @@ def test_export_missing_or_invalid_lock_reports_406(tmp_path):
 def test_inspect_detects_tampered_file_size_and_manifest(tmp_path, module_config):
     module_config(preset="full")
     lock_path = _build_lock(tmp_path, "--preset", "core")
+    lock = json.loads(lock_path.read_text(encoding="utf-8"))
+    artifact_name = f"{lock['packages'][0]['id']}-1.0.0.xadminpkg"
     artifacts_dir = tmp_path / "artifacts"
     artifacts_dir.mkdir()
-    (artifacts_dir / "demo.xadminpkg").write_bytes(b"payload")
+    (artifacts_dir / artifact_name).write_bytes(b"payload")
     bundle_path = tmp_path / "offline.tar.gz"
     assert distro_bundle.export_bundle(lock_path, bundle_path, artifacts_dir).exit_code == 0
     original = _read_entries(bundle_path)
 
     tampered = dict(original)
-    tampered["artifacts/demo.xadminpkg"] = b"PAYLOAD"
+    tampered[f"artifacts/{artifact_name}"] = b"PAYLOAD"
     _write_entries(bundle_path, tampered)
     result = distro_bundle.inspect_bundle(bundle_path)
     assert result.exit_code == 1
@@ -253,7 +259,7 @@ def test_inspect_detects_tampered_file_size_and_manifest(tmp_path, module_config
     )
 
     resized = dict(original)
-    resized["artifacts/demo.xadminpkg"] = b"payload-longer"
+    resized[f"artifacts/{artifact_name}"] = b"payload-longer"
     _write_entries(bundle_path, resized)
     result = distro_bundle.inspect_bundle(bundle_path)
     assert result.exit_code == 1

@@ -14,6 +14,7 @@ from common.core.events import (
     EventDispatchReport,
     dispatch_event,
     emit_event,
+    handler_identity,
     list_event_handlers,
     list_event_outboxes,
     register_event_handler,
@@ -125,6 +126,90 @@ class TestEmitWithOutbox:
             occurred_at="2026-01-01T00:00:00+00:00",
         )
         assert left == right
+
+
+class TestEmitOrder:
+    """``emit_event`` 先本地同步分发、再把事件与分发报告交给出箱 sink（按订阅方恰好一次的前提）."""
+
+    def test_local_subscribers_run_before_sinks_and_sink_receives_report(self):
+        order: list[str] = []
+        reports: list[EventDispatchReport] = []
+
+        def handler(_event):
+            order.append("local")
+
+        def sink(event, report):
+            order.append("sink")
+            reports.append(report)
+
+        register_event_handler(EVENT_A, handler)
+        register_event_outbox(sink)
+
+        assert emit_event(EVENT_A, {"n": 1}) == 1
+
+        assert order == ["local", "sink"]
+        assert reports == [
+            EventDispatchReport(delivered=1, failed=0, errors=(), delivered_handlers=(handler_identity(handler),))
+        ]
+
+    def test_single_argument_sink_is_still_supported(self):
+        received: list[DomainEvent] = []
+        register_event_outbox(received.append)
+        register_event_handler(EVENT_A, lambda _event: None)
+
+        assert emit_event(EVENT_A) == 1
+        assert len(received) == 1 and received[0].name == EVENT_A
+
+    def test_sink_report_reflects_local_failures_and_zero_subscribers(self):
+        reports: list[EventDispatchReport] = []
+
+        def sink(_event, report):
+            reports.append(report)
+
+        def boom(_event):
+            raise RuntimeError("local boom")
+
+        register_event_outbox(sink)
+        register_event_handler(EVENT_A, boom)
+        register_event_handler(EVENT_B, lambda _event: None)
+
+        assert emit_event(EVENT_A) == 0
+        assert emit_event("unit.outbox.nobody") == 0
+
+        assert reports[0].failed == 1 and reports[0].delivered_handlers == ()
+        assert reports[1].delivered == 0 and reports[1].failed == 0
+
+    def test_sandboxed_plugin_handler_failure_reaches_sink_report(self):
+        from common.core.package import PackageManifest, SandboxDeclaration
+        from common.core.plugin.context import create_plugin_context
+
+        context = create_plugin_context(
+            PackageManifest(
+                id="acme_outbox",
+                name="Acme Outbox",
+                version="1.0.0",
+                kind="third-party",
+                permissions=("event.subscribe", "data.read"),
+                sandbox=SandboxDeclaration(),
+                root=None,
+            )
+        )
+        reports: list[EventDispatchReport] = []
+        register_event_outbox(lambda _event, report: reports.append(report))
+        context.on_event(
+            "unit.outbox.plugin",
+            lambda _event: __import__(
+                "common.core.plugin.permissions", fromlist=["require_permission"]
+            ).require_permission("data.write"),
+        )
+        try:
+            assert emit_event("unit.outbox.plugin") == 0
+        finally:
+            context.cleanup()
+            reset_event_handlers("unit.outbox.plugin")
+
+        assert reports[0].failed == 1 and reports[0].delivered_handlers == ()
+        assert "XADM-PKG-410" in reports[0].errors[0]
 
 
 class TestDispatchEvent:

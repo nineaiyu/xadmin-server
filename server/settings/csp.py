@@ -15,7 +15,11 @@
 # - frame-src 放开 blob:：Office/PDF 预览内嵌。
 _CSP_DIRECTIVES = {
     "default-src": ("'self'",),
-    "script-src": ("'self'",),
+    "script-src": ("'self'", "blob:", "'sha256-9ojvDOAMTW3b620KiDCkBJwW12eWG2W0FXKE98R71ik='"),
+    # 哈希放行构建期注入的内联 import map（runtime 扩展共享运行时；内容由 client runtimeShared.ts 按 base="/" 生成，
+    # 变动会由 test_csp 守护拦截；不放开 unsafe-inline）。
+    # runtime 扩展入口按「校验通过的响应字节」构造 blob URL 后动态 import（PM-77；CSP 禁止 blob: 时放行同源 URL 回退），
+    # 故 script-src 需放行 blob:（与 worker-src 同批）；
     # version-rocket 的轮询 Worker 由 Blob 创建（worker-src 未显式声明时回退 script-src，
     # 页面层强制头评估实测被拦）；显式放行同源 + blob: 的最小集合（2026-09-18）
     "worker-src": ("'self'", "blob:"),

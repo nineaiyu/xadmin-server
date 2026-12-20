@@ -173,6 +173,11 @@ class TestResolveContracts:
         assert entry.selected.package == "pkg-b"
         assert entry.selected.version == "1.10.0"
         assert entry.requirements[0].selected_package == "pkg-b"
+        warnings = [problem for problem in resolution.problems if problem.code == "XADM-PKG-210"]
+        assert len(warnings) == 1
+        assert warnings[0].severity == "warning"
+        assert "acme.widget" in warnings[0].message
+        assert "pkg-b" in warnings[0].message
 
     def test_version_tie_breaks_by_package_id_ascending(self):
         records = [
@@ -187,6 +192,10 @@ class TestResolveContracts:
         assert [item.package for item in entry.providers] == ["alpha", "zeta"]
         assert entry.selected.package == "alpha"
         assert entry.requirements[0].selected_package == "alpha"
+        warnings = [problem for problem in resolution.problems if problem.code == "XADM-PKG-210"]
+        assert len(warnings) == 1
+        assert warnings[0].severity == "warning"
+        assert "alpha" in warnings[0].message
 
     def test_different_majors_retained_and_matched_per_requirement(self):
         records = [
@@ -234,6 +243,11 @@ class TestResolveContracts:
         assert entry.selected.source == "core"
         assert entry.requirements[0].resolved is True
         assert entry.requirements[0].selected_package == ""
+        errors = [problem for problem in resolution.problems if problem.code == "XADM-PKG-211"]
+        assert len(errors) == 1
+        assert errors[0].severity == "error"
+        assert errors[0].package == "provider"
+        assert "Menu" in errors[0].message
 
     def test_providers_without_requirements_entry_resolved_true(self):
         records = [_record(_manifest("provider", provides=(("acme.widget", "1.0"),)))]
@@ -244,6 +258,19 @@ class TestResolveContracts:
         assert entry.requirements == ()
         assert entry.resolved is True
         assert entry.selected.package == "provider"
+
+    def test_official_package_may_provide_core_contract_without_211(self):
+        official = PackageManifest(
+            id="system",
+            name="system",
+            version="1.0.0",
+            kind="official",
+            contracts=ContractsDeclaration(provides=(ContractRef("Menu", "1"),)),
+        )
+
+        resolution = resolve_contracts([_record(official)])
+
+        assert [problem.code for problem in resolution.problems] == []
 
     def test_empty_records_produce_empty_resolution(self):
         resolution = resolve_contracts([])
@@ -273,6 +300,20 @@ class TestResolveContracts:
             MISSING_MESSAGE.format(name="acme.widget", version="2"),
             MISSING_MESSAGE.format(name="acme.missing", version="1"),
         ]
+
+    def test_validate_package_registry_passes_contract_warning_and_core_conflict_error(self):
+        records = [
+            _record(_manifest("pkg-a", provides=(("acme.widget", "1.0"),))),
+            _record(_manifest("pkg-b", provides=(("acme.widget", "1.1"), ("Menu", "1")))),
+        ]
+
+        problems = validate_package_registry(records, host_version="5.1.1", sdk_backend_version="1")
+
+        warning = next(problem for problem in problems if problem.code == "XADM-PKG-210")
+        assert warning.severity == "warning"
+        error = next(problem for problem in problems if problem.code == "XADM-PKG-211")
+        assert error.severity == "error"
+        assert error.package == "pkg-b"
 
 
 class TestContractSdkSameSource:

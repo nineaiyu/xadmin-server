@@ -21,6 +21,8 @@ from __future__ import annotations
 
 import re
 
+from common.core.package.issue_codes import CODE_ROUTE_ARG_TYPE_INVALID, CODE_ROUTE_PATTERN_INVALID
+
 #: 允许出现在 pattern 里的 ``(?`` 扩展分组前缀；其余扩展语法（内联标志 / 注释 / 条件）拒绝
 _ALLOWED_EXTENSION_PREFIXES: tuple[str, ...] = (
     "(?:",
@@ -33,7 +35,20 @@ _ALLOWED_EXTENSION_PREFIXES: tuple[str, ...] = (
 
 
 class RuntimeRouteError(ValueError):
-    """runtime 路由配置 / 登记错误（非法 pattern、非法方法或路由冲突）。"""
+    """runtime 路由配置 / 登记错误（非法 pattern、非法方法或路由冲突；稳定问题码 ``code``）。"""
+
+    code = CODE_ROUTE_PATTERN_INVALID
+
+    def __init__(self, message: str, code: str | None = None) -> None:
+        if code:
+            self.code = code
+        super().__init__(message)
+
+
+class RuntimeRouteTypeError(RuntimeRouteError, TypeError):
+    """runtime 路由入参类型 / 取值错误（同属 ``RuntimeRouteError`` 家族且可被 ``TypeError`` 捕获）。"""
+
+    code = CODE_ROUTE_ARG_TYPE_INVALID
 
 
 def _skip_character_class(pattern: str, start: int) -> int:

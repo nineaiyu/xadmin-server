@@ -10,6 +10,8 @@
 | `routes-payload.schema.json` | 动态路由接口完整载荷（路由树 + auths 权限码） | `test_contract_schemas.py` |
 | `ws-frame.schema.json` | WebSocket 消息协议 v1 帧（`message/protocol.py`） | `test_contract_schemas.py` / `test_ws_frame_schema.py` |
 | `openapi.json` | 全量 OpenAPI 3 契约（路径 / 组件 schema），前端类型生成真源 | `dump_openapi --check`（导出幂等） |
+| `xadmin-package.schema.json` | 统一包清单 `xadmin.json`（schemaVersion 2；含可选 `$schema` 与发布者元数据） | `test_package_json_schema.py` |
+| `xadmin-settings.schema.json` | 包配置 Schema `settings.schema.json`（含 `configKey` / `env` / `requiresRestart`） | `test_package_json_schema.py` |
 
 ## OpenAPI 全量契约（`openapi.json`）
 

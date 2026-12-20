@@ -15,8 +15,9 @@ from typing import Any
 
 from django.utils.translation import gettext_lazy as _
 
-#: 上传归档默认大小上限（20 MB）
-DEFAULT_UPLOAD_MAX_BYTES = 20 * 1024 * 1024
+#: 上传归档默认大小上限（20 MB，与制品库默认上限同源）
+from devtools.services.plugin_artifact_store import DEFAULT_ARTIFACT_MAX_BYTES as DEFAULT_UPLOAD_MAX_BYTES  # noqa: E402
+
 #: 覆写上传上限的环境变量（正整数，单位字节；非法值回退默认值）
 UPLOAD_MAX_BYTES_ENV = "XADMIN_PLUGIN_UPLOAD_MAX_BYTES"
 #: 落盘固定文件名（不使用客户端提供的文件名，避免路径注入）

@@ -287,7 +287,7 @@ def test_minimal_runtime_docker_unavailable_reports_problem(tmp_path, monkeypatc
     assert code == 1
     payload = json.loads(stdout)
     assert payload["ok"] is False
-    assert payload["problems"][0]["code"] == "XADM-PKG-409"
+    assert payload["problems"][0]["code"] == "XADM-PKG-433"
     message = payload["problems"][0]["message"]
     assert "Docker" in message
     assert "OrbStack" in message
@@ -302,7 +302,7 @@ def test_minimal_runtime_docker_unavailable_reports_problem(tmp_path, monkeypatc
         "load_init_json": "skipped",
         "serve": "skipped",
     }
-    assert "XADM-PKG-409" in stderr
+    assert "XADM-PKG-433" in stderr
 
 
 def test_minimal_runtime_image_override_and_env_fallback(tmp_path, monkeypatch):
@@ -311,6 +311,7 @@ def test_minimal_runtime_image_override_and_env_fallback(tmp_path, monkeypatch):
     assert dev_runtime.resolve_runtime_image({}, {"XADMIN_RUNTIME_IMAGE": "env/runtime:9"}) == "env/runtime:9"
     default_image = dev_runtime.resolve_runtime_image({}, {})
     assert default_image.startswith("nineaiyu/xadmin-server:")
+    assert default_image == dev_container.default_container_image()
 
     root = tmp_path / "ws"
     code, stdout, stderr = _run(
@@ -353,7 +354,7 @@ def test_minimal_runtime_container_start_failure_reports_problem(tmp_path, monke
     payload = json.loads(stdout)
     assert payload["ok"] is False
     problem = payload["problems"][0]
-    assert problem["code"] == "XADM-PKG-409"
+    assert problem["code"] == "XADM-PKG-434"
     assert "启动最小运行时容器失败" in problem["message"]
     assert "Cannot connect to the Docker daemon" in problem["message"]
     assert "Docker / OrbStack" in problem["message"]
@@ -365,7 +366,7 @@ def test_minimal_runtime_container_start_failure_reports_problem(tmp_path, monke
         "load_init_json": "skipped",
         "serve": "skipped",
     }
-    assert "XADM-PKG-409" in stderr
+    assert "XADM-PKG-434" in stderr
 
 
 def test_minimal_runtime_container_exit_reports_detail_and_cleans(tmp_path, monkeypatch):
@@ -396,11 +397,11 @@ def test_minimal_runtime_container_exit_reports_detail_and_cleans(tmp_path, monk
     assert code == 1
     payload = json.loads(stdout)
     problem = payload["problems"][0]
-    assert problem["code"] == "XADM-PKG-409"
+    assert problem["code"] == "XADM-PKG-434"
     assert "容器启动后未保持运行" in problem["message"]
     assert "entrypoint.sh" in problem["message"]
     assert len(cleaned) == 1
-    assert "XADM-PKG-409" in stderr
+    assert "XADM-PKG-434" in stderr
 
 
 def test_minimal_runtime_exec_failure_skips_following_steps(tmp_path, monkeypatch):
@@ -428,7 +429,7 @@ def test_minimal_runtime_exec_failure_skips_following_steps(tmp_path, monkeypatc
     payload = json.loads(stdout)
     assert payload["ok"] is False
     problem = payload["problems"][0]
-    assert problem["code"] == "XADM-PKG-409"
+    assert problem["code"] == "XADM-PKG-435"
     assert "migrate" in problem["message"]
     assert "migration failed" in problem["message"]
     assert len(cleaned) == 1
@@ -470,9 +471,9 @@ def test_minimal_runtime_detection_and_host_repo_resolution(tmp_path, monkeypatc
     assert code == 1
     payload = json.loads(stdout)
     assert payload["ok"] is False
-    assert payload["problems"][0]["code"] == "XADM-PKG-409"
+    assert payload["problems"][0]["code"] == "XADM-PKG-432"
     assert "manage.py" in payload["problems"][0]["message"]
-    assert "XADM-PKG-409" in stderr
+    assert "XADM-PKG-432" in stderr
 
 
 def test_minimal_runtime_no_serve_dry_run_omits_port_publish(tmp_path, monkeypatch):

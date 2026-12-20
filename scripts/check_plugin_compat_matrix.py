@@ -1,17 +1,14 @@
 #!/usr/bin/env python
 # -*- coding:utf-8 -*-
-"""插件兼容矩阵门禁：官方包 / 示例 / 模板与前端 runtime 扩展清单一致性校验。
+"""插件兼容矩阵门禁：官方包 / 示例 / 模板与前端 runtime 扩展清单一致性校验（问题退出码 1）。
 
-校验面（任一问题退出码 1）：清单加载与注册表校验（字段 / 模块 / 依赖 / 契约 /
-宿主与后端 SDK 区间 / ``load_order``）、前端 SDK 区间（跨仓 ``../xadmin-client``
-缺失时以 ``XADM-PKG-209`` 失败，不得静默跳过）、``xadmin.extension.json`` 的
-``host`` / ``sdk`` 区间。
-独立运行：不依赖 Django settings / 数据库，版本事实源直接读取源码。
-
-用法::
-
-    python scripts/check_plugin_compat_matrix.py [--root DIR] [--json]
-    python scripts/check_plugin_compat_matrix.py --host-versions 6.0.0 --json
+校验面：清单 / 注册表（字段、模块、依赖、契约、宿主与 SDK 区间、``load_order``）、前端 SDK 区间
+（``../xadmin-client`` / ``<root>/xadmin-client`` 缺失以 ``XADM-PKG-209`` 失败，不得静默跳过）、
+``xadmin.extension.json`` 的 ``host`` / ``sdk`` 区间；独立运行，不依赖 Django settings / 数据库。
+静态清单区间校验：``host`` / ``sdk.backend`` 为 PEP 440（不支持 ``^`` / ``||`` / x-range），
+``sdk.frontend`` 为 npm semver（自译器不支持 hyphen range 与裸 ``x``）；``--host-versions`` 的
+``host_versions`` 是预发布宿主占位，不改变校验行为（拦不住「区间没变但宿主 API 变了」）。
+用法:: python scripts/check_plugin_compat_matrix.py [--root DIR] [--json]（可加 --host-versions 6.0.0）
 """
 
 from __future__ import annotations
@@ -76,10 +73,12 @@ def resolve_sdk_backend_version() -> str:
 
 
 def resolve_client_root(root: Path) -> Path:
-    """前端仓根：``XADMIN_CLIENT_DIR`` 优先，默认扫描根同级的 ``../xadmin-client``。"""
-
+    """前端仓根：``XADMIN_CLIENT_DIR`` > 同级 / 子目录 ``xadmin-client``。"""
     override = os.environ.get("XADMIN_CLIENT_DIR", "").strip()
-    return Path(override).expanduser() if override else root.parent / "xadmin-client"
+    if override:
+        return Path(override).expanduser()
+    candidates = (root.parent / "xadmin-client", root / "xadmin-client")
+    return next((item for item in candidates if item.is_dir()), candidates[0])
 
 
 def resolve_frontend_sdk_version(client_root: Path) -> str | None:
@@ -412,10 +411,10 @@ def check_matrix(
     frontend_problem: dict[str, str] | None = None
     if frontend_version is None:
         skipped.append(f"sdk.frontend：未找到前端 SDK 版本（{resolved_client}），前端兼容检查未执行")
+        reason = "已检出但未解析到前端 SDK 版本" if resolved_client.is_dir() else "未检出 xadmin-client"
         frontend_problem = _problem(
             "XADM-PKG-209",
-            f"未找到前端 SDK 版本（{resolved_client}）：请检出 xadmin-client 或设置 XADMIN_CLIENT_DIR，"
-            "sdk.frontend 兼容检查不得跳过",
+            f"{reason}（{resolved_client}）：请检出 xadmin-client 或设置 XADMIN_CLIENT_DIR，sdk.frontend 不得跳过",
         )
     result = _check_for_host(root, host, sdk_backend, frontend_version, skipped)
     if frontend_problem is not None:

@@ -14,10 +14,12 @@ from common.utils import get_logger
 from devtools.services.plugin_artifact_store import find_package_artifact_sha
 from devtools.services.plugin_audit import record_plugin_audit
 from devtools.services.plugin_control_plane import get_installation, update_installation
+from devtools.services.plugin_runtime_actor import with_actor
 from devtools.services.plugin_runtime_control import (
     ControlPlaneBusyError,
     control_plane_lock,
     control_plane_problem,
+    request_package_reload,
     reset_activation,
 )
 from devtools.services.plugin_runtime_history import archive_target, latest_history, prune_history
@@ -53,7 +55,7 @@ class RuntimeOpsMixin:
 
         def _discover_locked(self) -> list[PackageManifest]: ...
 
-        def sync(self) -> dict[str, Any]: ...
+        def sync(self, *, actor: Any = None) -> dict[str, Any]: ...
 
         def _list_plugins_locked(self) -> list[dict[str, Any]]: ...
 
@@ -168,7 +170,7 @@ class RuntimeOpsMixin:
         except Exception as exc:  # noqa: BLE001 安装记录更新失败不阻断回滚结果
             logger.warning("回滚后更新安装记录异常：package=%s error=%s", plugin_id, str(exc))
 
-    def _rollback_locked(self, plugin_id: str) -> dict[str, Any]:
+    def _rollback_locked(self, plugin_id: str, *, actor: Any = None) -> dict[str, Any]:
         self._discover_locked()
         target_dir = self._root / plugin_id
         if plugin_id not in self._manifests and self._manager.get(plugin_id) is None and not target_dir.exists():
@@ -179,10 +181,7 @@ class RuntimeOpsMixin:
             return self._rollback_problem_locked(plugin_id, problem)
         if target_dir.exists() and not target_dir.is_dir():
             problem = Problem(
-                code="XADM-PKG-409",
-                message=f"目标路径不是目录：{target_dir}",
-                package=plugin_id,
-                path=str(target_dir),
+                code="XADM-PKG-409", message=f"目标路径不是目录：{target_dir}", package=plugin_id, path=str(target_dir)
             )
             return self._rollback_problem_locked(plugin_id, problem)
         manifest = self._manifests.get(plugin_id)
@@ -209,7 +208,7 @@ class RuntimeOpsMixin:
         previous_suspended = getattr(self, "_artifact_sync_suspended", False)
         self._artifact_sync_suspended = True
         try:
-            payload = self.sync()
+            payload = self.sync(actor=actor)
         except Exception as exc:  # noqa: BLE001 同步异常按回滚失败处理并尝试恢复原版本
             self._artifact_sync_suspended = previous_suspended
             self._restore_after_failed_rollback(target_dir, history, archived, plugin_id, previous_installation)
@@ -242,7 +241,7 @@ class RuntimeOpsMixin:
         with self._lock:
             try:
                 with control_plane_lock(owner=f"rollback:{plugin_id}"):
-                    result = self._rollback_locked(plugin_id)
+                    result = self._rollback_locked(plugin_id, actor=actor)
             except ControlPlaneBusyError as exc:
                 result = self._rollback_problem_locked(plugin_id, control_plane_problem(exc, plugin_id))
         self._audit_operation(result, actor=actor)
@@ -370,7 +369,7 @@ class RuntimeOpsMixin:
             actor=actor,
         )
 
-    def _enable_locked(self, plugin_id: str) -> dict[str, Any]:
+    def _enable_locked(self, plugin_id: str, *, actor: Any = None) -> dict[str, Any]:
         self._discover_locked()
         if plugin_id not in self._manifests:
             return self._missing_result_locked(plugin_id, "enable")
@@ -393,7 +392,7 @@ class RuntimeOpsMixin:
             )
         except Exception as exc:  # noqa: BLE001 状态持久化失败转结构化结果
             return self._state_failure_locked("enable", plugin_id, exc, previous)
-        payload = self.sync()
+        payload = self.sync(actor=actor)
         result = self._operation_result_locked("enable", plugin_id, payload)
         plugin = result["plugin"]
         if not (plugin and plugin["enabled"]):
@@ -412,13 +411,13 @@ class RuntimeOpsMixin:
         with self._lock:
             try:
                 with control_plane_lock(owner=f"enable:{plugin_id}"):
-                    result = self._enable_locked(plugin_id)
+                    result = self._enable_locked(plugin_id, actor=actor)
             except ControlPlaneBusyError as exc:
                 result = self._control_busy_result_locked("enable", plugin_id, exc)
         self._audit_operation(result, actor=actor)
         return result
 
-    def _disable_locked(self, plugin_id: str) -> dict[str, Any]:
+    def _disable_locked(self, plugin_id: str, *, actor: Any = None) -> dict[str, Any]:
         self._discover_locked()
         if plugin_id not in self._manifests and self._manager.get(plugin_id) is None:
             return self._missing_result_locked(plugin_id, "disable")
@@ -427,7 +426,7 @@ class RuntimeOpsMixin:
             previous = self._apply_intent_locked(lambda current: [item for item in current if item != plugin_id])
         except Exception as exc:  # noqa: BLE001 状态持久化失败转结构化结果
             return self._state_failure_locked("disable", plugin_id, exc, previous)
-        payload = self.sync()
+        payload = self.sync(actor=actor)
         result = self._operation_result_locked("disable", plugin_id, payload)
         plugin = result["plugin"]
         if plugin is not None and plugin["enabled"]:
@@ -449,28 +448,30 @@ class RuntimeOpsMixin:
         with self._lock:
             try:
                 with control_plane_lock(owner=f"disable:{plugin_id}"):
-                    result = self._disable_locked(plugin_id)
+                    result = self._disable_locked(plugin_id, actor=actor)
             except ControlPlaneBusyError as exc:
                 result = self._control_busy_result_locked("disable", plugin_id, exc)
         self._audit_operation(result, actor=actor)
         return result
 
-    def _reload_locked(self, plugin_id: str) -> dict[str, Any]:
+    def _reload_locked(self, plugin_id: str, *, actor: Any = None) -> dict[str, Any]:
         self._discover_locked()
         if plugin_id not in self._manifests and self._manager.get(plugin_id) is None:
             return self._missing_result_locked(plugin_id, "reload")
         if self._manager.get(plugin_id) is None:
-            self.sync()
+            self.sync(actor=actor)
         if self._manager.get(plugin_id) is None:
             return self._missing_result_locked(plugin_id, "reload")
         integrity_problems = self._reload_integrity_problems_locked(plugin_id)
         if integrity_problems:
             return self._reload_problem_result_locked(plugin_id, integrity_problems)
+        self._clear_activation_retry_state(plugin_id)  # type: ignore[attr-defined]
         try:
-            status = self._manager.reload(plugin_id)
+            status = self._manager.reload(plugin_id, **with_actor(actor))
         except Exception as exc:  # noqa: BLE001 重载失败转结构化结果（旧状态由管理器回滚）
             problem = safe_problem(plugin_id, exc)
             return self._reload_problem_result_locked(plugin_id, [problem])
+        request_package_reload(plugin_id)
         plugin = self._plugin_entry_locked(plugin_id, set(self._read_enabled_locked()))
         return {
             "ok": not plugin["error"],
@@ -491,7 +492,7 @@ class RuntimeOpsMixin:
         with self._lock:
             try:
                 with control_plane_lock(owner=f"reload:{plugin_id}"):
-                    result = self._reload_locked(plugin_id)
+                    result = self._reload_locked(plugin_id, actor=actor)
             except ControlPlaneBusyError as exc:
                 result = self._control_busy_result_locked("reload", plugin_id, exc)
         self._audit_operation(result, actor=actor)

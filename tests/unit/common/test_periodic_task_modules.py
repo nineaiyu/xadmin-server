@@ -46,6 +46,9 @@ CORE_PERIODIC_TASKS = frozenset(
         "captcha.tasks.purge_captcha_logs_job",
         # 回收站软删数据物理清除（core_rbac）
         "common.tasks.purge_soft_deleted",
+        # 领域事件出箱自动分派（内核领域事件的跨进程投递）：出箱 sink 在 DevtoolsConfig.ready
+        # 无条件登记、不随 devtools 模块停用而停，排空侧同样必须常驻，否则停用模块即「只进不出」
+        "devtools.tasks.dispatch_event_outbox_job",
     }
 )
 

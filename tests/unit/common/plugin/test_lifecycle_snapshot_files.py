@@ -156,16 +156,61 @@ def test_collect_plugin_files_includes_resources_skips_cache_and_materializes(tm
     assert not materialized.exists()
 
 
-def test_snapshot_skips_oversized_files(tmp_path, monkeypatch):
+def test_snapshot_skips_oversized_files(tmp_path, monkeypatch, caplog):
     monkeypatch.setattr("common.core.plugin.lifecycle_snapshot._MAX_SNAPSHOT_FILE_BYTES", 8)
     root = tmp_path / "size"
     write_plugin_source(root, "VALUE = 1\n")
     (root / "small.txt").write_text("abc", encoding="utf-8")
     (root / "big.txt").write_text("0123456789", encoding="utf-8")
-    snapshot = capture_plugin_snapshot("snap_size", root, root / "plugin.py")
+    with caplog.at_level("WARNING"):
+        snapshot = capture_plugin_snapshot("snap_size", root, root / "plugin.py")
     assert snapshot is not None
     assert "small.txt" in snapshot.files
     assert "big.txt" not in snapshot.files
+    assert snapshot.skipped == {"big.txt": "file_too_large"}
+    assert any("big.txt" in record.getMessage() and "跳过" in record.getMessage() for record in caplog.records)
+
+
+def test_snapshot_records_file_count_and_total_bytes_skips(tmp_path, monkeypatch, caplog):
+    root = tmp_path / "count"
+    write_plugin_source(root, "VALUE = 1\n")
+    for name in ("a.txt", "b.txt", "c.txt"):
+        (root / name).write_text(name, encoding="utf-8")
+    monkeypatch.setattr("common.core.plugin.lifecycle_snapshot._MAX_SNAPSHOT_FILES", 2)
+    with caplog.at_level("WARNING"):
+        snapshot = capture_plugin_snapshot("snap_count", root, root / "plugin.py")
+    assert snapshot is not None
+    assert snapshot.skipped == {"c.txt": "file_count_exceeded"}
+    assert any("c.txt" in record.getMessage() for record in caplog.records)
+
+    caplog.clear()
+    monkeypatch.setattr("common.core.plugin.lifecycle_snapshot._MAX_SNAPSHOT_FILES", 1000)
+    monkeypatch.setattr("common.core.plugin.lifecycle_snapshot._MAX_SNAPSHOT_TOTAL_BYTES", 10)
+    with caplog.at_level("WARNING"):
+        limited = capture_plugin_snapshot("snap_total", root, root / "plugin.py")
+    assert limited is not None
+    assert limited.skipped
+    assert all(reason == "total_bytes_exceeded" for reason in limited.skipped.values())
+    assert any(
+        "total_bytes_exceeded" in record.getMessage() or "跳过" in record.getMessage() for record in caplog.records
+    )
+
+
+def test_snapshot_temp_dir_registered_for_atexit_cleanup(tmp_path, monkeypatch):
+    from common.core.plugin import lifecycle_snapshot_store as store
+
+    snapshot_root = tmp_path / "snaps"
+    snapshot_root.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(snapshot_root))
+    root = tmp_path / "pkg"
+    write_plugin_source(root, "VALUE = 1\n")
+    snapshot = capture_plugin_snapshot("snap_atexit", root, root / "plugin.py")
+    assert snapshot is not None
+    materialized = materialize_snapshot(snapshot)
+    assert materialized in store._ACTIVE_SNAPSHOT_DIRS  # noqa: SLF001 测试核验 atexit 兜底登记
+    store._cleanup_active_snapshot_dirs()  # noqa: SLF001 测试核验进程退出清理入口
+    assert not materialized.exists()
+    assert materialized not in store._ACTIVE_SNAPSHOT_DIRS  # noqa: SLF001
 
 
 @pytest.mark.parametrize("damage", ["corrupt", "delete"])

@@ -16,6 +16,8 @@
 
 from __future__ import annotations
 
+import os
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import Any
 
@@ -263,11 +265,33 @@ def _format_value(value: Any) -> str:
         return "0"
 
 
-def _sample(name: str, labels: dict[str, Any] | None, value: Any) -> str:
-    if not labels:
+def _merge_labels(labels: dict[str, Any] | None, extra: Mapping[str, Any] | None) -> dict[str, Any]:
+    merged: dict[str, Any] = {}
+    if extra:
+        merged.update(extra)
+    if labels:
+        merged.update(labels)
+    return merged
+
+
+def _sample(
+    name: str,
+    labels: dict[str, Any] | None,
+    value: Any,
+    extra: Mapping[str, Any] | None = None,
+) -> str:
+    merged = _merge_labels(labels, extra)
+    if not merged:
         return f"{name} {_format_value(value)}"
-    inner = ",".join(f'{key}="{escape_label_value(labels[key])}"' for key in sorted(labels))
+    inner = ",".join(f'{key}="{escape_label_value(merged[key])}"' for key in sorted(merged))
     return f"{name}{{{inner}}} {_format_value(value)}"
+
+
+def instance_label() -> str:
+    """进程实例标签值：``XADMIN_INSTANCE`` 优先，否则 ``pid:<pid>``（多 worker 下按进程区分）."""
+
+    configured = os.environ.get("XADMIN_INSTANCE", "").strip()
+    return configured or f"pid:{os.getpid()}"
 
 
 def _append_family(lines: list[str], name: str, kind: str, help_text: str) -> None:
@@ -275,7 +299,7 @@ def _append_family(lines: list[str], name: str, kind: str, help_text: str) -> No
     lines.append(f"# TYPE {name} {kind}")
 
 
-def _render_sandbox(lines: list[str], sandbox: dict[str, Any]) -> None:
+def _render_sandbox(lines: list[str], sandbox: dict[str, Any], extra: Mapping[str, Any] | None = None) -> None:
     for key in SANDBOX_STAT_KEYS:
         _append_family(
             lines,
@@ -286,14 +310,16 @@ def _render_sandbox(lines: list[str], sandbox: dict[str, Any]) -> None:
     for executor in ("inprocess", "subprocess"):
         stats = _as_dict(sandbox.get(executor))
         for key in SANDBOX_STAT_KEYS:
-            lines.append(_sample(f"xadmin_plugin_sandbox_{key}_total", {"executor": executor}, stats.get(key, 0)))
+            lines.append(
+                _sample(f"xadmin_plugin_sandbox_{key}_total", {"executor": executor}, stats.get(key, 0), extra)
+            )
     _append_family(lines, "xadmin_plugin_sandbox_circuits", "gauge", "插件沙箱熔断器数量（按状态）")
     circuits = _as_dict(sandbox.get("circuits"))
     for state in CIRCUIT_STATES:
-        lines.append(_sample("xadmin_plugin_sandbox_circuits", {"state": state}, circuits.get(state, 0)))
+        lines.append(_sample("xadmin_plugin_sandbox_circuits", {"state": state}, circuits.get(state, 0), extra))
 
 
-def _render_watch(lines: list[str], runtime: dict[str, Any]) -> None:
+def _render_watch(lines: list[str], runtime: dict[str, Any], extra: Mapping[str, Any] | None = None) -> None:
     watch = _as_dict(runtime.get("watch"))
     driver = str(watch.get("driver") or "unknown")
     labels = {"driver": driver}
@@ -308,36 +334,41 @@ def _render_watch(lines: list[str], runtime: dict[str, Any]) -> None:
     for key, help_text in counters:
         name = f"xadmin_plugin_watch_{key}_total"
         _append_family(lines, name, "counter", help_text)
-        lines.append(_sample(name, labels, watch.get(key, 0)))
+        lines.append(_sample(name, labels, watch.get(key, 0), extra))
     _append_family(lines, "xadmin_plugin_watch_alive", "gauge", "watcher 线程是否存活")
-    lines.append(_sample("xadmin_plugin_watch_alive", labels, bool(watch.get("watcher_alive"))))
+    lines.append(_sample("xadmin_plugin_watch_alive", labels, bool(watch.get("watcher_alive")), extra))
     _append_family(lines, "xadmin_plugin_watch_threads", "gauge", "进程内 watcher 线程数")
-    lines.append(_sample("xadmin_plugin_watch_threads", labels, watch.get("watcher_threads", 0)))
+    lines.append(_sample("xadmin_plugin_watch_threads", labels, watch.get("watcher_threads", 0), extra))
     _append_family(lines, "xadmin_plugin_watch_interval_seconds", "gauge", "watcher 轮询间隔（秒）")
     interval = watch.get("interval")
     lines.append(
-        _sample("xadmin_plugin_watch_interval_seconds", labels, interval if isinstance(interval, (int, float)) else 0)
+        _sample(
+            "xadmin_plugin_watch_interval_seconds",
+            labels,
+            interval if isinstance(interval, (int, float)) else 0,
+            extra,
+        )
     )
 
 
-def _render_outbox(lines: list[str], outbox: dict[str, Any]) -> None:
+def _render_outbox(lines: list[str], outbox: dict[str, Any], extra: Mapping[str, Any] | None = None) -> None:
     counts = _as_dict(outbox.get("counts"))
     _append_family(lines, "xadmin_plugin_outbox_events", "gauge", "领域事件出箱记录数（按状态）")
     statuses = sorted(set(OUTBOX_STATUSES) | {str(key) for key in counts})
     for status in statuses:
-        lines.append(_sample("xadmin_plugin_outbox_events", {"status": status}, counts.get(status, 0)))
+        lines.append(_sample("xadmin_plugin_outbox_events", {"status": status}, counts.get(status, 0), extra))
     _append_family(lines, "xadmin_plugin_outbox_enqueue_failures_total", "counter", "领域事件入箱失败次数")
-    lines.append(_sample("xadmin_plugin_outbox_enqueue_failures_total", None, outbox.get("enqueue_failures", 0)))
+    lines.append(_sample("xadmin_plugin_outbox_enqueue_failures_total", None, outbox.get("enqueue_failures", 0), extra))
 
 
-def _render_plugins(lines: list[str], plugins: dict[str, Any]) -> None:
+def _render_plugins(lines: list[str], plugins: dict[str, Any], extra: Mapping[str, Any] | None = None) -> None:
     by_state = _as_dict(plugins.get("by_state"))
     _append_family(lines, "xadmin_plugin_runtime_plugins", "gauge", "运行时插件数量（按状态）")
     if by_state:
         for state in sorted(str(key) for key in by_state):
-            lines.append(_sample("xadmin_plugin_runtime_plugins", {"state": state}, by_state.get(state, 0)))
+            lines.append(_sample("xadmin_plugin_runtime_plugins", {"state": state}, by_state.get(state, 0), extra))
     else:
-        lines.append(_sample("xadmin_plugin_runtime_plugins", {"state": "enabled"}, 0))
+        lines.append(_sample("xadmin_plugin_runtime_plugins", {"state": "enabled"}, 0, extra))
     _append_family(lines, "xadmin_plugin_runtime_plugins_total", "gauge", "运行时插件总数")
     fallback_total = 0
     for value in by_state.values():
@@ -346,33 +377,47 @@ def _render_plugins(lines: list[str], plugins: dict[str, Any]) -> None:
     total = (
         int(raw_total) if isinstance(raw_total, (int, float)) and not isinstance(raw_total, bool) else fallback_total
     )
-    lines.append(_sample("xadmin_plugin_runtime_plugins_total", None, total))
+    lines.append(_sample("xadmin_plugin_runtime_plugins_total", None, total, extra))
 
 
-def _render_info(lines: list[str], metrics: dict[str, Any]) -> None:
+def _render_info(lines: list[str], metrics: dict[str, Any], extra: Mapping[str, Any] | None = None) -> None:
     _append_family(lines, "xadmin_plugin_info", "gauge", "xadmin 插件子系统信息")
     labels = {
         "version": metrics.get("version") or "unknown",
         "process_role": metrics.get("process_role") or "unknown",
     }
-    lines.append(_sample("xadmin_plugin_info", labels, 1))
+    lines.append(_sample("xadmin_plugin_info", labels, 1, extra))
 
 
-def render_prometheus(metrics: dict[str, Any] | None = None) -> str:
-    """把插件指标字典渲染为 Prometheus 文本格式（``None`` 时现采；无数据也输出合法文本）。"""
+def render_prometheus(
+    metrics: dict[str, Any] | None = None,
+    *,
+    labels: Mapping[str, Any] | None = None,
+) -> str:
+    """把插件指标字典渲染为 Prometheus 文本格式（``None`` 时现采；无数据也输出合法文本）.
+
+    ``labels`` 追加到每条样本（如进程级 ``instance`` 标签），默认不追加以保持既有输出。
+    """
 
     data = metrics if isinstance(metrics, dict) else collect_plugin_metrics()
+    extra = dict(labels or {}) or None
     lines: list[str] = []
     sandbox = _as_dict(data.get("sandbox"))
     runtime = _as_dict(data.get("runtime"))
     outbox = _as_dict(data.get("outbox"))
     plugins = _as_dict(data.get("plugins"))
-    _render_sandbox(lines, sandbox)
-    _render_watch(lines, runtime)
-    _render_outbox(lines, outbox)
-    _render_plugins(lines, plugins)
-    _render_info(lines, data)
+    _render_sandbox(lines, sandbox, extra)
+    _render_watch(lines, runtime, extra)
+    _render_outbox(lines, outbox, extra)
+    _render_plugins(lines, plugins, extra)
+    _render_info(lines, data, extra)
     return "\n".join(lines) + "\n"
+
+
+def collect_plugin_metrics_prometheus() -> str:
+    """宿主 /api/common/api/metrics 采集器：进程内插件指标（带 ``instance`` 进程标签）."""
+
+    return render_prometheus(labels={"instance": instance_label()})
 
 
 __all__ = [
@@ -380,6 +425,8 @@ __all__ = [
     "OUTBOX_STATUSES",
     "SANDBOX_STAT_KEYS",
     "collect_plugin_metrics",
+    "collect_plugin_metrics_prometheus",
     "escape_label_value",
+    "instance_label",
     "render_prometheus",
 ]

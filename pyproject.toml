@@ -158,7 +158,7 @@ dev = [
 #     drf-spectacular 的 build_basic_type 可能返回 None / 运行期替换第三方方法）；
 #   - CI 在 lint.yml 独立 job 跑 `uv run --no-sync mypy`，配置即口径。
 python_version = "3.14"
-files = ["packages/xadmin-ai/ai", "packages/xadmin-approval/approval", "audit", "packages/xadmin-auth-extras/captcha", "packages/xadmin-cli/xadmin_cli", "packages/xadmin-common/common", "packages/xadmin-common/xadmin", "packages/xadmin-dataset/dataset", "packages/xadmin-demo/demo", "demo_seed", "examples", "file", "identity", "packages/xadmin-chat/message", "packages/xadmin-auth-extras/mfa", "notifications", "packages/xadmin-open-platform/open_platform", "server", "settings", "system", "task", "ops", "integrations", "packages/xadmin-devtools/devtools"]
+files = ["packages/xadmin-ai/ai", "packages/xadmin-approval/approval", "audit", "packages/xadmin-auth-extras/captcha", "packages/xadmin-cli/xadmin_cli", "packages/xadmin-common/common", "packages/xadmin-common/xadmin", "packages/xadmin-dataset/dataset", "packages/xadmin-demo/demo", "demo_seed", "examples", "file", "identity", "packages/xadmin-io/xadmin_io", "packages/xadmin-chat/message", "packages/xadmin-auth-extras/mfa", "notifications", "packages/xadmin-open-platform/open_platform", "server", "settings", "system", "task", "ops", "integrations", "packages/xadmin-devtools/devtools"]
 # 说明：受检面覆盖全部一级应用（含 system 四域拆分后的 identity / file / task / audit
 # 与条件注册的 demo_seed——2026-10-09 补齐，此前仅经 follow_imports=silent 间接分析）；
 # 新增业务 app 必须同步加入本清单（二开门禁：tests/unit/test_mypy_strict_pilot.py）。
@@ -267,6 +267,8 @@ members = ["packages/*"]
 
 [tool.uv.sources]
 # 根项目消费内核与官方 app：工作区成员 + editable（改源码即时生效，无需重装）
+# 注：xadmin-io 是 PyPI 命名空间元包（仅依赖 xadmin-cli），宿主根项目不装配它，
+# 仅声明 workspace 源保持工作区成员口径一致（见 tests/unit/test_dependency_manifest.py 豁免登记）。
 xadmin-common = { workspace = true, editable = true }
 xadmin-demo = { workspace = true, editable = true }
 xadmin-devtools = { workspace = true, editable = true }
@@ -276,4 +278,5 @@ xadmin-dataset = { workspace = true, editable = true }
 xadmin-ai = { workspace = true, editable = true }
 xadmin-approval = { workspace = true, editable = true }
 xadmin-auth-extras = { workspace = true, editable = true }
+xadmin-io = { workspace = true, editable = true }
 xadmin-open-platform = { workspace = true, editable = true }

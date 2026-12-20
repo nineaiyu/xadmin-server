@@ -71,11 +71,12 @@ class Command(BaseCommand):
     def handle(self, *args: Any, **options: Any) -> None:
         dry_run = options["dry_run"]
         user = UserInfo.objects.filter(is_superuser=True).order_by("pk").first()
+        summary: dict[str, int] = {}
 
         if not options["skip_fields"]:
             self._sync_fields(dry_run)
         if not options["skip_permissions"]:
-            self._sync_permissions(options, user, dry_run)
+            summary["permission_gaps"] = self._sync_permissions(options, user, dry_run)
         elif options["fix_field_permissions"]:
             # 与权限点扫描解耦的独立入口：迁移/升级后只想补字段白名单时免全量扫描。
             # 该入口不做绑定校正，判定与取值基于库内现有绑定（适用已校正过绑定的库）
@@ -88,6 +89,7 @@ class Command(BaseCommand):
                     self._update_field_permission_seed(discover().manifests)
         if dry_run:
             self.stdout.write(self.style.WARNING("dry-run：未写入任何数据"))
+        self.summary = summary
 
     # ------------------------------------------------------------------ 字段树
 
@@ -135,7 +137,7 @@ class Command(BaseCommand):
                 self.stdout.write(self.style.WARNING(f"[缓存] 失效 {pattern} 失败：{exc}"))
         self.stdout.write(f"[缓存] 已失效用户路由/权限缓存 {invalidated} 条")
 
-    def _sync_permissions(self, options: Any, user: Any, dry_run: Any) -> None:
+    def _sync_permissions(self, options: Any, user: Any, dry_run: Any) -> int:
         default_parent = None
         if options["default_parent"]:
             default_parent = Menu.objects.filter(
@@ -204,7 +206,7 @@ class Command(BaseCommand):
                 self._report_pending_field_nodes()
             if options["strict"] and remaining_orphans:
                 raise SystemExit(1)
-            return
+            return len(gaps)
 
         created, conflicts, method_fixed = sync.apply_plans(plans, user)
         fixed_count = sync.apply_binding_fixes(fixes)
@@ -235,6 +237,7 @@ class Command(BaseCommand):
         # --strict 是上线/CI 门禁：apply 模式也要判定（历史实现只在 dry-run 判定，假绿）
         if options["strict"] and remaining_orphans:
             raise SystemExit(1)
+        return len(gaps)
 
     def _handle_orphan_permissions(self, options: Any, orphans: Any, dry_run: Any) -> Any:
         """按 --prune 处理库内孤儿权限点；返回处理后仍存在的列表（供 --strict 判定）。"""

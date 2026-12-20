@@ -42,8 +42,8 @@ BASE = "/api/xadmin/plugins"
 POLICY_ENV = "XADMIN_PACKAGE_SIGNATURE_POLICY"
 
 
-def _write_keypair(root: Path, prefix: str = "key") -> tuple[Path, bytes]:
-    """生成 Ed25519 密钥对：返回 raw 私钥路径与 PEM 公钥字节。"""
+def _write_keypair(root: Path, prefix: str = "release-2026") -> tuple[Path, bytes]:
+    """生成 Ed25519 密钥对：返回 raw 私钥路径与 PEM 公钥字节（文件名即签名 keyId）。"""
 
     private = Ed25519PrivateKey.generate()
     private_path = root / f"{prefix}.priv"
@@ -395,3 +395,32 @@ def test_cli_runtime_install_and_package_verify_trusted_keys(tmp_path: Path, mon
     payload = json.loads(stdout)
     assert payload["ok"] is True
     assert payload["signature_ok"] is True
+    assert payload["signer_key_id"] == "release-2026"
+
+
+def test_verify_envelope_returns_key_id_and_legacy_bare_signature_passes(tmp_path: Path, settings):
+    import base64
+
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    private, public_pem = _write_keypair(tmp_path)
+    _write_trusted_key(tmp_path, "release-2026", public_pem)
+    settings.BASE_DIR = str(tmp_path)
+    archive = _archive(tmp_path, signed_with=private)
+
+    verified = verify_archive_with_trust(archive, policy=POLICY_SIGNED_ONLY)
+    assert verified.problems == ()
+    assert verified.signer_key_id == "release-2026"
+
+    with zipfile.ZipFile(archive) as handle:
+        checksums = handle.read("checksums.txt")
+    raw_signature = Ed25519PrivateKey.from_private_bytes(private.read_bytes()).sign(checksums)
+    legacy = _rewrite_zip(
+        archive,
+        tmp_path / "legacy-bare.xadminpkg",
+        lambda entries: entries.__setitem__("signature.ed25519", base64.b64encode(raw_signature) + b"\n"),
+    )
+    legacy_result = verify_archive_with_trust(legacy, policy=POLICY_SIGNED_ONLY)
+    assert legacy_result.problems == ()
+    assert legacy_result.signature_ok is True
+    assert legacy_result.signer_key_id is None

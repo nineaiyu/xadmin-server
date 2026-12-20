@@ -10,6 +10,7 @@ from __future__ import annotations
 import http.client
 import json
 import os
+import re
 import signal
 import socket
 import subprocess
@@ -40,7 +41,24 @@ ERROR_MARKERS = (
     "Unhandled exception",
     "Internal Server Error",
 )
-WATCHER_MARKERS = ("运行时插件热重载", "运行时插件", "watcher")
+#: watcher / 插件热重载的真实失败短语：须同时命中告警级别才判失败，普通 info 日志不触发
+WATCHER_MARKERS = (
+    "运行时插件热重载失败",
+    "运行时插件热重载轮询失败",
+    "运行时插件热加载宿主启动失败",
+    "运行时插件同步失败",
+    "运行时插件激活失败",
+    "运行时插件激活回调失败",
+    "权限代次变化后重载插件失败",
+    "watchdog 初始化失败",
+    "停止 watchdog 观察者失败",
+    "等待 watchdog 观察者退出失败",
+)
+#: 宿主日志告警级别特征：console / main 格式 `[<uuid> WARN]`、verbose `[<uuid> WARNING]`、JSON `"level": "WARNING"`
+_ALERT_LEVEL_RE = re.compile(
+    r"(?:\[[^\]\n]*\b(?:WARN(?:ING)?|ERRO(?:R)?|CRIT(?:ICAL)?)\b[^\]\n]*\]|"
+    r'"level"\s*:\s*"(?:WARNING|WARN|ERROR|ERRO|CRITICAL|CRIT)")'
+)
 
 
 def plugin_source(value: str) -> str:
@@ -434,8 +452,19 @@ def wait_port_released(port: int, timeout: float = 3.0) -> bool:
     return not port_is_open(port)
 
 
+def is_watcher_failure_line(line: str) -> bool:
+    """仅把「告警 / 错误级别 + watcher 失败短语」的日志行判为 watcher 异常。
+
+    宿主普通 info 日志即使含「运行时插件」字样（如启动 / 热更新摘要）也不计入失败。
+    """
+
+    if not _ALERT_LEVEL_RE.search(line):
+        return False
+    return any(marker in line for marker in WATCHER_MARKERS)
+
+
 def scan_log(path: Path) -> tuple[list[str], list[str]]:
-    """扫描宿主日志中的错误行与 watcher 相关告警行（最多各保留 10 条样本）。"""
+    """扫描宿主日志中的错误行与 watcher 失败告警行（最多各保留 10 条样本）。"""
 
     try:
         text = path.read_text(encoding="utf-8", errors="replace")
@@ -446,6 +475,6 @@ def scan_log(path: Path) -> tuple[list[str], list[str]]:
     for line in text.splitlines():
         if any(marker in line for marker in ERROR_MARKERS) and len(errors) < 10:
             errors.append(line.strip()[:300])
-        if any(marker in line for marker in WATCHER_MARKERS) and len(watcher_lines) < 10:
+        if is_watcher_failure_line(line) and len(watcher_lines) < 10:
             watcher_lines.append(line.strip()[:300])
     return errors, watcher_lines

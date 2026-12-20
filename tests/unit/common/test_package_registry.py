@@ -116,6 +116,22 @@ class TestValidatePackageRegistry:
         assert "XADM-PKG-201" in _codes(problems)
         assert any(problem.package == "dup" for problem in problems if problem.code == "XADM-PKG-201")
 
+    def test_duplicate_package_id_reports_both_manifest_paths(self):
+        first_path = "/tmp/first/xadmin.json"
+        second_path = "/tmp/second/xadmin.json"
+        records = [
+            _record(_manifest("dup"), manifest_path=first_path),
+            _record(_manifest("dup"), manifest_path=second_path),
+        ]
+
+        problems = validate_package_registry(records, host_version="5.1.1", sdk_backend_version="1")
+
+        problem = next(item for item in problems if item.code == "XADM-PKG-201")
+        assert first_path in problem.message
+        assert second_path in problem.message
+        assert problem.path == second_path
+        assert problem.related_path == first_path
+
     def test_duplicate_module_id_reports_202(self):
         records = [
             _record(_manifest("first", modules=(ModuleDeclaration(id="shared"),))),
@@ -210,6 +226,54 @@ class TestValidatePackageRegistry:
         cycle_problems = [problem for problem in problems if problem.code == "XADM-PKG-207"]
         assert cycle_problems
         assert {problem.module for problem in cycle_problems} == {"mod_a", "mod_b"}
+
+    def test_package_requires_cycle_reports_213(self):
+        records = [
+            _record(_manifest("alpha", requires=("beta",)), manifest_path="/tmp/alpha/xadmin.json"),
+            _record(_manifest("beta", requires=("alpha",)), manifest_path="/tmp/beta/xadmin.json"),
+        ]
+
+        problems = validate_package_registry(records, host_version="5.1.1", sdk_backend_version="1")
+
+        cycle_problems = [problem for problem in problems if problem.code == "XADM-PKG-213"]
+        assert len(cycle_problems) == 1
+        assert "alpha -> beta -> alpha" in cycle_problems[0].message
+        assert cycle_problems[0].package == "alpha"
+        assert cycle_problems[0].path == "/tmp/alpha/xadmin.json"
+
+    def test_package_requires_self_cycle_reports_213(self):
+        records = [_record(_manifest("self_pkg", requires=("self_pkg",)))]
+
+        problems = validate_package_registry(records, host_version="5.1.1", sdk_backend_version="1")
+
+        cycle_problems = [problem for problem in problems if problem.code == "XADM-PKG-213"]
+        assert len(cycle_problems) == 1
+        assert "self_pkg -> self_pkg" in cycle_problems[0].message
+
+    def test_linear_package_requires_chain_has_no_cycle(self):
+        records = [
+            _record(_manifest("base")),
+            _record(_manifest("middle", requires=("base>=1",))),
+            _record(_manifest("top", requires=("middle>=1",))),
+        ]
+
+        problems = validate_package_registry(records, host_version="5.1.1", sdk_backend_version="1")
+
+        assert "XADM-PKG-213" not in _codes(problems)
+
+    def test_registry_and_runtime_solver_share_package_cycle_code(self):
+        from common.core.plugin.dependencies import resolve_plugin_order
+
+        records = [
+            _record(_manifest("alpha", requires=("beta",))),
+            _record(_manifest("beta", requires=("alpha",))),
+        ]
+
+        problems = validate_package_registry(records, host_version="5.1.1", sdk_backend_version="1")
+        resolution = resolve_plugin_order([record.manifest for record in records])
+
+        assert [problem.code for problem in problems if problem.code == "XADM-PKG-213"]
+        assert [problem.code for problem in resolution.problems] == ["XADM-PKG-213"]
 
     def test_self_dependency_reports_207(self):
         records = [_record(_manifest("app", modules=(ModuleDeclaration(id="mod_a", depends=("mod_a",)),)))]
@@ -307,6 +371,26 @@ class TestPackageDict:
         assert data["manifest_path"] == "/tmp/acme_crm/xadmin.json"
         assert data["registered"] is True
 
+    def test_includes_publisher_metadata(self):
+        manifest = _manifest(
+            "acme-crm",
+            authors=("Alice", "Bob"),
+            license="MIT",
+            homepage="https://example.com/acme",
+            repository="https://github.com/acme/crm",
+            tags=("crm", "sales"),
+            icon="assets/icon.png",
+        )
+
+        data = package_dict(_record(manifest))
+
+        assert data["authors"] == ["Alice", "Bob"]
+        assert data["license"] == "MIT"
+        assert data["homepage"] == "https://example.com/acme"
+        assert data["repository"] == "https://github.com/acme/crm"
+        assert data["tags"] == ["crm", "sales"]
+        assert data["icon"] == "assets/icon.png"
+
 
 class TestDiscoverPackageRecords:
     @pytest.fixture(autouse=True)
@@ -350,6 +434,18 @@ class TestDiscoverPackageRecords:
         assert record.entry == "remote-pkg"
         assert record.registered is False
 
+    def test_manifest_without_backend_apps_reports_registered_none(self, tmp_path, monkeypatch, settings):
+        settings.XADMIN_APPS = []
+        manifest_path = _write_manifest(tmp_path / "runtime_pkg", {**BASE_MANIFEST, "backend": {"apps": []}})
+        _patch_app_configs(monkeypatch)
+        _patch_entry_points(monkeypatch, package_points=[("runtime-pkg", lambda: manifest_path)])
+
+        records = discover_package_records()
+
+        assert len(records) == 1
+        assert records[0].registered is None
+        assert package_dict(records[0])["registered"] is None
+
     def test_entry_point_accepts_string_and_callable(self, tmp_path, monkeypatch, settings):
         settings.XADMIN_APPS = []
         first = _write_manifest(tmp_path / "first", {**BASE_MANIFEST, "id": "first-pkg"})
@@ -391,6 +487,31 @@ class TestDiscoverPackageRecords:
         records = discover_package_records()
 
         assert [record.manifest.id for record in records] == ["valid-pkg"]
+
+    def test_entry_point_unexpected_exception_is_isolated_and_recorded(self, tmp_path, monkeypatch, settings):
+        settings.XADMIN_APPS = []
+        valid = _write_manifest(tmp_path / "valid", {**BASE_MANIFEST, "id": "valid-pkg"})
+
+        def raise_custom_error():
+            raise RuntimeError("broken provider config")
+
+        _patch_app_configs(monkeypatch)
+        _patch_entry_points(
+            monkeypatch,
+            package_points=[
+                ("boom-entry", raise_custom_error),
+                ("valid-pkg", lambda: valid),
+            ],
+        )
+
+        records = discover_package_records()
+
+        assert [record.manifest.id for record in records] == ["valid-pkg"]
+        failures = records.problems
+        assert len(failures) == 1
+        assert failures[0].code == "XADM-PKG-101"
+        assert "boom-entry" in failures[0].message
+        assert "broken provider config" in failures[0].message
 
     def test_entry_point_same_manifest_path_is_deduped(self, tmp_path, monkeypatch, settings):
         settings.XADMIN_APPS = []
@@ -488,15 +609,23 @@ class TestDiscoverPackageRecords:
 
         assert discover_package_records() == []
 
-    def test_broken_installed_v2_manifest_is_skipped(self, tmp_path, monkeypatch, settings):
+    def test_broken_installed_v2_manifest_is_skipped_with_failure_detail(self, tmp_path, monkeypatch, settings):
         settings.XADMIN_APPS = []
         app_dir = tmp_path / "broken_app"
         app_dir.mkdir()
-        (app_dir / "xadmin.json").write_text("{not json", encoding="utf-8")
+        broken_manifest = app_dir / "xadmin.json"
+        broken_manifest.write_text("{not json", encoding="utf-8")
         _patch_app_configs(monkeypatch, _app_config("broken_app", app_dir))
         _patch_entry_points(monkeypatch)
 
-        assert discover_package_records() == []
+        records = discover_package_records()
+
+        assert records == []
+        failures = records.problems
+        assert len(failures) == 1
+        assert failures[0].code == "XADM-PKG-101"
+        assert failures[0].path == str(broken_manifest)
+        assert str(broken_manifest) in failures[0].message
 
     def test_official_manifest_is_completed_with_unregistered_flag(self, tmp_path, monkeypatch, settings):
         """PROJECT_DIR/*/xadmin.json 补全未装配的官方包：仍可见但 registered=False。"""
@@ -564,3 +693,27 @@ class TestDiscoverPackageRecords:
         assert record.entry == "demo"
         assert record.manifest_path == str(manifest_path)
         assert record.registered is True
+
+
+def test_iter_removed_packages_is_lazy_iterator(monkeypatch, settings, tmp_path):
+    from common.core.package import removed
+
+    monkeypatch.setattr(removed, "removed_root", lambda: tmp_path / "missing")
+    iterator = removed.iter_removed_packages()
+
+    assert iter(iterator) is iterator
+    assert list(iterator) == []
+
+
+def test_duplicate_optional_frontend_package_reports_201():
+    first = _manifest("acme_a", frontend=FrontendDeclaration(package="@acme/ui", mode="bundled"))
+    second = _manifest("acme_b", frontend=FrontendDeclaration(package="@acme/ui", mode="bundled"))
+    problems = validate_package_registry([_record(first), _record(second)])
+    assert [p.code for p in problems] == ["XADM-PKG-201"]
+    assert "frontend.package 重复：@acme/ui" in problems[0].message
+
+    unset = [
+        _record(_manifest("acme_c", frontend=FrontendDeclaration(mode="bundled"))),
+        _record(_manifest("acme_d", frontend=FrontendDeclaration(mode="bundled"))),
+    ]
+    assert validate_package_registry(unset) == []

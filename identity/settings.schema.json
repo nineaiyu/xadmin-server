@@ -10,7 +10,8 @@
       "secret": false,
       "requiresRestart": false,
       "env": "ACCOUNT_EXPIRY_REMIND_DAYS",
-      "module": "core_auth"
+      "module": "core_auth",
+      "dottedKey": "identity.core_auth.account_expiry_remind_days"
     },
     {
       "key": "OAUTH_PROVIDERS",
@@ -21,7 +22,8 @@
       "secret": true,
       "requiresRestart": false,
       "env": "OAUTH_PROVIDERS",
-      "module": "core_auth"
+      "module": "core_auth",
+      "dottedKey": "identity.core_auth.oauth_providers"
     },
     {
       "key": "PAT_RATE_LIMIT",
@@ -32,7 +34,8 @@
       "secret": false,
       "requiresRestart": false,
       "env": "PAT_RATE_LIMIT",
-      "module": "core_open_credential"
+      "module": "core_open_credential",
+      "dottedKey": "identity.core_open_credential.pat_rate_limit"
     },
     {
       "key": "SCIM_DEFAULT_ROLE_CODE",
@@ -43,7 +46,8 @@
       "secret": false,
       "requiresRestart": false,
       "env": "SCIM_DEFAULT_ROLE_CODE",
-      "module": "scim"
+      "module": "scim",
+      "dottedKey": "identity.scim.scim_default_role_code"
     },
     {
       "key": "SCIM_ENABLED",
@@ -54,7 +58,8 @@
       "secret": false,
       "requiresRestart": false,
       "env": "SCIM_ENABLED",
-      "module": "scim"
+      "module": "scim",
+      "dottedKey": "identity.scim.scim_enabled"
     },
     {
       "key": "SCIM_RATE_LIMIT",
@@ -65,7 +70,8 @@
       "secret": false,
       "requiresRestart": false,
       "env": "SCIM_RATE_LIMIT",
-      "module": "scim"
+      "module": "scim",
+      "dottedKey": "identity.scim.scim_rate_limit"
     },
     {
       "key": "SCIM_TOKEN",
@@ -76,7 +82,8 @@
       "secret": true,
       "requiresRestart": false,
       "env": "SCIM_TOKEN",
-      "module": "scim"
+      "module": "scim",
+      "dottedKey": "identity.scim.scim_token"
     },
     {
       "key": "SENSITIVE_OPERATION_METHODS",
@@ -89,7 +96,8 @@
       "secret": false,
       "requiresRestart": false,
       "env": "SENSITIVE_OPERATION_METHODS",
-      "module": "core_auth"
+      "module": "core_auth",
+      "dottedKey": "identity.core_auth.sensitive_operation_methods"
     },
     {
       "key": "SENSITIVE_OPERATION_PATHS",
@@ -100,7 +108,8 @@
       "secret": false,
       "requiresRestart": false,
       "env": "SENSITIVE_OPERATION_PATHS",
-      "module": "core_auth"
+      "module": "core_auth",
+      "dottedKey": "identity.core_auth.sensitive_operation_paths"
     },
     {
       "key": "SESSION_ONLINE_TIMEOUT",
@@ -111,7 +120,8 @@
       "secret": false,
       "requiresRestart": false,
       "env": "SESSION_ONLINE_TIMEOUT",
-      "module": "core_auth"
+      "module": "core_auth",
+      "dottedKey": "identity.core_auth.session_online_timeout"
     },
     {
       "key": "USER_SESSION_RETENTION_DAYS",
@@ -122,7 +132,8 @@
       "secret": false,
       "requiresRestart": false,
       "env": "USER_SESSION_RETENTION_DAYS",
-      "module": "core_auth"
+      "module": "core_auth",
+      "dottedKey": "identity.core_auth.user_session_retention_days"
     }
   ]
 }

@@ -33,26 +33,42 @@ class ModuleOverrideData:
     updated_time: object = None
 
 
+@dataclass(frozen=True)
+class OverrideReadResult:
+    """覆盖行读取结果：区分「无行」与「读取失败」，失败不得被解析层缓存。"""
+
+    override: Any = None
+    failed: bool = False
+
+
 def _model() -> Any:
     return apps.get_model(MODEL_LABEL)
 
 
-def load_override() -> Any:
-    """读取后台覆盖行；无行或读取异常（表未建 / 数据库不可达）一律返回 None。"""
+def load_override_state() -> OverrideReadResult:
+    """读取后台覆盖行并保留失败标记；读取异常回退部署基线并告警（不缓存失败）。"""
 
     try:
         row = _model().objects.filter(key=OVERRIDE_KEY).first()
     except Exception as exc:  # noqa: BLE001 读不到覆盖行时回退部署基线，不阻断启动
         logger.warning("module override read failed, fallback to deployment config: %s", exc)
-        return None
+        return OverrideReadResult(failed=True)
     if row is None:
-        return None
-    return ModuleOverrideData(
-        preset=row.preset,
-        enable=tuple(row.enable or ()),
-        disable=tuple(row.disable or ()),
-        updated_time=row.updated_time,
+        return OverrideReadResult()
+    return OverrideReadResult(
+        override=ModuleOverrideData(
+            preset=row.preset,
+            enable=tuple(row.enable or ()),
+            disable=tuple(row.disable or ()),
+            updated_time=row.updated_time,
+        )
     )
+
+
+def load_override() -> Any:
+    """读取后台覆盖行；无行或读取异常（表未建 / 数据库不可达）一律返回 None。"""
+
+    return load_override_state().override
 
 
 def save_override(preset: Any, enable: Any = (), disable: Any = ()) -> Any:

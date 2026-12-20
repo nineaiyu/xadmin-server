@@ -125,6 +125,11 @@ class TestControlPlaneServices:
         assert get_installation("acme")["enabled"] is True
         assert update_installation("ghost", last_error="nope") is False
         assert get_installation("ghost") is None
+        # 运行中的已启用记录：失败信息不覆盖 last_error（失败通过返回值与审计传递）
+        before_error = get_installation("acme")["last_error"]
+        assert control.record_archive_install_failure("acme", "install failed") is False
+        assert get_installation("acme")["last_error"] == before_error
+        assert upsert_installation("acme", enabled=False) is not None
         assert control.record_archive_install_failure("acme", "install failed") is True
         assert get_installation("acme")["last_error"] == "install failed"
 
@@ -316,7 +321,7 @@ class TestInstallRecordsAndTrust:
     @pytest.mark.django_db
     def test_signed_archive_records_verified_trust_and_dynamic_resolver(self, tmp_path, monkeypatch):
         monkeypatch.delenv(POLICY_ENV, raising=False)
-        private, public_pem = _write_keypair(tmp_path)
+        private, public_pem = _write_keypair(tmp_path, prefix="release")
         keys_dir = tmp_path / "keys"
         keys_dir.mkdir()
         (keys_dir / "release.pub").write_bytes(public_pem)
@@ -330,6 +335,7 @@ class TestInstallRecordsAndTrust:
         assert row is not None
         assert row["trust_level"] == "verified"
         assert row["signature_algorithm"] == "ed25519"
+        assert row["signer_key_id"] == "release"
         assert len(row["artifact_sha256"]) == 64
         assert row["source"] == "runtime_archive"
 
@@ -360,6 +366,7 @@ class TestInstallRecordsAndTrust:
         assert row is not None
         assert row["trust_level"] == "unverified"
         assert row["signature_algorithm"] == ""
+        assert row["signer_key_id"] is None
         manifest = load_package_manifest(runtime_root / "acme_unsigned")
         assert host_trust_resolver().resolve(manifest) is TrustLevel.UNVERIFIED
         strict_policy = PermissionPolicy(
@@ -650,3 +657,101 @@ class TestPermissionGrantAtomicity:
         assert control.permission_generation == before_generation
         assert PackageLifecycleEvent.objects.filter(package_id="acme_atomic").count() == before_events
         assert not PackageLifecycleEvent.objects.filter(package_id="acme_atomic", action="revoke").exists()
+
+
+@pytest.mark.django_db
+class TestInstallRecordsSignerAndSyncScope:
+    def test_install_records_distinct_signer_key_ids(self, tmp_path, monkeypatch):
+        monkeypatch.delenv(POLICY_ENV, raising=False)
+        key_a, public_a = _write_keypair(tmp_path, "a")
+        key_b, public_b = _write_keypair(tmp_path, "b")
+        keys = tmp_path / "keys"
+        keys.mkdir()
+        (keys / "a.pub").write_bytes(public_a)
+        (keys / "b.pub").write_bytes(public_b)
+        archive_a = _archive(tmp_path / "pkg_a", "acme_a", signed_with=key_a)
+        archive_b = _archive(tmp_path / "pkg_b", "acme_b", signed_with=key_b)
+        host = RuntimePluginHost(tmp_path / "runtime")
+
+        assert host.install_archive(archive_a, trusted_keys=keys, policy="signed-only")["ok"] is True
+        assert host.install_archive(archive_b, trusted_keys=keys, policy="signed-only")["ok"] is True
+        row_a = get_installation("acme_a")
+        row_b = get_installation("acme_b")
+        assert row_a is not None and row_a["signer_key_id"] == "a"
+        assert row_b is not None and row_b["signer_key_id"] == "b"
+        assert row_a["signer_key_id"] != row_b["signer_key_id"]
+
+    def test_failed_install_does_not_write_last_error_to_enabled_record(self, tmp_path, monkeypatch):
+        monkeypatch.delenv(POLICY_ENV, raising=False)
+        key_a, public_a = _write_keypair(tmp_path, "a")
+        _key_b, public_b = _write_keypair(tmp_path, "b")
+        keys_a = tmp_path / "keys_a"
+        keys_a.mkdir()
+        (keys_a / "a.pub").write_bytes(public_a)
+        keys_b = tmp_path / "keys_b"
+        keys_b.mkdir()
+        (keys_b / "b.pub").write_bytes(public_b)
+        archive = _archive(tmp_path, "acme_active", signed_with=key_a)
+        host = RuntimePluginHost(tmp_path / "runtime")
+        installed = host.install_archive(archive, trusted_keys=keys_a, policy="signed-only", enable=True)
+        assert installed["ok"] is True, installed
+        assert get_installation("acme_active")["enabled"] is True
+
+        rejected = host.install_archive(archive, trusted_keys=keys_b, policy="signed-only")
+        assert rejected["ok"] is False
+        assert rejected["error"]
+        row = get_installation("acme_active")
+        assert row is not None
+        assert row["enabled"] is True
+        assert row["last_error"] == ""
+
+    def test_sync_installations_filters_by_root(self, tmp_path):
+        from devtools.services.plugin_archive_records import sync_installations
+
+        PackageInstallation.objects.create(package_id="pkg_a", version="1.0.0", path="/runtime-a/pkg_a", enabled=True)
+        PackageInstallation.objects.create(package_id="pkg_b", version="1.0.0", path="/runtime-b/pkg_b", enabled=True)
+
+        updated = sync_installations({"pkg_a"}, 7, {"pkg_a": "boom"}, root="/runtime-a", known_ids=set())
+
+        assert updated == 1
+        row_a = PackageInstallation.objects.get(package_id="pkg_a")
+        row_b = PackageInstallation.objects.get(package_id="pkg_b")
+        assert row_a.enabled is True
+        assert row_a.generation == 7
+        assert row_a.last_error == "boom"
+        assert row_b.generation == 0
+        assert row_b.last_error == ""
+        assert row_b.enabled is True
+
+
+@pytest.mark.django_db
+def test_blocking_codes_carry_duplicate_app_and_package_cycle_not_dead_202():
+    from devtools.services.plugin_runtime_host import _BLOCKING_CODES
+
+    assert "XADM-PKG-202" not in _BLOCKING_CODES
+    assert "XADM-PKG-208" in _BLOCKING_CODES
+    assert "XADM-PKG-213" in _BLOCKING_CODES
+    assert "XADM-PKG-207" in _BLOCKING_CODES
+
+
+@pytest.mark.django_db
+def test_dynamic_trust_resolver_caches_verified_ids_until_trust_change():
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    from devtools.services.plugin_trust_policy import DynamicTrustResolver, reset_trust_resolver_cache
+
+    upsert_installation("acme_trust", version="1.0.0", trust_level="verified")
+    reset_trust_resolver_cache()
+    resolver = DynamicTrustResolver()
+    with CaptureQueriesContext(connection) as first:
+        assert "acme_trust" in resolver.verified_ids
+        assert first.captured_queries
+    with CaptureQueriesContext(connection) as second:
+        assert "acme_trust" in resolver.verified_ids
+        assert resolver.resolve(SimpleNamespace(id="acme_trust")) is TrustLevel.VERIFIED
+    assert second.captured_queries == []
+
+    update_installation("acme_trust", trust_level="unverified")
+    assert "acme_trust" not in resolver.verified_ids
+    assert resolver.resolve(SimpleNamespace(id="acme_trust")) is TrustLevel.UNVERIFIED

@@ -10,7 +10,8 @@
       "secret": false,
       "requiresRestart": false,
       "env": "CHAT_HISTORY_DAYS",
-      "module": "chat"
+      "module": "chat",
+      "dottedKey": "message.chat.chat_history_days"
     },
     {
       "key": "PUSH_CHAT_MESSAGE",
@@ -21,7 +22,8 @@
       "secret": false,
       "requiresRestart": false,
       "env": "PUSH_CHAT_MESSAGE",
-      "module": "chat"
+      "module": "chat",
+      "dottedKey": "message.chat.push_chat_message"
     },
     {
       "key": "PUSH_MESSAGE_NOTICE",
@@ -32,7 +34,8 @@
       "secret": false,
       "requiresRestart": false,
       "env": "PUSH_MESSAGE_NOTICE",
-      "module": "chat"
+      "module": "chat",
+      "dottedKey": "message.chat.push_message_notice"
     }
   ]
 }

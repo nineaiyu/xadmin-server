@@ -1122,7 +1122,7 @@
           "status": {
             "allOf": [
               {
-                "$ref": "#/components/schemas/StatusC03Enum"
+                "$ref": "#/components/schemas/ApprovalInstanceStatusEnum"
               }
             ],
             "readOnly": true
@@ -1162,6 +1162,16 @@
           "updated_time"
         ],
         "type": "object"
+      },
+      "ApprovalInstanceStatusEnum": {
+        "description": "* `PENDING` - 待审批\n* `APPROVED` - 已通过\n* `REJECTED` - 已驳回\n* `CANCELLED` - 已撤回",
+        "enum": [
+          "PENDING",
+          "APPROVED",
+          "REJECTED",
+          "CANCELLED"
+        ],
+        "type": "string"
       },
       "ApprovalRequest": {
         "properties": {
@@ -3394,15 +3404,7 @@
         "type": "object"
       },
       "CategoryEnum": {
-        "description": "* `image` - 图片\n* `document` - 文档\n* `video` - 视频\n* `archive` - 压缩包\n* `other` - 其他",
-        "enum": [
-          "image",
-          "document",
-          "video",
-          "archive",
-          "other"
-        ],
-        "type": "string"
+        "enum": []
       },
       "ChangePassword": {
         "description": "改密载荷：字段少而语义特殊，改动前先读本说明。\n\n字段面只有 ``old_password`` + ``sure_password``：后者即**新密码**——前端表单的\n「新密码 / 确认密码」两栏在提交层只发一栏（确认栏仅用于本地一致性比对），\n后端字段名沿用了表单里的「确认」语义；改名会同时触碰两端契约，保持现状并以\n本说明消歧。",
@@ -5045,7 +5047,7 @@
           "status": {
             "allOf": [
               {
-                "$ref": "#/components/schemas/ExportRecordStatusEnum"
+                "$ref": "#/components/schemas/Status8dcEnum"
               }
             ],
             "readOnly": true
@@ -5076,17 +5078,6 @@
           "updated_time"
         ],
         "type": "object"
-      },
-      "ExportRecordStatusEnum": {
-        "description": "* `PENDING` - 等待中\n* `RUNNING` - 导出中\n* `SUCCESS` - 成功\n* `FAILURE` - 失败\n* `REVOKED` - 已撤回",
-        "enum": [
-          "PENDING",
-          "RUNNING",
-          "SUCCESS",
-          "FAILURE",
-          "REVOKED"
-        ],
-        "type": "string"
       },
       "FormDataDetail": {
         "description": "表单数据（管理端）详情：列表口径 + schema 快照 / 审批轨迹 / 流程实例号。",
@@ -5260,7 +5251,7 @@
         "type": "object"
       },
       "GenderEnum": {
-        "description": "* `0` - 未知\n* `1` - 男\n* `2` - 女",
+        "description": "* `0` - 未知\n* `1` - 男性\n* `2` - 女性",
         "enum": [
           0,
           1,
@@ -5446,7 +5437,7 @@
           "status": {
             "allOf": [
               {
-                "$ref": "#/components/schemas/ImportRecordStatusEnum"
+                "$ref": "#/components/schemas/Status8dcEnum"
               }
             ],
             "readOnly": true
@@ -5491,17 +5482,6 @@
           "updated_time"
         ],
         "type": "object"
-      },
-      "ImportRecordStatusEnum": {
-        "description": "* `PENDING` - 等待中\n* `RUNNING` - 导入中\n* `SUCCESS` - 成功\n* `FAILURE` - 失败\n* `REVOKED` - 已撤回",
-        "enum": [
-          "PENDING",
-          "RUNNING",
-          "SUCCESS",
-          "FAILURE",
-          "REVOKED"
-        ],
-        "type": "string"
       },
       "ImportTemplate": {
         "description": "导入列映射模板：mapping/options 形态清洗 + 共享模板仅超管可维护。\n\n``mapping`` 的目标字段合法性不在此处校验：字段随目标模型而定，解释权在\n导入链路的 ``packages/xadmin-common/common/core/import_mapping.build_field_index``（未知目标按未匹配处理）。",
@@ -5894,7 +5874,7 @@
         "type": "object"
       },
       "LeaveStatusEnum": {
-        "description": "* `DRAFT` - 草稿\n* `PENDING` - 审批中\n* `APPROVED` - 已通过\n* `REJECTED` - 已驳回\n* `CANCELLED` - 已撤回",
+        "description": "* `DRAFT` - 草稿\n* `PENDING` - 待审批\n* `APPROVED` - 已通过\n* `REJECTED` - 已驳回\n* `CANCELLED` - 已撤回",
         "enum": [
           "DRAFT",
           "PENDING",
@@ -14374,6 +14354,7 @@
             "type": "string"
           },
           "category": {
+            "description": "",
             "nullable": true,
             "oneOf": [
               {
@@ -17680,6 +17661,17 @@
         ],
         "type": "object"
       },
+      "Status8dcEnum": {
+        "description": "* `PENDING` - 等待中\n* `RUNNING` - 运行中\n* `SUCCESS` - 成功\n* `FAILURE` - 失败\n* `REVOKED` - 已撤回",
+        "enum": [
+          "PENDING",
+          "RUNNING",
+          "SUCCESS",
+          "FAILURE",
+          "REVOKED"
+        ],
+        "type": "string"
+      },
       "StatusC03Enum": {
         "description": "* `PENDING` - 待审批\n* `APPROVED` - 已通过\n* `REJECTED` - 已驳回\n* `EXPIRED` - 已过期\n* `CANCELLED` - 已撤回\n* `FAILED` - 校验失败",
         "enum": [
@@ -18029,7 +18021,7 @@
         "type": "object"
       },
       "TaskExecutionStatusEnum": {
-        "description": "* `PENDING` - 等待中\n* `RUNNING` - 执行中\n* `SUCCESS` - 成功\n* `FAILURE` - 失败\n* `REVOKED` - 已撤销",
+        "description": "* `PENDING` - 等待中\n* `RUNNING` - 运行中\n* `SUCCESS` - 成功\n* `FAILURE` - 失败\n* `REVOKED` - 已撤销",
         "enum": [
           "PENDING",
           "RUNNING",
@@ -18077,6 +18069,7 @@
             "type": "string"
           },
           "category": {
+            "description": "",
             "nullable": true,
             "oneOf": [
               {
@@ -40931,7 +40924,7 @@
     },
     "/api/dataset/reports/choices": {
       "get": {
-        "description": "投递渠道枚举\n\n结构元数据：值集单源在报表序列化器（内置四渠道 + 已登记插件渠道），前端不再手抄选项表\n\n与其它 choices 消费方同口径（``choices_dict`` 在响应顶层）；路径命中\n``^/api/.*choices$`` 结构元数据白名单，无需独立权限点。``im_notify_channels``\n显式下发 IM 子集，前端不再按「非 email」隐式推导。",
+        "description": "投递渠道枚举\n\n结构元数据：值集单源在报表序列化器（内置四渠道 + 已登记插件渠道），前端不再手抄选项表\n\n与其它 choices 消费方同口径（``choices_dict`` 在响应顶层）；路径命中\n``^/api/.*choices$`` 结构元数据白名单，无需独立权限点。``im_notify_channels``\n显式下发 IM 子集，前端不再按「非 email」隐式推导；``notify_channel_labels``\n下发各渠道展示名（插件 / 运行期自定义渠道取后端 label）。",
         "operationId": "api_dataset_reports_choices_retrieve",
         "responses": {
           "200": {
@@ -86105,6 +86098,9 @@
                               "enabled_count": {
                                 "type": "integer"
                               },
+                              "module_signature": {
+                                "type": "string"
+                              },
                               "modules": {
                                 "type": "object"
                               },
@@ -86218,6 +86214,9 @@
                     "enabled_count": {
                       "type": "integer"
                     },
+                    "module_signature": {
+                      "type": "string"
+                    },
                     "modules": {
                       "type": "object"
                     },
@@ -86278,6 +86277,9 @@
                     },
                     "enabled_count": {
                       "type": "integer"
+                    },
+                    "module_signature": {
+                      "type": "string"
                     },
                     "modules": {
                       "type": "object"
@@ -96995,6 +96997,46 @@
         ]
       }
     },
+    "/api/xadmin/plugins/routes": {
+      "get": {
+        "description": "运行时插件路由表\n\n只读返回进程内 runtime 路由表快照（pattern / methods / package / 鉴权与权限点），\n不加载插件、不改状态。",
+        "operationId": "api_xadmin_plugins_routes_retrieve",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "number"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requestId": {
+                      "type": "string"
+                    },
+                    "timestamp": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "CookieJWTAuthentication": []
+          }
+        ],
+        "tags": [
+          "PluginRuntimeViewSet"
+        ]
+      }
+    },
     "/api/xadmin/plugins/upgrade": {
       "post": {
         "description": "升级运行时插件\n\n``multipart/form-data`` 上传 ``file``（``.xadminpkg``，默认上限 20 MB）：\n覆盖落盘到 ``<root>/<package_id>/`` 并保留原启用状态；版本变化由管理器热更新，\n同版本重装触发热重载。",
@@ -97207,6 +97249,56 @@
       "post": {
         "description": "重载运行时插件\n\n热重载保留启用状态；未注册时先按磁盘清单同步注册，失败由管理器回滚旧版本。",
         "operationId": "api_xadmin_plugins_reload_create",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "number"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requestId": {
+                      "type": "string"
+                    },
+                    "timestamp": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "CookieJWTAuthentication": []
+          }
+        ],
+        "tags": [
+          "PluginRuntimeViewSet"
+        ]
+      }
+    },
+    "/api/xadmin/plugins/{id}/remove": {
+      "post": {
+        "description": "卸载运行时插件\n\n需请求体或查询参数 ``confirm`` 与 package id 精确一致（否则 409 / ``XADM-PKG-407``）；\n调用 ``RuntimePluginHost.remove_archive`` 删除目录 / 历史 / 启用意图 / 安装记录 / 制品。",
+        "operationId": "api_xadmin_plugins_remove_create",
         "parameters": [
           {
             "in": "path",

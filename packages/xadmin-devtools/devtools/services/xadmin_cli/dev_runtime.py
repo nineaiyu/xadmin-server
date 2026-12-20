@@ -44,6 +44,14 @@ RUNTIME_PASS_ENV_KEYS = (
 )
 
 
+def default_runtime_image() -> str:
+    """默认最小运行时镜像：与宿主版本对齐的 ``nineaiyu/xadmin-server:<宿主版本>``。"""
+
+    from devtools.services.xadmin_cli import dev_host
+
+    return f"{DEFAULT_RUNTIME_IMAGE_REPO}:{dev_host._host_version()}"
+
+
 def resolve_runtime_image(options: dict[str, Any] | None = None, env: Mapping[str, str] | None = None) -> str:
     """解析最小运行时镜像：显式参数 > 环境变量 > 默认镜像仓 + 宿主版本标签。"""
 
@@ -54,9 +62,7 @@ def resolve_runtime_image(options: dict[str, Any] | None = None, env: Mapping[st
     env_image = str(environ.get(RUNTIME_IMAGE_ENV) or "").strip()
     if env_image:
         return env_image
-    from devtools.services.xadmin_cli import dev_host
-
-    return f"{DEFAULT_RUNTIME_IMAGE_REPO}:{dev_host._host_version()}"
+    return default_runtime_image()
 
 
 def apply_host_repo_error(
@@ -64,14 +70,12 @@ def apply_host_repo_error(
     host_repo_error: str,
     steps: list[dict[str, Any]],
 ) -> list[Problem]:
-    """显式 ``--host-repo`` 未找到 manage.py 时补齐问题并把后续步骤标记为 skipped。"""
-
     if problems or not host_repo_error:
         return problems
     for step in steps:
         if step.get("name") != "workspace":
             step["status"] = "skipped"
-    return [Problem(code="XADM-PKG-409", message=host_repo_error)]
+    return [Problem(code="XADM-PKG-432", message=host_repo_error)]
 
 
 def should_use_minimal_runtime(manage_py: Path | None, env: Mapping[str, str] | None = None) -> bool:
@@ -102,8 +106,6 @@ def resolve_host_manage_py(options: dict[str, Any]) -> tuple[Path | None, str]:
 
 
 def docker_available() -> bool:
-    """Docker CLI 是否可用（守护进程不可用会在启动容器时转为结构化问题）。"""
-
     return shutil.which("docker") is not None
 
 
@@ -130,14 +132,6 @@ def _runtime_env_map(db_name: str, existing: str | None) -> dict[str, str]:
     if merged != "{}":
         env_map[dev_host.CONFIG_OVERRIDES_ENV] = merged
     return env_map
-
-
-def _exec_argv(name: str, *args: str) -> list[str]:
-    return ["docker", "exec", name, "python", *args]
-
-
-def _manage_argv(name: str, *args: str) -> list[str]:
-    return _exec_argv(name, "manage.py", *args)
 
 
 def build_runtime_plan(
@@ -175,13 +169,13 @@ def build_runtime_plan(
         argv.extend(["-e", key])
     argv.extend([image, RUNTIME_KEEPALIVE])
     commands: dict[str, list[str]] = {
-        "migrate": _manage_argv(name, "migrate", "--noinput"),
-        "load_init_json": _manage_argv(name, "load_init_json"),
-        "seed_demo_all": _manage_argv(name, "seed_demo_all"),
-        "serve": _manage_argv(name, "runserver", f"0.0.0.0:{port}", "--noreload"),
+        "migrate": dev_container.manage_argv(name, "migrate", "--noinput"),
+        "load_init_json": dev_container.manage_argv(name, "load_init_json"),
+        "seed_demo_all": dev_container.manage_argv(name, "seed_demo_all"),
+        "serve": dev_container.manage_argv(name, "runserver", f"0.0.0.0:{port}", "--noreload"),
     }
     if db_name:
-        commands["database"] = _exec_argv(name, "-c", DB_INIT_SCRIPT, db_name)
+        commands["database"] = dev_container.exec_argv(name, "-c", DB_INIT_SCRIPT, db_name)
     return {
         "enabled": True,
         "mode": "minimal-runtime",
@@ -381,7 +375,7 @@ def _run_container_steps(
         if result is None or result.returncode != 0:
             _mark_failure(steps, step_name)
             detail = error or _result_error(result)
-            return Problem(code="XADM-PKG-409", message=f"最小运行时执行 {step_name} 失败：{detail}")
+            return Problem(code="XADM-PKG-435", message=f"最小运行时执行 {step_name} 失败：{detail}")
         dev_host._set_status(steps, step_name, "ok")
     return None
 
@@ -409,7 +403,11 @@ def _serve_runtime(
         _mark_failure(steps, "serve")
         cleanup_runtime_container(plan)
         return _fail(
-            payload, Problem(code="XADM-PKG-409", message=f"启动最小运行时进程失败：{exc}"), stdout, stderr, json_output
+            payload,
+            Problem(code="XADM-PKG-436", message=f"启动最小运行时进程失败：{exc}"),
+            stdout,
+            stderr,
+            json_output,
         )
     dev_host._set_status(steps, "serve", "running")
     payload.update(
@@ -435,7 +433,7 @@ def _serve_runtime(
     cleanup_runtime_container(plan)
     if exit_code != 0:
         message = f"最小运行时进程退出码 {exit_code}：{shlex.join(command)}"
-        write_problem_line(stderr, Problem(code="XADM-PKG-409", message=message))
+        write_problem_line(stderr, Problem(code="XADM-PKG-436", message=message))
         return 1
     return 0
 
@@ -477,14 +475,14 @@ def run_minimal_runtime(
         return 0
     if not docker_available():
         _mark_failure(steps, _first_pending_step(steps))
-        problem = Problem(code="XADM-PKG-409", message=_docker_unavailable_message(image))
+        problem = Problem(code="XADM-PKG-433", message=_docker_unavailable_message(image))
         return _fail(payload, problem, stdout, stderr, json_output)
     started, error = start_runtime_container(plan)
     if not started:
         cleanup_runtime_container(plan)
         _mark_failure(steps, _first_pending_step(steps))
         message = f"启动最小运行时容器失败：{error}；{_runtime_hint(image, network)}"
-        return _fail(payload, Problem(code="XADM-PKG-409", message=message), stdout, stderr, json_output)
+        return _fail(payload, Problem(code="XADM-PKG-434", message=message), stdout, stderr, json_output)
     step_problem = _run_container_steps(plan, steps, db_name, with_demo)
     if step_problem is not None:
         cleanup_runtime_container(plan)

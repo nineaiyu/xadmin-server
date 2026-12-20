@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import shutil
+from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -99,20 +100,18 @@ def _load_tombstone_dir(directory: Path) -> RemovedPackage | None:
     )
 
 
-def iter_removed_packages() -> list[RemovedPackage]:
-    """列出全部墓碑记录（目录不存在 / 条目损坏时跳过，只读）。"""
+def iter_removed_packages() -> Iterator[RemovedPackage]:
+    """迭代全部墓碑记录（目录不存在 / 条目损坏时跳过，只读）。"""
 
     root = removed_root()
     if not root.is_dir():
-        return []
-    records: list[RemovedPackage] = []
+        return
     for entry in sorted(root.iterdir()):
         if not entry.is_dir():
             continue
         record = _load_tombstone_dir(entry)
         if record is not None:
-            records.append(record)
-    return records
+            yield record
 
 
 def find_removed_package(identifier: str) -> RemovedPackage | None:

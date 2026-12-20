@@ -69,7 +69,7 @@ def write_manifest_output(output: Path, data: dict[str, Any], package_id: str, *
 
     if output.exists() and not force:
         return Problem(
-            code="XADM-PKG-409",
+            code="XADM-PKG-421",
             message=f"输出路径已存在：{output}（确认覆盖请加 --force）",
             package=package_id,
             path=str(output),
@@ -326,7 +326,7 @@ def run_adopt(options: dict[str, Any]) -> CliResult:
     existing = info.app_dir / MANIFEST_FILENAME
     if existing.is_file() and not options.get("force"):
         problem = Problem(
-            code="XADM-PKG-409",
+            code="XADM-PKG-421",
             message=f"{info.app_dir} 已存在 {MANIFEST_FILENAME}（v2 清单，无需 adopt；确需生成草案请加 --force）",
             package=manifest.id,
             path=str(existing),

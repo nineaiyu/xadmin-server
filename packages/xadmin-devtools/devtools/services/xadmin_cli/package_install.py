@@ -17,7 +17,6 @@
 
 import io
 import json
-import re
 import shutil
 import subprocess
 import sys
@@ -25,7 +24,7 @@ from pathlib import Path
 from typing import Any
 
 from django.conf import settings
-from django.core.management import call_command
+from django.core.management import call_command, load_command_class
 from django.core.management.base import CommandError
 
 from common.core.package import (
@@ -45,22 +44,25 @@ from devtools.services.plugin_runtime_control import (
 )
 from devtools.services.plugin_runtime_store import problem_dict
 
-CONFIG_NAMES = ("config.yml", "config.yaml")
-# 权限点扫描输出形如「缺口 3 条 → 计划新增 3 个」（system/management/commands/sync_menu_permissions.py）
-GAP_RE = re.compile(r"缺口\s*(\d+)\s*条")
+from .package_config import find_default_config as find_config
+from .package_install_notice import (
+    UV_SYNC_NOTICE,
+    install_error_payload,
+    module_notice,
+    notice_lines,
+    restart_hint,
+    style_or_plain,
+)
+from .package_install_rerun import (
+    child_env,
+    missing_installed_apps,
+    rerun_guarded,
+    run_rerun_command,
+    self_command,
+    write_child_output,
+)
+
 OUTPUT_TAIL = 20
-RESTART_HINT = "docker restart xadmin-server xadmin-celery-worker xadmin-celery-heavy"
-
-
-class _PlainStyle:
-    """未传入 Django ``BaseCommand.style`` 时的无着色替代。"""
-
-    def __getattr__(self, name: str) -> Any:
-        return lambda text: text
-
-
-def _style_or_plain(style: Any) -> Any:
-    return style if style is not None else _PlainStyle()
 
 
 def install_command(root: Path) -> list[str]:
@@ -79,15 +81,13 @@ def _run_install(cmd: list[str]) -> tuple[int, str]:
     return result.returncode, f"{result.stdout}\n{result.stderr}"
 
 
-def find_config() -> Path | None:
-    """宿主用户配置（config.yml 优先于 config.yaml；缺失返回 None）。"""
+def permission_gap_count() -> int:
+    """直接取 ``sync_menu_permissions --dry-run`` 返回的结构化缺口数据（不解析中文输出文案）。"""
 
-    root = Path(settings.PROJECT_DIR)
-    for name in CONFIG_NAMES:
-        candidate = root / name
-        if candidate.is_file():
-            return candidate
-    return None
+    command = load_command_class("system", "sync_menu_permissions")
+    call_command(command, "--dry-run", stdout=io.StringIO())
+    summary = getattr(command, "summary", None)
+    return int(summary.get("permission_gaps", 0)) if isinstance(summary, dict) else 0
 
 
 class PackageInstallRunner:
@@ -97,21 +97,28 @@ class PackageInstallRunner:
         self.options = options
         self.stdout = stdout
         self.stderr = stderr
-        self.style = _style_or_plain(style)
+        self.style = style_or_plain(style)
         self.json_mode = bool(options.get("json_output"))
         self.steps: list[dict[str, str]] = []
         self.problems: list[dict[str, str]] = []
         self.failed = False
+        self.pending_restart = False
+        self.pending_apps: list[str] = []
+        self.handoff_code: int | None = None
+        self.modules_notice: dict[str, Any] | None = None
 
     # ------------------------------------------------------------------ 入口
 
     def run(self) -> int:
         manifest, manifest_path = self._prepare_manifest(str(self.options["target"]))
+        self.modules_notice = module_notice(manifest)
         self._say(self.style.MIGRATE_HEADING(f"[xadmin package install] {manifest.id} {manifest.version}"))
         self._say(f"  清单：{manifest_path}")
         self._say(f"  宿主：{settings.VERSION}（config.yml 的 XADMIN_APPS）")
 
         config_changed = self._run_steps(manifest, manifest_path)
+        if self.handoff_code is not None:
+            return self.handoff_code
         self._footer(manifest, config_changed)
         if self.json_mode:
             self._emit_json(manifest)
@@ -134,10 +141,53 @@ class PackageInstallRunner:
     def _run_steps_locked(self, manifest: PackageManifest, manifest_path: Path) -> bool:
         self._install_step(manifest, manifest_path)
         config_changed = self._enable_step(manifest)
+        if not self.options["dry_run"] and not self.options["no_enable"]:
+            pending = missing_installed_apps(self._apps(manifest))
+            if pending and self._handoff_rerun(pending):
+                return config_changed
+            if pending:
+                self._pending_restart_steps(manifest, pending)
+                return config_changed
         self._migrate_step(manifest)
         self._seed_step()
         self._doctor_step(manifest)
         return config_changed
+
+    def _handoff_rerun(self, pending: list[str]) -> bool:
+        """首次安装后 app 未进当前进程 INSTALLED_APPS：子进程续跑自身并透传输出 / 退出码。"""
+
+        if rerun_guarded():
+            return False
+        cmd = self_command(options=self.options)
+        if not cmd:
+            return False
+        self._say(f"  {', '.join(pending)} 尚未进入当前进程 INSTALLED_APPS，启动子进程续跑本命令")
+        try:
+            code, out, err = run_rerun_command(cmd, child_env())
+        except OSError as exc:
+            self._say(f"  ! 无法启动子进程续跑（{exc}）")
+            return False
+        write_child_output(self.stdout, self.stderr, out, err)
+        self.handoff_code = code
+        return True
+
+    def _pending_restart_steps(self, manifest: PackageManifest, pending: list[str]) -> None:
+        apps = self._apps(manifest)
+        reason = f"app {', '.join(pending)} 尚未进入当前进程 INSTALLED_APPS；重启宿主后重跑本命令"
+        self.pending_restart = True
+        self.pending_apps = list(pending)
+        self.failed = True
+        if not apps:
+            self._record("migrate", "skipped", "清单未声明 apps，无需迁移")
+        elif self.options["skip_migrate"]:
+            self._record("migrate", "skipped", "--skip-migrate：跳过迁移")
+        else:
+            self._record("migrate", "pending-restart", reason)
+        if self.options["skip_seeds"]:
+            self._record("seeds", "skipped", "--skip-seeds：跳过种子与权限点扫描")
+        else:
+            self._record("seeds", "pending-restart", reason)
+        self._record("selfcheck", "pending-restart", reason)
 
     # ------------------------------------------------------------------ 各步
 
@@ -284,9 +334,15 @@ class PackageInstallRunner:
             raise CommandError(
                 f"种子装载失败：{exc}\n  下一步：python manage.py load_init_json --check 查看 0 error 的结构问题"
             ) from exc
-        buffer = io.StringIO()
-        call_command("sync_menu_permissions", "--dry-run", stdout=buffer)
-        gaps = self._gap_count(buffer.getvalue())
+        try:
+            gaps = permission_gap_count()
+        except Exception as exc:  # noqa: BLE001 权限缺口扫描失败转为警告，不中断安装流程
+            self._record(
+                "seeds",
+                "warn",
+                f"权限点缺口扫描失败：{exc}\n  下一步：python manage.py sync_menu_permissions --dry-run 查看明细",
+            )
+            return
         if gaps:
             self._record(
                 "seeds",
@@ -323,10 +379,22 @@ class PackageInstallRunner:
     def _footer(self, manifest: PackageManifest, config_changed: bool) -> None:
         apps = self._apps(manifest)
         self._say("")
+        if self.pending_restart:
+            self._say(
+                self.style.WARNING(
+                    f"尚未完成（pending-restart）：app {', '.join(self.pending_apps)} 尚未进入当前进程 INSTALLED_APPS。"
+                    "请重启宿主进程后重跑本命令。"
+                )
+            )
+        hint = restart_hint()
         if config_changed:
-            self._say(f"重启进程使路由 / 迁移 / 种子生效：\n  {RESTART_HINT}")
+            self._say(f"重启进程使路由 / 迁移 / 种子生效：\n  {hint}")
         elif not self.options["dry_run"]:
-            self._say(f"若已改动插件代码，重启进程生效：\n  {RESTART_HINT}")
+            self._say(f"若已改动插件代码，重启进程生效：\n  {hint}")
+        if not self.options["dry_run"]:
+            for line in notice_lines(self.modules_notice):
+                self._say(self.style.WARNING(line))
+            self._say(UV_SYNC_NOTICE)
         labels = ", ".join(apps) or "（清单未声明 apps）"
         self._say(f"回滚：从 config.yml 的 XADMIN_APPS 移除 {labels}，再重启进程。")
         if apps:
@@ -336,7 +404,7 @@ class PackageInstallRunner:
             )
         else:
             self._say("      插件自有表与数据默认保留。")
-        warned = any(step["status"] in {"warn", "failed"} for step in self.steps)
+        warned = self.pending_restart or any(step["status"] in {"warn", "failed"} for step in self.steps)
         if warned:
             self._say(self.style.WARNING("流程完成（有警告，见上方）"))
         else:
@@ -374,7 +442,24 @@ class PackageInstallRunner:
             "steps": self.steps,
             "problems": self.problems,
             "ok": not self.failed,
+            "pending_restart": self.pending_restart,
+            "pending_apps": self.pending_apps,
+            "modules_notice": self.modules_notice,
+            "disabled_modules": [item["id"] for item in (self.modules_notice or {}).get("disabled", [])],
         }
+        self.stdout.write(json.dumps(payload, ensure_ascii=False, indent=2))
+
+    def emit_command_error(self, exc: CommandError) -> None:
+        """``--json`` 下命令失败也输出标准 JSON 载荷（``ok:false`` + ``error`` / ``problems``）。"""
+
+        payload = install_error_payload(
+            str(exc),
+            steps=self.steps,
+            pending_restart=self.pending_restart,
+            pending_apps=self.pending_apps,
+            modules_notice=self.modules_notice,
+        )
+        self._say(self.style.ERROR(str(exc)))
         self.stdout.write(json.dumps(payload, ensure_ascii=False, indent=2))
 
     # ------------------------------------------------------------------ 小工具
@@ -397,17 +482,19 @@ class PackageInstallRunner:
         return manifest_dir
 
     @staticmethod
-    def _gap_count(output: str) -> int:
-        match = GAP_RE.search(output)
-        return int(match.group(1)) if match else 0
-
-    @staticmethod
     def _tail(output: str) -> str:
         lines = [line for line in output.splitlines() if line.strip()]
         return "\n".join(lines[-OUTPUT_TAIL:])
 
 
 def run_package_install_command(options: dict[str, Any], stdout: Any, stderr: Any, style: Any = None) -> int:
-    """``xadmin package install`` 入口：返回退出码（清单/安装错误抛 ``CommandError``）。"""
+    """``xadmin package install`` 入口：返回退出码；``--json`` 下失败也输出 JSON 载荷。"""
 
-    return PackageInstallRunner(options, stdout, stderr, style=style).run()
+    runner = PackageInstallRunner(options, stdout, stderr, style=style)
+    try:
+        return runner.run()
+    except CommandError as exc:
+        if not runner.json_mode:
+            raise
+        runner.emit_command_error(exc)
+        return 1

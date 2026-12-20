@@ -8,9 +8,9 @@
   不写盘不删除；非 dry-run 必须提供 ``--backup <dir>`` 与精确匹配 ``manifest.id`` 的
   ``--confirm <package_id>``（否则 ``XADM-PKG-407``），先用 ``dumpdata`` 生成 fixture
   与带 sha256 的 ``.meta.json`` sidecar，再在事务内删除模型数据并写操作审计；
-  备份失败 ``408`` 不删除，删除失败回滚 ``409``。
-- ``restore``：校验备份文件存在且为 fixture JSON 列表（否则 ``408``），事务内
-  ``loaddata`` 恢复（失败回滚 ``409``），成功后写审计日志。
+  备份失败 ``408`` 不删除，删除失败回滚 ``425``。
+- ``restore``：校验备份文件存在且为 fixture JSON 列表、sidecar ``sha256`` 与备份内容一致
+  （否则 ``408``），事务内 ``loaddata`` 恢复（失败回滚 ``425``），成功后写审计日志。
 """
 
 from __future__ import annotations
@@ -194,7 +194,7 @@ def _execute_purge(
     raw_backup: str,
     options: dict[str, Any],
 ) -> CliResult:
-    """执行备份 → 事务删除 → 审计；失败按 408/409 返回且不丢备份。"""
+    """执行备份 → 事务删除 → 审计；失败按 408/425 返回且不丢备份。"""
 
     try:
         backup_file = _create_backup(raw_backup, manifest, installed_apps, models, tables, row_counts)
@@ -213,9 +213,9 @@ def _execute_purge(
     backup_path = str(backup_file)
     try:
         deleted_rows = _delete_models(models)
-    except Exception as exc:  # noqa: BLE001 删除失败已回滚，统一转 XADM-PKG-409 并保留备份
+    except Exception as exc:  # noqa: BLE001 删除失败已回滚，统一转 XADM-PKG-425 并保留备份
         message = f"删除包数据失败（已回滚，备份保留）：{exc}"
-        problem = Problem(code="XADM-PKG-409", message=message, package=manifest.id, path=backup_path)
+        problem = Problem(code="XADM-PKG-425", message=message, package=manifest.id, path=backup_path)
         return purge_failure(
             package_id=manifest.id,
             dry_run=False,
@@ -353,6 +353,29 @@ def _read_backup_meta(backup_file: Path) -> dict[str, Any]:
     return meta if isinstance(meta, dict) else {}
 
 
+def _verify_backup_checksum(backup_file: Path, backup_raw: str) -> Problem | None:
+    """按 sidecar 的 sha256 校验备份内容；sidecar 缺失 / 无 sha256 时跳过校验（兼容旧备份）。"""
+
+    meta = _read_backup_meta(backup_file)
+    expected = str(meta.get("sha256") or "").strip().lower()
+    if not expected:
+        return None
+    try:
+        actual = hashlib.sha256(backup_file.read_bytes()).hexdigest()
+    except OSError as exc:
+        return Problem(code="XADM-PKG-408", message=f"读取备份文件失败：{exc}", path=backup_raw)
+    if actual != expected:
+        return Problem(
+            code="XADM-PKG-408",
+            message=(
+                f"备份文件 sha256 校验失败：sidecar 记录 {expected}，实际 {actual}；"
+                "备份可能被篡改或损坏，请停止恢复并重新执行 purge 生成备份"
+            ),
+            path=backup_raw,
+        )
+    return None
+
+
 def run_package_restore_command(options: dict[str, Any]) -> CliResult:
     """``xadmin package restore <backup_file>``：事务内从 purge 备份 fixture 恢复数据。"""
 
@@ -365,6 +388,10 @@ def run_package_restore_command(options: dict[str, Any]) -> CliResult:
             path=raw_backup,
         )
         return restore_failure(raw_backup, problem)
+
+    checksum_problem = _verify_backup_checksum(backup_path, raw_backup)
+    if checksum_problem is not None:
+        return restore_failure(raw_backup, checksum_problem)
 
     try:
         content: Any = json.loads(backup_path.read_text(encoding="utf-8"))
@@ -383,8 +410,8 @@ def run_package_restore_command(options: dict[str, Any]) -> CliResult:
         if content:
             with transaction.atomic():
                 call_command("loaddata", str(backup_path), verbosity=0)
-    except Exception as exc:  # noqa: BLE001 装载失败已回滚，统一转 XADM-PKG-409
-        problem = Problem(code="XADM-PKG-409", message=f"恢复备份失败（已回滚）：{exc}", path=raw_backup)
+    except Exception as exc:  # noqa: BLE001 装载失败已回滚，统一转 XADM-PKG-425
+        problem = Problem(code="XADM-PKG-425", message=f"恢复备份失败（已回滚）：{exc}", path=raw_backup)
         return restore_failure(raw_backup, problem)
 
     meta = _read_backup_meta(backup_path)

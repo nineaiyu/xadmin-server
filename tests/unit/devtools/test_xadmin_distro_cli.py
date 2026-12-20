@@ -151,9 +151,9 @@ def test_build_writes_stable_lock_and_rejects_overwrite(tmp_path, module_config)
     payload = json.loads(stdout)
     assert payload["ok"] is False
     assert payload["output"] is None
-    assert payload["problems"][0]["code"] == "XADM-PKG-404"
+    assert payload["problems"][0]["code"] == "XADM-PKG-421"
     assert target.read_bytes() == original
-    assert "XADM-PKG-404" in stderr
+    assert "XADM-PKG-421" in stderr
 
     code, stdout, _stderr = _run("distro", "build", "--preset", "full", "--output", str(target), "--force", "--json")
     assert code == 0
@@ -214,7 +214,7 @@ def _mutate_modules(lock):
         (_mutate_modules, "modules.enabled"),
     ],
 )
-def test_verify_detects_drift_with_405(tmp_path, module_config, mutator, marker):
+def test_verify_detects_drift_with_438(tmp_path, module_config, mutator, marker):
     module_config(preset="full")
     target, _built = _build_lock(tmp_path, "--preset", "core")
     lock = json.loads(target.read_text(encoding="utf-8"))
@@ -228,8 +228,8 @@ def test_verify_detects_drift_with_405(tmp_path, module_config, mutator, marker)
     assert payload["lock"] == lock
     assert payload["drift"]
     assert any(marker in item for item in payload["drift"])
-    assert payload["problems"][0]["code"] == "XADM-PKG-405"
-    assert "XADM-PKG-405" in stderr
+    assert payload["problems"][0]["code"] == "XADM-PKG-438"
+    assert "XADM-PKG-438" in stderr
     assert any(marker in line for line in stderr.splitlines())
 
 

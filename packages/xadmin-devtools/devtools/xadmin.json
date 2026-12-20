@@ -28,14 +28,10 @@
       ],
       "permissions": [],
       "routes": [
-        "^/api/system/codegen",
-        "^/api/xadmin/plugins",
-        "^/api/xadmin/extensions-admin",
-        "^/api/xadmin/extensions/",
-        "^/api/xadmin-ext/"
+        "^/api/system/codegen"
       ],
       "ws": [],
-      "note": "只裁剪页面与 HTTP 端点（含代码生成方案与运行时插件管理）；generate_crud 等 CLI 生成器不受影响",
+      "note": "只裁剪代码生成页面与 HTTP 端点（generate_crud 等 CLI 生成器不受影响）；运行时插件宿主与扩展管理端点归属 plugin_runtime 模块（standard 等级），停用 devtools 不再连带停掉宿主",
       "owner": "devtools",
       "frontend": {
         "views": [
@@ -48,6 +44,25 @@
           "codegen"
         ]
       }
+    },
+    {
+      "id": "plugin_runtime",
+      "name": "运行时插件宿主",
+      "level": "standard",
+      "depends": [
+        "core_rbac"
+      ],
+      "menus": [],
+      "permissions": [],
+      "routes": [
+        "^/api/xadmin/plugins",
+        "^/api/xadmin/extensions-admin",
+        "^/api/xadmin/extensions/",
+        "^/api/xadmin-ext/"
+      ],
+      "ws": [],
+      "note": "运行时插件宿主、扩展管理 API、公开扩展资产与运行时扩展路由（standard 预设默认开启）；停用后已启用/已装的运行时插件不会加载，需在 config.yml 或后台模块管理页恢复并重启进程",
+      "owner": "devtools"
     }
   ],
   "backend": {
@@ -61,7 +76,6 @@
     "order": 150
   },
   "frontend": {
-    "package": "@xadmin-io/devtools-ui",
     "mode": "bundled",
     "i18n": "",
     "contributions": "",

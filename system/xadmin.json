@@ -138,7 +138,11 @@
       ],
       "ws": [],
       "note": "",
-      "owner": "system"
+      "owner": "system",
+      "impactTables": [
+        "global_search",
+        "search"
+      ]
     }
   ],
   "backend": {
@@ -153,7 +157,6 @@
     "order": 50
   },
   "frontend": {
-    "package": "@xadmin-io/system-ui",
     "mode": "bundled",
     "i18n": "",
     "contributions": "",

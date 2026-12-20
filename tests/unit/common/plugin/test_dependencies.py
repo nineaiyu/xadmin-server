@@ -220,6 +220,9 @@ class TestProblems:
 
 
 class TestCycles:
+    def test_package_cycle_code_is_213(self):
+        assert CODE_CYCLE == "XADM-PKG-213"
+
     def test_two_node_cycle_reported_and_stripped(self):
         manifests = [_pkg("a", requires=["b"]), _pkg("b", requires=["a"])]
         resolution = resolve_plugin_order(manifests)

@@ -33,6 +33,8 @@ class TestSystemModuleApi:
         assert data["total"] == len(all_module_specs())
         assert data["enabled_count"] == len(all_module_specs())
         assert data["disabled"] == []
+        assert len(data["module_signature"]) == 16
+        assert all(ch in "0123456789abcdef" for ch in data["module_signature"])
         assert "MODULE_PRESET: full" in data["config_snippet"]
         assert data["docs"]
 
@@ -64,6 +66,15 @@ class TestSystemModuleApi:
         """无该权限点的普通用户不可见模块清单（菜单权限链 fail-closed）。"""
         api_client.force_authenticate(user=normal_user)
         assert api_client.get("/api/system/modules").status_code == 403
+
+    def test_module_signature_tracks_effective_enabled_set(self, auth_client, module_config):
+        module_config(preset="full")
+        full_sig = auth_client.get("/api/system/modules").json()["data"]["module_signature"]
+        assert len(full_sig) == 16
+        module_config(disable=["chat"])
+        disabled_sig = auth_client.get("/api/system/modules").json()["data"]["module_signature"]
+        assert len(disabled_sig) == 16
+        assert disabled_sig != full_sig
 
 
 class TestSystemModuleWriteApi:

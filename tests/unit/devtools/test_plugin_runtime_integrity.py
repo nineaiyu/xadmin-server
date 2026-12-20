@@ -266,3 +266,21 @@ class TestIntegrityUnavailable:
         relaxed = verify_installations(["acme_int"], root, fail_closed=False)
         assert relaxed["acme_int"].status == "skipped" and relaxed["acme_int"].ok is True
         assert integrity_status_map(["acme_int"], root, fail_closed=False) == {"acme_int": "skipped"}
+
+
+@pytest.mark.django_db
+def test_bytecode_cache_is_ignored_by_integrity_scan(tmp_path):
+    archive = _archive(tmp_path)
+    root = tmp_path / "runtime"
+    host = RuntimePluginHost(root)
+    assert host.install_archive(archive, enable=True)["ok"] is True
+
+    cache_dir = root / "acme_int" / "__pycache__"
+    cache_dir.mkdir()
+    (cache_dir / "plugin.cpython-314.pyc").write_bytes(b"bytecode")
+    (root / "acme_int" / "helper.pyc").write_bytes(b"bytecode")
+
+    assert host.verify_installation("acme_int")["ok"] is True
+
+    (root / "acme_int" / "extra.py").write_text("VALUE = 1\n", encoding="utf-8")
+    assert host.verify_installation("acme_int")["ok"] is False

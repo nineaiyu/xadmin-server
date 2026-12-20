@@ -5,7 +5,9 @@
 流程：``verify_archive``（条目安全 / 校验和 / sbom / 清单 / 可选 Ed25519 签名）→
 临时目录解包（``files/`` 路径防穿越）→ 清单宿主 / SDK 兼容校验 → 原子替换
 ``<root>/<package_id>/``（旧目录移入 ``<root>/.history/<package_id>/`` 供回滚），
-落位后记录安装记录（信任等级 / 签名算法 / 归档 sha256）。问题码沿用统一包协议。
+落位后记录安装记录（信任等级 / 签名算法 / 签发者 keyId / 归档 sha256）。
+DB 控制面写锁之外再取 ``<root>/.control-plane/install-<id>.lock`` 文件锁，保证文件状态
+后端下的跨进程安装互斥。问题码沿用统一包协议。
 """
 
 from __future__ import annotations
@@ -13,7 +15,6 @@ from __future__ import annotations
 import tempfile
 from collections.abc import Mapping
 from contextlib import ExitStack
-from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -21,17 +22,11 @@ from common.core.package import Problem
 from common.core.plugin.lifecycle import PluginState
 from common.utils import get_logger
 from devtools.services import trust_store
-from devtools.services.plugin_artifact_store import (
-    DEFAULT_ARTIFACT_KEEP_COUNT,
-    prune_package_artifacts,
-    store_package_artifact,
-)
 from devtools.services.plugin_control_plane import (
     _record_archive_audit,
     archive_install_metadata,
     get_installation,
     record_archive_install,
-    record_archive_install_failure,
 )
 from devtools.services.plugin_runtime_activation import bump_control_generation
 from devtools.services.plugin_runtime_control import (
@@ -39,10 +34,21 @@ from devtools.services.plugin_runtime_control import (
     control_plane_lock,
     control_plane_problem,
 )
+from devtools.services.plugin_runtime_lease import archive_install_file_lock
 from devtools.services.plugin_runtime_store import problem_dict, read_state_for, safe_problem, write_state_for
 
+from .plugin_runtime_actor import with_actor
+from .plugin_runtime_archive_io import (
+    ArchiveInstallResult as ArchiveInstallResult,
+)
 from .plugin_runtime_archive_io import (
     cleanup_dir as _cleanup_dir,
+)
+from .plugin_runtime_archive_io import (
+    fail_archive as _fail,
+)
+from .plugin_runtime_archive_io import (
+    prune_archive_artifacts as _prune_archive_artifacts,
 )
 from .plugin_runtime_archive_io import (
     read_archive_members as _read_archive_members,
@@ -51,7 +57,14 @@ from .plugin_runtime_archive_io import (
     replace_target as _replace_target,
 )
 from .plugin_runtime_archive_io import (
+    rollback_backend,
     target_conflict,
+)
+from .plugin_runtime_archive_io import (
+    store_archive_artifact as _store_archive_artifact,
+)
+from .plugin_runtime_archive_io import (
+    success_archive_result as _success_result,
 )
 from .plugin_runtime_archive_io import (
     validate_extracted as _validate_extracted,
@@ -74,86 +87,96 @@ logger = get_logger(__name__)
 TrustedKeysArg = Mapping[str, Any] | str | Path | None
 
 
-@dataclass(frozen=True)
-class ArchiveInstallResult:
-    """归档安装结果（``ok=False`` 时 ``problems`` 给出问题码与说明）。"""
+def _enter_install_locks(
+    stack: ExitStack, base: Path, package_id: str, archive_text: str
+) -> tuple[bool, list[Problem]]:
+    """进入控制面写锁 + 跨进程文件锁；成功返回 ``(True, [])``，失败返回 ``(False, problems)``。"""
 
-    ok: bool
-    package_id: str = ""
-    version: str = ""
-    previous_version: str = ""
-    path: str = ""
-    problems: tuple[Problem, ...] = ()
-    trust_level: str = "unverified"
-    artifact_sha256: str = ""
-    signature_algorithm: str = ""
-    frontend: bool = False
-    frontend_id: str = ""
-    frontend_version: str = ""
-    extensions_dir: str = ""
+    try:
+        stack.enter_context(control_plane_lock(owner=f"install:{package_id}"))
+        stack.enter_context(archive_install_file_lock(base, package_id))
+    except ControlPlaneBusyError as exc:
+        return False, [control_plane_problem(exc, package_id)]
+    except OSError as exc:
+        return False, [Problem(code="XADM-PKG-409", message=f"获取安装互斥锁失败：{exc}", path=archive_text)]
+    return True, []
 
 
-def _fail(
-    problems: list[Problem], package_id: str = "", version: str = "", archive_path: str = ""
-) -> ArchiveInstallResult:
-    for index, problem in enumerate(problems):
-        if not problem.path and archive_path:
-            problems[index] = Problem(
-                code=problem.code,
-                message=problem.message,
-                package=problem.package or package_id,
-                module=problem.module,
-                path=archive_path,
-            )
-    if package_id and problems:
-        record_archive_install_failure(package_id, "；".join(item.message for item in problems))
-    return ArchiveInstallResult(
-        ok=False,
-        package_id=package_id,
-        version=version,
-        path="",
-        problems=tuple(problems),
-    )
+def _create_staging_dir(base: Path, archive_text: str) -> tuple[Path | None, Problem | None]:
+    """创建运行时根与安装临时目录；失败返回结构化问题。"""
+
+    try:
+        base.mkdir(parents=True, exist_ok=True)
+        return Path(tempfile.mkdtemp(prefix=".install-", dir=str(base))), None
+    except OSError as exc:
+        return None, Problem(code="XADM-PKG-409", message=f"创建临时目录失败：{exc}", path=archive_text)
 
 
-def _persist_archive_artifact(package_id: str, version: str, sha256: str, archive: Path) -> None:
-    """归档落位成功后写入制品库并清理更早制品（保留最近 2 个，失败仅告警，不改变安装结果）。"""
-
-    stored = store_package_artifact(package_id, version, sha256, archive)
-    if stored is None:
-        logger.warning(
-            "归档制品未写入控制面制品库（可能超过大小上限或数据库不可用）：package=%s version=%s",
-            package_id,
-            version,
-        )
-        return
-    pruned = prune_package_artifacts(package_id, sha256, keep_count=DEFAULT_ARTIFACT_KEEP_COUNT)
-    if pruned:
-        logger.info("清理旧插件制品完成：package=%s removed=%s", package_id, pruned)
-
-
-def _success_result(
+def _store_and_install_frontend(
     package_id: str,
     version: str,
     target_dir: Path,
-    metadata: dict[str, str],
+    backup: Path | None,
+    archive: Path,
+    metadata: dict[str, Any],
     frontend: FrontendArchive,
-    previous_version: str = "",
-) -> ArchiveInstallResult:
-    return ArchiveInstallResult(
-        ok=True,
-        package_id=package_id,
-        version=version,
-        previous_version=previous_version,
-        path=str(target_dir),
-        trust_level=metadata["trust_level"],
-        artifact_sha256=metadata["artifact_sha256"],
-        signature_algorithm=metadata["signature_algorithm"],
-        frontend=frontend.temp_dir is not None,
-        frontend_id=frontend.extension_id,
-        frontend_version=frontend.version,
-        extensions_dir=frontend.extensions_dir,
+    *,
+    record_installation: bool,
+    extensions_dir: str | Path | None,
+    archive_text: str,
+) -> tuple[FrontendArchive, list[Problem]]:
+    """写入制品锚点并联动安装前端扩展；任一失败回滚后端目录并返回问题."""
+
+    artifact_sha = metadata["artifact_sha256"]
+    artifact_was_present = False
+    if record_installation:
+        from devtools.services.plugin_artifact_store import (
+            delete_package_artifacts,
+            get_package_artifact_record,
+        )
+
+        artifact_was_present = get_package_artifact_record(package_id, artifact_sha) is not None
+        artifact_problem = _store_archive_artifact(package_id, version, artifact_sha, archive)
+        if artifact_problem is not None:
+            rollback_backend(target_dir, backup)
+            return frontend, [artifact_problem]
+    updated, frontend_problems = install_archive_frontend(
+        frontend, extensions_dir=extensions_dir, target_dir=target_dir, backup=backup
     )
+    if frontend_problems:
+        if record_installation and not artifact_was_present:
+            delete_package_artifacts(package_id, artifact_sha)
+        return updated, frontend_problems
+    return updated, []
+
+
+def _record_archived_installation(
+    package_id: str,
+    version: str,
+    target_dir: Path,
+    metadata: dict[str, Any],
+    frontend: FrontendArchive,
+    record_installation: bool,
+) -> str:
+    """写安装记录并清理旧制品，返回替换前版本（供前端失败恢复启用态的收敛参考）."""
+
+    installed_before = get_installation(package_id)
+    previous_version = str(installed_before.get("version") or "") if installed_before else ""
+    if record_installation:
+        record_archive_install(
+            package_id,
+            version,
+            str(target_dir),
+            trust_level=metadata["trust_level"],
+            signature_algorithm=metadata["signature_algorithm"],
+            signer_key_id=metadata.get("signer_key_id"),
+            artifact_sha256=metadata["artifact_sha256"],
+            frontend_id=frontend.extension_id,
+            frontend_version=frontend.version,
+            extensions_dir=frontend.extensions_dir,
+        )
+        _prune_archive_artifacts(package_id, metadata["artifact_sha256"])
+    return previous_version
 
 
 def install_archive_files(
@@ -170,7 +193,8 @@ def install_archive_files(
     """校验并解包归档到 ``<root>/<package_id>/``（不触碰状态文件与运行时管理器）。
 
     验签优先用 ``key_path``；否则用 ``trusted_keys``（缺省读可信公钥目录）。
-    ``policy`` 缺省读 ``XADMIN_PACKAGE_SIGNATURE_POLICY``（未设置时 ``allow-unsigned``）。
+    ``policy`` 缺省读 ``XADMIN_PACKAGE_SIGNATURE_POLICY``（按环境变量 → 同名 settings →
+    pytest / ``DEBUG`` 为 ``allow-unsigned`` → 生产与独立脚本 ``signed-only`` 解析）。
     归档含 ``frontend/`` 时，先校验前端扩展再落位后端，随后安装前端扩展；
     前端安装失败时把后端目录回滚到安装前状态。
     ``record_installation=False`` 用于多节点远端拉取：只落位代码与前端扩展，
@@ -197,19 +221,15 @@ def install_archive_files(
     members, read_problem = _read_archive_members(archive)
     if members is None:
         return _fail([read_problem] if read_problem else [], verified.package_id, verified.version, archive_text)
+    base = Path(root)
     with ExitStack() as stack:
-        try:
-            stack.enter_context(control_plane_lock(owner=f"install:{verified.package_id}"))
-        except ControlPlaneBusyError as exc:
-            problem = control_plane_problem(exc, verified.package_id)
-            return _fail([problem], verified.package_id, verified.version, archive_text)
-        base = Path(root)
-        try:
-            base.mkdir(parents=True, exist_ok=True)
-            temp_root = Path(tempfile.mkdtemp(prefix=".install-", dir=str(base)))
-        except OSError as exc:
+        locked, lock_problems = _enter_install_locks(stack, base, verified.package_id, archive_text)
+        if not locked:
+            return _fail(lock_problems, verified.package_id, verified.version, archive_text)
+        temp_root, staging_problem = _create_staging_dir(base, archive_text)
+        if temp_root is None or staging_problem is not None:
             return _fail(
-                [Problem(code="XADM-PKG-409", message=f"创建临时目录失败：{exc}", path=str(base))],
+                [staging_problem] if staging_problem is not None else [],
                 verified.package_id,
                 verified.version,
                 archive_text,
@@ -236,26 +256,23 @@ def install_archive_files(
             swap_problem, backup = _replace_target(temp_root, target_dir, base, package_id, archive_text)
             if swap_problem is not None:
                 return _fail([swap_problem], package_id, version, archive_text)
-            frontend, frontend_problems = install_archive_frontend(
-                frontend, extensions_dir=extensions_dir, target_dir=target_dir, backup=backup
+            frontend, frontend_problems = _store_and_install_frontend(
+                package_id,
+                version,
+                target_dir,
+                backup,
+                archive,
+                metadata,
+                frontend,
+                record_installation=record_installation,
+                extensions_dir=extensions_dir,
+                archive_text=archive_text,
             )
             if frontend_problems:
                 return _fail(frontend_problems, package_id, version, archive_text)
-            installed_before = get_installation(package_id)
-            previous_version = str(installed_before.get("version") or "") if installed_before else ""
-            if record_installation:
-                record_archive_install(
-                    package_id,
-                    version,
-                    str(target_dir),
-                    trust_level=metadata["trust_level"],
-                    signature_algorithm=metadata["signature_algorithm"],
-                    artifact_sha256=metadata["artifact_sha256"],
-                    frontend_id=frontend.extension_id,
-                    frontend_version=frontend.version,
-                    extensions_dir=frontend.extensions_dir,
-                )
-                _persist_archive_artifact(package_id, version, metadata["artifact_sha256"], archive)
+            previous_version = _record_archived_installation(
+                package_id, version, target_dir, metadata, frontend, record_installation
+            )
             return _success_result(package_id, version, target_dir, metadata, frontend, previous_version)
         finally:
             if temp_root.exists():
@@ -279,7 +296,7 @@ class RuntimeArchiveMixin:
         _activation_checked: dict[str, int]
         _activated_ids: set[str]
 
-        def sync(self) -> dict[str, Any]: ...
+        def sync(self, *, actor: Any = None) -> dict[str, Any]: ...
 
         def _list_plugins_locked(self) -> list[dict[str, Any]]: ...
 
@@ -308,7 +325,11 @@ class RuntimeArchiveMixin:
             "frontend": result.frontend,
             "frontend_id": result.frontend_id,
             "frontend_version": result.frontend_version,
+            "frontend_trust": result.frontend_trust,
+            "frontend_trusted": result.frontend_trusted,
+            "frontend_signer": result.frontend_signer,
             "extensions_dir": result.extensions_dir,
+            "signer_key_id": result.signer_key_id,
             "enabled": plugin["enabled"] if plugin is not None else False,
             "plugin": plugin,
             "error": error or plugin_error or (problem.message if problem is not None else ""),
@@ -323,6 +344,7 @@ class RuntimeArchiveMixin:
         previous_status: Any,
         previous_version: str,
         new_version: str,
+        actor: Any = None,
     ) -> Problem | None:
         status = self._manager.get(package_id)
         if status is None or previous_status is None or previous_version != new_version:
@@ -330,7 +352,7 @@ class RuntimeArchiveMixin:
         if status.state is not PluginState.ENABLED:
             return None
         try:
-            self._manager.reload(package_id)
+            self._manager.reload(package_id, **with_actor(actor))
         except Exception as exc:  # noqa: BLE001 替换源码后重载失败转问题记录
             return safe_problem(package_id, exc)
         return None
@@ -346,6 +368,7 @@ class RuntimeArchiveMixin:
         trusted_keys: TrustedKeysArg = None,
         policy: str | None = None,
         extensions_dir: str | Path | None = None,
+        actor: Any = None,
     ) -> dict[str, Any]:
         action = "upgrade" if upgrade else "install"
         result = install_archive_files(
@@ -365,7 +388,7 @@ class RuntimeArchiveMixin:
                 ok=False,
             )
             payload["problems"] = [problem_dict(item) for item in result.problems]
-            _record_archive_audit(action, result, payload)
+            _record_archive_audit(action, result, payload, actor=actor)
             return payload
         package_id = result.package_id
         previous_status = self._manager.get(package_id)
@@ -377,7 +400,7 @@ class RuntimeArchiveMixin:
             except Exception as exc:  # noqa: BLE001 状态写入失败统一转 XADM-PKG-409
                 problem = Problem(code="XADM-PKG-409", message=f"写入状态失败：{exc}", package=package_id)
                 payload = self._archive_payload_locked(action, result, problem=problem, ok=False)
-                _record_archive_audit(action, result, payload)
+                _record_archive_audit(action, result, payload, actor=actor)
                 return payload
         version_changed = bool(previous_version) and result.version != previous_version
         if version_changed and (upgrade or overwrite):
@@ -386,10 +409,12 @@ class RuntimeArchiveMixin:
             self._activated_ids.discard(package_id)
         self._force_integrity_promote.add(package_id)
         try:
-            payload = self.sync()
+            payload = self.sync(actor=actor)
         finally:
             self._force_integrity_promote.discard(package_id)
-        reload_error = self._refresh_after_replace_locked(package_id, previous_status, previous_version, result.version)
+        reload_error = self._refresh_after_replace_locked(
+            package_id, previous_status, previous_version, result.version, actor=actor
+        )
         plugin = next((item for item in payload["plugins"] if item["id"] == package_id), None)
         failed = reload_error is not None or plugin is None or bool(plugin["error"])
         if failed and enable and package_id not in previous_enabled:
@@ -398,7 +423,7 @@ class RuntimeArchiveMixin:
             except Exception:  # noqa: BLE001 回滚状态失败仅忽略
                 pass
             try:
-                self.sync()
+                self.sync(actor=actor)
             except Exception:  # noqa: BLE001 回滚后的状态对账失败仅记录
                 pass
         if reload_error is not None:
@@ -412,7 +437,7 @@ class RuntimeArchiveMixin:
             error=reload_error.message if reload_error is not None else "",
             ok=not failed,
         )
-        _record_archive_audit(action, result, payload)
+        _record_archive_audit(action, result, payload, actor=actor)
         return payload
 
     def install_archive(
@@ -425,6 +450,7 @@ class RuntimeArchiveMixin:
         trusted_keys: TrustedKeysArg = None,
         policy: str | None = None,
         extensions_dir: str | Path | None = None,
+        actor: Any = None,
     ) -> dict[str, Any]:
         """校验并安装 ``.xadminpkg`` 到 ``<root>/<package_id>/``；``enable=True`` 时同时启用。"""
 
@@ -439,6 +465,7 @@ class RuntimeArchiveMixin:
                 trusted_keys=trusted_keys,
                 policy=policy,
                 extensions_dir=extensions_dir,
+                actor=actor,
             )
 
     def upgrade_archive(
@@ -450,6 +477,7 @@ class RuntimeArchiveMixin:
         trusted_keys: TrustedKeysArg = None,
         policy: str | None = None,
         extensions_dir: str | Path | None = None,
+        actor: Any = None,
     ) -> dict[str, Any]:
         """升级归档：覆盖落盘并保留原启用状态，触发管理器热更新 / 重载。"""
 
@@ -464,4 +492,5 @@ class RuntimeArchiveMixin:
                 trusted_keys=trusted_keys,
                 policy=policy,
                 extensions_dir=extensions_dir,
+                actor=actor,
             )

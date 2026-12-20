@@ -2,19 +2,18 @@
 # -*- coding:utf-8 -*-
 """Plugin Template Fullstack 运行时入口：``plugin.py`` 生命周期回调示例。
 
-宿主 ``PluginRuntimeManager`` 按约定加载本模块，在权限作用域与沙箱内调用：
-``register(ctx)``（启用时装配）/ ``on_load`` / ``on_enable`` / ``on_disable`` / ``on_unload``。
-清单已声明最小权限（service.register / extension.register / event.subscribe）与默认沙箱声明。
+清单默认 ``sandbox.mode="subprocess"``（安全默认）：宿主在持久子进程 worker 中加载本模块，
+不提供 ``ctx``；``on_enable`` 内通过 ``xadmin_host`` 宿主代理登记受控能力（清单已声明
+``extension.register`` / ``event.subscribe``，宿主按权限校验执行）。
+需要 ``ctx.provide_service`` 等进程内能力的受信插件可用 ``xadmin package create
+--trusted-inprocess``（或等价环境变量 ``XADMIN_PACKAGE_TRUSTED_INPROCESS=1``）生成 inprocess 版本。
 """
 
 from typing import Any
 
+import xadmin_host
+
 VALUE = "v1"
-
-
-def greet(name: str = "world") -> str:
-    """示例服务：返回当前版本问候语（修改 VALUE 后 reload 可热更新）。"""
-    return f"{VALUE}: {name}"
 
 
 def search(query: str, context: Any = None) -> list[dict[str, Any]]:
@@ -22,23 +21,24 @@ def search(query: str, context: Any = None) -> list[dict[str, Any]]:
     return [{"title": "Plugin Template Fullstack", "value": f"{VALUE}:{query}"}]
 
 
-def register(ctx: Any) -> None:
-    """启用时装配：登记示例服务与扩展点贡献。"""
-    ctx.provide_service("plugin_template_fullstack.greeter", lambda: greet, lifetime="singleton", replace=True)
-    ctx.register_extension("core.search.provider", "plugin_template_fullstack.search", search, priority=0, replace=True)
-
-
-def on_load(ctx: Any) -> None:
+def on_load(ctx: Any = None) -> None:
     """模块加载完成回调。"""
 
 
-def on_enable(ctx: Any) -> None:
-    """插件启用回调（register 之后调用）。"""
+def on_enable(ctx: Any = None) -> None:
+    """插件启用回调：经宿主代理登记搜索扩展点贡献（权限 extension.register）。"""
+    xadmin_host.register_extension(
+        "core.search.provider",
+        "plugin_template_fullstack.search",
+        "search",
+        priority=0,
+        replace=True,
+    )
 
 
-def on_disable(ctx: Any) -> None:
-    """插件禁用回调（撤销注册之前调用）。"""
+def on_disable(ctx: Any = None) -> None:
+    """插件禁用回调（宿主按上下文自动撤销贡献）。"""
 
 
-def on_unload(ctx: Any) -> None:
+def on_unload(ctx: Any = None) -> None:
     """插件卸载回调。"""

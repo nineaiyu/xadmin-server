@@ -2,8 +2,7 @@
 # -*- coding:utf-8 -*-
 """进程内运行时插件托管宿主（发现 / 同步 / 启停 / 热重载 / 归档安装 / 文件轮询）.
 
-以 :class:`common.core.plugin.lifecycle.PluginRuntimeManager` 为基础，把一个目录下的
-运行时插件（每个子目录含 ``xadmin.json`` + 可选 ``plugin.py``）托管进当前进程：
+以 :class:`common.core.plugin.lifecycle.PluginRuntimeManager` 为基础，把一个目录下的运行时插件（每个子目录含 ``xadmin.json`` + 可选 ``plugin.py``）托管进当前进程：
 
 - **根目录**：环境变量 ``XADMIN_PLUGIN_RUNTIME_DIR``，否则 ``<PROJECT_DIR>/plugins_runtime``；
 - **状态文件** ``<root>/.runtime-state.json``：只保存启用意图 ``{"enabled": [...]}``，
@@ -82,15 +81,16 @@ from devtools.services.plugin_trust_policy import default_runtime_manager
 
 logger = get_logger(__name__)
 
-#: 阻止插件进入 sync 的依赖 / 兼容问题码（缺失依赖、环、宿主或 SDK 不兼容、声明非法等）
+#: 阻止进入 sync 的问题码：208=app label 跨包重复，213=package 环，207=模块环；202=模块重复不在本路径。
 _BLOCKING_CODES = frozenset(
     {
         "XADM-PKG-103",
         "XADM-PKG-201",
-        "XADM-PKG-202",
         "XADM-PKG-203",
         "XADM-PKG-206",
         "XADM-PKG-207",
+        "XADM-PKG-208",
+        "XADM-PKG-213",
     }
 )
 #: 启动期轮询默认间隔（秒）
@@ -154,6 +154,8 @@ class RuntimePluginHost(
         self._installation_tracking: bool | None = None
         self._lock = threading.RLock()
         self._applied_generation = 0
+        self._applied_permission_generation = 0
+        self._control_readable: bool | None = None
         self._applied_permission_generations: dict[str, int] = {}
         self._force_integrity_promote: set[str] = set()
         self._manifests: dict[str, PackageManifest] = {}
@@ -213,6 +215,12 @@ class RuntimePluginHost(
 
         return self._applied_generation
 
+    @property
+    def applied_permission_generation(self) -> int:
+        """最近一次 ``sync()`` 应用的控制面权限代次（控制面不可读时恒为 0）。"""
+
+        return self._applied_permission_generation
+
     def _enabled_ids_locked(self) -> set[str]:
         """按状态后端读取启用插件 id 集合（DB 后端单次批量查询，避免逐插件查询）。"""
 
@@ -223,9 +231,12 @@ class RuntimePluginHost(
         return set(read_state(self._root)["enabled"])
 
     def _permission_generations_locked(self) -> dict[str, int] | None:
-        """读取各包最新权限代次（仅 DB 后端；读取失败返回 ``None`` 表示本轮跳过授权对账）."""
+        """读取各包最新权限代次（控制面可读时；读取失败返回 ``None`` 表示本轮跳过授权对账）.
 
-        if self.state_backend != BACKEND_DB:
+        授权始终走 DB 控制面，因此文件后端在数据库可达时同样按包对账权限代次。
+        """
+
+        if self.state_backend != BACKEND_DB and not self._control_plane_readable_locked():
             return {}
         from devtools.services.plugin_runtime_control import db_permission_generations
 
@@ -260,7 +271,7 @@ class RuntimePluginHost(
             item for item in self._resolution_problems if item.package == package_id and item.code in _BLOCKING_CODES
         ]
 
-    def _deactivate_locked(self, package_id: str) -> None:
+    def _deactivate_locked(self, package_id: str, *, actor: Any = None) -> None:
         status = self._manager.get(package_id)
         was_enabled = status is not None and status.state is PluginState.ENABLED
         self._release_activation_locked(package_id)
@@ -272,7 +283,7 @@ class RuntimePluginHost(
         disable_error: Exception | None = None
         if state is PluginState.ENABLED:
             try:
-                self._manager.disable(package_id)
+                self._manager.disable(package_id, **({"actor": actor} if actor is not None else {}))
             except Exception as exc:  # noqa: BLE001 记录停用失败后仍继续卸载，避免旧上下文残留
                 disable_error = exc
                 logger.warning("停用运行时插件失败（继续卸载）：package=%s error=%s", package_id, str(exc))
@@ -280,26 +291,28 @@ class RuntimePluginHost(
             status = self._manager.get(package_id)
             state = status.state if status is not None else state
         if disable_error is not None or state in (PluginState.LOADED, PluginState.DISABLED, PluginState.FAILED):
-            self._manager.unload(package_id)
+            self._manager.unload(package_id, **({"actor": actor} if actor is not None else {}))
         if disable_error is not None:
             raise disable_error
 
-    def _sync_plugin_locked(self, package_id: str, manifest: PackageManifest, *, enabled: bool) -> None:
+    def _sync_plugin_locked(
+        self, package_id: str, manifest: PackageManifest, *, enabled: bool, actor: Any = None
+    ) -> None:
         status = self._manager.get(package_id)
         if status is None:
             self._manager.register(manifest, metadata={"runtime_root": str(self._root)})
         elif status.version != manifest.version or not _same_path(status.path, manifest.root):
-            self._manager.update(package_id, manifest)
+            self._manager.update(package_id, manifest, **({"actor": actor} if actor is not None else {}))
         status = self._manager.get(package_id)
         if not enabled:
-            self._deactivate_locked(package_id)
+            self._deactivate_locked(package_id, actor=actor)
             return
         state = status.state if status is not None else PluginState.DISCOVERED
         if state is PluginState.ENABLED:
             return
         if state is PluginState.FAILED:
-            self._manager.load(package_id)
-        self._manager.enable(package_id)
+            self._manager.load(package_id, **({"actor": actor} if actor is not None else {}))
+        self._manager.enable(package_id, **({"actor": actor} if actor is not None else {}))
 
     def _reconcile_tracking_locked(self) -> None:
         """收敛进程内激活 / 权限代次跟踪：只保留仍在清单且实际处于 ENABLED 的包."""
@@ -316,7 +329,7 @@ class RuntimePluginHost(
             if package_id not in self._manifests or status is None or status.state is not PluginState.ENABLED:
                 self._activated_ids.discard(package_id)
 
-    def _remove_missing_locked(self) -> list[str]:
+    def _remove_missing_locked(self, *, actor: Any = None) -> list[str]:
         removed: list[str] = []
         for package_id in sorted(self._manager.status_map()):
             if package_id in self._manifests:
@@ -324,7 +337,7 @@ class RuntimePluginHost(
             self._release_activation_locked(package_id)
             self._reset_activation_best_effort(package_id)
             try:
-                self._manager.remove(package_id)
+                self._manager.remove(package_id, **({"actor": actor} if actor is not None else {}))
                 removed.append(package_id)
                 self._cleanup_removed_plugin_artifacts_locked(package_id)
             except Exception as exc:  # noqa: BLE001 移除已删除插件失败隔离，继续其余插件
@@ -367,12 +380,13 @@ class RuntimePluginHost(
             "migrated_from_file": bool(self._state_import.get("migrated", False)),
         }
 
-    def sync(self) -> dict[str, Any]:
+    def sync(self, *, actor: Any = None) -> dict[str, Any]:
         """按依赖顺序对账管理器与状态后端，返回 JSON 友好摘要（含 ``generation``）。
 
         归档安装包在加载前复核本地目录完整性（strict 不通过则停用并跳过加载）；
         授权 / 撤销只提升按包的权限代次：仅对权限代次变化且已启用的包执行热重载，
         不递增激活代次、不重复执行 ``on_activate``，也不全量重载无关包。
+        ``sync()`` 结束时记录本进程已应用的控制面全局 / 权限代次，供 watcher 判断是否落后。
         """
 
         with self._lock:
@@ -382,9 +396,11 @@ class RuntimePluginHost(
             state, generation = self._read_state_payload_locked()
             enabled_ids = set(state["enabled"])
             activation_generations = state.get("activation_generations") or {}
+            # 先读控制面权限代次再读各包权限代次：若两者之间有新授权提交，下一轮 watcher 仍会看到领先并再收敛一次
+            control = self._control_generations_locked()
             permission_generations = self._permission_generations_locked()
             integrity_reports = self._integrity_reports_locked()
-            removed = self._remove_missing_locked()
+            removed = self._remove_missing_locked(actor=actor)
             to_activate: list[tuple[str, int]] = []
             reloaded: list[str] = []
             permission_reload_failed: list[str] = []
@@ -403,7 +419,7 @@ class RuntimePluginHost(
                 was_enabled = existing_status is not None and existing_status.state is PluginState.ENABLED
                 if self._blocking_problems(package_id):
                     try:
-                        self._deactivate_locked(package_id)
+                        self._deactivate_locked(package_id, actor=actor)
                     except Exception as exc:  # noqa: BLE001 依赖不满足时停用失败隔离，继续其余插件
                         logger.warning("停用存在依赖问题的运行时插件失败：%s error=%s", package_id, str(exc))
                         self._record_watch_failure(f"deactivate {package_id}: {exc}")
@@ -420,7 +436,7 @@ class RuntimePluginHost(
                         self._applied_permission_generations[package_id] = permission_generation
                     continue
                 try:
-                    self._sync_plugin_locked(package_id, manifest, enabled=package_id in enabled_ids)
+                    self._sync_plugin_locked(package_id, manifest, enabled=package_id in enabled_ids, actor=actor)
                 except Exception as exc:  # noqa: BLE001 单个插件同步失败隔离，不影响其他插件
                     self._handle_sync_failure_locked(
                         package_id,
@@ -438,7 +454,7 @@ class RuntimePluginHost(
                         reloaded.append(package_id)
                     else:
                         try:
-                            self._manager.reload(package_id)
+                            self._manager.reload(package_id, **({"actor": actor} if actor is not None else {}))
                             reloaded.append(package_id)
                         except Exception as exc:  # noqa: BLE001 权限变化重载失败隔离，继续其余插件
                             self._handle_permission_reload_failure_locked(
@@ -466,6 +482,8 @@ class RuntimePluginHost(
             payload["reloaded"] = reloaded
             payload["permission_reload_failed"] = list(permission_reload_failed)
             self._applied_generation = generation
+            if control is not None:
+                self._applied_permission_generation = control[1]
             self._watch_stats["syncs"] = int(self._watch_stats["syncs"]) + 1
             return payload
 

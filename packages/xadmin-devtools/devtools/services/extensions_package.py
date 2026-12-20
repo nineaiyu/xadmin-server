@@ -37,6 +37,13 @@ from devtools.services.extensions_trust import (
     signature_status,
 )
 
+#: 内层清单未通过签名策略时的处置提示（统一归档安装与打包共用口径）
+FRONTEND_SIGN_HINT = (
+    "请用 xadmin-ext --sign-key 签名内层 xadmin.extension.json 并确保公钥在 "
+    "<extensions_dir>/trusted_keys/（即 <BASE_DIR>/extensions/trusted_keys/），或显式设置 "
+    "XADMIN_PACKAGE_SIGNATURE_POLICY=allow-unsigned（仅开发）"
+)
+
 #: 产物清单允许出现的顶层字段（与前端构建脚本的 MANIFEST_FIELDS 对齐）
 MANIFEST_FIELDS = frozenset(
     {"schemaVersion", "id", "name", "version", "host", "sdk", "entry", "styles", "locales", "files", "signature"}

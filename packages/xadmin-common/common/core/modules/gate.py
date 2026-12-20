@@ -17,11 +17,31 @@ from .specs import MENU_TYPE_DIRECTORY, MENU_TYPE_PERMISSION
 logger = get_logger(__name__)
 
 
-@lru_cache(maxsize=1)
+_disabled_specs_cache: tuple[Any, ...] | None = None
+
+
 def _disabled_specs() -> tuple[Any, ...]:
+    """当前停用模块声明（仅缓存成功解析结果；覆盖行读取失败回退基线时不缓存）。"""
+
+    global _disabled_specs_cache
+    if _disabled_specs_cache is not None:
+        return _disabled_specs_cache
+    from . import registry
+
     resolution = resolve_modules()
     index = module_index()
-    return tuple(index[mid] for mid in sorted(resolution.disabled))
+    specs = tuple(index[mid] for mid in sorted(resolution.disabled))
+    if registry._RESOLUTION_CACHE is not None:
+        _disabled_specs_cache = specs
+    return specs
+
+
+def _clear_disabled_specs_cache() -> None:
+    global _disabled_specs_cache
+    _disabled_specs_cache = None
+
+
+_disabled_specs.cache_clear = _clear_disabled_specs_cache  # type: ignore[attr-defined]
 
 
 @lru_cache(maxsize=1)
@@ -122,23 +142,45 @@ def disabled_permission_prefixes() -> tuple[Any, ...]:
     return permission_prefixes_of(_disabled_specs())
 
 
-@lru_cache(maxsize=1)
+_disabled_menu_pks_cache: frozenset[Any] | None = None
+
+
+def _menu_rows_for_filter() -> list[Any]:
+    """读取菜单过滤所需的最小行快照（属性访问式契约引用，把模型加载推迟到调用期）。"""
+
+    return list(contracts.Menu.objects.values_list("pk", "parent_id", "menu_type", "name", "path"))
+
+
 def _disabled_menu_pks_uncached() -> frozenset[Any]:
+    """停用模块需隐藏的菜单主键；读取失败向上抛出（调用方 fail-closed，且失败不缓存）。"""
+
+    global _disabled_menu_pks_cache
+    if _disabled_menu_pks_cache is not None:
+        return _disabled_menu_pks_cache
     if not _disabled_specs():
-        return frozenset()
+        _disabled_menu_pks_cache = frozenset()
+        return _disabled_menu_pks_cache
     try:
         # 属性访问式契约引用：本模块在 settings 加载期被 config 消费（早于应用注册表就绪），
-        # from-import 会在导入期触发模型加载；经模块命名空间访问把加载推迟到调用期，
-        # 迁移期/空库等场景仍按下方 except 退化为不裁剪
-        rows = list(contracts.Menu.objects.values_list("pk", "parent_id", "menu_type", "name", "path"))
-    except Exception as exc:  # noqa: BLE001 迁移期/空库等场景下裁剪退化为不裁剪
-        logger.warning("module menu filter skipped: %s", exc)
-        return frozenset()
+        # from-import 会在导入期触发模型加载；经模块命名空间访问把加载推迟到调用期
+        rows = _menu_rows_for_filter()
+    except Exception as exc:  # noqa: BLE001 菜单过滤读取失败必须 fail-closed，且不缓存失败
+        logger.warning("module menu filter read failed (fail-closed, retry next request): %s", exc)
+        raise
 
     hidden = compute_hidden_menu_pks(rows)
     if hidden:
         logger.info("module menu filter: %s menus hidden", len(hidden))
+    _disabled_menu_pks_cache = hidden
     return hidden
+
+
+def _clear_disabled_menu_pks_cache() -> None:
+    global _disabled_menu_pks_cache
+    _disabled_menu_pks_cache = None
+
+
+_disabled_menu_pks_uncached.cache_clear = _clear_disabled_menu_pks_cache  # type: ignore[attr-defined]
 
 
 def _disabled_menu_pks() -> frozenset[Any]:
@@ -200,17 +242,20 @@ def compute_hidden_menu_pks(rows: Any, names: Any = None, prefixes: Any = None) 
 
 
 def filter_menu_queryset(queryset: Any) -> Any:
-    """剔除禁用模块的菜单行（含权限点行）；无禁用模块时原样返回。"""
+    """剔除禁用模块的菜单行（含权限点行）；无禁用模块时原样返回。
+
+    读取或查询异常一律 fail-closed（返回空集，宁可少显示也不泄露停用模块菜单），
+    且失败结果不缓存，下次请求重试。
+    """
 
     resolution = resolve_modules()
     if resolution.is_full:
         return queryset
-    hidden = _disabled_menu_pks()
-    prefixes = disabled_permission_prefixes()
-    if not hidden and not prefixes:
-        return queryset
     try:
-        # 显式逐条 OR（不使用空 Q 起步：空 Q 参与 OR 的语义在 SQL 层不稳妥）
+        hidden = _disabled_menu_pks()
+        prefixes = disabled_permission_prefixes()
+        if not hidden and not prefixes:
+            return queryset
         conditions = []
         if hidden:
             conditions.append(Q(pk__in=tuple(hidden)))

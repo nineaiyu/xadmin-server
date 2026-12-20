@@ -9,7 +9,8 @@ import json
 import pytest
 from django.core.management import call_command
 
-from devtools.services.xadmin_cli import dev_container, dev_host, dev_host_db
+from devtools.services.xadmin_cli import dev_container, dev_host, dev_host_db, dev_runtime
+from devtools.services.xadmin_cli.dev_container import default_container_image
 
 
 def _run(*args: str):
@@ -85,7 +86,10 @@ def test_dev_up_container_dry_run_plans_argv_mounts_env_network(tmp_path, monkey
     payload = json.loads(stdout)
     container = payload["container"]
     assert container["enabled"] is True
-    assert container["image"] == "xadmin-server:latest"
+    expected_image = default_container_image()
+    assert expected_image == dev_runtime.resolve_runtime_image({})
+    assert expected_image.startswith("nineaiyu/xadmin-server:")
+    assert container["image"] == expected_image
     assert container["name"] == f"xadmin-dev-{dev_host.derive_db_name(root.resolve())[-8:]}"
     assert container["network"] == "xadmin-server_net"
     argv = container["argv"]
@@ -102,7 +106,7 @@ def test_dev_up_container_dry_run_plans_argv_mounts_env_network(tmp_path, monkey
     assert env["XADMIN_PROCESS_ROLE"] == "web"
     assert env["DB_DATABASE"] == "xadmin_dev_verify"
     assert json.loads(env["XADMIN_CONFIG_OVERRIDES"])["DB_DATABASE"] == "xadmin_dev_verify"
-    assert argv[-4:] == ["xadmin-server:latest", "runserver", "0.0.0.0:18995", "--noreload"]
+    assert argv[-4:] == [expected_image, "runserver", "0.0.0.0:18995", "--noreload"]
     assert payload["command"] == argv
     assert payload["url"] == "http://127.0.0.1:18995/"
     assert "--container" in payload["next_steps"][0]
@@ -222,7 +226,7 @@ def test_dev_up_container_serve_spawns_docker_and_stops_on_interrupt(tmp_path, m
     assert command[0] == "docker"
     assert command[1:3] == ["run", "--rm"]
     assert "18995:18995" in command
-    assert command[-4:] == ["xadmin-server:latest", "runserver", "0.0.0.0:18995", "--noreload"]
+    assert command[-4:] == [default_container_image(), "runserver", "0.0.0.0:18995", "--noreload"]
     assert spawned["cwd"] == str(manage_py.parent)
     assert process.terminated is False
     name = f"xadmin-dev-{dev_host.derive_db_name(root.resolve())[-8:]}"
@@ -232,7 +236,7 @@ def test_dev_up_container_serve_spawns_docker_and_stops_on_interrupt(tmp_path, m
     assert payload["serving"] is True
     assert payload["url"] == "http://127.0.0.1:18995/"
     assert payload["container"]["name"] == name
-    assert payload["container"]["image"] == "xadmin-server:latest"
+    assert payload["container"]["image"] == default_container_image()
     statuses = {step["name"]: step["status"] for step in payload["steps"]}
     assert statuses["serve"] == "running"
 
@@ -278,12 +282,12 @@ def test_dev_up_container_missing_docker_cli_returns_structured_problem(tmp_path
     assert code == 1
     payload = json.loads(stdout)
     assert payload["ok"] is False
-    assert payload["problems"][0]["code"] == "XADM-PKG-409"
+    assert payload["problems"][0]["code"] == "XADM-PKG-433"
     assert "docker CLI" in payload["problems"][0]["message"]
     assert "DOCKER_HOST" in payload["problems"][0]["message"]
     statuses = {step["name"]: step["status"] for step in payload["steps"]}
     assert statuses["serve"] == "error"
-    assert "XADM-PKG-409" in stderr
+    assert "XADM-PKG-433" in stderr
 
 
 def test_dev_up_container_start_failure_returns_structured_problem(tmp_path, monkeypatch):
@@ -304,10 +308,10 @@ def test_dev_up_container_start_failure_returns_structured_problem(tmp_path, mon
     assert code == 1
     payload = json.loads(stdout)
     assert payload["ok"] is False
-    assert payload["problems"][0]["code"] == "XADM-PKG-409"
+    assert payload["problems"][0]["code"] == "XADM-PKG-434"
     assert "启动容器失败" in payload["problems"][0]["message"]
     assert "DOCKER_HOST" in payload["problems"][0]["message"]
-    assert "XADM-PKG-409" in stderr
+    assert "XADM-PKG-434" in stderr
 
 
 def test_dev_up_container_nonzero_exit_returns_one(tmp_path, monkeypatch):
@@ -325,7 +329,7 @@ def test_dev_up_container_nonzero_exit_returns_one(tmp_path, monkeypatch):
 
     assert code == 1
     assert "容器进程退出码 2" in stderr
-    assert "XADM-PKG-409" in stderr
+    assert "XADM-PKG-436" in stderr
 
 
 def test_dev_up_container_missing_manage_py_reports_problem(tmp_path, monkeypatch):
@@ -342,10 +346,10 @@ def test_dev_up_container_missing_manage_py_reports_problem(tmp_path, monkeypatc
     assert code == 1
     payload = json.loads(stdout)
     assert payload["ok"] is False
-    assert payload["problems"][0]["code"] == "XADM-PKG-409"
+    assert payload["problems"][0]["code"] == "XADM-PKG-432"
     assert "manage.py" in payload["problems"][0]["message"]
     assert spawned == []
-    assert "XADM-PKG-409" in stderr
+    assert "XADM-PKG-432" in stderr
 
 
 def test_dev_clean_requires_matching_confirm(tmp_path, monkeypatch):
@@ -480,9 +484,9 @@ def test_dev_clean_drop_error_returns_problem(tmp_path, monkeypatch):
     payload = json.loads(stdout)
     assert payload["ok"] is False
     assert payload["database"] == "xadmin_dev_verify"
-    assert payload["problems"][0]["code"] == "XADM-PKG-409"
+    assert payload["problems"][0]["code"] == "XADM-PKG-431"
     assert "boom" in payload["problems"][0]["message"]
-    assert "XADM-PKG-409" in stderr
+    assert "XADM-PKG-431" in stderr
 
 
 def test_dev_clean_invalid_db_name_rejected(tmp_path, monkeypatch):
@@ -501,9 +505,9 @@ def test_dev_clean_invalid_db_name_rejected(tmp_path, monkeypatch):
     assert code == 1
     payload = json.loads(stdout)
     assert payload["ok"] is False
-    assert payload["problems"][0]["code"] == "XADM-PKG-409"
+    assert payload["problems"][0]["code"] == "XADM-PKG-430"
     assert calls == []
-    assert "XADM-PKG-409" in stderr
+    assert "XADM-PKG-430" in stderr
 
 
 class _FakeCursor:

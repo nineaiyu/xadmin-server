@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 from common.core.package import Problem
@@ -41,3 +42,49 @@ def collect_frontend_files(frontend_dir: Path) -> tuple[list[tuple[str, bytes]],
     entries = [(f"{FRONTEND_PREFIX}{rel}", data) for rel, data in collected if rel != "" and not _is_hidden(rel)]
     entries.sort(key=lambda item: item[0])
     return entries, None
+
+
+def validate_frontend_manifest(frontend_dir: Path, package_id: str) -> tuple[list[Problem], list[str]]:
+    """统一归档构建前校验内层扩展清单签名策略（signed-only 拒绝未签名/未受信，allow-unsigned 告警）."""
+
+    from devtools.services import trust_store
+    from devtools.services.extensions_package import FRONTEND_SIGN_HINT
+    from devtools.services.extensions_trust import SIGNATURE_FIELD, is_manifest_trusted
+
+    inner_path = frontend_dir.expanduser() / "xadmin.extension.json"
+    try:
+        inner = json.loads(inner_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        return [
+            Problem(
+                code="XADM-PKG-401", message=f"前端扩展清单解析失败：{exc}", package=package_id, path=str(inner_path)
+            )
+        ], []
+    if not isinstance(inner, dict):
+        return [
+            Problem(
+                code="XADM-PKG-401", message="前端扩展清单必须是 JSON 对象", package=package_id, path=str(inner_path)
+            )
+        ], []
+    policy = trust_store.package_signature_policy()
+    signed = SIGNATURE_FIELD in inner
+    trusted = is_manifest_trusted(inner, trust_store.trusted_keys(), policy=policy)
+    if policy == trust_store.POLICY_SIGNED_ONLY and not trusted:
+        message = "扩展清单签名校验失败" if signed else f"扩展清单未签名（签名策略 {policy}）"
+        return [
+            Problem(
+                code="XADM-PKG-403",
+                message=f"{message}；{FRONTEND_SIGN_HINT}",
+                package=package_id,
+                path=str(inner_path),
+            )
+        ], []
+    warnings: list[str] = []
+    if not trusted:
+        warnings.append("前端扩展清单签名未通过可信公钥校验，安装时将按签名策略被拒（请签名或配置可信公钥）")
+    elif not signed:
+        warnings.append(
+            "前端扩展清单未签名：当前允许未签名放行，但生产 signed-only 下该前端扩展不会进入索引"
+            "（请用 xadmin-ext --sign-key 签名内层）"
+        )
+    return [], warnings

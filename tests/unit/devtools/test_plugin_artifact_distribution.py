@@ -20,7 +20,7 @@ from devtools.services.plugin_artifact_store import (
     store_package_artifact,
 )
 from devtools.services.plugin_runtime_host import RuntimePluginHost
-from devtools.services.plugin_runtime_integrity import LOCAL_VERIFY_ENV
+from devtools.views.plugin_runtime_upload import DEFAULT_UPLOAD_MAX_BYTES
 from tests.unit.devtools._plugin_runtime_helpers import (  # noqa: F401 自动清理插件进程级单例
     build_plugin_archive,
     clean_runtime_globals,
@@ -164,11 +164,13 @@ class TestArtifactDistribution:
             item["code"] == "XADM-PKG-404" and item.get("package") == "acme_missing" for item in summary["problems"]
         )
 
+    def test_artifact_default_limit_matches_upload_default(self):
+        assert DEFAULT_ARTIFACT_MAX_BYTES == 20 * 1024 * 1024
+        assert DEFAULT_ARTIFACT_MAX_BYTES == DEFAULT_UPLOAD_MAX_BYTES
+
     @pytest.mark.django_db
-    def test_artifact_size_limit_does_not_block_install_and_logs_warning(self, tmp_path, monkeypatch, caplog):
+    def test_artifact_size_limit_blocks_install_with_427_and_hint(self, tmp_path, monkeypatch, caplog):
         monkeypatch.setenv(SIZE_ENV, "16")
-        # 超限时明确没有制品锚点；本用例只覆盖制品大小策略，不验证本地完整性，显式关闭复核。
-        monkeypatch.setenv(LOCAL_VERIFY_ENV, "off")
         monkeypatch.delenv("XADMIN_PLUGIN_ARTIFACT_DIR", raising=False)
         archive = _build_archive(tmp_path, "acme_large", version="0.1.0", value="v1")
         host = RuntimePluginHost(tmp_path / "node_a", state_backend="db")
@@ -176,11 +178,16 @@ class TestArtifactDistribution:
         with caplog.at_level(logging.WARNING):
             result = host.install_archive(archive, enable=True, policy="allow-unsigned")
 
-        assert result["ok"] is True, result
+        assert result["ok"] is False, result
+        assert result["problems"][0]["code"] == "XADM-PKG-427"
+        message = result["problems"][0]["message"]
+        assert "上限" in message and "完整性锚点" in message
+        assert "XADMIN_PLUGIN_ARTIFACT_MAX_BYTES" in message
+        assert "XADMIN_PLUGIN_ARTIFACT_DIR" in message
+        assert not PackageInstallation.objects.filter(package_id="acme_large").exists()
         assert not PackageArtifact.objects.filter(package_id="acme_large").exists()
-        row = PackageInstallation.objects.get(package_id="acme_large")
-        assert row.artifact_sha256 == _sha256(archive)
-        assert any("大小上限" in record.getMessage() for record in caplog.records)
+        assert not (tmp_path / "node_a" / "acme_large").exists()
+        assert any("安装节点自身最先" in record.getMessage() for record in caplog.records)
 
     @pytest.mark.django_db
     def test_upgrade_keeps_latest_two_and_remove_cleans_artifacts(self, tmp_path):

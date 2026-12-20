@@ -6,6 +6,9 @@ name: Plugin compatibility matrix
 # 出现不兼容问题即阻断。真实「已发布制品 × 宿主版本 × SDK × 第三方样例」的安装级
 # 矩阵需要已发布制品环境（预发布宿主镜像 / 私有索引 / 第三方样例制品），本流水线
 # 预留 host_versions 输入作为预发布宿主版本占位，待制品环境就绪后在同一入口扩展。
+# 语法口径：host / sdk.backend 为 PEP 440（不支持 ^ / || / x-range），sdk.frontend 为
+# npm semver（自译器不支持 hyphen range 与裸 x）；host_versions 是预发布宿主占位，
+# 不改变「静态清单区间校验」行为（拦不住「区间没变但宿主 API 变了」）。
 on:
   workflow_dispatch:
     inputs:

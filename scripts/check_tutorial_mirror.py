@@ -100,12 +100,16 @@ TOOL_PARAMS = {
     # xadmin dev 子命令参数由 services/xadmin_cli/dev.py 注册（不在 management/commands 扫描面）
     "--isolated-db",
     "--container",
+    "--policy",
     # @xadmin-io/sdk 发布脚本参数（scripts/publish-sdk.mjs，非 Django 命令）
     "--publish",
     "--registry",
     "--tag",
     "--access",
     "--skip-build",
+    # uv sync 参数（文档中的锁外可编辑插件保留提示，非 Django 命令）
+    "--all-groups",
+    "--inexact",
 }
 
 # 只匹配仓库根下的 app 路径：`tests/integration/demo/...` 是测试目录，不是 app 路径

@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import os
+import time
 from collections import OrderedDict
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -36,6 +37,10 @@ _MANAGER_CACHE: OrderedDict[tuple[str, str], PluginRuntimeManager] = OrderedDict
 _MANAGER_CACHE_LIMIT = 16
 #: 视为「已实测生效」的 worker 隔离方式（内置 bwrap 或运维注入的隔离包装前缀）
 _EFFECTIVE_ISOLATIONS = frozenset({"bwrap", "wrapper"})
+#: 已验签安装记录集合的短 TTL 缓存（秒；多进程下其他节点写入靠 TTL 刷新，进程内写操作主动清）
+TRUST_CACHE_TTL_ENV = "XADMIN_PLUGIN_TRUST_CACHE_TTL_SECONDS"
+DEFAULT_TRUST_CACHE_TTL_SECONDS = 2.0
+_VERIFIED_CACHE: tuple[float, frozenset[str]] | None = None
 
 
 def default_runtime_manager(root: str, state_backend: str) -> PluginRuntimeManager:
@@ -56,28 +61,53 @@ def default_runtime_manager(root: str, state_backend: str) -> PluginRuntimeManag
 
 
 def _django_ready() -> bool:
-    """Django 是否已配置且应用注册完成（未就绪时按无已验签包处理）。"""
+    """Django 是否已配置且模型可用（``AppConfig.ready()`` 期间 ``models_ready`` 已为 True，未就绪时按无已验签包处理）。"""
 
     try:
         from django.apps import apps as django_apps
         from django.conf import settings
 
-        return bool(settings.configured and django_apps.ready)
+        return bool(settings.configured and django_apps.models_ready)
     except Exception:  # noqa: BLE001 未配置 Django 时按未就绪处理
         return False
 
 
+def _trust_cache_ttl() -> float:
+    raw = os.environ.get(TRUST_CACHE_TTL_ENV, "").strip()
+    if not raw:
+        return DEFAULT_TRUST_CACHE_TTL_SECONDS
+    try:
+        value = float(raw)
+    except ValueError:
+        return DEFAULT_TRUST_CACHE_TTL_SECONDS
+    return value if value >= 0 else DEFAULT_TRUST_CACHE_TTL_SECONDS
+
+
+def reset_trust_resolver_cache() -> None:
+    """清空已验签安装集合缓存（安装记录 / 代次变化与测试隔离用）."""
+
+    global _VERIFIED_CACHE
+    _VERIFIED_CACHE = None
+
+
 def _verified_installation_ids() -> frozenset[str]:
+    global _VERIFIED_CACHE
     if not _django_ready():
         return frozenset()
+    now = time.monotonic()
+    cached = _VERIFIED_CACHE
+    if cached is not None and now < cached[0]:
+        return cached[1]
     try:
         from devtools.models import PackageInstallation
 
         rows = PackageInstallation.objects.filter(trust_level="verified").values_list("package_id", flat=True)
-        return frozenset(str(value) for value in rows)
+        ids = frozenset(str(value) for value in rows)
     except Exception as exc:  # noqa: BLE001 读取失败按无已验签包处理
         logger.debug("读取已验签安装记录失败（按空集合处理）：%s", exc)
         return frozenset()
+    _VERIFIED_CACHE = (now + _trust_cache_ttl(), ids)
+    return ids
 
 
 class DynamicTrustResolver(TrustResolver):
@@ -178,11 +208,15 @@ def security_posture_summary() -> dict[str, Any]:
         from common.core.plugin.lifecycle_worker_env import worker_isolation_status
 
         status = worker_isolation_status()
-        isolation = {
+        isolation: dict[str, Any] = {
             "configured": str(status.get("configured") or "unknown"),
             "effective": str(status.get("effective") or "unknown"),
             "available": bool(status.get("available")),
         }
+        if isolation["configured"] == "wrapper":
+            isolation["probed"] = bool(status.get("probed", False))
+            if status.get("probe_error"):
+                isolation["probe_error"] = str(status.get("probe_error"))
         worker_isolation = isolation["effective"]
     except Exception:  # noqa: BLE001 摘要读取失败不影响启动与自检
         isolation = {"configured": "unknown", "effective": "unknown", "available": False}
@@ -247,8 +281,11 @@ def runtime_security_findings() -> list[dict[str, Any]]:
                     "（仅官方 builtin 包与管理员显式 inprocess 授权可加载）"
                 ),
                 "fix": (
-                    "确认 bwrap 能真实创建隔离命名空间（容器默认 seccomp 可能拒绝 userns / 挂载 proc；"
-                    "已实测 --privileged 可用），或配置 XADMIN_PLUGIN_WORKER_WRAPPER"
+                    "二选一或组合：(1) 宿主机 / 容器允许非特权 user namespace（如 Ubuntu 24.04 调整 "
+                    "kernel.apparmor_restrict_unprivileged_userns / kernel.unprivileged_userns_clone 后复测 "
+                    "`bwrap`）；(2) 配置经实测生效的 XADMIN_PLUGIN_WORKER_WRAPPER；"
+                    "(3) 管理员逐包 `xadmin package inprocess-opt-in <id>` 走 inprocess（隔离更弱，不推荐作为默认）；"
+                    "不要以 `--privileged` 或关闭 XADMIN_PLUGIN_STRICT_SECURITY 作为默认方案；复检：doctor --plugin <id>"
                 ),
             }
         ]

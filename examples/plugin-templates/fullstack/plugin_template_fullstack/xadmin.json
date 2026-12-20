@@ -58,12 +58,11 @@
     "purge": "explicit"
   },
   "permissions": [
-    "service.register",
     "extension.register",
     "event.subscribe"
   ],
   "sandbox": {
-    "mode": "inprocess",
+    "mode": "subprocess",
     "timeoutMs": 5000,
     "maxConcurrency": 4
   }

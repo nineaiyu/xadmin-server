@@ -44,6 +44,7 @@ from devtools.services.extensions_install import (
 from devtools.services.extensions_package import ExtensionVerifyResult, verify_built_extension
 from devtools.services.extensions_store import EXTENSIONS_DIR_NAME
 from devtools.services.extensions_trust import SIGNATURE_STATUS_UNSIGNED
+from devtools.services.plugin_audit import record_extension_audit
 from devtools.services.plugin_runtime_store import problem_dict
 from devtools.views.plugin_runtime_upload import UploadRejected, save_uploaded_archive
 
@@ -94,7 +95,7 @@ def _failure_status(payload: dict[str, Any]) -> int:
     codes = _failure_codes(payload)
     if "XADM-PKG-301" in codes:
         return 404
-    if "XADM-PKG-409" in codes:
+    if codes & {"XADM-PKG-409", "XADM-PKG-428"}:
         return 409
     return 400
 
@@ -182,6 +183,27 @@ def _verify_failure_payload(verified: ExtensionVerifyResult, extensions_dir: Pat
     }
 
 
+def _audit_extension(
+    request: Any,
+    action: str,
+    extension_id: str = "",
+    *,
+    version: str = "",
+    ok: bool = True,
+    error: str = "",
+    detail: dict[str, Any] | None = None,
+) -> None:
+    record_extension_audit(
+        action,
+        extension_id,
+        version=version,
+        ok=ok,
+        error=error,
+        detail={"source": "http", **(detail or {})},
+        actor=getattr(request, "user", None),
+    )
+
+
 class ExtensionAdminViewSet(viewsets.ViewSet):
     """运行时扩展管理
 
@@ -222,7 +244,11 @@ class ExtensionAdminViewSet(viewsets.ViewSet):
         """
         uploaded = request.FILES.get("file")
         if uploaded is None:
-            return _upload_rejection_response(UploadRejected(_("No file uploaded"), status=400))
+            detail = _("No file uploaded")
+            _audit_extension(
+                request, "extension-install", ok=False, error=str(detail), detail={"dir": str(_extensions_dir())}
+            )
+            return _upload_rejection_response(UploadRejected(detail, status=400))
         data = request.data or {}
         extensions_dir = _extensions_dir()
         keys = trust_store.trusted_keys()
@@ -232,11 +258,22 @@ class ExtensionAdminViewSet(viewsets.ViewSet):
             try:
                 archive_path = save_uploaded_archive(uploaded, root)
             except UploadRejected as rejected:
+                _audit_extension(
+                    request, "extension-install", ok=False, error=rejected.detail, detail={"dir": str(extensions_dir)}
+                )
                 return _upload_rejection_response(rejected)
             extract_root = root / "extract"
             problem = extract_extension_archive(archive_path, extract_root)
             if problem is not None:
-                return _operation_response(_install_failure_payload(problem, extensions_dir, policy))
+                payload = _install_failure_payload(problem, extensions_dir, policy)
+                _audit_extension(
+                    request,
+                    "extension-install",
+                    ok=False,
+                    error=problem.message,
+                    detail={"dir": str(extensions_dir), "code": problem.code},
+                )
+                return _operation_response(payload)
             built_dir = locate_built_extension_dir(extract_root)
             if built_dir is None:
                 missing = Problem(
@@ -244,9 +281,33 @@ class ExtensionAdminViewSet(viewsets.ViewSet):
                     message="归档中未找到唯一的 runtime 扩展清单",
                     path=str(archive_path),
                 )
-                return _operation_response(_install_failure_payload(missing, extensions_dir, policy))
+                payload = _install_failure_payload(missing, extensions_dir, policy)
+                _audit_extension(
+                    request,
+                    "extension-install",
+                    ok=False,
+                    error=missing.message,
+                    detail={"dir": str(extensions_dir), "code": missing.code},
+                )
+                return _operation_response(payload)
             verified = verify_built_extension(built_dir, trusted_keys=keys, policy=policy)
             if not verified.ok:
+                detail = {
+                    "dir": str(extensions_dir),
+                    "trust": verified.trust,
+                    "signed": verified.signed,
+                    "policy": verified.policy,
+                    "problems": [problem_dict(item) for item in verified.problems],
+                }
+                _audit_extension(
+                    request,
+                    "extension-install",
+                    verified.extension_id,
+                    version=verified.version,
+                    ok=False,
+                    error=verified.problems[0].message if verified.problems else "",
+                    detail=detail,
+                )
                 return _operation_response(_verify_failure_payload(verified, extensions_dir))
             result = install_built_extension(
                 built_dir,
@@ -254,6 +315,24 @@ class ExtensionAdminViewSet(viewsets.ViewSet):
                 force=_as_bool(data.get("force")),
                 trusted_keys=keys,
                 policy=policy,
+            )
+            detail = {
+                "dir": str(extensions_dir),
+                "path": result.path,
+                "trust": result.trust,
+                "signed": result.signed,
+                "policy": result.policy,
+                "warnings": list(result.warnings),
+                "problems": [problem_dict(item) for item in result.problems],
+            }
+            _audit_extension(
+                request,
+                "extension-install",
+                result.extension_id,
+                version=result.version,
+                ok=result.ok,
+                error=result.problems[0].message if result.problems else "",
+                detail=detail,
             )
             return _operation_response(_install_payload(result, extensions_dir))
 
@@ -281,6 +360,20 @@ class ExtensionAdminViewSet(viewsets.ViewSet):
             version = str(raw_version)
         extensions_dir = _extensions_dir()
         result = remove_extension(extension_id, extensions_dir=extensions_dir, version=version)
+        _audit_extension(
+            request,
+            "extension-remove",
+            result.extension_id,
+            version=result.version,
+            ok=result.ok,
+            error=result.problems[0].message if result.problems else "",
+            detail={
+                "dir": str(extensions_dir),
+                "path": result.path,
+                "removed": list(result.removed),
+                "problems": [problem_dict(item) for item in result.problems],
+            },
+        )
         payload = {
             "ok": result.ok,
             "action": "remove",

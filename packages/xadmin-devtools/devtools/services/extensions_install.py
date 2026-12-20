@@ -23,7 +23,14 @@ from pathlib import Path
 from typing import Any
 
 from common.core.package import Problem
+from common.utils import get_logger
 from devtools.services import trust_store
+from devtools.services.extensions_layout import (
+    EXTENSION_MANIFEST_FILENAME,
+    flat_dir,
+    iter_manifest_candidates,
+    version_dir,
+)
 from devtools.services.extensions_package import (
     ExtensionVerifyResult,
     _problem,
@@ -31,16 +38,21 @@ from devtools.services.extensions_package import (
 )
 from devtools.services.extensions_store import (
     EXTENSION_ID_PATTERN,
-    EXTENSION_MANIFEST_FILENAME,
     EXTENSION_VERSION_PATTERN,
 )
 from devtools.services.extensions_trust import (
     SIGNATURE_FIELD,
-    TRUSTED_KEYS_DIR_NAME,
     is_manifest_trusted,
-    load_trusted_keys_from_dir,
+    load_trusted_keys_for,
     signature_status,
 )
+
+logger = get_logger(__name__)
+
+#: 同版本 --force 覆盖告警（客户端 immutable 缓存不失效）
+OVERWRITE_WARNING = "同版本覆盖安装：版本号未变，已缓存该版本的客户端可能继续使用旧内容；建议升级版本号"
+#: 受统一包托管的前端扩展拒绝独立覆盖 / 移除（问题码沿用扩展托管域 428 语义）
+FRONTEND_MANAGED_CODE = "XADM-PKG-428"
 
 
 @dataclass(frozen=True)
@@ -71,6 +83,63 @@ class ExtensionRemoveResult:
     path: str
     removed: tuple[str, ...]
     problems: tuple[Problem, ...]
+
+
+def managed_frontend_owners(
+    extension_id: str,
+    version: str | None = None,
+    *,
+    extensions_dir: str | Path | None = None,
+) -> list[str]:
+    """查询锚定该前端扩展目录的后端统一包（安装记录 ``frontend_id`` / ``frontend_version``）."""
+
+    extension_text = str(extension_id or "").strip()
+    if not extension_text:
+        return []
+    try:
+        from django.apps import apps as django_apps
+        from django.conf import settings
+
+        if not (settings.configured and django_apps.ready):
+            return []
+        from devtools.models import PackageInstallation
+
+        queryset = PackageInstallation.objects.filter(frontend_id=extension_text)
+        if version is not None:
+            queryset = queryset.filter(frontend_version=str(version))
+        rows = list(queryset.only("package_id", "frontend_id", "frontend_version", "extensions_dir"))
+    except Exception as exc:  # noqa: BLE001 控制面不可用时不做托管拦截（保留纯文件系统语义）
+        logger.debug("查询前端扩展托管归属失败（已忽略）：%s", exc)
+        return []
+    wanted_dir = None
+    if extensions_dir is not None:
+        try:
+            wanted_dir = Path(extensions_dir).expanduser().resolve(strict=False)
+        except OSError:
+            wanted_dir = Path(extensions_dir).expanduser()
+    owners: set[str] = set()
+    for row in rows:
+        if wanted_dir is not None:
+            raw_dir = str(getattr(row, "extensions_dir", "") or "").strip()
+            if raw_dir:
+                try:
+                    row_dir = Path(raw_dir).expanduser().resolve(strict=False)
+                except OSError:
+                    row_dir = Path(raw_dir).expanduser()
+                if row_dir != wanted_dir:
+                    continue
+        owners.add(str(row.package_id))
+    return sorted(owners)
+
+
+def _managed_problem(extension_id: str, owners: list[str], path: Path) -> Problem:
+    joined = "、".join(owners)
+    return _problem(
+        FRONTEND_MANAGED_CODE,
+        f"该前端扩展由统一包 {joined} 托管，请重装或移除整个 .xadminpkg",
+        package=extension_id,
+        path=str(path),
+    )
 
 
 def _install_failure(verified: ExtensionVerifyResult, problem: Problem) -> ExtensionInstallResult:
@@ -135,8 +204,13 @@ def install_built_extension(
     force: bool = False,
     trusted_keys: Any = None,
     policy: str | None = None,
+    allow_managed_overwrite: bool = False,
 ) -> ExtensionInstallResult:
-    """先校验构建产物，再原子复制到 ``<extensions_dir>/<id>/<version>/``（已存在需 ``force``）。"""
+    """先校验构建产物，再原子复制到 ``<extensions_dir>/<id>/<version>/``（已存在需 ``force``）.
+
+    受统一包完整性锚定的前端扩展目录拒绝独立覆盖（``XADM-PKG-428``），仅统一归档
+    联动安装显式传 ``allow_managed_overwrite=True``。
+    """
 
     verified = verify_built_extension(built_dir, trusted_keys=trusted_keys, policy=policy)
     if not verified.ok:
@@ -157,6 +231,14 @@ def install_built_extension(
     target, conflict = _resolve_install_target(verified, root, force)
     if conflict is not None:
         return _install_failure(verified, conflict)
+    if not allow_managed_overwrite:
+        owners = managed_frontend_owners(verified.extension_id, verified.version, extensions_dir=root)
+        if owners:
+            return _install_failure(verified, _managed_problem(verified.extension_id, owners, target))
+    overwrote = target.exists()
+    warnings = list(verified.warnings)
+    if force and overwrote:
+        warnings.append(OVERWRITE_WARNING)
     try:
         parent = target.parent
         parent.mkdir(parents=True, exist_ok=True)
@@ -198,7 +280,7 @@ def install_built_extension(
         trust=verified.trust,
         signed=verified.signed,
         policy=verified.policy,
-        warnings=verified.warnings,
+        warnings=tuple(warnings),
         problems=(),
     )
 
@@ -244,20 +326,30 @@ def remove_extension(
             str(extension_id or ""), str(version or ""), Path(str(extensions_dir)), "XADM-PKG-401", "扩展 id 不合法"
         )
     root = Path(extensions_dir).expanduser()
-    id_dir = root / extension_id
+    id_dir = flat_dir(root, extension_id)
     if id_dir.is_symlink():
         return _remove_failure(extension_id, str(version or ""), id_dir, "XADM-PKG-401", f"拒绝移除符号链接：{id_dir}")
+    owners = managed_frontend_owners(extension_id, version, extensions_dir=root)
+    if owners:
+        target_path = version_dir(root, extension_id, str(version or "")) if version else id_dir
+        return _remove_failure(
+            extension_id,
+            str(version or ""),
+            target_path,
+            FRONTEND_MANAGED_CODE,
+            f"该前端扩展由统一包 {'、'.join(owners)} 托管，请重装或移除整个 .xadminpkg",
+        )
     if version is None:
         if not id_dir.is_dir():
             return _remove_failure(extension_id, "", id_dir, "XADM-PKG-301", f"未找到 runtime 扩展：{extension_id}")
         return _remove_tree(id_dir, extension_id, "")
     if not isinstance(version, str) or not EXTENSION_VERSION_PATTERN.match(version):
         return _remove_failure(extension_id, str(version), id_dir / str(version), "XADM-PKG-401", "扩展版本号不合法")
-    version_dir = id_dir / version
-    if version_dir.is_symlink():
-        return _remove_failure(extension_id, version, version_dir, "XADM-PKG-401", f"拒绝移除符号链接：{version_dir}")
-    if version_dir.is_dir():
-        result = _remove_tree(version_dir, extension_id, version)
+    version_path = version_dir(root, extension_id, version)
+    if version_path.is_symlink():
+        return _remove_failure(extension_id, version, version_path, "XADM-PKG-401", f"拒绝移除符号链接：{version_path}")
+    if version_path.is_dir():
+        result = _remove_tree(version_path, extension_id, version)
         if result.ok and id_dir.is_dir() and not any(id_dir.iterdir()):
             try:
                 id_dir.rmdir()
@@ -273,40 +365,31 @@ def remove_extension(
         if isinstance(data, dict) and data.get("version") == version:
             return _remove_tree(id_dir, extension_id, version)
     return _remove_failure(
-        extension_id, version, version_dir, "XADM-PKG-301", f"未找到 runtime 扩展：{extension_id}@{version}"
+        extension_id, version, version_path, "XADM-PKG-301", f"未找到 runtime 扩展：{extension_id}@{version}"
     )
 
 
-def _installed_trusted_keys(root: Path) -> dict[str, Any]:
-    local = root / TRUSTED_KEYS_DIR_NAME
-    if local.is_dir():
-        return load_trusted_keys_from_dir(local)
-    return trust_store.trusted_keys(None)
+def list_installed_extensions(
+    extensions_dir: str | Path,
+    *,
+    policy: str | None = None,
+    trusted_keys_dir: str | Path | None = None,
+) -> list[dict[str, Any]]:
+    """扫描扩展目录（版本化 + 一级兼容布局），返回 id / 版本 / 路径 / 信任状态清单.
 
-
-def _manifest_candidates(root: Path) -> list[tuple[Path, str, str, str]]:
-    candidates: list[tuple[Path, str, str, str]] = []
-    for manifest_path in root.glob(f"*/{EXTENSION_MANIFEST_FILENAME}"):
-        if manifest_path.is_file():
-            candidates.append((manifest_path, manifest_path.parent.name, "", "flat"))
-    for manifest_path in root.glob(f"*/*/{EXTENSION_MANIFEST_FILENAME}"):
-        if manifest_path.is_file():
-            candidates.append((manifest_path, manifest_path.parent.parent.name, manifest_path.parent.name, "versioned"))
-    return candidates
-
-
-def list_installed_extensions(extensions_dir: str | Path, *, policy: str | None = None) -> list[dict[str, Any]]:
-    """扫描扩展目录（版本化 + 一级兼容布局），返回 id / 版本 / 路径 / 信任状态清单。"""
+    可信公钥目录与托管 / 校验复用同一解析函数（默认 ``<BASE_DIR>/extensions/trusted_keys``）。
+    """
 
     root = Path(extensions_dir).expanduser()
     if not root.is_dir():
         return []
-    keys = _installed_trusted_keys(root)
+    keys = load_trusted_keys_for(trusted_keys_dir)
     resolved_policy = (
         trust_store.normalize_signature_policy(policy) if policy is not None else trust_store.package_signature_policy()
     )
     entries: list[dict[str, Any]] = []
-    for manifest_path, fallback_id, fallback_version, layout in _manifest_candidates(root):
+    for candidate in iter_manifest_candidates(root):
+        manifest_path = candidate.manifest_path
         try:
             data = json.loads(manifest_path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
@@ -317,11 +400,11 @@ def list_installed_extensions(extensions_dir: str | Path, *, policy: str | None 
         raw_version = data.get("version")
         entries.append(
             {
-                "id": raw_id if isinstance(raw_id, str) else fallback_id,
-                "version": raw_version if isinstance(raw_version, str) else fallback_version,
+                "id": raw_id if isinstance(raw_id, str) else candidate.fallback_id,
+                "version": raw_version if isinstance(raw_version, str) else candidate.fallback_version,
                 "path": str(manifest_path.parent),
                 "manifest_path": str(manifest_path),
-                "layout": layout,
+                "layout": candidate.layout,
                 "trust": signature_status(data, keys),
                 "trusted": is_manifest_trusted(data, keys, policy=resolved_policy),
                 "signed": SIGNATURE_FIELD in data,

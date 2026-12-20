@@ -2,9 +2,9 @@
 # -*- coding:utf-8 -*-
 """Plugin Template Adapter 适配器示例：能力注册与统一回执。
 
-最小适配器形态：在 ``apps.py::ready()``（应用装配）或 ``plugin.py::register(ctx)``
-（运行时启用）调用 :func:`register_adapter`；清单 ``permissions`` 已声明
-``capability.register`` / ``extension.register``，无需路由与模型产物。
+最小适配器形态：本模板经 ``apps.py::ready()``（宿主源码 Django app 装配）登记能力，
+以宿主 app 全权限运行（清单不声明 runtime 权限 / 沙箱）；若后续增加 ``plugin.py``
+走运行时，再改用 ``register(ctx)`` 并在清单声明所需 ``permissions`` / ``sandbox``。
 """
 
 from typing import Any

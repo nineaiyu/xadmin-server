@@ -32,6 +32,11 @@ from devtools.services.plugin_runtime_storage import (
     DjangoPluginStorageBackend,
     register_django_storage_backend,
 )
+from tests.unit.devtools._plugin_runtime_helpers import (
+    clean_runtime_globals,  # noqa: F401 自动清理插件进程级单例
+    plugin_source,
+    write_plugin,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -96,6 +101,79 @@ class TestDjangoStorageRegistration:
         monkeypatch.setattr(plugin_trust_policy, "runtime_strict_security_enabled", lambda: False)
         config = django_apps.get_app_config("devtools")
         config.ready()  # 非严格模式不阻断启动
+
+
+_STARTUP_STORAGE_SOURCE = (
+    "def register(ctx):\n"
+    "    ctx.storage.set('boot', 'register', {'phase': 'register'})\n"
+    "\n"
+    "def on_enable(ctx):\n"
+    "    ctx.storage.set('boot', 'on_enable', {'phase': 'on_enable'})\n"
+)
+
+
+@pytest.mark.django_db(transaction=True)
+class TestStartupWiringOrder:
+    def test_ready_wires_storage_backend_before_startup_sync_loads_enabled_plugins(self, tmp_path, monkeypatch):
+        """PM-60：按 ``ready()`` 的真实顺序启动，初始 sync 期间经 ``ctx.storage`` 写入的记录必须落库.
+
+        进程启动时就已启用的插件在 ``maybe_start_runtime_watch()`` 的首次 ``sync()`` 里被加载并执行
+        回调；持久化存储后端必须在此之前注册，否则这些写入落在内核默认的内存后端里。
+        """
+
+        from django.apps import apps as django_apps
+
+        from devtools.services import plugin_runtime_startup
+        from devtools.services.plugin_runtime_store import write_state
+
+        reset_storage_backend()  # 进程刚启动：内核默认仍是进程内存后端
+        write_plugin(tmp_path, "acme_boot", permissions=("data.write",), source=_STARTUP_STORAGE_SOURCE)
+        write_state(tmp_path, ["acme_boot"])  # 进程启动时就已启用
+        monkeypatch.setenv("XADMIN_PLUGIN_RUNTIME_DIR", str(tmp_path))
+        monkeypatch.setenv("XADMIN_PLUGIN_RUNTIME_WATCH", "1")
+        monkeypatch.setenv(plugin_runtime_startup.PROCESS_ROLE_ENV, "web")
+        monkeypatch.setattr(plugin_runtime_startup, "_running_under_pytest", lambda: False)
+        try:
+            django_apps.get_app_config("devtools").ready()
+
+            host = plugin_runtime_startup._HOST
+            assert host is not None and host.manager.get("acme_boot").state.name == "ENABLED"
+            rows = {
+                (row.collection, row.record_key) for row in RuntimePluginRecord.objects.filter(package_id="acme_boot")
+            }
+            assert rows == {("boot", "register"), ("boot", "on_enable")}
+        finally:
+            plugin_runtime_startup.reset_runtime_host()
+
+    def test_startup_lifecycle_events_reach_outbox_registered_before_sync(self, tmp_path, monkeypatch):
+        """出箱 sink 先于初始 ``sync()`` 登记：启动期加载插件触发的生命周期事件必须入箱."""
+
+        from django.apps import apps as django_apps
+
+        from common.core.events import list_event_outboxes
+        from devtools.models import DomainEventOutbox
+        from devtools.services import event_outbox, plugin_runtime_startup
+        from devtools.services.plugin_runtime_store import write_state
+
+        reset_storage_backend()
+        monkeypatch.setenv(event_outbox.EVENT_OUTBOX_ENABLED_ENV, "1")
+        for sink in list_event_outboxes():
+            from common.core.events import unregister_event_outbox
+
+            unregister_event_outbox(sink)
+        write_plugin(tmp_path, "acme_boot_evt", source=plugin_source("boot"))
+        write_state(tmp_path, ["acme_boot_evt"])
+        monkeypatch.setenv("XADMIN_PLUGIN_RUNTIME_DIR", str(tmp_path))
+        monkeypatch.setenv("XADMIN_PLUGIN_RUNTIME_WATCH", "1")
+        monkeypatch.setenv(plugin_runtime_startup.PROCESS_ROLE_ENV, "web")
+        monkeypatch.setattr(plugin_runtime_startup, "_running_under_pytest", lambda: False)
+        try:
+            django_apps.get_app_config("devtools").ready()
+
+            names = set(DomainEventOutbox.objects.filter(name="core.plugin.lifecycle").values_list("source", flat=True))
+            assert names == {"xadmin"}
+        finally:
+            plugin_runtime_startup.reset_runtime_host()
 
 
 @pytest.mark.django_db

@@ -88,7 +88,7 @@ def _conflict(code: str, package: str, key: str, message: str, **extra: Any) -> 
 
 
 def _entry_view(entry: SettingSchemaEntry) -> dict[str, Any]:
-    return {
+    view: dict[str, Any] = {
         "key": entry.key,
         "storageKey": entry.storage_key,
         "type": entry.type,
@@ -96,13 +96,27 @@ def _entry_view(entry: SettingSchemaEntry) -> dict[str, Any]:
         "requiresRestart": entry.requires_restart,
         "module": entry.module,
         "configKey": entry.config_key or None,
+        "dottedKey": entry.dotted_key or None,
     }
+    for name, value in (
+        ("items", entry.items.to_dict() if entry.items is not None else None),
+        ("properties", {key: node.to_dict() for key, node in entry.properties} or None),
+        ("minimum", entry.minimum),
+        ("maximum", entry.maximum),
+        ("minLength", entry.min_length),
+        ("maxLength", entry.max_length),
+        ("pattern", entry.pattern or None),
+    ):
+        if value is not None:
+            view[name] = value
+    return view
 
 
 def _diagnose_schema(
     manifest: Any,
     schema: PackageSettingsSchema,
     storage_owners: dict[str, str],
+    alias_owners: dict[str, str],
     conflicts: list[dict[str, Any]],
 ) -> dict[str, Any]:
     package_id = manifest.id
@@ -131,6 +145,17 @@ def _diagnose_schema(
                 )
             )
         if entry.is_dotted_key:
+            alias_owner = alias_owners.setdefault(entry.key, package_id)
+            if alias_owner != package_id:
+                conflicts.append(
+                    _conflict(
+                        "SETTINGS_KEY_MAPPING_CONFLICT",
+                        package_id,
+                        entry.key,
+                        f"点分键 {entry.key} 同时被 {alias_owner} 与 {package_id} 使用",
+                        alias=entry.key,
+                    )
+                )
             if entry.config_key:
                 package["mappings"].append(
                     {"key": entry.key, "configKey": entry.config_key, "storageKey": entry.storage_key}
@@ -147,6 +172,22 @@ def _diagnose_schema(
                     )
             else:
                 package["new_keys"].append({"key": entry.key, "storageKey": entry.storage_key})
+            continue
+        if entry.dotted_key:
+            alias_owner = alias_owners.setdefault(entry.dotted_key, package_id)
+            if alias_owner != package_id:
+                conflicts.append(
+                    _conflict(
+                        "SETTINGS_KEY_MAPPING_CONFLICT",
+                        package_id,
+                        entry.key,
+                        f"点分别名 {entry.dotted_key} 同时被 {alias_owner} 与 {package_id} 使用",
+                        alias=entry.dotted_key,
+                    )
+                )
+            package["mappings"].append(
+                {"key": entry.dotted_key, "configKey": entry.key, "storageKey": entry.storage_key}
+            )
             continue
         if entry.storage_key not in aliased_storage:
             package["legacy_without_alias"].append(entry.key)
@@ -165,6 +206,7 @@ def diagnose_setting_key_mappings(
     packages: list[dict[str, Any]] = []
     conflicts: list[dict[str, Any]] = []
     storage_owners: dict[str, str] = {}
+    alias_owners: dict[str, str] = {}
     for record in _discover(records):
         manifest = record.manifest
         relative = manifest.backend.settings_schema
@@ -187,7 +229,7 @@ def diagnose_setting_key_mappings(
                 }
             )
             continue
-        packages.append(_diagnose_schema(manifest, schema, storage_owners, conflicts))
+        packages.append(_diagnose_schema(manifest, schema, storage_owners, alias_owners, conflicts))
     mappings = [
         {"package": package["package_id"], **mapping} for package in packages for mapping in package["mappings"]
     ]

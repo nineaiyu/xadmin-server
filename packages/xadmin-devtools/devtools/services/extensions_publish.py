@@ -4,7 +4,8 @@
 
 打包布局 ``<id>/<version>/...`` 与 HTTP ``POST /api/xadmin/extensions-admin/install``
 约定一致；上传使用标准库 ``urllib.request``，网络与响应解析集中在本模块，
-:func:`send_extension_archive` 为可注入函数便于单测替换。
+:func:`send_extension_archive` 为可注入函数便于单测替换。本地网络 / 响应失败问题码
+``XADM-PKG-437``（远端返回的问题码原样保留）。
 """
 
 from __future__ import annotations
@@ -28,7 +29,7 @@ from devtools.services.extensions_package import verify_built_extension
 #: 远端扩展安装端点路径（相对站点根地址）
 PUBLISH_ENDPOINT_PATH = "/api/xadmin/extensions-admin/install"
 DEFAULT_TIMEOUT_SECONDS = 60
-NETWORK_PROBLEM_CODE = "XADM-PKG-409"
+NETWORK_PROBLEM_CODE = "XADM-PKG-437"
 _UPLOAD_PROBLEM_CODE = "XADM-PKG-001"
 
 

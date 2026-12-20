@@ -257,7 +257,7 @@ def test_upgrade_without_declared_seeds_skips_seed_step(monkeypatch, tmp_path):
 
 
 @pytest.mark.parametrize("fail_step", ["migrate", "seeds"])
-def test_upgrade_call_command_failure_returns_409(monkeypatch, tmp_path, fail_step):
+def test_upgrade_call_command_failure_returns_422(monkeypatch, tmp_path, fail_step):
     root = _write_package(tmp_path / "acme")
     monkeypatch.setattr(lifecycle, "discover_package_records", lambda: [_record()])
 
@@ -283,9 +283,9 @@ def test_upgrade_call_command_failure_returns_409(monkeypatch, tmp_path, fail_st
     assert f"{fail_step} boom" in by_step[fail_step]["detail"]
     if fail_step == "migrate":
         assert by_step["seeds"]["status"] == "planned"
-    assert payload["problems"][0]["code"] == "XADM-PKG-409"
+    assert payload["problems"][0]["code"] == "XADM-PKG-422"
     assert f"{fail_step} boom" in payload["problems"][0]["message"]
-    assert "XADM-PKG-409" in stderr
+    assert "XADM-PKG-422" in stderr
 
 
 def test_upgrade_human_summary(monkeypatch, tmp_path):
@@ -549,3 +549,110 @@ def test_remove_writes_tombstone_for_purge_locator(monkeypatch, tmp_path):
     assert tombstone.code_root == root
     assert (removed_root() / "acme-demo" / "xadmin.json").is_file()
     assert (removed_root() / "acme-demo" / "tombstone.json").is_file()
+
+
+# ---------------------------------------------------------------- 不可导入插件移除（PM-46）
+
+
+def test_remove_unimportable_app_from_config_with_tombstone_archive(monkeypatch, tmp_path):
+    from django.conf import settings
+
+    from common.core.package import load_package_manifest
+    from common.core.package.removed import find_removed_package, removed_root
+
+    config = _write_config(tmp_path, "DEBUG: false\nXADMIN_APPS: [ghost_plugin, ext_a]\nSECRET_KEY: keep-me\n")
+    root = _write_package(
+        tmp_path / "plugins" / "ghost-plugin",
+        _manifest_payload(id="ghost-plugin", backend={"apps": ["ghost_plugin"]}),
+    )
+    monkeypatch.setattr(settings, "PROJECT_DIR", str(tmp_path))
+    # 等价 app 不可导入：discover_package_records 发现不到任何包
+    monkeypatch.setattr(lifecycle, "discover_package_records", lambda: [])
+
+    code, stdout, stderr = _run(
+        "package", "remove", "ghost-plugin", "--confirm", "ghost-plugin", "--config", str(config), "--json"
+    )
+
+    assert code == 0, stderr
+    payload = json.loads(stdout)
+    assert payload["ok"] is True
+    assert payload["package_id"] == "ghost-plugin"
+    assert payload["apps"] == ["ghost_plugin"]
+    assert payload["removed_from_config"] == ["ghost_plugin"]
+    assert yaml.safe_load(config.read_text(encoding="utf-8"))["XADMIN_APPS"] == ["ext_a"]
+    # 既有归档 / 墓碑行为保留：清单副本落地，可被 purge 定位
+    tombstone = find_removed_package("ghost-plugin")
+    assert tombstone is not None
+    assert tombstone.apps == ("ghost_plugin",)
+    assert tombstone.code_root == root
+    assert (removed_root() / "ghost-plugin" / "xadmin.json").is_file()
+    assert load_package_manifest(root).id == "ghost-plugin"
+
+    # 重复 remove 幂等：从墓碑定位，配置不再变化
+    code, stdout, _stderr = _run(
+        "package", "remove", "ghost-plugin", "--confirm", "ghost-plugin", "--config", str(config), "--json"
+    )
+    assert code == 0
+    payload = json.loads(stdout)
+    assert payload["ok"] is True
+    assert payload["removed_from_config"] == []
+    assert yaml.safe_load(config.read_text(encoding="utf-8"))["XADMIN_APPS"] == ["ext_a"]
+
+
+def test_remove_unimportable_app_config_only_fallback(monkeypatch, tmp_path):
+    config = _write_config(tmp_path, "XADMIN_APPS: [ghost_plugin, ext_a]\nDEBUG: false\n")
+    monkeypatch.setattr(lifecycle, "discover_package_records", lambda: [])
+    monkeypatch.setattr(lifecycle, "find_default_config", lambda: config)
+
+    code, stdout, stderr = _run("package", "remove", "ghost_plugin", "--confirm", "ghost_plugin", "--json")
+
+    assert code == 0, stderr
+    payload = json.loads(stdout)
+    assert payload["package_id"] == "ghost_plugin"
+    assert payload["apps"] == ["ghost_plugin"]
+    assert payload["removed_from_config"] == ["ghost_plugin"]
+    assert yaml.safe_load(config.read_text(encoding="utf-8"))["XADMIN_APPS"] == ["ext_a"]
+
+
+def test_remove_unimportable_app_still_requires_confirm(monkeypatch, tmp_path):
+    config = _write_config(tmp_path, "XADMIN_APPS: [ghost_plugin]\nDEBUG: false\n")
+    before = config.read_text(encoding="utf-8")
+    monkeypatch.setattr(lifecycle, "discover_package_records", lambda: [])
+
+    code, stdout, _stderr = _run("package", "remove", "ghost_plugin", "--config", str(config), "--json")
+
+    assert code == 1
+    payload = json.loads(stdout)
+    assert payload["problems"][0]["code"] == "XADM-PKG-407"
+    assert config.read_text(encoding="utf-8") == before
+
+
+def test_upgrade_rejects_downgrade_until_allow_flag(monkeypatch, tmp_path):
+    root = _write_package(tmp_path / "acme", _manifest_payload(version="1.0.0"))
+    monkeypatch.setattr(lifecycle, "discover_package_records", lambda: [_record(version="1.2.0")])
+    monkeypatch.setattr(lifecycle, "call_command", lambda *a, **k: pytest.fail("downgrade 不应执行命令"))
+
+    code, stdout, stderr = _run("package", "upgrade", str(root), "--dry-run", "--json")
+    assert code == 1
+    payload = json.loads(stdout)
+    assert payload["ok"] is False
+    assert payload["problems"][0]["code"] == "XADM-PKG-426"
+    assert "--allow-downgrade" in payload["problems"][0]["message"]
+    assert "XADM-PKG-426" in stderr
+
+    code, stdout, stderr = _run("package", "upgrade", str(root), "--dry-run", "--allow-downgrade", "--json")
+    assert code == 0, stderr
+    payload = json.loads(stdout)
+    assert payload["ok"] is True
+    assert payload["from_version"] == "1.2.0"
+    assert payload["to_version"] == "1.0.0"
+
+
+def test_upgrade_same_version_is_not_downgrade(monkeypatch, tmp_path):
+    root = _write_package(tmp_path / "acme", _manifest_payload(version="1.0.0"))
+    monkeypatch.setattr(lifecycle, "discover_package_records", lambda: [_record(version="1.0.0")])
+    monkeypatch.setattr(lifecycle, "call_command", lambda *a, **k: pytest.fail("dry-run 不应执行命令"))
+
+    code, stdout, stderr = _run("package", "upgrade", str(root), "--dry-run", "--json")
+    assert code == 0, stderr
+    assert json.loads(stdout)["ok"] is True

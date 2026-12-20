@@ -41,13 +41,15 @@ from system.utils.platform.report_marks import FAIL, PASS, WARN
 def report_plugin(report: Any, plugin_id: str) -> None:
     """按插件 id（或 app label）逐项体检，经 ``report`` 输出 PASS/WARN/FAIL 行。"""
     target = plugin_id.strip()
+    _report_xadmin_apps_importable(report, target)
     path = v2_manifest_path(target)
     if path is None:
         report(
             FAIL,
             "插件清单",
             f"未找到 {target} 的 {MANIFEST_FILENAME}（清单须与插件 apps.py 同级，且插件包可导入）",
-            f"在插件包根目录新增 {MANIFEST_FILENAME}；若插件尚未安装，先 uv pip install <插件>",
+            f"在插件包根目录新增 {MANIFEST_FILENAME}；若插件尚未安装，先 "
+            f"`python manage.py xadmin package install <插件目录>`（或 `uv pip install -e <插件目录>`）",
         )
         return
     try:
@@ -62,6 +64,7 @@ def report_plugin(report: Any, plugin_id: str) -> None:
         return
     report(PASS, "插件清单", f"{package.name} {package.version}（{path}）")
     _report_fields(report, package)
+    _report_execution_isolation(report, package)
     _report_apps(report, package)
     _report_registration(report, package)
     _report_migrations(report, package)
@@ -90,6 +93,85 @@ def _report_fields(report: Any, package: PackageManifest) -> None:
     )
 
 
+def _report_execution_isolation(report: Any, package: PackageManifest) -> None:
+    """严格模式 + 第三方 subprocess 运行时插件的隔离前提阻断项（PM-41部署形态）."""
+    sandbox = getattr(package, "sandbox", None)
+    mode = str(getattr(sandbox, "mode", "inprocess") or "inprocess")
+    if mode != "subprocess":
+        return
+    try:
+        from common.core.package.trust import TrustLevel, default_trust_resolver
+
+        if default_trust_resolver().resolve(package) is TrustLevel.BUILTIN:
+            return
+    except Exception:  # noqa: BLE001 信任解析失败按第三方保守处理
+        pass
+    try:
+        from devtools.contracts import runtime_strict_security_enabled
+
+        strict = bool(runtime_strict_security_enabled())
+    except Exception:  # noqa: BLE001 安全开关读取失败按非严格处理，不阻断损坏环境下的其他检查
+        strict = False
+    if not strict:
+        return
+    try:
+        from common.core.plugin.lifecycle_worker_env import worker_isolation_status
+
+        status = worker_isolation_status()
+    except Exception as exc:  # noqa: BLE001 隔离探测失败按未生效处理
+        status = {"effective": "none", "probe_error": str(exc)}
+    effective = str(status.get("effective") or "none")
+    package_id = str(getattr(package, "id", "") or "<unknown>")
+    if effective != "none":
+        report(
+            PASS,
+            "插件隔离前提",
+            f"严格模式下第三方 subprocess 插件 {package_id} 的 worker 隔离已实测生效（effective={effective}）",
+        )
+        return
+    probe_error = str(status.get("probe_error") or "").strip()
+    suffix = f"（探测原因：{probe_error}）" if probe_error else ""
+    report(
+        FAIL,
+        "插件隔离前提",
+        (
+            f"严格模式已开启，第三方 subprocess 插件 {package_id} 需要实测生效的 OS 隔离，"
+            f"但当前 worker 隔离 effective=none{suffix}；严格模式下该插件会被拒绝加载"
+        ),
+        (
+            "按环境已知事实任选满足前提："
+            "（1）宿主机/容器允许非特权 user namespace（Ubuntu 24.04 检查 / 调整 "
+            "kernel.apparmor_restrict_unprivileged_userns、kernel.unprivileged_userns_clone 等，"
+            "修改后复测 bwrap）；"
+            "（2）配置经实测生效的隔离 wrapper（XADMIN_PLUGIN_WORKER_WRAPPER）；"
+            f"（3）管理员逐包执行 `xadmin package inprocess-opt-in {package_id}` 走 inprocess（隔离更弱，不推荐作为默认）；"
+            "不要以 --privileged 或关闭 XADMIN_PLUGIN_STRICT_SECURITY 作为默认方案；"
+            f"处理后可运行 `python manage.py doctor --plugin {package_id}` 复检"
+        ),
+    )
+
+
+def _report_xadmin_apps_importable(report: Any, target: str) -> None:
+    """``XADMIN_APPS`` 中的 app 无法导入（可编辑安装被 uv sync 卸载等）时给出恢复路径。"""
+
+    entries = [str(item).strip() for item in (getattr(settings, "XADMIN_APPS", None) or []) if str(item).strip()]
+    missing = [entry for entry in entries if not _importable(entry.split(".", 1)[0])]
+    if not missing:
+        return
+    for entry in missing:
+        label = entry.split(".", 1)[0]
+        id_hint = target if target and (label == target or entry == target) else label
+        report(
+            FAIL,
+            "插件应用可导入",
+            f"XADMIN_APPS 中的 app 无法导入：{entry}（可编辑安装缺失或已被 uv sync 卸载）",
+            (
+                f"重跑 `python manage.py xadmin package install <插件目录>` 或 `uv pip install -e <插件目录>`；"
+                f"不再需要该插件则 `python manage.py xadmin package remove {id_hint} --confirm {id_hint}`"
+            ),
+        )
+
+
 def _report_apps(report: Any, package: PackageManifest) -> None:
     apps = tuple(package.backend.apps)
     missing = [app for app in apps if not _importable(app)]
@@ -98,7 +180,9 @@ def _report_apps(report: Any, package: PackageManifest) -> None:
             FAIL,
             "插件应用",
             f"app 无法导入：{'、'.join(missing)}",
-            "确认插件已安装（uv pip install <插件>）且 xadmin.json 的 backend.apps 与包名一致",
+            "确认插件已安装（重跑 `python manage.py xadmin package install <插件目录>` 或 "
+            "`uv pip install -e <插件目录>`）且 xadmin.json 的 backend.apps 与包名一致；"
+            "不再需要则 `python manage.py xadmin package remove <id> --confirm <id>`",
         )
         return
     report(PASS, "插件应用", f"{len(apps)} 个 app 可导入（{'、'.join(apps)}）")

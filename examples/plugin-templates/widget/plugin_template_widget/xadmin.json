@@ -39,7 +39,7 @@
     "extension.register"
   ],
   "sandbox": {
-    "mode": "inprocess",
+    "mode": "subprocess",
     "timeoutMs": 5000,
     "maxConcurrency": 4
   }

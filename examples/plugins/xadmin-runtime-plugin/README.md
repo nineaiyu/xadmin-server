@@ -41,5 +41,9 @@ python manage.py xadmin runtime disable xadmin_runtime_plugin --dir /tmp/xadmin-
   `xadmin runtime enable/disable/reload/install/upgrade` 或修改 `plugins_runtime` 文件后自动热生效
   （pytest / migrate / test / xadmin / load_init_json 等命令自动跳过）。
 - 插件内只依赖 `common.plugin_sdk` 稳定面（或 `xadmin.sdk` 门面），不依赖宿主内部实现路径。
-- 生产严格模式默认开启（`XADMIN_PLUGIN_STRICT_SECURITY` 可覆盖；pytest / `DEBUG` 关闭）：直接拷贝目录属于未托管包，严格模式下按空授权 fail-closed。生产部署请改用 `xadmin runtime install` 归档安装为托管包，并用 `xadmin package grant xadmin_runtime_plugin service.register extension.register event.subscribe` 授予清单所需权限。
+- 生产严格模式默认开启（`XADMIN_PLUGIN_STRICT_SECURITY` 可覆盖；pytest / `DEBUG` 关闭）：直接拷贝目录属于未托管包，严格模式下按空授权 fail-closed。生产部署请改用 `xadmin runtime install` 归档安装为托管包，并在启用前完成严格模式步骤（开发态 pytest / `DEBUG` 免严格开关，生产严格模式少任意一步都会被拒绝）：
+  1. 安装托管包：`xadmin runtime install <archive.xadminpkg> --json`
+  2. 授予清单所需权限：`xadmin package grant xadmin_runtime_plugin service.register extension.register event.subscribe --json`
+  3. **第三方 inprocess 逐包授权**（本示例 `kind: third-party` + `sandbox.mode: inprocess` 必需）：`xadmin package inprocess-opt-in xadmin_runtime_plugin --actor <操作者> --reason <原因> --json`（未授权时严格模式 `runtime enable` 会被拒；也可改为 `subprocess` + 实测 OS 隔离）
+  4. 启用：`xadmin runtime enable xadmin_runtime_plugin --json`
 - 若示例扩展后续注册 runtime 路由，pattern 必须使用宿主保留前缀 `^/api/xadmin-ext/xadmin_runtime_plugin/...`，且默认要求登录（未登录 401，无匿名选项）。

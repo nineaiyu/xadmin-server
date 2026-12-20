@@ -5,7 +5,7 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -29,24 +29,39 @@ logger = get_logger(__name__)
 
 @dataclass(frozen=True)
 class Problem:
-    """统一问题对象（问题码见接口协议）。"""
+    """统一问题对象（问题码见接口协议；``severity`` 默认 error，告警级不阻断校验）。"""
 
     code: str
     message: str
     package: str = ""
     module: str = ""
     path: str = ""
+    severity: str = "error"
+    related_path: str = ""
+
+    @property
+    def is_warning(self) -> bool:
+        """是否告警级问题（仅记录不使 ``ok`` 变 false）。"""
+        return self.severity == "warning"
 
 
 @dataclass(frozen=True)
 class PackageRecord:
-    """注册表中的一条包记录（清单 + 发现来源 + 注册态）。"""
+    """注册表中的一条包记录（清单 + 发现来源 + 注册态；``registered=None`` 表示无 ``backend.apps`` 不适用）。"""
 
     manifest: PackageManifest
     source: str
     entry: str
     manifest_path: str = ""
-    registered: bool = True
+    registered: bool | None = True
+
+
+class PackageRecords(list[PackageRecord]):
+    """发现结果列表（兼容 list 语义），附带发现阶段的清单加载失败明细 ``problems``。"""
+
+    def __init__(self, records: Iterable[PackageRecord] = (), problems: Iterable[Problem] = ()) -> None:
+        super().__init__(records)
+        self.problems: list[Problem] = list(problems)
 
 
 # ---------------------------------------------------------------- 发现
@@ -65,15 +80,19 @@ def _config_dir(config: Any) -> Path | None:
     return Path(str(value)) if value else None
 
 
-def _is_registered(manifest: PackageManifest, installed_labels: set[str]) -> bool:
+def _is_registered(manifest: PackageManifest, installed_labels: set[str]) -> bool | None:
+    if not manifest.backend.apps:
+        return None
     return all(app in installed_labels for app in manifest.backend.apps)
 
 
-def _try_load(path: Path) -> PackageManifest | None:
+def _try_load(path: Path, problems: list[Problem] | None = None) -> PackageManifest | None:
     try:
         return load_package_manifest(path)
     except PackageManifestError as exc:
         logger.warning("包清单 %s 加载失败，已跳过：%s", path, exc)
+        if problems is not None:
+            problems.append(Problem(code=exc.code, message=str(exc), path=str(path)))
         return None
 
 
@@ -95,15 +114,23 @@ def _entry_point_path(entry_point: Any) -> Path | None:
     return candidate if candidate.is_file() else None
 
 
-def _iter_entry_point_paths() -> Iterator[tuple[str, Path]]:
+def _iter_entry_point_paths(problems: list[Problem] | None = None) -> Iterator[tuple[str, Path]]:
     from importlib.metadata import entry_points
 
     for entry_point in entry_points(group=PACKAGE_ENTRY_POINT_GROUP):
         name = str(getattr(entry_point, "name", "") or "")
         try:
             path = _entry_point_path(entry_point)
-        except (ImportError, AttributeError, TypeError, OSError, ValueError) as exc:
+        except Exception as exc:  # noqa: BLE001 单个第三方入口点异常隔离，记录为失败明细不拖垮整体发现
             logger.warning("包入口点 %s（%s）加载失败，已跳过：%s", name or entry_point, PACKAGE_ENTRY_POINT_GROUP, exc)
+            if problems is not None:
+                problems.append(
+                    Problem(
+                        code="XADM-PKG-101",
+                        message=f"包入口点 {name or entry_point}（{PACKAGE_ENTRY_POINT_GROUP}）加载失败：{exc}",
+                        package=name,
+                    )
+                )
             continue
         if path is not None:
             yield name, path
@@ -132,6 +159,7 @@ def _discover_installed_v2(
     seen_paths: set[Path],
     seen_dirs: set[Path],
     covered_apps: set[str],
+    problems: list[Problem],
 ) -> None:
     for config in configs:
         directory = _config_dir(config)
@@ -146,7 +174,7 @@ def _discover_installed_v2(
             continue
         seen_paths.add(resolved)
         seen_dirs.add(resolved.parent)
-        manifest = _try_load(manifest_file)
+        manifest = _try_load(manifest_file, problems)
         if manifest is None:
             continue
         records.append(_record(manifest, "xadmin.json", _config_label(config), str(manifest_file), installed))
@@ -159,8 +187,9 @@ def _discover_entry_point_v2(
     seen_paths: set[Path],
     seen_dirs: set[Path],
     covered_apps: set[str],
+    problems: list[Problem],
 ) -> None:
-    for name, path in _iter_entry_point_paths():
+    for name, path in _iter_entry_point_paths(problems):
         resolved = path.resolve()
         if resolved in seen_paths:
             continue
@@ -169,7 +198,7 @@ def _discover_entry_point_v2(
             continue
         seen_paths.add(resolved)
         seen_dirs.add(resolved.parent)
-        manifest = _try_load(path)
+        manifest = _try_load(path, problems)
         if manifest is None:
             continue
         records.append(_record(manifest, "xadmin.json", name, str(path), installed))
@@ -182,6 +211,7 @@ def _discover_official_packages(
     seen_paths: set[Path],
     seen_dirs: set[Path],
     covered_apps: set[str],
+    problems: list[Problem],
 ) -> None:
     """补全官方包清单（根目录与 ``packages/*/*`` 工作区成员；未装配的 registered=False）。"""
 
@@ -190,7 +220,7 @@ def _discover_official_packages(
         resolved = path.resolve()
         if resolved in seen_paths or resolved.parent in seen_dirs:
             continue
-        manifest = _try_load(path)
+        manifest = _try_load(path, problems)
         if manifest is None:
             continue
         if manifest.id not in OFFICIAL_PACKAGE_IDS:
@@ -205,21 +235,33 @@ def _discover_official_packages(
         records.append(_record(manifest, "xadmin.json", manifest.id, str(path), installed))
 
 
-def discover_package_records() -> list[PackageRecord]:
-    """发现全部可发现的包记录：v2 ``xadmin.json`` 清单（已安装 app / entry point / 官方包补全）。"""
+def discover_package_records_with_problems() -> tuple[list[PackageRecord], list[Problem]]:
+    """发现全部可发现包记录，并返回发现阶段的清单加载失败明细。"""
 
     from django.apps import apps as django_apps
 
     configs = list(django_apps.get_app_configs())
     installed = {_config_label(config) for config in configs if _config_label(config)}
     records: list[PackageRecord] = []
+    problems: list[Problem] = []
     seen_paths: set[Path] = set()
     seen_dirs: set[Path] = set()
     covered_apps: set[str] = set()
-    _discover_installed_v2(configs, installed, records, seen_paths, seen_dirs, covered_apps)
-    _discover_entry_point_v2(installed, records, seen_paths, seen_dirs, covered_apps)
-    _discover_official_packages(installed, records, seen_paths, seen_dirs, covered_apps)
-    return records
+    _discover_installed_v2(configs, installed, records, seen_paths, seen_dirs, covered_apps, problems)
+    _discover_entry_point_v2(installed, records, seen_paths, seen_dirs, covered_apps, problems)
+    _discover_official_packages(installed, records, seen_paths, seen_dirs, covered_apps, problems)
+    return records, problems
+
+
+def discover_package_records() -> PackageRecords:
+    """发现全部可发现的包记录：v2 ``xadmin.json`` 清单（已安装 app / entry point / 官方包补全）。
+
+    返回保留 list 语义的 :class:`PackageRecords`，其 ``problems`` 属性携带发现阶段坏清单 /
+    坏入口点的失败明细（问题码 / 路径），供 CLI / doctor 暴露而不打断其余包的发现。
+    """
+
+    records, problems = discover_package_records_with_problems()
+    return PackageRecords(records, problems)
 
 
 # ---------------------------------------------------------------- CLI 归一
@@ -235,6 +277,12 @@ def package_dict(record: PackageRecord) -> dict[str, Any]:
         "version": manifest.version,
         "kind": manifest.kind,
         "description": manifest.description,
+        "authors": list(manifest.authors),
+        "license": manifest.license,
+        "homepage": manifest.homepage,
+        "repository": manifest.repository,
+        "tags": list(manifest.tags),
+        "icon": manifest.icon,
         "host": manifest.host,
         "sdk": {"backend": manifest.sdk_backend, "frontend": manifest.sdk_frontend},
         "apps": list(manifest.backend.apps),
@@ -242,9 +290,11 @@ def package_dict(record: PackageRecord) -> dict[str, Any]:
             {
                 "id": module.id,
                 "name": module.name,
+                **({"labelKey": module.label_key} if module.label_key else {}),
                 "level": module.level,
                 "depends": list(module.depends),
                 "owner": module.owner,
+                **({"impactTables": list(module.impact_tables)} if module.impact_tables else {}),
                 "frontend": {
                     "views": list(module.frontend.views),
                     "api": list(module.frontend.api),

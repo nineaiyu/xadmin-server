@@ -216,21 +216,60 @@ class TestRouteLayer:
             "/api/xadmin-ext/acme_routes/ping",
         ],
     )
-    def test_disabled_devtools_gates_runtime_plugin_routes(self, module_config, path):
-        """devtools 停用后，插件管理端点与运行时扩展路由入口必须在真实模块网关 404。"""
+    def test_disabled_plugin_runtime_gates_runtime_host_routes(self, module_config, path):
+        """plugin_runtime 停用后，插件管理端点与运行时扩展路由入口必须在真实模块网关 404。"""
 
-        module_config(disable=["devtools"])
+        module_config(disable=["plugin_runtime"])
         response = Client().get(path)
         assert response.status_code == 404
-        assert response.json()["module"] == "devtools"
+        assert response.json()["module"] == "plugin_runtime"
 
-    def test_enabled_devtools_plugin_admin_route_is_not_gated(self, module_config):
+    def test_disabled_devtools_does_not_gate_runtime_host_routes(self, module_config):
+        """运行时宿主改归 plugin_runtime 后，停用 devtools 不再连带 404 宿主端点。"""
+
+        module_config(disable=["devtools"])
+        response = Client().get("/api/xadmin/plugins")
+        assert response.status_code != 404
+
+    def test_enabled_plugin_runtime_plugin_admin_route_is_not_gated(self, module_config):
         module_config()
         response = Client().get("/api/xadmin/plugins")
         assert response.status_code != 404
 
-    def test_disabled_devtools_does_not_start_runtime_watcher(self, module_config, monkeypatch, tmp_path):
-        """devtools 停用时 AppConfig.ready 的启动接线不得无条件拉起插件热加载 watcher。"""
+    def test_disabled_plugin_runtime_does_not_start_runtime_watcher(self, module_config, monkeypatch, tmp_path):
+        """plugin_runtime 停用时 AppConfig.ready 的启动接线不得拉起插件热加载 watcher。"""
+
+        from devtools.services import plugin_runtime_startup
+
+        module_config(disable=["plugin_runtime"])
+        monkeypatch.setenv("XADMIN_PLUGIN_RUNTIME_DIR", str(tmp_path))
+        monkeypatch.setenv("XADMIN_PLUGIN_RUNTIME_WATCH", "1")
+        monkeypatch.delenv("XADMIN_PROCESS_ROLE", raising=False)
+        monkeypatch.setattr(plugin_runtime_startup, "_running_under_pytest", lambda: False)
+        assert plugin_runtime_startup.maybe_start_runtime_watch(["manage.py", "runserver"]) is None
+
+    def test_disabled_plugin_runtime_warns_when_plugins_installed(self, module_config, monkeypatch, tmp_path, caplog):
+        """plugin_runtime 停用且存在已装运行时插件时，启动期 warning 写明模块/后果/恢复方式。"""
+
+        from devtools.services import plugin_runtime_startup
+
+        plugin_dir = tmp_path / "acme_p"
+        plugin_dir.mkdir()
+        (plugin_dir / "xadmin.json").write_text("{}", encoding="utf-8")
+        module_config(disable=["plugin_runtime"])
+        monkeypatch.setenv("XADMIN_PLUGIN_RUNTIME_DIR", str(tmp_path))
+        monkeypatch.setenv("XADMIN_PLUGIN_RUNTIME_WATCH", "1")
+        monkeypatch.delenv("XADMIN_PROCESS_ROLE", raising=False)
+        monkeypatch.setattr(plugin_runtime_startup, "_running_under_pytest", lambda: False)
+        with caplog.at_level("WARNING"):
+            assert plugin_runtime_startup.maybe_start_runtime_watch(["manage.py", "runserver"]) is None
+        messages = "\n".join(record.message for record in caplog.records)
+        assert "plugin_runtime" in messages
+        assert "acme_p" in messages
+        assert "恢复" in messages
+
+    def test_disabled_devtools_still_starts_runtime_watch(self, module_config, monkeypatch, tmp_path):
+        """停用 devtools 不再连带停掉运行时插件宿主。"""
 
         from devtools.services import plugin_runtime_startup
 
@@ -239,7 +278,11 @@ class TestRouteLayer:
         monkeypatch.setenv("XADMIN_PLUGIN_RUNTIME_WATCH", "1")
         monkeypatch.delenv("XADMIN_PROCESS_ROLE", raising=False)
         monkeypatch.setattr(plugin_runtime_startup, "_running_under_pytest", lambda: False)
-        assert plugin_runtime_startup.maybe_start_runtime_watch(["manage.py", "runserver"]) is None
+        try:
+            host = plugin_runtime_startup.maybe_start_runtime_watch(["manage.py", "runserver"])
+            assert host is not None
+        finally:
+            plugin_runtime_startup.reset_runtime_host()
 
 
 class TestWebsocketChannelLayer:

@@ -315,9 +315,10 @@ class RuntimePluginRouteMiddleware:
             enforce_auth_policy(request, match.route.handler)
         except PermissionDenied:
             return route_auth.forbidden_response()
-        permission = self._permission_code(metadata)
-        if permission and not self._has_permission(request, permission):
+        if (permission := self._permission_code(metadata)) and not self._has_permission(request, permission):
             return route_auth.forbidden_response()
+        if permission:
+            request._xadmin_granted_permission = permission
         return None
 
     def _invoke(self, match: RouteMatch, request: HttpRequest) -> HttpResponse:

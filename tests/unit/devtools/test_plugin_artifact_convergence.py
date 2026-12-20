@@ -214,15 +214,15 @@ class TestArtifactVersionConvergence:
 
     @pytest.mark.django_db
     def test_rollback_without_matching_artifact_clears_sha(self, tmp_path, monkeypatch):
-        monkeypatch.setenv(SIZE_ENV, "16")
-        # 该用例故意不产生制品锚点，安装 / 升级阶段关闭本地复核以构造历史版本；
-        # 回滚及后续 strict 校验仍走默认严格路径，验证旧摘要会被清空且不被误判。
+        # 安装 / 升级后移除制品锚点，构造历史版本无制品记录的场景；回滚及后续
+        # strict 校验仍走默认严格路径，验证旧摘要会被清空且不被误判。
         monkeypatch.setenv(LOCAL_VERIFY_ENV, "off")
         archive_v1 = _build_archive(tmp_path, "acme_nosha", version="0.1.0", value="v1")
         archive_v2 = _build_archive(tmp_path, "acme_nosha", version="0.2.0", value="v2")
         host_a = RuntimePluginHost(tmp_path / "node_a", state_backend="db")
         assert host_a.install_archive(archive_v1, enable=True, policy="allow-unsigned")["ok"] is True
         assert host_a.upgrade_archive(archive_v2, policy="allow-unsigned")["ok"] is True
+        PackageArtifact.objects.filter(package_id="acme_nosha").delete()
         assert not PackageArtifact.objects.filter(package_id="acme_nosha").exists()
 
         monkeypatch.setenv(LOCAL_VERIFY_ENV, "strict")

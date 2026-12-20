@@ -14,7 +14,9 @@
 - 跳过 ``__pycache__`` / ``node_modules`` / 隐藏目录与隐藏文件 / 快照临时目录
   （``xadmin_plugin_snapshot_*``），跳过 ``.pyc`` / ``.pyo`` 字节码缓存；
 - 单文件超过 ``_MAX_SNAPSHOT_FILE_BYTES``、总数超过 ``_MAX_SNAPSHOT_FILES`` 或总字节
-  超过 ``_MAX_SNAPSHOT_TOTAL_BYTES`` 的文件被跳过，避免误抓巨大目录；
+  超过 ``_MAX_SNAPSHOT_TOTAL_BYTES`` 的文件被跳过：逐条记 warning 日志并在
+  :class:`ModuleSnapshot` 的 ``skipped`` 映射记录（相对路径 -> 跳过原因），便于回滚
+  后诊断旧版本缺失的资源；
 - ``.py`` 源码保留 ``str``（保持既有字符串接口兼容，非法 UTF-8 时退回 ``bytes``），
   其他资源文件以原始 ``bytes`` 保存；物化时按类型写回字节或 UTF-8 文本。
 
@@ -42,9 +44,12 @@ from common.core.plugin.lifecycle_snapshot_store import (
     materialize_snapshot,
     snapshot_entry_path,
 )
+from common.utils import get_logger
 
 if TYPE_CHECKING:
     from common.core.plugin.lifecycle_models import PluginDescriptor, PluginRecord
+
+logger = get_logger(__name__)
 
 #: 快照忽略的目录名
 _IGNORED_DIRS = frozenset({"__pycache__", "node_modules"})
@@ -68,6 +73,7 @@ class ModuleSnapshot:
     files: Mapping[str, str | bytes] = field(default_factory=dict)
     entry: str = ""
     root: Path | None = None
+    skipped: Mapping[str, str] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if not isinstance(self.module_file, Path):
@@ -75,6 +81,7 @@ class ModuleSnapshot:
         if self.root is not None and not isinstance(self.root, Path):
             object.__setattr__(self, "root", Path(self.root))
         object.__setattr__(self, "files", MappingProxyType(dict(self.files or {})))
+        object.__setattr__(self, "skipped", MappingProxyType(dict(self.skipped or {})))
 
 
 def _module_source(module: types.ModuleType, module_file: Path) -> str:
@@ -123,19 +130,18 @@ def _read_snapshot_file(path: Path) -> str | bytes | None:
     return raw
 
 
-def collect_plugin_files(root: Path) -> dict[str, str | bytes]:
-    """收集插件根目录下全部常规文件（相对 posix 路径 -> 文本或字节；跳过隐藏 / 缓存 / 超限文件）。"""
+def _record_skipped(skipped: dict[str, str], relative: str, reason: str) -> None:
+    skipped[relative] = reason
+    logger.warning("插件快照跳过文件 %s：%s", relative, reason)
 
-    base = Path(root)
-    if not base.is_dir():
-        return {}
+
+def _collect_files(base: Path) -> tuple[dict[str, str | bytes], dict[str, str]]:
     files: dict[str, str | bytes] = {}
+    skipped: dict[str, str] = {}
     total_bytes = 0
     for current, dirnames, filenames in os.walk(base):
         dirnames[:] = sorted(name for name in dirnames if not _skip_dir(name))
         for filename in sorted(filenames):
-            if len(files) >= _MAX_SNAPSHOT_FILES:
-                return files
             if _skip_file(filename):
                 continue
             path = Path(current) / filename
@@ -144,13 +150,30 @@ def collect_plugin_files(root: Path) -> dict[str, str | bytes]:
                 size = path.stat().st_size
             except (OSError, ValueError):
                 continue
-            if size > _MAX_SNAPSHOT_FILE_BYTES or total_bytes + size > _MAX_SNAPSHOT_TOTAL_BYTES:
+            if len(files) >= _MAX_SNAPSHOT_FILES:
+                _record_skipped(skipped, relative, "file_count_exceeded")
+                continue
+            if size > _MAX_SNAPSHOT_FILE_BYTES:
+                _record_skipped(skipped, relative, "file_too_large")
+                continue
+            if total_bytes + size > _MAX_SNAPSHOT_TOTAL_BYTES:
+                _record_skipped(skipped, relative, "total_bytes_exceeded")
                 continue
             content = _read_snapshot_file(path)
             if content is None:
                 continue
             files[relative] = content
             total_bytes += size
+    return files, skipped
+
+
+def collect_plugin_files(root: Path) -> dict[str, str | bytes]:
+    """收集插件根目录下全部常规文件（相对 posix 路径 -> 文本或字节；跳过隐藏 / 缓存 / 超限文件）."""
+
+    base = Path(root)
+    if not base.is_dir():
+        return {}
+    files, _skipped = _collect_files(base)
     return files
 
 
@@ -184,8 +207,9 @@ def capture_plugin_snapshot(
     source = entry_source if entry_source is not None else _read_text(entry_file)
     if not source:
         return None
-    files = collect_plugin_files(base)
+    files, skipped = _collect_files(base)
     files[entry_rel] = source
+    skipped.pop(entry_rel, None)  # 入口源码由内存保留值写入，不属于被跳过文件
     return ModuleSnapshot(
         package_id=package_id,
         source=source,
@@ -193,6 +217,7 @@ def capture_plugin_snapshot(
         files=files,
         entry=entry_rel,
         root=base,
+        skipped=skipped,
     )
 
 

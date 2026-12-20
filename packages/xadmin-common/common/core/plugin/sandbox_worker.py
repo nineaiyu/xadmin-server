@@ -28,23 +28,23 @@
 - worker 在调用目标前尽力施加资源限制（POSIX ``resource``：``RLIMIT_AS`` 按
   ``memoryMb``、``RLIMIT_CPU`` 按 ``cpuSeconds``；0 表示不设；非 POSIX 或设置失败
   静默跳过）；
-- worker 执行前在 ``sys.meta_path`` 首位安装宿主模块拦截器：静态名单（``common`` 与业务
-  app，与持久 worker 一致）并合父进程经 ``XADMIN_SANDBOX_BLOCKED_MODULES`` /
-  ``XADMIN_SANDBOX_BLOCKED_ROOTS`` 传入的动态宿主应用顶层名与目录；来源路径落在被禁宿主
-  根目录的模块同样拒绝（排除插件 ``moduleRoot``、Python 运行时 / venv / site-packages），
-  两个内部环境变量读取后即从 ``os.environ`` 移除；标准库与插件自带 / 测试模块不受影响；
+- worker 执行前在 ``sys.meta_path`` 首位安装宿主模块拦截器：``common`` / ``server`` 按名始终
+  拦截；宿主业务 app 普通名按来源路径判定（解析到宿主目录才拒绝，site-packages 同名第三方库
+  放行），并合父进程经 ``XADMIN_SANDBOX_BLOCKED_MODULES`` / ``XADMIN_SANDBOX_BLOCKED_ROOTS``
+  传入的动态宿主应用顶层名与目录；来源路径落在被禁宿主根目录的模块同样拒绝（排除插件
+  ``moduleRoot``、Python 运行时 / venv / site-packages）；两个内部环境变量读取后即从
+  ``os.environ`` 移除；标准库与插件自带 / 测试模块不受影响；
 - 目标抛普通异常 → 输出 ``{"ok": false, ...}`` 且退出码 0；目标以 ``os._exit`` /
   信号等方式打崩进程 → 无合法 JSON 输出且退出码非 0，由父进程转为失败结果。
 
 worker 以脚本路径直接执行（不经 ``common.core.plugin`` 包导入），避免子进程因父包
-初始化而引入宿主依赖，因此仅依赖标准库；宿主模块拦截常量与
-``lifecycle_worker_server._BLOCKED_HOST_MODULES`` 保持同一集合。
+初始化而引入宿主依赖，因此仅依赖标准库；宿主导入黑名单与拦截器来自同目录纯标准库模块
+``host_import_boundary.py``（与持久 worker 共享同一来源）。
 """
 
 from __future__ import annotations
 
 import importlib
-import importlib.machinery
 import importlib.util
 import inspect
 import json
@@ -55,61 +55,22 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any, cast
 
+try:  # 包导入（测试 / 宿主 import）
+    from . import host_import_boundary as _boundary
+except ImportError:  # 脚本执行（worker 以脚本路径直接拉起，不导入 common 包）
+    import host_import_boundary as _boundary  # type: ignore[no-redef]
+
+_BLOCKED_HOST_MODULES = _boundary.BLOCKED_HOST_MODULES
+HOST_BLOCKED_MODULES_ENV = _boundary.HOST_BLOCKED_MODULES_ENV
+HOST_BLOCKED_ROOTS_ENV = _boundary.HOST_BLOCKED_ROOTS_ENV
+_HostImportBlocker = _boundary.HostImportBlocker
+_append_search_dirs = _boundary.append_search_dirs
+
 _resource: Any
 try:  # POSIX 专有模块；Windows 等平台不存在，资源限制安静跳过
     import resource as _resource
 except ImportError:  # pragma: no cover - 非 POSIX 运行环境
     _resource = None
-
-#: 子进程目标禁止直接导入的宿主顶层模块（含 common 与业务 app；与持久 worker 同一集合）
-_BLOCKED_HOST_MODULES = frozenset(
-    {
-        "common",
-        "system",
-        "identity",
-        "file",
-        "audit",
-        "task",
-        "dataset",
-        "approval",
-        "ai",
-        "message",
-        "notifications",
-        "mfa",
-        "captcha",
-        "integrations",
-        "devtools",
-        "server",
-    }
-)
-#: 父进程传入动态宿主边界的环境变量（读取后从 ``os.environ`` 移除，避免目标读到内部路径）
-HOST_BLOCKED_MODULES_ENV = "XADMIN_SANDBOX_BLOCKED_MODULES"
-HOST_BLOCKED_ROOTS_ENV = "XADMIN_SANDBOX_BLOCKED_ROOTS"
-
-
-def _resolved_root(raw: Any) -> Path | None:
-    """把路径 / PathLike 解析为绝对路径（类型非法或解析失败返回 ``None``）。"""
-    try:
-        return Path(os.fspath(raw)).resolve()
-    except (TypeError, ValueError, OSError):
-        return None
-
-
-def _runtime_roots() -> tuple[Path, ...]:
-    """Python 运行时 / venv / site-packages 目录（来源校验时排除，避免误伤第三方库）。"""
-    raw_roots = [item for item in (sys.prefix, sys.base_prefix, sys.exec_prefix, sys.base_exec_prefix) if item]
-    try:
-        import site
-
-        raw_roots.extend(str(item) for item in site.getsitepackages())
-    except (ImportError, AttributeError, OSError):
-        pass
-    roots: list[Path] = []
-    for entry in raw_roots:
-        resolved = _resolved_root(entry)
-        if resolved is not None and resolved not in roots:
-            roots.append(resolved)
-    return tuple(roots)
 
 
 def _take_env_list(name: str) -> list[str]:
@@ -125,72 +86,6 @@ def _take_host_guard_env() -> tuple[list[str], list[str]]:
     modules = [item.strip() for item in _take_env_list(HOST_BLOCKED_MODULES_ENV) if item.strip()]
     roots = _take_env_list(HOST_BLOCKED_ROOTS_ENV)
     return modules, roots
-
-
-class _HostImportBlocker:
-    """阻止子进程目标直接导入宿主模块或宿主目录下的模块（标准库与插件自带模块放行）。"""
-
-    def __init__(
-        self,
-        blocked_modules: Sequence[str] = (),
-        blocked_roots: Sequence[str | os.PathLike[str]] = (),
-        excluded_roots: Sequence[str | os.PathLike[str]] = (),
-    ) -> None:
-        extra = {str(name).strip() for name in blocked_modules if str(name).strip()}
-        self._blocked_modules = _BLOCKED_HOST_MODULES | frozenset(extra)
-        self._blocked_roots = self._resolve_roots(blocked_roots)
-        self._excluded_roots = self._resolve_roots(excluded_roots)
-        self._runtime_roots = _runtime_roots()
-
-    @staticmethod
-    def _resolve_roots(raw_roots: Sequence[str | os.PathLike[str]]) -> tuple[Path, ...]:
-        roots: list[Path] = []
-        for raw in raw_roots:
-            resolved = _resolved_root(raw)
-            if resolved is not None and resolved not in roots:
-                roots.append(resolved)
-        return tuple(roots)
-
-    def find_spec(self, fullname: str, path: Any = None, target: Any = None) -> Any:
-        top = fullname.split(".", 1)[0]
-        if top in self._blocked_modules:
-            raise ImportError(f"子进程沙箱禁止直接导入宿主模块 {fullname}")
-        if self._blocked_roots and self._origin_blocked(fullname, path):
-            raise ImportError(f"子进程沙箱禁止导入宿主目录下的模块 {fullname}")
-        return None
-
-    def _origin_blocked(self, fullname: str, path: Any) -> bool:
-        """用标准 ``PathFinder`` 探测解析来源；若落在被禁宿主根目录则拒绝（不执行 loader）。"""
-        try:
-            spec = importlib.machinery.PathFinder.find_spec(fullname, path)
-        except (ImportError, AttributeError, TypeError, ValueError, OSError):
-            return False
-        if spec is None:
-            return False
-        for candidate in self._spec_locations(spec):
-            resolved = _resolved_root(candidate)
-            if resolved is None:
-                continue
-            if self._within_any(resolved, self._excluded_roots) or self._within_any(resolved, self._runtime_roots):
-                continue
-            if self._within_any(resolved, self._blocked_roots):
-                return True
-        return False
-
-    @staticmethod
-    def _spec_locations(spec: Any) -> list[Any]:
-        locations: list[Any] = []
-        origin = getattr(spec, "origin", None)
-        if isinstance(origin, str) and origin not in {"built-in", "frozen", "namespace"}:
-            locations.append(origin)
-        search = getattr(spec, "submodule_search_locations", None)
-        if search:
-            locations.extend(search)
-        return locations
-
-    @staticmethod
-    def _within_any(path: Path, roots: tuple[Path, ...]) -> bool:
-        return any(path == root or path.is_relative_to(root) for root in roots)
 
 
 def install_host_import_guard(exclude_roots: Sequence[str | os.PathLike[str]] = ()) -> None:
@@ -267,13 +162,7 @@ def _optional_text(request: dict[str, Any], field: str) -> str | None:
 
 
 def _insert_search_dirs(dirs: list[str]) -> None:
-    ordered: list[str] = []
-    for entry in dirs:
-        if entry and entry not in ordered:
-            ordered.append(entry)
-    for entry in reversed(ordered):
-        if entry not in sys.path:
-            sys.path.insert(0, entry)
+    _append_search_dirs(dirs)
 
 
 def _resolve_module_paths(request: dict[str, Any]) -> tuple[Path, Path, Path]:
@@ -423,10 +312,7 @@ def main() -> int:
         request = json.loads(raw) if raw.strip() else {}
         if not isinstance(request, dict):
             raise ValueError("请求顶层必须是 JSON 对象")
-        if request.get("trustedHostImports") is True:
-            _take_host_guard_env()
-        else:
-            install_host_import_guard(_request_excluded_roots(request))
+        install_host_import_guard(_request_excluded_roots(request))
         response = run_request(request)
     except BaseException as exc:  # noqa: BLE001 worker 边界：目标异常（含 SystemExit）统一转为失败响应，由父进程判定
         response = {"ok": False, "error": f"{type(exc).__name__}: {exc}", "errorType": type(exc).__name__}

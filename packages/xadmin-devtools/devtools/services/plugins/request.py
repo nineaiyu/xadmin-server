@@ -18,9 +18,23 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-# 宿主版本区间缺省值与插件版本（与 xadmin.json / pyproject.toml 同源，只此一处）
-DEFAULT_HOST = ">=6.0,<7"
+# 插件版本唯一事实源（manifest / pyproject / __init__ / 前端清单 / 测试断言统一由它渲染）
 PLUGIN_VERSION = "0.1.0"
+# 无法读取宿主版本时的回落区间（正常由 package_adopt.default_host_range() 按宿主版本推导）
+DEFAULT_HOST = ">=6.0,<7"
+
+#: ``package create --help`` 与各模板 README 首段共用的信任模型对照表
+CREATE_TRUST_TABLE = """\
+| 模板 | 信任模型 | 启用命令 | 是否需要重启 |
+| --- | --- | --- | --- |
+| 省略（默认）/ `backend` | 宿主源码 Django app（`backend` 另含 `plugin.py`） | `python manage.py xadmin package install <插件目录>` | 需要重启 |
+| `fullstack` | 宿主源码 Django app + runtime 插件（两者，二选一） | 路线 A：`package install`；路线 B：`package build` + `runtime install --enable` | 路线 A 需重启；路线 B 热加载 |
+| `fullstack-runtime` | runtime 插件（`--with-demo-model` 时另含 Django app） | `package build` + `runtime install --enable`（带模型时再 `package install`） | 默认否；带模型需重启 |
+| `adapter` | 宿主源码 Django app（`apps.py::ready()` 登记） | `python manage.py xadmin package install <插件目录>` | 需要重启 |
+| `widget` | 前端扩展（bundled，随宿主前端构建；附最小清单包） | `cd xadmin-client && pnpm dev`（或 `pnpm build`） | 重新构建宿主前端 |
+
+说明：清单 `permissions` / `sandbox` 只约束 runtime `plugin.py` 通道；宿主源码 Django app 以宿主 app 全权限运行。
+"""
 
 _NAME_SPLIT = re.compile(r"[-_\s]+")
 _WORD_RE = re.compile(r"^[A-Za-z][A-Za-z0-9]*$")

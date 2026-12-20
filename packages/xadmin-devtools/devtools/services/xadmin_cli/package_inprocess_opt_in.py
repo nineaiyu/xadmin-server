@@ -5,6 +5,9 @@
 管理员逐包显式授权第三方插件在宿主进程内执行（inprocess）。签名可信不等于执行可信：
 第三方默认只能 subprocess + 隔离；只有这里写入的 DB 授权事件（同时是审计记录）才放行
 inprocess，且加载时会告警。撤销写一条撤销事件（最新一条事件生效）。
+
+授权 / 撤销只写 DB 控制面（推进权限代次）：运行中的服务由 watcher 轮询发现后收敛
+（撤销后重载被执行门禁拒绝即停用插件，fail-closed），CLI 进程不直接改动运行中的服务。
 """
 
 from __future__ import annotations
@@ -21,6 +24,7 @@ from devtools.services.plugin_inprocess_opt_in import (
 )
 
 from .output import CliResult, format_problem, format_table, problem_to_dict
+from .runtime import SERVER_APPLY_NEXT_POLL, SERVER_APPLY_NOTE
 
 
 def _failure(action: str, package_id: str, problem: Problem) -> CliResult:
@@ -78,7 +82,7 @@ def _run_mutation(action: str, options: dict[str, Any], *, grant: bool) -> CliRe
                 reason=str(options.get("reason") or ""),
             )
     except Exception as exc:  # noqa: BLE001 写入异常转结构化失败
-        problem = Problem(code="XADM-PKG-409", message=f"inprocess 授权事件写入失败：{exc}", package=package_id)
+        problem = Problem(code="XADM-PKG-424", message=f"inprocess 授权事件写入失败：{exc}", package=package_id)
         return _failure(action, package_id, problem)
     ids = sorted(inprocess_opt_in_ids())
     payload: dict[str, Any] = {
@@ -87,6 +91,7 @@ def _run_mutation(action: str, options: dict[str, Any], *, grant: bool) -> CliRe
         "package_id": package_id,
         "inprocess_opt_in": ids,
         "opted_in": package_id in ids,
+        "server_apply": SERVER_APPLY_NEXT_POLL,
         "problems": [],
     }
     result = CliResult(payload=payload)
@@ -95,6 +100,9 @@ def _run_mutation(action: str, options: dict[str, Any], *, grant: bool) -> CliRe
         result.lines.append(f"[xadmin package {action}] {package_id}：{state}")
         if grant:
             result.lines.append("注意：inprocess 无进程隔离、线程不可强杀；能 subprocess 就不要 opt-in。")
+        else:
+            result.lines.append("撤销后运行中的插件会在收敛时被停用（fail-closed）。")
+        result.lines.append(SERVER_APPLY_NOTE)
     return result
 
 

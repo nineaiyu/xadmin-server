@@ -68,9 +68,10 @@ class LifecycleHostPort:
         state: PluginState,
         *,
         error: str = "",
+        actor: Any = None,
     ) -> dict[str, Any]:
         """生命周期观测入口（钩子 / 事件 / 审计广播的单一入口）。"""
-        return self._manager._notify(record, action, state, error=error)  # noqa: SLF001 集中端口封装观测入口
+        return self._manager._notify(record, action, state, error=error, actor=actor)  # noqa: SLF001 集中端口封装观测入口
 
     def run_callback(
         self,
@@ -116,9 +117,9 @@ class LifecycleHostPort:
         """短持全局锁提交状态字段（与查询侧互斥）。"""
         self._manager._commit_status(record, **changes)  # noqa: SLF001 集中端口封装状态提交
 
-    def mark_failed(self, record: PluginRecord, message: str) -> None:
+    def mark_failed(self, record: PluginRecord, message: str, *, actor: Any = None) -> None:
         """置失败态并记录错误（含状态迁移校验与观测通知）。"""
-        self._manager._mark_failed(record, message)  # noqa: SLF001 集中端口封装失败降级
+        self._manager._mark_failed(record, message, actor=actor)  # noqa: SLF001 集中端口封装失败降级
 
     def fail_with_cleanup(self, record: PluginRecord, exc: BaseException) -> str:
         """清理失败现场并置失败态，返回拼接后的错误描述。"""

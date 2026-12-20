@@ -1,6 +1,6 @@
 #!/usr/bin/env python
 # -*- coding:utf-8 -*-
-"""领域事件出箱运维命令：``xadmin_outbox <list|dispatch|dead-letters|replay>``.
+"""领域事件出箱运维命令：``xadmin_outbox <list|dispatch|dead-letters|replay|purge>``.
 
 用法::
 
@@ -10,9 +10,12 @@
     python manage.py xadmin_outbox dispatch --loop --interval 5 --json
     python manage.py xadmin_outbox dead-letters --limit 100 --json
     python manage.py xadmin_outbox replay <event_id> --json
+    python manage.py xadmin_outbox purge [--older-than-days N] [--json]
 
 ``--json`` 时 stdout 只输出一个 JSON 文档，诊断错误走 stderr（退出码 1）；
 ``dispatch --loop --json`` 每轮输出一行 JSON，收到 SIGINT / Ctrl-C 后干净退出。
+``purge`` 只清理超过保留期的 ``delivered`` 行（``--older-than-days`` 缺省读
+``XADMIN_EVENT_OUTBOX_RETENTION_DAYS``，默认 7 天）；``dead`` 行按设计保留、``pending`` 行不由它清理。
 """
 
 from __future__ import annotations
@@ -27,7 +30,7 @@ from django.core.management.base import BaseCommand, CommandError
 from devtools.services import event_outbox as outbox
 
 _STATUS_CHOICES = ("pending", "processing", "delivered", "dead")
-_ACTIONS = ("list", "dispatch", "dead-letters", "replay")
+_ACTIONS = ("list", "dispatch", "dead-letters", "replay", "purge")
 _TOTAL_KEYS = ("claimed", "delivered", "failed", "dead")
 
 
@@ -40,7 +43,7 @@ def _wait_for_stop(stop_event: threading.Event, seconds: float) -> bool:
 
 
 class Command(BaseCommand):
-    help = "领域事件出箱运维：list / dispatch / dead-letters / replay"
+    help = "领域事件出箱运维：list / dispatch / dead-letters / replay / purge"
 
     def add_arguments(self, parser: Any) -> None:
         parser.add_argument("action", choices=_ACTIONS, help="子动作")
@@ -50,6 +53,13 @@ class Command(BaseCommand):
         parser.add_argument("--json", action="store_true", dest="json", help="stdout 输出单个 JSON")
         parser.add_argument("--loop", action="store_true", help="dispatch 循环模式（按 --interval 持续投递）")
         parser.add_argument("--interval", type=float, default=5.0, help="dispatch 循环间隔秒数（默认 5）")
+        parser.add_argument(
+            "--older-than-days",
+            type=int,
+            default=None,
+            dest="older_than_days",
+            help="purge：已投递行保留天数（默认读 XADMIN_EVENT_OUTBOX_RETENTION_DAYS，未设置则 7 天）",
+        )
 
     def _write(self, payload: dict[str, Any], lines: list[str], *, as_json: bool) -> None:
         if as_json:
@@ -84,6 +94,16 @@ class Command(BaseCommand):
             raise CommandError(message)
         payload = {"ok": True, "event_id": event_id, "replayed": True}
         self._write(payload, [f"replayed: {event_id}"], as_json=as_json)
+
+    def _handle_purge(self, older_than_days: int | None, *, as_json: bool) -> None:
+        """清理超过保留期的 ``delivered`` 行；``--older-than-days`` 缺省读保留期配置."""
+
+        from devtools.services.event_outbox_config import event_outbox_retention_days
+
+        days = event_outbox_retention_days() if older_than_days is None else max(int(older_than_days), 0)
+        purged = outbox.purge_delivered_outbox(days)
+        payload = {"ok": True, "action": "purge", "purged": purged, "older_than_days": days}
+        self._write(payload, [f"purged={purged} older_than_days={days}"], as_json=as_json)
 
     def _handle_dispatch(self, limit: int, *, as_json: bool) -> None:
         stats = outbox.dispatch_outbox(limit=limit)
@@ -204,6 +224,9 @@ class Command(BaseCommand):
                 return
             if action == "replay":
                 self._handle_replay(event_id, as_json=as_json)
+                return
+            if action == "purge":
+                self._handle_purge(options.get("older_than_days"), as_json=as_json)
                 return
         except CommandError:
             raise

@@ -74,7 +74,6 @@
     "order": 40
   },
   "frontend": {
-    "package": "@xadmin-io/task-ui",
     "mode": "bundled",
     "i18n": "",
     "contributions": "",

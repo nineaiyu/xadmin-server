@@ -9,12 +9,12 @@ import json
 from typing import Any
 
 from channels.db import database_sync_to_async
-from channels.generic.websocket import AsyncWebsocketConsumer
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 from rest_framework.utils import encoders
 
 from common.core.response import API_SUCCESS_CODE
+from common.core.ws.base import AsyncJsonWebsocket as _KernelAsyncJsonWebsocket
 from common.decorators import cached_method
 from common.utils import get_logger
 from identity.contracts import serialize_user_info
@@ -31,42 +31,12 @@ def get_userinfo(user: Any) -> Any:
     return serialize_user_info(user)
 
 
-class AsyncJsonWebsocket(AsyncWebsocketConsumer):
-    user: None
-    group_name: str
-
-    def is_authenticated(self) -> bool:
-        """连接身份是否有效。
-
-        ``AuthMiddlewareStack`` 在未认证时注入 ``AnonymousUser``（truthy），
-        只做 ``if not user`` 会把匿名连接当成已登录，后续只能靠权限检查落到 4403
-        ——前端无法区分「未登录」与「无权限」。
-        """
-        user = self.scope.get("user")
-        return bool(user and getattr(user, "is_authenticated", False))
-
-    async def reject(self, code: int) -> None:
-        """鉴权/授权失败：先 accept 再按业务码关闭。
-
-        未 accept 就 close 会被 ASGI 服务器降级成握手阶段的 HTTP 403，浏览器侧只能
-        拿到 1006，前端 ``4401`` / ``4403`` 终态分支永远不可达（真实 nginx 代理已实测）。
-        """
-        await self.accept()
-        await self.close(code)
+class AsyncJsonWebsocket(_KernelAsyncJsonWebsocket):
+    """聊天域 WS 消费者：继承内核 ``reject`` 语义并扩展消息协议帧处理。"""
 
     @classmethod
     async def encode_json(cls, content: Any) -> Any:
         return json.dumps(content, cls=encoders.JSONEncoder, ensure_ascii=False)
-
-    async def send_json(self, content: Any, close: Any = False) -> None:
-        """
-        Encode the given content as JSON and send it to the client.
-        """
-        await super().send(text_data=await self.encode_json(content), close=close)
-
-    @classmethod
-    async def decode_json(cls, text_data: Any) -> Any:
-        return json.loads(text_data)
 
     async def receive_json(self, action: Any, data: Any, content: Any, **kwargs: Any) -> None:
         """

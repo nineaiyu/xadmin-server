@@ -10,7 +10,8 @@
       "secret": true,
       "requiresRestart": false,
       "env": "BACKUP_ALERT_TOKEN",
-      "module": "ops"
+      "module": "ops",
+      "dottedKey": "system.ops.backup_alert_token"
     },
     {
       "key": "CSP_MODE",
@@ -26,7 +27,8 @@
         "enforce"
       ],
       "env": "CSP_MODE",
-      "module": "core_config"
+      "module": "core_config",
+      "dottedKey": "system.core_config.csp_mode"
     },
     {
       "key": "CSP_REPORT_URI",
@@ -37,7 +39,8 @@
       "secret": false,
       "requiresRestart": false,
       "env": "CSP_REPORT_URI",
-      "module": "core_config"
+      "module": "core_config",
+      "dottedKey": "system.core_config.csp_report_uri"
     },
     {
       "key": "MODULE_RESTART_COMMAND",
@@ -48,7 +51,8 @@
       "secret": false,
       "requiresRestart": false,
       "env": "MODULE_RESTART_COMMAND",
-      "module": "core_config"
+      "module": "core_config",
+      "dottedKey": "system.core_config.module_restart_command"
     },
     {
       "key": "MONITOR_RETENTION_DAYS",
@@ -59,7 +63,8 @@
       "secret": false,
       "requiresRestart": false,
       "env": "MONITOR_RETENTION_DAYS",
-      "module": "ops"
+      "module": "ops",
+      "dottedKey": "system.ops.monitor_retention_days"
     },
     {
       "key": "OPS_ALERT_TOKEN",
@@ -70,7 +75,8 @@
       "secret": true,
       "requiresRestart": false,
       "env": "OPS_ALERT_TOKEN",
-      "module": "ops"
+      "module": "ops",
+      "dottedKey": "system.ops.ops_alert_token"
     },
     {
       "key": "OUTBOUND_ALLOWED_HOSTS",
@@ -81,7 +87,8 @@
       "secret": false,
       "requiresRestart": false,
       "env": "OUTBOUND_ALLOWED_HOSTS",
-      "module": "core_config"
+      "module": "core_config",
+      "dottedKey": "system.core_config.outbound_allowed_hosts"
     },
     {
       "key": "SEARCH_CHOICES_MAX_COUNT",
@@ -92,7 +99,8 @@
       "secret": false,
       "requiresRestart": false,
       "env": "SEARCH_CHOICES_MAX_COUNT",
-      "module": "search"
+      "module": "search",
+      "dottedKey": "system.search.search_choices_max_count"
     },
     {
       "key": "SLOW_REQUEST_THRESHOLD",
@@ -103,7 +111,8 @@
       "secret": false,
       "requiresRestart": false,
       "env": "SLOW_REQUEST_THRESHOLD",
-      "module": "ops"
+      "module": "ops",
+      "dottedKey": "system.ops.slow_request_threshold"
     }
   ]
 }

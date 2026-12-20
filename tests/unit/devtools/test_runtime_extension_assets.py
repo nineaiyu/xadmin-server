@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """runtime 扩展资产托管端点（``GET/HEAD /api/xadmin/extensions/<id>/<version>/<path>``）守护。"""
 
+import hashlib
 import json
 from pathlib import Path
 from typing import Any
@@ -32,6 +33,20 @@ ALLOWED_PATH_CASES = [
 ]
 
 
+_DECLARED_ASSETS = (
+    "entry.js",
+    "style.css",
+    "locales/zh-CN.json",
+    "locales/en.json",
+    "data/config.yaml",
+    "assets/raw.bin",
+)
+
+
+def _sha(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
 def _manifest(**overrides: Any) -> dict[str, Any]:
     manifest: dict[str, Any] = {
         "schemaVersion": 1,
@@ -41,14 +56,7 @@ def _manifest(**overrides: Any) -> dict[str, Any]:
         "entry": "entry.js",
         "styles": ["style.css"],
         "locales": {"zh-CN": "locales/zh-CN.json", "en": "locales/en.json"},
-        "files": {
-            "entry.js": "0" * 64,
-            "style.css": "0" * 64,
-            "locales/zh-CN.json": "0" * 64,
-            "locales/en.json": "0" * 64,
-            "data/config.yaml": "0" * 64,
-            "assets/raw.bin": "0" * 64,
-        },
+        "files": {rel: _sha(ASSET_CONTENTS[rel]) for rel in _DECLARED_ASSETS},
     }
     manifest.update(overrides)
     return manifest
@@ -144,7 +152,12 @@ def test_unlisted_files_return_404(extension_base: Path, relative_path: str):
 def test_declared_but_missing_file_returns_404(tmp_path: Path, settings: Any):
     settings.BASE_DIR = str(tmp_path)
     ext_dir = _versioned_dir(tmp_path)
-    manifest = _manifest(entry="missing.js", styles=[], locales={"zh-CN": "locales/zh-CN.json"})
+    manifest = _manifest(
+        entry="missing.js",
+        styles=[],
+        locales={"zh-CN": "locales/zh-CN.json"},
+        files={**_manifest()["files"], "missing.js": "0" * 64},
+    )
     _write_manifest(ext_dir, manifest)
 
     assert _request_asset("missing.js").status_code == 404
@@ -193,9 +206,10 @@ def test_symlink_outside_extension_root_returns_404(tmp_path: Path, settings: An
         (ext_dir / "linked.txt").symlink_to(outside)
     except OSError:
         pytest.skip("当前文件系统不支持符号链接")
-    manifest = _manifest(files={"entry.js": "0" * 64, "linked.txt": "0" * 64})
+    entry_bytes = b"export default {};"
+    manifest = _manifest(files={"entry.js": _sha(entry_bytes), "linked.txt": "0" * 64})
     _write_manifest(ext_dir, manifest)
-    (ext_dir / "entry.js").write_text("export default {};", encoding="utf-8")
+    (ext_dir / "entry.js").write_bytes(entry_bytes)
 
     assert _request_asset("linked.txt").status_code == 404
     assert _request_asset("entry.js").status_code == 200
@@ -294,3 +308,35 @@ def test_asset_endpoint_through_urlconf(settings: Any, tmp_path: Path):
     assert post_response.status_code == 405
     assert "GET" in post_response["Allow"]
     assert "HEAD" in post_response["Allow"]
+
+
+def test_tampered_asset_bytes_return_404_and_log(extension_base: Path, caplog):
+    target = extension_base / "extensions" / "acme-demo" / "1.0.0" / "entry.js"
+    target.write_bytes(b"export default { tampered: true };")
+
+    response = _request_asset("entry.js")
+
+    assert response.status_code == 404
+    assert any("摘要不一致" in record.getMessage() for record in caplog.records)
+
+
+def test_same_version_overwrite_emits_warning(extension_base: Path, tmp_path: Path):
+    from devtools.services.extensions_install import install_built_extension
+
+    built_staging = tmp_path / "built"
+    for rel, content in {k: v for k, v in ASSET_CONTENTS.items() if rel_is_declared(k)}.items():
+        target = built_staging / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(content)
+    manifest = _manifest()
+    (built_staging / MANIFEST_FILENAME).write_text(json.dumps(manifest), encoding="utf-8")
+    extensions_dir = extension_base / "extensions"
+    first = install_built_extension(built_staging, extensions_dir=extensions_dir, force=True, policy="allow-unsigned")
+    assert first.ok is True
+    second = install_built_extension(built_staging, extensions_dir=extensions_dir, force=True, policy="allow-unsigned")
+    assert second.ok is True
+    assert any("建议升级版本号" in warning for warning in second.warnings)
+
+
+def rel_is_declared(name: str) -> bool:
+    return name in _DECLARED_ASSETS

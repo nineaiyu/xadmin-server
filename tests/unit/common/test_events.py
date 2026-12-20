@@ -13,7 +13,10 @@ import pytest
 from common.core.events import (
     DomainEvent,
     EventHandlerRegistration,
+    dispatch_event,
     emit_event,
+    event_handler_identities,
+    handler_identity,
     list_event_handlers,
     register_event_handler,
     reset_event_handlers,
@@ -70,6 +73,23 @@ class TestEventRegistry:
 
         assert calls == ["boom", "after"]
         assert EVENT_A in caplog.text
+
+    def test_handler_base_exception_is_isolated_and_counted_as_failed(self, caplog):
+        calls: list[str] = []
+
+        def exits(_event):
+            calls.append("exit")
+            raise SystemExit(3)
+
+        register_event_handler(EVENT_A, exits, priority=10)
+        register_event_handler(EVENT_A, lambda _e: calls.append("after"))
+
+        with caplog.at_level(logging.ERROR, logger="common.core.events"):
+            report = dispatch_event(DomainEvent(name=EVENT_A))
+
+        assert report.delivered == 1 and report.failed == 1
+        assert len(report.errors) == 1 and "SystemExit: 3" in report.errors[0]
+        assert calls == ["exit", "after"]
 
     def test_duplicate_handler_fails_fast(self):
         def handler(_event):
@@ -162,3 +182,83 @@ class TestEventRegistry:
         with ThreadPoolExecutor(max_workers=8) as pool:
             list(pool.map(lambda i: emit_event(EVENT_A, i), range(40)))
         assert sorted(received) == list(range(40))
+
+
+class TestSubscriberIdentity:
+    """订阅方身份（出箱按订阅方去重的键）与跳过集合."""
+
+    def _factory(self, tag: str, calls: list[str]):
+        def handler(_event):
+            calls.append(tag)
+
+        return handler
+
+    def test_identity_is_module_qualname_and_explicit_attribute_wins(self):
+        handler = self._factory("a", [])
+        assert handler_identity(handler) == f"{__name__}.TestSubscriberIdentity._factory.<locals>.handler"
+
+        def tagged(_event):
+            return None
+
+        tagged.xadmin_handler_id = "pkg:tagged"  # type: ignore[attr-defined]
+        assert handler_identity(tagged) == "pkg:tagged"
+
+    def test_report_lists_delivered_subscriber_identities_only(self):
+        calls: list[str] = []
+
+        def first(_event):
+            calls.append("first")
+
+        def second(_event):
+            calls.append("second")
+
+        def boom(_event):
+            raise RuntimeError("subscriber boom")
+
+        register_event_handler(EVENT_A, boom, priority=5)
+        register_event_handler(EVENT_A, first, priority=1)
+        register_event_handler(EVENT_A, second)
+
+        report = dispatch_event(DomainEvent(name=EVENT_A))
+
+        assert calls == ["first", "second"]
+        assert report.delivered == 2 and report.failed == 1
+        assert report.delivered_handlers == (handler_identity(first), handler_identity(second))
+        assert (
+            handler_identity(first)
+            == f"{__name__}.TestSubscriberIdentity.test_report_lists_delivered_subscriber_identities_only.<locals>.first"
+        )
+        assert dispatch_event(DomainEvent(name=EVENT_B)).delivered_handlers == ()
+
+    def test_duplicate_identity_in_one_event_gets_stable_sequence_suffix(self):
+        """同一工厂产出的闭包限定名相同：按分发顺序追加 ``#序号``，行内身份保持唯一且跨进程一致."""
+
+        calls: list[str] = []
+        first, second = self._factory("a", calls), self._factory("b", calls)
+        register_event_handler(EVENT_A, second, priority=-1)
+        register_event_handler(EVENT_A, first)
+
+        assert event_handler_identities(EVENT_A) == (handler_identity(first), f"{handler_identity(second)}#1")
+        assert event_handler_identities(EVENT_B) == ()
+        report = dispatch_event(DomainEvent(name=EVENT_A))
+        assert report.delivered_handlers == (handler_identity(first), f"{handler_identity(second)}#1")
+
+    def test_skip_set_skips_handled_subscribers_without_counting(self):
+        calls: list[str] = []
+
+        def first(_event):
+            calls.append("first")
+
+        def second(_event):
+            calls.append("second")
+
+        register_event_handler(EVENT_A, first, priority=1)
+        register_event_handler(EVENT_A, second)
+
+        report = dispatch_event(DomainEvent(name=EVENT_A), skip={handler_identity(first), "pkg:unknown"})
+
+        assert calls == ["second"]
+        assert report.delivered == 1 and report.failed == 0
+        assert report.delivered_handlers == (handler_identity(second),)
+        assert dispatch_event(DomainEvent(name=EVENT_A), skip=set(event_handler_identities(EVENT_A))).delivered == 0
+        assert calls == ["second"]

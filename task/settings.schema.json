@@ -10,7 +10,8 @@
       "secret": false,
       "requiresRestart": false,
       "env": "EXPORT_ASYNC_MAX_RUNNING",
-      "module": "task_center"
+      "module": "task_center",
+      "dottedKey": "task.task_center.export_async_max_running"
     },
     {
       "key": "EXPORT_FILE_KEEP_DAYS",
@@ -21,7 +22,8 @@
       "secret": false,
       "requiresRestart": false,
       "env": "EXPORT_FILE_KEEP_DAYS",
-      "module": "task_center"
+      "module": "task_center",
+      "dottedKey": "task.task_center.export_file_keep_days"
     },
     {
       "key": "IMPORT_ASYNC_MAX_RUNNING",
@@ -32,7 +34,8 @@
       "secret": false,
       "requiresRestart": false,
       "env": "IMPORT_ASYNC_MAX_RUNNING",
-      "module": "task_center"
+      "module": "task_center",
+      "dottedKey": "task.task_center.import_async_max_running"
     },
     {
       "key": "IMPORT_FAIL_RATE_LIMIT",
@@ -43,7 +46,8 @@
       "secret": false,
       "requiresRestart": false,
       "env": "IMPORT_FAIL_RATE_LIMIT",
-      "module": "task_center"
+      "module": "task_center",
+      "dottedKey": "task.task_center.import_fail_rate_limit"
     },
     {
       "key": "IMPORT_RECORD_KEEP_DAYS",
@@ -54,7 +58,8 @@
       "secret": false,
       "requiresRestart": false,
       "env": "IMPORT_RECORD_KEEP_DAYS",
-      "module": "task_center"
+      "module": "task_center",
+      "dottedKey": "task.task_center.import_record_keep_days"
     },
     {
       "key": "IMPORT_VALIDATE_ERROR_LIMIT",
@@ -65,7 +70,8 @@
       "secret": false,
       "requiresRestart": false,
       "env": "IMPORT_VALIDATE_ERROR_LIMIT",
-      "module": "task_center"
+      "module": "task_center",
+      "dottedKey": "task.task_center.import_validate_error_limit"
     },
     {
       "key": "MANUAL_RUNNABLE_TASKS",
@@ -78,7 +84,8 @@
       "secret": false,
       "requiresRestart": false,
       "env": "MANUAL_RUNNABLE_TASKS",
-      "module": "task_center"
+      "module": "task_center",
+      "dottedKey": "task.task_center.manual_runnable_tasks"
     }
   ]
 }

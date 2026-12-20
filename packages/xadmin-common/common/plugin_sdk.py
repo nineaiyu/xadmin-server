@@ -35,14 +35,12 @@ from common.core.capability import get_capability as get_capability
 from common.core.capability import get_capability_record as get_capability_record
 from common.core.capability import list_capabilities as list_capabilities
 from common.core.capability import register_capability as register_capability
-from common.core.capability import reset_capabilities as reset_capabilities
 from common.core.capability import unregister_capability as unregister_capability
 from common.core.events import DomainEvent as DomainEvent
 from common.core.events import EventHandlerRegistration as EventHandlerRegistration
 from common.core.events import emit_event as emit_event
 from common.core.events import list_event_handlers as list_event_handlers
 from common.core.events import register_event_handler as register_event_handler
-from common.core.events import reset_event_handlers as reset_event_handlers
 from common.core.events import unregister_event_handler as unregister_event_handler
 from common.core.models import DbAuditModel as DbAuditModel
 from common.core.modules import CORE as CORE
@@ -74,9 +72,11 @@ from common.core.plugin.container import ServiceNotRegisteredError as ServiceNot
 from common.core.plugin.container import ServiceResolutionError as ServiceResolutionError
 from common.core.plugin.container import ServiceScope as ServiceScope
 from common.core.plugin.container import get_container as get_container
-from common.core.plugin.container import reset_container as reset_container
 from common.core.plugin.context import PluginContext as PluginContext
 from common.core.plugin.context import create_plugin_context as create_plugin_context
+from common.core.plugin.contracts_runtime import ContractProviderRecord as ContractProviderRecord
+from common.core.plugin.contracts_runtime import ContractRuntimeError as ContractRuntimeError
+from common.core.plugin.contracts_runtime import ContractRuntimeRegistry as ContractRuntimeRegistry
 from common.core.plugin.dependencies import DependencyProblem as DependencyProblem
 from common.core.plugin.dependencies import DependencyResolution as DependencyResolution
 from common.core.plugin.dependencies import PluginDependencyResolver as PluginDependencyResolver
@@ -89,7 +89,13 @@ from common.core.plugin.extension_points import ExtensionPointError as Extension
 from common.core.plugin.extension_points import ExtensionPointRegistry as ExtensionPointRegistry
 from common.core.plugin.extension_points import ExtensionPointSpec as ExtensionPointSpec
 from common.core.plugin.extension_points import get_extension_registry as get_extension_registry
-from common.core.plugin.extension_points import reset_extension_points as reset_extension_points
+from common.core.plugin.host_services import HOST_EVENT_PUBLISHER_TOKEN as HOST_EVENT_PUBLISHER_TOKEN
+from common.core.plugin.host_services import HOST_REQUEST_SERVICE_TOKEN as HOST_REQUEST_SERVICE_TOKEN
+from common.core.plugin.host_services import HOST_SERVICE_TOKENS as HOST_SERVICE_TOKENS
+from common.core.plugin.host_services import HOST_SETTINGS_READER_TOKEN as HOST_SETTINGS_READER_TOKEN
+from common.core.plugin.host_services import HostEventPublisher as HostEventPublisher
+from common.core.plugin.host_services import HostRequestService as HostRequestService
+from common.core.plugin.host_services import HostSettingsReader as HostSettingsReader
 from common.core.plugin.hub import ExtensionHub as ExtensionHub
 from common.core.plugin.hub import get_extension_hub as get_extension_hub
 from common.core.plugin.lifecycle import LIFECYCLE_EVENT_NAME as LIFECYCLE_EVENT_NAME
@@ -108,7 +114,6 @@ from common.core.plugin.lifecycle import PluginValidationError as PluginValidati
 from common.core.plugin.lifecycle import can_transition as can_transition
 from common.core.plugin.lifecycle import ensure_transition as ensure_transition
 from common.core.plugin.lifecycle import get_plugin_manager as get_plugin_manager
-from common.core.plugin.lifecycle import reset_plugin_manager as reset_plugin_manager
 from common.core.plugin.permissions import CAPABILITY_REGISTER as CAPABILITY_REGISTER
 from common.core.plugin.permissions import DATA_READ as DATA_READ
 from common.core.plugin.permissions import DATA_WRITE as DATA_WRITE
@@ -135,16 +140,15 @@ from common.core.plugin.permissions import permission_guard as permission_guard
 from common.core.plugin.permissions import permission_matches as permission_matches
 from common.core.plugin.permissions import register_permission_audit_hook as register_permission_audit_hook
 from common.core.plugin.permissions import require_permission as require_permission
-from common.core.plugin.permissions import reset_permission_audit_hooks as reset_permission_audit_hooks
 from common.core.plugin.permissions import security_scope as security_scope
 from common.core.plugin.permissions import unregister_permission_audit_hook as unregister_permission_audit_hook
 from common.core.plugin.permissions import validate_permission_name as validate_permission_name
 from common.core.plugin.route_prefix import RuntimeRouteError as RuntimeRouteError
+from common.core.plugin.route_prefix import RuntimeRouteTypeError as RuntimeRouteTypeError
 from common.core.plugin.routes import RouteMatch as RouteMatch
 from common.core.plugin.routes import RouteRecord as RouteRecord
 from common.core.plugin.routes import RuntimeRouteRegistry as RuntimeRouteRegistry
 from common.core.plugin.routes import get_runtime_route_registry as get_runtime_route_registry
-from common.core.plugin.routes import reset_runtime_routes as reset_runtime_routes
 from common.core.plugin.sandbox import STAT_KEYS as STAT_KEYS
 from common.core.plugin.sandbox import CircuitBreaker as CircuitBreaker
 from common.core.plugin.sandbox import InProcessSandbox as InProcessSandbox
@@ -154,7 +158,6 @@ from common.core.plugin.sandbox import SandboxPolicy as SandboxPolicy
 from common.core.plugin.sandbox import SandboxResult as SandboxResult
 from common.core.plugin.sandbox import SubprocessSandbox as SubprocessSandbox
 from common.core.plugin.sandbox import get_sandbox_manager as get_sandbox_manager
-from common.core.plugin.sandbox import reset_sandbox_manager as reset_sandbox_manager
 from common.core.plugin.standard_points import AI_ACTION_POINT as AI_ACTION_POINT
 from common.core.plugin.standard_points import APPROVAL_BIZ_RENDERER_POINT as APPROVAL_BIZ_RENDERER_POINT
 from common.core.plugin.standard_points import AUTH_POLICY_POINT as AUTH_POLICY_POINT
@@ -175,7 +178,6 @@ from common.core.plugin.storage import StorageBackend as StorageBackend
 from common.core.plugin.storage import StorageContextMixin as StorageContextMixin
 from common.core.plugin.storage import get_storage_backend as get_storage_backend
 from common.core.plugin.storage import register_storage_backend as register_storage_backend
-from common.core.plugin.storage import reset_storage_backend as reset_storage_backend
 from common.utils import get_logger as get_logger
 
 #: 插件 SDK 稳定面的代次（破坏性变更才递增；常规新增能力不递增）。
@@ -198,6 +200,8 @@ _LAZY_EXPORTS: dict[str, str] = {
     "SearchColumnsAction": "common.core.modelset",
     "SearchFieldsAction": "common.core.modelset",
     "BaseModelSerializer": "common.core.serializers",
+    # 内核 WS 基类：插件消费器用 reject(code)（先 accept 再 close），不依赖宿主业务 app
+    "AsyncJsonWebsocket": "common.core.ws.base",
 }
 
 #: 稳定面清单 = 模块级再导出 + 惰性导出表（后者经 ``*`` 展开，不重复抄名字）。
@@ -215,6 +219,13 @@ __all__ = [
     "EXTENSION_REGISTER",
     "FILESYSTEM_READ",
     "FILESYSTEM_WRITE",
+    "HOST_EVENT_PUBLISHER_TOKEN",
+    "HOST_REQUEST_SERVICE_TOKEN",
+    "HOST_SERVICE_TOKENS",
+    "HOST_SETTINGS_READER_TOKEN",
+    "HostEventPublisher",
+    "HostRequestService",
+    "HostSettingsReader",
     "HTTP_INTERCEPTOR_POINT",
     "LIFECYCLE_EVENT_NAME",
     "LIFECYCLE_HOOK_POINT",
@@ -246,6 +257,9 @@ __all__ = [
     "CircularDependencyError",
     "ContractEntry",
     "ContractProvider",
+    "ContractProviderRecord",
+    "ContractRuntimeError",
+    "ContractRuntimeRegistry",
     "ContractRequirement",
     "ContractResolution",
     "DbAuditModel",
@@ -286,6 +300,7 @@ __all__ = [
     "RouteMatch",
     "RouteRecord",
     "RuntimeRouteError",
+    "RuntimeRouteTypeError",
     "RuntimeRouteRegistry",
     "SandboxDeclaration",
     "SandboxError",
@@ -335,15 +350,6 @@ __all__ = [
     "register_standard_points",
     "register_storage_backend",
     "require_permission",
-    "reset_capabilities",
-    "reset_container",
-    "reset_event_handlers",
-    "reset_extension_points",
-    "reset_permission_audit_hooks",
-    "reset_plugin_manager",
-    "reset_runtime_routes",
-    "reset_sandbox_manager",
-    "reset_storage_backend",
     "resolve_contracts",
     "resolve_plugin_order",
     "restore_standard_point",

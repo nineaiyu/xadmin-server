@@ -406,3 +406,213 @@ class TestRuntimeSettingHelpers:
 
         assert get_package_setting(schema, "ACME_ITEM_LIMIT") == 77
         assert get_package_setting(schema, "ACME_BACKEND") == "s3"
+
+    def test_env_fallback_when_key_not_saved(self, monkeypatch):
+        schema = parse_settings_schema(
+            {
+                "version": 1,
+                "entries": [{"key": "ACME_ENV_LIMIT", "type": "integer", "default": 5, "env": "ACME_ENV_LIMIT"}],
+            }
+        )
+        monkeypatch.setenv("ACME_ENV_LIMIT", "9")
+
+        assert get_package_setting(schema, "ACME_ENV_LIMIT", config=_FakeConfig()) == 9
+
+    def test_saved_value_overrides_env_fallback(self, monkeypatch):
+        schema = parse_settings_schema(
+            {
+                "version": 1,
+                "entries": [{"key": "ACME_ENV_LIMIT", "type": "integer", "default": 5, "env": "ACME_ENV_LIMIT"}],
+            }
+        )
+        monkeypatch.setenv("ACME_ENV_LIMIT", "9")
+
+        assert get_package_setting(schema, "ACME_ENV_LIMIT", config=_FakeConfig({"ACME_ENV_LIMIT": 3})) == 3
+
+    def test_env_fallback_uses_real_config_get_data(self, monkeypatch):
+        class _DataConfig:
+            def __init__(self, saved=None):
+                self.saved = saved
+
+            def get_data(self, key, default=None):
+                if self.saved is None:
+                    return {}
+                return {"key": key, "value": self.saved, "access": True}
+
+            def get_value(self, key, default=None):
+                raise AssertionError("get_value should not be used when get_data is available")
+
+        schema = parse_settings_schema(
+            {
+                "version": 1,
+                "entries": [{"key": "ACME_ENV_LIMIT", "type": "integer", "default": 5, "env": "ACME_ENV_LIMIT"}],
+            }
+        )
+        monkeypatch.setenv("ACME_ENV_LIMIT", "9")
+
+        assert get_package_setting(schema, "ACME_ENV_LIMIT", config=_DataConfig()) == 9
+        assert get_package_setting(schema, "ACME_ENV_LIMIT", config=_DataConfig(saved=3)) == 3
+
+    def test_invalid_env_value_falls_back_to_default_with_chinese_log(self, monkeypatch, caplog):
+        import logging
+
+        schema = parse_settings_schema(
+            {
+                "version": 1,
+                "entries": [{"key": "ACME_ENV_LIMIT", "type": "integer", "default": 5, "env": "ACME_ENV_LIMIT"}],
+            }
+        )
+        monkeypatch.setenv("ACME_ENV_LIMIT", "not-an-int")
+
+        with caplog.at_level(logging.WARNING, logger="xadmin.common.core.package.settings_runtime"):
+            assert get_package_setting(schema, "ACME_ENV_LIMIT", config=_FakeConfig()) == 5
+
+        assert any("回退默认值" in record.getMessage() for record in caplog.records)
+
+
+CONSTRAINT_SCHEMA = {
+    "version": 1,
+    "entries": [
+        {
+            "key": "ACME_LIMIT",
+            "type": "integer",
+            "default": 1,
+            "minimum": 1,
+            "maximum": 10,
+        },
+        {
+            "key": "ACME_NAME",
+            "type": "string",
+            "default": "ab",
+            "minLength": 1,
+            "maxLength": 5,
+            "pattern": "^[a-z]+$",
+        },
+        {
+            "key": "ACME_IDS",
+            "type": "array",
+            "default": [1, 2],
+            "items": {"type": "integer"},
+        },
+        {
+            "key": "ACME_PROFILE",
+            "type": "object",
+            "default": {"mode": "fast"},
+            "properties": {"mode": {"type": "string", "minLength": 1}, "port": {"type": "integer"}},
+        },
+        {"key": "ACME_LEGACY", "type": "string", "default": "x", "dottedKey": "acme.crm.legacy"},
+    ],
+}
+
+
+class TestSettingValueConstraints:
+    def test_parse_and_serialize_constraints(self):
+        schema = parse_settings_schema(CONSTRAINT_SCHEMA)
+        entry = schema.get("ACME_IDS")
+        assert entry is not None and entry.items is not None
+        assert entry.items.type == "integer"
+        profile = schema.get("ACME_PROFILE")
+        assert profile is not None and profile.properties[0][0] == "mode"
+        limit = schema.get("ACME_LIMIT")
+        assert limit is not None and (limit.minimum, limit.maximum) == (1, 10)
+        data = schema.summary()["entries"]
+        ids_view = next(item for item in data if item["key"] == "ACME_IDS")
+        assert ids_view["items"] == {"type": "integer"}
+        profile_view = next(item for item in data if item["key"] == "ACME_PROFILE")
+        assert profile_view["properties"]["port"] == {"type": "integer"}
+
+    @pytest.mark.parametrize(
+        "entry",
+        [
+            {"key": "K", "type": "string", "minimum": 1},
+            {"key": "K", "type": "array", "items": {"type": "unknown"}},
+            {"key": "K", "type": "object", "properties": {"a": {"type": "string"}, "b": []}},
+            {"key": "K", "type": "integer", "minimum": 5, "maximum": 1},
+            {"key": "K", "type": "string", "minLength": 3, "maxLength": 1},
+            {"key": "K", "type": "string", "pattern": "("},
+            {"key": "K", "type": "string", "pattern": ""},
+            {"key": "K", "type": "array", "items": []},
+            {"key": "K", "type": "string", "items": {"type": "string"}},
+            {"key": "K", "type": "object", "properties": []},
+        ],
+    )
+    def test_invalid_constraints_rejected(self, entry):
+        with pytest.raises(SettingsSchemaError) as exc_info:
+            parse_settings_schema({"version": 1, "entries": [entry]})
+        assert exc_info.value.code == "XADM-PKG-102"
+
+    @pytest.mark.parametrize(
+        "entry",
+        [
+            {"key": "K", "type": "integer", "default": 0, "minimum": 1},
+            {"key": "K", "type": "integer", "default": 11, "maximum": 10},
+            {"key": "K", "type": "string", "default": "abc", "maxLength": 2},
+            {"key": "K", "type": "string", "default": "ABC", "pattern": "^[a-z]+$"},
+            {"key": "K", "type": "array", "default": [1, "x"], "items": {"type": "integer"}},
+            {"key": "K", "type": "object", "default": {"port": "x"}, "properties": {"port": {"type": "integer"}}},
+        ],
+    )
+    def test_default_violating_constraints_rejected(self, entry):
+        with pytest.raises(SettingsSchemaError):
+            parse_settings_schema({"version": 1, "entries": [entry]})
+
+    def test_runtime_validation_enforces_constraints_and_falls_back(self, monkeypatch):
+        schema = parse_settings_schema(CONSTRAINT_SCHEMA)
+        with pytest.raises(SettingValueError):
+            get_package_setting(schema, "ACME_LIMIT", config=_FakeConfig({"ACME_LIMIT": 99}), strict=True)
+        with pytest.raises(SettingValueError):
+            get_package_setting(schema, "ACME_NAME", config=_FakeConfig({"ACME_NAME": "UPPER"}), strict=True)
+        with pytest.raises(SettingValueError):
+            get_package_setting(schema, "ACME_IDS", config=_FakeConfig({"ACME_IDS": [1, "x"]}), strict=True)
+        with pytest.raises(SettingValueError):
+            get_package_setting(
+                schema, "ACME_PROFILE", config=_FakeConfig({"ACME_PROFILE": {"port": "x"}}), strict=True
+            )
+        assert get_package_setting(schema, "ACME_LIMIT", config=_FakeConfig({"ACME_LIMIT": 99})) == 1
+        assert get_package_setting(schema, "ACME_NAME", config=_FakeConfig({"ACME_NAME": "abc"})) == "abc"
+
+
+class TestDottedKeyAlias:
+    def test_legacy_entry_resolves_dotted_alias_read_and_write(self, monkeypatch):
+        from system.services import config as config_service
+
+        schema = parse_settings_schema(CONSTRAINT_SCHEMA)
+        config = _FakeConfig({"ACME_LEGACY": "stored"})
+        assert get_package_setting(schema, "acme.crm.legacy", config=config) == "stored"
+        calls = []
+        monkeypatch.setattr(
+            config_service, "save_system_config_value", lambda key, value, **kwargs: calls.append((key, value))
+        )
+        assert config_service.save_package_setting(schema, "acme.crm.legacy", "next") == "next"
+        assert calls == [("ACME_LEGACY", "next")]
+
+    def test_duplicate_dotted_alias_rejected(self):
+        payload = {
+            "version": 1,
+            "entries": [
+                {"key": "ACME_A", "type": "string", "dottedKey": "acme.crm.shared"},
+                {"key": "ACME_B", "type": "string", "dottedKey": "acme.crm.shared"},
+            ],
+        }
+        with pytest.raises(SettingsSchemaError, match="点分别名重复声明"):
+            parse_settings_schema(payload)
+
+    def test_dotted_alias_only_allowed_on_legacy_key(self):
+        payload = {
+            "version": 1,
+            "entries": [{"key": "acme.crm.key", "type": "string", "dottedKey": "acme.crm.other"}],
+        }
+        with pytest.raises(SettingsSchemaError):
+            parse_settings_schema(payload)
+
+    def test_manifest_validation_reports_invalid_dotted_key(self, tmp_path):
+        root = _write_package(
+            tmp_path,
+            schema={
+                "version": 1,
+                "entries": [{"key": "DEMO_KEY", "type": "string", "dottedKey": "bad-alias"}],
+            },
+            config_keys=["DEMO_KEY"],
+        )
+        problems = validate_package_manifest(load_package_manifest(root))
+        assert [problem.code for problem in problems] == ["XADM-PKG-102"]

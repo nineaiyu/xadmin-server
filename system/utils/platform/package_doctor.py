@@ -20,21 +20,28 @@ def package_registry_summary() -> tuple[int, list[Problem]]:
     """发现全部包记录并做注册表级校验，返回 ``(包数, 问题列表)``；不访问数据库。"""
 
     records = discover_package_records()
-    problems = validate_package_registry(records, sdk_backend_version=PLUGIN_SDK_VERSION)
+    discovery_problems = list(getattr(records, "problems", []))
+    problems = [*discovery_problems, *validate_package_registry(records, sdk_backend_version=PLUGIN_SDK_VERSION)]
     return len(records), problems
 
 
 def report_package_registry(report: Any) -> None:
-    """包注册表自检输出：0 问题 PASS，有问题 FAIL 并点名问题码与修复入口。"""
+    """包注册表自检输出：0 错误 PASS，有错误 FAIL 并点名问题码与修复入口。"""
 
     count, problems = package_registry_summary()
-    if not problems:
+    errors = [problem for problem in problems if problem.severity != "warning"]
+    warnings = [problem for problem in problems if problem.severity == "warning"]
+    if not errors:
+        if warnings:
+            codes = "、".join(sorted({problem.code for problem in warnings}))
+            report(PASS, "包注册表", f"{count} 个包清单校验通过（告警 {len(warnings)} 个：{codes}）")
+            return
         report(PASS, "包注册表", f"{count} 个包清单校验通过（问题 0 个）")
         return
-    codes = "、".join(sorted({problem.code for problem in problems}))
+    codes = "、".join(sorted({problem.code for problem in errors}))
     report(
         FAIL,
         "包注册表",
-        f"{count} 个包发现 {len(problems)} 个问题（问题码：{codes}）",
+        f"{count} 个包发现 {len(errors)} 个问题（问题码：{codes}）",
         "python manage.py xadmin package validate 查看逐条明细并修正对应 xadmin.json 清单",
     )

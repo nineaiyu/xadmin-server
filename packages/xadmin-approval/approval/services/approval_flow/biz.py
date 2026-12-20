@@ -23,6 +23,12 @@ from common.core.capability import (
     register_capability,
     reset_capabilities,
 )
+from common.core.plugin.spi_conflicts import (
+    POLICY_CAPABILITY_FIRST,
+    SOURCE_EXTENSION,
+    SpiCandidate,
+    resolve_spi_conflict,
+)
 from common.utils import get_logger
 
 logger = get_logger(__name__)
@@ -136,7 +142,27 @@ class _BizRendererRegistry:
 
     def register(self, key: Any, value: Any, *, override: bool = False) -> None:
         biz_type = str(key)
-        if not override and get_capability_record(biz_renderer_capability_name(biz_type)) is not None:
+        existing: list[SpiCandidate] = []
+        record = get_capability_record(biz_renderer_capability_name(biz_type))
+        if record is not None:
+            existing.append(SpiCandidate(key=biz_type, source="capability", package=record.package))
+        for contribution in _extension_contributions(biz_type):
+            existing.append(
+                SpiCandidate(
+                    key=biz_type,
+                    source=SOURCE_EXTENSION,
+                    priority=int(contribution.priority or 0),
+                    package=contribution.package,
+                    contribution_id=contribution.contribution_id,
+                )
+            )
+        decision = resolve_spi_conflict(
+            SpiCandidate(key=biz_type, source="capability", package="approval"),
+            existing,
+            policy=POLICY_CAPABILITY_FIRST,
+            override=override,
+        )
+        if not decision.accepted:
             raise ValueError(f"registry {self._name!r}: key {key!r} already declared")
         register_capability(
             biz_renderer_capability_name(biz_type),
@@ -199,22 +225,61 @@ def register_biz_renderer(biz_type: str) -> Any:
     return wrap
 
 
+def _extension_contributions(biz_type: str) -> list[Any]:
+    """匹配 ``biz_type`` 的扩展点贡献（priority 降序；扩展点注册表不可用时返回空）。"""
+
+    from common.core.plugin.hub import get_extension_hub
+    from common.core.plugin.standard_points import APPROVAL_BIZ_RENDERER_POINT
+
+    try:
+        contributions = get_extension_hub().registry.list_contributions(APPROVAL_BIZ_RENDERER_POINT)
+    except Exception:  # noqa: BLE001 扩展点不可用时按无贡献处理
+        logger.warning("approval biz renderer extension point unavailable, ignored", exc_info=True)
+        return []
+    return [item for item in contributions if str(item.metadata.get("biz_type") or "") == biz_type]
+
+
 def _extension_summary(instance: Any, biz_type: str) -> dict[str, Any] | None:
     """从标准扩展点 ``core.approval.biz_renderer`` 取匹配 ``biz_type`` 的首个摘要。
 
     仅在能力注册表未登记同名渲染器时作为回退消费：按贡献 metadata 的 ``biz_type``
-    过滤（priority 降序），单个贡献异常隔离并继续后续贡献；无有效 dict 结果返回 None。
+    过滤（priority 降序），经 ``ExtensionHub.call_contribution`` 走沙箱执行（超时 /
+    熔断 / 异常隔离）并继续后续贡献；无有效 dict 结果返回 None。
     """
     from common.core.plugin.hub import get_extension_hub
     from common.core.plugin.standard_points import APPROVAL_BIZ_RENDERER_POINT
 
     hub = get_extension_hub()
-    for contribution in hub.registry.list_contributions(APPROVAL_BIZ_RENDERER_POINT):
-        if str(contribution.metadata.get("biz_type") or "") != biz_type:
+    existing: list[SpiCandidate] = [
+        SpiCandidate(key=biz_type, source="capability", package=record.package)
+        for name, record in list_capabilities(prefix=BIZ_RENDERER_CAPABILITY_PREFIX).items()
+        if name.removeprefix(BIZ_RENDERER_CAPABILITY_PREFIX) == biz_type
+    ]
+    for contribution in _extension_contributions(biz_type):
+        candidate = SpiCandidate(
+            key=biz_type,
+            source=SOURCE_EXTENSION,
+            priority=int(contribution.priority or 0),
+            package=contribution.package,
+            contribution_id=contribution.contribution_id,
+        )
+        decision = resolve_spi_conflict(candidate, existing, policy=POLICY_CAPABILITY_FIRST)
+        if not decision.accepted:
+            logger.warning(
+                "extension biz renderer skipped by precedence. point:%s cid:%s type:%s",
+                APPROVAL_BIZ_RENDERER_POINT,
+                contribution.contribution_id,
+                biz_type,
+            )
             continue
         try:
-            summary = contribution.provider(instance, context={"biz_type": biz_type})
-        except Exception:  # noqa: BLE001 单个扩展贡献异常隔离，继续尝试后续贡献
+            summary = hub.call_contribution(
+                APPROVAL_BIZ_RENDERER_POINT,
+                contribution.contribution_id,
+                instance,
+                context={"biz_type": biz_type},
+            )
+        except Exception:  # noqa: BLE001 单个扩展贡献异常 / 超时 / 熔断隔离，继续尝试后续贡献
             logger.warning(
                 "extension biz renderer failed. point:%s cid:%s type:%s",
                 APPROVAL_BIZ_RENDERER_POINT,

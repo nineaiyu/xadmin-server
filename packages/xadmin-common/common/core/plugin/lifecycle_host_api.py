@@ -8,20 +8,28 @@
 - ``register_extension``（``extension.register``）：把入口模块顶层函数名包装成经持久
   worker ``invoke`` 的代理后登记贡献，随 ``context.cleanup()`` 自动撤销；
 - ``provide_capability``（``capability.register``）：同上登记能力代理并自动撤销；
-- ``get_config``（``settings.read``）：返回插件上下文 / 清单摘要，按 ``key`` 取顶层字段
-  或 ``metadata`` 项，缺省返回 ``default``；
+- ``get_config``（``settings.read``）：返回插件上下文 / 清单摘要（**不返回配置值**），按
+  ``key`` 取顶层字段或 ``metadata`` 项，缺省返回 ``default``；
+- ``get_setting``（``settings.read``）：按本包 ``settingsSchema`` 的键读取生效配置值（库中
+  保存值 / env 回退 / 默认值，复用内核 ``get_package_setting``），未声明键报错；
+- ``storage_get`` / ``storage_set`` / ``storage_delete`` / ``storage_list``（``data.read`` /
+  ``data.write``）：经本包 :class:`PluginStorage` 读写 JSON 对象存储（ORM 后端持久化）；
+- ``translate``（无敏感权限）：读本包 ``locales`` 词条，缺失回退 ``default`` / ``key``；
 - ``register_menu``（``extension.register``）：把静态菜单节点登记到 ``core.menu.provider``，
   返回贡献 id，随 ``context.cleanup()`` 自动撤销；
 - ``register_route``（``route.register``）：把 worker 顶层函数包装成宿主代理视图登记到
   进程级 runtime 路由表，随 ``context.cleanup()`` 自动撤销。
 
 子进程路由代理约定：宿主以单个位置参数向 worker 顶层函数传入请求字典
-（``method`` / ``path`` / ``query``（``dict[str, list[str]]``）/ ``headers`` /
-``body``（文本；二进制为 base64 并带 ``body_encoding="base64"``）/ ``content_type`` /
-``path_params``）；worker 返回 ``{"status": int, "body": str | base64 | dict | list | None,
-"headers": {str: str}, "content_type": str, "body_encoding": "base64"}``，宿主据此构造
-``HttpResponse`` / ``JsonResponse``。worker 不可用、响应非法或序列化失败时记录告警并返回
-HTTP 502 的 JSON 错误响应，不向中间件抛异常。
+（``method`` / ``path`` / ``query``（``dict[str, list[str]]``）/ ``headers``（默认白名单：
+仅非凭据请求元数据，绝不转发 Cookie / Authorization / X-CSRFToken / hop-by-hop /
+X-Forwarded-*）/ ``body``（文本；二进制为 base64 并带 ``body_encoding="base64"``）/
+``content_type`` / ``path_params`` / ``user``（``id`` / ``username`` / ``is_superuser`` /
+``is_staff`` / ``is_authenticated``，匿名或公开路由为 ``None``）/ ``granted_permission``
+（本次请求经中间件校验通过的权限码，没有则 ``None``））；worker 返回 ``{"status": int,
+"body": str | base64 | dict | list | None, "headers": {str: str}, "content_type": str,
+"body_encoding": "base64"}``，宿主据此构造``HttpResponse`` / ``JsonResponse``。worker 不可用、
+响应非法或序列化失败时记录告警并返回 HTTP 502 的 JSON 错误响应，不向中间件抛异常。
 
 权限不足（``PluginPermissionError`` / ``XADM-PKG-410``）、参数非法与未知方法均以
 ``ok=false`` 错误响应返回给 worker 内插件，不终止 worker、不影响宿主主流程。
@@ -37,13 +45,9 @@ from typing import TYPE_CHECKING, Any
 
 from django.http import HttpResponse, JsonResponse
 
+from common.core.plugin.lifecycle_host_data import DATA_HOST_HANDLERS
 from common.core.plugin.lifecycle_host_protocol import HostCallHandler
-from common.core.plugin.lifecycle_subprocess import (
-    _worker_function_proxy,
-    build_context_payload,
-    effective_module_root,
-)
-from common.core.plugin.permissions import SETTINGS_READ, require_permission, security_scope
+from common.core.plugin.lifecycle_subprocess import _worker_function_proxy
 from common.utils import get_logger
 
 if TYPE_CHECKING:
@@ -141,6 +145,19 @@ _HOP_BY_HOP_HEADERS = frozenset(
         "content-length",
     }
 )
+#: 允许转发给 worker 的非凭据请求头白名单（缺省拒绝，绝不转发 Cookie / Authorization /
+#: X-CSRFToken / Proxy-Authorization / hop-by-hop / X-Forwarded-* 等凭据与代理头）
+_FORWARDED_REQUEST_HEADERS = frozenset(
+    {
+        "accept",
+        "accept-language",
+        "accept-encoding",
+        "content-type",
+        "content-length",
+        "x-requested-with",
+        "x-request-id",
+    }
+)
 
 
 def _json_friendly(value: Any) -> Any:
@@ -165,6 +182,9 @@ def _serialize_headers(request: Any) -> dict[str, str]:
     headers: dict[str, str] = {}
     for key, value in items():
         name, text = str(key), str(value)
+        lowered = name.strip().lower()
+        if lowered not in _FORWARDED_REQUEST_HEADERS or lowered in _HOP_BY_HOP_HEADERS:
+            continue
         try:
             name.encode("utf-8")
             text.encode("utf-8")
@@ -172,6 +192,26 @@ def _serialize_headers(request: Any) -> dict[str, str]:
             continue
         headers[name] = text
     return headers
+
+
+def _serialize_user(request: Any) -> dict[str, Any] | None:
+    """把已认证用户摘要写入 payload（匿名 / 公开路由 / 无 user 返回 ``None``）."""
+
+    user = getattr(request, "user", None)
+    if user is None or not bool(getattr(user, "is_authenticated", False)):
+        return None
+    return {
+        "id": _json_friendly(getattr(user, "id", None)),
+        "username": str(getattr(user, "username", "") or ""),
+        "is_superuser": bool(getattr(user, "is_superuser", False)),
+        "is_staff": bool(getattr(user, "is_staff", False)),
+        "is_authenticated": True,
+    }
+
+
+def _serialize_granted_permission(request: Any) -> str | None:
+    value = getattr(request, "_xadmin_granted_permission", None)
+    return value.strip() if isinstance(value, str) and value.strip() else None
 
 
 def _serialize_body(request: Any) -> tuple[str, str | None]:
@@ -197,6 +237,8 @@ def _build_route_request_payload(request: Any, path_params: Mapping[str, Any]) -
         "body": body,
         "content_type": str(getattr(request, "content_type", "") or ""),
         "path_params": {str(key): _json_friendly(value) for key, value in path_params.items()},
+        "user": _serialize_user(request),
+        "granted_permission": _serialize_granted_permission(request),
     }
     if body_encoding is not None:
         payload["body_encoding"] = body_encoding
@@ -375,23 +417,6 @@ def _handle_provide_capability(
     return {"name": name, "package": record.descriptor.package_id, "version": version, "metadata": metadata or {}}
 
 
-def _handle_get_config(record: PluginRecord, context: PluginContext, params: Mapping[str, Any]) -> Any:
-    with security_scope(context.security_context):
-        require_permission(SETTINGS_READ)
-    key = params.get("key")
-    if key is not None and (not isinstance(key, str) or not key):
-        raise ValueError("get_config 的 key 必须是非空字符串或 null")
-    summary = build_context_payload(record.descriptor, root=effective_module_root(record))
-    if key is None:
-        return summary
-    if key in summary:
-        return summary[key]
-    metadata = summary.get("metadata")
-    if isinstance(metadata, Mapping) and key in metadata:
-        return metadata[key]
-    return params.get("default")
-
-
 def build_host_call_handler(record: PluginRecord, context: PluginContext | None = None) -> HostCallHandler:
     """构造绑定记录的宿主调用处理器（每次调用解析当前 ``record.context``）。"""
 
@@ -399,14 +424,15 @@ def build_host_call_handler(record: PluginRecord, context: PluginContext | None 
         active = record.context or context
         if active is None:
             raise RuntimeError(f"插件 {record.descriptor.package_id} 上下文不可用，无法执行宿主调用 {method}")
+        data_handler = DATA_HOST_HANDLERS.get(method)
+        if data_handler is not None:
+            return data_handler(record, active, params)
         if method == "emit_event":
             return _handle_emit_event(active, params)
         if method == "register_extension":
             return _handle_register_extension(record, active, params)
         if method == "provide_capability":
             return _handle_provide_capability(record, active, params)
-        if method == "get_config":
-            return _handle_get_config(record, active, params)
         if method == "register_menu":
             return _handle_register_menu(active, params)
         if method == "register_route":

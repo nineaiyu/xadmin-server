@@ -20,7 +20,6 @@ from devtools.services.plugins.package_scaffold import (
     verify_written_manifest,
 )
 from devtools.services.plugins.request import (
-    DEFAULT_HOST,
     PLUGIN_VERSION,
     Artifact,
     PluginNames,
@@ -37,11 +36,12 @@ from devtools.services.plugins.scaffold import (
 )
 
 from .output import CliResult, problem_to_dict, problems_to_error_lines
+from .package_adopt import default_host_range
 
 WARNING_MISSING_FRONTEND = (
     "未找到前端仓库根（--frontend-root / XADMIN_CLIENT_DIR / 同级 xadmin-client），本次只生成后端包"
 )
-#: 显式生成 inprocess 沙箱声明的等价环境变量（--trusted-inprocess 未接入 parser 时可用）。
+#: 显式生成 inprocess 沙箱声明的等价环境变量（--trusted-inprocess 之外的 CI / 脚本等价入口）。
 #: 仅影响脚手架生成物（清单 sandbox.mode / 契约模板），不授予运行时权限：严格模式下第三方
 #: 仍必须由管理员 ``xadmin package inprocess-opt-in <id>`` 逐包授权（否则只能 subprocess + 隔离）。
 TRUSTED_INPROCESS_ENV = "XADMIN_PACKAGE_TRUSTED_INPROCESS"
@@ -129,7 +129,7 @@ def _build_request(options: dict[str, Any], names: PluginNames) -> tuple[Scaffol
         names=names,
         package_root=package_root,
         frontend_root=frontend_root,
-        host=str(options.get("host") or DEFAULT_HOST),
+        host=str(options.get("host") or default_host_range()),
         with_frontend=with_frontend,
         with_demo_model=bool(options.get("with_demo_model")),
         template=template,
@@ -157,12 +157,40 @@ def _plan_lines(request: ScaffoldRequest, artifacts: list[Artifact], manifest_fi
     return lines
 
 
+def _module_hint_lines(request: ScaffoldRequest) -> list[str]:
+    declarations = build_package_manifest(request).modules
+    if not declarations:
+        return []
+    ids = "、".join(str(declaration.id) for declaration in declarations)
+    return [
+        f"模块说明：{ids} 级别 optional，standard / core 预设下默认关闭；"
+        f"启用：python manage.py xadmin module enable {declarations[0].id}（重启进程生效）。"
+    ]
+
+
+def _trust_note_lines(request: ScaffoldRequest) -> list[str]:
+    if request.template in ("", "backend", "fullstack"):
+        return [
+            "信任模型：宿主源码 Django app 以宿主全权限运行（改动需重启生效）；"
+            "清单 permissions / sandbox 仅约束 runtime plugin.py 通道（两条路线二选一，不建议同时启用）。"
+        ]
+    if request.template == "adapter":
+        return [
+            "信任模型：宿主源码 Django app（apps.py::ready() 登记，需重启）；不声明 runtime permissions / sandbox。"
+        ]
+    if request.template == "fullstack-runtime":
+        return [
+            "信任模型：runtime 插件（热加载，默认无需重启）；--with-demo-model 另含 Django app，需 package install + 重启。"
+        ]
+    return ["信任模型：前端扩展（bundled，随宿主前端构建）；清单 permissions / sandbox 仅约束 runtime 通道。"]
+
+
 def _next_steps_lines(request: ScaffoldRequest) -> list[str]:
     names = request.names
     if request.template == "fullstack-runtime":
         out_dir = request.package_root / "dist-ext" / names.frontend_dir / PLUGIN_VERSION
         archive = request.package_root / f"{names.frontend_dir}-{PLUGIN_VERSION}.xadminpkg"
-        return [
+        lines = [
             "下一步（独立前端源码 + 运行时后端插件）：",
             f"  1. 深度校验：python manage.py xadmin package validate {request.package_root} --deep --json",
             f"  2. 构建独立前端扩展：cd {request.package_root} && xadmin-ext frontend --out dist-ext",
@@ -172,21 +200,31 @@ def _next_steps_lines(request: ScaffoldRequest) -> list[str]:
             f"  5. 严格权限模式：python manage.py xadmin package grant {names.package} extension.register",
             f"  另：python manage.py xadmin dev {request.package_root} --once --json",
         ]
+        if request.with_demo_model:
+            lines.append(
+                f"  Django app 侧：python manage.py xadmin package install {request.package_root}"
+                "（首次安装可能输出 pending-restart：重启进程后重跑同一条命令）"
+            )
+        lines.extend(_trust_note_lines(request))
+        lines.extend(_module_hint_lines(request))
+        return lines
     lines = [
         "下一步：",
-        f"  1. python manage.py xadmin package install {request.package_root}",
-        "  2. python manage.py load_init_json",
-        "  3. cd xadmin-client && pnpm dev",
+        f"  1. 落库：python manage.py xadmin package install {request.package_root}"
+        "（校验 → 可编辑安装 → 写 XADMIN_APPS → migrate → load_init_json + 权限缺口扫描 → doctor）",
+        "  2. 首次安装：app 写入 XADMIN_APPS 后若当前进程尚未装配，命令会自动子进程续跑；"
+        "若输出 pending-restart，请重启进程后重跑同一条命令。",
+        "  3. 重启进程（若安装未自动完成重启）：docker restart xadmin-server xadmin-celery-worker xadmin-celery-heavy",
     ]
-    if request.template:
+    if request.with_frontend:
+        lines.append("  4. 前端联调：cd xadmin-client && pnpm dev")
+    if request.template in ("backend", "fullstack"):
         lines.append(
-            f"  另：python manage.py xadmin dev {request.package_root} --once；"
-            f"或 python manage.py xadmin runtime enable {names.package}"
+            f"  另（runtime 通道）：python manage.py xadmin dev {request.package_root} --once --json；"
+            "托管启用见 README「路线 B」（package build → runtime install / --dir 指向运行时根）"
         )
-    extra = f"首次还需：config.yml 的 XADMIN_APPS 追加 {names.package} 并重启进程"
-    if request.with_demo_model:
-        extra += f"；建表 python manage.py migrate {names.package}"
-    lines.append(f"{extra}。")
+    lines.extend(_trust_note_lines(request))
+    lines.extend(_module_hint_lines(request))
     return lines
 
 

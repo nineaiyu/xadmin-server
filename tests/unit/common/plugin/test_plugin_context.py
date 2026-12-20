@@ -14,7 +14,16 @@ from common.core.capability import (
     reset_capabilities,
     unregister_capability,
 )
-from common.core.events import list_event_handlers, reset_event_handlers, unregister_event_handler
+from common.core.events import (
+    DomainEvent,
+    dispatch_event,
+    emit_event,
+    handler_identity,
+    list_event_handlers,
+    register_event_handler,
+    reset_event_handlers,
+    unregister_event_handler,
+)
 from common.core.package import PackageManifest, SandboxDeclaration, TrustResolver
 from common.core.plugin.container import ServiceContainer, ServiceNotRegisteredError, reset_container
 from common.core.plugin.context import PluginContext, create_plugin_context, sandbox_policy_from_manifest
@@ -408,7 +417,7 @@ class TestRegistrationAndCleanup:
         context = create_plugin_context(_manifest(permissions=ALL_PERMISSIONS), registry=registry)
         with pytest.raises(ExtensionPointError) as exc_info:
             context.define_extension_point(LIFECYCLE_HOOK_POINT, category="custom")
-        assert exc_info.value.code == "host_point_protected"
+        assert exc_info.value.code == "XADM-PKG-411"
         assert registry.get(LIFECYCLE_HOOK_POINT) is None
         assert context.registered["extension_points"] == 0
         assert context.cleanup() == []
@@ -420,7 +429,7 @@ class TestRegistrationAndCleanup:
         context = create_plugin_context(_manifest(permissions=(EXTENSION_REGISTER,)))
         with pytest.raises(ExtensionPointError) as exc_info:
             context.define_extension_point(AUTH_POLICY_POINT, category="hijack", metadata={"x": 1}, replace=True)
-        assert exc_info.value.code == "host_point_protected"
+        assert exc_info.value.code == "XADM-PKG-411"
         assert registry.get(AUTH_POLICY_POINT) == before
         assert context.registered["extension_points"] == 0
         assert context.cleanup() == []
@@ -431,12 +440,12 @@ class TestRegistrationAndCleanup:
         context = create_plugin_context(_manifest(permissions=(EXTENSION_REGISTER,)))
         with pytest.raises(ExtensionPointError) as exc_info:
             context.define_extension_point("acme.ctx.hostowned", description="override", replace=True)
-        assert exc_info.value.code == "host_point_protected"
+        assert exc_info.value.code == "XADM-PKG-411"
         assert registry.get("acme.ctx.hostowned").metadata == {"security": {"host_opt_in": True}}
         for reserved in ({"execution": {"executor": "hub"}}, {"security": {"host_opt_in": True}}, {"host_owned": True}):
             with pytest.raises(ExtensionPointError) as exc_info:
                 context.define_extension_point("acme.ctx.reserved", metadata=reserved)
-            assert exc_info.value.code == "reserved_metadata"
+            assert exc_info.value.code == "XADM-PKG-412"
         assert registry.get("acme.ctx.reserved") is None
         assert context.cleanup() == []
 
@@ -446,7 +455,7 @@ class TestRegistrationAndCleanup:
         context = create_plugin_context(_manifest(permissions=(EXTENSION_REGISTER,)))
         with pytest.raises(ExtensionPointError) as exc_info:
             context.define_extension_point("acme.ctx.alias_auth", description="override", replace=True)
-        assert exc_info.value.code == "host_point_protected"
+        assert exc_info.value.code == "XADM-PKG-411"
         assert registry.get(AUTH_POLICY_POINT).description != "override"
         assert context.cleanup() == []
         registry.reset_point("acme.ctx.alias_auth")
@@ -634,6 +643,157 @@ class TestSandboxExecution:
         context = create_plugin_context(_manifest())
         with pytest.raises(PluginPermissionError):
             context.execute_remote(f"{TARGET_MODULE}:echo", {"a": 1})
+
+
+class TestEventSubscription:
+    """``on_event`` 处理器经沙箱代理执行：插件权限作用域、超时上限、BaseException 隔离与稳定身份."""
+
+    def _context(self, permissions=(EVENT_SUBSCRIBE,), sandbox=None):
+        return create_plugin_context(_manifest(permissions=permissions, sandbox=sandbox or SandboxDeclaration()))
+
+    def test_handler_is_judged_in_plugin_scope_not_publisher_scope(self):
+        from common.core.plugin.permissions import current_security_context, require_permission
+
+        denied = self._context()
+        seen = []
+        denied.on_event("acme.ctx.event", lambda event: require_permission("data.read"))
+        allowed = self._context(permissions=(EVENT_SUBSCRIBE, "data.read"))
+        allowed.on_event(
+            "acme.ctx.event",
+            lambda event: seen.append(current_security_context() is allowed.security_context),
+        )
+
+        # 宿主上下文发布：未声明 data.read 的插件处理器必须按插件作用域判定为失败，而不是全放行。
+        assert emit_event("acme.ctx.event") == 1
+        assert seen == [True]
+
+    def test_handler_timeout_is_bounded_by_sandbox_policy(self):
+        context = self._context(sandbox=SandboxDeclaration(timeout_ms=80))
+        context.on_event("acme.ctx.event", lambda _event: time.sleep(0.4))
+
+        started = time.perf_counter()
+        delivered = emit_event("acme.ctx.event")
+
+        assert time.perf_counter() - started < 0.35
+        assert delivered == 0
+
+    def test_handler_system_exit_is_counted_as_failure_and_isolated(self):
+        calls = []
+
+        def exits(_event):
+            calls.append("exit")
+            raise SystemExit(3)
+
+        context = self._context()
+        context.on_event("acme.ctx.event", exits, priority=5)
+        context.on_event("acme.ctx.event", lambda event: calls.append("after"))
+
+        report = dispatch_event(DomainEvent(name="acme.ctx.event"))
+
+        assert report.delivered == 1 and report.failed == 1
+        assert "EventHandlerFailed" in report.errors[0]
+        assert calls == ["exit", "after"]
+
+    def test_handler_failure_does_not_stop_publisher_and_later_events(self):
+        state = {"fail": True}
+        received = []
+
+        def handler(event):
+            if state["fail"]:
+                raise ValueError("handler boom")
+            received.append(event.payload)
+
+        context = self._context()
+        context.on_event("acme.ctx.event", handler)
+        assert emit_event("acme.ctx.event", {"n": 1}) == 0
+        state["fail"] = False
+        assert emit_event("acme.ctx.event", {"n": 2}) == 1
+        assert received == [{"n": 2}]
+
+    def test_registered_proxy_has_stable_identity_and_keeps_handler_attributes(self):
+        context = self._context()
+        peer = create_plugin_context(_manifest(permissions=(EVENT_SUBSCRIBE,)))
+
+        def on_order(event):
+            return "ok"
+
+        def inline(event):
+            return "ok"
+
+        registered = context.on_event("acme.ctx.event", on_order)
+        # 另一个上下文（模拟另一进程）登记同一处理器：身份一致；同一函数内另一个处理器：首行号区分
+        peer_registered = peer.on_event("acme.ctx.peer", on_order)
+        sibling = peer.on_event("acme.ctx.peer", inline)
+
+        assert registered is not on_order
+        assert registered.xadmin_handler_id == f"acme_crm:{on_order.__qualname__}@{on_order.__code__.co_firstlineno}"
+        assert registered.xadmin_handler_id == peer_registered.xadmin_handler_id
+        assert sibling.xadmin_handler_id != registered.xadmin_handler_id
+        assert registered.__qualname__ == on_order.__qualname__
+        assert registered.xadmin_handler_target is on_order
+        assert (
+            handler_identity(on_order)
+            == f"{__name__}.TestEventSubscription.test_registered_proxy_has_stable_identity_and_keeps_handler_attributes.<locals>.on_order"
+        )
+        assert handler_identity(registered) == registered.xadmin_handler_id
+        assert [item.handler for item in list_event_handlers("acme.ctx.event")] == [registered]
+        context.cleanup()
+        peer.cleanup()
+
+    def test_plain_handler_identity_falls_back_to_module_qualname(self):
+        calls = []
+        register_event_handler("acme.ctx.plain", calls.append)
+        try:
+            assert handler_identity(calls.append) == "list.append"
+            report = dispatch_event(DomainEvent(name="acme.ctx.plain"))
+            assert report.delivered_handlers == ("list.append",)
+        finally:
+            unregister_event_handler("acme.ctx.plain", calls.append)
+
+    def test_same_handler_registered_twice_fails_fast_and_unregister_matches_original(self):
+        def handler(_event):
+            return None
+
+        context = self._context()
+        registered = context.on_event("acme.ctx.event", handler)
+        with pytest.raises(ValueError, match="already registered|重复登记"):
+            context.on_event("acme.ctx.event", handler)
+
+        # 以原函数撤销也能命中沙箱代理；上下文清理对已撤销的登记幂等。
+        assert unregister_event_handler("acme.ctx.event", handler) is True
+        assert list_event_handlers("acme.ctx.event") == ()
+        assert unregister_event_handler("acme.ctx.event", registered) is False
+        assert context.cleanup() == []
+        assert context.registered["events"] == 1
+
+    def test_subprocess_mode_worker_proxy_is_registered_as_is_with_identity(self):
+        """子进程模式的处理器是持久 worker 代理：不套沙箱代理（避免换线程破坏 worker 重入保护）."""
+
+        context = self._context(sandbox=SandboxDeclaration(mode="subprocess"))
+
+        def worker_proxy(event):
+            return "rpc"
+
+        worker_proxy._xadmin_plugin_package = "acme_crm"
+        registered = context.on_event("acme.ctx.event", worker_proxy)
+
+        assert registered is worker_proxy
+        assert registered.xadmin_handler_id == f"acme_crm:{worker_proxy.__qualname__}"
+        assert list_event_handlers("acme.ctx.event")[0].handler is worker_proxy
+        assert handler_identity(worker_proxy) == f"acme_crm:{worker_proxy.__qualname__}"
+        assert context.cleanup() == []
+        assert list_event_handlers("acme.ctx.event") == ()
+
+    def test_cleanup_revokes_sandboxed_handler(self):
+        received = []
+        context = self._context()
+        context.on_event("acme.ctx.event", received.append)
+        assert emit_event("acme.ctx.event") == 1
+        assert len(received) == 1
+        assert context.cleanup() == []
+        assert list_event_handlers("acme.ctx.event") == ()
+        assert emit_event("acme.ctx.event") == 0
+        assert len(received) == 1
 
 
 def _require_missing_permission():

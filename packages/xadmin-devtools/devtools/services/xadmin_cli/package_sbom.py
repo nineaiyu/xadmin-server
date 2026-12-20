@@ -16,6 +16,7 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 import tomllib
 from pathlib import Path
 from typing import Any
@@ -385,8 +386,57 @@ def _parse_npm_audit(data: Any) -> list[dict[str, Any]]:
     return findings
 
 
+def _requirement_lines(text: str) -> list[str]:
+    requirements: list[str] = []
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or line.startswith("-"):
+            continue
+        requirements.append(line)
+    return requirements
+
+
+def declared_python_requirements(root: Path) -> list[str]:
+    """插件自身声明的 Python 运行时依赖（``pyproject.toml`` dependencies + 包内 requirements*.txt）。
+
+    供 ``pip-audit`` 只审计插件依赖；**不**审计宿主解释器环境。
+    """
+
+    requirements: list[str] = []
+    pyproject = root / "pyproject.toml"
+    if pyproject.is_file():
+        try:
+            data = tomllib.loads(pyproject.read_text(encoding="utf-8"))
+        except (OSError, ValueError, tomllib.TOMLDecodeError):
+            data = {}
+        project = data.get("project") if isinstance(data, dict) else None
+        dependencies = project.get("dependencies") if isinstance(project, dict) else None
+        if isinstance(dependencies, list):
+            requirements.extend(str(item).strip() for item in dependencies if isinstance(item, str) and item.strip())
+    candidates = [root / "requirements.txt"]
+    requirements_dir = root / "requirements"
+    if requirements_dir.is_dir():
+        candidates.extend(sorted(requirements_dir.glob("*.txt")))
+    for path in candidates:
+        if not path.is_file():
+            continue
+        try:
+            requirements.extend(_requirement_lines(path.read_text(encoding="utf-8")))
+        except OSError:
+            continue
+    unique: list[str] = []
+    for item in requirements:
+        if item not in unique:
+            unique.append(item)
+    return unique
+
+
 def run_dependency_audit(root: Path, *, enabled: bool | None = None) -> dict[str, Any]:
-    """按需执行依赖漏洞扫描：``XADMIN_PACKAGE_AUDIT`` 为真值时调用可用工具，失败按 skipped 记录。"""
+    """按需执行依赖漏洞扫描：仅审计插件自身声明的依赖；无声明依赖时明确 skipped。
+
+    Python 依赖通过临时 requirements 文件交给 ``pip-audit -r <file>``，不再无参审计宿主解释器环境。
+    返回 ``{status, tools, findings}``，无任何声明依赖时附 ``reason``。
+    """
 
     active = _audit_flag(AUDIT_ENV) if enabled is None else enabled
     if not active:
@@ -394,9 +444,21 @@ def run_dependency_audit(root: Path, *, enabled: bool | None = None) -> dict[str
     tools: list[str] = []
     findings: list[dict[str, Any]] = []
     succeeded = 0
-    if shutil.which("pip-audit"):
+    python_requirements = declared_python_requirements(root)
+    if python_requirements and shutil.which("pip-audit"):
         tools.append("pip-audit")
-        outcome, data = _run_audit_command(["pip-audit", "-f", "json"], root)
+        temp_path: str | None = None
+        try:
+            with tempfile.NamedTemporaryFile("w", suffix=".txt", prefix="xadmin-pip-audit-", delete=False) as handle:
+                handle.write("\n".join(python_requirements) + "\n")
+                temp_path = handle.name
+            outcome, data = _run_audit_command(["pip-audit", "-f", "json", "-r", temp_path], root)
+        finally:
+            if temp_path:
+                try:
+                    Path(temp_path).unlink()
+                except OSError:
+                    pass
         if outcome == "ok":
             succeeded += 1
             findings.extend(_parse_pip_audit(data))
@@ -412,4 +474,7 @@ def run_dependency_audit(root: Path, *, enabled: bool | None = None) -> dict[str
         status = "vulnerable"
     else:
         status = "ok"
-    return {"status": status, "tools": tools, "findings": findings}
+    result: dict[str, Any] = {"status": status, "tools": tools, "findings": findings}
+    if active and not python_requirements and not tools:
+        result["reason"] = "no-declared-dependencies"
+    return result

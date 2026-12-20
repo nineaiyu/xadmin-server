@@ -59,7 +59,10 @@
           "approval",
           "approvalRule"
         ]
-      }
+      },
+      "impactTables": [
+        "approval"
+      ]
     },
     {
       "id": "approval_flow",
@@ -105,7 +108,10 @@
           "systemApprovalDelegation",
           "leaveApply"
         ]
-      }
+      },
+      "impactTables": [
+        "leave"
+      ]
     }
   ],
   "backend": {
@@ -120,7 +126,6 @@
     "order": 60
   },
   "frontend": {
-    "package": "@xadmin-io/approval-ui",
     "mode": "bundled",
     "i18n": "",
     "contributions": "",

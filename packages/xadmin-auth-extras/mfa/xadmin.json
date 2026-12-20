@@ -27,7 +27,6 @@
     "order": 100
   },
   "frontend": {
-    "package": "@xadmin-io/mfa-ui",
     "mode": "bundled",
     "i18n": "",
     "contributions": "",

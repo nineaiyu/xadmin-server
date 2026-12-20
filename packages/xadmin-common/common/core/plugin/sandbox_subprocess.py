@@ -99,7 +99,6 @@ def _encode_request(
     module_source: str | None,
     module_root: str | os.PathLike[str] | None,
     adapt_arity: bool,
-    trusted_host_imports: bool = False,
 ) -> bytes:
     if payload is not None and (args is not None or kwargs is not None):
         raise SandboxError("payload 与 args/kwargs 不能同时传入：单参数用 payload，多参数用 args/kwargs")
@@ -116,8 +115,6 @@ def _encode_request(
             body["moduleRoot"] = _as_path_text(module_root, "module_root")
     if adapt_arity:
         body["adaptArity"] = True
-    if trusted_host_imports:
-        body["trustedHostImports"] = True
     if args is not None or kwargs is not None:
         body["args"] = _normalize_args(args)
         body["kwargs"] = _normalize_kwargs(kwargs)
@@ -231,8 +228,8 @@ class SubprocessSandbox:
     插件入口源码加载目标函数（生命周期回调与快照回滚用），``adapt_arity=True`` 时按函数
     签名适配无参回调。worker 启动复用持久 worker 的 wrapper / bwrap 隔离选择，并在
     ``sys.meta_path`` 拦截宿主顶层模块导入与宿主目录下的模块（动态边界来自 Django 应用
-    注册表 / 内核包 / 配置目录，随环境变量传入且目标运行前移除）；``trusted_host_imports=True``
-    仅供受信调用方显式放行（默认关闭，插件上下文不暴露该开关）。
+    注册表 / 内核包 / 配置目录，随环境变量传入且目标运行前移除）；宿主内核 ``common`` /
+    ``server`` 按名拦截，业务 app 通用名按来源路径判定（site-packages 同名第三方库放行）。
 
     超时立即按进程组 ``SIGKILL`` 子进程及孙进程并回收管道；资源限制由 worker 按策略施加
     （非 POSIX 静默跳过）；降级语义见 ``common.core.plugin.sandbox`` 模块 docstring。
@@ -278,7 +275,6 @@ class SubprocessSandbox:
         module_root: str | os.PathLike[str] | None = None,
         adapt_arity: bool = False,
         cleanup: bool = False,
-        trusted_host_imports: bool = False,
     ) -> SandboxResult:
         """在子进程中执行 ``target``；失败 / 超时 / 熔断 / 忙碌统一返回 :class:`SandboxResult`。
 
@@ -291,8 +287,7 @@ class SubprocessSandbox:
         ``module_source`` 给定时作为逻辑路径与编译文件名），``module_source`` 为源码内容，
         ``module_root`` 为插件根目录（加入 worker 导入搜索路径）。``adapt_arity=True`` 时
         worker 按目标签名适配：传入实参无法绑定时回退无参调用。
-        ``cleanup=True`` 时跳过熔断与统计并使用独立并发桶（生命周期清理回调专用）；
-        ``trusted_host_imports=True`` 时为受信调用方跳过宿主导入拦截（默认关闭，插件上下文不暴露）。
+        ``cleanup=True`` 时跳过熔断与统计并使用独立并发桶（生命周期清理回调专用）。
         """
 
         start = time.perf_counter()
@@ -307,7 +302,6 @@ class SubprocessSandbox:
             module_source=module_source,
             module_root=module_root,
             adapt_arity=adapt_arity,
-            trusted_host_imports=trusted_host_imports,
         )
         if not cleanup:
             self._stats.incr(key, "executed")

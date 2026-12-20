@@ -28,8 +28,6 @@ from common.core.plugin.lifecycle_subprocess import (
     stop_record_worker,
 )
 from common.core.plugin.lifecycle_worker import (
-    DEFAULT_WORKER_CPU_SECONDS,
-    DEFAULT_WORKER_MEMORY_MB,
     WORKER_ISOLATION_ENV,
     WORKER_SCRIPT,
     WORKER_WRAPPER_ENV,
@@ -607,7 +605,7 @@ class TestWorkerHardening:
         assert env["PYTHONUNBUFFERED"] == "1"
         assert env["LANG"] == "zh_CN.UTF-8"
 
-    def test_worker_load_request_uses_default_resource_limits(self, tmp_path, monkeypatch):
+    def test_worker_load_request_passes_zero_limits_by_default(self, tmp_path, monkeypatch):
         worker = PersistentPluginWorker("unit_limits", SandboxPolicy())
         captured: dict[str, object] = {}
 
@@ -628,9 +626,58 @@ class TestWorkerHardening:
         monkeypatch.setattr(worker, "_start_readers", lambda proc, out_queue: None)
         monkeypatch.setattr(worker, "_exchange", fake_exchange)
         worker._spawn(tmp_path / "plugin.py", tmp_path)  # noqa: SLF001 测试核验 load 请求默认资源上限
-        assert captured["memoryMb"] == DEFAULT_WORKER_MEMORY_MB == 256
-        assert captured["cpuSeconds"] == DEFAULT_WORKER_CPU_SECONDS == 300
+        # 0 = 不设限，不再回退 256 MB / 300 秒默认值
+        assert captured["memoryMb"] == 0
+        assert captured["cpuSeconds"] == 0
         assert worker.callbacks == ()
+
+    def test_worker_load_request_keeps_explicit_limits(self, tmp_path, monkeypatch):
+        worker = PersistentPluginWorker("unit_limits_explicit", SandboxPolicy(memory_mb=128, cpu_seconds=5))
+        captured: dict[str, object] = {}
+
+        class _FakeProc:
+            pid = 4241
+            stdout = None
+            stderr = None
+            stdin = None
+
+            def poll(self):
+                return None
+
+        def fake_exchange(request, *, timeout_ms):
+            captured.update(request)
+            return {"ok": True, "value": {"callbacks": []}}
+
+        monkeypatch.setattr("subprocess.Popen", lambda *args, **kwargs: _FakeProc())
+        monkeypatch.setattr(worker, "_start_readers", lambda proc, out_queue: None)
+        monkeypatch.setattr(worker, "_exchange", fake_exchange)
+        worker._spawn(tmp_path / "plugin.py", tmp_path)  # noqa: SLF001 显式资源上限透传
+        assert captured["memoryMb"] == 128
+        assert captured["cpuSeconds"] == 5
+
+    def test_persistent_worker_apply_limits_never_sets_rlimit_cpu(self, monkeypatch):
+        from common.core.plugin import lifecycle_worker_server
+
+        calls: list[tuple[int, tuple[int, int]]] = []
+
+        class _FakeResource:
+            RLIMIT_AS = 9
+            RLIMIT_CPU = 0
+            RLIM_INFINITY = -1
+
+            @staticmethod
+            def getrlimit(kind):
+                return (-1, -1)
+
+            @staticmethod
+            def setrlimit(kind, values):
+                calls.append((kind, values))
+
+        monkeypatch.setattr(lifecycle_worker_server, "_resource", _FakeResource)
+        lifecycle_worker_server.apply_limits(0, 300)
+        assert calls == []
+        lifecycle_worker_server.apply_limits(64, 300)
+        assert calls == [(_FakeResource.RLIMIT_AS, (64 * 1024 * 1024, _FakeResource.RLIM_INFINITY))]
 
     def test_subprocess_activation_callbacks_whitelisted(self, tmp_path):
         assert {"on_activate", "on_deactivate"} <= set(SUBPROCESS_CALLBACKS)
@@ -643,13 +690,34 @@ class TestWorkerHardening:
         defined = defined_subprocess_callbacks("acme", source)
         assert "on_activate" in defined and "on_deactivate" in defined
 
-    def test_host_import_blocker_blocks_business_apps_and_common(self):
-        blocker = _HostImportBlocker()
-        for name in ("common", "common.core.plugin", "system.models", "identity", "dataset.query", "server.urls"):
+    def test_host_import_blocker_blocks_core_by_name_and_generic_by_path(self, tmp_path, monkeypatch):
+        monkeypatch.syspath_prepend(str(tmp_path))
+        blocker = _HostImportBlocker(blocked_roots=[tmp_path])
+        for name in ("common", "common.core.plugin", "server", "server.urls"):
             with pytest.raises(ImportError, match="xadmin_host"):
                 blocker.find_spec(name)
+        # 宿主目录下的通用名模块按来源路径拦截
+        (tmp_path / "dataset").mkdir()
+        (tmp_path / "dataset" / "__init__.py").write_text("VALUE = 1\n", encoding="utf-8")
+        with pytest.raises(ImportError, match="宿主目录"):
+            blocker.find_spec("dataset", [str(tmp_path)])
         assert blocker.find_spec("settings") is None
         assert blocker.find_spec("plugin_helper") is None
+
+    def test_host_import_blocker_allows_thirdparty_generic_names_outside_host_roots(self, tmp_path):
+        # 不在宿主根目录 / 运行时目录的第三方同名包（dataset / ai）不按名误伤
+        third = tmp_path / "site"
+        third.mkdir()
+        (third / "dataset.py").write_text("VALUE = 1\n", encoding="utf-8")
+        (third / "ai.py").write_text("VALUE = 2\n", encoding="utf-8")
+        host = tmp_path / "host"
+        host.mkdir()
+        (host / "dataset.py").write_text("HOST = True\n", encoding="utf-8")
+        blocker = _HostImportBlocker(blocked_roots=[host])
+        assert blocker.find_spec("dataset", [str(third)]) is None
+        assert blocker.find_spec("ai", [str(third)]) is None
+        with pytest.raises(ImportError, match="宿主目录"):
+            blocker.find_spec("dataset", [str(host)])
 
 
 class TestLifecycleActivationCallbacks:

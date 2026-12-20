@@ -114,7 +114,7 @@ class TestAliases:
         assert excinfo.value.code == "alias_conflict"
         with pytest.raises(ExtensionPointError) as excinfo:
             registry.define_alias("unit.legacy.point", "unit.missing.point")
-        assert excinfo.value.code == "unknown_point"
+        assert excinfo.value.code == "XADM-PKG-413"
         registry.define_alias("unit.legacy.point", POINT)
         with pytest.raises(ExtensionPointError) as excinfo:
             registry.define_alias("unit.legacy.point", POINT)
@@ -126,7 +126,7 @@ class TestAliases:
     def test_resolve_unknown_point_raises(self, registry):
         with pytest.raises(ExtensionPointError) as excinfo:
             registry.resolve_point_id("unit.missing.point")
-        assert excinfo.value.code == "unknown_point"
+        assert excinfo.value.code == "XADM-PKG-413"
 
 
 class TestRegister:
@@ -134,7 +134,7 @@ class TestRegister:
         reg = ExtensionPointRegistry()
         with pytest.raises(ExtensionPointError) as excinfo:
             reg.register(POINT, "contrib", lambda: 1)
-        assert excinfo.value.code == "unknown_point"
+        assert excinfo.value.code == "XADM-PKG-413"
 
     def test_register_validation(self, registry):
         for bad in ("", "Bad", "-bad", "bad id", None):
@@ -375,7 +375,7 @@ class TestCall:
     def test_call_unknown_point_raises(self, registry):
         with pytest.raises(ExtensionPointError) as excinfo:
             registry.call("unit.missing.point")
-        assert excinfo.value.code == "unknown_point"
+        assert excinfo.value.code == "XADM-PKG-413"
 
     def test_call_passes_args_kwargs_and_context(self, registry):
         seen = {}

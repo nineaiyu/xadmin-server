@@ -151,7 +151,7 @@ def register_contract(name: str, provider: Any) -> None:
     """
     if name not in _CONTRACT_PROVIDERS:
         raise ValueError(
-            f"contract name {name!r} is not declared in _CONTRACT_PROVIDERS"
+            f"契约名 {name!r} 未在 _CONTRACT_PROVIDERS 白名单声明（contract name is not declared in whitelist）"
             "（契约面外不可注入——先在白名单声明并同步 CONTRACT_SEAMS）"
         )
     if name in _CONTRACT_OVERRIDES:

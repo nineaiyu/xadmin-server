@@ -79,6 +79,8 @@ def config_stub(monkeypatch):
 
     stub = SimpleNamespace(DEBUG=False, DEBUG_DEV=False)
     monkeypatch.setattr(apps_module, "CONFIG", stub)
+    monkeypatch.delenv(apps_module.AUTO_DEMO_SEED_ENV, raising=False)
+    monkeypatch.delenv(apps_module.AUTO_DAPHNE_ENV, raising=False)
     return stub
 
 
@@ -188,7 +190,48 @@ def test_xadmin_package_validate_cli_reports_18_packages_ok():
     call_command("xadmin", "package", "validate", "--json", stdout=out, stderr=err)
 
     payload = json.loads(out.getvalue())
-    assert payload == {"ok": True, "checked": 18, "problems": []}
+    assert payload == {
+        "ok": True,
+        "checked": 18,
+        "problems": [],
+        "deep": False,
+        "notice": "注册表模式不支持深度校验；请用 `xadmin package validate <路径> --deep`",
+    }
+
+
+def test_xadmin_package_validate_cli_reports_broken_18th_manifest(monkeypatch, tmp_path):
+    import io
+    import json
+
+    from django.core.management import call_command
+
+    from common.core.package import PackageRecords, Problem
+    from devtools.services.xadmin_cli import package as cli_package
+
+    records = list(discover_package_records())
+    assert len(records) == 18
+    broken_path = str(tmp_path / "broken_18" / "xadmin.json")
+    discovery_problems = [
+        Problem(
+            code="XADM-PKG-101",
+            message=f"{broken_path} 不是合法 JSON",
+            path=broken_path,
+        )
+    ]
+    monkeypatch.setattr(
+        cli_package,
+        "discover_package_records",
+        lambda: PackageRecords(records[:17], discovery_problems),
+    )
+    out, err = io.StringIO(), io.StringIO()
+    with pytest.raises(SystemExit) as exc_info:
+        call_command("xadmin", "package", "validate", "--json", stdout=out, stderr=err)
+
+    assert exc_info.value.code == 1
+    payload = json.loads(out.getvalue())
+    assert payload["ok"] is False
+    assert payload["checked"] == 17
+    assert any(problem["code"] == "XADM-PKG-101" and problem["path"] == broken_path for problem in payload["problems"])
 
 
 def test_package_registry_summary_uses_current_host_and_sdk(monkeypatch):
@@ -212,6 +255,20 @@ def test_package_registry_summary_uses_current_host_and_sdk(monkeypatch):
     assert captured["records"] == ["p1", "p2", "p3"]
     assert captured["kwargs"]["sdk_backend_version"] == PLUGIN_SDK_VERSION
     assert captured["kwargs"].get("host_version", "") == ""
+
+
+def test_package_registry_summary_includes_discovery_failures(monkeypatch):
+    from common.core.package import PackageRecords, Problem
+    from system.utils.platform import package_doctor
+
+    failure = Problem(code="XADM-PKG-101", message="broken manifest", path="/tmp/broken/xadmin.json")
+    monkeypatch.setattr(package_doctor, "discover_package_records", lambda: PackageRecords([], [failure]))
+    monkeypatch.setattr(package_doctor, "validate_package_registry", lambda records, **kwargs: [])
+
+    count, problems = package_doctor.package_registry_summary()
+
+    assert count == 0
+    assert problems == [failure]
 
 
 def test_report_package_registry_passes_when_clean(monkeypatch):
@@ -256,3 +313,22 @@ def test_report_package_registry_fails_and_lists_problem_codes(monkeypatch):
     assert "XADM-PKG-201" in detail
     assert "XADM-PKG-206" in detail
     assert "xadmin package validate" in fix
+
+
+@pytest.mark.parametrize(("attr", "value"), [("DEBUG", True), ("DEBUG_DEV", True)])
+def test_auto_demo_seed_switch_disables_debug_implicit_but_keeps_explicit_demo(config_stub, monkeypatch, attr, value):
+    setattr(config_stub, attr, value)
+    monkeypatch.setenv(apps_module.AUTO_DEMO_SEED_ENV, "0")
+    implicit = apps_module.build_installed_apps([])
+    assert "demo_seed.apps.DemoSeedConfig" not in implicit
+    explicit = apps_module.build_installed_apps(["demo"])
+    assert "demo_seed.apps.DemoSeedConfig" in explicit
+
+
+@pytest.mark.parametrize("raw", ["0", "false", "NO", "off"])
+def test_auto_daphne_switch_disables_debug_insert(config_stub, monkeypatch, raw):
+    config_stub.DEBUG = True
+    monkeypatch.setenv(apps_module.AUTO_DAPHNE_ENV, raw)
+    installed = apps_module.build_installed_apps([])
+    assert "daphne" not in installed
+    assert "demo_seed.apps.DemoSeedConfig" in installed

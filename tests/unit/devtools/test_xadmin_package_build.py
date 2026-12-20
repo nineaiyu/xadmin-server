@@ -151,8 +151,10 @@ def test_build_json_archive_layout_and_determinism(tmp_path):
         "checksum",
         "signature",
         "audit",
+        "warnings",
         "problems",
     }
+    assert payload["warnings"] == []
     assert payload["ok"] is True
     assert payload["package_id"] == "acme-demo"
     assert payload["version"] == "0.1.0"
@@ -299,9 +301,10 @@ def test_build_refuses_existing_output_and_force_overwrites(tmp_path):
     payload = json.loads(stdout)
     assert payload["ok"] is False
     assert payload["output"] is None
-    assert payload["problems"][0]["code"] == "XADM-PKG-404"
+    assert payload["problems"][0]["code"] == "XADM-PKG-421"
+    assert "--force" in payload["problems"][0]["message"]
     assert output.read_bytes() == original
-    assert "XADM-PKG-404" in stderr
+    assert "XADM-PKG-421" in stderr
 
     code, stdout, _stderr = _run("package", "build", str(package), "--output", str(output), "--force", "--json")
     assert code == 0
@@ -326,6 +329,7 @@ def test_verify_unsigned_archive_json_and_human(tmp_path):
         "checksums_ok",
         "signature",
         "signature_ok",
+        "signer_key_id",
         "problems",
     }
     assert payload == {
@@ -337,6 +341,7 @@ def test_verify_unsigned_archive_json_and_human(tmp_path):
         "checksums_ok": True,
         "signature": "none",
         "signature_ok": None,
+        "signer_key_id": None,
         "problems": [],
     }
 
@@ -837,20 +842,42 @@ def test_dependency_audit_disabled_and_no_tools_are_skipped(tmp_path, monkeypatc
     monkeypatch.delenv("XADMIN_PACKAGE_AUDIT", raising=False)
     assert package_sbom.run_dependency_audit(tmp_path) == {"status": "skipped", "tools": [], "findings": []}
     monkeypatch.setenv("XADMIN_PACKAGE_AUDIT", "1")
+    monkeypatch.setattr(package_sbom.shutil, "which", lambda name: f"/usr/bin/{name}")
+    # 无声明依赖：明确 skipped（不拿宿主解释器环境去审计）
+    assert package_sbom.run_dependency_audit(tmp_path) == {
+        "status": "skipped",
+        "tools": [],
+        "findings": [],
+        "reason": "no-declared-dependencies",
+    }
     monkeypatch.setattr(package_sbom.shutil, "which", lambda name: None)
-    assert package_sbom.run_dependency_audit(tmp_path) == {"status": "skipped", "tools": [], "findings": []}
+    assert package_sbom.run_dependency_audit(tmp_path) == {
+        "status": "skipped",
+        "tools": [],
+        "findings": [],
+        "reason": "no-declared-dependencies",
+    }
 
 
 def test_dependency_audit_reports_vulnerable_and_parse_failures(tmp_path, monkeypatch):
+    from pathlib import Path
+
     from devtools.services.xadmin_cli import package_sbom
 
     monkeypatch.setenv("XADMIN_PACKAGE_AUDIT", "true")
     monkeypatch.setattr(package_sbom.shutil, "which", lambda name: f"/usr/bin/{name}")
     calls: list[list[str]] = []
+    (tmp_path / "pyproject.toml").write_text(
+        '[project]\nname = "acme-demo"\ndependencies = ["django>=6.0", "requests>=2"]\n',
+        encoding="utf-8",
+    )
 
     def fake_run(command, root):
         calls.append(list(command))
         if command[0] == "pip-audit":
+            assert command[:4] == ["pip-audit", "-f", "json", "-r"]
+            requirements = Path(command[4]).read_text(encoding="utf-8")
+            assert "django>=6.0" in requirements and "requests>=2" in requirements
             return "ok", {
                 "dependencies": [{"name": "django", "version": "6.0.0", "vulns": [{"id": "CVE-1", "description": "x"}]}]
             }
@@ -862,7 +889,10 @@ def test_dependency_audit_reports_vulnerable_and_parse_failures(tmp_path, monkey
     assert result["status"] == "vulnerable"
     assert result["tools"] == ["pip-audit", "npm"]
     assert {item["id"] for item in result["findings"]} == {"CVE-1", "high"}
-    assert calls == [["pip-audit", "-f", "json"], ["npm", "audit", "--json", "--omit=dev"]]
+    assert calls[0][:4] == ["pip-audit", "-f", "json", "-r"]
+    assert calls[1] == ["npm", "audit", "--json", "--omit=dev"]
+    # 临时 requirements 文件结束后清理，不落进包目录 / 临时区
+    assert not Path(calls[0][4]).exists()
 
     monkeypatch.setattr(package_sbom, "_run_audit_command", lambda command, root: ("skipped", None))
     assert package_sbom.run_dependency_audit(tmp_path) == {
@@ -901,3 +931,144 @@ def test_build_audit_vulnerable_is_recorded_and_strict_blocks(tmp_path, monkeypa
     with zipfile.ZipFile(output) as archive:
         sbom = json.loads(archive.read("sbom.json").decode("utf-8"))
     assert sbom["audit"] == audit_payload
+
+
+def test_build_rejects_host_and_sdk_incompatible_package(tmp_path):
+    host_pkg = _make_package(tmp_path / "host-bad", {**VALID_MANIFEST, "host": ">=9,<10"})
+    output = tmp_path / "host-bad.xadminpkg"
+    code, stdout, stderr = _run("package", "build", str(host_pkg), "--output", str(output), "--json")
+    assert code == 1
+    payload = json.loads(stdout)
+    assert payload["problems"][0]["code"] == "XADM-PKG-206"
+    assert "XADM-PKG-206" in stderr
+    assert not output.exists()
+
+    sdk_pkg = _make_package(tmp_path / "sdk-bad", {**VALID_MANIFEST, "sdk": {"backend": ">=9,<10"}})
+    code, stdout, _stderr = _run("package", "build", str(sdk_pkg), "--output", str(output), "--json")
+    assert code == 1
+    assert any(problem["code"] == "XADM-PKG-206" for problem in json.loads(stdout)["problems"])
+    assert not output.exists()
+
+
+def test_verify_host_version_option_checks_compatibility(tmp_path):
+    from packaging.version import Version
+
+    from common.core.package import host_version
+
+    release = Version(host_version()).release
+    host = (
+        f">={release[0]}.{release[1]},<{release[0] + 1}" if len(release) >= 2 else f">={release[0]},<{release[0] + 1}"
+    )
+    package = _make_package(tmp_path / "pkg", {**VALID_MANIFEST, "host": host})
+    output = tmp_path / "demo.xadminpkg"
+    code, _stdout, stderr = _run("package", "build", str(package), "--output", str(output), "--json")
+    assert code == 0, stderr
+
+    code, _stdout, _stderr = _run("package", "verify", str(output), "--json")
+    assert code == 0
+    code, _stdout, _stderr = _run(
+        "package", "verify", str(output), "--host-version", f"{release[0]}.{release[1]}", "--json"
+    )
+    assert code == 0
+
+    future = f"{release[0] + 1}.0.0"
+    code, stdout, stderr = _run("package", "verify", str(output), "--host-version", future, "--json")
+    assert code == 1
+    payload = json.loads(stdout)
+    assert any(problem["code"] == "XADM-PKG-206" for problem in payload["problems"])
+    assert "XADM-PKG-206" in stderr
+
+
+def test_archive_ignore_defaults_and_xadminignore(tmp_path):
+    package = _make_package(tmp_path / "pkg")
+    excluded = {
+        ".venv/lib/site.py": "x",
+        "venv/lib/site.py": "x",
+        "dist/bundle.js": "x",
+        "build/out.js": "x",
+        "acme.egg-info/PKG-INFO": "x",
+        ".pytest_cache/v/cache": "x",
+        ".env": "SECRET=1",
+        ".env.local": "SECRET=1",
+        "secret.pem": "x",
+        "private.key": "x",
+        "ignored.txt": "x",
+        "notes/keep.txt": "x",
+        "extra.log": "x",
+    }
+    for relative, content in excluded.items():
+        target = package / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content, encoding="utf-8")
+    (package / "keep.txt").write_text("keep\n", encoding="utf-8")
+    (package / ".env.example").write_text("EXAMPLE=1\n", encoding="utf-8")
+    (package / ".xadminignore").write_text("# comment\nignored.txt\nnotes/\n*.log\n", encoding="utf-8")
+    output = tmp_path / "demo.xadminpkg"
+
+    code, stdout, stderr = _run("package", "build", str(package), "--output", str(output), "--json")
+    assert code == 0, stderr
+    with zipfile.ZipFile(output) as archive:
+        names = set(archive.namelist())
+    assert "files/keep.txt" in names
+    assert "files/.env.example" in names
+    for relative in excluded:
+        assert f"files/{relative}" not in names, relative
+    assert "files/.xadminignore" not in names
+    # 清单往返不变：verify 仍通过且 manifest 一致
+    code, _stdout, stderr = _run("package", "verify", str(output), "--json")
+    assert code == 0, stderr
+    with zipfile.ZipFile(output) as archive:
+        assert json.loads(archive.read("manifest.json"))["id"] == "acme-demo"
+
+
+def test_sign_key_id_derivation_override_and_legacy_bare_signature(tmp_path):
+    import base64
+
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    package = _make_package(tmp_path / "pkg")
+    keys = _write_keypair(tmp_path)
+    signed = tmp_path / "signed.xadminpkg"
+
+    code, stdout, stderr = _run(
+        "package", "build", str(package), "--output", str(signed), "--sign-key", str(keys["private_raw"]), "--json"
+    )
+    assert code == 0, stderr
+    code, stdout, stderr = _run("package", "verify", str(signed), "--key", str(keys["public_raw"]), "--json")
+    assert code == 0, stderr
+    verified = json.loads(stdout)
+    assert verified["signer_key_id"] == "key"
+    assert verified["signature_ok"] is True
+
+    overridden = tmp_path / "signed-override.xadminpkg"
+    code, _stdout, stderr = _run(
+        "package",
+        "build",
+        str(package),
+        "--output",
+        str(overridden),
+        "--sign-key",
+        str(keys["private_pem"]),
+        "--key-id",
+        "release-2026",
+        "--json",
+    )
+    assert code == 0, stderr
+    code, stdout, stderr = _run("package", "verify", str(overridden), "--key", str(keys["public_pem"]), "--json")
+    assert code == 0, stderr
+    assert json.loads(stdout)["signer_key_id"] == "release-2026"
+
+    with zipfile.ZipFile(signed) as archive:
+        checksums = archive.read("checksums.txt")
+    private_key = Ed25519PrivateKey.from_private_bytes(keys["private_raw"].read_bytes())
+    raw_signature = private_key.sign(checksums)
+    legacy = _rewrite_zip(
+        signed,
+        tmp_path / "legacy.xadminpkg",
+        lambda entries: entries.__setitem__("signature.ed25519", base64.b64encode(raw_signature) + b"\n"),
+    )
+    code, stdout, stderr = _run("package", "verify", str(legacy), "--key", str(keys["public_raw"]), "--json")
+    assert code == 0, stderr
+    payload = json.loads(stdout)
+    assert payload["signature_ok"] is True
+    assert payload["signer_key_id"] is None

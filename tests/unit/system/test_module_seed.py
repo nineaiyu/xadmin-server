@@ -165,6 +165,30 @@ class TestSeedFilterOnRealFiles:
         assert all(row["fields"]["menu"] not in seed_filter.hidden for row in rows)
         assert len(read_model_rows("system.fieldpermission")) - len(rows) > 0
 
+    def test_filter_rows_only_prunes_menu_fields_not_business_string_lists(self, module_config):
+        """只按 menu 关联字段剔除被隐藏菜单主键；业务字符串列表同值不误删。"""
+
+        module_config(disable=["chat"])
+        seed_filter = ModuleSeedFilter.build()
+        seed_filter.hidden = seed_filter.compute_hidden(read_model_rows("system.menu"))
+        chat_pk = next(row["pk"] for row in read_model_rows("system.menu") if row["fields"]["name"] == "Chat")
+        rows = [
+            {
+                "pk": "biz_row",
+                "fields": {"tags": [chat_pk, "keep"], "rules": [{"menu": chat_pk}]},
+            },
+            {"pk": "role_row", "fields": {"menu": [chat_pk, "keep_menu_pk"]}},
+            {"pk": "fp_row", "fields": {"menu": chat_pk}},
+            {"pk": "fp_core", "fields": {"menu": "core_menu_pk"}},
+        ]
+        kept = seed_filter.filter_rows("identity.userrole", rows)
+        assert [row["pk"] for row in kept] == ["biz_row", "role_row", "fp_core"]
+        # 业务字符串列表原样保留
+        assert kept[0]["fields"]["tags"] == [chat_pk, "keep"]
+        assert kept[0]["fields"]["rules"] == [{"menu": chat_pk}]
+        # menu 列表型 m2m 仅移除被隐藏菜单主键
+        assert kept[1]["fields"]["menu"] == ["keep_menu_pk"]
+
     def test_filtered_seed_referential_integrity(self, module_config, tmp_path):
         """过滤后仍是一套自洽的种子（loaddata 不会撞外键）。
 

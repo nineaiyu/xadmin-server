@@ -187,6 +187,34 @@ class TestCSPSyntheticReport:
         assert len([record for record in caplog.records if "CSP violation" in record.getMessage()]) == 1
 
 
+class TestRuntimeImportMapCspHash:
+    """宿主注入的内联 import map 必须被 CSP script-src 哈希放行（与 client 构建产物一致）。"""
+
+    HASH = "'sha256-9ojvDOAMTW3b620KiDCkBJwW12eWG2W0FXKE98R71ik='"
+
+    def test_import_map_hash_in_script_src(self):
+        script_src = dict(_CSP_DIRECTIVES).get("script-src", ())
+        assert "blob:" in script_src
+        assert self.HASH in script_src
+
+    def test_import_map_hash_matches_client_manifest(self):
+        client = Path(__file__).resolve().parents[4] / "xadmin-client"
+        manifest_path = client / "packages" / "xadmin-cli" / "src" / "runtime-shared.json"
+        if not manifest_path.is_file():
+            pytest.skip("xadmin-client 未同工作区检出")
+        import base64
+        import hashlib
+        import json
+
+        modules = json.loads(manifest_path.read_text(encoding="utf-8"))["modules"]
+        imports = {item["specifier"]: f"/static/runtime/{item['buildFile']}" for item in modules}
+        content = json.dumps({"imports": imports}, ensure_ascii=False, separators=(",", ":"))
+        digest = base64.b64encode(hashlib.sha256(content.encode("utf-8")).digest()).decode()
+        assert f"'sha256-{digest}'" == self.HASH, (
+            "runtime-shared.json 变动后请同步 CSP importmap 哈希（四份同源副本 + 测试）"
+        )
+
+
 class TestCSPPolicySync:
     """策略串三处同源守护：服务端 `_CSP_DIRECTIVES` ↔ 页面层 nginx ↔ 验证服务。
 

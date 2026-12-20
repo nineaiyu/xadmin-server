@@ -299,3 +299,19 @@ class TestRenderPrometheus:
         monkeypatch.setattr(plugin_metrics, "collect_plugin_metrics", lambda: _full_metrics())
         output = render_prometheus(None)
         assert "xadmin_plugin_runtime_plugins_total 3" in output
+
+
+def test_render_prometheus_labels_and_instance_collector(monkeypatch):
+    from devtools.services import plugin_metrics
+
+    text = render_prometheus(_full_metrics(), labels={"instance": "worker-1"})
+    assert 'xadmin_plugin_sandbox_executed_total{executor="inprocess",instance="worker-1"} 3' in text
+    assert 'xadmin_plugin_info{instance="worker-1"' in text
+    assert 'xadmin_plugin_info{instance="worker-1",process_role="web\\\\worker"' in text
+    assert render_prometheus(_full_metrics()) != text
+
+    monkeypatch.setenv("XADMIN_INSTANCE", "worker-7")
+    monkeypatch.setattr(plugin_metrics, "collect_plugin_metrics", _full_metrics)
+    collected = plugin_metrics.collect_plugin_metrics_prometheus()
+    assert 'instance="worker-7"' in collected
+    assert "xadmin_plugin_sandbox_executed_total" in collected

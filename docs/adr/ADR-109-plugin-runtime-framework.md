@@ -101,6 +101,36 @@
 
 - **信任模型**：清单自声明 `kind: "official"` 不再授予 `*`；改由宿主 `TrustResolver` 判定 `builtin` / `verified` / `unverified`，仅 `builtin`（`PROJECT_DIR` 官方清单扫描 + `XADMIN_OFFICIAL_PACKAGES`）或 `allow_all=True` 授予 `*`。
 - **并发与多进程**：生命周期管理器改为全局短锁 + per-plugin 锁（不持全局锁执行回调 / 通知）；`DevtoolsConfig` 仅 `web` 角色启动 watcher（`XADMIN_PROCESS_ROLE`），状态文件读改写加 `.runtime-state.lock` 跨进程锁，生命周期与启停 / 归档操作写 `OperationLog`（`module="plugin:lifecycle"`）。
-- **归档验签**：统一信任库 `trust_store`（可信公钥目录 `extensions/trusted_keys/*.pub` + 策略 `XADMIN_PACKAGE_SIGNATURE_POLICY`，默认 `allow-unsigned`，`signed-only` 拒绝未签名）；CLI 与 HTTP 均走可信公钥与策略（`--key` 保持兼容）。
+- **归档验签**：统一信任库 `trust_store`（可信公钥目录 `extensions/trusted_keys/*.pub` + 策略 `XADMIN_PACKAGE_SIGNATURE_POLICY`，未显式配置时按环境判定：pytest / `DEBUG` 为 `allow-unsigned`，生产与独立脚本默认 `signed-only`，`signed-only` 拒绝未签名）；CLI 与 HTTP 均走可信公钥与策略（`--key` 保持兼容）。
 - **扩展点与子进程**：`ExtensionPointSpec.stability` 分级（仅 `core.lifecycle.hook` 为 `stable`，其余 8 个 `experimental`）；新增 `ExtensionHub` 统一门面；subprocess 插件可经 `on_load` / `on_enable` 返回 `extensions` / `capabilities` / `events` 声明宿主代理（`invoke` 调用；事件订阅需 `event.subscribe` 权限），仍不调用 `register(ctx)`。
 - **前端**：`hostVersion` 改构建注入 `__XADMIN_HOST_VERSION__`；`VITE_RUNTIME_EXTENSIONS` 默认开启（仅显式 `"0"` / `"false"` 关闭）。
+
+## 六、触发约定（2026-12-19 修订）
+
+控制面能力（代次、授权账本、按包重载标记）与执行者是分开的：**CLI / 管理动作只写控制面，
+运行中的服务由 watcher 轮询比较控制面代次后收敛**。缺的从来不是部件，而是「谁在什么时候触发它」。
+
+| 变化 | 写侧（推进什么） | 读侧（谁收敛、怎么收敛） |
+|---|---|---|
+| 启用 / 禁用、归档升级回滚 | 全局代次 `RuntimePluginControl.generation`（`db_update_state` / `bump_control_generation`） | `web` 角色 watcher 每轮 `reload_changed()` 比较全局代次 → `sync()` |
+| 授权 / 撤权 / inprocess 授权与撤销 | 权限代次 `RuntimePluginControl.permission_generation` + 该包状态行 / 安装记录的权限代次（`bump_permission_generation`） | 同一轮比较权限代次 → `sync()`：**只热重载受影响的已启用包**，不重复 `on_activate`；重载失败 / 被执行门禁拒绝即 fail-closed（停用卸载） |
+| `xadmin runtime reload <id>` | 同上的权限代次（`request_package_reload`，按包重载标记） | 同上；不推进全局代次，不迫使所有进程做全量 `sync()` |
+| 领域事件跨进程投递 | 出箱行上的订阅方进度（`delivered_handlers` / `failed_handlers`） | watcher 线程 + devtools 周期任务 `dispatch_event_outbox_job` 调 `maybe_dispatch_outbox()`；语义见 [plugin-limitations-and-roadmap.md](../guide/plugin-limitations-and-roadmap.md) §1.15 |
+
+约定与边界：
+
+1. **CLI 输出口径**：`runtime enable/disable/reload/rollback`、`package grant/revoke/inprocess-opt-in/out` 在
+   CLI 进程内执行完即退出，输出里的状态是该进程视角；成功输出带 `server_apply="next-poll"`（JSON）
+   与「运行中的服务将在下一个轮询周期生效」说明。常驻服务在**下一个轮询周期**（约 1 秒，±10% 抖动）
+   生效；`XADMIN_PLUGIN_RUNTIME_WATCH=0` 或非 `web` 角色不轮询，需重启进程。
+2. **两种状态后端都收敛**：启用意图可以在 `.runtime-state.json`（文件后端），但授权 / 重载标记始终走
+   DB 控制面；文件后端在数据库可达时同样比较权限代次并按包对账。数据库不可达的纯文件部署没有控制面
+   可比较——`reload` / 授权无法通知常驻服务，只能重启或等待运行时根下的文件变化。
+3. **「已应用代次」由 `sync()` 维护**：`RuntimePluginHost.applied_generation` /
+   `applied_permission_generation` 在一次 `sync()` 结束时推进；`sync()` 中途抛异常不推进，下一轮重试。
+   单个包的重载失败不阻塞代次推进（该包已 fail-closed），重新授权会再次推进代次并恢复。
+4. **启动接线顺序**：`DevtoolsConfig.ready()` 先完成存储后端、授权解析器、出箱 sink、审计钩子的接线，
+   **最后**才 `maybe_start_runtime_watch()`（其内部 `sync()` 会加载启动时已启用的插件并执行回调）。
+5. **进程内事件处理器经沙箱执行**：`ctx.on_event` 登记的是 `PluginContext.execute` 的代理（插件权限
+   作用域 + 超时 / 并发 / 熔断），不在发布方线程与事务内执行；subprocess 插件的事件处理器是持久 worker
+   代理，保持同线程直接调用（worker 的重入保护依赖它）。

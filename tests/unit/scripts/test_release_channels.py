@@ -73,7 +73,27 @@ def _make_workspace(tmp_path: Path, repos: tuple[str, ...] | None = None) -> Pat
     """创建一个够本门禁校验的最小五仓工作区。"""
     repos = repos or REPOS
     workspace = tmp_path
-    doc_lines = ["# 发布通道矩阵", "", "## workflows", ""]
+    doc_lines = [
+        "# 发布通道矩阵",
+        "",
+        "## 通道总表",
+        "",
+        "| 通道 | 版本事实源 | tag / 触发 | 自动化入口 | 产物与目的地 | 顺序 / 依赖 |",
+        "|---|---|---|---|---|---|",
+    ]
+    for package, prefix in PYPI_PREFIXES.items():
+        workflow = "publish-kernel.yml" if package == "xadmin-common" else "publish-pypi.yml"
+        doc_lines.append(
+            f"| PyPI `{package}` | version | `{prefix}X.Y.Z` | "
+            f"`xadmin-server/.github/workflows/{workflow}` | artifact | order |"
+        )
+    for package, prefix in NPM_PREFIXES.items():
+        workflow = "publish-sdk.yml" if package == "@xadmin-io/sdk" else "publish-cli.yml"
+        doc_lines.append(
+            f"| npm `{package}` | version | `{prefix}X.Y.Z` | "
+            f"`xadmin-client/.github/workflows/{workflow}` | artifact | order |"
+        )
+    doc_lines += ["", "## workflows", ""]
     for repo, names in RELEASE_WORKFLOWS.items():
         for name in names:
             doc_lines.append(f"- `{repo}/.github/workflows/{name}`")
@@ -85,9 +105,6 @@ def _make_workspace(tmp_path: Path, repos: tuple[str, ...] | None = None) -> Pat
                 workspace / repo / ".github/workflows/docs-build.yml",
                 _workflow(repo, "docs-build"),
             )
-    doc_lines += ["", "## 包", ""]
-    doc_lines += [f"- `{package}` → `{prefix}`" for package, prefix in PYPI_PREFIXES.items()]
-    doc_lines += [f"- `{package}` → `{prefix}`" for package, prefix in NPM_PREFIXES.items()]
     doc_lines += ["", "## skills", ""] + [f"- `{name}`" for name in SKILLS]
     _write(workspace / "xadmin-server/docs/ops/release-channels.md", "\n".join(doc_lines) + "\n")
     _write(
@@ -121,7 +138,10 @@ def _make_workspace(tmp_path: Path, repos: tuple[str, ...] | None = None) -> Pat
         )
     _write(workspace / "AGENTS.md", "发布矩阵见 `xadmin-server/docs/ops/release-channels.md`。\n")
     for name in SKILLS:
-        _write(workspace / "xadmin-server/.agents/skills" / name / "SKILL.md", f"# {name}\n")
+        _write(
+            workspace / "xadmin-server/.agents/skills" / name / "SKILL.md",
+            f"# {name}\n\n唯一矩阵：xadmin-server/docs/ops/release-channels.md\n",
+        )
     return workspace
 
 
@@ -225,3 +245,71 @@ def test_ci_registration_is_required(tmp_path, capsys):
     _write(workflow, "name: lint\n")
     assert _run(workspace / "xadmin-server") == 1
     assert "lint.yml" in capsys.readouterr().out
+
+
+def test_matrix_row_workflow_must_exist(tmp_path, capsys):
+    workspace = _make_workspace(tmp_path)
+    doc = workspace / "xadmin-server/docs/ops/release-channels.md"
+    _write(
+        doc,
+        doc.read_text(encoding="utf-8").replace(
+            "`xadmin-server/.github/workflows/publish-pypi.yml`",
+            "`xadmin-server/.github/workflows/publish-missing.yml`",
+            1,
+        ),
+    )
+    assert _run(workspace / "xadmin-server") == 1
+    out = capsys.readouterr().out
+    assert "publish-missing.yml" in out
+    assert "矩阵行 workflow 文件不存在" in out
+
+
+def test_matrix_row_requires_workflow_file(tmp_path, capsys):
+    workspace = _make_workspace(tmp_path)
+    doc = workspace / "xadmin-server/docs/ops/release-channels.md"
+    _write(
+        doc,
+        doc.read_text(encoding="utf-8").replace(
+            "`xadmin-server/.github/workflows/publish-kernel.yml` | artifact",
+            "无 | artifact",
+        ),
+    )
+    assert _run(workspace / "xadmin-server") == 1
+    out = capsys.readouterr().out
+    assert "矩阵行缺少 workflow 文件：xadmin-common" in out
+
+
+def test_matrix_pypi_tag_prefix_mismatch_is_rejected(tmp_path, capsys):
+    workspace = _make_workspace(tmp_path)
+    tags = workspace / "xadmin-server/scripts/release_pypi_tags.py"
+    _write(
+        tags,
+        tags.read_text(encoding="utf-8").replace('"xadmin-cli": "xadmin-cli-v"', '"xadmin-cli": "xadmin-cli-x-v"'),
+    )
+    assert _run(workspace / "xadmin-server") == 1
+    out = capsys.readouterr().out
+    assert "tag 前缀不一致" in out
+    assert "xadmin-cli" in out
+
+
+def test_matrix_npm_tag_prefix_mismatch_is_rejected(tmp_path, capsys):
+    workspace = _make_workspace(tmp_path)
+    policy = workspace / "xadmin-client/scripts/lib/publish-policy.mjs"
+    _write(
+        policy,
+        policy.read_text(encoding="utf-8").replace('"@xadmin-io/sdk": "npm-sdk-v"', '"@xadmin-io/sdk": "npm-sdx-v"'),
+    )
+    assert _run(workspace / "xadmin-server") == 1
+    out = capsys.readouterr().out
+    assert "tag 前缀不一致" in out
+    assert "@xadmin-io/sdk" in out
+
+
+def test_release_skill_must_link_matrix(tmp_path, capsys):
+    workspace = _make_workspace(tmp_path)
+    skill = workspace / "xadmin-server/.agents/skills/xadmin-npm-release/SKILL.md"
+    _write(skill, "# xadmin-npm-release\n")
+    assert _run(workspace / "xadmin-server") == 1
+    out = capsys.readouterr().out
+    assert "xadmin-npm-release" in out
+    assert "链接矩阵" in out

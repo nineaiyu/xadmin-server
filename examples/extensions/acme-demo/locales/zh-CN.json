@@ -1,0 +1,20 @@
+{
+  "acmeDemo": {
+    "title": "Acme 示例扩展",
+    "subtitle": "共享运行时驱动的 runtime 扩展示例",
+    "open": "Acme 示例",
+    "close": "关闭示例面板",
+    "decrement": "减少计数",
+    "increment": "增加计数",
+    "counterLabel": "当前计数",
+    "notePlaceholder": "输入备注",
+    "echoPlaceholder": "暂无备注",
+    "echoPrefix": "备注：",
+    "pageTitle": "Acme 示例页面",
+    "pageSubtitle": "由 runtime 扩展的 pages 贡献提供，菜单 component 写 extensions/acme-demo/index",
+    "greet": "生成问候",
+    "greetingPrefix": "你好，当前计数：",
+    "pointHint": "下面的问候来自扩展点 acme-demo.greeting 的贡献，由 invokeExtensionPoint 按优先级依次调用",
+    "greetingEmpty": "尚未生成问候"
+  }
+}

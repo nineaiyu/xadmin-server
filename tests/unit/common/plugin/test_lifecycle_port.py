@@ -46,8 +46,8 @@ class _FakeManager:
         self.calls.append(("next_generation",))
         return 7
 
-    def _notify(self, record, action, state, *, error=""):
-        self.calls.append(("notify", record, action, state, error))
+    def _notify(self, record, action, state, *, error="", actor=None):
+        self.calls.append(("notify", record, action, state, error, actor))
         return {"ok": True}
 
     def _run_callback(self, descriptor, context, module, name, *args, **kwargs):
@@ -69,8 +69,8 @@ class _FakeManager:
     def _commit_status(self, record, **changes):
         self.calls.append(("commit_status", record, changes))
 
-    def _mark_failed(self, record, message):
-        self.calls.append(("mark_failed", record, message))
+    def _mark_failed(self, record, message, *, actor=None):
+        self.calls.append(("mark_failed", record, message, actor))
 
     def _fail_with_cleanup(self, record, exc):
         self.calls.append(("fail_with_cleanup", record, exc))
@@ -93,7 +93,7 @@ def test_port_forwards_manager_internals():
     assert port.manifest_root_for(manifest, Path("/fallback")) == Path("/resolved")
     assert port.load_manifest("/tmp/src") == ("manifest", Path("/fallback"))
     assert port.next_generation() == 7
-    assert port.notify(record, "reload", "enabled", error="oops") == {"ok": True}
+    assert port.notify(record, "reload", "enabled", error="oops", actor="bot") == {"ok": True}
     assert port.run_callback("desc", "ctx", None, "on_load", module_file=Path("/m.py"), record=record) == "result"
     assert port.stage_module("desc", require_module=True) == (None, Path("/mod.py"))
     assert port.teardown(record, call_disable=True, run_callbacks=True) == ["err"]

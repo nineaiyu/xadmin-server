@@ -17,6 +17,7 @@ import os
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
+from common.core.package.issue_codes import CODE_HOST_POINT_PROTECTED, CODE_RESERVED_METADATA
 from common.core.plugin.extension_point_models import ExtensionPointError, ExtensionPointSpec
 from common.core.plugin.permissions import PluginPermissionError, PluginSecurityContext
 from common.core.plugin.standard_points import (
@@ -44,7 +45,11 @@ HOST_RESERVED_METADATA_KEYS: frozenset[str] = frozenset({"execution", "security"
 
 
 def enabled_sensitive_points() -> frozenset[str]:
-    """读取宿主显式开启的敏感扩展点集合（环境变量 + Django settings，懒读取）。"""
+    """读取宿主显式开启的敏感扩展点集合（环境变量 + Django settings，懒读取）.
+
+    每次调用重读配置：应急旁路 / opt-in 即时生效是有意特性（与启动期解析的模块 / 路由开关
+    口径区分），不支持运行期热更的开关另行注明。
+    """
     names: set[str] = set()
     raw = os.environ.get(SENSITIVE_EXTENSION_POINTS_ENV, "")
     names.update(item for item in raw.replace(",", " ").split() if item)
@@ -97,14 +102,16 @@ def ensure_point_definition_allowed(point_id: Any, metadata: Any = None, existin
         or _reserved_metadata_keys(existing_metadata)
     ):
         raise ExtensionPointError(
-            f"扩展点 {point_id!r} 由宿主保留，插件不可定义或覆盖",
-            "host_point_protected",
+            f"扩展点 {point_id!r} 由宿主保留（host_point_protected），插件不可定义或覆盖（{CODE_HOST_POINT_PROTECTED}）",
+            CODE_HOST_POINT_PROTECTED,
+            reason="host_point_protected",
         )
     reserved = _reserved_metadata_keys(metadata)
     if reserved:
         raise ExtensionPointError(
-            f"扩展点 {point_id!r} 的元数据包含宿主保留键：{', '.join(reserved)}",
-            "reserved_metadata",
+            f"扩展点 {point_id!r} 的元数据包含宿主保留键（reserved_metadata）：{', '.join(reserved)}（{CODE_RESERVED_METADATA}）",
+            CODE_RESERVED_METADATA,
+            reason="reserved_metadata",
         )
 
 

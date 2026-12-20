@@ -28,17 +28,20 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
+from common.core.plugin.host_import_boundary import BLOCKED_HOST_MODULES
+from common.core.plugin.host_import_boundary import (
+    HOST_BLOCKED_MODULES_ENV as HOST_BLOCKED_MODULES_ENV,
+)
+from common.core.plugin.host_import_boundary import (
+    HOST_BLOCKED_ROOTS_ENV as HOST_BLOCKED_ROOTS_ENV,
+)
 from common.core.plugin.lifecycle_snapshot_store import SNAPSHOT_DIR_PREFIX
-from common.core.plugin.sandbox_worker import _BLOCKED_HOST_MODULES
 from common.utils import get_logger
 
 logger = get_logger(__name__)
 
 #: worker 服务端脚本路径
 WORKER_SCRIPT = Path(__file__).with_name("lifecycle_worker_server.py")
-#: 一次性子进程沙箱传入 worker 的宿主边界环境变量（``os.pathsep`` 分隔；worker 读取后移除）
-HOST_BLOCKED_MODULES_ENV = "XADMIN_SANDBOX_BLOCKED_MODULES"
-HOST_BLOCKED_ROOTS_ENV = "XADMIN_SANDBOX_BLOCKED_ROOTS"
 #: 内核包 ``common`` 目录（宿主导入边界之一，按当前文件位置推断，不读取任何配置值）
 _COMMON_PACKAGE_DIR = Path(__file__).resolve().parents[2]
 #: 运维注入的隔离命令包装前缀环境变量（如 bwrap / nsjail / container）
@@ -94,37 +97,91 @@ def bwrap_available() -> bool:
     return bool(bwrap) and _bwrap_probe(bwrap)
 
 
-def _configured_wrapper() -> str:
-    """返回运维注入的隔离包装前缀（未配置或解析失败返回空串）."""
+def _configured_wrapper_parts() -> list[str]:
+    """返回运维注入的隔离包装命令前缀（未配置或解析失败返回空列表）."""
     raw = os.environ.get(WORKER_WRAPPER_ENV, "").strip()
     if not raw:
-        return ""
+        return []
     try:
-        parts = shlex.split(raw)
+        return shlex.split(raw)
     except ValueError:
-        return ""
-    return " ".join(parts)
+        return []
+
+
+def _configured_wrapper() -> str:
+    """返回运维注入的隔离包装前缀（未配置或解析失败返回空串）."""
+    return " ".join(_configured_wrapper_parts())
+
+
+@lru_cache(maxsize=8)
+def _wrapper_probe(parts: tuple[str, ...]) -> tuple[bool, str]:
+    """实测配置的隔离 wrapper 是否可执行（拼出 argv 跑 ``/bin/true``，短超时；通用 wrapper 无法语义级校验）."""
+    if not parts:
+        return False, "未配置隔离包装命令"
+    probe_target = next((path for path in ("/bin/true", "/usr/bin/true") if os.path.exists(path)), sys.executable)
+    executable = parts[0]
+    if os.sep in executable or (os.altsep and os.altsep in executable):
+        resolved = Path(executable)
+        if not resolved.is_file() or not os.access(resolved, os.X_OK):
+            return False, f"可执行文件不存在或不可执行：{executable}"
+        command = [str(resolved), *parts[1:], probe_target]
+    else:
+        found = shutil.which(executable)
+        if not found:
+            return False, f"找不到可执行文件：{executable}"
+        command = [found, *parts[1:], probe_target]
+    try:
+        completed = subprocess.run(
+            command,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=_BWRAP_PROBE_TIMEOUT_SECONDS,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        return False, f"启动探测失败：{exc}"
+    if completed.returncode != 0:
+        return False, f"探测退出码 {completed.returncode}"
+    return True, ""
 
 
 def worker_isolation_status() -> dict[str, Any]:
     """worker 隔离的配置值 / 实测生效值 / bwrap 可用性（health、doctor 与加载策略共用）.
 
-    - ``configured``：配置意图（``wrapper`` / ``auto`` / ``bwrap`` / ``off``）；
-    - ``effective``：实测真正生效的隔离（``wrapper`` / ``bwrap`` / ``none``）——只有宿主
-      真的找到可执行的隔离入口才算生效，不能只凭配置声明报绿；
-    - ``available``：是否存在实测可用的 ``bwrap``（找到可执行文件且能真实创建隔离命名空间，
-      探测口径见 ``bwrap_available``）。
+    ``configured`` 为配置意图（wrapper/auto/bwrap/off）；``effective`` 为实测生效的隔离
+    （wrapper/bwrap/none），wrapper 同样实测通过才报 wrapper，失败回退并记 ``probed=false``
+    与原因；``available`` 为 ``bwrap_available`` 实测结果。
     """
-
     configured = worker_isolation_mode()
     available = bwrap_available()
-    if _configured_wrapper():
-        return {"configured": "wrapper", "effective": "wrapper", "available": available}
+    parts = _configured_wrapper_parts()
+    if parts:
+        probed, probe_error = _wrapper_probe(tuple(parts))
+        if probed:
+            return {
+                "configured": "wrapper",
+                "effective": "wrapper",
+                "available": available,
+                "probed": True,
+                "probe_error": "",
+            }
+        logger.warning(
+            "配置的插件 worker 隔离包装不可用（已回退）：%s=%r：%s", WORKER_WRAPPER_ENV, " ".join(parts), probe_error
+        )
+        fallback = "bwrap" if configured != "off" and available else "none"
+        return {
+            "configured": "wrapper",
+            "effective": fallback,
+            "available": available,
+            "probed": False,
+            "probe_error": probe_error,
+        }
     if configured == "off":
-        return {"configured": "off", "effective": "none", "available": available}
+        return {"configured": "off", "effective": "none", "available": available, "probed": True, "probe_error": ""}
     if available:
-        return {"configured": configured, "effective": "bwrap", "available": True}
-    return {"configured": configured, "effective": "none", "available": False}
+        return {"configured": configured, "effective": "bwrap", "available": True, "probed": True, "probe_error": ""}
+    return {"configured": configured, "effective": "none", "available": False, "probed": True, "probe_error": ""}
 
 
 def _append_ro_bind(wrapper: list[str], bound: set[Path], path: Path) -> None:
@@ -242,9 +299,18 @@ def worker_command(
             logger.warning("忽略非法插件 worker 隔离包装配置 %s=%r：%s", WORKER_WRAPPER_ENV, raw, exc)
             wrapper = []
         if wrapper:
-            logger.info("插件 worker 使用隔离包装启动：%s", raw)
-            return [*wrapper, *base]
-        return base
+            probed, probe_error = _wrapper_probe(tuple(wrapper))
+            if probed:
+                logger.info("插件 worker 使用隔离包装启动：%s", raw)
+                return [*wrapper, *base]
+            logger.warning(
+                "插件 worker 隔离包装探测失败（回退内置隔离选择）：%s=%r：%s",
+                WORKER_WRAPPER_ENV,
+                raw,
+                probe_error,
+            )
+        else:
+            return base
     mode = worker_isolation_mode()
     if mode == "off":
         return base
@@ -312,7 +378,10 @@ def minimal_worker_env() -> dict[str, str]:
 
 
 def _worker_env(module_root: str | Path | None = None, package_id: str = "") -> dict[str, str]:
-    """构造 worker 子进程最小环境白名单（不继承宿主密钥 / PYTHONPATH；可选注入隔离数据目录）。"""
+    """构造 worker 子进程最小环境白名单（不继承宿主密钥 / PYTHONPATH；可选注入隔离数据目录）.
+
+    同时把宿主模块导入边界（模块名 / 目录）写入内部环境变量，worker 启动读取后移除。
+    """
     env = minimal_worker_env()
     data_dir = _worker_data_dir(module_root, package_id)
     if data_dir is not None:
@@ -320,6 +389,9 @@ def _worker_env(module_root: str | Path | None = None, package_id: str = "") -> 
         env["XADMIN_PLUGIN_DATA_DIR"] = text
         env["HOME"] = text
         env["TMPDIR"] = text
+    blocked_modules, blocked_roots = host_import_boundary()
+    env[HOST_BLOCKED_MODULES_ENV] = os.pathsep.join(blocked_modules)
+    env[HOST_BLOCKED_ROOTS_ENV] = os.pathsep.join(blocked_roots)
     return env
 
 
@@ -412,7 +484,7 @@ def host_import_boundary() -> tuple[tuple[str, ...], tuple[str, ...]]:
     """
     runtime_roots = _runtime_roots()
     dynamic_modules, dynamic_roots = _django_host_boundary(runtime_roots)
-    modules = set(_BLOCKED_HOST_MODULES) | dynamic_modules
+    modules = set(BLOCKED_HOST_MODULES) | dynamic_modules
     candidates = [str(_COMMON_PACKAGE_DIR), _settings_config_directory(runtime_roots), *dynamic_roots]
     roots: list[str] = []
     for raw in candidates:

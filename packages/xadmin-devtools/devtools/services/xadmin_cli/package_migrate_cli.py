@@ -146,7 +146,7 @@ def run_migrate_plugin(options: dict[str, Any]) -> CliResult:
     if output_path is not None:
         if output_path == source_file:
             problem = Problem(
-                code="XADM-PKG-409",
+                code="XADM-PKG-423",
                 message="输出路径不能与源 v1 清单相同（不改写原文件）",
                 package=manifest.id,
                 path=source_text,

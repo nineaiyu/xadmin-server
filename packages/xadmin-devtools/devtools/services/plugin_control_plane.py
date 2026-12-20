@@ -29,6 +29,9 @@ from devtools.services.plugin_archive_records import (
     record_archive_install_failure as record_archive_install_failure,
 )
 from devtools.services.plugin_archive_records import (
+    record_lifecycle_event as record_lifecycle_event,
+)
+from devtools.services.plugin_archive_records import (
     sync_installations as sync_installations,
 )
 from devtools.services.plugin_runtime_store import (
@@ -39,6 +42,16 @@ from devtools.services.plugin_runtime_store import (
 
 logger = get_logger(__name__)
 
+
+def _reset_trust_resolver_cache() -> None:
+    try:
+        from devtools.services.plugin_trust_policy import reset_trust_resolver_cache
+
+        reset_trust_resolver_cache()
+    except Exception:  # noqa: BLE001 缓存失效失败不影响主流程
+        pass
+
+
 #: 安装记录可写字段（白名单过滤入参）
 INSTALL_FIELDS = frozenset(
     {
@@ -48,6 +61,7 @@ INSTALL_FIELDS = frozenset(
         "path",
         "trust_level",
         "signature_algorithm",
+        "signer_key_id",
         "artifact_sha256",
         "enabled",
         "generation",
@@ -63,60 +77,23 @@ _CONTROL_ROW_PK = 1
 
 
 def _django_ready() -> bool:
-    """Django 是否已配置且应用注册完成（未就绪时 DB 服务按容错语义返回空）。"""
+    """Django 是否已配置且模型可用（``AppConfig.ready()`` 期间 ``models_ready`` 已为 True，未就绪时 DB 服务按容错语义返回空）。"""
 
     try:
         from django.apps import apps as django_apps
         from django.conf import settings
 
-        return bool(settings.configured and django_apps.ready)
+        return bool(settings.configured and django_apps.models_ready)
     except Exception:  # noqa: BLE001 未配置 Django 时按未就绪处理
         return False
 
 
 def _actor_text(actor: Any) -> str:
-    if actor is None:
-        return ""
-    if isinstance(actor, str):
-        return actor.strip()[:128]
-    username = getattr(actor, "username", None)
-    if username:
-        return str(username).strip()[:128]
-    return str(actor).strip()[:128]
+    """保留兼容引用：授权 / 事件辅助在 ``plugin_archive_records`` 维护。"""
 
+    from devtools.services.plugin_archive_records import _actor_text as actor_text
 
-# ---------------------------------------------------------------- 生命周期事件
-
-
-def record_lifecycle_event(
-    package_id: str,
-    action: str,
-    *,
-    from_state: str = "",
-    to_state: str = "",
-    actor: Any = None,
-    payload: Mapping[str, Any] | None = None,
-    raise_on_error: bool = False,
-) -> bool:
-    """写入一条包生命周期结构化事件（默认旁路容错；``raise_on_error`` 供授权事务回滚）."""
-
-    try:
-        from devtools.models import PackageLifecycleEvent
-
-        PackageLifecycleEvent.objects.create(
-            package_id=str(package_id or "")[:128],
-            action=str(action or "")[:64],
-            from_state=str(from_state or "")[:32],
-            to_state=str(to_state or "")[:32],
-            actor=_actor_text(actor),
-            payload=dict(payload or {}),
-        )
-        return True
-    except Exception as exc:  # noqa: BLE001 事件写入是旁路，失败只告警
-        if raise_on_error:
-            raise
-        logger.warning("写入包生命周期事件失败：package=%s action=%s error=%s", package_id, action, str(exc))
-        return False
+    return actor_text(actor)
 
 
 # ---------------------------------------------------------------- 安装记录
@@ -131,6 +108,7 @@ def _installation_dict(row: Any) -> dict[str, Any]:
         "path": row.path,
         "trust_level": row.trust_level,
         "signature_algorithm": row.signature_algorithm,
+        "signer_key_id": row.signer_key_id,
         "artifact_sha256": row.artifact_sha256,
         "enabled": bool(row.enabled),
         "generation": int(row.generation),
@@ -178,6 +156,7 @@ def upsert_installation(package_id: str, **fields: Any) -> dict[str, Any] | None
         row = PackageInstallation.objects.filter(package_id=package_text).first()
         if row is None:
             row = PackageInstallation.objects.create(package_id=package_text, **cleaned)
+            _reset_trust_resolver_cache()
             return _installation_dict(row)
         changed: list[str] = []
         for key, value in cleaned.items():
@@ -186,6 +165,7 @@ def upsert_installation(package_id: str, **fields: Any) -> dict[str, Any] | None
                 changed.append(key)
         if changed:
             row.save(update_fields=[*changed, "updated_at"])
+            _reset_trust_resolver_cache()
         return _installation_dict(row)
     except Exception as exc:  # noqa: BLE001 写入失败不阻断插件主流程
         logger.warning("写入包安装记录失败：package=%s error=%s", package_text, str(exc))
@@ -210,6 +190,7 @@ def update_installation(package_id: str, **fields: Any) -> bool:
         for key, value in cleaned.items():
             setattr(row, key, value)
         row.save(update_fields=[*cleaned, "updated_at"])
+        _reset_trust_resolver_cache()
         return True
     except Exception as exc:  # noqa: BLE001 更新失败不阻断主流程
         logger.warning("更新包安装记录失败：package=%s error=%s", package_text, str(exc))
@@ -225,6 +206,7 @@ def record_installation(
     path: str = "",
     trust_level: str = "unverified",
     signature_algorithm: str = "",
+    signer_key_id: str | None = None,
     artifact_sha256: str = "",
     enabled: bool | None = None,
     generation: int | None = None,
@@ -244,6 +226,7 @@ def record_installation(
         "path": path,
         "trust_level": trust_level,
         "signature_algorithm": signature_algorithm,
+        "signer_key_id": signer_key_id,
         "artifact_sha256": artifact_sha256,
         "requires_restart": requires_restart,
         "last_error": last_error,

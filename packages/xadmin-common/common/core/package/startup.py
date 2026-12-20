@@ -90,7 +90,7 @@ def _installed_manifest_files() -> Iterator[tuple[str, Path]]:
             yield label, candidate
 
 
-def _entry_point_manifests() -> Iterator[tuple[str, Path]]:
+def _entry_point_manifests(failures: list[str] | None = None) -> Iterator[tuple[str, Path]]:
     from importlib.metadata import entry_points
 
     for entry_point in entry_points(group=PACKAGE_ENTRY_POINT_GROUP):
@@ -98,8 +98,12 @@ def _entry_point_manifests() -> Iterator[tuple[str, Path]]:
         try:
             provider = entry_point.load()
             value = provider() if callable(provider) else provider
-        except (ImportError, AttributeError, TypeError, OSError, ValueError) as exc:
+        except Exception as exc:  # noqa: BLE001 单个第三方入口点异常隔离，记录为加载失败不拖垮启动自检
             logger.warning("包入口点 %s（%s）加载失败，已跳过：%s", name or entry_point, PACKAGE_ENTRY_POINT_GROUP, exc)
+            if failures is not None:
+                failures.append(
+                    f"包入口点 {name or entry_point}（{PACKAGE_ENTRY_POINT_GROUP}）加载失败：[XADM-PKG-101] {exc}"
+                )
             continue
         if not isinstance(value, (str, os.PathLike)):
             continue
@@ -108,11 +112,11 @@ def _entry_point_manifests() -> Iterator[tuple[str, Path]]:
             yield name, candidate
 
 
-def iter_startup_manifest_files() -> Iterator[tuple[str, Path]]:
+def iter_startup_manifest_files(failures: list[str] | None = None) -> Iterator[tuple[str, Path]]:
     """启动期自检的清单清单：已安装 app 优先，其次包入口点，按真实路径去重。"""
 
     seen: set[Path] = set()
-    for label, path in (*_installed_manifest_files(), *_entry_point_manifests()):
+    for label, path in (*_installed_manifest_files(), *_entry_point_manifests(failures)):
         resolved = path.resolve()
         if resolved in seen:
             continue
@@ -139,7 +143,8 @@ def validate_installed_packages() -> list[str]:
         warnings.append("宿主未提供 settings.VERSION：跳过插件清单的 host 版本校验")
     errors: list[str] = []
     sdk = _sdk_backend_version()
-    for label, path in iter_startup_manifest_files():
+    entry_failures: list[str] = []
+    for label, path in iter_startup_manifest_files(entry_failures):
         try:
             manifest = load_package_manifest(path)
         except PackageManifestError as exc:
@@ -147,6 +152,7 @@ def validate_installed_packages() -> list[str]:
             continue
         problems = validate_package_manifest(manifest, host_version=current, sdk_backend_version=sdk)
         errors.extend(f"包 {manifest.id}：{problem.code} {problem.message}" for problem in problems)
+    errors.extend(entry_failures)
     warnings.extend(_legacy_v1_manifest_warnings())
     if errors and _strict_enabled():
         raise ImproperlyConfigured(f"插件清单校验失败（{STRICT_ENV}=1 严格模式）：\n  - " + "\n  - ".join(errors))

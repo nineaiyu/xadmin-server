@@ -251,6 +251,27 @@ class TestPackageTranslator:
         assert translate_package_message(package_root, "missing", default="D", language="en") == "D"
         assert translate_package_message(package_root, "missing", language="en") == "missing"
 
+    def test_translate_package_message_uses_process_cache_and_clear_hook(self, package_root, monkeypatch):
+        original = i18n._read_locale_file
+        calls = []
+
+        def counting(path, language):
+            calls.append(language)
+            return original(path, language)
+
+        monkeypatch.setattr(i18n, "_read_locale_file", counting)
+
+        assert translate_package_message(package_root, "menu.title", language="zh") == "菜单"
+        initial_reads = len(calls)
+        assert initial_reads >= 2
+        assert translate_package_message(package_root, "menu.title", language="en") == "Menu"
+        assert len(calls) == initial_reads
+
+        _write_locale(package_root, "zh", {"menu": {"title": "新菜单"}})
+        assert translate_package_message(package_root, "menu.title", language="zh") == "菜单"
+        i18n.clear_package_locale_cache()
+        assert translate_package_message(package_root, "menu.title", language="zh") == "新菜单"
+
 
 class TestSdkExports:
     def test_plugin_sdk_and_xadmin_sdk_identity(self):

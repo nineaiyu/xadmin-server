@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import ast
 import json
+import threading
 import types
 from collections.abc import Callable, Sequence
 from pathlib import Path
@@ -307,17 +308,63 @@ def exported_callback_names(
     return tuple(name for name in KNOWN_CALLBACKS if callable(getattr(module, name, None)))
 
 
+#: 无管理器记录（测试 / 独立记录）时的按需重拉串行锁
+_FALLBACK_RELAUNCH_LOCK = threading.RLock()
+
+
+def relaunch_record_worker(record: PluginRecord, *, kind: str, function: str) -> PersistentPluginWorker:
+    """按需单飞重拉记录的持久 worker（加载当前插件版本，复用管理器单插件锁）.
+
+    仅在 worker 不存在或已死亡时启动新 worker；并发调用在锁内复查，只重拉一次。失败抛
+    ``RuntimeError``（调用方转为明确错误 / 事件隔离），不静默丢弃。
+    """
+    package_id = record.descriptor.package_id
+    module_file = record.module_file
+    context = record.context
+    if module_file is None or context is None:
+        raise RuntimeError(
+            f"插件 {package_id} 的持久 worker 不可用（已禁用、未启动或上下文不可用），"
+            f"且无法按需重拉，无法调用{kind}函数 {function}"
+        )
+    manager = getattr(record, "manager", None)
+    lock_scope = (
+        manager._plugin_lock_scope(package_id)  # noqa: SLF001 复用 load 路径的单插件串行锁
+        if manager is not None and callable(getattr(manager, "_plugin_lock_scope", None))
+        else _FALLBACK_RELAUNCH_LOCK
+    )
+    with lock_scope:
+        current = record.worker
+        if isinstance(current, PersistentPluginWorker) and current.alive:
+            return current
+        root = effective_module_root(record)
+        try:
+            worker = ensure_record_worker(
+                record,
+                record.descriptor,
+                module_file,
+                root,
+                context.sandbox_policy,
+                context=context,
+            )
+        except BaseException as exc:  # noqa: BLE001 重拉失败统一转明确错误（含 SystemExit）
+            record.status.restart_count = int(getattr(record.status, "restart_count", 0) or 0) + 1
+            raise RuntimeError(f"插件 {package_id} 的持久 worker 不可用，按需重拉失败：{exc}") from exc
+        if worker is None or not worker.alive:
+            raise RuntimeError(f"插件 {package_id} 的持久 worker 不可用，按需重拉后仍未存活")
+        record.status.restart_count = int(getattr(record.status, "restart_count", 0) or 0) + 1
+        sync_record_worker(record)
+        return worker
+
+
 def _worker_function_proxy(record: PluginRecord, function: str, *, kind: str) -> Callable[..., Any]:
-    """构造经当前记录持久 worker 调用插件顶层函数的宿主代理。"""
+    """构造经当前记录持久 worker 调用插件顶层函数的宿主代理（worker 死亡时按需重拉）."""
 
     package_id = record.descriptor.package_id
 
     def proxy(*args: Any, **kwargs: Any) -> Any:
         worker = record.worker
         if not isinstance(worker, PersistentPluginWorker) or not worker.alive:
-            raise RuntimeError(
-                f"插件 {package_id} 的持久 worker 不可用（已禁用或未启动），无法调用{kind}函数 {function}"
-            )
+            worker = relaunch_record_worker(record, kind=kind, function=function)
         call_kwargs = dict(kwargs)
         # 扩展点调用方会向声明了 context/**kwargs 的 provider 透传宿主上下文对象；
         # 跨进程只走 JSON 协议，宿主对象不可序列化，统一丢弃（插件函数需要的数据走参数）。

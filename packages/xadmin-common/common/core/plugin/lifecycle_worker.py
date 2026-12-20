@@ -50,9 +50,6 @@ from common.core.plugin.sandbox import SandboxPolicy, SandboxResult
 
 #: worker 结果运行器标识
 WORKER_RUNNER = "persistent-worker"
-#: worker 默认内存 / CPU 资源上限（清单为 0 时在 load 请求中施加）
-DEFAULT_WORKER_MEMORY_MB = 256
-DEFAULT_WORKER_CPU_SECONDS = 300
 
 
 class PersistentWorkerError(RuntimeError):
@@ -70,6 +67,17 @@ class WorkerTransportError(PersistentWorkerError):
 
 def _elapsed_ms(start: float) -> float:
     return round((time.perf_counter() - start) * 1000, 3)
+
+
+def _exit_hint(exit_code: int | None) -> str:
+    """worker 被内核信号终止（如 -24 SIGXCPU / -9 SIGKILL）时的资源配额可能原因提示."""
+
+    if exit_code in (-24, -9, -11, -6):
+        return (
+            "（可能原因：CPU/内存配额（memoryMb / 外部资源限制）耗尽、OOM 或进程崩溃；"
+            "请检查插件内存占用与 sandbox.memoryMb 配置）"
+        )
+    return ""
 
 
 class PersistentPluginWorker:
@@ -186,8 +194,8 @@ class PersistentPluginWorker:
                     "op": "load",
                     "moduleFile": str(module_file),
                     "moduleRoot": str(module_root),
-                    "memoryMb": self._policy.memory_mb or DEFAULT_WORKER_MEMORY_MB,
-                    "cpuSeconds": self._policy.cpu_seconds or DEFAULT_WORKER_CPU_SECONDS,
+                    "memoryMb": self._policy.memory_mb,
+                    "cpuSeconds": self._policy.cpu_seconds,
                 },
                 timeout_ms=self._policy.timeout_ms,
             )
@@ -292,7 +300,7 @@ class PersistentPluginWorker:
                 tail = " | ".join(self._stderr_tail)[-500:]
                 suffix = f"：{tail}" if tail else ""
                 raise WorkerTransportError(
-                    f"插件 worker 异常退出（returncode={exit_code}）{suffix}",
+                    f"插件 worker 异常退出（returncode={exit_code}）{_exit_hint(exit_code)}{suffix}",
                     error_type="WorkerProtocolError",
                 )
             try:

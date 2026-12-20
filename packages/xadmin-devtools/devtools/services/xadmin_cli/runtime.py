@@ -22,40 +22,41 @@ from common.core.plugin.storage import get_storage_backend, validate_collection_
 from devtools.services.plugin_audit import record_plugin_audit
 from devtools.services.plugin_runtime_host import RuntimePluginHost
 
-from .output import CliResult, format_problem, format_table, problem_to_dict
+from .output import (
+    CliResult,
+    format_problem,
+    format_table,
+    payload_error_lines,
+    problem_dicts_to_lines,
+    problem_to_dict,
+    resolve_cli_actor,
+)
 from .runtime_metrics import run_runtime_metrics
-from .runtime_routes import run_runtime_routes
+from .runtime_routes import (
+    REMOTE_PERSPECTIVE,
+    fetch_remote_json,
+    remote_error_result,
+    resolve_remote_token,
+    run_runtime_routes,
+)
 
 __all__ = ["run_runtime_command"]
+
+#: 控制面类命令的生效时机（JSON 字段 ``server_apply``）：运行中的服务在下一个轮询周期收敛
+SERVER_APPLY_NEXT_POLL = "next-poll"
+SERVER_APPLY_NOTE = "以上状态为当前 CLI 进程视角；运行中的服务将在下一个轮询周期生效（未开启热加载轮询时需重启服务）"
+PERSPECTIVE = "current-cli-process"
+HEALTH_NOTE = (
+    "当前 CLI 进程视角（本进程未加载插件时 watching=false / polls=0 为空属正常）；"
+    "查看运行中服务请调用 GET /api/xadmin/plugins/health"
+)
+HEALTH_ENDPOINT = "/api/xadmin/plugins/health"
+HEALTH_REMOTE_NOTE = "运行中服务视角（远端只读健康快照；宿主存在插件问题时 ok=false）"
 
 
 def _host(options: dict[str, Any]) -> RuntimePluginHost:
     raw = str(options.get("dir") or "").strip()
     return RuntimePluginHost(raw or None, state_backend="auto")
-
-
-def _problem_lines(problems: list[dict[str, Any]]) -> list[str]:
-    lines: list[str] = []
-    for item in problems:
-        code = str(item.get("code") or "")
-        message = str(item.get("message") or "")
-        extras: list[str] = []
-        for key in ("package", "module", "path"):
-            value = item.get(key)
-            if value:
-                extras.append(f"{key}={value}")
-        suffix = f"（{'，'.join(extras)}）" if extras else ""
-        lines.append(f"[{code}] {message}{suffix}" if code else f"{message}{suffix}")
-    return lines
-
-
-def _error_lines(data: dict[str, Any]) -> list[str]:
-    problems = data.get("problems") or []
-    lines = _problem_lines([item for item in problems if isinstance(item, dict)])
-    error = str(data.get("error") or "")
-    if error and not any(error in line for line in lines):
-        lines.insert(0, error)
-    return lines
 
 
 def _plugin_table(plugins: list[dict[str, Any]]) -> str:
@@ -89,7 +90,7 @@ def run_list(options: dict[str, Any]) -> CliResult:
         "problems": problems,
     }
     result = CliResult(payload=payload, exit_code=0 if not problems else 1)
-    result.error_lines.extend(_problem_lines(problems))
+    result.error_lines.extend(problem_dicts_to_lines(problems))
     if options.get("json_output"):
         return result
     result.lines.append(f"[xadmin runtime list] 目录：{host.root}")
@@ -132,7 +133,7 @@ def run_status(options: dict[str, Any]) -> CliResult:
     data = host.status(plugin_id)
     ok = bool(data.get("ok"))
     result = CliResult(payload=data, exit_code=0 if ok else 1)
-    result.error_lines.extend(_error_lines(data))
+    result.error_lines.extend(payload_error_lines(data))
     if not options.get("json_output") and ok:
         result.lines.extend(_status_lines(data))
     return result
@@ -142,6 +143,7 @@ def _health_lines(data: dict[str, Any]) -> list[str]:
     counts = data.get("counts") or {}
     lines = [
         f"[xadmin runtime health] 目录：{data.get('root')}（轮询：{'是' if data.get('watching') else '否'}）",
+        f"  视角：{data.get('note') or HEALTH_NOTE}（perspective={data.get('perspective') or PERSPECTIVE}）",
         "  插件：总数 {total}，可用 {available}，启用 {enabled}，错误 {errors}".format(
             total=counts.get("total", 0),
             available=counts.get("available", 0),
@@ -164,18 +166,49 @@ def _health_lines(data: dict[str, Any]) -> list[str]:
     return lines
 
 
-def run_health(options: dict[str, Any]) -> CliResult:
-    host = _host(options)
-    data = host.health()
+def _health_remote_result(data: dict[str, Any], options: dict[str, Any]) -> CliResult:
     ok = bool(data.get("ok"))
     result = CliResult(payload=data, exit_code=0 if ok else 1)
-    result.error_lines.extend(_error_lines(data))
+    result.error_lines.extend(payload_error_lines(data))
     for plugin in data.get("plugins") or []:
-        if plugin.get("error"):
+        if isinstance(plugin, dict) and plugin.get("error"):
             result.error_lines.append(f"[{plugin.get('id')}] {plugin.get('error')}")
     if not options.get("json_output"):
         result.lines.extend(_health_lines(data))
     return result
+
+
+def _run_health_remote(options: dict[str, Any]) -> CliResult:
+    base = str(options.get("url") or "").strip().rstrip("/")
+    base_payload: dict[str, Any] = {
+        "perspective": REMOTE_PERSPECTIVE,
+        "source_url": base,
+        "endpoint": HEALTH_ENDPOINT,
+    }
+    data, problem = fetch_remote_json(
+        base,
+        HEALTH_ENDPOINT,
+        token=resolve_remote_token(options),
+        auth_scheme="Pat",
+        auth_hint="；请通过 --token 或环境变量 XADMIN_API_TOKEN 提供 PAT 凭证",
+    )
+    if problem is not None or data is None:
+        fallback = Problem(code="XADM-PKG-439", message="远端健康响应为空", path=f"{base}{HEALTH_ENDPOINT}")
+        return remote_error_result(
+            problem or fallback, payload=base_payload, json_output=bool(options.get("json_output"))
+        )
+    payload = {**data, **base_payload, "note": HEALTH_REMOTE_NOTE}
+    return _health_remote_result(payload, options)
+
+
+def run_health(options: dict[str, Any]) -> CliResult:
+    if str(options.get("url") or "").strip():
+        return _run_health_remote(options)
+    host = _host(options)
+    data = host.health()
+    data["perspective"] = PERSPECTIVE
+    data["note"] = HEALTH_NOTE
+    return _health_remote_result(data, options)
 
 
 def _verify_lines(data: dict[str, Any]) -> list[str]:
@@ -197,7 +230,7 @@ def run_verify(options: dict[str, Any]) -> CliResult:
     data = host.verify_installation(plugin_id)
     ok = bool(data.get("ok"))
     result = CliResult(payload=data, exit_code=0 if ok else 1)
-    result.error_lines.extend(_error_lines(data))
+    result.error_lines.extend(payload_error_lines(data))
     if not options.get("json_output") and ok:
         result.lines.extend(_verify_lines(data))
     return result
@@ -206,21 +239,25 @@ def run_verify(options: dict[str, Any]) -> CliResult:
 def _operation_result(data: dict[str, Any], json_output: bool) -> CliResult:
     ok = bool(data.get("ok"))
     result = CliResult(payload=data, exit_code=0 if ok else 1)
-    result.error_lines.extend(_error_lines(data))
+    result.error_lines.extend(payload_error_lines(data))
+    if ok:
+        # 命令在 CLI 进程内执行完毕即退出：结果里的状态是该进程视角，运行中的服务靠 watcher 轮询收敛
+        data["server_apply"] = SERVER_APPLY_NEXT_POLL
     if not json_output and ok:
         plugin = data.get("plugin") or {}
         result.lines.append(
             f"[xadmin runtime {data.get('action')}] {data.get('id')}：状态 {plugin.get('state', '-')}"
             f"（启用：{'是' if plugin.get('enabled') else '否'}，版本 {plugin.get('version', '-')}）"
         )
+        result.lines.append(f"  {SERVER_APPLY_NOTE}")
     return result
 
 
 def _run_lifecycle(action: str, options: dict[str, Any]) -> CliResult:
     host = _host(options)
     plugin_id = str(options.get("plugin_id") or "")
-    handler: Callable[[str], dict[str, Any]] = getattr(host, action)
-    return _operation_result(handler(plugin_id), bool(options.get("json_output")))
+    handler: Callable[..., dict[str, Any]] = getattr(host, action)
+    return _operation_result(handler(plugin_id, actor=resolve_cli_actor(options)), bool(options.get("json_output")))
 
 
 def run_enable(options: dict[str, Any]) -> CliResult:
@@ -257,7 +294,7 @@ def _signature_policy(options: dict[str, Any]) -> str | None:
 def _archive_result(action: str, data: dict[str, Any], json_output: bool) -> CliResult:
     ok = bool(data.get("ok"))
     result = CliResult(payload=data, exit_code=0 if ok else 1)
-    result.error_lines.extend(_error_lines(data))
+    result.error_lines.extend(payload_error_lines(data))
     if not json_output and ok:
         plugin = data.get("plugin") or {}
         result.lines.append(
@@ -278,6 +315,7 @@ def run_install(options: dict[str, Any]) -> CliResult:
         key_path=_key_path(options),
         trusted_keys=_trusted_keys_dir(options),
         policy=_signature_policy(options),
+        actor=resolve_cli_actor(options),
     )
     return _archive_result("install", data, bool(options.get("json_output")))
 
@@ -289,6 +327,7 @@ def run_upgrade(options: dict[str, Any]) -> CliResult:
         key_path=_key_path(options),
         trusted_keys=_trusted_keys_dir(options),
         policy=_signature_policy(options),
+        actor=resolve_cli_actor(options),
     )
     return _archive_result("upgrade", data, bool(options.get("json_output")))
 
@@ -365,13 +404,14 @@ def run_clear_storage(options: dict[str, Any]) -> CliResult:
         "problems": problems,
     }
     result = CliResult(payload=payload, exit_code=0 if payload["ok"] else 1)
-    result.error_lines.extend(_problem_lines(problems))
+    result.error_lines.extend(problem_dicts_to_lines(problems))
     if payload["ok"] and not dry_run:
         record_plugin_audit(
             "clear-storage",
             package_id,
             state="cleared",
             detail={"collection": collection, "matched": matched, "deleted": deleted},
+            actor=resolve_cli_actor(options),
         )
     if payload["ok"] and not options.get("json_output"):
         scope = f"集合 {collection}" if collection else "全部集合"
@@ -404,15 +444,23 @@ def run_remove(options: dict[str, Any]) -> CliResult:
             "problems": [problem],
         }
         result = CliResult(payload=payload, exit_code=1)
-        result.error_lines.extend(_problem_lines([problem]))
+        result.error_lines.extend(problem_dicts_to_lines([problem]))
         return result
     data = _host(options).remove_archive(package_id)
     ok = bool(data.get("ok"))
     payload = {**data, "action": "remove", "package_id": package_id}
     result = CliResult(payload=payload, exit_code=0 if ok else 1)
-    result.error_lines.extend(_error_lines(payload))
-    if ok:
-        record_plugin_audit("remove", package_id, state="removed", detail={"source": "cli"})
+    result.error_lines.extend(payload_error_lines(payload))
+    raw_problems = payload.get("problems")
+    problems = list(raw_problems) if isinstance(raw_problems, list) else []
+    record_plugin_audit(
+        "remove",
+        package_id,
+        state="removed" if ok else "failed",
+        error=str(payload.get("error") or ""),
+        detail={"source": "cli", "ok": ok, "problems": problems},
+        actor=resolve_cli_actor(options),
+    )
     if ok and not options.get("json_output"):
         result.lines.append(f"[xadmin runtime remove] {package_id}：已卸载（目录 / 历史 / 状态 / 记录 / 制品）")
     return result

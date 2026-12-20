@@ -170,7 +170,20 @@ def test_fullstack_runtime_manifest_and_frontend_sources_are_consistent(tmp_path
         assert (frontend / rel).is_file()
     zh = _load_json(frontend / "locales" / "zh-CN.json")
     en = _load_json(frontend / "locales" / "en.json")
-    assert zh == en == {"myPlugin": {"title": "My Plugin"}}
+    assert zh["myPlugin"]["title"] == en["myPlugin"]["title"] == "My Plugin"
+    assert (
+        set(zh["myPlugin"]["permissions"])
+        == set(en["myPlugin"]["permissions"])
+        == {
+            "list",
+            "create",
+            "retrieve",
+            "update",
+            "destroy",
+        }
+    )
+    assert zh["myPlugin"]["permissions"]["list"] == "列表"
+    assert en["myPlugin"]["permissions"]["list"] == "List"
 
     entry_ts = (frontend / "entry.ts").read_text(encoding="utf-8")
     assert 'from "@xadmin-io/sdk"' in entry_ts
@@ -282,3 +295,17 @@ def test_fullstack_runtime_human_output_shows_standalone_next_steps(tmp_path):
     assert "xadmin runtime install" in stdout
     assert "xadmin package grant my_plugin extension.register" in stdout
     assert not package_root.exists()
+
+
+def test_fullstack_runtime_readme_uses_standalone_cli_and_trust_table(tmp_path):
+    package_root = tmp_path / "plugins" / "my-plugin"
+    code, _stdout, stderr = _create(package_root, "--json")
+    assert code == 0, stderr
+    readme = (package_root / "README.md").read_text(encoding="utf-8")
+
+    assert "| 模板 | 信任模型 | 启用命令 | 是否需要重启 |" in readme
+    assert "xadmin package validate <插件目录> --deep --json" in readme
+    assert "python manage.py xadmin package validate ." not in readme
+    assert "xadmin dev <插件目录> --once --json" in readme
+    assert "dist-ext/my-plugin/0.1.0" in readme
+    assert "xadmin package remove <package_id> --confirm <package_id>" in readme

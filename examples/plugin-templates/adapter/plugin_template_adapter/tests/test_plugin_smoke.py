@@ -19,7 +19,9 @@ def test_package_manifest_declares_identity() -> None:
     assert manifest["id"] == "plugin_template_adapter"
     assert manifest["kind"] == "third-party"
     assert manifest["version"] == "0.1.0"
-    assert manifest["permissions"] == ["capability.register", "extension.register"]
+    # 宿主源码 Django app 通道：不声明只对 runtime plugin.py 生效的 permissions / sandbox
+    assert "permissions" not in manifest
+    assert "sandbox" not in manifest
 
 
 def test_adapter_entry_exists() -> None:

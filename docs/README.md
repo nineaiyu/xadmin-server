@@ -113,7 +113,7 @@ docs/
 ├── architecture/         架构与组件（现状文档：组件手册 component-handbook + handbook-backend / handbook-frontend / 协议 / 权限 / 模块化…）
 ├── adr/                  架构决策记录（历史决策，含索引 README）
 ├── ops/                  部署与运维（deployment 概览 + deployment-docker / deployment-upgrade / deployment-csp / config-reference / observability / runbook / 演练记录（历史记录已清理））
-├── plans/                规划与治理（活跃 18 篇：工作区级台账 + 长期任务 / 触发制清单 / 四域与种子映射 / 验证码实施细则 / 交接单 / 发布清单；历史一次性方案已清理，去向见 plans/README.md）
+├── plans/                规划与治理（活跃 39 篇：工作区级台账 + 长期任务 / 触发制清单 / 四域与种子映射 / 验证码实施细则 / 交接单 / 发布清单；历史一次性方案已清理，去向见 plans/README.md）
 ├── open-platform/        开放平台接入（指南 + 事件契约）
 ├── schema/               前后端契约 JSON Schema
 ├── imgs/                 文档配图

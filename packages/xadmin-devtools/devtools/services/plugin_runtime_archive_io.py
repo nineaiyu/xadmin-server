@@ -7,7 +7,9 @@ from __future__ import annotations
 import os
 import re
 import shutil
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from common.core.package import (
     MANIFEST_FILENAME,
@@ -18,6 +20,7 @@ from common.core.package import (
     validate_package_manifest,
 )
 from common.plugin_sdk import PLUGIN_SDK_VERSION
+from common.utils import get_logger
 from devtools.services.plugin_runtime_history import archive_target, prune_history
 
 from .plugin_runtime_integrity import INSTALLED_CHECKSUMS_FILENAME
@@ -26,7 +29,129 @@ from .xadmin_cli.archive_safety import read_zip_bounded
 from .xadmin_cli.package_archive import CHECKSUMS_ENTRY, FILES_PREFIX, MANIFEST_ENTRY
 from .xadmin_cli.package_frontend import FRONTEND_PREFIX
 
+logger = get_logger(__name__)
 _DRIVE_PREFIX = re.compile(r"^[A-Za-z]:")
+
+
+@dataclass(frozen=True)
+class ArchiveInstallResult:
+    """归档安装结果（``ok=False`` 时 ``problems`` 给出问题码与说明）。"""
+
+    ok: bool
+    package_id: str = ""
+    version: str = ""
+    previous_version: str = ""
+    path: str = ""
+    problems: tuple[Problem, ...] = ()
+    trust_level: str = "unverified"
+    artifact_sha256: str = ""
+    signature_algorithm: str = ""
+    signer_key_id: str | None = None
+    frontend: bool = False
+    frontend_id: str = ""
+    frontend_version: str = ""
+    frontend_trust: str = ""
+    frontend_trusted: bool = False
+    frontend_signer: str = ""
+    extensions_dir: str = ""
+
+
+def fail_archive(
+    problems: list[Problem], package_id: str = "", version: str = "", archive_path: str = ""
+) -> ArchiveInstallResult:
+    for index, problem in enumerate(problems):
+        if not problem.path and archive_path:
+            problems[index] = Problem(
+                code=problem.code,
+                message=problem.message,
+                package=problem.package or package_id,
+                module=problem.module,
+                path=archive_path,
+            )
+    if package_id and problems:
+        from devtools.services.plugin_control_plane import record_archive_install_failure
+
+        record_archive_install_failure(package_id, "；".join(item.message for item in problems))
+    return ArchiveInstallResult(ok=False, package_id=package_id, version=version, path="", problems=tuple(problems))
+
+
+def _control_plane_db_writable() -> bool:
+    """控制面制品表是否可访问（区分无 DB 单机文件场景与 DB 写入失败）."""
+
+    try:
+        from django.apps import apps as django_apps
+        from django.conf import settings
+
+        if not (settings.configured and django_apps.ready):
+            return False
+        from devtools.models import PackageArtifact
+
+        PackageArtifact.objects.filter(package_id="__xadmin_probe__").exists()
+        return True
+    except Exception as exc:  # noqa: BLE001 仅 pytest 无 django_db 的数据库访问拦截按单机无 DB 场景；真实 DB 故障继续 fail-closed
+        return "Database access not allowed" not in str(exc)
+
+
+def store_archive_artifact(package_id: str, version: str, sha256: str, archive: Path) -> Problem | None:
+    """归档安装时写入制品库；失败返回专用问题码（``XADM-PKG-427`` 或摘要冲突），不落位一半."""
+
+    from devtools.services.plugin_artifact_store import store_package_artifact_checked
+
+    stored, problem = store_package_artifact_checked(
+        package_id, version, sha256, archive, require_anchor=_control_plane_db_writable()
+    )
+    return None if stored is not None else problem
+
+
+def prune_archive_artifacts(package_id: str, sha256: str) -> None:
+    """安装记录写入成功后清理更早制品（保留最近 2 个，失败仅告警）."""
+
+    from devtools.services.plugin_artifact_store import (
+        DEFAULT_ARTIFACT_KEEP_COUNT,
+        prune_package_artifacts,
+    )
+
+    pruned = prune_package_artifacts(package_id, sha256, keep_count=DEFAULT_ARTIFACT_KEEP_COUNT)
+    if pruned:
+        logger.info("清理旧插件制品完成：package=%s removed=%s", package_id, pruned)
+
+
+def persist_archive_artifact(package_id: str, version: str, sha256: str, archive: Path) -> Problem | None:
+    """兼容包装：写入制品库并在成功后清理旧制品，失败返回问题."""
+
+    problem = store_archive_artifact(package_id, version, sha256, archive)
+    if problem is not None:
+        return problem
+    prune_archive_artifacts(package_id, sha256)
+    return None
+
+
+def success_archive_result(
+    package_id: str,
+    version: str,
+    target_dir: Path,
+    metadata: dict[str, Any],
+    frontend: Any,
+    previous_version: str = "",
+) -> ArchiveInstallResult:
+    return ArchiveInstallResult(
+        ok=True,
+        package_id=package_id,
+        version=version,
+        previous_version=previous_version,
+        path=str(target_dir),
+        trust_level=metadata["trust_level"],
+        artifact_sha256=metadata["artifact_sha256"],
+        signature_algorithm=metadata["signature_algorithm"],
+        signer_key_id=metadata.get("signer_key_id"),
+        frontend=frontend.temp_dir is not None,
+        frontend_id=frontend.extension_id,
+        frontend_version=frontend.version,
+        frontend_trust=frontend.trust,
+        frontend_trusted=frontend.trusted,
+        frontend_signer=frontend.signer,
+        extensions_dir=frontend.extensions_dir,
+    )
 
 
 def safe_relative(name: str) -> bool:

@@ -244,3 +244,107 @@ class TestContracts:
         assert "清单声明但未检测到提供方" in output
         assert "guarded_models" in output
         assert "失败 0" in output  # 契约差异只提示，不判失败
+
+
+class TestIsolationPrecondition:
+    @staticmethod
+    def _setup(monkeypatch, tmp_path, make_package_plugin, *, strict: str, wrapper: str = ""):
+        from common.core.plugin import lifecycle_worker_env
+
+        monkeypatch.setenv("XADMIN_PLUGIN_STRICT_SECURITY", strict)
+        if wrapper:
+            monkeypatch.setenv("XADMIN_PLUGIN_WORKER_WRAPPER", wrapper)
+        else:
+            monkeypatch.delenv("XADMIN_PLUGIN_WORKER_WRAPPER", raising=False)
+        monkeypatch.setenv("XADMIN_PLUGIN_WORKER_ISOLATION", "auto")
+        monkeypatch.setattr(lifecycle_worker_env.shutil, "which", lambda name: None)
+        monkeypatch.setattr(lifecycle_worker_env, "bwrap_available", lambda: False)
+        monkeypatch.setattr("importlib.metadata.entry_points", lambda **kwargs: [])
+        return make_package_plugin(package="doctor_probe_iso", sandbox={"mode": "subprocess"})
+
+    def test_strict_without_isolation_blocks_third_party_subprocess(self, monkeypatch, tmp_path, make_package_plugin):
+        from django.conf import settings
+
+        self._setup(monkeypatch, tmp_path, make_package_plugin, strict="1")
+        monkeypatch.setattr(settings, "XADMIN_APPS", ["doctor_probe_iso"])
+        output = _run_plugin_expecting_exit("doctor_probe_iso")
+        assert "插件隔离前提" in output
+        assert "effective=none" in output
+        assert "kernel.apparmor_restrict_unprivileged_userns" in output
+        assert "kernel.unprivileged_userns_clone" in output
+        assert "XADMIN_PLUGIN_WORKER_WRAPPER" in output
+        assert "xadmin package inprocess-opt-in doctor_probe_iso" in output
+        assert "不要以 --privileged" in output
+        assert "doctor --plugin doctor_probe_iso" in output
+
+    def test_isolation_effective_does_not_false_positive(self, monkeypatch, tmp_path, make_package_plugin):
+        from django.conf import settings
+
+        from common.core.plugin import lifecycle_worker_env
+
+        self._setup(monkeypatch, tmp_path, make_package_plugin, strict="1")
+        monkeypatch.setattr(settings, "XADMIN_APPS", ["doctor_probe_iso"])
+        monkeypatch.setattr(lifecycle_worker_env, "bwrap_available", lambda: True)
+        from common.core.plugin.lifecycle_worker_env import worker_isolation_status as real_status
+
+        monkeypatch.setattr(
+            lifecycle_worker_env,
+            "worker_isolation_status",
+            lambda: {
+                **real_status(),
+                "configured": "auto",
+                "effective": "bwrap",
+                "available": True,
+                "probed": True,
+                "probe_error": "",
+            },
+        )
+        out = StringIO()
+        call_command("doctor", "--plugin", "doctor_probe_iso", stdout=out)
+        output = out.getvalue()
+        assert "插件隔离前提" in output
+        assert "effective=bwrap" in output
+        assert "失败 0" in output
+
+    def test_non_strict_and_inprocess_do_not_false_positive(self, monkeypatch, tmp_path, make_package_plugin):
+        from django.conf import settings
+
+        self._setup(monkeypatch, tmp_path, make_package_plugin, strict="0")
+        monkeypatch.setattr(settings, "XADMIN_APPS", ["doctor_probe_iso"])
+        out = StringIO()
+        call_command("doctor", "--plugin", "doctor_probe_iso", stdout=out)
+        output = out.getvalue()
+        assert "插件隔离前提" not in output
+        assert "失败 0" in output
+
+        inprocess_dir = make_package_plugin(package="doctor_probe_inprocess", sandbox={"mode": "inprocess"})
+        assert inprocess_dir.is_dir()
+        monkeypatch.setenv("XADMIN_PLUGIN_STRICT_SECURITY", "1")
+        monkeypatch.setattr(settings, "XADMIN_APPS", ["doctor_probe_inprocess"])
+        out = StringIO()
+        call_command("doctor", "--plugin", "doctor_probe_inprocess", stdout=out)
+        assert "插件隔离前提" not in out.getvalue()
+
+
+class TestUnimportableXadminApps:
+    def test_unimportable_app_reports_recovery_paths(self, monkeypatch):
+        from django.conf import settings
+
+        monkeypatch.setattr(settings, "XADMIN_APPS", ["missing_doctor_plugin_xyz"])
+
+        output = _run_plugin_expecting_exit("missing_doctor_plugin_xyz")
+
+        assert "XADMIN_APPS 中的 app 无法导入：missing_doctor_plugin_xyz" in output
+        assert "xadmin package install <插件目录>" in output
+        assert "uv pip install -e <插件目录>" in output
+        assert "xadmin package remove missing_doctor_plugin_xyz --confirm missing_doctor_plugin_xyz" in output
+
+    def test_unimportable_app_uses_unrelated_label_when_target_differs(self, monkeypatch):
+        from django.conf import settings
+
+        monkeypatch.setattr(settings, "XADMIN_APPS", ["other_missing_app_xyz"])
+
+        output = _run_plugin_expecting_exit("some_other_plugin")
+
+        assert "XADMIN_APPS 中的 app 无法导入：other_missing_app_xyz" in output
+        assert "xadmin package remove other_missing_app_xyz --confirm other_missing_app_xyz" in output

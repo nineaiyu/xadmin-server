@@ -174,7 +174,8 @@ def _load_installation_records(package_ids: list[str]) -> tuple[dict[str, dict[s
         from django.apps import apps as django_apps
         from django.conf import settings
 
-        if not (settings.configured and django_apps.ready):
+        # AppConfig.ready() 阶段 apps.ready 尚未置 True，但模型已就绪（models_ready）。
+        if not (settings.configured and django_apps.models_ready):
             return {}, "控制面未就绪"
         from devtools.models import PackageInstallation
 

@@ -12,27 +12,31 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
 
 from common.core.package import (
     MANIFEST_FILENAME,
-    MANIFEST_SCHEMA_VERSION,
-    BackendDeclaration,
-    ContractsDeclaration,
-    DataDeclaration,
-    FrontendDeclaration,
-    ModuleDeclaration,
     PackageManifest,
     PackageManifestError,
     Problem,
-    RuntimeDeclaration,
     host_version,
     load_package_manifest,
-    manifest_to_dict,
     validate_package_manifest,
 )
 from common.plugin_sdk import PLUGIN_SDK_VERSION
 
+from .package_manifest_scaffold import (
+    FRONTEND_SDK_VERSION,
+    FULLSTACK_RUNTIME_CAPABILITIES,
+    FULLSTACK_RUNTIME_PERMISSIONS,
+    INPROCESS_RUNTIME_PERMISSIONS,
+    RUNTIME_PERMISSIONS,
+    SANDBOX_TEMPLATES,
+    WIDGET_PERMISSIONS,
+    build_package_manifest,
+    manifest_path,
+    manifest_payload,
+    sdk_backend_range,
+)
 from .package_templates import (
     LOCALE_EN_TEMPLATE,
     LOCALE_ZH_TEMPLATE,
@@ -42,15 +46,13 @@ from .package_templates import (
     TESTS_V2_TEMPLATE,
 )
 from .rendering import dump_json, readme_context, render, template_context, with_imports
-from .request import PLUGIN_VERSION, Artifact, ScaffoldRequest
+from .request import Artifact, ScaffoldRequest
 from .scaffold import (
     FULLSTACK_RUNTIME_PLUGIN_INPROCESS_TEMPLATE,
     PLUGIN_ENTRY_INPROCESS_TEMPLATE,
     _model_files,
     _seed_files,
     frontend_page_dir,
-    sandbox_declaration,
-    sandbox_declaration_payload,
 )
 from .templates_backend import (
     APPS_TEMPLATE,
@@ -64,26 +66,34 @@ from .templates_frontend import (
     HOOK_TEMPLATE,
     INDEX_TEMPLATE,
 )
-from .templates_runtime import (
+from .templates_readme import (
     ADAPTER_README_TEMPLATE,
+    FULLSTACK_RUNTIME_README_TEMPLATE,
+    RUNTIME_README_TEMPLATE,
+    WIDGET_README_TEMPLATE,
+)
+from .templates_runtime import (
     ADAPTER_TEMPLATE,
     ADAPTER_TESTS_TEMPLATE,
     APPS_ADAPTER_TEMPLATE,
     FULLSTACK_RUNTIME_PLUGIN_TEMPLATE,
-    FULLSTACK_RUNTIME_README_TEMPLATE,
     FULLSTACK_RUNTIME_TESTS_TEMPLATE,
     PLUGIN_ENTRY_TEMPLATE,
-    RUNTIME_README_TEMPLATE,
     WIDGET_BACKEND_TESTS_TEMPLATE,
     WIDGET_COMPONENT_TEMPLATE,
     WIDGET_FRONTEND_README_TEMPLATE,
     WIDGET_INDEX_TEMPLATE,
-    WIDGET_README_TEMPLATE,
     WIDGET_STYLE_TEMPLATE,
 )
 
 __all__ = [
     "FRONTEND_SDK_VERSION",
+    "FULLSTACK_RUNTIME_CAPABILITIES",
+    "FULLSTACK_RUNTIME_PERMISSIONS",
+    "INPROCESS_RUNTIME_PERMISSIONS",
+    "RUNTIME_PERMISSIONS",
+    "SANDBOX_TEMPLATES",
+    "WIDGET_PERMISSIONS",
     "build_package_manifest",
     "check_manifest",
     "manifest_path",
@@ -92,168 +102,6 @@ __all__ = [
     "sdk_backend_range",
     "verify_written_manifest",
 ]
-
-#: 前端 SDK 代次（与后端 ``PLUGIN_SDK_VERSION`` 对齐，见前端 SDK 协议）
-FRONTEND_SDK_VERSION = "1"
-
-#: 模板默认权限声明（最小权限原则）
-RUNTIME_PERMISSIONS = ("service.register", "extension.register", "event.subscribe")
-ADAPTER_PERMISSIONS = ("capability.register", "extension.register")
-WIDGET_PERMISSIONS = ("extension.register",)
-FULLSTACK_RUNTIME_PERMISSIONS = ("extension.register",)
-FULLSTACK_RUNTIME_CAPABILITIES = ("menus", "extensions", "frontend")
-#: 需要显式输出沙箱声明的模板
-SANDBOX_TEMPLATES = frozenset({"backend", "fullstack", "fullstack-runtime", "adapter", "widget"})
-
-
-# --------------------------------------------------------------------- 清单
-
-
-def sdk_backend_range(sdk_version: str = PLUGIN_SDK_VERSION) -> str:
-    """后端 SDK 兼容区间：``>=<当前>,<<下一主版本>``（当前 ``1`` → ``>=1,<2``）。"""
-
-    major = sdk_version.split(".", 1)[0]
-    if not major.isdigit():
-        return f">={sdk_version}"
-    return f">={sdk_version},<{int(major) + 1}"
-
-
-def _base_manifest_kwargs(request: ScaffoldRequest) -> dict[str, Any]:
-    names = request.names
-    return {
-        "id": names.package,
-        "name": names.display_name,
-        "version": PLUGIN_VERSION,
-        "schema_version": MANIFEST_SCHEMA_VERSION,
-        "kind": "third-party",
-        "description": f"{names.display_name}：xadmin 插件",
-        "host": request.host,
-        "sdk_backend": sdk_backend_range(),
-        "requires": (),
-        "contracts": ContractsDeclaration(),
-    }
-
-
-def _runtime_module(request: ScaffoldRequest) -> tuple[ModuleDeclaration, ...]:
-    names = request.names
-    return (
-        ModuleDeclaration(
-            id=names.package,
-            name=names.display_name,
-            level="optional",
-            owner=names.package,
-            menus=(names.component,),
-            routes=(f"^/api/{names.package}/",),
-        ),
-    )
-
-
-def build_package_manifest(request: ScaffoldRequest) -> PackageManifest:
-    """按数据结构 §1.1 生成 v2 ``xadmin.json`` 清单（字段与 ``PackageManifest`` 同源）。"""
-
-    names = request.names
-    template = request.template
-    kwargs = _base_manifest_kwargs(request)
-    if template == "adapter":
-        return PackageManifest(
-            **kwargs,
-            sdk_frontend="",
-            modules=(),
-            backend=BackendDeclaration(apps=(names.package,), settings_schema=""),
-            frontend=FrontendDeclaration(),
-            seeds=(),
-            data=DataDeclaration(),
-            permissions=ADAPTER_PERMISSIONS,
-            sandbox=sandbox_declaration(request),
-        )
-    if template == "widget":
-        return PackageManifest(
-            **kwargs,
-            sdk_frontend=f"^{FRONTEND_SDK_VERSION}",
-            modules=(),
-            backend=BackendDeclaration(settings_schema=""),
-            frontend=FrontendDeclaration(
-                package="",
-                mode="bundled",
-                i18n=names.locale_name,
-                contributions="",
-                extensions=names.frontend_dir,
-            ),
-            seeds=(),
-            data=DataDeclaration(),
-            permissions=WIDGET_PERMISSIONS,
-            sandbox=sandbox_declaration(request),
-        )
-    extensions = names.frontend_dir if request.with_frontend else ""
-    if template == "fullstack-runtime":
-        apps = (names.package,) if request.with_demo_model else ()
-        return PackageManifest(
-            **kwargs,
-            sdk_frontend=f"^{FRONTEND_SDK_VERSION}",
-            modules=_runtime_module(request),
-            backend=BackendDeclaration(apps=apps, settings_schema=""),
-            frontend=FrontendDeclaration(
-                package="",
-                mode="runtime",
-                i18n=names.locale_name,
-                contributions="",
-                extensions=names.frontend_dir,
-            ),
-            seeds=("seeds",),
-            data=DataDeclaration(),
-            permissions=FULLSTACK_RUNTIME_PERMISSIONS,
-            sandbox=sandbox_declaration(request),
-            runtime=RuntimeDeclaration(capabilities=FULLSTACK_RUNTIME_CAPABILITIES),
-        )
-    if template in ("backend", "fullstack"):
-        return PackageManifest(
-            **kwargs,
-            sdk_frontend=f"^{FRONTEND_SDK_VERSION}" if request.with_frontend else "",
-            modules=_runtime_module(request),
-            backend=BackendDeclaration(apps=(names.package,), settings_schema=""),
-            frontend=FrontendDeclaration(
-                package="",
-                mode="bundled",
-                i18n=names.locale_name,
-                contributions="",
-                extensions=extensions,
-            ),
-            seeds=("seeds",),
-            data=DataDeclaration(),
-            permissions=RUNTIME_PERMISSIONS,
-            sandbox=sandbox_declaration(request),
-        )
-    return PackageManifest(
-        **kwargs,
-        sdk_frontend=f"^{FRONTEND_SDK_VERSION}",
-        modules=_runtime_module(request),
-        backend=BackendDeclaration(apps=(names.package,), settings_schema=""),
-        frontend=FrontendDeclaration(
-            package="",
-            mode="bundled",
-            i18n=names.locale_name,
-            contributions="",
-            extensions=extensions,
-        ),
-        seeds=("seeds",),
-        data=DataDeclaration(),
-    )
-
-
-def manifest_payload(request: ScaffoldRequest, manifest: PackageManifest) -> dict[str, Any]:
-    """写入 / 输出的清单字典：模板显式携带默认沙箱声明（``manifest_to_dict`` 为稀疏形式）。"""
-
-    data: dict[str, Any] = manifest_to_dict(manifest)
-    if request.template in SANDBOX_TEMPLATES:
-        data["sandbox"] = sandbox_declaration_payload(request)
-    return data
-
-
-def manifest_path(request: ScaffoldRequest) -> Path:
-    """包内 v2 清单路径（与 ``apps.py`` 同级）。"""
-
-    return request.package_root / request.names.package / str(MANIFEST_FILENAME)
-
 
 # --------------------------------------------------------------------- 产物
 
@@ -323,6 +171,8 @@ def _runtime_entry_files(request: ScaffoldRequest) -> list[tuple[Path, str]]:
 def _standalone_frontend_files(request: ScaffoldRequest) -> list[tuple[Path, str]]:
     """fullstack-runtime 的独立前端扩展源码（包根 ``frontend/``，不依赖宿主前端仓）。"""
 
+    from . import request as request_module
+
     names = request.names
     ctx = template_context(request)
     frontend = request.package_root / "frontend"
@@ -330,20 +180,37 @@ def _standalone_frontend_files(request: ScaffoldRequest) -> list[tuple[Path, str
         "schemaVersion": 1,
         "id": names.frontend_dir,
         "name": names.display_name,
-        "version": PLUGIN_VERSION,
+        "version": request_module.PLUGIN_VERSION,
         "host": request.host,
         "sdk": f"^{FRONTEND_SDK_VERSION}",
         "entry": "entry.ts",
         "styles": ["style.css"],
         "locales": {"zh-CN": "locales/zh-CN.json", "en": "locales/en.json"},
     }
-    locale_payload = {names.locale_name: {"title": names.display_name}}
+    zh_payload = {
+        names.locale_name: {
+            "title": names.display_name,
+            "permissions": {"list": "列表", "create": "新建", "retrieve": "详情", "update": "更新", "destroy": "删除"},
+        }
+    }
+    en_payload = {
+        names.locale_name: {
+            "title": names.display_name,
+            "permissions": {
+                "list": "List",
+                "create": "Create",
+                "retrieve": "View",
+                "update": "Update",
+                "destroy": "Delete",
+            },
+        }
+    }
     return [
         (frontend / "xadmin.extension.json", dump_json(extension_manifest)),
         (frontend / "entry.ts", render(FRONTEND_ENTRY_TEMPLATE, ctx)),
         (frontend / "style.css", render(FRONTEND_STYLE_TEMPLATE, ctx)),
-        (frontend / "locales" / "zh-CN.json", dump_json(locale_payload)),
-        (frontend / "locales" / "en.json", dump_json(locale_payload)),
+        (frontend / "locales" / "zh-CN.json", dump_json(zh_payload)),
+        (frontend / "locales" / "en.json", dump_json(en_payload)),
         (frontend / "README.md", render(FRONTEND_README_TEMPLATE, ctx)),
     ]
 

@@ -27,6 +27,17 @@ AUDIT_MODULE = "plugin:lifecycle"
 _REGISTERED_MANAGERS: weakref.WeakSet[Any] = weakref.WeakSet()
 
 
+def _actor_label(actor: Any) -> str:
+    if actor is None:
+        return ""
+    if isinstance(actor, str):
+        return actor.strip()[:128]
+    username = getattr(actor, "username", None)
+    if username:
+        return str(username).strip()[:128]
+    return str(actor).strip()[:128]
+
+
 def record_plugin_audit(
     action: str,
     package_id: str = "",
@@ -37,10 +48,21 @@ def record_plugin_audit(
     detail: Mapping[str, Any] | None = None,
     actor: Any = None,
 ) -> None:
-    """写入一条插件审计记录（失败只告警，绝不抛出）。"""
+    """写入一条插件审计记录（失败只告警，绝不抛出）；actor 文本同步记入 changes 便于字符串身份追溯."""
 
     action_text = str(action or "").strip()
     package_text = str(package_id or "").strip()
+    actor_text = _actor_label(actor)
+    audit_actor = actor
+    if isinstance(actor, str) and actor_text:
+        try:
+            from django.contrib.auth import get_user_model
+
+            matched = get_user_model().objects.filter(username=actor_text).first()
+            if matched is not None:
+                audit_actor = matched
+        except Exception:  # noqa: BLE001 无用户表 / 未就绪时保持原 actor（changes 仍记录 actor 文本）
+            pass
     payload: dict[str, Any] = {
         "action": action_text,
         "package_id": package_text,
@@ -49,6 +71,8 @@ def record_plugin_audit(
         "error": str(error or ""),
         "detail": dict(detail) if detail else {},
     }
+    if actor_text:
+        payload["actor"] = actor_text
     summary = " ".join(part for part in (action_text, package_text) if part) or "plugin"
     if payload["state"]:
         summary = f"{summary} state={payload['state']}"
@@ -62,8 +86,8 @@ def record_plugin_audit(
             object_pk=package_text or None,
             response_result=summary,
             changes=payload,
-            creator=actor,
-            modifier=actor,
+            creator=audit_actor,
+            modifier=audit_actor,
         )
     except Exception as exc:  # noqa: BLE001 审计是旁路，失败只告警不阻断插件操作
         # 不记录 traceback：日志捕获器（pytest / 异步 handler）保留 traceback 可能延长
@@ -107,8 +131,32 @@ def _record_lifecycle_event(
         logger.warning("写入插件生命周期事件失败：action=%s package=%s error=%s", action, package_id, str(exc))
 
 
+def record_extension_audit(
+    action: str,
+    extension_id: str = "",
+    *,
+    version: str = "",
+    ok: bool = True,
+    error: str = "",
+    detail: Mapping[str, Any] | None = None,
+    actor: Any = None,
+) -> None:
+    """前端扩展管理操作审计（复用插件审计通道：operation / package / actor / detail）."""
+
+    payload = {"ok": bool(ok), "kind": "runtime-extension", **(dict(detail or {}))}
+    record_plugin_audit(
+        action,
+        extension_id,
+        version=version,
+        state="installed" if ok else "failed",
+        error=error,
+        detail=payload,
+        actor=actor,
+    )
+
+
 def _lifecycle_audit_hook(payload: dict[str, Any]) -> None:
-    """生命周期回调：把管理器状态转换载荷转为持久化审计记录。"""
+    """生命周期回调：把管理器状态转换载荷转为持久化审计记录（载荷带 actor 时透传）。"""
 
     record_plugin_audit(
         str(payload.get("hook") or payload.get("action") or ""),
@@ -117,6 +165,7 @@ def _lifecycle_audit_hook(payload: dict[str, Any]) -> None:
         state=str(payload.get("state") or ""),
         error=str(payload.get("error") or ""),
         detail={"source": "lifecycle"},
+        actor=payload.get("actor"),
     )
 
 

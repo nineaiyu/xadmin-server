@@ -108,7 +108,7 @@ def _activate_old_snapshot(record: PluginRecord) -> None:
         ensure_subprocess_snapshot(record, snapshot)
 
 
-def reload_plugin(manager: PluginRuntimeManager, package_id: str) -> PluginStatus:
+def reload_plugin(manager: PluginRuntimeManager, package_id: str, *, actor: Any = None) -> PluginStatus:
     """重新读取磁盘清单与 ``plugin.py``，成功后保留原状态，失败保留 / 回滚旧版本。"""
     port = LifecycleHostPort(manager)
     # 单插件锁内执行重载，不持全局锁跑回调
@@ -120,9 +120,9 @@ def reload_plugin(manager: PluginRuntimeManager, package_id: str) -> PluginStatu
             message = error_message(exc)
             _activate_old_snapshot(record)
             record.status.last_error = message
-            port.notify(record, "reload", old_state, error=message)
+            port.notify(record, "reload", old_state, error=message, actor=actor)
             raise PluginLoadError(package_id, message, stage="reload") from exc
-        return _hot_swap(manager, record, descriptor, action="reload")
+        return _hot_swap(manager, record, descriptor, action="reload", actor=actor)
 
 
 def update_plugin(
@@ -132,6 +132,7 @@ def update_plugin(
     *,
     module: str = "",
     metadata: Mapping[str, Any] | None = None,
+    actor: Any = None,
 ) -> PluginStatus:
     """热更新到新版本 / 新目录：校验新清单后切换，失败回滚旧目录 / 旧版本与状态。"""
     port = LifecycleHostPort(manager)
@@ -160,9 +161,9 @@ def update_plugin(
             message = error_message(exc)
             _activate_old_snapshot(record)
             record.status.last_error = message
-            port.notify(record, "update", old_state, error=message)
+            port.notify(record, "update", old_state, error=message, actor=actor)
             raise PluginLoadError(package_id, message, stage="update") from exc
-        return _hot_swap(manager, record, descriptor, action="update")
+        return _hot_swap(manager, record, descriptor, action="update", actor=actor)
 
 
 def _run_assembly_callbacks(
@@ -188,6 +189,7 @@ def _hot_swap(
     descriptor: PluginDescriptor,
     *,
     action: str,
+    actor: Any = None,
 ) -> PluginStatus:
     port = LifecycleHostPort(manager)
     package_id = record.descriptor.package_id
@@ -196,12 +198,12 @@ def _hot_swap(
         record.descriptor = descriptor
         apply_descriptor_status(record.status, descriptor)
         record.status.last_error = ""
-        port.notify(record, action, PluginState.DISCOVERED)
+        port.notify(record, action, PluginState.DISCOVERED, actor=actor)
         return copy_status(record.status)
     if old_state is PluginState.FAILED:
         record.descriptor = descriptor
         apply_descriptor_status(record.status, descriptor)
-        return manager.load(package_id)
+        return manager.load(package_id, actor=actor)
     old_descriptor = record.descriptor
     old_module = record.module
     old_module_file = record.module_file
@@ -218,7 +220,7 @@ def _hot_swap(
         if old_module is None and snapshot is not None:
             ensure_subprocess_snapshot(record, snapshot)
         record.status.last_error = message
-        port.notify(record, action, old_state, error=message)
+        port.notify(record, action, old_state, error=message, actor=actor)
         raise PluginLoadError(package_id, message, stage=action) from exc
     port.teardown(record, call_disable=old_state is PluginState.ENABLED, run_callbacks=True)
     try:
@@ -243,10 +245,10 @@ def _hot_swap(
         )
         if restore_error:
             message = f"{message}；旧版本回滚失败：{restore_error}"
-            port.mark_failed(record, message)
+            port.mark_failed(record, message, actor=actor)
         else:
             record.status.last_error = message
-            port.notify(record, action, old_state, error=message)
+            port.notify(record, action, old_state, error=message, actor=actor)
         raise PluginLoadError(package_id, message, stage=action) from exc
     record.descriptor = descriptor
     apply_descriptor_status(record.status, descriptor)
@@ -257,7 +259,7 @@ def _hot_swap(
     record.status.loaded_at = port.now()
     record.status.last_error = ""
     record.status.restart_count += 1
-    port.notify(record, action, old_state)
+    port.notify(record, action, old_state, actor=actor)
     if old_state is PluginState.DISABLED:
         stop_record_worker(record)
     return copy_status(record.status)

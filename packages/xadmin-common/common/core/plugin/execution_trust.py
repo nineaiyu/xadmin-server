@@ -73,8 +73,13 @@ def evaluate_execution_denial(
             return None
         return (
             f"第三方插件 {package_id} 以 subprocess 运行，但宿主未实测到生效的 OS 隔离"
-            f"（effective={isolation}，需要可用的 bubblewrap 或 XADMIN_PLUGIN_WORKER_WRAPPER）；"
-            "严格模式下拒绝加载"
+            f"（effective={isolation}，需要可用的 bubblewrap 或实测可执行的 XADMIN_PLUGIN_WORKER_WRAPPER）；"
+            "严格模式下拒绝加载。处置：(1) 宿主机 / 容器允许非特权 user namespace"
+            "（如 Ubuntu 24.04 的 kernel.apparmor_restrict_unprivileged_userns / kernel.unprivileged_userns_clone）；"
+            "(2) 配置经实测生效的隔离 wrapper（XADMIN_PLUGIN_WORKER_WRAPPER）；"
+            f"(3) 管理员逐包 `xadmin package inprocess-opt-in {package_id}` 走 inprocess（隔离更弱，不推荐作为默认）；"
+            "不要以 --privileged 或关闭 XADMIN_PLUGIN_STRICT_SECURITY 作为默认方案；"
+            f"详见 `python manage.py doctor --plugin {package_id}`"
         )
     if inprocess_opted_in(raw_id, inprocess_opt_in_resolver):
         logger.warning(

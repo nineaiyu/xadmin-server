@@ -26,7 +26,10 @@
 - **统一归档 `.xadminpkg`**：`xadmin package build <目录> --output <归档> [--force] [--sign-key <Ed25519 私钥>]
   [--frontend-dir <构建产物目录>]`；确定性条目顺序与 mtime，包含包文件、`xadmin.json`、`checksums.txt`、
   `sbom.json` 与可选 `signature.ed25519`；`--frontend-dir` 把 `xadmin-ext` 产物按 `frontend/<相对路径>` 打入
-  同一归档并纳入校验和与 SBOM。
+  同一归档并纳入校验和与 SBOM。统一归档签名：外层 `--sign-key` 保证归档完整性，内层 `xadmin.extension.json` 必须
+  单独签名（`xadmin-ext --sign-key`，公钥放 `<extensions_dir>/trusted_keys/`）作为前端索引信任根；打包 / 安装 /
+  托管同按 `XADMIN_PACKAGE_SIGNATURE_POLICY`，`signed-only` 下缺一不可（内层未签 / 未受信 `XADM-PKG-403`，不落位一半）；
+  `allow-unsigned` 下未签放行但告警且生产不进索引。
 - **校验**：`xadmin package verify <归档> [--key <公钥>] [--trusted-keys <目录>] [--json]` 校验条目路径安全、
   校验和、SBOM、清单兼容与 Ed25519 签名，输出 `checksums_ok` / `frontend_files` 等字段。
 - **归档读取限额（`XADM-PKG-401`，验签前即拒）**：条目 ≤4096、单条目解压 ≤32 MiB、累计解压 ≤128 MiB、压缩包 ≤128 MiB、
@@ -53,7 +56,7 @@
   - `xadmin runtime clear-storage <id> [--collection <name>] [--confirm <id>] [--dry-run] [--dir] [--json]`；
   - `xadmin runtime verify <id> [--dir] [--json]`；`xadmin runtime routes [--json]`（路由表只读快照）；
   - `xadmin package grant|revoke|grants <id> [<permissions...>] [--actor ...] [--reason ...] [--json]`。
-- **HTTP 管理端点**（`/api/xadmin/plugins`，无尾斜杠，DRF 默认鉴权 + 菜单权限点，权限码挂在 `SystemCodeGen` 页面下）。停用 `devtools` 模块时 `/api/xadmin/plugins/*`、`/api/xadmin-ext/*`、`/api/xadmin/extensions-admin/*` 全部 404、watcher 不启动（`devtools.routes` 声明）；模型 / 迁移 / 种子保留：
+- **HTTP 管理端点**（`/api/xadmin/plugins`，无尾斜杠，DRF 默认鉴权 + 菜单权限点，权限码挂在 `SystemCodeGen` 页面下）。停用 `plugin_runtime` 模块（standard 级，`devtools/xadmin.json` 声明）时 `/api/xadmin/plugins/*`、`/api/xadmin/extensions-admin/*`、`/api/xadmin/extensions/*`、`/api/xadmin-ext/*` 全部 404、watcher 不启动；存在已装 / 已启用 runtime 插件时启动期输出 warning；模型 / 迁移 / 种子保留（停用 `devtools` 只关代码生成页与 `/api/system/codegen`）：
 
   | 方法与路径 | 权限码 | 说明 |
   | --- | --- | --- |
@@ -73,12 +76,14 @@
 
   响应信封 `{code, detail, requestId, timestamp, data}`：成功 `code=1000` / HTTP 200；失败 `code=1001`、
   `data.problems[]` 带问题码，HTTP 状态 `XADM-PKG-301` → 404、`XADM-PKG-409` / `XADM-PKG-407` → 409、其余 400。
-  签名归档的 `--key` 校验仅 CLI 支持（HTTP 使用宿主可信公钥与签名策略）。
+  签名归档的 `--key` 校验仅 CLI 支持（HTTP 使用宿主可信公钥与签名策略）。管理动作审计记录操作者（HTTP `request.user`、
+  CLI `--actor` / `XADMIN_CLI_ACTOR` 缺省 `cli`），`/api/xadmin/extensions-admin` 同样写插件审计；受统一包锚定的前端目录拒绝独立覆盖 / 删除（`XADM-PKG-428`）。
 - **多节点**：归档安装 / 升级写 `PackageArtifact`；DB 控制面 `sync()` 对已启用 `runtime_archive` 记录：
   本地缺失拉取（`overwrite=False`）、本地版本与控制面不一致强收敛（`overwrite=True`，旧版本入 `.history`，
   `XADMIN_PLUGIN_ARTIFACT_SYNC_VERSION=0` 可关闭）；缺制品 `XADM-PKG-404`、摘要不一致 `402`、落位失败 `409`。
-  制品上限默认 8 MiB（`XADMIN_PLUGIN_ARTIFACT_MAX_BYTES`），超限或 DB 写入失败时需配置
-  `XADMIN_PLUGIN_ARTIFACT_DIR` 目录回退。
+  制品上限默认 20 MiB（`XADMIN_PLUGIN_ARTIFACT_MAX_BYTES`，与上传上限一致），超限或 DB 写入失败时可配置
+  `XADMIN_PLUGIN_ARTIFACT_DIR` 目录回退；仍失败则安装失败 `XADM-PKG-427`（提示调大上限或配置目录），不再记录无锚点的安装。
+  次级节点只校验控制面制品字节 SHA-256 与控制面 `artifact_sha256` 一致，不复验外层 Ed25519（签名在首个安装 / 升级节点校验，控制面库为信任根）；前端内层清单仍按全局签名策略单独校验。
 
 ## 四、离线介质（Distro）
 
@@ -96,7 +101,7 @@
 ## 五、运行时托管、watcher 与出箱运维
 
 - **角色矩阵**：仅 `web` 角色（`XADMIN_PROCESS_ROLE=web` 或进程识别为 web）执行 `sync()` + watcher；
-  `worker` / `beat` / `cli` / `test` 跳过。watcher 默认 1 秒轮询 + ±10% 抖动
+  `worker` / `beat` / `cli` / `test` 跳过（celery worker / beat 不加载 runtime 插件，因此 runtime 插件不能贡献异步任务 / 周期调度，需 Django app 形态）。watcher 默认 1 秒轮询 + ±10% 抖动
   （`XADMIN_PLUGIN_RUNTIME_WATCH_JITTER`；快照用 `os.scandir`，版本变化只做一次热切换，`sync()` 已重载包跳过重载，`sync()` 异常保留旧快照供下轮重试），`watchdog` 已声明为默认运行依赖（`watchdog>=4`，进入 `uv.lock` /
   `requirements.txt`；已有基础镜像需按 workflow 重建后生效），可用时事件驱动（`driver="watchdog"`，空闲 tick 只计 `polls` / `last_poll_at` 并分出箱、不做全树快照；兜底扫描间隔 `fallback_interval = min(max(interval, 0.05) × 5, 30)`），
   否则回退轮询（`driver="polling"`）；`XADMIN_PLUGIN_RUNTIME_WATCH=0` 关闭。
@@ -122,7 +127,7 @@
 | 前端 SDK | `@xadmin-io/sdk` 自包含 `dist-bundle` + 自包含类型；发布脚本 `pnpm publish:sdk`（默认 dry-run） | `xadmin-client/packages/xadmin-sdk/` |
 | 兼容矩阵 | `scripts/check_plugin_compat_matrix.py`（官方包 / 示例 / 模板清单与前端扩展清单；`--json`；`--host-versions 6.0.0` 多宿主静态矩阵）；`scripts/run_plugin_host_matrix.py`（容器安装级矩阵：安装 / 授权 / 启用 / health / verify / 不兼容拒绝） | 单宿主线接入 `lint.yml`；多宿主静态矩阵 `plugin-compat-matrix.yml`（夜间 + 手动，见 [ci-gates.md](../ci-gates.md)） |
 | watch 预算门禁 | `scripts/check_plugin_watch_budget.py --json`（fake watchdog 验证事件驱动 / 轮询回退统计字段与短基准；`--soak-seconds N`） | 已接入 `lint.yml` |
-| 指标聚合 | `devtools/services/plugin_metrics.py`：`collect_plugin_metrics()` / `render_prometheus()`；`xadmin runtime metrics --format prometheus|json [--json]` 已接入 | `xadmin runtime metrics --help` |
+| 指标聚合 | `devtools/services/plugin_metrics.py`：`collect_plugin_metrics()` / `render_prometheus()`；`xadmin runtime metrics --format prometheus|json [--json]`（当前进程视角）与宿主 `GET /api/common/api/metrics` 采集器（多 worker 进程本地计数带 `instance` 标签，`XADMIN_INSTANCE` 或 `pid:<pid>`） | `xadmin runtime metrics --help` |
 | 发布流水线 | `xadmin-client/.github/workflows/publish-sdk.yml`（`@xadmin-io/sdk`）、`publish-cli.yml`（`@xadmin-io/cli`）、`xadmin-server/.github/workflows/publish-xadmin-cli.yml`（`xadmin-cli`） | 均为 `workflow_dispatch`、`dry_run` 默认 `true`；已公网发布并确认 npm `@xadmin-io/sdk@1.0.1` / `@xadmin-io/cli@1.0.2`、PyPI `xadmin-io` / `xadmin-cli` / `xadmin-devtools` / `xadmin-common` |
 | 规模 / 浸泡 | `scripts/plugin_runtime_scale_bench.py`、`scripts/plugin_runtime_traffic_soak.py`、`scripts/plugin_runtime_watch_soak*.py` | 见 [plugin-verification-and-roadmap.md](plugin-verification-and-roadmap.md) |
 | 前端构建期裁剪 | `xadmin-client/build/modulePrune.ts` + `scripts/module-manifest-sync.mjs` | 已实现并有单测 |
@@ -131,8 +136,9 @@
 
 - **公网发布**：npm `@xadmin-io/sdk@1.0.1` / `@xadmin-io/cli@1.0.2` 与 PyPI `xadmin-io` / `xadmin-cli` /
   `xadmin-devtools` / `xadmin-common` 均已发布并干净安装验证；`xadmin-client` 的 `NPM_TOKEN` secret 已配置，
-  `xadmin-server` 的 PyPI 发布 secrets（`XADMIN_CLI_PUBLISH_URL` / `XADMIN_CLI_PUBLISH_TOKEN`、`KERNEL_PUBLISH_URL` /
-  `KERNEL_PUBLISH_TOKEN`）待配置（当前本机 `uv auth` 凭据发布，见 §七之二）。
+  `xadmin-server` 待配置 PyPI 发布 secrets：`XADMIN_DEVTOOLS_PUBLISH_URL` / `XADMIN_DEVTOOLS_PUBLISH_TOKEN`、
+  `XADMIN_CLI_PUBLISH_URL` / `XADMIN_CLI_PUBLISH_TOKEN`、`XADMIN_IO_PUBLISH_URL` / `XADMIN_IO_PUBLISH_TOKEN`、
+  `KERNEL_PUBLISH_URL` / `KERNEL_PUBLISH_TOKEN`（当前 PyPI 四包为本机 `uv auth` 凭据发布；首次经 CI 发布即该路径首次验证，见 §七之二）。
 - **已发布镜像的插件框架能力**：本机实测阿里云 `xadmin-server:5.1.0` / `5.1.1` 镜像构建于 2026-12-12，早于插件
   运行时框架合入，镜像内无 `xadmin` 命令与插件内核；`run_plugin_host_matrix.py` 对两镜像给出 `host_unsupported`。
   安装级多宿主矩阵需待包含插件框架的新版本镜像发布后复跑（脚本已就绪）。
@@ -152,8 +158,20 @@
   APT_MIRROR=http://mirrors.huaweicloud.com` 仅构建期加速）：默认非特权容器（镜像默认 seccomp、`uid=1001`）内
   `bubblewrap 0.12.0` 报 `No permissions to create a new namespace`；`--security-opt seccomp=unconfined` 仍于
   `--proc /proc` 处 `Operation not permitted`；仅 `--privileged` 7/7 PASS。worker 隔离现已先执行真实探测（与
-  wrapper 同参数 + `/bin/true`，5s 超时、按路径缓存），探测失败时 `status` 报 `effective=none`、`auto/bwrap`
+  wrapper 同参数 + `/bin/true`，5s 超时、按路径缓存；`XADMIN_PLUGIN_WORKER_WRAPPER` 亦实测可执行，失败回退并记
+  `probed=false` / 原因），探测失败时 `status` 报 `effective=none`、`auto/bwrap`
   告警回退无隔离、strict findings fail 并拒绝第三方 subprocess；不要把 `--privileged` 作为默认部署建议。
+- **部署前提（严格模式第三方 subprocess）**：官方镜像默认部署（默认 seccomp、`uid=1001`、compose 无特权 / `cap_add`）
+  下 `bwrap` 探测失败使 `effective=none` 属**已记录事实**，严格模式会禁止第三方 `subprocess` 插件加载，
+  `doctor --plugin <id>` 会列出「插件隔离前提」阻断项。按环境已知事实满足前提（三选一，不要把 `--privileged`
+  或关闭 `XADMIN_PLUGIN_STRICT_SECURITY` 当默认方案——仅作最后手段且不推荐）：
+  1. **允许非特权 user namespace**：宿主机 / 容器放开 userns（Ubuntu 24.04 检查 / 调整
+     `kernel.apparmor_restrict_unprivileged_userns`、`kernel.unprivileged_userns_clone`，必要时核对
+     `user.max_user_namespaces`），修改后复测 `bwrap` / `verify_worker_bwrap_linux.py`；
+  2. **配置实测生效的隔离 wrapper**：`XADMIN_PLUGIN_WORKER_WRAPPER`（可执行路径 + 参数前缀；启动前跑一次
+     `/bin/true` 实测，失败回退并记录 `probed=false` / 原因，严格模式不认作有效隔离）；
+  3. **管理员逐包 inprocess 授权**：`xadmin package inprocess-opt-in <id>`（进程内无 OS 隔离，隔离更弱，不推荐作为默认）。
+  处理后可运行 `python manage.py doctor --plugin <id>` 复检。
 - **`dev up` 最小运行时**：用阿里云 `xadmin-server:5.1.1` 镜像在无宿主 `manage.py` 目录实跑 `dev init → dev up --isolated-db`，
   `database/migrate/load_init_json/runserver` 全 ok，`GET /api/common/api/health` 返回 HTTP 200
   （`status=true, db_status=true, redis_status=true`）；SIGINT/SIGTERM 均退出码 0 并清理容器与端口；`--no-serve` 正常退出。

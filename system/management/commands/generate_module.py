@@ -43,6 +43,7 @@ from common.core.modules.scaffold import (
     merge_module_into_payload,
     read_manifest_payload,
 )
+from common.core.package import load_package_manifest, validate_package_manifest
 from system.services.module_scaffold import render_seed_skeleton
 
 
@@ -117,6 +118,7 @@ class Command(BaseCommand):
             raise CommandError(message) from exc
         with open(target_path, "w", encoding="utf-8") as fp:
             fp.write(dump_manifest_json(merged))
+        self._validate_written_manifest(target_path)
 
         rel_target = os.path.relpath(target_path, os.path.dirname(app_config.path))
         if action == "created":
@@ -158,7 +160,24 @@ class Command(BaseCommand):
             self.stdout.write("  2) 种子：<app>/seeds/ 登记 menu/manifest（或改用 --with-seeds 自动生成骨架）")
         self.stdout.write(f"  3) 验证：python manage.py xadmin module list  # 清单中应出现 {module_id}")
         self.stdout.write("  4) 裁剪：config.yml 配 MODULE_PRESET / MODULE_DISABLE，重启生效")
+        self.stdout.write(
+            "     日常开关（写后台覆盖行，重启生效）：python manage.py xadmin module enable/disable "
+            f"{module_id}；预演预设：python manage.py xadmin module list --preset standard"
+        )
         self.stdout.write("  5) 参考：docs/architecture/模块化与功能裁剪.md §七/§九")
+
+    @staticmethod
+    def _validate_written_manifest(target_path: Any) -> None:
+        """写完清单后立刻跑与 ``xadmin package validate`` 同源的校验；有问题直接报错退出。"""
+
+        try:
+            manifest = load_package_manifest(target_path)
+        except Exception as exc:  # noqa: BLE001 清单加载异常转成可读命令错误
+            raise CommandError(f"清单校验失败：{target_path}：{exc}") from exc
+        problems = validate_package_manifest(manifest)
+        if problems:
+            detail = "；".join(f"[{item.code}] {item.message}" for item in problems)
+            raise CommandError(f"清单校验失败（xadmin package validate 同源）：{detail}")
 
     def _write_seed_skeleton(
         self, app_path: str, app: str, module_id: str, label: str, menus: tuple[str, ...], routes: tuple[str, ...]

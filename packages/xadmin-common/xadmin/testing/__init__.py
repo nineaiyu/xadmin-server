@@ -31,16 +31,57 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from common.core.package import PackageManifest, PackageRecord, Problem
 
 __all__ = [
+    "PluginTestCase",
     "assert_package_manifest",
     "assert_package_registry",
     "build_test_registry",
+    "reset_capabilities",
+    "reset_container",
+    "reset_event_handlers",
+    "reset_extension_points",
+    "reset_permission_audit_hooks",
+    "reset_plugin_manager",
+    "reset_runtime_routes",
+    "reset_sandbox_manager",
+    "reset_storage_backend",
 ]
+
+#: 进程级重置夹具：名字 → 提供方模块（仅按需解析，import 期不加载内核重型依赖）
+_RESET_FIXTURES: dict[str, str] = {
+    "reset_capabilities": "common.core.capability",
+    "reset_container": "common.core.plugin.container",
+    "reset_event_handlers": "common.core.events",
+    "reset_extension_points": "common.core.plugin.extension_points",
+    "reset_permission_audit_hooks": "common.core.plugin.permissions",
+    "reset_plugin_manager": "common.core.plugin.lifecycle",
+    "reset_runtime_routes": "common.core.plugin.routes",
+    "reset_sandbox_manager": "common.core.plugin.sandbox",
+    "reset_storage_backend": "common.core.plugin.storage",
+}
+
+
+def __getattr__(name: str) -> Any:
+    """按需解析测试夹具（PEP 562）：首次访问后缓存为模块属性。"""
+
+    if name == "PluginTestCase":
+        from .plugin_case import PluginTestCase
+
+        globals()[name] = PluginTestCase
+        return PluginTestCase
+    module_path = _RESET_FIXTURES.get(name)
+    if module_path is None:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    from importlib import import_module
+
+    value = getattr(import_module(module_path), name)
+    globals()[name] = value
+    return value
 
 
 def _format_problems(problems: Iterable[Problem]) -> str:
@@ -101,9 +142,12 @@ def assert_package_manifest(
     ``validate_package_manifest`` 同口径）。
     """
 
-    from common.core.package import validate_package_manifest
+    from common.core.package import PackageManifestError, validate_package_manifest
 
-    manifest = _coerce_manifest(target)
+    try:
+        manifest = _coerce_manifest(target)
+    except PackageManifestError as exc:
+        raise AssertionError(f"包清单加载失败（{exc.code}）：{exc}") from exc
     problems = validate_package_manifest(
         manifest,
         host_version=host_version,

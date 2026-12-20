@@ -182,7 +182,7 @@ def ensure_workspace(root: Path, preset: str) -> tuple[list[str], list[Problem]]
     from devtools.services.xadmin_cli.dev_workspace import _workspace_files, _write_workspace
 
     if root.exists() and not root.is_dir():
-        return [], [Problem(code="XADM-PKG-409", message=f"目标路径不是目录：{root}", path=str(root))]
+        return [], [Problem(code="XADM-PKG-429", message=f"目标路径不是目录：{root}", path=str(root))]
     files = _workspace_files(root, preset)
     missing = {relative: content for relative, content in files.items() if not (root / relative).exists()}
     if not missing:
@@ -190,7 +190,7 @@ def ensure_workspace(root: Path, preset: str) -> tuple[list[str], list[Problem]]
     try:
         _write_workspace(root, missing)
     except OSError as exc:
-        return [], [Problem(code="XADM-PKG-409", message=f"写入工作区失败：{exc}", path=str(root))]
+        return [], [Problem(code="XADM-PKG-429", message=f"写入工作区失败：{exc}", path=str(root))]
     return list(missing), []
 
 
@@ -241,7 +241,7 @@ def _run_database_steps(steps: list[dict[str, Any]], with_demo: bool, db_name: s
                 call_management_command(command, **kwargs)
             except Exception as exc:  # noqa: BLE001 管理命令失败转结构化问题
                 _set_status(steps, step_name, "error")
-                problems.append(Problem(code="XADM-PKG-409", message=f"执行 {command} 失败：{exc}"))
+                problems.append(Problem(code="XADM-PKG-435", message=f"执行 {command} 失败：{exc}"))
                 continue
             _set_status(steps, step_name, "ok")
     if problems:
@@ -334,7 +334,7 @@ def _serve_host(
     if manage_py is None:
         _set_status(steps, "serve", "error")
         problem = Problem(
-            code="XADM-PKG-409",
+            code="XADM-PKG-432",
             message=(
                 "未找到宿主 manage.py（请在 xadmin-server 目录执行，"
                 f"或手动运行：python manage.py runserver {host}:{port} --noreload）"
@@ -355,7 +355,7 @@ def _serve_host(
         process = spawn_process(command, env=env, cwd=str(manage_py.parent))
     except OSError as exc:
         _set_status(steps, "serve", "error")
-        problem = Problem(code="XADM-PKG-409", message=f"启动宿主进程失败：{exc}")
+        problem = Problem(code="XADM-PKG-436", message=f"启动宿主进程失败：{exc}")
         payload.update({"ok": False, "problems": [problem_dict(problem)]})
         _emit_up(stdout, stderr, payload, json_output)
         return 1
@@ -382,7 +382,7 @@ def _serve_host(
     if exit_code != 0:
         _write_problem_line(
             stderr,
-            Problem(code="XADM-PKG-409", message=f"宿主进程退出码 {exit_code}：{shlex.join(command)}"),
+            Problem(code="XADM-PKG-436", message=f"宿主进程退出码 {exit_code}：{shlex.join(command)}"),
         )
         return 1
     return 0
@@ -409,13 +409,14 @@ def run_dev_up(options: dict[str, Any], stdout: Any, stderr: Any) -> int:
     db_error = validate_db_name(requested_db or derived_db) if (isolated_db or requested_db) else None
     steps = _build_steps(with_demo, isolated_db=isolated_db)
     if db_error is not None:
-        problems: list[Problem] = [Problem(code="XADM-PKG-409", message=db_error)]
+        problems: list[Problem] = [Problem(code="XADM-PKG-430", message=db_error)]
         _set_status(steps, "workspace", "skipped")
     else:
         created, problems = ensure_workspace(root, preset)
         _set_status(steps, "workspace", "error" if problems else ("created" if created else "existing"))
     problems = dev_runtime.apply_host_repo_error(problems, host_repo_error, steps)
     db_name = candidate_db if db_error is None else ""
+    warnings = dev_container.up_warnings(isolated_db)
     payload: dict[str, Any] = {
         "ok": not problems,
         "dry_run": dry_run,
@@ -428,6 +429,7 @@ def run_dev_up(options: dict[str, Any], stdout: Any, stderr: Any) -> int:
         "database": db_name,
         "db_name": db_name or (requested_db if isolated_db else ""),
         "steps": steps,
+        "warnings": warnings,
         "problems": [problem_dict(item) for item in problems],
         "next_steps": [],
     }
@@ -462,12 +464,7 @@ def run_dev_up(options: dict[str, Any], stdout: Any, stderr: Any) -> int:
     if db_name:
         error = ensure_isolated_database(db_name)
         if error:
-            _set_status(steps, "database", "error")
-            for step in steps:
-                if step.get("name") not in ("workspace", "database"):
-                    step["status"] = "skipped"
-            payload["ok"] = False
-            payload["problems"] = [problem_dict(Problem(code="XADM-PKG-409", message=error))]
+            dev_container.apply_db_init_failure(payload, steps, error)
             _emit_up(stdout, stderr, payload, json_output)
             return 1
         _set_status(steps, "database", "ok")

@@ -12,18 +12,22 @@
 from __future__ import annotations
 
 import collections
+import re
+from functools import lru_cache
 from typing import Any
 
 from django.db.models import Count
 
 from common.core.modules import (
+    all_module_specs,
     compute_hidden_menu_pks,
     module_index,
     permission_prefixes_of,
     resolve_modules,
 )
 
-# 相关表的表名特征（用于「数据保留」一节的体量参考；裁剪不删除任何行）
+# 内置兜底表名特征（包清单 modules[].impactTables 声明存在时以声明并集为准；
+# 按下划线分词精确匹配，避免 `mail` 命中 `ai` 之类的通用子串误伤）。
 TABLE_HINTS = (
     "chat",
     "ai",
@@ -44,6 +48,36 @@ TABLE_HINTS = (
     "scim",
     "ldap",
 )
+
+
+@lru_cache(maxsize=8)
+def _hint_pattern(hints: tuple[str, ...]) -> re.Pattern[str]:
+    return re.compile(r"(?:^|_)(?:" + "|".join(re.escape(hint) for hint in hints) + r")(?:_|$)")
+
+
+def declared_table_hints() -> tuple[str, ...]:
+    """包清单 ``modules[].impactTables`` 声明的业务域表名特征并集。"""
+
+    try:
+        hints = {hint for spec in all_module_specs() for hint in getattr(spec, "impact_tables", ())}
+    except Exception:  # noqa: BLE001 清单未就绪时回退内置表名特征
+        return ()
+    return tuple(sorted(str(hint) for hint in hints if hint))
+
+
+def effective_table_hints() -> tuple[str, ...]:
+    """生效表名特征：包声明并集优先，无声明回退内置兜底。"""
+
+    return declared_table_hints() or TABLE_HINTS
+
+
+def table_matches_hint(table_name: str, hints: tuple[str, ...] | None = None) -> bool:
+    """表名是否命中相关业务域特征（词边界精确匹配，非子串）。"""
+
+    effective = hints if hints is not None else effective_table_hints()
+    if not effective:
+        return False
+    return bool(_hint_pattern(effective).search(str(table_name or "")))
 
 
 def specs_of(resolution: Any) -> tuple[Any, ...]:
@@ -88,7 +122,8 @@ def _related_tables() -> list[Any]:
             stats = [(name, rows) for name, rows in cursor.fetchall()]
     except Exception:  # noqa: BLE001 统计失败不影响预演主流程
         return []
-    related = [(name, rows) for name, rows in stats if any(hint in name for hint in TABLE_HINTS)]
+    hints = effective_table_hints()
+    related = [(name, rows) for name, rows in stats if table_matches_hint(name, hints)]
     return [{"table": name, "rows": rows} for name, rows in related[:30]]
 
 
@@ -119,6 +154,7 @@ def module_impact(resolution: Any = None) -> dict[str, Any]:
             {
                 "id": spec.id,
                 "label": spec.label,
+                "labelKey": spec.resolved_label_key,
                 "level": spec.level,
                 "directories": counts[types.DIRECTORY],
                 "pages": counts[types.MENU],

@@ -380,7 +380,7 @@ def test_purge_backup_failure_returns_408_without_deleting(monkeypatch, superuse
 
 
 @pytest.mark.django_db
-def test_purge_delete_failure_returns_409_and_keeps_data_and_backup(monkeypatch, superuser, tmp_path):
+def test_purge_delete_failure_returns_425_and_keeps_data_and_backup(monkeypatch, superuser, tmp_path):
     book = _create_book(superuser)
     monkeypatch.setattr(purge, "_delete_models", lambda models: (_ for _ in ()).throw(RuntimeError("delete boom")))
     backup_dir = tmp_path / "backups"
@@ -403,9 +403,9 @@ def test_purge_delete_failure_returns_409_and_keeps_data_and_backup(monkeypatch,
     assert payload["backup"] is not None
     assert Path(payload["backup"]).is_file()
     assert payload["audit_log_id"] is None
-    assert payload["problems"][0]["code"] == "XADM-PKG-409"
+    assert payload["problems"][0]["code"] == "XADM-PKG-425"
     assert "delete boom" in payload["problems"][0]["message"]
-    assert "XADM-PKG-409" in stderr
+    assert "XADM-PKG-425" in stderr
     assert Book.objects.filter(pk=book.pk).exists()
     assert not OperationLog.objects.filter(module="devtools:package:purge").exists()
 
@@ -507,7 +507,7 @@ def test_restore_empty_fixture_list_is_valid(tmp_path):
 
 
 @pytest.mark.django_db
-def test_restore_loaddata_failure_returns_409(monkeypatch, tmp_path):
+def test_restore_loaddata_failure_returns_425(monkeypatch, tmp_path):
     backup = tmp_path / "demo-backup.json"
     backup.write_text('[{"model": "demo.book", "pk": 999, "fields": {}}]', encoding="utf-8")
     monkeypatch.setattr(
@@ -524,9 +524,9 @@ def test_restore_loaddata_failure_returns_409(monkeypatch, tmp_path):
     assert payload["ok"] is False
     assert payload["restored"] is False
     assert payload["audit_log_id"] is None
-    assert payload["problems"][0]["code"] == "XADM-PKG-409"
+    assert payload["problems"][0]["code"] == "XADM-PKG-425"
     assert "load boom" in payload["problems"][0]["message"]
-    assert "XADM-PKG-409" in stderr
+    assert "XADM-PKG-425" in stderr
     assert not OperationLog.objects.filter(module="devtools:package:restore").exists()
 
 
@@ -574,3 +574,25 @@ def test_purge_and_restore_human_output(superuser, tmp_path):
     assert str(backup_file) in stdout
     assert "已恢复" in stdout
     assert Book.objects.filter(pk=book.pk).exists()
+
+
+def test_restore_rejects_backup_with_mismatched_sidecar_sha256(tmp_path):
+    backup = tmp_path / "demo-backup.json"
+    backup.write_text("[]\n", encoding="utf-8")
+    sidecar = tmp_path / "demo-backup.json.meta.json"
+    sidecar.write_text(
+        json.dumps({"package_id": "demo", "sha256": hashlib.sha256(backup.read_bytes()).hexdigest()}),
+        encoding="utf-8",
+    )
+    backup.write_text('[{"model": "demo.book", "pk": 1, "fields": {}}]\n', encoding="utf-8")
+
+    code, stdout, stderr = _run("package", "restore", str(backup), "--json")
+
+    assert code == 1
+    payload = json.loads(stdout)
+    assert payload["ok"] is False
+    assert payload["restored"] is False
+    assert payload["problems"][0]["code"] == "XADM-PKG-408"
+    assert "sha256" in payload["problems"][0]["message"]
+    assert "重新执行 purge" in payload["problems"][0]["message"]
+    assert "XADM-PKG-408" in stderr

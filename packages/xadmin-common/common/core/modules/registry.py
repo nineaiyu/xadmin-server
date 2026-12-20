@@ -13,16 +13,13 @@ from typing import Any
 from django.core.exceptions import ImproperlyConfigured
 
 from common.core.package.assembly import OFFICIAL_PACKAGE_IDS, load_official_packages, official_manifest_files
-from common.core.package.manifest import (
-    MANIFEST_FILENAME,
-    PackageManifestError,
-    load_package_manifest,
-)
+from common.core.package.manifest import MANIFEST_FILENAME, PackageManifestError, load_package_manifest
 from common.core.package.models import ModuleDeclaration, PackageManifest
 from common.settings_contract import kernel_required_setting, kernel_setting
 from common.utils import get_logger
 
-from .override import load_override
+from .legacy import clear_legacy_warnings, warn_ignored_once, warn_legacy_once
+from .override import load_override, load_override_state
 from .routes import _apply_derived_routes
 from .specs import _PRESET_LEVELS, CORE, DEFAULT_PRESET, PRESETS, ModuleResolution, ModuleSpec
 
@@ -30,9 +27,6 @@ logger = get_logger(__name__)
 
 # 「未传入」哨兵：区分「调用方没给覆盖行」与「调用方已确认没有覆盖行（None）」
 _UNSET = object()
-
-# 已告警过 legacy ``{app}/modules.py`` 声明的 app（每个 app 只告警一次，避免刷新缓存后反复刷屏）
-_legacy_modules_warned: set[str] = set()
 
 
 def _as_tuple(value: Any) -> tuple[Any, ...]:
@@ -87,6 +81,8 @@ def _declaration_to_spec(declaration: ModuleDeclaration) -> ModuleSpec:
         ws_routes=tuple(declaration.ws),
         note=declaration.note,
         owner=declaration.owner,
+        label_key=declaration.label_key,
+        impact_tables=tuple(declaration.impact_tables),
     )
 
 
@@ -167,44 +163,12 @@ def _is_official_manifest_for_app(manifest: PackageManifest | None, config: Any)
     )
 
 
-def _warn_legacy_modules_once(app_name: str, module_path: str) -> None:
-    """legacy ``{app}/modules.py`` 声明首次发现时告警一次，提示迁移到清单 ``modules`` 字段。"""
-
-    if app_name in _legacy_modules_warned:
-        return
-    _legacy_modules_warned.add(app_name)
-    logger.warning(
-        "DEPRECATION: %s 仍使用 legacy {app}/modules.py::MODULES 声明模块，请迁移到 {app}/%s 的 modules 字段",
-        module_path,
-        MANIFEST_FILENAME,
-    )
+# 已发现模块缓存（仅缓存成功结果；声明导入失败时不缓存，下次解析重试）
+_discovered_cache: tuple[Any, ...] | None = None
 
 
-def _warn_legacy_modules_ignored_once(app_name: str) -> None:
-    """app 同时存在 ``xadmin.json`` 与 legacy ``modules.py`` 时告警一次（清单优先）。"""
-    key = f"ignored:{app_name}"
-    if key in _legacy_modules_warned:
-        return
-    _legacy_modules_warned.add(key)
-    logger.warning(
-        "DEPRECATION: %s 同时存在 %s 与 legacy modules.py，已忽略 modules.py 并优先使用清单",
-        app_name,
-        MANIFEST_FILENAME,
-    )
-
-
-@lru_cache(maxsize=1)
-def discovered_modules() -> tuple[Any, ...]:
-    """已安装 app 声明的第三方模块（清单优先，``{app}/modules.py`` 仅兼容保留）。
-
-    - 已装 app 目录带 ``xadmin.json`` 且不是官方清单 → 取清单 ``modules``；
-      官方 app 的模块已由 :func:`official_module_specs` 从已装官方 app 的
-      ``xadmin.json`` 载入，此处去重跳过；
-    - 无 ``xadmin.json`` 的已装 app → 扫描 ``{app}/modules.py`` 的 ``MODULES`` 元组
-      （legacy 兼容路径：首次发现某 app 时输出一次 DEPRECATION 告警，提示改用清单）。
-    - 两条路径统一按 ``config.py::URLPATTERNS`` 推导缺省的 ``routes``（显式声明优先，
-      与真实路由不一致时告警）。
-    """
+def _discover_modules() -> tuple[tuple[Any, ...], bool]:
+    """扫描已安装 app 的模块声明；返回 ``(specs, failed)``（failed=True 不写缓存）。"""
 
     from django.apps import apps as django_apps
 
@@ -214,6 +178,7 @@ def discovered_modules() -> tuple[Any, ...]:
         if package.root != Path()
     }
     discovered: list[ModuleSpec] = []
+    failed = False
     for app_config in django_apps.get_app_configs():
         app_path = _config_path(app_config)
         manifest_file = app_path / MANIFEST_FILENAME if app_path is not None else None
@@ -222,7 +187,7 @@ def discovered_modules() -> tuple[Any, ...]:
             if manifest is None:
                 continue
             if app_path is not None and (app_path / "modules.py").is_file():
-                _warn_legacy_modules_ignored_once(app_config.name)
+                warn_ignored_once(app_config.name)
             if manifest_file.resolve() in official_paths or _is_official_manifest_for_app(manifest, app_config):
                 continue
             specs = tuple(_declaration_to_spec(declaration) for declaration in manifest.modules if declaration.id)
@@ -234,15 +199,46 @@ def discovered_modules() -> tuple[Any, ...]:
             declared = tuple(getattr(module, "MODULES", ()) or ())
         except ModuleNotFoundError:
             continue
-        except BaseException as exc:  # noqa: BLE001 扩展声明异常（含 SystemExit）不影响内核启动
+        except Exception as exc:  # noqa: BLE001 扩展声明异常（不吞 SystemExit/KeyboardInterrupt）不影响内核启动
             logger.warning("load module declaration failed: %s (%s)", module_path, exc)
+            failed = True
             continue
         if not declared:
             continue
-        _warn_legacy_modules_once(app_config.name, module_path)
+        warn_legacy_once(app_config.name, module_path)
         logger.info("module declaration found: %s (%s 个)", module_path, len(declared))
         discovered.extend(_apply_derived_routes(app_config.name, declared))
-    return tuple(discovered)
+    return tuple(discovered), failed
+
+
+def discovered_modules() -> tuple[Any, ...]:
+    """已安装 app 声明的第三方模块（清单优先，``{app}/modules.py`` 仅兼容保留）。
+
+    - 已装 app 目录带 ``xadmin.json`` 且不是官方清单 → 取清单 ``modules``；
+      官方 app 的模块已由 :func:`official_module_specs` 从已装官方 app 的
+      ``xadmin.json`` 载入，此处去重跳过；
+    - 无 ``xadmin.json`` 的已装 app → 扫描 ``{app}/modules.py`` 的 ``MODULES`` 元组
+      （legacy 兼容路径：首次发现某 app 时输出一次 DEPRECATION 告警，提示改用清单）。
+    - 两条路径统一按 ``config.py::URLPATTERNS`` 推导缺省的 ``routes``（显式声明优先，
+      与真实路由不一致时告警）。
+    - 导入异常只影响本次调用，不缓存失败结果（下次解析重试）。
+    """
+
+    global _discovered_cache
+    if _discovered_cache is not None:
+        return _discovered_cache
+    specs, failed = _discover_modules()
+    if not failed:
+        _discovered_cache = specs
+    return specs
+
+
+def _clear_discovered_cache() -> None:
+    global _discovered_cache
+    _discovered_cache = None
+
+
+discovered_modules.cache_clear = _clear_discovered_cache  # type: ignore[attr-defined]
 
 
 @lru_cache(maxsize=1)
@@ -281,24 +277,29 @@ def deployment_config() -> tuple[Any, ...]:
     return _baseline()
 
 
-def _effective_config() -> tuple[Any, ...]:
-    """生效配置：后台覆盖行优先（整体替换部署基线），无行回退部署基线。"""
-
-    override = load_override()
-    if override is None:
-        return _baseline()
-    return override.preset, override.enable, override.disable
-
-
 def override_active() -> bool:
     """当前是否存在后台覆盖行（不缓存：管理页保存后需立即反映）。"""
 
     return load_override() is not None
 
 
-@lru_cache(maxsize=1)
+_RESOLUTION_CACHE: ModuleResolution | None = None
+
+
 def _resolve_modules_cached() -> ModuleResolution:
-    return _resolve(*_effective_config())
+    """生效解析缓存：仅成功结果入缓存；覆盖行读取失败回退部署基线且不缓存（下次重试）。"""
+
+    global _RESOLUTION_CACHE
+    if _RESOLUTION_CACHE is not None:
+        return _RESOLUTION_CACHE
+    state = load_override_state()
+    if state.failed:
+        return _resolve(*_baseline())
+    override = state.override
+    config = _baseline() if override is None else (override.preset, override.enable, override.disable)
+    resolution = _resolve(*config)
+    _RESOLUTION_CACHE = resolution
+    return resolution
 
 
 # 进程内一次性标记：模块解析被推迟到首次使用时，缓存清理随之推迟（见 resolve_modules）
@@ -401,7 +402,6 @@ def reset_module_state() -> None:
     from . import gate
 
     names = (
-        "_resolve_modules_cached",
         "_baseline",
         "_disabled_specs",
         "_disabled_route_pairs",
@@ -419,11 +419,12 @@ def reset_module_state() -> None:
             if cache_clear:
                 cache_clear()
 
-    # 一次性清理标记同步复位：下一次解析重新按新的生效组合清理缓存
-    global _trim_cache_invalidated
+    # 生效解析缓存同步复位：下一次解析重新按新的生效组合清理缓存
+    global _trim_cache_invalidated, _RESOLUTION_CACHE
+    _RESOLUTION_CACHE = None
     _trim_cache_invalidated = False
     # legacy modules.py 告警标记同步复位：下一轮发现重新提示一次
-    _legacy_modules_warned.clear()
+    clear_legacy_warnings()
 
 
 def enabled_module_ids() -> frozenset[Any]:
@@ -486,6 +487,7 @@ def modules_report(resolution: ModuleResolution | None = None) -> list[Any]:
         {
             "id": spec.id,
             "label": spec.label,
+            "labelKey": spec.resolved_label_key,
             "level": spec.level,
             "depends": list(spec.depends),
             "menus": len(spec.menus),

@@ -10,6 +10,7 @@
 - 采集失败静默跳过：指标是旁路能力，任何异常都不得影响主流程。
 """
 
+from collections.abc import Callable
 from typing import Any
 
 from common.settings_contract import kernel_setting
@@ -263,6 +264,24 @@ def _render_task_durations(raw: Any) -> list[Any]:
 #: 授权池缓存键（common/core/filter.py：``data_permission_grants_<版本>_<用户>_<部门>_<菜单>``）
 GRANTS_CACHE_KEY_PATTERN = "*data_permission_grants_*"
 
+#: 额外指标采集器（跨包登记出口：common 不反向依赖 devtools 等业务/插件包）
+_METRICS_COLLECTORS: list[Callable[[], Any]] = []
+
+
+def register_metrics_collector(collector: Callable[[], Any]) -> Callable[[], Any]:
+    """登记额外 Prometheus 文本采集器（幂等；返回调用方传入的采集器）."""
+
+    if collector not in _METRICS_COLLECTORS:
+        _METRICS_COLLECTORS.append(collector)
+    return collector
+
+
+def reset_metrics_collectors() -> None:
+    """清空额外采集器登记（测试隔离用）."""
+
+    _METRICS_COLLECTORS.clear()
+
+
 #: Celery 队列名（broker 内 list 键）：默认队列与重任务队列，
 #: 与 worker 拉起参数同源（services/celery_default.py 的 "celery" / celery_heavy.py 的 "heavy"）
 CELERY_QUEUE_NAMES = ("celery", "heavy")
@@ -329,15 +348,38 @@ def _render_grants_cache() -> bytes:
     return ("\n".join(lines) + "\n").encode()
 
 
+def _append_payload(payload: bytes, extra: Any) -> bytes:
+    if not extra:
+        return payload
+    if isinstance(extra, str):
+        extra = extra.encode("utf-8")
+    if not isinstance(extra, (bytes, bytearray)):
+        return payload
+    addition = bytes(extra)
+    if payload and not payload.endswith(b"\n"):
+        payload += b"\n"
+    payload += addition
+    if not payload.endswith(b"\n"):
+        payload += b"\n"
+    return payload
+
+
 def render_metrics() -> Any:
     """返回 (payload, content_type)。
 
     celery 任务指标来自 redis 跨进程聚合（worker 写入，本端点附加渲染）——
     进程内 Counter/Histogram 未注册进 registry（见 _TASKS/_TASK_DURATION），
     避免与聚合口径在输出中重复；授权池缓存键基数为观察项 gauge（同源由 redis 直读）。
+    额外采集器（如插件指标）异常隔离：单个失败只记 debug，不影响其余指标输出。
     """
     payload = generate_latest()
+    for collector in list(_METRICS_COLLECTORS):
+        try:
+            extra = collector()
+        except Exception as e:  # noqa: BLE001 指标旁路：采集器异常不得影响端点输出
+            logger.debug(f"render extra metrics collector failed: {e}")
+            continue
+        payload = _append_payload(payload, extra)
     for extra in (_render_task_redis(), _render_grants_cache(), _render_queue_depth()):
-        if extra:
-            payload += extra
+        payload = _append_payload(payload, extra)
     return payload, CONTENT_TYPE_LATEST

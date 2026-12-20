@@ -6,13 +6,32 @@ base.py 经 build_installed_apps / build_middleware 调用后再导出同名 set
 消费面（django 启动 / tests/settings_*.py 的 star-import）保持不变。
 """
 
+import logging
+import os
+
 from django.core.exceptions import ImproperlyConfigured
 
-from common.core.package.assembly import assemble_installed_apps, load_official_packages
+from common.core.package.assembly import (
+    AUTO_DAPHNE_ENV,
+    AUTO_DEMO_SEED_ENV,
+    assemble_installed_apps,
+    load_official_packages,
+)
 from common.core.package.manifest import PackageManifestError
 from common.core.package.models import PackageManifest
 
 from ..const import CONFIG, PROJECT_DIR
+
+logger = logging.getLogger(__name__)
+
+#: 隐式装配环境开关的关闭值（缺省 / 未设置 = 按 DEBUG/DEBUG_DEV 默认开启）
+_FALSY_SWITCH_VALUES = frozenset({"0", "false", "no", "off"})
+
+
+def auto_assembly_enabled(name: str) -> bool:
+    """读取 DEBUG 隐式装配开关（默认开启；显式 0/false/no/off 关闭）。"""
+
+    return os.environ.get(name, "").strip().lower() not in _FALSY_SWITCH_VALUES
 
 
 def _official_packages() -> tuple[PackageManifest, ...]:
@@ -42,12 +61,20 @@ def build_installed_apps(xadmin_apps: list[str]) -> list[str]:
     # 演示种子命令（seed_demo_* 家族）条件注册：XADMIN_APPS 含 demo（"demo" 与
     # "demo.apps.DemoConfig" 两种写法按点号首段判定）或 DEBUG/DEBUG_DEV 时，把
     # 清单 assembly="demo-seed" 的 appConfigs 插入 common 之前；生产其余场景不注册。
+    auto_demo_seed = auto_assembly_enabled(AUTO_DEMO_SEED_ENV)
     assembly = assemble_installed_apps(
         _official_packages(),
         xadmin_apps,
         debug=CONFIG.DEBUG,
         debug_dev=CONFIG.DEBUG_DEV,
+        auto_demo_seed=auto_demo_seed,
     )
+    if assembly.demo_seed_source == "debug":
+        logger.info(
+            "DEBUG/DEBUG_DEV 触发 demo-seed 隐式装配（package=%s；设置 %s=0 可关闭）",
+            "demo_seed",
+            AUTO_DEMO_SEED_ENV,
+        )
     apps = [
         "django.contrib.admin",
         "django.contrib.auth",
@@ -71,7 +98,8 @@ def build_installed_apps(xadmin_apps: list[str]) -> list[str]:
         "common.apps.CommonConfig",  # 这个放到最后, django ready
     ]
     apps.append("django.contrib.postgres")
-    if CONFIG.DEBUG or CONFIG.DEBUG_DEV:
+    if (CONFIG.DEBUG or CONFIG.DEBUG_DEV) and auto_assembly_enabled(AUTO_DAPHNE_ENV):
+        logger.info("DEBUG/DEBUG_DEV 插入 daphne 以支持 websocket（设置 %s=0 可关闭）", AUTO_DAPHNE_ENV)
         apps.insert(0, "daphne")  # 支持websocket
     return apps
 

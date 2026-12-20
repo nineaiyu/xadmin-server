@@ -120,9 +120,21 @@ class TestOfficialPackageSettingsSchemas:
         assert diagnostics["ok"] is True
         assert diagnostics["conflicts"] == []
         assert len(diagnostics["packages"]) == 8
-        assert diagnostics["mappings"] == []
+        assert len(diagnostics["mappings"]) == 68
+        assert all(item["key"].count(".") == 2 for item in diagnostics["mappings"])
+        assert all(item["configKey"] == item["storageKey"] for item in diagnostics["mappings"])
         assert diagnostics["new_keys"] == []
-        assert len(diagnostics["legacy_without_alias"]) == 68
+        assert diagnostics["legacy_without_alias"] == []
+
+    def test_official_entries_declare_dotted_key_alias(self):
+        for package in _official_packages().values():
+            if not package.backend.settings_schema:
+                continue
+            schema = load_package_settings_schema(package)
+            for entry in schema.entries:
+                assert entry.dotted_key
+                assert schema.get(entry.dotted_key) is entry
+                assert schema.get(entry.key) is entry
 
 
 ALIAS_SCHEMA = {

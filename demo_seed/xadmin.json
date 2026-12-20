@@ -27,7 +27,6 @@
     "order": 910
   },
   "frontend": {
-    "package": "@xadmin-io/demo-seed-ui",
     "mode": "bundled",
     "i18n": "",
     "contributions": "",

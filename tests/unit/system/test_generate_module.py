@@ -14,7 +14,7 @@ from django.core.management.base import CommandError
 
 from common.core import modules
 from common.core.modules import ModuleSpec, all_module_specs, module_index
-from common.core.package import load_package_manifest, validate_package_manifest
+from common.core.package import Problem, load_package_manifest, validate_package_manifest
 
 
 @pytest.fixture
@@ -66,6 +66,17 @@ class TestGenerateModuleCommand:
         assert validate_package_manifest(manifest) == []
         assert "management.py modules" not in output  # 提示文案不含拼写错误
         assert "python manage.py xadmin module list" in output
+        assert "xadmin module enable/disable" in output
+
+    def test_invalid_written_manifest_fails_command(self, demo_app, monkeypatch):
+        """写完清单后立即做与 xadmin package validate 同源的校验，有问题非零退出。"""
+
+        monkeypatch.setattr(
+            "system.management.commands.generate_module.validate_package_manifest",
+            lambda manifest: [Problem(code="XADM-PKG-103", message="bad module")],
+        )
+        with pytest.raises(CommandError, match="清单校验失败.*bad module"):
+            run_generate("my_biz", "--app", "demo")
 
     def test_multi_menu_and_permission_options(self, demo_app):
         run_generate(
@@ -185,6 +196,9 @@ class TestSeedSkeleton:
     def test_seed_pk_is_deterministic(self, demo_app):
         from system.services.module_scaffold import seed_pk
 
+        # 与 xadmin-client/scripts/gen-module.mjs 同算法 / 同命名空间向量
+        assert seed_pk("system.menu", "crm", "CrmCustomer") == "ef08df14-8aed-59f0-899b-8c20c34e907b"
+        assert seed_pk("system.menumeta", "crm", "CrmCustomer") == "bb406507-cd93-5153-9593-17415e53586e"
         run_generate("my_biz", "--app", "demo", "--menu", "MyBizPage", "--with-seeds")
         menu = json.loads((demo_app / "seeds/menu.json").read_text(encoding="utf-8"))
         assert menu[0]["pk"] == seed_pk("system.menu", "demo", "MyBizPage")

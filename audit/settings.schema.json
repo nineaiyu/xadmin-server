@@ -10,7 +10,8 @@
       "secret": false,
       "requiresRestart": false,
       "env": "LOGIN_LOG_RETENTION_DAYS",
-      "module": "core_log"
+      "module": "core_log",
+      "dottedKey": "audit.core_log.login_log_retention_days"
     },
     {
       "key": "OPERATION_LOG_ERROR_RETENTION_DAYS",
@@ -21,7 +22,8 @@
       "secret": false,
       "requiresRestart": false,
       "env": "OPERATION_LOG_ERROR_RETENTION_DAYS",
-      "module": "core_log"
+      "module": "core_log",
+      "dottedKey": "audit.core_log.operation_log_error_retention_days"
     },
     {
       "key": "OPERATION_LOG_FIELD_MAX",
@@ -32,7 +34,8 @@
       "secret": false,
       "requiresRestart": false,
       "env": "OPERATION_LOG_FIELD_MAX",
-      "module": "core_log"
+      "module": "core_log",
+      "dottedKey": "audit.core_log.operation_log_field_max"
     },
     {
       "key": "OPERATION_LOG_RETENTION_DAYS",
@@ -43,7 +46,8 @@
       "secret": false,
       "requiresRestart": false,
       "env": "OPERATION_LOG_RETENTION_DAYS",
-      "module": "core_log"
+      "module": "core_log",
+      "dottedKey": "audit.core_log.operation_log_retention_days"
     }
   ]
 }

@@ -13,7 +13,11 @@
   （``XADM-PKG-202`` 在包注册表校验中保留给「模块 id 重复」，避免同码异义）；
 - ``XADM-PKG-203``：``requires`` 格式非法、依赖缺失或版本约束不满足；
 - ``XADM-PKG-206`` / ``XADM-PKG-103``：``host`` / ``sdk.backend`` 兼容区间不满足或非法；
-- ``XADM-PKG-207``：package 依赖存在环（环上包从 ``order`` 中剥离，环路径记入问题）。
+- ``XADM-PKG-213``：package 依赖存在环（环上包从 ``order`` 中剥离，环路径记入问题）；
+  ``XADM-PKG-207`` 保留给模块级依赖环（见包注册表校验）。
+
+问题码常量与包注册表校验统一来自
+``common.core.package.issue_codes``（单一事实源）。
 
 排序结果确定：无依赖冲突时按 package id 升序（Kahn 算法 + 最小堆）；存在问题时
 ``DependencyResolution.ok`` 为 ``False``，``missing`` / ``cycles`` 给出结构化摘要。
@@ -37,18 +41,20 @@ from common.core.package import (
     PackageManifestError,
     load_package_manifest,
 )
+from common.core.package.dependency_graph import find_dependency_cycles
+from common.core.package.issue_codes import CODE_COMPATIBILITY as CODE_COMPATIBILITY
+from common.core.package.issue_codes import CODE_DEPENDENCY as CODE_DEPENDENCY
+from common.core.package.issue_codes import CODE_DUPLICATE_APP as CODE_DUPLICATE_APP
+from common.core.package.issue_codes import CODE_DUPLICATE_PACKAGE as CODE_DUPLICATE_PACKAGE
+from common.core.package.issue_codes import CODE_INVALID_CONSTRAINT as CODE_INVALID_CONSTRAINT
+from common.core.package.issue_codes import CODE_MANIFEST as CODE_MANIFEST
+from common.core.package.issue_codes import CODE_PACKAGE_CYCLE
 
 _MANIFEST_INPUT = (PackageManifest, Mapping, str, Path)
 _REQUIRES_PATTERN = re.compile(r"^(?P<id>[a-z][a-z0-9_-]*)\s*(?P<specifier>.*)$")
 
-#: 问题码常量（与统一包校验口径一致）
-CODE_DUPLICATE_PACKAGE = "XADM-PKG-201"
-CODE_DUPLICATE_APP = "XADM-PKG-208"
-CODE_DEPENDENCY = "XADM-PKG-203"
-CODE_INVALID_CONSTRAINT = "XADM-PKG-103"
-CODE_COMPATIBILITY = "XADM-PKG-206"
-CODE_CYCLE = "XADM-PKG-207"
-CODE_MANIFEST = "XADM-PKG-101"
+#: package 依赖环问题码（兼容既有导出名；模块依赖环仍为 ``XADM-PKG-207``）
+CODE_CYCLE = CODE_PACKAGE_CYCLE
 
 
 @dataclass(frozen=True)
@@ -223,35 +229,6 @@ def _parse_requires(
     return edges
 
 
-def _find_cycles(requires: Mapping[str, list[str]], nodes: set[str]) -> list[tuple[str, ...]]:
-    color: dict[str, int] = {node: 0 for node in nodes}
-    stack: list[str] = []
-    cycles: list[tuple[str, ...]] = []
-    seen: set[frozenset[str]] = set()
-
-    def visit(node: str) -> None:
-        color[node] = 1
-        stack.append(node)
-        for dep in requires.get(node, ()):
-            if dep not in color:
-                continue
-            if color[dep] == 0:
-                visit(dep)
-            elif color[dep] == 1:
-                cycle = tuple(stack[stack.index(dep) :])
-                key = frozenset(cycle)
-                if key not in seen:
-                    seen.add(key)
-                    cycles.append(cycle)
-        stack.pop()
-        color[node] = 2
-
-    for node in sorted(nodes):
-        if color[node] == 0:
-            visit(node)
-    return cycles
-
-
 def _topological_order(
     by_id: Mapping[str, PackageManifest], requires: Mapping[str, list[str]]
 ) -> tuple[list[str], set[str]]:
@@ -328,7 +305,7 @@ def resolve_plugin_order(
 
     _check_apps([by_id[package_id] for package_id in sorted(by_id)], add)
     ordered, remaining = _topological_order(by_id, requires_by_pkg)
-    cycles = _find_cycles(requires_by_pkg, remaining) if remaining else []
+    cycles = find_dependency_cycles(requires_by_pkg, remaining) if remaining else []
     for cycle in cycles:
         rendered = " -> ".join((*cycle, cycle[0]))
         add(CODE_CYCLE, f"package 依赖存在环：{rendered}", cycle[0])

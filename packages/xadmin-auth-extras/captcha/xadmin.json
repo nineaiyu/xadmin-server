@@ -27,7 +27,6 @@
     "order": 120
   },
   "frontend": {
-    "package": "@xadmin-io/captcha-ui",
     "mode": "bundled",
     "i18n": "",
     "contributions": "",

@@ -62,10 +62,12 @@ def test_dev_up_dry_run_json_plans_steps_and_generates_workspace(tmp_path, monke
     assert payload["port"] == 8896
     assert payload["host"] == "0.0.0.0"
     assert payload["with_demo"] is False
+    assert payload["warnings"]
+    assert any("--isolated-db" in item and "当前数据库" in item for item in payload["warnings"])
     assert [step["name"] for step in payload["steps"]] == ["workspace", "migrate", "load_init_json", "serve"]
     assert payload["steps"][0]["status"] == "created"
     assert all(step["status"] == "planned" for step in payload["steps"][1:])
-    assert payload["next_steps"]
+    assert any("xadmin dev up" in step for step in payload["next_steps"])
     assert calls == {"command": 0, "spawn": 0}
     assert stderr == ""
     assert (root / "config.yml").is_file()
@@ -141,8 +143,8 @@ def test_dev_up_workspace_path_is_file_returns_one(tmp_path):
     assert code == 1
     payload = json.loads(stdout)
     assert payload["ok"] is False
-    assert payload["problems"][0]["code"] == "XADM-PKG-409"
-    assert "XADM-PKG-409" in stderr
+    assert payload["problems"][0]["code"] == "XADM-PKG-429"
+    assert "XADM-PKG-429" in stderr
 
 
 def test_dev_up_no_serve_with_demo_runs_commands_in_order(tmp_path, monkeypatch):
@@ -210,7 +212,7 @@ def test_dev_up_step_failure_returns_one_and_skips_following_steps(tmp_path, mon
     assert code == 1
     payload = json.loads(stdout)
     assert payload["ok"] is False
-    assert payload["problems"][0]["code"] == "XADM-PKG-409"
+    assert payload["problems"][0]["code"] == "XADM-PKG-435"
     assert "boom" in payload["problems"][0]["message"]
     assert calls == ["migrate", "load_init_json"]
     statuses = {step["name"]: step["status"] for step in payload["steps"]}
@@ -221,7 +223,7 @@ def test_dev_up_step_failure_returns_one_and_skips_following_steps(tmp_path, mon
         "seed_demo_all": "skipped",
         "serve": "skipped",
     }
-    assert "XADM-PKG-409" in stderr
+    assert "XADM-PKG-435" in stderr
 
 
 def test_dev_up_serve_spawns_host_with_env_and_terminates_on_interrupt(tmp_path, monkeypatch):
@@ -325,13 +327,13 @@ def test_dev_up_serve_missing_manage_py_reports_problem(tmp_path, monkeypatch):
     assert code == 1
     payload = json.loads(stdout)
     assert payload["ok"] is False
-    assert payload["problems"][0]["code"] == "XADM-PKG-409"
+    assert payload["problems"][0]["code"] == "XADM-PKG-432"
     assert "manage.py" in payload["problems"][0]["message"]
     assert "runserver" in payload["problems"][0]["message"]
     assert spawn_calls == []
     statuses = {step["name"]: step["status"] for step in payload["steps"]}
     assert statuses["serve"] == "error"
-    assert "XADM-PKG-409" in stderr
+    assert "XADM-PKG-432" in stderr
 
 
 def test_dev_up_no_serve_human_output(tmp_path, monkeypatch):
@@ -344,6 +346,7 @@ def test_dev_up_no_serve_human_output(tmp_path, monkeypatch):
     assert "[xadmin dev up]" in stdout
     assert "migrate：ok" in stdout
     assert "初始化完成" in stdout
+    assert "警告：未指定 --isolated-db" in stdout
     assert "演示账号：admin/admin123" in stdout
     assert "下一步启动：" in stdout
     assert "下一步：" in stdout

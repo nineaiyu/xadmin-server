@@ -186,3 +186,15 @@ def test_wheel_installs_into_isolated_venv_offline(built_wheel, tmp_path):
     )
     assert probe.returncode == 0, probe.stderr
     assert f"xadmin={EXPECTED_SCRIPT}" in probe.stdout.strip().splitlines()[-1]
+
+
+def test_cli_package_version_comes_from_distribution_metadata():
+    import importlib.metadata
+    import tomllib
+
+    import xadmin_cli
+
+    declared = tomllib.loads(CLI_PYPROJECT.read_text(encoding="utf-8"))["project"]["version"]
+    installed = importlib.metadata.version("xadmin-cli")
+    assert declared == installed
+    assert xadmin_cli.__version__ == installed

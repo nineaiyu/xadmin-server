@@ -161,7 +161,7 @@ KERNEL_SETTINGS: dict[str, KernelSetting] = {
         "str",
         "平台版本号（包清单 host 兼容性校验；空 = 跳过版本区间比对并告警）",
         default="",
-        consumers=("core/package/manifest.py",),
+        consumers=("core/package/manifest_fields.py",),
     ),
     "DATA_DIR": KS(
         "str",
@@ -355,14 +355,24 @@ KERNEL_SETTINGS: dict[str, KernelSetting] = {
         "bool",
         "调试模式（媒体文件直出、开发态分支）",
         default=False,
-        consumers=("base/decorators.py", "management/commands/services/services/flower.py", "utils/media.py"),
+        consumers=(
+            "base/decorators.py",
+            "core/plugin/loose_policy_warning.py",
+            "management/commands/services/services/flower.py",
+            "utils/media.py",
+        ),
         framework=True,
     ),
     "DEBUG_DEV": KS(
         "bool",
         "开发态增强开关（额外诊断输出/演示能力）",
         default=False,
-        consumers=("base/decorators.py", "core/response/exception.py", "signal_handlers.py"),
+        consumers=(
+            "base/decorators.py",
+            "core/plugin/loose_policy_warning.py",
+            "core/response/exception.py",
+            "signal_handlers.py",
+        ),
     ),
     "API_LOG_ENABLE": KS(
         "bool",

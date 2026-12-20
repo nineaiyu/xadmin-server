@@ -1,6 +1,11 @@
 #!/usr/bin/env python
 # -*- coding:utf-8 -*-
-"""``xadmin distro plan / build / verify``：Distro 锁规划、写出与漂移校验（不访问数据库）。"""
+"""``xadmin distro plan / build / verify / apply``：Distro 锁规划、写出、漂移校验与消费端.
+
+问题码：输出已存在 ``XADM-PKG-421``（与 ``package build`` / ``adopt`` 同语义）、
+锁文件非法 ``XADM-PKG-406``、锁漂移 / 运行期不一致 ``XADM-PKG-438``、模块组合非法 ``XADM-PKG-103``、
+消费端缺制品 ``XADM-PKG-401``。
+"""
 
 from __future__ import annotations
 
@@ -15,6 +20,7 @@ from common.core.modules import DEFAULT_PRESET, preview_modules
 from common.core.package import Problem, discover_package_records, host_version
 from common.plugin_sdk import PLUGIN_SDK_VERSION
 
+from .distro_apply import run_apply
 from .distro_bundle import export_bundle, inspect_bundle
 from .distro_lock import (
     build_lock_dto,
@@ -24,6 +30,7 @@ from .distro_lock import (
     select_official_packages,
     validate_lock_payload,
 )
+from .distro_runtime import reconcile_runtime
 from .output import CliResult, format_problem, format_table, problem_to_dict, problems_to_error_lines
 
 
@@ -85,14 +92,26 @@ def _plan_lines(lock: dict[str, Any], title: str = "[xadmin distro plan]") -> li
     return lines
 
 
-def _verify_lines(lock: dict[str, Any], raw_path: str) -> list[str]:
+def _verify_lines(
+    lock: dict[str, Any],
+    raw_path: str,
+    *,
+    runtime_dir: str = "",
+    runtime_info: dict[str, Any] | None = None,
+) -> list[str]:
     modules = lock["modules"]
-    return [
+    lines = [
         f"[xadmin distro verify] {raw_path}：通过",
         f"preset={lock['preset']} host={lock['hostVersion'] or '-'}",
         f"模块：启用 {len(modules['enabled'])} 个，停用 {len(modules['disabled'])} 个",
         f"包：{len(lock['packages'])} 个（与当前清单一致）",
     ]
+    if runtime_dir and runtime_info is not None:
+        lines.append(
+            f"运行时根：{runtime_dir}（{runtime_info.get('enabled_source')} 启用 {len(runtime_info.get('enabled_packages') or [])} 个包；"
+            f"模块 {len(runtime_info.get('modules_enabled') or [])} 个，与锁一致）"
+        )
+    return lines
 
 
 def run_plan(options: dict[str, Any]) -> CliResult:
@@ -134,7 +153,7 @@ def run_build(options: dict[str, Any]) -> CliResult:
     target = Path(output)
     if target.exists() and not bool(options.get("force")):
         problem = Problem(
-            code="XADM-PKG-404",
+            code="XADM-PKG-421",
             message=f"锁文件已存在：{target}（使用 --force 覆盖）",
             path=str(target),
         )
@@ -181,13 +200,9 @@ def _read_lock(lock_path: Path) -> tuple[dict[str, Any] | None, list[Problem]]:
     return data, []
 
 
-def run_verify(options: dict[str, Any]) -> CliResult:
-    """``xadmin distro verify <lock_path>``：按锁内配置重算并对比漂移。"""
+def lock_drift_problems(lock: dict[str, Any], raw_path: str) -> tuple[list[str], list[Problem]]:
+    """按锁内配置重算并与当前清单比对，返回 ``(drift_lines, problems)``（verify / apply 共用）。"""
 
-    raw_path = str(options.get("lock_path") or "")
-    lock, problems = _read_lock(Path(raw_path))
-    if lock is None:
-        return _verify_failure(None, [], problems)
     overrides = lock.get("overrides") or {}
     expected, compute_problems = _compute_lock(
         {
@@ -198,22 +213,52 @@ def run_verify(options: dict[str, Any]) -> CliResult:
         }
     )
     if compute_problems or expected is None:
-        return _verify_failure(lock, [], compute_problems)
+        return [], compute_problems
     drift = lock_drift(lock, expected)
-    if drift:
-        problem = Problem(
-            code="XADM-PKG-405",
-            message=(
-                f"锁文件与当前清单/模块集合漂移（{len(drift)} 项）；"
-                f"请重新执行 python manage.py xadmin distro build --output {raw_path} --force"
-            ),
-            path=raw_path,
-        )
-        return _verify_failure(lock, drift, [problem])
-    payload = {"ok": True, "lock": lock, "drift": [], "problems": []}
+    if not drift:
+        return [], []
+    problem = Problem(
+        code="XADM-PKG-438",
+        message=(
+            f"锁文件与当前清单/模块集合漂移（{len(drift)} 项）；"
+            f"请重新执行 python manage.py xadmin distro build --output {raw_path} --force"
+        ),
+        path=raw_path,
+    )
+    return drift, [problem]
+
+
+def run_verify(options: dict[str, Any]) -> CliResult:
+    """``xadmin distro verify <lock_path> [--runtime-dir <dir>]``：按锁内配置重算并对比漂移."""
+
+    raw_path = str(options.get("lock_path") or "")
+    lock, problems = _read_lock(Path(raw_path))
+    if lock is None:
+        return _verify_failure(None, [], problems)
+    drift, drift_problems = lock_drift_problems(lock, raw_path)
+    if drift_problems:
+        return _verify_failure(lock, drift, drift_problems)
+    runtime_dir = str(options.get("runtime_dir") or "").strip()
+    runtime_info: dict[str, Any] | None = None
+    if runtime_dir:
+        runtime_info, runtime_drift = reconcile_runtime(lock, runtime_dir)
+        if runtime_drift:
+            problem = Problem(
+                code="XADM-PKG-438",
+                message=f"锁与运行时根 / 生效模块漂移（{len(runtime_drift)} 项）；请对齐运行时根或重新生成锁",
+                path=runtime_dir,
+            )
+            result = _verify_failure(lock, runtime_drift, [problem])
+            result.payload["runtime_dir"] = runtime_dir
+            result.payload["runtime"] = runtime_info
+            return result
+    payload: dict[str, Any] = {"ok": True, "lock": lock, "drift": [], "problems": []}
+    if runtime_info is not None:
+        payload["runtime_dir"] = runtime_dir
+        payload["runtime"] = runtime_info
     result = CliResult(payload=payload)
     if not options.get("json_output"):
-        result.lines.extend(_verify_lines(lock, raw_path))
+        result.lines.extend(_verify_lines(lock, raw_path, runtime_dir=runtime_dir, runtime_info=runtime_info))
     return result
 
 
@@ -226,6 +271,7 @@ def _export_lines(payload: dict[str, Any]) -> list[str]:
     ]
     lines.extend(f"    - {path}" for path in payload.get("files") or [])
     lines.append(f"制品：{len(payload.get('artifacts') or [])} 个")
+    lines.extend(f"  告警：{warning}" for warning in payload.get("warnings") or [])
     return lines
 
 
@@ -306,6 +352,7 @@ _HANDLERS: dict[str, Callable[[dict[str, Any]], CliResult]] = {
     "verify": run_verify,
     "export": run_export,
     "inspect": run_inspect,
+    "apply": run_apply,
 }
 
 

@@ -8,6 +8,13 @@ CLI 实现位于 ``xadmin-devtools``（``devtools.services.xadmin_cli``）；本
 
 from __future__ import annotations
 
+from importlib import metadata
+
+# 发布脚本按字面量读取版本事实源；运行时以分发元数据为准，源码树未安装时回落下值。
 __version__ = "1.0.0"
+try:
+    __version__ = metadata.version("xadmin-cli")
+except metadata.PackageNotFoundError:
+    pass
 
 __all__ = ["__version__"]

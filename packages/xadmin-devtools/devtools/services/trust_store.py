@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import json
 import os
 from collections.abc import Mapping
 from pathlib import Path
@@ -229,13 +230,76 @@ def load_ed25519_public(path: Path) -> Ed25519PublicKey:
     return key
 
 
-def decode_signature(raw: bytes) -> bytes:
-    """解码 ``signature.ed25519``（base64 文本）为原始签名字节."""
+def key_id_from_path(path: Path) -> str:
+    """按私钥 / 公钥文件名推导 keyId（去掉常见密钥后缀，与前端 ``xadmin-ext`` 约定一致）."""
+
+    name = Path(path).name
+    stripped = True
+    while stripped:
+        stripped = False
+        lowered = name.lower()
+        for suffix in (".priv", ".pem", ".key", ".raw"):
+            if lowered.endswith(suffix) and len(name) > len(suffix):
+                name = name[: -len(suffix)]
+                stripped = True
+                break
+    return name
+
+
+def encode_signature_envelope(signature: bytes, key_id: str | None) -> bytes:
+    """把 Ed25519 裸签名封装为带 ``keyId`` 的 JSON（``signature.ed25519`` 新格式）."""
+
+    payload: dict[str, str] = {
+        "algorithm": "ed25519",
+        "signature": base64.b64encode(signature).decode("ascii"),
+    }
+    if key_id:
+        payload["keyId"] = key_id
+    return (json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")) + "\n").encode("utf-8")
+
+
+def decode_signature_payload(raw: bytes) -> tuple[bytes, str | None]:
+    """解码 ``signature.ed25519``：新格式 JSON 封装返回 ``(签名, keyId)``；旧裸 base64 兼容返回 ``(签名, None)``."""
 
     try:
-        return base64.b64decode(raw.decode("utf-8").strip(), validate=True)
-    except (UnicodeDecodeError, ValueError, binascii.Error) as exc:
+        text = raw.decode("utf-8").strip()
+    except UnicodeDecodeError as exc:
+        raise ArchiveKeyError(f"签名内容不是合法 UTF-8：{exc}") from exc
+    if not text:
+        raise ArchiveKeyError("签名内容为空")
+    if text.startswith("{"):
+        try:
+            data = json.loads(text)
+        except ValueError as exc:
+            raise ArchiveKeyError(f"签名封装 JSON 解析失败：{exc}") from exc
+        if not isinstance(data, dict) or data.get("algorithm") != "ed25519":
+            raise ArchiveKeyError("签名封装非法：algorithm 必须为 ed25519")
+        key_id_raw = data.get("keyId")
+        key_id = key_id_raw.strip() if isinstance(key_id_raw, str) and key_id_raw.strip() else None
+        value = data.get("signature")
+        if not isinstance(value, str) or not value:
+            raise ArchiveKeyError("签名封装缺少 signature 字段")
+        try:
+            signature = base64.b64decode(value, validate=True)
+        except (ValueError, binascii.Error) as exc:
+            raise ArchiveKeyError(f"签名封装 base64 解析失败：{exc}") from exc
+        if not signature:
+            raise ArchiveKeyError("签名内容为空")
+        return signature, key_id
+    try:
+        signature = base64.b64decode(text, validate=True)
+    except (ValueError, binascii.Error) as exc:
         raise ArchiveKeyError(f"签名 base64 解析失败：{exc}") from exc
+    if not signature:
+        raise ArchiveKeyError("签名内容为空")
+    return signature, None
+
+
+def decode_signature(raw: bytes) -> bytes:
+    """解码 ``signature.ed25519`` 为原始签名字节（兼容旧裸 base64 与新 JSON 封装）."""
+
+    signature, _key_id = decode_signature_payload(raw)
+    return signature
 
 
 def _problem_403(message: str, *, package: str = "", path: str = "") -> tuple[bool, Problem]:
@@ -269,37 +333,61 @@ def verify_signature(
     trusted_keys: Mapping[str, Ed25519PublicKey] | None = None,
     archive: str = "",
     package: str = "",
-) -> tuple[bool, Problem | None]:
-    """校验归档签名：``key_path`` 优先，否则逐一尝试 ``trusted_keys`` 中的公钥."""
+) -> tuple[bool, Problem | None, str | None]:
+    """校验归档签名：``key_path`` 优先，否则按封装 ``keyId`` 命中可信公钥（旧裸签名兼容遍历）.
+
+    返回 ``(ok, problem, signer_key_id)``；``signer_key_id`` 为签名封装里的 ``keyId``，
+    旧裸签名（无 ``keyId``）返回 ``None``。
+    """
 
     try:
-        raw_signature = decode_signature(signature_raw)
+        raw_signature, signer_key_id = decode_signature_payload(signature_raw)
     except ArchiveKeyError as exc:
-        return _problem_403(str(exc), package=package, path=archive)
+        return _problem_403(str(exc), package=package, path=archive) + (None,)
     if key_path is not None:
         try:
             public_key = load_ed25519_public(Path(key_path))
         except ArchiveKeyError as exc:
-            return _problem_403(str(exc), package=package, path=str(key_path))
-        return _verify_with_key(public_key, raw_signature, checksums, package=package, path=str(key_path))
+            return _problem_403(str(exc), package=package, path=str(key_path)) + (None,)
+        ok, problem = _verify_with_key(
+            public_key, raw_signature, checksums, package=package, path=str(key_path), key_id=signer_key_id or ""
+        )
+        return ok, problem, signer_key_id if ok else None
     keys = dict(trusted_keys or {})
     if not keys:
         return _problem_403(
             "归档包含签名，必须通过 --key 提供 Ed25519 公钥或配置可信公钥目录",
             package=package,
             path=archive,
+        ) + (None,)
+    if signer_key_id:
+        matched_key = keys.get(signer_key_id)
+        if matched_key is None:
+            return _problem_403(
+                f"Ed25519 签名校验失败：可信公钥目录中没有 keyId={signer_key_id} 对应的公钥"
+                f"（可用：{', '.join(sorted(keys))}）",
+                package=package,
+                path=archive,
+            ) + (None,)
+        ok, problem = _verify_with_key(
+            matched_key, raw_signature, checksums, package=package, path=archive, key_id=signer_key_id
         )
+        return ok, problem, signer_key_id if ok else None
+    matched_key_id: str | None = None
     for key_id in sorted(keys):
         ok, _problem = _verify_with_key(
             keys[key_id], raw_signature, checksums, package=package, path=archive, key_id=key_id
         )
         if ok:
-            return True, None
+            matched_key_id = key_id
+            break
+    if matched_key_id is not None:
+        return True, None, None
     return _problem_403(
         "Ed25519 签名校验失败：可信公钥目录中没有匹配的公钥（keyId=" + ", ".join(sorted(keys)) + "）",
         package=package,
         path=archive,
-    )
+    ) + (None,)
 
 
 def verify_archive_with_trust(

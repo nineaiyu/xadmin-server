@@ -6,6 +6,9 @@
 - ``revoke``：撤销已授权限；
 - ``grants``：只读列出该包当前全部显式授权；
 - 未托管包统一返回 ``XADM-PKG-301``，权限名校验失败返回 ``XADM-PKG-103``。
+
+授权 / 撤销只写 DB 控制面（推进权限代次）：运行中的服务由 watcher 轮询发现后代次并热重载
+受影响的插件（不重复 ``on_activate``），CLI 进程不直接改动运行中的服务。
 """
 
 from __future__ import annotations
@@ -13,7 +16,7 @@ from __future__ import annotations
 from typing import Any
 
 from common.core.package import Problem
-from devtools.services.plugin_runtime_control import (
+from devtools.services.plugin_control_plane import (
     get_installation,
     grant_permissions,
     list_grants,
@@ -22,6 +25,7 @@ from devtools.services.plugin_runtime_control import (
 )
 
 from .output import CliResult, format_problem, format_table, problem_to_dict
+from .runtime import SERVER_APPLY_NEXT_POLL, SERVER_APPLY_NOTE
 
 
 def _failure(action: str, package_id: str, problem: Problem) -> CliResult:
@@ -78,7 +82,7 @@ def _ensure_managed(action: str, package_id: str) -> CliResult | None:
 def _mutation_problem(package_id: str, exc: Exception) -> Problem:
     if isinstance(exc, ValueError):
         return Problem(code="XADM-PKG-103", message=f"权限校验失败：{exc}", package=package_id)
-    return Problem(code="XADM-PKG-409", message=f"授权记录写入失败：{exc}", package=package_id)
+    return Problem(code="XADM-PKG-424", message=f"授权记录写入失败：{exc}", package=package_id)
 
 
 def _requested_permissions(options: dict[str, Any]) -> list[str]:
@@ -104,11 +108,13 @@ def run_grant(options: dict[str, Any]) -> CliResult:
     except Exception as exc:  # noqa: BLE001 权限校验 / 写入异常转结构化失败
         return _failure("grant", package_id, _mutation_problem(package_id, exc))
     payload = _success_payload("grant", package_id, permissions, grants)
+    payload["server_apply"] = SERVER_APPLY_NEXT_POLL
     result = CliResult(payload=payload)
     if not options.get("json_output"):
         result.lines.append(f"[xadmin package grant] {package_id}：已授权 {len(grants)} 项")
         if grants:
             result.lines.append(_grants_table(grants))
+        result.lines.append(SERVER_APPLY_NOTE)
     return result
 
 
@@ -123,11 +129,13 @@ def run_revoke(options: dict[str, Any]) -> CliResult:
     except Exception as exc:  # noqa: BLE001 权限校验 / 写入异常转结构化失败
         return _failure("revoke", package_id, _mutation_problem(package_id, exc))
     payload = _success_payload("revoke", package_id, permissions, grants)
+    payload["server_apply"] = SERVER_APPLY_NEXT_POLL
     result = CliResult(payload=payload)
     if not options.get("json_output"):
         result.lines.append(f"[xadmin package revoke] {package_id}：剩余授权 {len(grants)} 项")
         if grants:
             result.lines.append(_grants_table(grants))
+        result.lines.append(SERVER_APPLY_NOTE)
     return result
 
 

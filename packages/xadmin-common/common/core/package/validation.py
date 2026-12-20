@@ -12,6 +12,15 @@ from typing import TYPE_CHECKING
 from packaging.specifiers import InvalidSpecifier, SpecifierSet
 from packaging.version import InvalidVersion, Version
 
+from .dependency_graph import find_dependency_cycles
+from .issue_codes import (
+    CODE_DEPENDENCY,
+    CODE_DUPLICATE_MODULE,
+    CODE_DUPLICATE_PACKAGE,
+    CODE_MISSING_MODULE,
+    CODE_MODULE_CYCLE,
+    CODE_PACKAGE_CYCLE,
+)
 from .manifest import host_version as package_host_version
 from .manifest import validate_package_manifest
 from .models import PackageManifest
@@ -22,10 +31,27 @@ if TYPE_CHECKING:
 _REQUIRES_PATTERN = re.compile(r"^(?P<id>[a-z][a-z0-9_-]*)\s*(?P<specifier>.*)$")
 
 
-def _problem(code: str, message: str, package: str = "", module: str = "", path: str = "") -> Problem:
+def _problem(
+    code: str,
+    message: str,
+    package: str = "",
+    module: str = "",
+    path: str = "",
+    *,
+    related_path: str = "",
+    severity: str = "error",
+) -> Problem:
     from .registry import Problem
 
-    return Problem(code=code, message=message, package=package, module=module, path=path)
+    return Problem(
+        code=code,
+        message=message,
+        package=package,
+        module=module,
+        path=path,
+        severity=severity,
+        related_path=related_path,
+    )
 
 
 def _sdk_backend_version() -> str:
@@ -56,11 +82,39 @@ def _check_package_duplicates(records: Sequence[PackageRecord]) -> list[Problem]
         if package_id not in seen:
             seen[package_id] = record
             continue
+        first = seen[package_id]
+        first_path = first.manifest_path or first.source
+        duplicate_path = record.manifest_path or record.source
         problems.append(
             _problem(
-                "XADM-PKG-201",
-                f"package id 重复：{package_id}（来源 {record.source}）",
+                CODE_DUPLICATE_PACKAGE,
+                f"package id 重复：{package_id}（先出现：{first_path}；被拒：{duplicate_path}）",
                 package=package_id,
+                path=record.manifest_path or duplicate_path,
+                related_path=first.manifest_path or first_path,
+            )
+        )
+    return problems
+
+
+def _check_frontend_package_duplicates(records: Sequence[PackageRecord]) -> list[Problem]:
+    """可选 ``frontend.package`` 非空时跨包唯一（缺省字段不参与）。"""
+
+    problems: list[Problem] = []
+    seen: dict[str, PackageRecord] = {}
+    for record in records:
+        name = (record.manifest.frontend.package or "").strip()
+        if not name:
+            continue
+        first = seen.get(name)
+        if first is None:
+            seen[name] = record
+            continue
+        problems.append(
+            _problem(
+                CODE_DUPLICATE_PACKAGE,
+                f"前端包名 frontend.package 重复：{name}（已由包 {first.manifest.id} 声明）",
+                package=record.manifest.id,
                 path=record.manifest_path,
             )
         )
@@ -78,7 +132,7 @@ def _check_module_duplicates(records: Sequence[PackageRecord]) -> list[Problem]:
                 continue
             problems.append(
                 _problem(
-                    "XADM-PKG-202",
+                    CODE_DUPLICATE_MODULE,
                     f"模块 id 重复：{module.id}（已由包 {first.manifest.id} 声明）",
                     package=record.manifest.id,
                     module=module.id,
@@ -117,7 +171,7 @@ def _check_package_requires(records: Sequence[PackageRecord]) -> list[Problem]:
             if not match:
                 problems.append(
                     _problem(
-                        "XADM-PKG-203",
+                        CODE_DEPENDENCY,
                         f"requires 项 {raw!r} 格式非法（应为 包id 或 包id+版本约束）",
                         package=manifest.id,
                         path=record.manifest_path,
@@ -130,7 +184,7 @@ def _check_package_requires(records: Sequence[PackageRecord]) -> list[Problem]:
             if target is None:
                 problems.append(
                     _problem(
-                        "XADM-PKG-203",
+                        CODE_DEPENDENCY,
                         f"package 依赖缺失：{dep_id}",
                         package=manifest.id,
                         path=record.manifest_path,
@@ -141,7 +195,7 @@ def _check_package_requires(records: Sequence[PackageRecord]) -> list[Problem]:
             if reason:
                 problems.append(
                     _problem(
-                        "XADM-PKG-203",
+                        CODE_DEPENDENCY,
                         f"package 依赖 {dep_id} 不满足：{reason}",
                         package=manifest.id,
                         path=record.manifest_path,
@@ -160,7 +214,7 @@ def _check_module_depends(records: Sequence[PackageRecord]) -> list[Problem]:
                     continue
                 problems.append(
                     _problem(
-                        "XADM-PKG-204",
+                        CODE_MISSING_MODULE,
                         f"模块 {module.id} 依赖的模块 {dep} 不存在",
                         package=record.manifest.id,
                         module=module.id,
@@ -226,7 +280,7 @@ def _check_module_cycles(records: Sequence[PackageRecord]) -> list[Problem]:
             record = owners[module_id]
             problems.append(
                 _problem(
-                    "XADM-PKG-207",
+                    CODE_MODULE_CYCLE,
                     f"模块依赖存在环：{rendered}",
                     package=record.manifest.id,
                     module=module_id,
@@ -236,18 +290,49 @@ def _check_module_cycles(records: Sequence[PackageRecord]) -> list[Problem]:
     return problems
 
 
+def _check_package_cycles(records: Sequence[PackageRecord]) -> list[Problem]:
+    """包级 ``requires`` 成环检测（复用 ``dependency_graph.find_dependency_cycles``）。"""
+    by_id: dict[str, PackageManifest] = {}
+    path_by_id: dict[str, str] = {}
+    for record in records:
+        if record.manifest.id not in by_id:
+            by_id[record.manifest.id] = record.manifest
+            path_by_id[record.manifest.id] = record.manifest_path
+    graph: dict[str, list[str]] = {package_id: [] for package_id in by_id}
+    for package_id, manifest in by_id.items():
+        for raw in manifest.requires:
+            text = raw.strip() if isinstance(raw, str) else ""
+            match = _REQUIRES_PATTERN.match(text)
+            if match and match.group("id") in by_id and match.group("id") not in graph[package_id]:
+                graph[package_id].append(match.group("id"))
+    problems: list[Problem] = []
+    for cycle in find_dependency_cycles(graph):
+        rendered = " -> ".join((*cycle, cycle[0]))
+        problems.append(
+            _problem(
+                CODE_PACKAGE_CYCLE,
+                f"package 依赖存在环：{rendered}",
+                package=cycle[0],
+                path=path_by_id.get(cycle[0], ""),
+            )
+        )
+    return problems
+
+
 def validate_package_registry(
     records: Sequence[PackageRecord],
     host_version: str = "",
     sdk_backend_version: str = "",
 ) -> list[Problem]:
-    """注册表级校验：清单字段 + id 冲突 + 依赖/契约解析 + 模块环检测。"""
+    """注册表级校验：清单字段 + id 冲突 + 依赖/契约解析 + 模块/包环检测。"""
 
     problems: list[Problem] = []
     problems.extend(_check_manifest_fields(records, host_version, sdk_backend_version))
     problems.extend(_check_package_duplicates(records))
+    problems.extend(_check_frontend_package_duplicates(records))
     problems.extend(_check_module_duplicates(records))
     problems.extend(_check_package_requires(records))
+    problems.extend(_check_package_cycles(records))
     problems.extend(_check_module_depends(records))
     problems.extend(_check_contracts(records))
     problems.extend(_check_module_cycles(records))

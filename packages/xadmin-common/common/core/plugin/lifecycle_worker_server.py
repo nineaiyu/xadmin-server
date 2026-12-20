@@ -7,11 +7,13 @@
 模块与模块级状态（跨回调状态保留），``call`` 仅限生命周期回调白名单，``invoke`` 调用入口
 模块导出的任意顶层可调用函数；单请求异常转为失败响应而不终止 worker。
 
-``load`` 时尽力施加 POSIX 资源限制（``memoryMb`` -> ``RLIMIT_AS``、``cpuSeconds`` ->
-``RLIMIT_CPU``，0 表示不设），把工作目录切到 ``moduleRoot`` 并把入口目录 / 插件根加入
-worker 自身导入搜索路径；同时向 ``sys.modules["xadmin_host"]`` 注入轻量宿主代理模块
-（仅依赖标准库），插件经它调用宿主能力（权限校验与注册均在宿主进程完成）。标准输出被
-重定向到 stderr 避免污染协议通道；插件禁止直接导入宿主模块（``common`` 与业务 app）。
+``load`` 时尽力施加 POSIX 资源限制（``memoryMb`` -> ``RLIMIT_AS``，0 表示不设；持久 worker
+不施加累计 ``RLIMIT_CPU``，单次调用由宿主墙钟超时约束），把工作目录切到 ``moduleRoot`` 并把
+入口目录 / 插件根追加到 worker 自身导入搜索路径（不遮蔽标准库）；同时向
+``sys.modules["xadmin_host"]`` 注入轻量宿主代理模块（仅依赖标准库），插件经它调用宿主能力
+（权限校验与注册均在宿主进程完成）。标准输出被重定向到 stderr 避免污染协议通道；插件禁止
+直接导入宿主模块（``common`` / ``server`` 按名拦截，宿主业务 app 按来源路径拦截，与
+``host_import_boundary.py`` 共享同一来源）。
 """
 
 from __future__ import annotations
@@ -25,9 +27,22 @@ import os
 import sys
 import threading
 import types
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
+
+try:  # 包导入（测试 / 宿主 import）
+    from . import host_import_boundary as _boundary
+    from .lifecycle_worker_host import build_host_module as _build_host_module
+except ImportError:  # 脚本执行（worker 以脚本路径直接拉起，不导入 common 包）
+    import host_import_boundary as _boundary  # type: ignore[no-redef]
+    from lifecycle_worker_host import build_host_module as _build_host_module  # type: ignore[no-redef]
+
+_BLOCKED_HOST_MODULES = _boundary.BLOCKED_HOST_MODULES
+HOST_BLOCKED_MODULES_ENV = _boundary.HOST_BLOCKED_MODULES_ENV
+HOST_BLOCKED_ROOTS_ENV = _boundary.HOST_BLOCKED_ROOTS_ENV
+_HostImportBlocker = _boundary.HostImportBlocker
+_append_search_dirs = _boundary.append_search_dirs
 
 _resource: Any
 try:  # POSIX 专有模块；Windows 等平台不存在，资源限制安静跳过
@@ -55,23 +70,25 @@ _HOST_CALL_LOCK = threading.Lock()
 _HOST_CALL_SEQ = itertools.count(1)
 
 
-def apply_limits(memory_mb: int, cpu_seconds: int) -> None:
-    """尽力施加 worker 进程资源硬限制（0 表示不设；``resource`` 不可用时静默跳过）。"""
+def apply_limits(memory_mb: int, cpu_seconds: int = 0) -> None:
+    """尽力施加 worker 进程资源硬限制（0 表示不设；``resource`` 不可用时静默跳过）.
+
+    持久 worker 是长驻进程，**不施加**累计 ``RLIMIT_CPU``（累计 CPU 配额会随时间杀死长驻
+    worker，单次调用改由宿主墙钟超时约束）；仅 ``memoryMb > 0`` 时施加 ``RLIMIT_AS``。
+    ``cpu_seconds`` 参数保留兼容但忽略。
+    """
 
     if _resource is None:
         return
-    limits: list[tuple[int, int]] = []
-    if memory_mb > 0:
-        limits.append((_resource.RLIMIT_AS, memory_mb * 1024 * 1024))
-    if cpu_seconds > 0:
-        limits.append((_resource.RLIMIT_CPU, cpu_seconds))
-    for kind, value in limits:
-        try:
-            _soft, hard = _resource.getrlimit(kind)
-            limit = value if hard == _resource.RLIM_INFINITY else min(value, hard)
-            _resource.setrlimit(kind, (limit, hard))
-        except (OSError, ValueError):
-            continue
+    if memory_mb <= 0:
+        return
+    try:
+        _soft, hard = _resource.getrlimit(_resource.RLIMIT_AS)
+        value = memory_mb * 1024 * 1024
+        limit = value if hard == _resource.RLIM_INFINITY else min(value, hard)
+        _resource.setrlimit(_resource.RLIMIT_AS, (limit, hard))
+    except (OSError, ValueError):
+        pass
 
 
 def _non_negative_int(value: Any, label: str) -> int:
@@ -92,46 +109,23 @@ def _optional_text(request: dict[str, Any], field: str) -> str | None:
 
 
 def _insert_search_dirs(dirs: list[str]) -> None:
-    ordered: list[str] = []
-    for entry in dirs:
-        if entry and entry not in ordered:
-            ordered.append(entry)
-    for entry in reversed(ordered):
-        if entry not in sys.path:
-            sys.path.insert(0, entry)
+    _append_search_dirs(dirs)
 
 
-#: 子进程插件禁止直接导入的宿主顶层模块（含 common 与业务 app）
-_BLOCKED_HOST_MODULES = frozenset(
-    {
-        "common",
-        "system",
-        "identity",
-        "file",
-        "audit",
-        "task",
-        "dataset",
-        "approval",
-        "ai",
-        "message",
-        "notifications",
-        "mfa",
-        "captcha",
-        "integrations",
-        "devtools",
-        "server",
-    }
-)
+def _take_env_list(name: str) -> list[str]:
+    raw = os.environ.pop(name, "")
+    if not raw:
+        return []
+    return [item for item in raw.split(os.pathsep) if item]
 
 
-class _HostImportBlocker:
-    """阻止子进程插件直接导入宿主模块（宿主能力统一经 ``xadmin_host`` 代理）。"""
-
-    def find_spec(self, fullname: str, path: Any = None, target: Any = None) -> Any:
-        top = fullname.split(".", 1)[0]
-        if top in _BLOCKED_HOST_MODULES:
-            raise ImportError(f"子进程插件禁止直接导入宿主模块 {fullname}；请使用 xadmin_host 宿主代理")
-        return None
+def _install_host_import_guard() -> None:
+    """安装宿主模块导入拦截器（读取并移除内部边界环境变量）。"""
+    modules = [item.strip() for item in _take_env_list(HOST_BLOCKED_MODULES_ENV) if item.strip()]
+    roots = _take_env_list(HOST_BLOCKED_ROOTS_ENV)
+    if any(isinstance(finder, _HostImportBlocker) for finder in sys.meta_path):
+        return
+    sys.meta_path.insert(0, _HostImportBlocker(modules, roots))
 
 
 def _require_text(value: Any, label: str) -> str:
@@ -185,130 +179,14 @@ def _host_call(method: str, params: dict[str, Any] | None = None) -> Any:
             raise RuntimeError(str(error) if error else f"宿主调用 {method} 失败")
 
 
-def _host_emit_event(name: str, payload: Any = None, version: str = "1") -> int:
-    """广播领域事件（宿主权限 ``event.publish``），返回成功投递的订阅方数量。"""
-
-    _require_text(name, "emit_event 的 name")
-    _require_text(version, "emit_event 的 version")
-    return int(_host_call("emit_event", {"name": name, "payload": payload, "version": version}))
-
-
-def _host_register_extension(
-    point_id: str,
-    contribution_id: str,
-    handler: str,
-    *,
-    priority: int = 0,
-    version: str = "1",
-    metadata: dict[str, Any] | None = None,
-    replace: bool = False,
-) -> Any:
-    """登记扩展点贡献（宿主权限 ``extension.register``；``handler`` 为入口模块顶层函数名）。"""
-
-    _require_text(point_id, "register_extension 的 point_id")
-    _require_text(contribution_id, "register_extension 的 contribution_id")
-    _require_text(handler, "register_extension 的 handler（入口模块顶层函数名）")
-    return _host_call(
-        "register_extension",
-        {
-            "point_id": point_id,
-            "contribution_id": contribution_id,
-            "handler": handler,
-            "priority": priority,
-            "version": version,
-            "metadata": metadata,
-            "replace": replace,
-        },
-    )
-
-
-def _host_provide_capability(
-    name: str,
-    provider: str,
-    *,
-    version: str = "1",
-    metadata: dict[str, Any] | None = None,
-    replace: bool = False,
-) -> Any:
-    """登记能力（宿主权限 ``capability.register``；``provider`` 为入口模块顶层函数名）。"""
-
-    _require_text(name, "provide_capability 的 name")
-    _require_text(provider, "provide_capability 的 provider（入口模块顶层函数名）")
-    return _host_call(
-        "provide_capability",
-        {
-            "name": name,
-            "provider": provider,
-            "version": version,
-            "metadata": metadata,
-            "replace": replace,
-        },
-    )
-
-
-def _host_get_config(key: str | None = None, default: Any = None) -> Any:
-    """读取插件配置摘要（宿主权限 ``settings.read``）；``key`` 指定时取对应字段或元数据项。"""
-
-    if key is not None and (not isinstance(key, str) or not key):
-        raise ValueError("get_config 的 key 必须是非空字符串或 None")
-    return _host_call("get_config", {"key": key, "default": default})
-
-
-def _host_register_menu(
-    menus: Any, contribution_id: str | None = None, priority: int = 0, replace: bool = False
-) -> Any:
-    """登记静态菜单节点贡献（宿主权限 ``extension.register``），返回贡献 id。"""
-
-    if not isinstance(menus, (Mapping, list, tuple)):
-        raise ValueError("register_menu 的 menus 必须是 JSON 对象或对象数组")
-    if contribution_id is not None:
-        _require_text(contribution_id, "register_menu 的 contribution_id")
-    normalized = dict(menus) if isinstance(menus, Mapping) else list(menus)
-    params = {"menus": normalized, "contribution_id": contribution_id, "priority": priority, "replace": replace}
-    return _host_call("register_menu", params)
-
-
-def _host_register_route(
-    pattern: str,
-    handler: str,
-    methods: list[str] | None = None,
-    name: str = "",
-    metadata: dict[str, Any] | None = None,
-    replace: bool = False,
-) -> Any:
-    """登记 runtime HTTP 路由（宿主权限 ``route.register``）；``handler`` 为入口模块顶层函数名。"""
-
-    _require_text(pattern, "register_route 的 pattern")
-    _require_text(handler, "register_route 的 handler（入口模块顶层函数名）")
-    normalized_methods = list(methods) if methods is not None else None
-    params = {
-        "pattern": pattern,
-        "handler": handler,
-        "methods": normalized_methods,
-        "name": name,
-        "metadata": metadata,
-        "replace": replace,
-    }
-    return _host_call("register_route", params)
-
-
 def _install_host_module() -> None:
-    """向 ``sys.modules`` 注入轻量宿主代理模块 ``xadmin_host``（仅标准库，不暴露宿主模块）。"""
+    """向 ``sys.modules`` 注入轻量宿主代理模块 ``xadmin_host``（仅标准库，不暴露宿主模块）."""
 
-    module = types.ModuleType("xadmin_host")
-    module.__doc__ = "xadmin 子进程插件的宿主 API 代理（由 worker 注入，所有调用经宿主权限校验）。"
-    module.__dict__.update(
-        {
-            "host_call": _host_call,
-            "emit_event": _host_emit_event,
-            "register_extension": _host_register_extension,
-            "provide_capability": _host_provide_capability,
-            "get_config": _host_get_config,
-            "register_menu": _host_register_menu,
-            "register_route": _host_register_route,
-        }
-    )
-    sys.modules["xadmin_host"] = module
+    def _call(method: str, params: dict[str, Any] | None = None) -> Any:
+        # 动态解析模块级 ``_host_call``，保持测试 monkeypatch 生效
+        return _host_call(method, params)
+
+    sys.modules["xadmin_host"] = _build_host_module(_call)
 
 
 def _load_module(request: dict[str, Any]) -> dict[str, Any]:
@@ -460,7 +338,7 @@ def main() -> int:
     _PROTO_OUT = proto_out
     sys.stdout = sys.stderr
     sys.stdin = io.StringIO("")
-    sys.meta_path.insert(0, _HostImportBlocker())
+    _install_host_import_guard()
     try:
         while True:
             raw_line = proto_in.readline()

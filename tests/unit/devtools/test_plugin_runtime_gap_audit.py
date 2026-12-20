@@ -452,3 +452,29 @@ def test_poll_once_skips_tree_scan_on_idle_watchdog_tick(tmp_path, monkeypatch):
     host._watcher.last_tick_event = True
     host._poll_once()
     assert calls == ["outbox", "scan", "outbox"]
+
+
+@pytest.mark.django_db
+def test_activation_retry_capped_at_max_attempts(tmp_path):
+    import math
+
+    from devtools.services.plugin_runtime_activation import MAX_ACTIVATION_ATTEMPTS
+
+    attempt = tmp_path / "attempt.count"
+    success = tmp_path / "success.count"
+    fail_flag = tmp_path / "never.flag"
+    write_plugin(tmp_path, "alpha", source=_flaky_source(attempt, success, fail_flag))
+    fail_flag.write_text("1", encoding="utf-8")
+    write_state(tmp_path, ["alpha"])
+    host = RuntimePluginHost(tmp_path, manager=_isolated_manager())
+
+    host._activation_failures[("alpha", 0)] = (MAX_ACTIVATION_ATTEMPTS - 1, time.monotonic() - 1.0)
+    host.sync()
+    key = ("alpha", 0)
+    failures, retry_at = host._activation_failures[key]
+    assert failures == MAX_ACTIVATION_ATTEMPTS
+    assert math.isinf(retry_at)
+    seen = attempt.read_text(encoding="utf-8")
+
+    host.sync()
+    assert attempt.read_text(encoding="utf-8") == seen

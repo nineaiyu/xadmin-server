@@ -378,7 +378,13 @@ def load_declared_seeds(
 
 
 class PluginStorage:
-    """插件 JSON 存储门面（绑定包标识与安全上下文，按权限校验读写）。"""
+    """插件 JSON 存储门面（绑定包标识与安全上下文，按权限校验读写）.
+
+    未显式注入 ``backend`` 的实例**每次操作解析进程级默认后端**（属性惰性解析），而不是在
+    创建时固定当时的后端：宿主可能在上下文创建之后才注册持久化后端（如 ``AppConfig.ready``
+    的启动接线），后注册的后端必须对已创建的实例生效，否则同一插件「何时被加载」决定它
+    是否持久化。显式注入 ``backend=`` 的实例始终使用注入的后端。
+    """
 
     def __init__(
         self,
@@ -389,7 +395,15 @@ class PluginStorage:
     ) -> None:
         self.package_id = str(package_id or "")
         self.security_context = security_context
-        self.backend = backend if backend is not None else get_storage_backend()
+        self._explicit_backend = backend
+
+    @property
+    def backend(self) -> StorageBackend:
+        """当前使用的存储后端：显式注入的后端，否则进程级默认后端（每次访问重新解析）。"""
+
+        if self._explicit_backend is not None:
+            return self._explicit_backend
+        return get_storage_backend()
 
     @contextmanager
     def _permission(self, permission: str) -> Iterator[None]:

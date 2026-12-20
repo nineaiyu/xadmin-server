@@ -32,7 +32,7 @@ SOURCES = {
     "MANIFEST_SCHEMA_VERSION": "common.core.package.manifest",
     "PackageManifest": "common.core.package.models",
     "load_package_manifest": "common.core.package.manifest",
-    "validate_package_manifest": "common.core.package.manifest",
+    "validate_package_manifest": "common.core.package.manifest_checks",
     "ContractEntry": "common.core.package.contracts",
     "ContractProvider": "common.core.package.contracts",
     "ContractRequirement": "common.core.package.contracts",
@@ -46,6 +46,7 @@ SOURCES = {
     "BaseModelSet": "common.core.modelset",
     "BaseModelSerializer": "common.core.serializers",
     "BaseFilterSet": "common.core.filter",
+    "AsyncJsonWebsocket": "common.core.ws.base",
     "DbAuditModel": "common.core.models",
     "DynamicPageNumber": "common.core.pagination",
     "shared_permissions": "common.core.permission_meta",
@@ -56,14 +57,12 @@ SOURCES = {
     "get_capability_record": "common.core.capability",
     "list_capabilities": "common.core.capability",
     "register_capability": "common.core.capability",
-    "reset_capabilities": "common.core.capability",
     "unregister_capability": "common.core.capability",
     "DomainEvent": "common.core.events",
     "EventHandlerRegistration": "common.core.events",
     "emit_event": "common.core.events",
     "list_event_handlers": "common.core.events",
     "register_event_handler": "common.core.events",
-    "reset_event_handlers": "common.core.events",
     "unregister_event_handler": "common.core.events",
     "register_as_period_task": "common.celery.decorator",
     "get_logger": "common.utils",
@@ -76,15 +75,16 @@ SOURCES = {
 _FRAMEWORK_SOURCES: dict[str, tuple[str, ...]] = {
     "common.core.plugin.container": (
         "ServiceLifetime",
-        "ServiceError",
-        "ServiceNotRegisteredError",
-        "CircularDependencyError",
-        "ServiceResolutionError",
         "ServiceDescriptor",
         "ServiceContainer",
         "ServiceScope",
         "get_container",
-        "reset_container",
+    ),
+    "common.core.plugin.service_errors": (
+        "ServiceError",
+        "ServiceNotRegisteredError",
+        "CircularDependencyError",
+        "ServiceResolutionError",
     ),
     "common.core.plugin.extension_point_models": (
         "ExtensionPointError",
@@ -96,11 +96,24 @@ _FRAMEWORK_SOURCES: dict[str, tuple[str, ...]] = {
     "common.core.plugin.extension_points": (
         "ExtensionPointRegistry",
         "get_extension_registry",
-        "reset_extension_points",
     ),
     "common.core.plugin.hub": (
         "ExtensionHub",
         "get_extension_hub",
+    ),
+    "common.core.plugin.contracts_runtime": (
+        "ContractProviderRecord",
+        "ContractRuntimeError",
+        "ContractRuntimeRegistry",
+    ),
+    "common.core.plugin.host_services": (
+        "HOST_EVENT_PUBLISHER_TOKEN",
+        "HOST_REQUEST_SERVICE_TOKEN",
+        "HOST_SERVICE_TOKENS",
+        "HOST_SETTINGS_READER_TOKEN",
+        "HostEventPublisher",
+        "HostRequestService",
+        "HostSettingsReader",
     ),
     "common.core.plugin.standard_points": (
         "LIFECYCLE_HOOK_POINT",
@@ -130,15 +143,13 @@ _FRAMEWORK_SOURCES: dict[str, tuple[str, ...]] = {
     "common.core.plugin.sandbox": (
         "SandboxManager",
         "get_sandbox_manager",
-        "reset_sandbox_manager",
     ),
-    "common.core.plugin.route_prefix": ("RuntimeRouteError",),
+    "common.core.plugin.route_prefix": ("RuntimeRouteError", "RuntimeRouteTypeError"),
     "common.core.plugin.routes": (
         "RouteMatch",
         "RouteRecord",
         "RuntimeRouteRegistry",
         "get_runtime_route_registry",
-        "reset_runtime_routes",
     ),
     "common.core.plugin.storage": (
         "PluginStorage",
@@ -147,7 +158,6 @@ _FRAMEWORK_SOURCES: dict[str, tuple[str, ...]] = {
         "InMemoryStorageBackend",
         "get_storage_backend",
         "register_storage_backend",
-        "reset_storage_backend",
     ),
     "common.core.plugin.permissions": (
         "WILDCARD",
@@ -177,7 +187,6 @@ _FRAMEWORK_SOURCES: dict[str, tuple[str, ...]] = {
         "security_scope",
         "register_permission_audit_hook",
         "unregister_permission_audit_hook",
-        "reset_permission_audit_hooks",
         "require_permission",
         "permission_guard",
     ),
@@ -197,7 +206,6 @@ _FRAMEWORK_SOURCES: dict[str, tuple[str, ...]] = {
         "PLUGIN_MODULE_FILENAME",
         "PLUGIN_STATE_TRANSITIONS",
         "get_plugin_manager",
-        "reset_plugin_manager",
     ),
     "common.core.plugin.lifecycle_errors": (
         "InvalidPluginTransitionError",
@@ -223,6 +231,20 @@ _FRAMEWORK_SOURCES: dict[str, tuple[str, ...]] = {
 for _module_path, _names in _FRAMEWORK_SOURCES.items():
     for _name in _names:
         SOURCES[_name] = _module_path
+
+#: 9 个进程级重置钩子：生产 SDK 面不再导出，正式位置是 xadmin.testing；
+#: xadmin.sdk 保留同名兼容导出（调用发 DeprecationWarning）。
+RESET_SOURCES = {
+    "reset_capabilities": "common.core.capability",
+    "reset_container": "common.core.plugin.container",
+    "reset_event_handlers": "common.core.events",
+    "reset_extension_points": "common.core.plugin.extension_points",
+    "reset_permission_audit_hooks": "common.core.plugin.permissions",
+    "reset_plugin_manager": "common.core.plugin.lifecycle",
+    "reset_runtime_routes": "common.core.plugin.routes",
+    "reset_sandbox_manager": "common.core.plugin.sandbox",
+    "reset_storage_backend": "common.core.plugin.storage",
+}
 
 
 @pytest.mark.django_db
@@ -295,3 +317,29 @@ class TestPluginSdkNoImplementationCopy:
         for name, module_path in plugin_sdk._LAZY_EXPORTS.items():
             assert name in plugin_sdk.__all__, name
             assert module_path == SOURCES[name], name
+
+
+class TestResetHooksLiveInTestingNamespace:
+    def test_production_sdk_no_longer_exports_reset_hooks(self):
+        assert set(RESET_SOURCES).isdisjoint(plugin_sdk.__all__)
+        for name in RESET_SOURCES:
+            assert not hasattr(plugin_sdk, name), name
+
+    def test_xadmin_testing_exposes_reset_hooks_as_fixtures(self):
+        import xadmin.testing as xadmin_testing
+
+        for name, module_path in RESET_SOURCES.items():
+            assert name in xadmin_testing.__all__, name
+            assert getattr(xadmin_testing, name) is getattr(import_module(module_path), name), name
+
+    def test_xadmin_sdk_keeps_deprecated_compat_exports(self, monkeypatch):
+        import xadmin.sdk as sdk
+
+        sentinel = object()
+        for name, module_path in RESET_SOURCES.items():
+            assert name in sdk.__all__, name
+            compat = getattr(sdk, name)
+            assert callable(compat), name
+            monkeypatch.setattr(import_module(module_path), name, lambda *args, **kwargs: sentinel)
+            with pytest.warns(DeprecationWarning, match="xadmin.testing"):
+                assert compat() is sentinel

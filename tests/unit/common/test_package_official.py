@@ -107,20 +107,23 @@ class TestOfficialManifests:
             assert validate_package_manifest(package, host_version="6.0.0", sdk_backend_version="1") == []
             assert package.backend.apps == (package.id,)
             assert len(package.backend.app_configs) == len(package.backend.apps)
-            assert package.frontend.package == f"@xadmin-io/{package.id.replace('_', '-')}-ui"
+            assert package.frontend.package == ""
             assert package.frontend.mode == "bundled"
             assert package.frontend.i18n == ""
             assert package.frontend.contributions == ""
             assert package.frontend.extensions == ""
             total_modules += len(package.modules)
-        assert total_modules == 23
+        assert total_modules == 24
         empty = {package.id for package in packages if not package.modules}
         assert empty == NO_MODULE_APPS
 
     def test_official_frontend_packages_and_module_claims_are_unique(self):
         packages = load_official_packages(REPO_ROOT)
+        # 占位 -ui 包名已清理：frontend.package 可选且官方清单均不声明
+        payloads = [json.loads((package.root / "xadmin.json").read_text(encoding="utf-8")) for package in packages]
+        assert all("package" not in (payload.get("frontend") or {}) for payload in payloads)
         package_names = [package.frontend.package for package in packages]
-        assert len(package_names) == len(set(package_names)) == 18
+        assert package_names == [""] * 18
         namespaces: list[str] = []
         claimed_modules = set()
         for package in packages:
@@ -226,7 +229,7 @@ class TestModuleManifestSource:
             )
             expected_ids = [module.id for package in packages for module in package.modules]
             assert [spec.id for spec in specs] == expected_ids
-            assert len(specs) == len(set(expected_ids)) == 23
+            assert len(specs) == len(set(expected_ids)) == 24
             by_id = {spec.id: spec for spec in specs}
             demo = by_id["demo"]
             assert demo.label == "官方示例（图书管理）"
@@ -251,7 +254,7 @@ class TestModuleManifestSource:
         settings.PROJECT_DIR = str(REPO_ROOT)
         reset_module_state()
         try:
-            assert len(official_module_specs()) == 23
+            assert len(official_module_specs()) == 24
         finally:
             reset_module_state()
 
@@ -260,7 +263,7 @@ class TestModuleManifestSource:
         try:
             specs = all_module_specs()
             ids = [spec.id for spec in specs]
-            assert len(ids) == len(set(ids)) == 23
+            assert len(ids) == len(set(ids)) == 24
             assert "demo" in ids
         finally:
             reset_module_state()
@@ -461,6 +464,24 @@ class TestAssemblyRules:
         result = assemble_installed_apps(packages, xadmin_apps, debug=debug, debug_dev=debug_dev)
 
         assert result.demo_seed_app_configs == ("demo_seed.apps.DemoSeedConfig",)
+
+    def test_demo_seed_auto_switch_keeps_explicit_demo_and_records_source(self):
+        packages = [
+            _package("demo", ASSEMBLY_XADMIN_APPS, order=900),
+            _package("demo_seed", ASSEMBLY_DEMO_SEED, order=910),
+        ]
+
+        disabled = assemble_installed_apps(packages, [], debug=True, auto_demo_seed=False)
+        assert disabled.demo_seed_app_configs == ()
+        assert disabled.demo_seed_source == ""
+
+        explicit = assemble_installed_apps(packages, ["demo"], auto_demo_seed=False)
+        assert explicit.demo_seed_app_configs == ("demo_seed.apps.DemoSeedConfig",)
+        assert explicit.demo_seed_source == "explicit"
+
+        implicit = assemble_installed_apps(packages, [], debug=True)
+        assert implicit.demo_seed_app_configs == ("demo_seed.apps.DemoSeedConfig",)
+        assert implicit.demo_seed_source == "debug"
 
     def test_demo_seed_condition_disabled(self):
         packages = [

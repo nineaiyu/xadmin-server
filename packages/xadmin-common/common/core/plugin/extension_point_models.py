@@ -30,9 +30,10 @@ _OPTIONAL_KEYS = ("version", "priority", "package", "metadata", "replace")
 class ExtensionPointError(ValueError):
     """扩展点注册 / 校验 / 调用错误（可携带稳定 ``code``）。"""
 
-    def __init__(self, message: str, code: str | None = None) -> None:
+    def __init__(self, message: str, code: str | None = None, *, reason: str | None = None) -> None:
         super().__init__(message)
         self.code = code
+        self.reason = reason
 
 
 @dataclass(frozen=True)

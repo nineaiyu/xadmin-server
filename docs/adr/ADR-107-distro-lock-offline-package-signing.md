@@ -54,6 +54,10 @@ signature.ed25519       # 可选：Ed25519(checksums.txt 原始字节) 的 base6
 
 - `files/` 内路径必须安全（无绝对路径、无 `..`、无外指符号链接），空目录不写入；
   `checksums.txt` 使用 POSIX 相对路径。
+- **统一归档签名口径（D-5）**：含 `frontend/` 的统一归档中，外层 `signature.ed25519` 只保证归档完整性，
+  前端索引的信任根是内层 `xadmin.extension.json` 的独立签名；`package build --frontend-dir`、`runtime install/upgrade`
+  与托管侧按同一 `XADMIN_PACKAGE_SIGNATURE_POLICY` 校验——`signed-only` 缺一不可（内层未签 / 未受信 `XADM-PKG-403`，不落位一半），
+  `allow-unsigned` 下未签放行但告警且生产不进索引。
 - 签名：`--sign-key`（32 字节 raw 或 PEM PKCS8 Ed25519 私钥）对 `checksums.txt` **原始字节**签名；
   验签 `--key`（raw 或 PEM SubjectPublicKeyInfo 公钥），归档含签名时 `--key` 必填，
   缺省或验签失败报 `XADM-PKG-403`；仅使用已声明依赖 `cryptography`，不可用时明确报错，不新引入依赖。

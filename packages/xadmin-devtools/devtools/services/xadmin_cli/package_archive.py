@@ -8,7 +8,6 @@
 
 from __future__ import annotations
 
-import base64
 import hashlib
 import io
 import json
@@ -25,21 +24,29 @@ from common.core.package import (
     PackageManifest,
     PackageManifestError,
     Problem,
+    host_version,
     load_package_manifest,
     manifest_to_dict,
     validate_package_manifest,
 )
+from common.plugin_sdk import PLUGIN_SDK_VERSION
 
 from ..trust_store import (
     POLICY_SIGNED_ONLY,
     ArchiveKeyError,
+    encode_signature_envelope,
+    key_id_from_path,
     load_ed25519_private,
     normalize_signature_policy,
     verify_signature,
 )
 from .archive_safety import read_zip_bounded
+from .package_archive_files import collect_files as collect_files
 from .package_frontend import FRONTEND_PREFIX, collect_frontend_files
 from .package_sbom import audit_strict_enabled, collect_dependency_sbom, run_dependency_audit
+
+# 兼容既有调用方 / 测试按私有名引用归档文件收集逻辑
+_collect_files = collect_files
 
 MANIFEST_ENTRY = "manifest.json"
 SBOM_ENTRY = "sbom.json"
@@ -47,9 +54,6 @@ CHECKSUMS_ENTRY = "checksums.txt"
 SIGNATURE_ENTRY = "signature.ed25519"
 FILES_PREFIX = "files/"
 _ZIP_DATE_TIME = (1980, 1, 1, 0, 0, 0)
-_EXCLUDED_DIRS = frozenset({"__pycache__", ".git", "node_modules"})
-_EXCLUDED_SUFFIXES = (".pyc", ".pyo")
-_EXCLUDED_NAMES = frozenset({".DS_Store"})
 _CHECKSUM_LINE = re.compile(r"^([0-9a-f]{64})  (.+)$")
 _DRIVE_PATTERN = re.compile(r"^[A-Za-z]:")
 
@@ -65,6 +69,7 @@ class ArchiveBuildResult:
     frontend_files: int = 0
     frontend: bool = False
     audit: dict[str, Any] | None = None
+    warnings: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -79,6 +84,7 @@ class ArchiveVerifyResult:
     signature_ok: bool | None
     problems: tuple[Problem, ...]
     frontend_files: int = 0
+    signer_key_id: str | None = None
 
 
 def _sha256_hex(data: bytes) -> str:
@@ -96,31 +102,7 @@ def _safe_entry_name(name: str) -> bool:
     return all(part not in ("", ".", "..") for part in parts)
 
 
-def _collect_files(root: Path) -> list[tuple[str, bytes]]:
-    """收集包根下全部普通文件（按相对 POSIX 路径排序，跳过符号链接与排除项）。"""
-
-    resolved_root = root.resolve()
-    entries: list[tuple[str, bytes]] = []
-    for dirpath, dirnames, filenames in os.walk(resolved_root, followlinks=False):
-        current = Path(dirpath)
-        dirnames[:] = sorted(
-            name for name in dirnames if name not in _EXCLUDED_DIRS and not (current / name).is_symlink()
-        )
-        for filename in sorted(filenames):
-            if filename in _EXCLUDED_NAMES or filename.endswith(_EXCLUDED_SUFFIXES):
-                continue
-            path = current / filename
-            if path.is_symlink() or not path.is_file():
-                continue
-            resolved = path.resolve()
-            if resolved_root not in resolved.parents:
-                continue
-            entries.append((path.relative_to(resolved_root).as_posix(), path.read_bytes()))
-    entries.sort(key=lambda item: item[0])
-    return entries
-
-
-def _sign_checksums(checksums: bytes, sign_key: Path, package: str) -> tuple[bytes, Problem | None]:
+def _sign_checksums(checksums: bytes, sign_key: Path, package: str, key_id: str | None) -> tuple[bytes, Problem | None]:
     try:
         private_key = load_ed25519_private(sign_key)
         signature = private_key.sign(checksums)
@@ -133,8 +115,15 @@ def _sign_checksums(checksums: bytes, sign_key: Path, package: str) -> tuple[byt
             package=package,
             path=str(sign_key),
         )
-    text = base64.b64encode(signature).decode("ascii") + "\n"
-    return text.encode("ascii"), None
+    resolved_key_id = str(key_id or "").strip() or key_id_from_path(sign_key)
+    if not resolved_key_id:
+        return b"", Problem(
+            code="XADM-PKG-403",
+            message="无法推导签名 keyId：请通过 --key-id 显式指定",
+            package=package,
+            path=str(sign_key),
+        )
+    return encode_signature_envelope(signature, resolved_key_id), None
 
 
 def _zip_info(name: str) -> zipfile.ZipInfo:
@@ -157,10 +146,14 @@ def build_archive(
     manifest: PackageManifest,
     sign_key: Path | None = None,
     *,
+    key_id: str | None = None,
     frontend_dir: Path | None = None,
     audit: bool | None = None,
 ) -> tuple[ArchiveBuildResult | None, list[Problem]]:
-    """按清单根目录构建确定性 ``.xadminpkg`` 归档；可选 Ed25519 签名、前端扩展产物与依赖审计。"""
+    """按清单根目录构建确定性 ``.xadminpkg`` 归档；可选 Ed25519 签名、前端扩展产物与依赖审计。
+
+    ``key_id`` 缺省由 ``sign_key`` 文件名去后缀推导，写入 ``signature.ed25519`` 的 keyId 封装。
+    """
 
     package_id = manifest.id
     root = Path(manifest.root)
@@ -184,10 +177,17 @@ def build_archive(
         )
         return None, [problem]
     frontend_files: list[tuple[str, bytes]] = []
+    warnings: list[str] = []
     if frontend_dir is not None:
         frontend_files, frontend_problem = collect_frontend_files(frontend_dir)
         if frontend_problem is not None:
             return None, [frontend_problem]
+        from .package_frontend import validate_frontend_manifest
+
+        frontend_problems, frontend_warnings = validate_frontend_manifest(frontend_dir, package_id)
+        if frontend_problems:
+            return None, frontend_problems
+        warnings.extend(frontend_warnings)
     prefixed = [(f"{FILES_PREFIX}{rel}", data) for rel, data in files]
     prefixed.extend(frontend_files)
     prefixed.sort(key=lambda item: item[0])
@@ -209,7 +209,7 @@ def build_archive(
     entries[CHECKSUMS_ENTRY] = checksums_bytes
     signature = "none"
     if sign_key is not None:
-        signature_bytes, sign_problem = _sign_checksums(checksums_bytes, sign_key, package_id)
+        signature_bytes, sign_problem = _sign_checksums(checksums_bytes, sign_key, package_id, key_id)
         if sign_problem is not None:
             return None, [sign_problem]
         entries[SIGNATURE_ENTRY] = signature_bytes
@@ -222,6 +222,7 @@ def build_archive(
         frontend_files=len(frontend_files),
         frontend=bool(frontend_files),
         audit=audit_result,
+        warnings=tuple(dict.fromkeys(warnings)),
     )
     return result, []
 
@@ -237,6 +238,9 @@ def _read_entries(archive_path: Path) -> tuple[dict[str, bytes] | None, list[Pro
 def _verify_manifest(
     entries: dict[str, bytes],
     archive_path: Path,
+    *,
+    host_version_value: str = "",
+    sdk_backend_version: str = PLUGIN_SDK_VERSION,
 ) -> tuple[PackageManifest | None, list[Problem]]:
     problem_path = str(archive_path)
     problems: list[Problem] = []
@@ -252,11 +256,15 @@ def _verify_manifest(
                     Problem(code="XADM-PKG-401", message=f"manifest.json 清单非法：{exc}", path=problem_path)
                 )
                 return None, problems
-            for item in validate_package_manifest(manifest, host_version="", sdk_backend_version=""):
+            for item in validate_package_manifest(
+                manifest, host_version=host_version_value, sdk_backend_version=sdk_backend_version
+            ):
+                code = item.code if item.code == "XADM-PKG-206" else "XADM-PKG-401"
+                prefix = "manifest.json 兼容性校验失败：" if code == "XADM-PKG-206" else "manifest.json 字段非法："
                 problems.append(
                     Problem(
-                        code="XADM-PKG-401",
-                        message=f"manifest.json 字段非法：{item.message}",
+                        code=code,
+                        message=f"{prefix}{item.message}",
                         package=manifest.id,
                         module=item.module,
                         path=problem_path,
@@ -362,18 +370,32 @@ def _verify_sbom(
     return problems
 
 
+def _verify_host_value(explicit: str | None) -> str:
+    if explicit is not None:
+        return str(explicit).strip()
+    try:
+        return host_version()
+    except Exception:  # noqa: BLE001 无 Django 配置的独立脚本无法读取宿主版本时跳过版本比对
+        return ""
+
+
 def verify_archive(
     archive_path: Path,
     key_path: Path | None = None,
     *,
     trusted_keys: Mapping[str, Any] | None = None,
     policy: str | None = None,
+    host_version: str | None = None,
+    sdk_backend_version: str = PLUGIN_SDK_VERSION,
 ) -> ArchiveVerifyResult:
     """校验 ``.xadminpkg``：条目安全、必需文件、校验和、sbom、清单与可选签名。
 
-    签名策略 ``policy``：``signed-only`` 拒绝未签名归档（``XADM-PKG-403``）；
-    ``allow-unsigned``（缺省，兼容既有流程）放行未签名归档。带 ``signature.ed25519``
-    的归档始终必须验签通过：优先用 ``key_path``，否则逐一尝试 ``trusted_keys``。
+    签名策略 ``policy`` 缺省回退保守默认 ``signed-only``（信任库入口
+    ``verify_archive_with_trust`` 会按环境变量 → 同名 settings → pytest / ``DEBUG``
+    为 ``allow-unsigned`` → 生产与独立脚本 ``signed-only`` 解析后再传入）；
+    ``allow-unsigned`` 放行未签名归档。带 ``signature.ed25519`` 的归档始终必须验签通过：
+    优先用 ``key_path``，否则按封装 ``keyId`` 命中可信公钥（旧裸签名兼容遍历）。
+    清单兼容性按 ``host_version``（缺省当前宿主版本）与 SDK 版本校验，不兼容报 ``XADM-PKG-206``。
     """
 
     resolved_policy = normalize_signature_policy(policy)
@@ -386,7 +408,12 @@ def verify_archive(
         for name in missing:
             problems.append(Problem(code="XADM-PKG-401", message=f"归档缺少必需条目：{name}", path=str(archive_path)))
         return ArchiveVerifyResult("", "", 0, False, "none", None, tuple(problems))
-    manifest, manifest_problems = _verify_manifest(entries, archive_path)
+    manifest, manifest_problems = _verify_manifest(
+        entries,
+        archive_path,
+        host_version_value=_verify_host_value(host_version),
+        sdk_backend_version=sdk_backend_version,
+    )
     problems.extend(manifest_problems)
     checksums_ok, checksum_problems = _verify_checksums(entries, archive_path)
     problems.extend(checksum_problems)
@@ -395,8 +422,9 @@ def verify_archive(
     version = manifest.version if manifest is not None else ""
     signature = "ed25519" if SIGNATURE_ENTRY in entries else "none"
     signature_ok: bool | None = None
+    signer_key_id: str | None = None
     if signature == "ed25519":
-        signature_ok, signature_problem = verify_signature(
+        signature_ok, signature_problem, signer_key_id = verify_signature(
             entries[SIGNATURE_ENTRY],
             entries[CHECKSUMS_ENTRY],
             key_path=key_path,
@@ -406,6 +434,7 @@ def verify_archive(
         )
         if signature_problem is not None:
             problems.append(signature_problem)
+            signer_key_id = None
     elif resolved_policy == POLICY_SIGNED_ONLY:
         signature_ok = False
         problems.append(
@@ -427,4 +456,5 @@ def verify_archive(
         signature_ok=signature_ok,
         problems=tuple(problems),
         frontend_files=frontend_files,
+        signer_key_id=signer_key_id,
     )

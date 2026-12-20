@@ -1,0 +1,435 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "xadmin/schemas/xadmin-package.schema.json",
+  "title": "XadminPackageManifest",
+  "description": "统一包清单 xadmin.json（schemaVersion 2）的 JSON Schema 契约；与 common/core/package/manifest_fields.py 的 TOP_LEVEL_KEYS 及解析规则保持同步。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "id",
+    "name",
+    "version"
+  ],
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "可选：指向本 Schema 的 URI（不计入未知顶层字段）"
+    },
+    "schemaVersion": {
+      "const": 2
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]*$"
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1
+    },
+    "version": {
+      "type": "string",
+      "minLength": 1,
+      "description": "PEP 440 版本号"
+    },
+    "kind": {
+      "type": "string",
+      "enum": [
+        "official",
+        "third-party"
+      ]
+    },
+    "description": {
+      "type": "string"
+    },
+    "authors": {
+      "type": "array",
+      "description": "发布者 / 作者列表",
+      "items": {
+        "type": "string"
+      }
+    },
+    "license": {
+      "type": "string"
+    },
+    "homepage": {
+      "type": "string"
+    },
+    "repository": {
+      "type": "string"
+    },
+    "tags": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "icon": {
+      "type": "string"
+    },
+    "host": {
+      "type": "string"
+    },
+    "sdk": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "backend": {
+          "type": "string"
+        },
+        "frontend": {
+          "type": "string"
+        }
+      }
+    },
+    "requires": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "contracts": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "provides": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/contractRef"
+          }
+        },
+        "requires": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/contractRef"
+          }
+        }
+      }
+    },
+    "modules": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]*$"
+          },
+          "name": {
+            "type": "string"
+          },
+          "level": {
+            "type": "string",
+            "enum": [
+              "core",
+              "standard",
+              "optional"
+            ]
+          },
+          "depends": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]*$"
+            }
+          },
+          "routes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "ws": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "tasks": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "menus": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "permissions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "owner": {
+            "type": "string"
+          },
+          "note": {
+            "type": "string"
+          },
+          "frontend": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "views": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "api": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "i18n": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z][A-Za-z0-9_]*$"
+                }
+              }
+            }
+          },
+          "labelKey": {
+            "type": "string",
+            "description": "可选：模块名 i18n 词条键（缺省 modules.<id>.label）"
+          },
+          "impactTables": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]*$"
+            },
+            "description": "可选：模块影响面预览的业务域表名特征"
+          }
+        }
+      }
+    },
+    "backend": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "apps": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]*$"
+          }
+        },
+        "settingsSchema": {
+          "type": "string"
+        },
+        "appConfigs": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]*\\.apps\\.[A-Za-z_][A-Za-z0-9_]*$"
+          }
+        },
+        "assembly": {
+          "type": "string",
+          "enum": [
+            "core",
+            "xadmin-apps",
+            "demo-seed",
+            "manual"
+          ]
+        },
+        "order": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "frontend": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "package": {
+          "type": "string",
+          "pattern": "^((@[a-z0-9][a-z0-9._-]*/)?[a-z0-9][a-z0-9._-]*)?$",
+          "description": "可选：对外 npm 包名声明（当前无消费方，缺省即不声明；bundled 前端裁剪走 src/modules/manifest.json 归属 glob）"
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "bundled",
+            "runtime"
+          ]
+        },
+        "i18n": {
+          "type": "string"
+        },
+        "contributions": {
+          "type": "string"
+        },
+        "extensions": {
+          "type": "string"
+        }
+      }
+    },
+    "seeds": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "data": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "retention": {
+          "type": "string",
+          "enum": [
+            "keep-on-disable",
+            "purge-on-remove"
+          ]
+        },
+        "purge": {
+          "const": "explicit"
+        }
+      }
+    },
+    "permissions": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^(?:[a-z][a-z0-9_]*(?:\\.[a-z][a-z0-9_]*)+|[a-z][a-z0-9_]*(?:\\.[a-z][a-z0-9_]*)*\\.\\*)$"
+      },
+      "uniqueItems": true
+    },
+    "sandbox": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "mode": {
+          "type": "string",
+          "enum": [
+            "inprocess",
+            "subprocess"
+          ]
+        },
+        "timeoutMs": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 300000
+        },
+        "maxConcurrency": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 64
+        },
+        "circuitBreakerThreshold": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "resetMs": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 3600000
+        },
+        "memoryMb": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4096
+        },
+        "cpuSeconds": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 3600
+        }
+      }
+    },
+    "runtime": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "capabilities": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "enum": [
+              "routes",
+              "menus",
+              "storage",
+              "extensions",
+              "capabilities",
+              "events",
+              "i18n",
+              "hooks",
+              "frontend"
+            ]
+          }
+        },
+        "requiresRestart": {
+          "type": "boolean"
+        },
+        "seeds": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "collection",
+              "file"
+            ],
+            "properties": {
+              "collection": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "file": {
+                "type": "string",
+                "minLength": 1
+              },
+              "keyField": {
+                "type": "string",
+                "minLength": 1
+              },
+              "overwrite": {
+                "type": "boolean"
+              }
+            }
+          }
+        },
+        "publicRoutes": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "contractRef": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[A-Za-z][A-Za-z0-9_.-]*$"
+        },
+        "version": {
+          "type": "string",
+          "pattern": "^[0-9]+(\\.[0-9]+)*$"
+        }
+      }
+    }
+  }
+}

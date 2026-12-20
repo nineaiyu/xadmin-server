@@ -544,6 +544,44 @@ def test_subprocess_event_declaration_on_enable_overrides_on_load_handler(tmp_pa
 @pytest.mark.parametrize(
     ("payload", "message"),
     [
+        (
+            {
+                "extensions": [
+                    {"point_id": "core.search.provider", "contribution_id": "acme.search", "handler": "a"},
+                    {"point_id": "core.search.provider", "contribution_id": "acme.search", "handler": "b"},
+                ]
+            },
+            "声明冲突",
+        ),
+        (
+            {
+                "capabilities": [
+                    {"name": "notification.channel.acme", "provider": "a"},
+                    {"name": "notification.channel.acme", "provider": "b"},
+                ]
+            },
+            "声明冲突",
+        ),
+        (
+            {
+                "events": [
+                    {"event": "acme.demo", "handler": "on_a"},
+                    {"event": "acme.demo", "handler": "on_b"},
+                ]
+            },
+            "声明冲突",
+        ),
+    ],
+)
+def test_parse_contribution_declarations_rejects_duplicate_keys(payload, message):
+    with pytest.raises(ValueError) as exc_info:
+        parse_contribution_declarations("acme_duplicate", payload)
+    assert message in str(exc_info.value)
+
+
+@pytest.mark.parametrize(
+    ("payload", "message"),
+    [
         ({"events": "bad"}, "声明字段 events 必须是数组"),
         ({"events": ["bad"]}, "events[0] 必须是对象"),
         ({"events": [{"handler": "on_demo"}]}, "events[0] 的 event 必须是非空字符串"),
@@ -616,7 +654,43 @@ def test_subprocess_event_declaration_requires_permission(tmp_path):
     _assert_no_worker_process()
 
 
-def test_subprocess_event_delivery_isolates_unavailable_worker(tmp_path):
+def test_subprocess_duplicate_declaration_keys_fail_enable(tmp_path):
+    source = """
+def on_enable(ctx):
+    return {
+        "events": [
+            {"event": "acme.dup", "handler": "first"},
+            {"event": "acme.dup", "handler": "second"},
+        ]
+    }
+
+
+def first(event):
+    return None
+
+
+def second(event):
+    return None
+"""
+    package_id = "sub_contrib_duplicate"
+    root = _write_plugin(
+        tmp_path / "pkg",
+        package_id,
+        permissions=("event.subscribe",),
+        source=source,
+    )
+    manager = _manager()
+    manager.register(root)
+    with pytest.raises(PluginLoadError) as exc_info:
+        manager.enable(package_id)
+    assert "声明冲突" in str(exc_info.value)
+    status = manager.get(package_id)
+    assert status is not None and status.state is PluginState.FAILED
+    assert list_event_handlers("acme.dup") == ()
+    _assert_no_worker_process()
+
+
+def test_subprocess_event_delivery_relaunches_unavailable_worker(tmp_path):
     package_id = "sub_contrib_event_no_worker"
     root = _write_plugin(
         tmp_path / "pkg",
@@ -631,14 +705,53 @@ def test_subprocess_event_delivery_isolates_unavailable_worker(tmp_path):
     listener = received.append
     register_event_handler(DEMO_EVENT, listener, priority=0)
 
-    record = manager._records[package_id]  # noqa: SLF001 测试模拟 worker 不可用
+    record = manager._records[package_id]  # noqa: SLF001 测试模拟 worker 不可用后按需重拉
+    old_info = manager.describe(package_id)["worker"]
     stop_record_worker(record, drop=True)
-    assert emit_event(DEMO_EVENT, {"value": 1}) == 1
+    assert record.worker is None
+
+    # worker 不存活时事件代理按需单飞重拉 worker 并继续投递（事件不丢）
+    assert emit_event(DEMO_EVENT, {"value": 1}) == 2
     assert [event.payload for event in received] == [{"value": 1}]
+    info = manager.describe(package_id)["worker"]
+    assert info["alive"] is True
+    assert info["pid"] != old_info["pid"]
+    assert manager.get(package_id).restart_count >= 1
+    assert record.worker is not None and record.worker.alive
+    assert record.worker.invoke("seen") == [
+        {"name": "acme.demo", "payload": {"value": 1}, "version": "1", "source": ""}
+    ]
 
     manager.unload(package_id)
     unregister_event_handler(DEMO_EVENT, listener)
     assert list_event_handlers(DEMO_EVENT) == ()
+    _assert_no_worker_process()
+
+
+def test_subprocess_event_delivery_isolates_failed_worker_relaunch(tmp_path):
+    package_id = "sub_contrib_event_relaunch_fail"
+    root = _write_plugin(
+        tmp_path / "pkg",
+        package_id,
+        permissions=("event.subscribe",),
+        source=_EVENT_SOURCE,
+    )
+    manager = _manager()
+    manager.register(root)
+    assert manager.enable(package_id).state is PluginState.ENABLED
+    received = []
+    listener = received.append
+    register_event_handler(DEMO_EVENT, listener, priority=0)
+
+    record = manager._records[package_id]  # noqa: SLF001 测试模拟重拉失败
+    stop_record_worker(record, drop=True)
+    (root / "plugin.py").unlink()
+    assert emit_event(DEMO_EVENT, {"value": 1}) == 1
+    assert [event.payload for event in received] == [{"value": 1}]
+    assert not (record.worker is not None and getattr(record.worker, "alive", False))
+
+    manager.unload(package_id)
+    unregister_event_handler(DEMO_EVENT, listener)
     _assert_no_worker_process()
 
 

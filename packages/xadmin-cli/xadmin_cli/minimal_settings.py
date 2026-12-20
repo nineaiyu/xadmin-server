@@ -14,7 +14,8 @@ from __future__ import annotations
 import os
 from datetime import timedelta
 
-#: 未提供宿主版本时的默认值（与当前 6.x 宿主默认版本线兼容，避免 host 约束因空版本失效）
+#: 无法导入宿主 ``server.const`` 时的回落值（来源：xadmin-server/server/const.py 的 VERSION，
+#: 宿主版本升级时与事实源同步维护；可导入宿主时 ``_resolve_version`` 优先取事实源。）
 DEFAULT_HOST_VERSION = "6.0.0"
 
 

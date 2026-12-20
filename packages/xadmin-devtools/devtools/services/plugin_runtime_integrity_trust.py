@@ -105,7 +105,8 @@ def _load_artifact_bytes(package_id: str, sha256: str) -> tuple[bytes | None, bo
         from django.apps import apps as django_apps
         from django.conf import settings
 
-        if not (settings.configured and django_apps.ready):
+        # AppConfig.ready() 阶段 apps.ready 尚未置 True，但模型已就绪（models_ready）。
+        if not (settings.configured and django_apps.models_ready):
             return None, True, _problem(package_id, "控制面未就绪，无法读取插件制品锚点")
         from devtools.models import PackageArtifact
 
@@ -354,6 +355,11 @@ def _local_version_anchor(package_id: str, install_dir: Path, installation: Any)
 
     仅在安装记录已更新到另一版本且无前端扩展时尝试按版本匹配已存制品；匹配不到时
     仍使用安装记录，让版本不一致按 fail-closed 暴露。
+
+    组合说明「版本收敛关闭 + 落位目录仍是旧版本 + 同版本重发」：制品库按
+    ``(package_id, version)`` 取最新创建的一条，若同一版本号重发过（内容不同），
+    反查锚点可能与落位目录的实际内容不一致，后续按 402 拒绝（fail-closed），
+    不放行未经复核的本地文件。
     """
 
     if _field(installation, "frontend_id").strip() or _field(installation, "frontend_version").strip():

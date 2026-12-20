@@ -2,7 +2,8 @@
 #
 # 安装与启用（在宿主工程 xadmin-server 目录内执行）：
 #   1. python manage.py xadmin package install <插件目录>
-#      （一条命令完成：校验 → 可编辑安装 → 写 XADMIN_APPS → 迁移 → 灌种子 → doctor 自检）
+#      （一条命令完成：校验 → 可编辑安装 → 写 XADMIN_APPS → 迁移 → 灌种子 → doctor 自检；
+#       首次安装若 app 尚未进入当前进程 INSTALLED_APPS 会自动子进程续跑，否则提示 pending-restart）
 #   2. 重启进程（装配与模块声明在启动期解析）
 [build-system]
 requires = ["hatchling"]

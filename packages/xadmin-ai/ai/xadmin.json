@@ -59,7 +59,11 @@
           "aiKnowledge",
           "mcp"
         ]
-      }
+      },
+      "impactTables": [
+        "ai",
+        "knowledge"
+      ]
     }
   ],
   "backend": {
@@ -73,7 +77,6 @@
     "order": 70
   },
   "frontend": {
-    "package": "@xadmin-io/ai-ui",
     "mode": "bundled",
     "i18n": "",
     "contributions": "",

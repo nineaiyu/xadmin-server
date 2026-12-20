@@ -12,6 +12,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from common.core.package import load_package_manifest
+from devtools.services.extensions_store import load_runtime_extension_manifests
 from devtools.services.extensions_trust import canonical_signature_payload
 from devtools.services.plugin_runtime_archive import install_archive_files
 from devtools.services.plugin_runtime_host import RuntimePluginHost
@@ -288,3 +289,71 @@ def test_signed_frontend_requires_valid_key(tmp_path):
     assert signed_result.problems and signed_result.problems[0].code == "XADM-PKG-403"
     assert not (runtime_signed / "acme_pkg").exists()
     assert not extensions_signed.exists()
+
+
+def test_signed_only_rejects_unsigned_inner_manifest_without_residue(tmp_path, settings, monkeypatch):
+    base = tmp_path / "base"
+    settings.BASE_DIR = str(base)
+    archive_key, archive_private, archive_public = _write_keypair(tmp_path, "archive")
+    monkeypatch.setenv("XADMIN_PACKAGE_SIGNATURE_POLICY", "allow-unsigned")
+    frontend = _make_extension(tmp_path / "built")
+    archive = _build_archive(tmp_path / "buildcase", frontend_dir=frontend, sign_key=archive_private)
+
+    monkeypatch.setenv("XADMIN_PACKAGE_SIGNATURE_POLICY", "signed-only")
+    runtime_root = tmp_path / "runtime"
+    extensions_dir = base / "extensions"
+    result = install_archive_files(archive, runtime_root, key_path=archive_public, extensions_dir=extensions_dir)
+
+    assert result.ok is False
+    assert result.problems[0].code == "XADM-PKG-403"
+    message = result.problems[0].message
+    assert "xadmin-ext --sign-key" in message
+    assert "XADMIN_PACKAGE_SIGNATURE_POLICY=allow-unsigned" in message
+    assert not (runtime_root / "acme_pkg").exists()
+    assert not (extensions_dir / "acme-demo").exists()
+
+
+def test_signed_only_accepts_signed_inner_and_indexes_extension(tmp_path, settings, monkeypatch):
+    base = tmp_path / "base"
+    settings.BASE_DIR = str(base)
+    trusted_dir = base / "extensions" / "trusted_keys"
+    trusted_dir.mkdir(parents=True)
+    archive_key, archive_private, archive_public = _write_keypair(tmp_path, "archive")
+    frontend_private, _frontend_private_path, frontend_public = _write_keypair(tmp_path, "frontend")
+    (trusted_dir / "frontend-key.pub").write_bytes(frontend_public.read_bytes())
+    monkeypatch.setenv("XADMIN_PACKAGE_SIGNATURE_POLICY", "signed-only")
+    frontend = _make_extension(tmp_path / "built", signer=(frontend_private, "frontend-key"))
+    archive = _build_archive(tmp_path / "buildcase", frontend_dir=frontend, sign_key=archive_private)
+    runtime_root = tmp_path / "runtime"
+    extensions_dir = base / "extensions"
+
+    result = install_archive_files(archive, runtime_root, key_path=archive_public, extensions_dir=extensions_dir)
+
+    assert result.ok is True, result.problems
+    assert result.frontend is True
+    assert result.frontend_trusted is True
+    assert result.frontend_trust == "trusted"
+    assert result.frontend_signer == "frontend-key"
+    assert (extensions_dir / "acme-demo" / "1.0.0" / "entry.js").is_file()
+    manifests = load_runtime_extension_manifests(base)
+    assert [(item["id"], item["version"]) for item in manifests] == [("acme-demo", "1.0.0")]
+
+
+def test_package_build_validates_inner_manifest_under_policy(tmp_path, settings, monkeypatch):
+    base = tmp_path / "base"
+    settings.BASE_DIR = str(base)
+    staging = tmp_path / "staging"
+    plugin_dir = write_plugin(staging, "acme_pkg", version="0.1.0", source=plugin_source("v1"))
+    manifest = load_package_manifest(plugin_dir)
+    frontend = _make_extension(tmp_path / "built")
+
+    monkeypatch.setenv("XADMIN_PACKAGE_SIGNATURE_POLICY", "signed-only")
+    result, problems = build_archive(manifest, frontend_dir=frontend)
+    assert result is None
+    assert problems and problems[0].code == "XADM-PKG-403"
+    assert "xadmin-ext --sign-key" in problems[0].message
+
+    monkeypatch.setenv("XADMIN_PACKAGE_SIGNATURE_POLICY", "allow-unsigned")
+    result, problems = build_archive(manifest, frontend_dir=frontend)
+    assert problems == [] and result is not None
+    assert any("signed-only" in warning and "不会进入索引" in warning for warning in result.warnings)

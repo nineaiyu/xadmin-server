@@ -16,6 +16,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from pathlib import Path
 
 from common.core.package import Problem
 from common.utils import get_logger
@@ -41,6 +42,8 @@ _RENEW_JOIN_TIMEOUT = 2.0
 #: 同进程同 owner 重入深度（键为 owner + 线程号；仅同一线程内可重入）
 _HELD_DEPTH: dict[tuple[str, int], int] = {}
 _DEPTH_LOCK = threading.Lock()
+#: 文件状态后端归档安装互斥锁目录（运行时根控制面目录）
+ARCHIVE_LOCK_DIRNAME = ".control-plane"
 
 
 @dataclass(frozen=True)
@@ -228,6 +231,56 @@ def _release_lease(lease: ControlPlaneLease) -> None:
             control.save(update_fields=["leader_id", "lease_token", "lease_expires_at", "updated_at"])
     except Exception:  # noqa: BLE001 释放租约失败仅告警（租约到期自动失效，不掩盖主流程）
         logger.warning("释放插件控制面租约失败：owner=%s", lease.owner, exc_info=True)
+
+
+def _safe_lock_name(package_id: str) -> str:
+    cleaned = "".join(char if char.isalnum() or char in "-_." else "_" for char in str(package_id or "")).strip(".")
+    return (cleaned or "unknown")[:100]
+
+
+@contextmanager
+def archive_install_file_lock(
+    root: str | Path,
+    package_id: str,
+    *,
+    timeout: float = DEFAULT_LOCK_TIMEOUT,
+) -> Iterator[None]:
+    """文件状态后端 / 跨进程归档安装互斥锁（``<root>/.control-plane/install-<id>.lock`` 上 flock）.
+
+    ``fcntl.flock(LOCK_EX|LOCK_NB)`` 轮询等待直到 ``timeout``，超时抛
+    :class:`ControlPlaneBusyError`（``XADM-PKG-409``）；异常退出时自动释放并关闭句柄。
+    非 POSIX 平台无 ``fcntl`` 时退化为 no-op。
+    """
+
+    try:
+        import fcntl
+    except ImportError:  # pragma: no cover - 非 POSIX 平台无进程间文件锁
+        yield
+        return
+    lock_dir = Path(root) / ARCHIVE_LOCK_DIRNAME
+    lock_dir.mkdir(parents=True, exist_ok=True)
+    lock_path = lock_dir / f"install-{_safe_lock_name(package_id)}.lock"
+    handle = open(lock_path, "a+b")
+    deadline = time.monotonic() + max(0.0, float(timeout))
+    locked = False
+    try:
+        while True:
+            try:
+                fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                locked = True
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    raise ControlPlaneBusyError(f"archive-install:{package_id}", holder="file-lock") from None
+                time.sleep(min(_LEASE_POLL_INTERVAL, max(0.0, deadline - time.monotonic())))
+        yield
+    finally:
+        if locked:
+            try:
+                fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+            except OSError:
+                pass
+        handle.close()
 
 
 @contextmanager

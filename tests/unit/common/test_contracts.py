@@ -276,3 +276,17 @@ class TestProviderInjection:
         )
         with pytest.raises(ValueError, match="重复注册"):
             contracts.load_contract_entry_points()
+
+
+def test_every_contract_has_protocol_type_face():
+    """白名单每个契约名都有对应 Protocol / 类型别名（不造假：Protocol 带文档注释）。"""
+
+    from typing import Any
+
+    from common.contracts_protocols import CONTRACT_PROTOCOLS
+
+    assert set(CONTRACT_PROTOCOLS) == set(contracts.__all__)
+    for name, type_face in CONTRACT_PROTOCOLS.items():
+        assert type_face is not Any, name
+        if isinstance(type_face, type):
+            assert (type_face.__doc__ or "").strip(), name

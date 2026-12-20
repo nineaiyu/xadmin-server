@@ -13,8 +13,11 @@
     python manage.py module remove chat --apply       # 执行「种子裁剪」：原文件先归档再改写
 
 `--apply` 只做一件事：把该模块的菜单/权限点/字段权限/角色菜单绑定从各层种子里剔除
-（原文件先移动到工作区回收站 `_delete/module-<id>-<时间戳>/`，可整体还原）。代码目录、
+（原文件先移动到项目内归档目录 `tmp/_delete/module-<id>-<时间戳>/`，可整体还原）。代码目录、
 路由与 INSTALLED_APPS 的删除由人工按计划清单执行——命令不做源码改写。
+
+本命令是**硬裁剪（物理移除计划）管理命令**；日常模块开关请用
+`python manage.py xadmin module enable/disable <id>`（或 `xadmin module list --preset` 查看预设）。
 
 裁剪语义见 docs/architecture/模块化与功能裁剪.md。
 """
@@ -46,7 +49,7 @@ ARCHIVE_ROOT_NAME = "_delete"
 
 class Command(BaseCommand):
     # argparse 的 help 必须是 str（惰性翻译对象会抛 TypeError，详见 modules.py 注释）
-    help = "Plan (and optionally apply) the physical removal of a functional module"
+    help = "Plan (and optionally apply) the physical removal of a functional module (daily on/off: xadmin module enable/disable)"
 
     def add_arguments(self, parser: Any) -> None:
         parser.add_argument("action", choices=["remove"], help="目前仅支持 remove")
@@ -63,6 +66,10 @@ class Command(BaseCommand):
 
         apply_changes = options["apply"]
         self.stdout.write(f"=== 物理移除模块：{spec.id}（{spec.label}，等级 {spec.level}）===")
+        self.stdout.write(
+            "提示：本命令用于物理移除；日常开关模块请用 `python manage.py xadmin module enable/disable <id>` "
+            "（或 `xadmin module list --preset` 查看预设）。"
+        )
         self.stdout.write("")
 
         # 1) 先软裁剪：让运行期影响面可评审（不删数据、可回滚）
@@ -224,9 +231,9 @@ class Command(BaseCommand):
 
     @staticmethod
     def _archive_root() -> str:
-        """工作区回收站：后端仓库的上一级（xadmin 工作区根）下的 _delete/。"""
+        """项目内归档目录（PROJECT_DIR/tmp/_delete，容器内不越出挂载卷）。"""
 
-        return os.path.join(os.path.dirname(settings.PROJECT_DIR), ARCHIVE_ROOT_NAME)
+        return os.path.join(settings.PROJECT_DIR, "tmp", ARCHIVE_ROOT_NAME)
 
     # ------------------------------------------------------------------ 引用扫描
 

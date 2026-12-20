@@ -154,3 +154,77 @@ class TestExtensionActionPoint:
         specs = action_specs()
         assert "leave.submit" in specs
         assert not any(key.startswith("plugin.") for key in specs)
+
+
+class TestExtensionActionSandbox:
+    @pytest.fixture(autouse=True)
+    def _reset(self):
+        from common.core.plugin.extension_points import reset_extension_points
+
+        reset_extension_points()
+        yield
+        reset_extension_points()
+
+    @staticmethod
+    def _register(cid, provider, metadata, **kwargs):
+        from common.core.plugin.hub import get_extension_hub
+        from common.core.plugin.standard_points import AI_ACTION_POINT
+
+        return get_extension_hub().register(AI_ACTION_POINT, cid, provider, metadata=metadata, **kwargs)
+
+    def test_register_action_conflicts_with_extension_contribution(self):
+        from django.core.exceptions import ImproperlyConfigured
+
+        self._register("unit.runtime_conflict_action", lambda params, context=None: None, {"key": "plugin.rt_conflict"})
+        with pytest.raises(ImproperlyConfigured, match="扩展点 core.ai.action"):
+            register_action(type("Spec", (), {"key": "plugin.rt_conflict"})())
+
+    def test_extension_action_sandbox_timeout_returns_failure(self, monkeypatch):
+        import time
+
+        from common.core.plugin.sandbox import SandboxManager, SandboxPolicy
+
+        entered = []
+
+        def slow(params, context=None):
+            entered.append(1)
+            time.sleep(0.2)
+            return {"ok": True, "detail": "late"}
+
+        self._register("unit.slow_action", slow, {"key": "plugin.slow"})
+        manager = SandboxManager(SandboxPolicy(timeout_ms=20, circuit_breaker_threshold=5))
+        monkeypatch.setattr("common.core.plugin.sandbox.get_sandbox_manager", lambda: manager)
+        monkeypatch.setattr(
+            "common.core.plugin.hub.ExtensionHub._policy_for_point",
+            lambda self, point_id: SandboxPolicy(timeout_ms=20, circuit_breaker_threshold=5),
+        )
+        try:
+            result = action_specs()["plugin.slow"].execute(None, {})
+            assert result["ok"] is False
+            assert entered == [1]
+        finally:
+            manager.shutdown(wait=False)
+
+    def test_extension_action_circuit_breaker_stops_repeated_broken_calls(self, monkeypatch):
+        from common.core.plugin.sandbox import SandboxManager, SandboxPolicy
+
+        calls = []
+
+        def broken(params, context=None):
+            calls.append(1)
+            raise RuntimeError("action boom")
+
+        self._register("unit.circuit_action", broken, {"key": "plugin.circuit"})
+        manager = SandboxManager(SandboxPolicy(timeout_ms=1000, circuit_breaker_threshold=1, reset_ms=60000))
+        monkeypatch.setattr("common.core.plugin.sandbox.get_sandbox_manager", lambda: manager)
+        monkeypatch.setattr(
+            "common.core.plugin.hub.ExtensionHub._policy_for_point",
+            lambda self, point_id: SandboxPolicy(timeout_ms=1000, circuit_breaker_threshold=1, reset_ms=60000),
+        )
+        try:
+            spec = action_specs()["plugin.circuit"]
+            assert spec.execute(None, {})["ok"] is False
+            assert spec.execute(None, {})["ok"] is False
+            assert len(calls) == 1
+        finally:
+            manager.shutdown(wait=False)

@@ -8,8 +8,8 @@
 - ``core``：按 ``(order, package id)`` 升序展开 ``appConfigs``；
 - ``xadmin-apps``：``XADMIN_APPS`` 中命中官方包 label 的项替换为清单 ``appConfigs``，
   未命中的项（第三方 app）原样保留；
-- ``demo-seed``：``XADMIN_APPS`` 含 ``demo`` 或 ``DEBUG``/``DEBUG_DEV`` 时，把
-  ``demo-seed`` 包的 ``appConfigs`` 插入 ``common`` 之前。
+- ``demo-seed``：``XADMIN_APPS`` 含 ``demo`` 或 ``DEBUG``/``DEBUG_DEV``（且隐式开关
+  ``auto_demo_seed`` 开启）时，把 ``demo-seed`` 包的 ``appConfigs`` 插入 ``common`` 之前。
 
 清单缺失 / 非法 / AppConfig 缺失时抛 ``PackageManifestError``（调用方按启动期
 fail-fast 口径包装成 ``ImproperlyConfigured`` 并带清单路径与问题码）。
@@ -36,6 +36,10 @@ ASSEMBLY_DEMO_SEED = "demo-seed"
 ASSEMBLY_MANUAL = "manual"
 #: 触发 demo-seed 条件装配的 app label
 DEMO_APP_LABEL = "demo"
+#: 显式关闭 DEBUG/DEBUG_DEV 触发 demo-seed 隐式装配的环境变量（默认开启）
+AUTO_DEMO_SEED_ENV = "XADMIN_AUTO_DEMO_SEED"
+#: 显式关闭 DEBUG/DEBUG_DEV 插入 daphne 的环境变量（默认开启）
+AUTO_DAPHNE_ENV = "XADMIN_AUTO_DAPHNE"
 #: 官方包 id 白名单（内置 18 个官方包；目录布局仅用于定位，官方身份以 id 白名单为准）
 OFFICIAL_PACKAGE_IDS: frozenset[str] = frozenset(
     {
@@ -72,6 +76,8 @@ class InstalledAppsAssembly:
     core_app_configs: tuple[str, ...]
     xadmin_app_configs: tuple[str, ...]
     demo_seed_app_configs: tuple[str, ...]
+    #: demo-seed 触发来源：``explicit``（XADMIN_APPS 显式含 demo）/ ``debug``（DEBUG 隐式）/ 空
+    demo_seed_source: str = ""
 
 
 def official_manifest_files(
@@ -212,14 +218,19 @@ def _demo_seed_configs(
     *,
     debug: bool,
     debug_dev: bool,
-) -> tuple[str, ...]:
+    auto_demo_seed: bool,
+) -> tuple[tuple[str, ...], str]:
     labels = {_app_label(str(item)) for item in xadmin_apps if str(item).strip()}
-    if DEMO_APP_LABEL not in labels and not debug and not debug_dev:
-        return ()
+    if DEMO_APP_LABEL in labels:
+        source = "explicit"
+    elif auto_demo_seed and (debug or debug_dev):
+        source = "debug"
+    else:
+        return (), ""
     configs: list[str] = []
     for package in _ordered_packages(packages, ASSEMBLY_DEMO_SEED):
         configs.extend(_app_configs(package))
-    return tuple(configs)
+    return tuple(configs), source
 
 
 def assemble_installed_apps(
@@ -228,14 +239,23 @@ def assemble_installed_apps(
     *,
     debug: bool = False,
     debug_dev: bool = False,
+    auto_demo_seed: bool = True,
 ) -> InstalledAppsAssembly:
     """按官方清单装配语义解析三段 AppConfig 列表（纯函数，不读 settings）。"""
 
     core_configs: list[str] = []
     for package in _ordered_packages(packages, ASSEMBLY_CORE):
         core_configs.extend(_app_configs(package))
+    demo_seed_configs, demo_seed_source = _demo_seed_configs(
+        packages,
+        xadmin_apps,
+        debug=debug,
+        debug_dev=debug_dev,
+        auto_demo_seed=auto_demo_seed,
+    )
     return InstalledAppsAssembly(
         core_app_configs=tuple(core_configs),
         xadmin_app_configs=_resolve_xadmin_apps(packages, xadmin_apps),
-        demo_seed_app_configs=_demo_seed_configs(packages, xadmin_apps, debug=debug, debug_dev=debug_dev),
+        demo_seed_app_configs=demo_seed_configs,
+        demo_seed_source=demo_seed_source,
     )

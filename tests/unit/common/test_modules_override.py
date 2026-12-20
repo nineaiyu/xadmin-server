@@ -65,6 +65,25 @@ class TestOverrideIsFailSafe:
         # 读不到覆盖行时回退部署基线，不影响启动
         assert resolve_modules().preset == "standard"
 
+    def test_failed_override_read_is_not_cached_and_retries(self, monkeypatch, module_config):
+        """覆盖行读取失败仅当前调用回退基线，不缓存失败结果（下次解析重试读到真实覆盖值）。"""
+
+        from common.core.modules import override as override_module
+        from common.core.modules import save_override
+
+        module_config(preset="full")
+        save_override(preset="standard")
+        original_model = override_module._model
+
+        def boom():
+            raise RuntimeError("db down")
+
+        monkeypatch.setattr(override_module, "_model", boom)
+        assert resolve_modules().preset == "full"  # 失败回退部署基线
+
+        monkeypatch.setattr(override_module, "_model", original_model)
+        assert resolve_modules().preset == "standard"  # 恢复后重试读到覆盖行
+
 
 class TestNoHotReload:
     def test_desired_reflects_save_without_changing_effective(self, module_override):

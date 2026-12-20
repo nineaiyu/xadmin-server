@@ -3,9 +3,11 @@
 """``xadmin package upgrade / remove``：包升级预检执行与保留数据卸载。
 
 - ``upgrade``：加载并校验目标包清单，按已安装记录对比版本并做注册表级依赖/契约校验；
-  输出 ``validate`` / ``contracts`` / ``migrate`` / ``seeds`` 步骤计划。``--dry-run`` 只输出计划，
+  输出 ``validate`` / ``contracts`` / ``migrate`` / ``seeds`` 步骤计划。默认拒绝降级
+  （``XADM-PKG-426``，显式 ``--allow-downgrade`` 放行）。``--dry-run`` 只输出计划，
   不执行命令、不写库、不写盘；非 dry-run 依次执行 ``migrate`` 与 ``load_init_json``，
-  失败统一转 ``XADM-PKG-409``，成功写审计日志。
+  步骤失败统一转 ``XADM-PKG-422``，成功写审计日志。已知限制：升级不自动安装新版新增依赖，
+  需在新版本包根手工执行依赖安装（如 ``uv pip install -e <包根>`` / ``uv sync``）。
 - ``remove``：按 package id 或 app label 定位已安装包，读取配置计算 ``XADMIN_APPS`` 中待移除项；
   ``--dry-run`` 只输出计划；非 dry-run 要求 ``--confirm <package_id>`` 精确匹配（否则
   ``XADM-PKG-407``），写回配置时仅移除匹配项并保留其它配置；不删除任何数据/模型/文件，
@@ -20,6 +22,7 @@ from typing import Any
 
 from django.conf import settings
 from django.core.management import call_command
+from packaging.version import InvalidVersion, Version
 
 from common.core.package import (
     MANIFEST_FILENAME,
@@ -42,8 +45,17 @@ from devtools.services.plugin_runtime_control import (
     control_plane_problem,
 )
 
-from .output import CliResult, format_problem, format_table, problem_to_dict, problems_to_error_lines
+from .output import CliResult, format_table, problem_to_dict, problems_to_error_lines
 from .package_config import ConfigError, find_default_config, matches_app, read_config, write_removed_config
+from .package_remove_cli import remove_failure as _remove_failure
+from .package_remove_cli import remove_lines as _remove_lines
+from .package_remove_cli import remove_payload as _remove_payload
+from .package_remove_locator import (
+    RemoveSubject,
+    locate_unimportable_subject,
+    subject_from_config,
+    subject_from_record,
+)
 
 logger = get_logger(__name__)
 
@@ -135,12 +147,12 @@ def _run_step(
 ) -> bool:
     try:
         action()
-    except Exception as exc:  # noqa: BLE001 统一转 XADM-PKG-409 问题码并保留原始错误文案
+    except Exception as exc:  # noqa: BLE001 统一转 XADM-PKG-422 问题码并保留原始错误文案
         step["status"] = "failed"
         step["detail"] = f"执行失败：{exc}"
         problems.append(
             Problem(
-                code="XADM-PKG-409",
+                code="XADM-PKG-422",
                 message=f"包升级步骤 {step['step']} 执行失败：{exc}",
                 package=manifest.id,
                 path=_manifest_file(manifest),
@@ -246,6 +258,13 @@ def _upgrade_lines(payload: dict[str, Any]) -> list[str]:
     return lines
 
 
+def _is_downgrade(from_version: str, to_version: str) -> bool:
+    try:
+        return Version(to_version) < Version(from_version)
+    except (InvalidVersion, TypeError):
+        return False
+
+
 def run_package_upgrade_command(options: dict[str, Any]) -> CliResult:
     """``xadmin package upgrade <target>``：校验、规划并执行包升级步骤。"""
 
@@ -269,6 +288,17 @@ def run_package_upgrade_command(options: dict[str, Any]) -> CliResult:
         return _upgrade_failure(manifest.id, "", manifest.version, dry_run, [problem])
 
     from_version = installed.manifest.version
+    if _is_downgrade(from_version, manifest.version) and not options.get("allow_downgrade"):
+        problem = Problem(
+            code="XADM-PKG-426",
+            message=(
+                f"不支持降级：当前版本 {from_version} → 目标版本 {manifest.version}"
+                "（确需降级请显式加 --allow-downgrade）"
+            ),
+            package=manifest.id,
+            path=_manifest_file(manifest),
+        )
+        return _upgrade_failure(manifest.id, from_version, manifest.version, dry_run, [problem])
     merged = _merged_records(records, manifest, _manifest_file(manifest))
     registry_problems = [
         problem for problem in validate_package_registry(merged, host_version=host) if problem.package == manifest.id
@@ -331,54 +361,42 @@ def _resolve_config_path(options: dict[str, Any]) -> tuple[Path | None, Problem 
     return default_path, None
 
 
-def _remove_payload(
-    package_id: str,
-    dry_run: bool,
-    apps: list[str],
-    removed: list[str],
-    problems: list[Problem],
-) -> dict[str, Any]:
-    return {
-        "ok": not problems,
-        "package_id": package_id,
-        "dry_run": dry_run,
-        "apps": apps,
-        "removed_from_config": removed,
-        "retained_data": True,
-        "problems": [problem_to_dict(problem) for problem in problems],
-    }
+def _resolve_remove_subject(
+    raw_id: str,
+    options: dict[str, Any],
+) -> tuple[RemoveSubject | None, Path | None, tuple[str, dict[str, Any], list[str]] | None, Problem | None]:
+    """定位待移除目标并读取配置：优先可发现包，其次墓碑 / 插件目录清单 / config 条目。"""
 
-
-def _remove_failure(
-    package_id: str,
-    dry_run: bool,
-    problem: Problem,
-    apps: list[str] | None = None,
-    removed: list[str] | None = None,
-) -> CliResult:
-    payload = _remove_payload(package_id, dry_run, list(apps or []), list(removed or []), [problem])
-    return CliResult(payload=payload, error_lines=[format_problem(problem)], exit_code=1)
-
-
-def _remove_lines(payload: dict[str, Any], config_path: Path) -> list[str]:
-    mode = "dry-run（未写盘）" if payload["dry_run"] else "执行"
-    lines = [f"[xadmin package remove] {payload['package_id']}（{mode}）"]
-    lines.append(f"APPS：{', '.join(payload['apps']) or '-'}")
-    removed = payload["removed_from_config"]
-    if removed:
-        action = "将从 XADMIN_APPS 移除" if payload["dry_run"] else "已从 XADMIN_APPS 移除"
-        lines.append(f"{action}：{', '.join(removed)}")
-    else:
-        lines.append("XADMIN_APPS 中未找到该包的 app，配置无需修改")
-    lines.append(f"配置文件：{config_path}")
-    lines.append("数据保留：不删除任何数据表、记录或文件（retained_data=true）")
-    package_id = payload["package_id"]
-    lines.append(f"后续显式清理数据：python manage.py xadmin package purge {package_id} --dry-run")
-    lines.append(
-        f"        确认清理：python manage.py xadmin package purge {package_id} "
-        f"--backup <备份目录> --confirm {package_id}"
+    records = discover_package_records()
+    record = next(
+        (item for item in records if item.manifest.id == raw_id or raw_id in item.manifest.backend.apps),
+        None,
     )
-    return lines
+    subject = subject_from_record(record) if record is not None else locate_unimportable_subject(raw_id)
+    config_path, path_problem = _resolve_config_path(options)
+    if subject is not None:
+        if path_problem is not None:
+            return None, None, None, path_problem
+        if config_path is None:
+            return None, None, None, Problem(code="XADM-PKG-001", message="未找到配置文件")
+    if config_path is None:
+        return None, None, None, path_problem or Problem(code="XADM-PKG-001", message="未找到配置文件")
+    try:
+        original, data, current = read_config(config_path)
+    except ConfigError as exc:
+        problem = Problem(code="XADM-PKG-001", message=str(exc), path=str(config_path))
+        return subject, config_path, None, problem
+    if subject is None:
+        matched = [entry for entry in current if matches_app(entry, {raw_id})]
+        if not matched:
+            return (
+                None,
+                config_path,
+                (original, data, current),
+                Problem(code="XADM-PKG-301", message=f"未找到已安装包：{raw_id}", package=raw_id),
+            )
+        subject = subject_from_config(raw_id, [str(entry) for entry in matched])
+    return subject, config_path, (original, data, current), None
 
 
 def run_package_remove_command(options: dict[str, Any]) -> CliResult:
@@ -386,74 +404,64 @@ def run_package_remove_command(options: dict[str, Any]) -> CliResult:
 
     raw_id = str(options.get("package_id") or "").strip()
     dry_run = bool(options.get("dry_run"))
-    records = discover_package_records()
-    record = next(
-        (item for item in records if item.manifest.id == raw_id or raw_id in item.manifest.backend.apps),
-        None,
-    )
-    if record is None:
-        problem = Problem(code="XADM-PKG-301", message=f"未找到已安装包：{raw_id}", package=raw_id)
-        return _remove_failure(raw_id, dry_run, problem)
+    subject, config_path, config_data, problem = _resolve_remove_subject(raw_id, options)
+    if problem is not None:
+        package_id = subject.package_id if subject is not None else raw_id
+        apps = list(subject.apps) if subject is not None else None
+        return _remove_failure(package_id, dry_run, problem, apps=apps)
+    if subject is None or config_path is None or config_data is None:
+        return _remove_failure(raw_id, dry_run, Problem(code="XADM-PKG-001", message="未找到配置文件"))
 
-    manifest = record.manifest
-    apps = list(manifest.backend.apps)
-    config_path, path_problem = _resolve_config_path(options)
-    if path_problem is not None:
-        return _remove_failure(manifest.id, dry_run, path_problem, apps=apps)
-    if config_path is None:
-        return _remove_failure(manifest.id, dry_run, Problem(code="XADM-PKG-001", message="未找到配置文件"), apps=apps)
-
-    try:
-        original, data, current = read_config(config_path)
-    except ConfigError as exc:
-        problem = Problem(code="XADM-PKG-001", message=str(exc), package=manifest.id, path=str(config_path))
-        return _remove_failure(manifest.id, dry_run, problem, apps=apps)
-
+    original, data, current = config_data
+    apps = list(subject.apps)
     labels = set(apps)
     removed = [entry for entry in current if matches_app(entry, labels)]
     remaining = [entry for entry in current if not matches_app(entry, labels)]
     if not dry_run:
         confirm = options.get("confirm")
-        if (str(confirm) if confirm is not None else "") != manifest.id:
+        if (str(confirm) if confirm is not None else "") != subject.package_id:
             problem = Problem(
                 code="XADM-PKG-407",
                 message=(
-                    f"危险操作需要 --confirm {manifest.id} 与 package id 完全一致"
+                    f"危险操作需要 --confirm {subject.package_id} 与 package id 完全一致"
                     f"（当前：{confirm if confirm else '未提供'}）"
                 ),
-                package=manifest.id,
+                package=subject.package_id,
             )
-            return _remove_failure(manifest.id, dry_run, problem, apps=apps, removed=removed)
+            return _remove_failure(subject.package_id, dry_run, problem, apps=apps, removed=removed)
         try:
-            with control_plane_lock(owner=f"package-remove:{manifest.id}"):
+            with control_plane_lock(owner=f"package-remove:{subject.package_id}"):
                 if removed:
                     try:
                         write_removed_config(config_path, original, data, labels, remaining)
                     except ConfigError as exc:
                         problem = Problem(
-                            code="XADM-PKG-001", message=str(exc), package=manifest.id, path=str(config_path)
+                            code="XADM-PKG-001",
+                            message=str(exc),
+                            package=subject.package_id,
+                            path=str(config_path),
                         )
-                        return _remove_failure(manifest.id, dry_run, problem, apps=apps, removed=removed)
-                manifest_file = record.manifest_path or str(Path(manifest.root) / MANIFEST_FILENAME)
-                record_removed_package(
-                    package_id=manifest.id,
-                    version=manifest.version,
-                    apps=tuple(apps),
-                    manifest_file=manifest_file,
-                    code_root=manifest.root,
-                )
+                        return _remove_failure(subject.package_id, dry_run, problem, apps=apps, removed=removed)
+                if subject.manifest_path and subject.code_root:
+                    record_removed_package(
+                        package_id=subject.package_id,
+                        version=subject.version,
+                        apps=tuple(apps),
+                        manifest_file=subject.manifest_path,
+                        code_root=subject.code_root,
+                    )
                 logger.info(
                     "xadmin package remove 完成：package=%s apps=%s removed_from_config=%s config=%s",
-                    manifest.id,
+                    subject.package_id,
                     ",".join(apps) or "-",
                     ",".join(removed) or "-",
                     config_path,
                 )
         except ControlPlaneBusyError as exc:
-            problem = control_plane_problem(exc, manifest.id)
-            return _remove_failure(manifest.id, dry_run, problem, apps=apps, removed=removed)
+            problem = control_plane_problem(exc, subject.package_id)
+            return _remove_failure(subject.package_id, dry_run, problem, apps=apps, removed=removed)
 
-    payload = _remove_payload(manifest.id, dry_run, apps, removed, [])
+    payload = _remove_payload(subject.package_id, dry_run, apps, removed, [])
     result = CliResult(payload=payload)
     if not options.get("json_output"):
         result.lines.extend(_remove_lines(payload, config_path))

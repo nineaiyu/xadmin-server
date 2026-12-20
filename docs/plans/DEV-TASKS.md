@@ -31,10 +31,14 @@
 > 为 12-08 ~ 12-10 新批次腾出预算；2026-12-07 前端超长函数拆分批次记录已于 2026-12-14
 > 滚动归档（移入工作区 `_delete/2026-12-14-dev-tasks-archive/`，可恢复）；2026-12-05 两条快照记录
 > 已于 2026-12-16 滚动归档（移入工作区 `_delete/2026-12-16-dev-tasks-archive/`，可恢复）。
+> 2026-12-06 ~ 2026-12-10 批次记录已于 2026-12-19 滚动归档（移入工作区
+> `_delete/2026-12-19-dev-tasks-archive/`，可恢复），为 12-19 插件/模块审查整改批次腾出预算。
 >
 > 2026-12-07 起各批共用验证口径（vitest / typecheck / lint / `check:*` / 行数门禁 / 构建与首屏体积预算，
 > E2E 双浏览器 + `smoke`）；各批验证行只记差异。
 
+- **2026-12-20 审查延后边界项第二轮收口（server/client，未提交）**：PM-14/15/16/27余/30余/44余(导入锁)/67余（WP-X1）与 PM-54余/56余/57余/32（WP-X2）落地；`xadmin-settings.schema.json` / `xadmin-package.schema.json` 更新并同步客户端契约镜像；后端全量 pytest 12202 passed / 29 skipped，mypy 1387 文件，24 项 check 与文档门禁通过；前端 784 文件 / 5522 用例 + typecheck / lint / 各 check 通过（`VITE_MODULE_PRESET=core` 真实构建通过）；新码 `439`；CSP 三层同源放行 `script-src blob:` 与内联 importmap 哈希（chromium+webkit 页面层 E2E 零违规）；真进程 2 web + 1 CLI 演练通过。
+- **2026-12-19 插件 / 模块方向代码审查整改（server/client/installer，未提交）**：审查登记簿 93 条发现（P1×5 / P2×27 / P3×58 / OPT×3）与 8 条文档漂移全部处置完成（延后项见 §七「2026-12-19 插件 / 模块审查延后项」）。P1：PM-58 领域事件按「(事件, 订阅方)」恰好一次去重（`delivered_handlers`/`failed_handlers` + 迁移 0009）；PM-59 watcher 比较控制面权限代次触发 `sync()`（授权 / 撤权 / reload 收敛）；PM-60 启动接线顺序 + 存储后端惰性解析；PM-41 严格模式隔离前提（doctor 阻断项 + denial 文案 + 部署文档）；PM-64 统一归档内层 `xadmin.extension.json` 同策略签名（`signed-only` 未签 403 不落位）。其余主要项：契约运行期 `provide_contract`/`require_contract` 三层打通、宿主服务 DI 首批 3 个 token、subprocess `get_setting`/`storage_*`/`translate` 与 worker 按需重拉（`RLIMIT_CPU` 取消、0=不设限）、路由代理头白名单 + `user`/`granted_permission`、模块 `plugin_runtime`（standard，24 模块）+ 前后端模块签名对账 + `VITE_MODULE_*` 构建通道、归档 `.xadminignore` 与 signer keyId（迁移 0010）、inprocess 授权物化 `RuntimeInprocessOptIn`（迁移 0011）+ 生命周期事件保留清理、`xadmin dev --policy strict`、新问题码 210~215 / 411~438。验证：后端全量 pytest 12101 passed / 29 skipped；ruff / mypy 1379 文件 / 行数与异常等门禁全过；前端 782 文件 / 5510 用例 + typecheck / lint / 各 check 全过；`dump_openapi` 契约已重生成并同步客户端（含 HEAD 遗留漂移）。
 - **2026-12-17 生产级插件运行时框架（server/client，已提交未推送）**：新增内核五层 `common/core/plugin/`（DI 容器、扩展点/9 标准点、进程内/子进程沙箱与熔断降级、权限管控、生命周期/热加载热卸载热更新/依赖求解）、清单 `permissions`/`sandbox`、`RuntimePluginHost` 与 `xadmin runtime/dev` CLI、4 类脚手架模板与运行时示例插件、前端 runtime 热重载与动态扩展点、3 篇文档与 ADR-109。验证：后端全量 pytest 退出码 0、ruff/mypy 1235 文件、21 门禁全过、package validate 18/0、容器重启健康；前端 753 文件 5230 用例 + typecheck/lint/29 门禁/build 通过；`workspace_health --tier fast` 0 fail；残余见巡检报告 §48.3。
 - **2026-12-16 插件化收尾与质量基线（server/client/installer，已提交未推送）**：完成 open-platform 阶段 2 种子与模块归属迁出
   （ownership 裸前缀修正）、前端 runtime 扩展共享运行时 import map 与可交互示例、T53 远端验证及 2 个缺陷修复（示例插件种子
@@ -53,61 +57,6 @@
   门禁改有效代码行口径（阈值 100）。
 - **2026-12-13 五赛道收口**：外部身份源、AI/MCP、RePlusPage 字段面、dataset/file/captcha、
   工程基线；后端 8318 passed、前端 4467 例、12 个新 E2E 全过。
-- **2026-12-10 审批流验证缺口补齐**：client `09c2500cc`——扩展控件逐控件 E2E、dform 选人弹窗 E2E（截图类视觉基线不纳入仓库）。
-- **2026-12-10 审批流引擎增强 P1~P4（两仓同批）**：server `bd02a6ab`——表单控件 5 → 12 种、
-  依次会签 SEQ、发起人自选（快照 + dform 透传）、并行网关 fork/join、迁移 `0004` 与种子回写；
-  client `9b258af53`——流程配置/画布、控件渲染与选人弹窗、并行 E2E；其中「审批中心双引擎合并」
-  已回退，操作审批与流程审批恢复为两个独立入口（client `42c7435e1`）。
-- **2026-12-10 AI 助手多会话 / 反馈 / 知识库增强（两仓同批）**：server `d84ab057`——多会话与消息级
-  删除 / 截断（编辑重发、替换式重新生成）、回答反馈与出处回查；知识库分类、检索测试台、向量状态条，
-  停用词与无命中通用对话降级；聊天室「新对话」；AI 配额配置键；演示数据出处归一；行数门禁拆分
-  （assistant_chat / ai_feedback）。client `7780a64dc`——多会话管理、消息操作与反馈 / 出处抽屉、
-  知识库分类与批量上传、检索测试台、聊天室 `/kb` `/do` 快捷命令；按钮统一 loading、用户管理抽屉
-  拆分；分隔条与未读徽标 dark-3 兜底。配套单测随改动同步（server 43 / client 105 文件）。
-- **2026-12-09 视觉治理收口与页签默认灵动**：搜索区宽度阶梯（740 / 660 / 470，右标签 100px 不动）；
-  暗色 `--primary-text` 语义槽 + EP 暗色覆写（暗色专属对比度违规清零）；登录品牌插画、第三方入口
-  等分；标签品类中性化、宽表列宽治理、全局搜索昵称、设置页半宽布局、菜单树按页脚让位、
-  ResizeObserver 类型逃逸收口；页签风格默认 `smart`（client `d0cc57a1b` + server `a4e69407`
-  种子同步）；darwin 基线重录。
-- **2026-12-09 模块裁剪：devtools / demo 转可选**：devtools（代码生成）为内置 optional 模块
-  （菜单与 `/api/system/codegen*` 随停用隐藏，CLI 不受影响）；demo 走 app 侧 `modules.py` 声明；
-  standard / core 不再暴露代码生成与示例入口，full 零变化；测试与文档矩阵同步（`aebc70ec` /
-  `797c3943`）；另 `cfb51a1c` 去重菜单图标（Webhook 订阅 / MCP 服务 / API 应用）。
-- **2026-12-08 施工手册与登录 / E2E 加固**：新增任务级 AI 施工手册 `docs/ai-dev-playbook.md` 并接入
-  索引与 PR 模板（server `9ee3f826` / client `c5cb0af10`）；`dev_up` 按实际 DEBUG 提示热加载
-  （`39319b4d`）；登录回跳目标拒绝登录页自身，消除 redirect 自嵌套（`e078cdb9a`）；标签宽度
-  字体就绪复测（`2f7e21a20`）；标签宽度 / 验证码 / 画布 / 回顶用例时序加固（`58253d4d8`）。
-- **2026-12-07 产品级跟进两项**：① 聊天室首屏历史覆盖竞态——首屏结果与「加载期间到达的消息」
-  （乐观气泡 / WS 广播）合并、同 id 以首屏为准，E2E 断言按本次唯一文件名收口；② 界面偏好缺省值单一来源——
-  `utils/responsive.ts` 的注入链路复用 `layoutPreferences.ts` 的 `buildConfigureDefaults`
-  （`includeTitle` 区分两条链路，键顺序不变），`responsive.ts` 200 → 50 行；平台参数门禁接受可选链并把
-  缺省值表纳入注入键扫描面，全链路漂移守护同步合并两文件。
-  **验证**：vitest 629 文件 / 4381 例、typecheck、lint 与 `check:*` 全量、行数 / 文件 / 首屏闭包门禁、
-  构建与首屏体积预算通过；E2E 双浏览器 chat（竞态用例）/ 布局偏好 / 配置持久化 / 语言 / 标签栏 /
-  `smoke` 170 例全过。
-- **2026-12-06 组件库余项拆分（测试先行）**：`RePlusSearch` 拆出选中逻辑纯函数与列表勾选同步 hook，
-  `ReTaskLogDialog` 的任务日志数据源按建连 / 轮询 / 共享状态拆分，`ReTableAction` 拆出主操作与
-  「更多」下拉两段渲染（契约不变）；补特征测试 73 例与 E2E `table-action`（流程版本历史抽屉，
-  此前该操作列无真实浏览器守护）；超长函数基线 39→36——**`src/components/` 下超长函数清零**。
-  **验证**：vitest 594 文件 / 3912 例、typecheck、lint、`check:*` 全量与行数门禁、生产构建与首屏
-  体积预算通过；E2E 双浏览器——`table-action` / 任务日志 / 定时任务 / 审批流 / 审批规则 /
-  数据权限 / 全局搜索 44 例全过。
-- **2026-12-06 数字滚动 / 分段控制器 / 下载中心拆分（测试先行）**：`ReCountTo` 拆出逐帧取值、格式化与
-  动画控制器，`ReSegmented` 拆出选中 / 悬停逻辑与选项渲染，下载中心 `useRecordCenter`（209 行）按
-  进度轮询 / 操作按钮 / 列渲染拆分（契约不变）；补挂载级特征测试 76 例；超长函数基线 42→39，
-  `src/components/` 下余 3 项。修复数字滚动在「减弱动效」偏好下落定帧显示 `NaN`（时长为 0 时
-  进度与时长之比参与插值）；动态词条登记随列渲染迁移（`i18n-dynamic-allowlist.json`）。
-  **验证**：vitest 588 文件 / 3839 例、typecheck、lint、`check:*` 全量与行数门禁、生产构建与
-  首屏体积预算通过；E2E 双浏览器——下载中心三件套 + `cropper` / `qrcode` / `split-pane` 18 例、
-  `smoke` / `a11y` / 偏好面板 / 菜单管理 / 部门管理员 188 例全过。
-- **2026-12-06 分栏与二维码拆分（测试先行）**：`ReSplitPane` 拆出指针拖拽 hook、键盘换算与几何纯函数，
-  `ReQrcode` 把渲染器与 logo 合成下沉为模块级函数（契约不变）；补挂载级特征测试 46 例与 E2E `qrcode`
-  （此前二维码无真实浏览器守护）；超长函数基线 44→42。
-- **2026-12-06 裁剪器拆分与导入弹窗去重（测试先行）**：`ReCropper` 按引擎 / 产出 / 图片来源 / 右键菜单 /
-  工具栏拆分（契约不变）；补挂载级特征测试 50 例与 E2E `cropper`（双浏览器）；超长函数基线 46→44；
-  修复导入弹窗多选文件时保留的那份被解析两次（表头解析与模板列表各多发一次请求）。
-- **2026-12-06 前端热点拆分（测试先行）**：`RePureTableBar`、列表页工具栏、`ImportData` 按职责拆分（契约不变）；
-  补挂载级特征测试 134 例与 E2E `table-bar`；超长函数基线 47→46；修复列序重排把选择列甩到队尾的缺陷。
 ## 一、近期待办（2026-10 ~ 2026-11）
 
 | # | 事项 | 验收 / 触发口径 |
@@ -295,6 +244,27 @@ R57-5（linkage 剔除早有提示）。
 | `system/utils/platform` 工具 vs 服务边界 | 命名分区已登记 + 代表模块已迁 services；**2026-12-14 首批：permission_preview（8 文件）+ module_impact 迁入 services**；全量重构登记滚动 |
 
 **另行立项已销项（2026-12-06）**：前端模块环已清零（`check-module-cycles.mjs` 报 0 环），无需另立项。
+
+**2026-12-19 插件 / 模块审查剩余未立项项（待后期开发 / 按触发条件立项）**
+
+> 原始审查登记簿（93 条逐条证据与阅读记录）已按约定归档于工作区 `_delete/2026-12-19-code-review-cleanup/code-review-plugin-module-2026-12-19.md`（可恢复）；已整改项结论见 §〇 2026-12-19 / 2026-12-20 条目、`plugin-quickstart.md §六` 问题码速查与各 ADR / README。
+
+> 2026-12-20 第二轮已落地并带门禁证据：PM-14（`XADMIN_AUTO_DEMO_SEED` / `XADMIN_AUTO_DAPHNE` 显式开关）、PM-15（Schema `items`/`properties`/min-max/pattern 约束、68 键全补 `dottedKey` 别名、`xadmin.testing.PluginTestCase`）、PM-16（官方清单移除 `frontend.package` 占位，字段改可选）、PM-27 余（`labelKey`、`impactTables` 下沉包清单、前端 `gen-module` uuid5 对齐）、PM-30 余（`contracts_protocols.py` 覆盖全部白名单契约）、PM-67 余（manager 生命周期 actor 透传至事件载荷 / 审计）、PM-44 余的导入锁超时（`XADMIN_PLUGIN_IMPORT_LOCK_TIMEOUT_SECONDS`）。
+> 同批（WP-X2）：PM-54 余（`runtime routes|metrics|health --url/--token`，新码 `439`）、PM-56 余（`dev` 独立子命令解析器）、PM-57 余（`distro verify --runtime-dir` 对账 + `distro apply` 消费端）、PM-32（跨路径 SPI 冲突统一 `spi_conflicts.py`，AI/审批贡献消费走 `ExtensionHub` 沙箱；旧能力桥保留只读兼容并文档化）。
+> 同批（WP-X3）：PM-70 余（全资产 URL 带 `?v=<sha256 前16位>`，含 styles / locales）、PM-77 余（校验字节同源 blob URL 执行 + 回退，CSP `script-src` 三层同步放行 `blob:`）、PM-80 余（`src/sdk/plugin/hostBridge.ts` 单点宿主耦合桥接 + 守护）。
+> 同批（WP-X4）：PM-40 余收口（`set_default_plugin_manager`/`reset_default_plugin_manager`，托管单例管理器登记为进程默认；真进程 2 web + 1 CLI 严格档演练发现并修复 `AppConfig.ready()` 阶段就绪判定改用 `apps.models_ready`（7 处服务门禁），验证 PM-58/59/60/55/57；`VITE_MODULE_PRESET=core` 真实构建裁剪通过：7 core 模块启用、17 禁用、codegen 产物 0）。
+
+| 项 | 事项 | 待后期开发说明 / 立项触发 |
+|---|---|---|
+| PM-17 | 16 个官方包 `assembly=core` 常驻（仅 demo / demo_seed 可选装配） | 有意分批；发行链路与对账已由 PM-18/19 补齐，包级裁剪随 Phase 4 |
+| PM-26 | 双仓模块清单门禁在单仓 CI 恒跳过 | 已知取舍（与 plans README 一致），本工作区双仓同检出校验 |
+| PM-62 余 | 11 个管理动作权限点仍挂「代码生成」页（`install:SystemCodeGen` 等） | 改权限码 / 迁菜单会触碰存量角色授权，需产品决策 |
+| PM-41 余 | 容器隔离 profile（`security_opt` / `cap_add` 可选档）与随附隔离 wrapper | 需实机验证（默认容器 bwrap 失败已由 doctor 阻断项 + 部署前提覆盖），不落未验证配置 |
+| PM-44 余 | 一次性子进程沙箱每调用新起解释器 | 设计取舍 / 已文档化（导入锁超时已于 12-20 落地） |
+| PM-40 余 | 命名 camelCase/snake_case 分裂（默认 / 托管管理器已于 12-20 统一：单例宿主登记管理器为进程默认） | 命名口径属兼容面记录项 |
+| PM-80 余 | SDK 默认入口（`dist/`）自包含打包器重构（宿主耦合已收敛 `hostBridge.ts` 单点，`./bundle` 已自包含） | 打包器重构需单独立项；以 hostBridge 为切面 |
+| PM-84 | PyPI CI 真发布路径未实跑 | 无凭据不触发布红线；首次经 CI 发布即该路径首次验证（secret 清单已补全） |
+| D-3 | 分发名 `xadmin-<域>` vs 包 id `<域>` 命名双轨 | 设计取舍，记录不改 |
 
 ---
 

@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 
@@ -569,3 +570,235 @@ def test_worker_host_call_requires_protocol_main_loop():
     assert "协议主循环" in str(exc_info.value)
     shutdown = lifecycle_worker_server.handle_request({"id": 1, "op": "shutdown"})
     assert shutdown["ok"] is True
+
+
+_GETTING_SOURCE = """
+import xadmin_host
+
+def on_load(ctx):
+    pass
+
+def read_greeting():
+    return xadmin_host.get_setting("acme.demo.greeting")
+
+def undeclared_key():
+    try:
+        xadmin_host.get_setting("acme.demo.missing")
+        return None
+    except Exception as exc:
+        return str(exc)
+
+def translate_key():
+    return xadmin_host.translate("menu.title", default="fallback", language="zh")
+"""
+
+_SETTING_DENIED_SOURCE = """
+import xadmin_host
+
+ERRORS = {}
+
+def on_enable(ctx):
+    try:
+        xadmin_host.get_setting("acme.demo.greeting")
+    except Exception as exc:
+        ERRORS["permission"] = str(exc)
+    try:
+        xadmin_host.host_call("no_such_host_method", {})
+    except Exception as exc:
+        ERRORS["unknown"] = str(exc)
+
+def errors():
+    return ERRORS
+"""
+
+
+def _patch_settings_config(monkeypatch, stored: dict[str, str]) -> None:
+    import common.core.config as config_module
+
+    class _FakeSysConfig:
+        @staticmethod
+        def get_data(key: str, default: object = None) -> object:
+            if key in stored:
+                return {"key": key, "value": stored[key]}
+            return default
+
+    monkeypatch.setattr(config_module, "SysConfig", _FakeSysConfig)
+
+
+def test_host_api_get_setting_reads_saved_env_and_default_and_translate(tmp_path, monkeypatch):
+    package_id = "sub_host_setting"
+    root = tmp_path / "pkg"
+    write_manifest(
+        root,
+        package_id,
+        permissions=("settings.read",),
+        sandbox={"mode": "subprocess"},
+        extra={"backend": {"settingsSchema": "settings.schema.json"}},
+    )
+    (root / "settings.schema.json").write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "entries": [
+                    {
+                        "key": "acme.demo.greeting",
+                        "type": "string",
+                        "default": "hello-default",
+                        "env": "XADMIN_TEST_ACME_GREETING",
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    locales = root / "locales"
+    locales.mkdir()
+    (locales / "zh.json").write_text(json.dumps({"menu": {"title": "菜单"}}), encoding="utf-8")
+    write_plugin_source(root, _GETTING_SOURCE, rel="plugin.py")
+
+    stored: dict[str, str] = {}
+    _patch_settings_config(monkeypatch, stored)
+    monkeypatch.delenv("XADMIN_TEST_ACME_GREETING", raising=False)
+    manager = _manager()
+    manager.register(root)
+    assert manager.enable(package_id).state is PluginState.ENABLED
+    record = manager._records[package_id]  # noqa: SLF001 测试核验 get_setting 取值
+    worker = record.worker
+    assert worker is not None
+
+    assert worker.invoke("read_greeting") == "hello-default"
+    assert worker.invoke("translate_key") == "菜单"
+
+    monkeypatch.setenv("XADMIN_TEST_ACME_GREETING", "from-env")
+    assert worker.invoke("read_greeting") == "from-env"
+
+    stored["acme.demo.greeting"] = "from-db"
+    assert worker.invoke("read_greeting") == "from-db"
+
+    error = worker.invoke("undeclared_key")
+    assert "acme.demo.missing" in error
+    assert "settingsSchema" in error
+    manager.unload(package_id)
+    _assert_no_worker_process()
+
+    denied_id = "sub_host_setting_denied"
+    denied_root = _write_plugin(tmp_path / "denied", denied_id, permissions=(), source=_SETTING_DENIED_SOURCE)
+    denied_root.joinpath("xadmin.json").write_text(
+        json.dumps(
+            {
+                "schemaVersion": 2,
+                "id": denied_id,
+                "name": "Denied",
+                "version": "1.0.0",
+                "kind": "third-party",
+                "backend": {"settingsSchema": "settings.schema.json"},
+                "sandbox": {"mode": "subprocess"},
+            }
+        ),
+        encoding="utf-8",
+    )
+    (denied_root / "settings.schema.json").write_text(
+        json.dumps({"version": 1, "entries": [{"key": "acme.demo.greeting", "type": "string"}]}),
+        encoding="utf-8",
+    )
+    manager.register(denied_root)
+    assert manager.enable(denied_id).state is PluginState.ENABLED
+    denied_record = manager._records[denied_id]  # noqa: SLF001 测试权限错误与方法未知错误区分
+    assert denied_record.worker is not None
+    errors = denied_record.worker.invoke("errors")
+    assert "XADM-PKG-410" in errors["permission"]
+    assert "settings.read" in errors["permission"]
+    assert "未知宿主方法" in errors["unknown"]
+    assert "XADM-PKG-410" not in errors["unknown"]
+    manager.unload(denied_id)
+    _assert_no_worker_process()
+
+
+_STORAGE_SOURCE = """
+import xadmin_host
+
+def on_load(ctx):
+    pass
+
+def write_value(value):
+    return xadmin_host.storage_set("notes", "k1", value)
+
+def read_value():
+    return xadmin_host.storage_get("notes", "k1", "missing")
+
+def delete_value():
+    return xadmin_host.storage_delete("notes", "k1")
+
+def list_values():
+    return xadmin_host.storage_list("notes")
+"""
+
+_STORAGE_DENIED_SOURCE = """
+import xadmin_host
+
+ERRORS = []
+
+def on_load(ctx):
+    pass
+
+def read():
+    try:
+        xadmin_host.storage_get("notes", "k1")
+    except Exception as exc:
+        ERRORS.append(str(exc))
+
+def errors():
+    return ERRORS
+"""
+
+
+@pytest.mark.django_db
+def test_host_api_storage_roundtrip_survives_worker_and_context_rebuild(tmp_path):
+    from common.core.plugin.storage import get_storage_backend, register_storage_backend
+    from devtools.services.plugin_runtime_storage import register_django_storage_backend
+
+    original = get_storage_backend()
+    assert register_django_storage_backend() is True
+    package_id = "sub_host_storage"
+    root = _write_plugin(
+        tmp_path / "pkg",
+        package_id,
+        permissions=("data.read", "data.write"),
+        source=_STORAGE_SOURCE,
+    )
+    manager = _manager()
+    try:
+        manager.register(root)
+        assert manager.enable(package_id).state is PluginState.ENABLED
+        worker = manager._records[package_id].worker  # noqa: SLF001 测试核验存储读写
+        assert worker is not None
+        assert worker.invoke("write_value", [{"count": 2, "nested": [1, True]}])["written"] is True
+        assert worker.invoke("read_value") == {"count": 2, "nested": [1, True]}
+        assert worker.invoke("list_values") == [{"key": "k1", "data": {"count": 2, "nested": [1, True]}}]
+
+        # 重启 worker 并重建上下文（disable -> enable）后数据仍可读（ORM 后端持久化）
+        assert manager.disable(package_id).state is PluginState.DISABLED
+        assert manager.enable(package_id).state is PluginState.ENABLED
+        record = manager._records[package_id]  # noqa: SLF001
+        assert record.worker is not None and record.worker.alive
+        assert record.worker.invoke("read_value") == {"count": 2, "nested": [1, True]}
+        assert record.worker.invoke("delete_value") == {"deleted": True}
+        assert record.worker.invoke("read_value") == "missing"
+        manager.unload(package_id)
+        _assert_no_worker_process()
+    finally:
+        register_storage_backend(original)
+
+    denied_id = "sub_host_storage_denied"
+    denied_root = _write_plugin(tmp_path / "denied_storage", denied_id, permissions=(), source=_STORAGE_DENIED_SOURCE)
+    manager.register(denied_root)
+    assert manager.enable(denied_id).state is PluginState.ENABLED
+    denied_record = manager._records[denied_id]  # noqa: SLF001 测试存储权限拒绝
+    assert denied_record.worker is not None
+    denied_record.worker.invoke("read")
+    errors = denied_record.worker.invoke("errors")
+    assert len(errors) == 1
+    assert "XADM-PKG-410" in errors[0]
+    assert "data.read" in errors[0]
+    manager.unload(denied_id)
+    _assert_no_worker_process()

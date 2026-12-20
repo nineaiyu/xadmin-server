@@ -49,7 +49,7 @@ PACKAGE_MANIFEST = {
     "host": ">=5.0",
     "backend": {"apps": ["my_package"]},
     "frontend": {"mode": "bundled", "extensions": "my-package"},
-    "contracts": {"provides": [{"name": "guarded_models", "version": "1"}]},
+    "contracts": {"provides": [], "requires": []},
     "modules": [{"id": "my_package"}],
     "seeds": ["seeds"],
 }
@@ -109,6 +109,46 @@ class TestResolveStateBackend:
         assert resolve_state_backend("bogus") == "file"
         with pytest.raises(RuntimeError, match="不可用"):
             resolve_state_backend("db")
+
+    @pytest.mark.django_db
+    def test_app_config_ready_phase_uses_models_ready_for_startup_guards(self, monkeypatch):
+        """AppConfig.ready() 期间 apps.ready=False 但 models_ready=True：托管启动 DB 门禁必须放行。"""
+
+        from django.apps import apps as django_apps
+
+        from devtools.services import (
+            event_outbox,
+            plugin_artifact_store,
+            plugin_control_plane,
+            plugin_runtime_integrity,
+            plugin_runtime_integrity_trust,
+            plugin_trust_policy,
+        )
+
+        monkeypatch.setattr(django_apps, "ready", False)
+        monkeypatch.setattr(django_apps, "models_ready", True)
+
+        assert control._db_unavailable_reason() == ""
+        assert resolve_state_backend("auto") == "db"
+        assert resolve_state_backend("db") == "db"
+        assert plugin_control_plane._django_ready() is True
+        assert plugin_trust_policy._django_ready() is True
+        assert plugin_artifact_store._django_ready() is True
+        assert event_outbox._get_outbox_model() is not None
+
+        records, error = plugin_runtime_integrity._load_installation_records(["x4_not_installed"])
+        assert records == {} and error == ""
+        _content, missing, problem = plugin_runtime_integrity_trust._load_artifact_bytes("x4_not_installed", "0" * 64)
+        assert _content is None and missing is True and problem is not None
+        assert "控制面未就绪" not in problem.message
+
+        monkeypatch.setattr(django_apps, "models_ready", False)
+        assert control._db_unavailable_reason() == "Django 尚未完成初始化"
+        assert resolve_state_backend("auto") == "file"
+        with pytest.raises(RuntimeError, match="不可用"):
+            resolve_state_backend("db")
+        assert plugin_control_plane._django_ready() is False
+        assert event_outbox._get_outbox_model() is None
 
 
 @pytest.mark.django_db

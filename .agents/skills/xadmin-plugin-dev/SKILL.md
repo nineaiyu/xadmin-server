@@ -150,6 +150,14 @@ python manage.py xadmin package create my-notes --dry-run           # 先看将�
 - **严格模式默认开**（`XADMIN_PLUGIN_STRICT_SECURITY`，pytest/DEBUG 关）：第三方默认应走
   `subprocess` 且实测隔离；`inprocess` 需管理员逐包 `xadmin package inprocess-opt-in <id>`。
   生产不要设置 `XADMIN_PLUGIN_STRICT_SECURITY=0`；本地调试才可用。
+  **默认容器前提**：官方镜像默认非特权容器（默认 seccomp、`uid=1001`）内 `bwrap` 探测失败、
+  `effective=none` 属已记录事实，严格模式下第三方 `subprocess` 会被拒绝（`doctor --plugin <id>`
+  报「插件隔离前提」阻断项）；部署前按环境已知事实满足其一：允许非特权 user namespace
+  （Ubuntu 24.04 核对 `kernel.apparmor_restrict_unprivileged_userns` /
+  `kernel.unprivileged_userns_clone` 后复测）、配置经实测生效的 `XADMIN_PLUGIN_WORKER_WRAPPER`、
+  或管理员逐包 `xadmin package inprocess-opt-in <id>`（隔离更弱，不推荐作为默认）。不要把
+  `--privileged` 或关闭 `XADMIN_PLUGIN_STRICT_SECURITY` 当默认方案，详见
+  `docs/guide/plugin-distribution-and-ops.md`。
 - **敏感扩展点**：`core.auth.policy` / `core.http.interceptor` / `core.menu.provider` 需宿主显式
   `XADMIN_ENABLED_SENSITIVE_EXTENSION_POINTS` opt-in；`dev_mode` 不免生产。
 - **路由**：runtime 路由必须以 `^/api/xadmin-ext/<package_id>/` 开头；默认走 DRF 登录认证，

@@ -22,6 +22,7 @@ from common.core.modules import (
     filter_menu_queryset,
     is_module_enabled,
     is_ws_path_trimmed,
+    module_combination_signature,
     module_signature,
     modules_report,
     resolve_modules,
@@ -134,6 +135,26 @@ class TestModuleResolution:
         assert first.startswith("standard-")
         module_config(preset="core")
         assert module_signature() != first
+
+    def test_module_combination_signature_matches_documented_algorithm(self, module_config):
+        import hashlib
+
+        module_config(preset="standard")
+        resolution = resolve_modules()
+        levels = {spec.id: spec.level for spec in all_module_specs()}
+        expected = hashlib.sha256(
+            "\n".join(sorted(f"{mid}:{levels[mid]}" for mid in resolution.enabled)).encode("utf-8")
+        ).hexdigest()[:16]
+        assert module_combination_signature() == expected
+        module_config(preset="full")
+        assert module_combination_signature() != expected
+
+    def test_module_signature_vector_matches_frontend(self):
+        """前后端共用测试向量：pairs -> sha256[:16]（前端 build/moduleSignature.spec.ts 同值）。"""
+
+        from common.core.modules.signature import module_signature_from_pairs
+
+        assert module_signature_from_pairs([("alpha", "core"), ("beta", "optional")]) == "d71042cc4365e186"
 
     def test_modules_report_lists_every_module(self, module_config):
         module_config(preset="standard")
@@ -346,6 +367,31 @@ class TestMenuFilter:
 
         module_config(disable=["chat"])
         assert menu not in get_user_menu_queryset(normal_user)
+
+    def test_menu_filter_read_failure_fails_closed_and_retries(self, module_config, menu_factory, monkeypatch):
+        """菜单表读取失败 fail-closed（返回空集）且不缓存失败，下次请求重试恢复过滤。"""
+
+        from common.core.modules import gate
+
+        menu = menu_factory("Chat", menu_type=Menu.MenuChoices.MENU, path="/chat/index")
+        module_config(disable=["chat"])
+        gate._disabled_menu_pks_uncached.cache_clear()
+        original = gate._menu_rows_for_filter
+        calls = {"count": 0}
+
+        def flaky():
+            calls["count"] += 1
+            if calls["count"] == 1:
+                raise RuntimeError("db down")
+            return original()
+
+        monkeypatch.setattr(gate, "_menu_rows_for_filter", flaky)
+        try:
+            assert list(filter_menu_queryset(Menu.objects.filter(is_active=True))) == []
+            assert menu not in filter_menu_queryset(Menu.objects.filter(is_active=True))
+            assert calls["count"] >= 2
+        finally:
+            gate._disabled_menu_pks_uncached.cache_clear()
 
 
 class TestRoutesApiWithTrimmedModules:

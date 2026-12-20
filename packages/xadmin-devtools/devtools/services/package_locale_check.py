@@ -21,6 +21,9 @@ from pathlib import Path
 from typing import Any
 
 from common.core.package import MANIFEST_FILENAME, PackageManifest, Problem
+from common.core.plugin.host_import_boundary import BLOCKED_HOST_MODULES
+from devtools.services.package_frontend_pages import pages_keys
+from devtools.services.package_host_roots import host_extension_dirs
 
 #: 问题码：前端贡献与词条问题（与 package_deep_check 保持一致）
 FRONTEND_CODE = "XADM-PKG-503"
@@ -31,35 +34,13 @@ _SKIP_DIRS = frozenset({"tests", "__pycache__"})
 _FRONTEND_SKIP_DIRS = frozenset({"node_modules", "__pycache__", "tests", ".git"})
 #: 前端源码 / 构建产物后缀
 _FRONTEND_SOURCE_SUFFIXES = frozenset({".ts", ".tsx", ".js", ".jsx", ".vue", ".mjs", ".cjs"})
-#: 前端禁止导入的宿主顶层模块（与 Python 导入边界同口径，另含 common / server）
-_HOST_MODULE_ROOTS = frozenset(
-    {
-        "common",
-        "server",
-        "system",
-        "identity",
-        "file",
-        "audit",
-        "task",
-        "dataset",
-        "approval",
-        "ai",
-        "message",
-        "notifications",
-        "mfa",
-        "captcha",
-        "settings",
-        "integrations",
-        "devtools",
-    }
-)
+#: 前端禁止导入的宿主顶层模块（与 worker 导入边界共用单一规范名单）
+_HOST_MODULE_ROOTS = BLOCKED_HOST_MODULES
 _IMPORT_SPEC_PATTERNS = (
     re.compile(r"""\bfrom\s*["']([^"']+)["']"""),
     re.compile(r"""\bimport\s*["']([^"']+)["']"""),
     re.compile(r"""\b(?:require|import)\s*\(\s*["']([^"']+)["']\s*\)"""),
 )
-_PAGES_BLOCK = re.compile(r"\bpages\s*:\s*\{(?P<body>[^}]*)\}", re.DOTALL)
-_PAGES_KEY = re.compile(r"""["']([^"']+)["']\s*:""")
 _PERMISSION_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_]*:[A-Za-z][A-Za-z0-9_]*$")
 
 #: 归一化后的语言标识 → 英文候选优先顺序
@@ -189,7 +170,7 @@ def _frontend_roots(manifest: PackageManifest) -> list[Path]:
 
 
 def _frontend_scan_roots(manifest: PackageManifest) -> list[Path]:
-    """实际扫描目录：``frontend/`` 与 ``src/extensions/``（去重）。"""
+    """实际扫描目录：``frontend/`` 与 ``src/extensions/``（含宿主前端仓扩展目录，去重）。"""
 
     dirs: list[Path] = []
     seen: set[Path] = set()
@@ -201,6 +182,11 @@ def _frontend_scan_roots(manifest: PackageManifest) -> list[Path]:
             if resolved not in seen:
                 seen.add(resolved)
                 dirs.append(candidate)
+    for host_dir in host_extension_dirs(manifest.frontend.extensions):
+        resolved = host_dir.resolve()
+        if resolved not in seen:
+            seen.add(resolved)
+            dirs.append(host_dir)
     return dirs
 
 
@@ -327,7 +313,7 @@ def _runtime_extension_info(manifest: PackageManifest) -> dict[str, tuple[Path, 
             if not isinstance(ext_id, str) or not ext_id or ext_id in result:
                 continue
             source = _extension_entry_source(path, data)
-            result[ext_id] = (path, _pages_keys(source))
+            result[ext_id] = (path, pages_keys(source))
     return result
 
 
@@ -348,15 +334,8 @@ def _extension_entry_source(path: Path, data: dict[str, Any]) -> str:
     return "\n".join(chunks)
 
 
-def _pages_keys(source: str) -> set[str]:
-    keys: set[str] = set()
-    for block in _PAGES_BLOCK.finditer(source):
-        keys.update(_PAGES_KEY.findall(block.group("body")))
-    return keys
-
-
 def _bundled_extension_dirs(manifest: PackageManifest) -> dict[str, set[str]]:
-    """包内 bundled 前端扩展目录：目录名 → 源码文件 stem 集合。"""
+    """包内 bundled 前端扩展目录：目录名 → 源码文件 stem 集合（含宿主前端仓扩展目录）。"""
 
     found: dict[str, set[str]] = {}
     for root in _frontend_roots(manifest):
@@ -375,6 +354,11 @@ def _bundled_extension_dirs(manifest: PackageManifest) -> dict[str, set[str]]:
                 for path in child.rglob("*"):
                     if path.is_file() and path.suffix.lower() in _FRONTEND_SOURCE_SUFFIXES:
                         stems.add(path.stem)
+    for host_dir in host_extension_dirs(manifest.frontend.extensions):
+        stems = found.setdefault(host_dir.name, set())
+        for path in host_dir.rglob("*"):
+            if path.is_file() and path.suffix.lower() in _FRONTEND_SOURCE_SUFFIXES:
+                stems.add(path.stem)
     return found
 
 

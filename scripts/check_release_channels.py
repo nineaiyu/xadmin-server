@@ -4,8 +4,10 @@
 
 ``docs/ops/release-channels.md`` 是全部对外发布通道的唯一明细矩阵：平台镜像、
 installer / docs 交付物、PyPI 与 npm 独立包、基础镜像与镜像同步都必须在这里登记。
-本脚本从 workflow 文件名和发布动作标记识别发布型 workflow，再从真实源码提取
-tag 前缀，避免新增或改名通道后只改实现、不改矩阵。
+本脚本从 workflow 文件名和发布动作标记识别发布型 workflow，解析
+``release-channels.md`` 通道总表（包 / tag 前缀 / workflow 文件 / 发布 skill / 仓目录），
+核对 workflow 在对应仓目录真实存在、tag 前缀与源码常量一致、发布 skill 存在且链接矩阵，
+避免新增或改名通道后只改实现、不改矩阵。
 
 用法::
 
@@ -59,6 +61,9 @@ NPM_PREFIX_BLOCK_RE = re.compile(
     re.DOTALL,
 )
 STRING_PAIR_RE = re.compile(r"""(?P<key>["'](?:[^"']+)["'])\s*:\s*(?P<value>["'][^"']+["'])""")
+MATRIX_PACKAGE_CELL_RE = re.compile(r"^(?P<kind>PyPI|npm)\s+`(?P<package>[^`]+)`$")
+MATRIX_TAG_PREFIX_RE = re.compile(r"`(?P<prefix>[A-Za-z0-9@._/-]+-v)X\.Y\.Z`")
+CHANNEL_SKILL_BY_KIND = {"PyPI": "xadmin-pypi-release", "npm": "xadmin-npm-release"}
 
 
 def _read(path: Path) -> str:
@@ -125,20 +130,94 @@ def check_workflow_inventory(workspace: Path, repos: list[str], doc_text: str, e
             errors.append(f"release-channels.md 引用了不存在的 workflow：{path}")
 
 
-def check_tag_prefixes(workspace: Path, repos: list[str], doc_text: str, errors: list[str]) -> None:
-    py_prefixes = read_pypi_prefixes(workspace / "xadmin-server")
-    if not py_prefixes:
-        errors.append("无法从 scripts/release_pypi_tags.py 读取 PyPI tag 前缀映射")
+def parse_matrix_rows(doc_text: str) -> list[dict[str, object]]:
+    """解析通道总表的 PyPI / npm 行：包名、tag 前缀、workflow 文件、发布 skill 与仓目录。"""
+
+    rows: list[dict[str, object]] = []
+    for line in doc_text.splitlines():
+        stripped = line.strip()
+        if not stripped.startswith("|"):
+            continue
+        cells = [cell.strip() for cell in stripped.strip("|").split("|")]
+        if len(cells) < 4:
+            continue
+        matched = MATRIX_PACKAGE_CELL_RE.match(cells[0])
+        if not matched:
+            continue
+        kind = matched.group("kind")
+        package = matched.group("package").strip()
+        tag_match = MATRIX_TAG_PREFIX_RE.search(cells[2])
+        workflows = tuple(match.group("path") for match in WORKFLOW_PATH_RE.finditer(cells[3]))
+        rows.append(
+            {
+                "kind": kind,
+                "package": package,
+                "tag_prefix": tag_match.group("prefix") if tag_match else "",
+                "workflows": workflows,
+                "skill": CHANNEL_SKILL_BY_KIND[kind],
+                "repo_dirs": tuple(dict.fromkeys(path.split("/", 1)[0] for path in workflows)),
+            }
+        )
+    return rows
+
+
+def check_matrix_rows(workspace: Path, root: Path, repos: list[str], doc_text: str, errors: list[str]) -> None:
+    """矩阵表逐行核对：源码 tag 前缀一致、workflow 在对应仓目录真实存在、发布 skill 存在。"""
+
+    rows = parse_matrix_rows(doc_text)
+    if not rows:
+        errors.append("release-channels.md 矩阵表缺少 PyPI / npm 通道行（无法核对 tag 前缀与 workflow）")
+        return
+    py_prefixes = read_pypi_prefixes(root)
+    npm_prefixes = read_npm_prefixes(workspace) if "xadmin-client" in repos else {}
+    seen: set[tuple[str, str]] = set()
+    for row in rows:
+        kind = str(row["kind"])
+        package = str(row["package"])
+        key = (kind, package)
+        if key in seen:
+            errors.append(f"release-channels.md 矩阵表重复登记通道：{kind} {package}")
+            continue
+        seen.add(key)
+        prefix_map = py_prefixes if kind == "PyPI" else npm_prefixes
+        source_prefix = prefix_map.get(package)
+        if source_prefix is None and not (kind == "npm" and "xadmin-client" not in repos):
+            errors.append(f"{kind} 通道未在源码 tag 前缀常量登记：{package}")
+        tag_prefix = str(row["tag_prefix"])
+        if not tag_prefix:
+            errors.append(f"矩阵行无法解析 tag 前缀（期望 `<prefix>vX.Y.Z`）：{package}")
+        elif source_prefix is not None and tag_prefix != source_prefix:
+            errors.append(f"{kind} tag 前缀不一致：{package} 矩阵 {tag_prefix!r} ≠ 源码 {source_prefix!r}")
+        workflows = tuple(str(path) for path in row["workflows"])
+        if not workflows:
+            errors.append(f"矩阵行缺少 workflow 文件：{package}")
+        for path in workflows:
+            repo = path.split("/", 1)[0]
+            if repo not in WORKSPACE_REPOS:
+                errors.append(f"矩阵行 workflow 路径不在任何登记仓库：{path}（{package}）")
+                continue
+            if repo not in repos:
+                continue  # 单仓检出：跳过未检出的兄弟仓
+            if not (workspace / path).is_file():
+                errors.append(f"矩阵行 workflow 文件不存在：{path}（{package}）")
+        skill = root / ".agents/skills" / str(row["skill"]) / "SKILL.md"
+        if not skill.is_file():
+            errors.append(f"{package} 缺少发布 skill：{skill.relative_to(root)}")
     for package, prefix in sorted(py_prefixes.items()):
-        if package not in doc_text or prefix not in doc_text:
-            errors.append(f"PyPI 通道未在 release-channels.md 登记：{package} → {prefix}")
-    if "xadmin-client" in repos:
-        npm_prefixes = read_npm_prefixes(workspace)
-        if not npm_prefixes:
-            errors.append("无法从 xadmin-client/scripts/lib/publish-policy.mjs 读取 npm tag 前缀映射")
-        for package, prefix in sorted(npm_prefixes.items()):
-            if package not in doc_text or prefix not in doc_text:
-                errors.append(f"npm 通道未在 release-channels.md 登记：{package} → {prefix}")
+        if ("PyPI", package) not in seen:
+            errors.append(f"PyPI 通道未在 release-channels.md 矩阵表登记：{package} → {prefix}")
+    for package, prefix in sorted(npm_prefixes.items()):
+        if ("npm", package) not in seen:
+            errors.append(f"npm 通道未在 release-channels.md 矩阵表登记：{package} → {prefix}")
+
+
+def check_tag_prefixes(workspace: Path, repos: list[str], errors: list[str]) -> None:
+    """tag 前缀事实源必须可读（矩阵行级一致性由 check_matrix_rows 校验）。"""
+
+    if not read_pypi_prefixes(workspace / "xadmin-server"):
+        errors.append("无法从 scripts/release_pypi_tags.py 读取 PyPI tag 前缀映射")
+    if "xadmin-client" in repos and not read_npm_prefixes(workspace):
+        errors.append("无法从 xadmin-client/scripts/lib/publish-policy.mjs 读取 npm tag 前缀映射")
 
 
 def check_release_skills(root: Path, doc_text: str, errors: list[str]) -> None:
@@ -146,6 +225,8 @@ def check_release_skills(root: Path, doc_text: str, errors: list[str]) -> None:
         skill = root / ".agents/skills" / name / "SKILL.md"
         if not skill.is_file():
             errors.append(f"缺少发布 skill：{skill.relative_to(root)}")
+        elif "release-channels.md" not in _read(skill):
+            errors.append(f"发布 skill 未链接矩阵 release-channels.md：{name}")
         if name not in doc_text:
             errors.append(f"release-channels.md 未路由发布 skill：{name}")
 
@@ -191,7 +272,8 @@ def check(root: Path) -> list[str]:
     doc_text = _read(doc)
     repos = [name for name in WORKSPACE_REPOS if (workspace / name).is_dir()]
     check_workflow_inventory(workspace, repos, doc_text, errors)
-    check_tag_prefixes(workspace, repos, doc_text, errors)
+    check_matrix_rows(workspace, root, repos, doc_text, errors)
+    check_tag_prefixes(workspace, repos, errors)
     check_release_skills(root, doc_text, errors)
     check_agent_cards(workspace, repos, errors)
     check_registration(root, errors)

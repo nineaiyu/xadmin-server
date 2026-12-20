@@ -238,7 +238,8 @@ Django 内置键中的身份、媒体与本地化配置（密钥、用户模型�
 - `default` 必须匹配 `type`（布尔不算整数，`number` 拒绝 `NaN` / `Infinity`）；
   `enum` 必须是非空且无重复的同类值数组，存在 `default` 时须落在 `enum` 内。
 - `secret` 表示敏感配置（运行期掩码）；`requiresRestart` 表示变更是否需重启进程；
-  `env` 为同名环境变量名（`^[A-Z][A-Z0-9_]*$`，按宿主 `Config` 的环境变量兜底口径）；
+  `env` 为同名环境变量名（`^[A-Z][A-Z0-9_]*$`，配置键未在库中保存时回退读取该环境变量并按
+  Schema 类型收敛，已保存值优先）；
   `module` 必须是清单 `modules` 中已声明的模块 id（未声明模块的包留空）。
 
 清单校验接入 `validate_package_manifest` / `validate_package_registry`（启动期官方包加载、
@@ -261,8 +262,9 @@ masked = get_package_setting(schema, "FILE_S3_SECRET_KEY", mask_secret=True)  # 
 save_package_setting(schema, "FILE_STORAGE_BACKEND", "s3")  # 按 Schema 校验后写 SystemConfig
 ```
 
-- `get_package_setting` 默认经 `SysConfig.get_value(entry.storage_key, default)` 读取（享受既有
-  缓存与 DB 行覆盖、敏感字段解密链路），入参可写 Schema `key` 或存量 `configKey` 别名；
+- `get_package_setting` 默认经 `SysConfig` 缓存链读取（优先用 `get_data` 区分「库中未保存」与已保存值，
+  享受既有缓存与 DB 行覆盖、敏感字段解密链路），入参可写 Schema `key` 或存量 `configKey` 别名；
+  键未在库中保存且条目声明了 `env` 时回退读取同名环境变量（按 Schema 类型收敛），已保存值优先；
   值不符合类型/枚举时默认告警并回落 Schema 默认值，`strict=True` 抛 `SettingValueError`；
   `mask_secret=True` 时 `secret` 条目返回掩码（命中 `SENSITIVE_SETTING_KEYS` 的存储键走既有
   `mask_sensitive_config_value`，其余用同一 `MASK` 占位）。
@@ -275,9 +277,15 @@ save_package_setting(schema, "FILE_STORAGE_BACKEND", "s3")  # 按 Schema 校验�
   写前按 Schema 类型与枚举收敛，再走 `save_system_config_value`（`SystemConfigSerializer`
   校验 / 敏感键加密 / `SysConfig` 缓存失效同源），不新建第二套存储；未声明 Schema 的键拒绝。
 - 后台消费：系统配置页「插件配置」抽屉经 `GET /api/system/config/system/package-schemas`（`shared_list_action`，
-  返回包摘要 + 条目元数据 + 当前值，secret 出口掩码）与 `POST /api/system/config/system/package-settings`
-  （`parent_fallback_action`，请求 `{package_id, key, value}`，按 Schema 校验保存并返回掩码值；未知包 / 键或校验失败
-  `code=1001`）渲染与保存；未新增独立菜单，写接口按 `parent_fallback_action` 口径（显式授权或父级 create 权限）。
+  返回包摘要 + 条目元数据 + 当前值，secret 出口掩码；发现与 Schema 解析元数据进程内短 TTL + 根目录
+  mtime 指纹缓存，当前值每次实时读取）与 `POST /api/system/config/system/package-settings`
+  （`parent_fallback_action`，请求 `{package_id, key, value}`，按 Schema 校验保存并返回掩码值及
+  `restart_required` 标记；未知包 / 键或校验失败 `code=1001`）渲染与保存；保存后若 `restart_required`
+  为真前端提示「需重启生效」；未新增独立菜单，写接口按 `parent_fallback_action` 口径（显式授权或父级 create 权限）。
+
+**Schema 表达力与别名**：条目支持 `items`（`array` 元素类型）、`properties`（`object` 属性类型映射）与
+`minimum`/`maximum`（integer/number）、`minLength`/`maxLength`/`pattern`（string），解析期校验声明与默认值、
+运行期保存/读取同口径校验；存量扁平键用 `dottedKey` 声明规范点分名（任一名读写同一存储键，写一处）。
 
 **官方包全量覆盖**：8 个声明了 `config_keys` 的官方包均已提供 `settings.schema.json`（**合计 68 键**），并在
 `xadmin.json` 的 `backend.settingsSchema` 声明——`file`（22 键，`core_file`）、`identity`
@@ -296,8 +304,8 @@ save_package_setting(schema, "FILE_STORAGE_BACKEND", "s3")  # 按 Schema 校验�
 **键命名与存量兼容**：存量配置键（如 `FILE_UPLOAD_SIZE`）不重命名、不迁移数据库行，Schema
 直接以原键映射；新增配置键按 `<package>.<module>.<key>` 点分命名，落地到既有存储键时用
 `configKey` 声明别名（无 `configKey` 的点分键视为新存储键）。`xadmin package settings
-[<id>] [--json]` 只读输出各包 Schema 条目与键映射诊断：`mappings`（点分键 → `configKey`）、
-`new_keys`、`legacy_without_alias`（尚未建立点分别名的存量键，仅供迁移规划）、`conflicts`
+[<id>] [--json]` 只读输出各包 Schema 条目与键映射诊断：`mappings`（点分键 → `configKey`，官方 68 键已全量声明 `dottedKey`）、
+`new_keys`、`legacy_without_alias`（尚未建立点分别名的存量键，现为空）、`conflicts`
 （同一存储键被重复映射 / 别名未登记 / Schema 加载失败）。诊断不修改任何配置或数据库行。
 守护测试见 `tests/unit/common/test_package_settings_schema.py` 与
 `tests/unit/common/test_package_settings_schema_official.py`。
@@ -307,9 +315,10 @@ save_package_setting(schema, "FILE_STORAGE_BACKEND", "s3")  # 按 Schema 校验�
 官方包 `xadmin.json` 同时是前端贡献的唯一事实源，前端 `xadmin-client/src/modules/manifest.json`
 退化为由后端清单派生的构建期产物（不再手工双份维护）：
 
-- **包级 `frontend`**：官方包统一声明 `package`（`@xadmin-io/<包 id kebab-case>-ui`）、
+- **包级 `frontend`**：`package` 可选（npm 包名声明，当前无消费方，官方包均省略）、
   `mode`（`bundled`）、`i18n`（兼容单命名空间第三方包，官方多模块包留空）、`contributions`
   与 `extensions`（内置包均为空，保留字段供后续独立贡献清单/扩展包使用）。
+- **模块级 `modules[].labelKey` / `impactTables`**（可选）：模块名词条键缺省 `modules.<id>.label`；影响面表名特征缺省回退内置清单。
 - **模块级 `modules[].frontend`**（可选，缺省为空）：`views` / `api` 为相对宿主 `src/views` /
   `src/api` 的归属 glob 数组，`i18n` 为该模块独占的顶层词条命名空间数组（对应
   `src/modules/<id>/locales/*.yaml`）。字段解析/校验在 `common/core/package/frontend.py`：
@@ -321,7 +330,7 @@ save_package_setting(schema, "FILE_STORAGE_BACKEND", "s3")  # 按 Schema 校验�
   `frontend` 声明）。`pnpm check:module-manifest` 跨仓核对模块 `id`/`level`/`depends`、
   `ownership` 归属、包级 `frontend` 字段与包名唯一性；单仓检出缺少 `xadmin-server` 时打印
   `[skip]`。
-- **CLI 透出**：`xadmin package show <id> --json` 的模块 DTO 含只读 `frontend` 字段，人类输出
+- **CLI 透出**：`xadmin package show <id> --json` 的模块 DTO 含只读 `frontend` / `labelKey` 字段，人类输出
   增加前端包名与加载模式行；`xadmin package validate --json` 校验全部官方包（0 问题）。
 - 守护测试：后端 `tests/unit/common/test_package_manifest.py` / `test_package_official.py`
   （含与前端清单的跨仓一致性断言，缺兄弟仓跳过），前端 `build/moduleManifestGate.spec.ts`。

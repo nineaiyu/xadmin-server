@@ -8,7 +8,7 @@
 - entry point 装配用插件 ``pyproject.toml`` 的**真实声明**构造 ``EntryPoint``，
   驱动真实装配函数 ``common.contracts.load_contract_entry_points``（声明与装配同源，
   改 pyproject 不更新这里就会红）；
-- app 侧声明（modules.py / config.py / tasks.py）经 app registry 注入走真实发现链路。
+- app 侧声明（``xadmin.json`` 的 ``modules`` 字段 / config.py / tasks.py）经 app registry 注入走真实发现链路。
 
 真机安装（``pip install`` + ``XADMIN_APPS`` 注册）后的端到端验证步骤见插件 README
 「验证清单」与 ``docs/guide/plugin-development.md``。
@@ -94,7 +94,7 @@ def plugin_installed_as_app(monkeypatch):
     config.import_models()
     django_apps.clear_cache()
     # 模块清单（discovered_modules / all_module_specs / module_index）是进程级 lru 缓存：
-    # 注入后必须清一次——同 worker 其他测试已构建的陈旧缓存会让插件的 modules.py 声明不可见
+    # 注入后必须清一次——同 worker 其他测试已构建的陈旧缓存会让插件的 xadmin.json modules 声明不可见
     reset_module_state()
     yield config
     django_apps.all_models.pop(PLUGIN_PACKAGE, None)
@@ -251,7 +251,7 @@ class TestAppsReadyChannel:
 
 
 class TestModuleDeclaration:
-    """通道三：``modules.py`` 声明进入清单，与内置模块同口径参与预设与六层裁剪。"""
+    """通道三：``xadmin.json`` 的 ``modules`` 声明进入清单，与内置模块同口径参与预设与六层裁剪。"""
 
     def test_declaration_joins_registry_with_preset_semantics(self, plugin_installed_as_app, module_config):
         module_config()
@@ -350,3 +350,49 @@ class TestModuleDeclaration:
                     kept.append(entry)
             registry[:] = kept
             reset_module_state()
+
+
+class TestWebsocketConsumerAuth:
+    """示例消费者接入 SDK 内核基类：未登录走 ``reject(4401)``（先 accept 再 close）。"""
+
+    @staticmethod
+    def _consumer(user):
+
+        from xadmin_demo_plugin.consumers import PluginDemoConsumer
+
+        class Recorder(PluginDemoConsumer):
+            def __init__(self):
+                self.scope = {"user": user}
+                self.calls = []
+
+            async def accept(self):
+                self.calls.append(("accept",))
+
+            async def close(self, code=None, reason=None):
+                self.calls.append(("close", code, reason))
+
+            async def send_json(self, content, close=False):
+                self.calls.append(("send", content))
+
+        return Recorder()
+
+    def test_unauthenticated_connect_rejects_with_code_after_accept(self):
+        from types import SimpleNamespace
+
+        from asgiref.sync import async_to_sync
+
+        consumer = self._consumer(SimpleNamespace(is_authenticated=False))
+        async_to_sync(consumer.connect)()
+        assert consumer.calls == [("accept",), ("close", 4401, None)]
+
+    def test_authenticated_connect_accepts_and_sends_ready(self):
+        from types import SimpleNamespace
+
+        from asgiref.sync import async_to_sync
+
+        consumer = self._consumer(SimpleNamespace(is_authenticated=True))
+        async_to_sync(consumer.connect)()
+        assert consumer.calls == [
+            ("accept",),
+            ("send", {"action": "plugin_demo_ready", "data": {"module": "demo_plugin"}}),
+        ]

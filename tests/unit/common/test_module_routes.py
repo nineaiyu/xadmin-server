@@ -18,6 +18,7 @@ from common.core.modules import (
     OPTIONAL,
     ModuleSpec,
     derive_route_prefixes,
+    discovered_modules,
     module_index,
     reset_module_state,
 )
@@ -226,3 +227,49 @@ class TestManifestModuleDerivation:
             spec = module_index()["probe_manifest_biz"]
         assert spec.routes == (r"^/api/legacy/",)
         assert any("声明与真实路由可能漂移" in record.message for record in caplog.records)
+
+
+class TestLegacyModulesCompatibility:
+    """legacy ``{app}/modules.py`` 仅兼容保留：异常收窄且失败不缓存。"""
+
+    @staticmethod
+    def _install_app(monkeypatch, name, path, module):
+        monkeypatch.setitem(sys.modules, f"{name}.modules", module)
+        monkeypatch.setattr(django_apps, "get_app_configs", lambda: [types.SimpleNamespace(name=name, path=str(path))])
+
+    def test_system_exit_is_not_swallowed(self, monkeypatch, tmp_path):
+        class _ExitModule(types.ModuleType):
+            def __getattr__(self, item: str) -> Any:
+                if item == "MODULES":
+                    raise SystemExit("boom")
+                raise AttributeError(item)
+
+        self._install_app(monkeypatch, "probe_exit", tmp_path, _ExitModule("probe_exit.modules"))
+        reset_module_state()
+        with pytest.raises(SystemExit):
+            discovered_modules()
+        reset_module_state()
+
+    def test_transient_import_failure_is_not_cached(self, monkeypatch, tmp_path):
+        class _FlakyModule(types.ModuleType):
+            def __init__(self, name: str) -> None:
+                super().__init__(name)
+                self.calls = 0
+
+            def __getattr__(self, item: str) -> Any:
+                if item == "MODULES":
+                    self.calls += 1
+                    if self.calls == 1:
+                        raise RuntimeError("transient import failure")
+                    return (ModuleSpec("flaky_biz", "瞬态模块", OPTIONAL),)
+                raise AttributeError(item)
+
+        module = _FlakyModule("probe_flaky.modules")
+        self._install_app(monkeypatch, "probe_flaky", tmp_path, module)
+        reset_module_state()
+        try:
+            assert discovered_modules() == ()  # 失败不缓存
+            specs = discovered_modules()
+            assert [spec.id for spec in specs] == ["flaky_biz"]  # 下次重试成功
+        finally:
+            reset_module_state()

@@ -108,7 +108,11 @@ def test_dry_run_prints_plan_without_writing(workspace):
     assert code == 0
     assert "预览模式" in stdout
     assert "xadmin package install" in stdout
-    assert "load_init_json" in stdout
+    assert "首次安装" in stdout and "pending-restart" in stdout
+    assert "docker restart xadmin-server" in stdout
+    assert "信任模型" in stdout
+    assert "optional" in stdout and "standard / core 预设下默认关闭" in stdout
+    assert "首次还需" not in stdout
     assert "pnpm dev" in stdout
     assert str(package_root / "pyproject.toml") in stdout
     assert str(package_root / "my_plugin" / "xadmin.json") in stdout
@@ -255,9 +259,23 @@ def test_frontend_page_and_locales_symmetric(workspace):
     assert "myPlugin:" in zh_text
     zh_data = yaml.safe_load(zh_text)
     en_data = yaml.safe_load(en_path.read_text(encoding="utf-8"))
-    assert zh_data == en_data
+    assert _locale_keys(zh_data) == _locale_keys(en_data)
     assert set(zh_data) == {"myPlugin"}
-    assert zh_data["myPlugin"]["title"] == "My Plugin"
+    assert zh_data["myPlugin"]["title"] == en_data["myPlugin"]["title"] == "My Plugin"
+    assert zh_data["myPlugin"]["permissions"] == {
+        "list": "列表",
+        "create": "新建",
+        "retrieve": "详情",
+        "update": "更新",
+        "destroy": "删除",
+    }
+    assert en_data["myPlugin"]["permissions"] == {
+        "list": "List",
+        "create": "Create",
+        "retrieve": "View",
+        "update": "Update",
+        "destroy": "Delete",
+    }
 
 
 def test_missing_frontend_root_degrades_to_backend_only(tmp_path):
@@ -411,8 +429,18 @@ def test_generated_plugin_uses_stable_sdk_surface(workspace):
 
 DEFAULT_SANDBOX = {"mode": "subprocess", "timeoutMs": 5000, "maxConcurrency": 4}
 INPROCESS_SANDBOX = {"mode": "inprocess", "timeoutMs": 5000, "maxConcurrency": 4}
-RUNTIME_PERMISSIONS = ["service.register", "extension.register", "event.subscribe"]
-ADAPTER_PERMISSIONS = ["capability.register", "extension.register"]
+RUNTIME_PERMISSIONS = ["extension.register", "event.subscribe"]
+INPROCESS_RUNTIME_PERMISSIONS = ["service.register", "extension.register", "event.subscribe"]
+
+
+def _locale_keys(data):
+    if not isinstance(data, dict):
+        return set()
+    keys = set()
+    for key, value in data.items():
+        keys.add(key)
+        keys.update(f"{key}.{item}" for item in _locale_keys(value))
+    return keys
 
 
 def _assert_valid_manifest(package_root: Path):
@@ -478,6 +506,7 @@ def test_template_backend_trusted_inprocess_generates_ctx_contract(workspace, mo
     assert "import xadmin_host" not in source
     manifest = _load_json(package / "xadmin.json")
     assert manifest["sandbox"] == INPROCESS_SANDBOX
+    assert manifest["permissions"] == INPROCESS_RUNTIME_PERMISSIONS
     _assert_valid_manifest(package_root)
     _assert_ruff_clean(package_root)
 
@@ -569,8 +598,9 @@ def test_template_adapter_generates_adapter_without_router_or_model(workspace):
     assert "def register_adapter() -> Any" in adapter
     assert "register_adapter()" in (package / "apps.py").read_text(encoding="utf-8")
     manifest = _load_json(package / "xadmin.json")
-    assert manifest["permissions"] == ADAPTER_PERMISSIONS
-    assert manifest["sandbox"] == DEFAULT_SANDBOX
+    # 宿主源码 Django app 通道：不声明只对 runtime plugin.py 生效的 permissions / sandbox
+    assert "permissions" not in manifest
+    assert "sandbox" not in manifest
     assert manifest["frontend"]["extensions"] == ""
     assert manifest["modules"] == []
     assert manifest["seeds"] == []
@@ -595,7 +625,9 @@ def test_template_widget_generates_frontend_extension_and_manifest_package(works
     assert 'transformI18n("myPlugin.title")' in component
     zh_data = yaml.safe_load((page_dir / "locales" / "zh-CN.yaml").read_text(encoding="utf-8"))
     en_data = yaml.safe_load((page_dir / "locales" / "en.yaml").read_text(encoding="utf-8"))
-    assert zh_data == en_data == {"myPlugin": {"title": "My Plugin"}}
+    assert _locale_keys(zh_data) == _locale_keys(en_data)
+    assert zh_data["myPlugin"]["title"] == en_data["myPlugin"]["title"] == "My Plugin"
+    assert set(zh_data["myPlugin"]["permissions"]) == {"list", "create", "retrieve", "update", "destroy"}
     assert (package / "__init__.py").is_file()
     assert not (package / "apps.py").exists()
     manifest = _load_json(package / "xadmin.json")
@@ -655,3 +687,176 @@ def test_template_widget_rejects_no_frontend_with_existing_root(workspace):
     assert payload["problems"][0]["code"] == "XADM-PKG-001"
     assert "XADM-PKG-001" in stderr
     assert not package_root.exists()
+
+
+# ---------------------------------------------------------------- 信任模型 / 口径（PM-47 / PM-48 / PM-75）
+
+
+def test_create_help_includes_template_trust_table(capsys):
+    from devtools.management.commands.xadmin import Command
+
+    parser = Command().create_parser("manage.py", "xadmin")
+    with pytest.raises(SystemExit):
+        parser.parse_args(["package", "create", "--help"])
+    output = capsys.readouterr().out
+    assert "| 模板 | 信任模型 | 启用命令 | 是否需要重启 |" in output
+    assert "fullstack-runtime" in output
+    assert "adapter" in output
+    assert "permissions" in output and "sandbox" in output
+
+
+def test_backend_template_trust_notes_and_no_service_register(workspace):
+    package_root, _client = workspace
+    code, stdout, stderr = _run(*_create_args(workspace, "--template", "backend"))
+    assert code == 0, stderr
+    package = package_root / "my_plugin"
+    manifest = _load_json(package / "xadmin.json")
+    assert "service.register" not in manifest["permissions"]
+    source = (package / "plugin.py").read_text(encoding="utf-8")
+    assert "def register(" not in source
+    assert "ctx.provide_service(" not in source
+    readme = (package_root / "README.md").read_text(encoding="utf-8")
+    assert "| 模板 | 信任模型 | 启用命令 | 是否需要重启 |" in readme
+    assert "permissions` / `sandbox` 只约束 runtime `plugin.py` 通道" in readme
+    assert "路线 A" in readme and "路线 B" in readme
+    assert "plugins_runtime" in readme and "package build" in readme
+    assert "信任模型" in stdout
+    assert "permissions / sandbox 仅约束 runtime plugin.py 通道" in stdout
+    assert "optional" in stdout and "standard / core 预设下默认关闭" in stdout
+
+
+def test_trusted_inprocess_flag_declares_service_register(workspace):
+    package_root, _client = workspace
+    code, _stdout, stderr = _run(*_create_args(workspace, "--template", "backend", "--trusted-inprocess"))
+    assert code == 0, stderr
+    manifest = _load_json(package_root / "my_plugin" / "xadmin.json")
+    assert manifest["permissions"] == INPROCESS_RUNTIME_PERMISSIONS
+    assert manifest["sandbox"] == INPROCESS_SANDBOX
+    source = (package_root / "my_plugin" / "plugin.py").read_text(encoding="utf-8")
+    assert "ctx.provide_service" in source
+
+
+def test_no_frontend_generates_no_page_menu(workspace):
+    package_root, _client = workspace
+    _create(workspace, "--no-frontend")
+    package = package_root / "my_plugin"
+    assert _load_json(package / "seeds" / "menu.json") == []
+    assert _load_json(package / "seeds" / "menumeta.json") == []
+
+
+def test_backend_demo_model_permissions_without_page_menu(workspace):
+    package_root, _client = workspace
+    _create(workspace, "--template", "backend", "--with-demo-model")
+    package = package_root / "my_plugin"
+    menus = _load_json(package / "seeds" / "menu.json")
+    assert [item["fields"]["name"] for item in menus] == [
+        "list:MyPlugin",
+        "create:MyPlugin",
+        "retrieve:MyPlugin",
+        "update:MyPlugin",
+        "destroy:MyPlugin",
+    ]
+    assert all(item["fields"]["menu_type"] == 2 for item in menus)
+    assert all(item["fields"]["parent"] is None for item in menus)
+    assert all(item["fields"]["component"] is None for item in menus)
+    metas = _load_json(package / "seeds" / "menumeta.json")
+    assert [item["fields"]["title"] for item in metas] == [
+        "myPlugin.permissions.list",
+        "myPlugin.permissions.create",
+        "myPlugin.permissions.retrieve",
+        "myPlugin.permissions.update",
+        "myPlugin.permissions.destroy",
+    ]
+
+
+def test_generated_menu_titles_use_i18n_keys(workspace):
+    package_root, _client = workspace
+    _create(workspace, "--with-demo-model")
+    package = package_root / "my_plugin"
+    metas = _load_json(package / "seeds" / "menumeta.json")
+    titles = [item["fields"]["title"] for item in metas]
+    assert titles[0] == "myPlugin.title"
+    assert titles[1:] == [
+        "myPlugin.permissions.list",
+        "myPlugin.permissions.create",
+        "myPlugin.permissions.retrieve",
+        "myPlugin.permissions.update",
+        "myPlugin.permissions.destroy",
+    ]
+    assert all("My Plugin-" not in title for title in titles)
+
+
+def test_plugin_version_rendered_from_single_constant(tmp_path, monkeypatch):
+    from devtools.services.plugins import request as request_module
+    from devtools.services.plugins.package_scaffold import package_artifacts
+    from devtools.services.plugins.request import ScaffoldRequest
+
+    monkeypatch.setattr(request_module, "PLUGIN_VERSION", "9.9.9")
+    specs = [
+        ("backend", False, False),
+        ("fullstack-runtime", True, False),
+        ("adapter", False, False),
+        ("widget", True, True),
+    ]
+    for template, with_frontend, needs_root in specs:
+        root = tmp_path / template
+        frontend_root = root / "frontend" / "xadmin-client"
+        if needs_root:
+            frontend_root.mkdir(parents=True)
+        request = ScaffoldRequest(
+            names=parse_names("my-plugin"),
+            package_root=root,
+            frontend_root=frontend_root if needs_root else None,
+            host=">=6.0,<7",
+            with_frontend=with_frontend,
+            with_demo_model=False,
+            template=template,
+            trusted_inprocess=False,
+        )
+        contents = {
+            artifact.path.relative_to(root).as_posix(): artifact.content for artifact in package_artifacts(request)
+        }
+        assert all("0.1.0" not in content for content in contents.values()), template
+        assert "9.9.9" in contents["pyproject.toml"]
+        assert "9.9.9" in contents["my_plugin/__init__.py"]
+        assert "9.9.9" in contents["my_plugin/xadmin.json"]
+        if template == "backend":
+            assert '== "9.9.9"' in contents["my_plugin/tests/test_plugin_smoke.py"]
+        if template == "adapter":
+            assert '== "9.9.9"' in contents["my_plugin/tests/test_plugin_smoke.py"]
+        if template == "fullstack-runtime":
+            assert '"version": "9.9.9"' in contents["frontend/xadmin.extension.json"]
+            assert 'version: "9.9.9"' in contents["frontend/entry.ts"]
+            assert "9.9.9.xadminpkg" in contents["README.md"]
+        if template == "widget":
+            widget_index = next(rel for rel in contents if rel.endswith("src/extensions/my-plugin/index.ts"))
+            assert 'version: "9.9.9"' in contents[widget_index]
+            frontend_manifest = next(rel for rel in contents if rel.endswith("src/extensions/my-plugin/README.md"))
+            assert "my-plugin" in contents[frontend_manifest]
+
+
+def test_default_host_derived_from_current_host_version(tmp_path, monkeypatch):
+    from devtools.services.plugins.request import parse_names
+    from devtools.services.xadmin_cli import package_adopt, package_create
+
+    monkeypatch.setattr(package_adopt, "host_version", lambda: "7.2.0")
+    options = {"path": str(tmp_path / "p"), "template": "backend", "frontend_root": ""}
+    request, _warning = package_create._build_request(options, parse_names("my-plugin"))
+    assert request.host == ">=7.2,<8"
+
+    options["host"] = ">=6.0,<8"
+    explicit, _warning = package_create._build_request(options, parse_names("my-plugin"))
+    assert explicit.host == ">=6.0,<8"
+
+
+def test_readme_verification_requires_login_and_uses_package_remove(workspace):
+    package_root, _client = workspace
+    _create(workspace, "--with-demo-model")
+    readme = (package_root / "README.md").read_text(encoding="utf-8")
+
+    assert "xadmin package validate <插件目录> --deep --json" in readme
+    assert "xadmin dev <插件目录> --once --json" in readme
+    assert "已登录会话" in readme
+    assert "curl -i http://127.0.0.1:8896" not in readme
+    assert "pip uninstall" not in readme
+    assert "xadmin package remove my_plugin --confirm my_plugin" in readme

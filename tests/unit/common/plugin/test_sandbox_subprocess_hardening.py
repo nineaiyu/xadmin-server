@@ -133,7 +133,9 @@ class TestHostImportGuard:
         assert "禁止" in result.error
 
     def test_blocked_host_modules_match_persistent_worker_set(self):
-        assert sandbox_worker._BLOCKED_HOST_MODULES == _BLOCKED_HOST_MODULES
+        from common.core.plugin.host_import_boundary import BLOCKED_HOST_MODULES
+
+        assert sandbox_worker._BLOCKED_HOST_MODULES == _BLOCKED_HOST_MODULES == BLOCKED_HOST_MODULES
 
     def test_dynamic_host_app_and_source_root_imports_blocked(self, tmp_path, monkeypatch):
         from types import SimpleNamespace
@@ -263,33 +265,37 @@ class TestHostImportGuard:
         monkeypatch.setenv("DJANGO_SETTINGS_MODULE", "tests.settings_real")
         assert lifecycle_worker_env._settings_config_directory(()) is None
 
-    def test_trusted_host_imports_allows_dynamic_host_app(self, tmp_path, monkeypatch):
-        from types import SimpleNamespace
-
-        from django.apps import apps as django_apps
-
-        billing_dir = tmp_path / "billing_trusted"
-        billing_dir.mkdir()
-        (billing_dir / "__init__.py").write_text("VALUE = 7\n", encoding="utf-8")
-        plugin_root = tmp_path / "trusted_plugin"
+    def test_third_party_generic_names_are_importable_but_host_core_blocked(self, tmp_path, monkeypatch):
+        third = tmp_path / "site"
+        third.mkdir()
+        (third / "dataset.py").write_text("VALUE = 'dataset-thirdparty'\n", encoding="utf-8")
+        (third / "ai.py").write_text("VALUE = 'ai-thirdparty'\n", encoding="utf-8")
+        plugin_root = tmp_path / "plugin_generic"
         entry = _write_plugin(
-            plugin_root, "def probe(payload=None):\n    import billing_trusted\n\n    return billing_trusted.VALUE\n"
+            plugin_root,
+            "def probe(payload=None):\n"
+            "    import dataset\n"
+            "    import ai\n"
+            "    return {'dataset': dataset.VALUE, 'ai': ai.VALUE}\n",
         )
-        monkeypatch.syspath_prepend(str(tmp_path))
-        real_configs = list(django_apps.get_app_configs())
-        fake = SimpleNamespace(name="billing_trusted", path=str(billing_dir))
-        monkeypatch.setattr(django_apps, "get_app_configs", lambda: [*real_configs, fake])
-
+        monkeypatch.syspath_prepend(str(third))
         result = SubprocessSandbox().execute(
             "probe",
             module_file=entry,
             module_root=plugin_root,
-            key="trusted_guard",
-            trusted_host_imports=True,
+            key="generic_guard",
         )
-
         assert result.ok is True, result.error
-        assert result.value == 7
+        assert result.value == {"dataset": "dataset-thirdparty", "ai": "ai-thirdparty"}
+
+        host_core = SubprocessSandbox().execute(
+            "tests.unit.common.plugin._sandbox_targets:import_host_core",
+            None,
+            key="host_core",
+        )
+        assert host_core.ok is False
+        assert host_core.error_type == "ImportError"
+        assert "禁止" in host_core.error
 
 
 class TestIsolationWrapperReuse:

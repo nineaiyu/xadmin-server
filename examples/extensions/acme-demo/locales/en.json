@@ -1,0 +1,20 @@
+{
+  "acmeDemo": {
+    "title": "Acme Demo Extension",
+    "subtitle": "Runtime extension demo powered by the shared runtime",
+    "open": "Acme Demo",
+    "close": "Close demo panel",
+    "decrement": "Decrease counter",
+    "increment": "Increase counter",
+    "counterLabel": "Current count",
+    "notePlaceholder": "Type a note",
+    "echoPlaceholder": "No note yet",
+    "echoPrefix": "Note: ",
+    "pageTitle": "Acme Demo Page",
+    "pageSubtitle": "Provided by the pages contribution of a runtime extension; the menu component is extensions/acme-demo/index",
+    "greet": "Generate greeting",
+    "greetingPrefix": "Hello, current count: ",
+    "pointHint": "The greeting below comes from contributions to the acme-demo.greeting extension point, invoked in priority order by invokeExtensionPoint",
+    "greetingEmpty": "No greeting yet"
+  }
+}

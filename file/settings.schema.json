@@ -10,7 +10,8 @@
       "secret": false,
       "requiresRestart": false,
       "env": "FILE_UPLOAD_SIZE",
-      "module": "core_file"
+      "module": "core_file",
+      "dottedKey": "file.core_file.file_upload_size"
     },
     {
       "key": "PICTURE_UPLOAD_SIZE",
@@ -21,7 +22,8 @@
       "secret": false,
       "requiresRestart": false,
       "env": "PICTURE_UPLOAD_SIZE",
-      "module": "core_file"
+      "module": "core_file",
+      "dottedKey": "file.core_file.picture_upload_size"
     },
     {
       "key": "FILE_STORAGE_QUOTA_MB",
@@ -32,7 +34,8 @@
       "secret": false,
       "requiresRestart": false,
       "env": "FILE_STORAGE_QUOTA_MB",
-      "module": "core_file"
+      "module": "core_file",
+      "dottedKey": "file.core_file.file_storage_quota_mb"
     },
     {
       "key": "FILE_UPLOAD_COUNT_LIMIT",
@@ -43,7 +46,8 @@
       "secret": false,
       "requiresRestart": false,
       "env": "FILE_UPLOAD_COUNT_LIMIT",
-      "module": "core_file"
+      "module": "core_file",
+      "dottedKey": "file.core_file.file_upload_count_limit"
     },
     {
       "key": "FILE_KEEP_DAYS",
@@ -54,7 +58,8 @@
       "secret": false,
       "requiresRestart": false,
       "env": "FILE_KEEP_DAYS",
-      "module": "core_file"
+      "module": "core_file",
+      "dottedKey": "file.core_file.file_keep_days"
     },
     {
       "key": "FILE_PREVIEW_TEXT_MAX_BYTES",
@@ -65,7 +70,8 @@
       "secret": false,
       "requiresRestart": false,
       "env": "FILE_PREVIEW_TEXT_MAX_BYTES",
-      "module": "core_file"
+      "module": "core_file",
+      "dottedKey": "file.core_file.file_preview_text_max_bytes"
     },
     {
       "key": "FILE_PREVIEW_THUMB_WIDTH",
@@ -76,7 +82,8 @@
       "secret": false,
       "requiresRestart": false,
       "env": "FILE_PREVIEW_THUMB_WIDTH",
-      "module": "core_file"
+      "module": "core_file",
+      "dottedKey": "file.core_file.file_preview_thumb_width"
     },
     {
       "key": "FILE_PREVIEW_IMAGE_WIDTH",
@@ -87,7 +94,8 @@
       "secret": false,
       "requiresRestart": false,
       "env": "FILE_PREVIEW_IMAGE_WIDTH",
-      "module": "core_file"
+      "module": "core_file",
+      "dottedKey": "file.core_file.file_preview_image_width"
     },
     {
       "key": "FILE_PREVIEW_CACHE_KEEP_DAYS",
@@ -98,7 +106,8 @@
       "secret": false,
       "requiresRestart": false,
       "env": "FILE_PREVIEW_CACHE_KEEP_DAYS",
-      "module": "core_file"
+      "module": "core_file",
+      "dottedKey": "file.core_file.file_preview_cache_keep_days"
     },
     {
       "key": "FILE_STORAGE_BACKEND",
@@ -114,7 +123,8 @@
       "secret": false,
       "requiresRestart": false,
       "env": "FILE_STORAGE_BACKEND",
-      "module": "core_file"
+      "module": "core_file",
+      "dottedKey": "file.core_file.file_storage_backend"
     },
     {
       "key": "FILE_S3_ENDPOINT",
@@ -125,7 +135,8 @@
       "secret": false,
       "requiresRestart": false,
       "env": "FILE_S3_ENDPOINT",
-      "module": "core_file"
+      "module": "core_file",
+      "dottedKey": "file.core_file.file_s3_endpoint"
     },
     {
       "key": "FILE_S3_BUCKET",
@@ -136,7 +147,8 @@
       "secret": false,
       "requiresRestart": false,
       "env": "FILE_S3_BUCKET",
-      "module": "core_file"
+      "module": "core_file",
+      "dottedKey": "file.core_file.file_s3_bucket"
     },
     {
       "key": "FILE_S3_ACCESS_KEY",
@@ -147,7 +159,8 @@
       "secret": true,
       "requiresRestart": false,
       "env": "FILE_S3_ACCESS_KEY",
-      "module": "core_file"
+      "module": "core_file",
+      "dottedKey": "file.core_file.file_s3_access_key"
     },
     {
       "key": "FILE_S3_SECRET_KEY",
@@ -158,7 +171,8 @@
       "secret": true,
       "requiresRestart": false,
       "env": "FILE_S3_SECRET_KEY",
-      "module": "core_file"
+      "module": "core_file",
+      "dottedKey": "file.core_file.file_s3_secret_key"
     },
     {
       "key": "FILE_S3_REGION",
@@ -169,7 +183,8 @@
       "secret": false,
       "requiresRestart": false,
       "env": "FILE_S3_REGION",
-      "module": "core_file"
+      "module": "core_file",
+      "dottedKey": "file.core_file.file_s3_region"
     },
     {
       "key": "FILE_S3_CUSTOM_DOMAIN",
@@ -180,7 +195,8 @@
       "secret": false,
       "requiresRestart": false,
       "env": "FILE_S3_CUSTOM_DOMAIN",
-      "module": "core_file"
+      "module": "core_file",
+      "dottedKey": "file.core_file.file_s3_custom_domain"
     },
     {
       "key": "FILE_S3_ADDRESSING_STYLE",
@@ -191,7 +207,8 @@
       "secret": false,
       "requiresRestart": false,
       "env": "FILE_S3_ADDRESSING_STYLE",
-      "module": "core_file"
+      "module": "core_file",
+      "dottedKey": "file.core_file.file_s3_addressing_style"
     },
     {
       "key": "FILE_OFFICE_PREVIEW_ENABLED",
@@ -202,7 +219,8 @@
       "secret": false,
       "requiresRestart": false,
       "env": "FILE_OFFICE_PREVIEW_ENABLED",
-      "module": "core_file"
+      "module": "core_file",
+      "dottedKey": "file.core_file.file_office_preview_enabled"
     },
     {
       "key": "FILE_OFFICE_MAX_BYTES",
@@ -213,7 +231,8 @@
       "secret": false,
       "requiresRestart": false,
       "env": "FILE_OFFICE_MAX_BYTES",
-      "module": "core_file"
+      "module": "core_file",
+      "dottedKey": "file.core_file.file_office_max_bytes"
     },
     {
       "key": "FILE_OFFICE_CONVERT_TIMEOUT",
@@ -224,7 +243,8 @@
       "secret": false,
       "requiresRestart": false,
       "env": "FILE_OFFICE_CONVERT_TIMEOUT",
-      "module": "core_file"
+      "module": "core_file",
+      "dottedKey": "file.core_file.file_office_convert_timeout"
     },
     {
       "key": "FILE_OFFICE_WAIT_SECONDS",
@@ -235,7 +255,8 @@
       "secret": false,
       "requiresRestart": false,
       "env": "FILE_OFFICE_WAIT_SECONDS",
-      "module": "core_file"
+      "module": "core_file",
+      "dottedKey": "file.core_file.file_office_wait_seconds"
     },
     {
       "key": "FILE_OFFICE_SOFFICE_BIN",
@@ -246,7 +267,8 @@
       "secret": false,
       "requiresRestart": false,
       "env": "FILE_OFFICE_SOFFICE_BIN",
-      "module": "core_file"
+      "module": "core_file",
+      "dottedKey": "file.core_file.file_office_soffice_bin"
     }
   ]
 }

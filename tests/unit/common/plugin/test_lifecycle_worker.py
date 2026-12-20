@@ -363,6 +363,102 @@ def test_worker_invoke_calls_exported_function_and_raises_on_errors(tmp_path):
     _assert_no_worker_process()
 
 
+def test_worker_plugin_root_does_not_shadow_stdlib_modules(tmp_path):
+    package_id = "worker_stdlib_shadow"
+    log = tmp_path / "shadow.jsonl"
+    root = tmp_path / "pkg"
+    source = (
+        _worker_source(log)
+        + """
+import json
+import csv
+
+
+def probe_modules():
+    return {"json_file": json.__file__, "csv_file": csv.__file__, "dump": json.dumps({"ok": True})}
+"""
+    )
+    _write_plugin_root(root, package_id, log, source=source)
+    (root / "json.py").write_text("raise RuntimeError('plugin json shadowed stdlib')\n", encoding="utf-8")
+    (root / "csv.py").write_text("raise RuntimeError('plugin csv shadowed stdlib')\n", encoding="utf-8")
+    manager = _manager()
+    manager.register(root)
+    assert manager.load(package_id).state is PluginState.LOADED
+    record = manager._records[package_id]  # noqa: SLF001 测试核验标准库未被插件根遮蔽
+    assert record.worker is not None
+    value = record.worker.invoke("probe_modules")
+    assert value["dump"] == '{"ok": true}'
+    assert Path(value["csv_file"]).resolve() != (root / "csv.py").resolve()
+    assert Path(value["json_file"]).resolve() != (root / "json.py").resolve()
+    manager.unload(package_id)
+    _assert_no_worker_process()
+
+
+def test_worker_allows_thirdparty_generic_names_but_blocks_host_core(tmp_path):
+    package_id = "worker_generic_names"
+    log = tmp_path / "generic.jsonl"
+    root = tmp_path / "pkg"
+    source = (
+        _worker_source(log)
+        + """
+def probe_generic():
+    import dataset
+    import ai
+    result = {"dataset": dataset.VALUE, "ai": ai.VALUE}
+    try:
+        import common
+        result["common"] = "imported"
+    except ImportError as exc:
+        result["common"] = f"blocked: {exc}"
+    try:
+        import server
+        result["server"] = "imported"
+    except ImportError as exc:
+        result["server"] = f"blocked: {exc}"
+    return result
+"""
+    )
+    _write_plugin_root(root, package_id, log, source=source)
+    (root / "dataset.py").write_text("VALUE = 'third-party-dataset'\n", encoding="utf-8")
+    (root / "ai.py").write_text("VALUE = 'third-party-ai'\n", encoding="utf-8")
+    manager = _manager()
+    manager.register(root)
+    assert manager.load(package_id).state is PluginState.LOADED
+    record = manager._records[package_id]  # noqa: SLF001 测试核验宿主导入边界
+    assert record.worker is not None
+    value = record.worker.invoke("probe_generic")
+    assert value["dataset"] == "third-party-dataset"
+    assert value["ai"] == "third-party-ai"
+    assert value["common"].startswith("blocked:")
+    assert value["server"].startswith("blocked:")
+    manager.unload(package_id)
+    _assert_no_worker_process()
+
+
+def test_worker_killed_by_resource_signal_reports_quota_hint(tmp_path):
+    package_id = "worker_sigxcpu"
+    log = tmp_path / "sigxcpu.jsonl"
+    root = tmp_path / "pkg"
+    crash_source = """
+import os
+import signal
+
+def on_enable(ctx):
+    os.kill(os.getpid(), signal.SIGXCPU)
+"""
+    _write_plugin_root(root, package_id, log, source=crash_source)
+    manager = _manager()
+    manager.register(root)
+    assert manager.load(package_id).state is PluginState.LOADED
+    with pytest.raises(PluginLoadError) as exc_info:
+        manager.enable(package_id)
+    message = str(exc_info.value)
+    assert "-24" in message or "24" in message
+    assert "CPU/内存配额" in message
+    assert "memoryMb" in message
+    _assert_no_worker_process()
+
+
 def test_update_failure_rolls_back_old_worker_and_snapshot(tmp_path, monkeypatch):
     snapshot_root = tmp_path / "snaps"
     snapshot_root.mkdir()

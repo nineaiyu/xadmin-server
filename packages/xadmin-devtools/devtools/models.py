@@ -12,9 +12,11 @@
   启用态与代次），供权限策略与信任解析读取。
 - :class:`PackagePermissionGrant`：托管包经宿主显式授予的高风险权限（按包 + 权限唯一）。
 - :class:`PackageLifecycleEvent`：包生命周期结构化事件（安装 / 启用 / 禁用 / 授权等）。
+- :class:`RuntimeInprocessOptIn`：第三方插件 inprocess 管理员授权物化状态（按 ``package_id`` 唯一）。
 - :class:`PackageArtifact`：归档制品内容库（按包与归档 sha256 唯一），供多节点
   共享控制面时自动拉取安装。
-- :class:`DomainEventOutbox`：领域事件出箱（跨进程可靠投递、重试退避与死信队列）。
+- :class:`DomainEventOutbox`：领域事件出箱（跨进程可靠投递、重试退避与死信队列）；
+  ``delivered_handlers`` / ``failed_handlers`` 记录每个订阅方的处理进度（按订阅方恰好一次）。
 """
 
 from __future__ import annotations
@@ -108,6 +110,7 @@ class PackageInstallation(models.Model):
     path = models.CharField(max_length=512, blank=True, default="", verbose_name="Path")
     trust_level = models.CharField(max_length=16, default="unverified", verbose_name="Trust level")
     signature_algorithm = models.CharField(max_length=32, blank=True, default="", verbose_name="Signature algorithm")
+    signer_key_id = models.CharField(max_length=128, null=True, blank=True, default=None, verbose_name="Signer key ID")
     artifact_sha256 = models.CharField(max_length=64, blank=True, default="", verbose_name="Artifact sha256")
     enabled = models.BooleanField(default=False, verbose_name="Enabled")
     generation = models.BigIntegerField(default=0, verbose_name="Generation")
@@ -217,6 +220,10 @@ class DomainEventOutbox(models.Model):
     version = models.CharField(max_length=32, default="1", verbose_name="Version")
     source = models.CharField(max_length=128, blank=True, default="", verbose_name="Source")
     payload = models.JSONField(null=True, blank=True, verbose_name="Payload")
+    #: 已成功处理该事件的订阅方身份（出箱按「(事件, 订阅方) 恰好一次」去重）
+    delivered_handlers = models.JSONField(default=list, blank=True, verbose_name="Delivered handlers")
+    #: 已尝试且尚未成功、仍需重试的订阅方身份（非空时行不得标记 delivered）
+    failed_handlers = models.JSONField(default=list, blank=True, verbose_name="Failed handlers")
     status = models.CharField(
         max_length=16,
         choices=Status.choices,
@@ -248,3 +255,22 @@ class DomainEventOutbox(models.Model):
 
     def __str__(self) -> str:
         return f"{self.name}:{self.event_id} ({self.status})"
+
+
+class RuntimeInprocessOptIn(models.Model):
+    """第三方插件 inprocess 管理员授权状态（逐包唯一，由授权 / 撤销事件物化）."""
+
+    package_id = models.CharField(max_length=128, unique=True, verbose_name="Package ID")
+    enabled = models.BooleanField(default=False, verbose_name="Enabled")
+    actor = models.CharField(max_length=128, blank=True, default="", verbose_name="Actor")
+    reason = models.TextField(blank=True, default="", verbose_name="Reason")
+    updated_at = models.DateTimeField(auto_now=True, verbose_name="Updated at")
+
+    class Meta:
+        db_table = "devtools_runtime_inprocess_opt_in"
+        ordering = ["package_id"]
+        verbose_name = "Runtime inprocess opt-in"
+        verbose_name_plural = "Runtime inprocess opt-ins"
+
+    def __str__(self) -> str:
+        return f"{self.package_id} ({'enabled' if self.enabled else 'disabled'})"

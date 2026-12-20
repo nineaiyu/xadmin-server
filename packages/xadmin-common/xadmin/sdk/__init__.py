@@ -8,7 +8,9 @@
 2. **按需解析**：模块级只声明导出清单与 ``__getattr__``，首次访问时才解析提供方——
    避免仅 ``import xadmin.sdk`` 就提前加载 Django 模型与业务域符号；
 3. **稳定面只增不删**：新增能力先进入 ``common.plugin_sdk``，本模块清单同步收录；
-   废弃遵循 ``common.plugin_sdk`` 的稳定性契约（至少两个小版本过渡期）。
+   废弃遵循 ``common.plugin_sdk`` 的稳定性契约（至少两个小版本过渡期）；
+4. **测试夹具迁出**：9 个进程级 ``reset_*`` 钩子的正式位置是 ``xadmin.testing``；
+   本模块保留同名兼容导出，调用时发 ``DeprecationWarning``（请改从 ``xadmin.testing`` 导入）。
 
 典型用法::
 
@@ -22,6 +24,15 @@
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
+    from common.core.capability import reset_capabilities as reset_capabilities
+    from common.core.events import reset_event_handlers as reset_event_handlers
+    from common.core.plugin.container import reset_container as reset_container
+    from common.core.plugin.extension_points import reset_extension_points as reset_extension_points
+    from common.core.plugin.lifecycle import reset_plugin_manager as reset_plugin_manager
+    from common.core.plugin.permissions import reset_permission_audit_hooks as reset_permission_audit_hooks
+    from common.core.plugin.routes import reset_runtime_routes as reset_runtime_routes
+    from common.core.plugin.sandbox import reset_sandbox_manager as reset_sandbox_manager
+    from common.core.plugin.storage import reset_storage_backend as reset_storage_backend
     from common.plugin_sdk import AI_ACTION_POINT as AI_ACTION_POINT
     from common.plugin_sdk import APPROVAL_BIZ_RENDERER_POINT as APPROVAL_BIZ_RENDERER_POINT
     from common.plugin_sdk import AUTH_POLICY_POINT as AUTH_POLICY_POINT
@@ -35,6 +46,10 @@ if TYPE_CHECKING:
     from common.plugin_sdk import EXTENSION_REGISTER as EXTENSION_REGISTER
     from common.plugin_sdk import FILESYSTEM_READ as FILESYSTEM_READ
     from common.plugin_sdk import FILESYSTEM_WRITE as FILESYSTEM_WRITE
+    from common.plugin_sdk import HOST_EVENT_PUBLISHER_TOKEN as HOST_EVENT_PUBLISHER_TOKEN
+    from common.plugin_sdk import HOST_REQUEST_SERVICE_TOKEN as HOST_REQUEST_SERVICE_TOKEN
+    from common.plugin_sdk import HOST_SERVICE_TOKENS as HOST_SERVICE_TOKENS
+    from common.plugin_sdk import HOST_SETTINGS_READER_TOKEN as HOST_SETTINGS_READER_TOKEN
     from common.plugin_sdk import HTTP_INTERCEPTOR_POINT as HTTP_INTERCEPTOR_POINT
     from common.plugin_sdk import LIFECYCLE_EVENT_NAME as LIFECYCLE_EVENT_NAME
     from common.plugin_sdk import LIFECYCLE_HOOK_POINT as LIFECYCLE_HOOK_POINT
@@ -60,6 +75,7 @@ if TYPE_CHECKING:
     from common.plugin_sdk import TRUST_LEVELS as TRUST_LEVELS
     from common.plugin_sdk import WILDCARD as WILDCARD
     from common.plugin_sdk import ApprovalRequired as ApprovalRequired
+    from common.plugin_sdk import AsyncJsonWebsocket as AsyncJsonWebsocket
     from common.plugin_sdk import BaseFilterSet as BaseFilterSet
     from common.plugin_sdk import BaseModelSerializer as BaseModelSerializer
     from common.plugin_sdk import BaseModelSet as BaseModelSet
@@ -68,8 +84,11 @@ if TYPE_CHECKING:
     from common.plugin_sdk import CircularDependencyError as CircularDependencyError
     from common.plugin_sdk import ContractEntry as ContractEntry
     from common.plugin_sdk import ContractProvider as ContractProvider
+    from common.plugin_sdk import ContractProviderRecord as ContractProviderRecord
     from common.plugin_sdk import ContractRequirement as ContractRequirement
     from common.plugin_sdk import ContractResolution as ContractResolution
+    from common.plugin_sdk import ContractRuntimeError as ContractRuntimeError
+    from common.plugin_sdk import ContractRuntimeRegistry as ContractRuntimeRegistry
     from common.plugin_sdk import DbAuditModel as DbAuditModel
     from common.plugin_sdk import DependencyProblem as DependencyProblem
     from common.plugin_sdk import DependencyResolution as DependencyResolution
@@ -83,6 +102,9 @@ if TYPE_CHECKING:
     from common.plugin_sdk import ExtensionPointError as ExtensionPointError
     from common.plugin_sdk import ExtensionPointRegistry as ExtensionPointRegistry
     from common.plugin_sdk import ExtensionPointSpec as ExtensionPointSpec
+    from common.plugin_sdk import HostEventPublisher as HostEventPublisher
+    from common.plugin_sdk import HostRequestService as HostRequestService
+    from common.plugin_sdk import HostSettingsReader as HostSettingsReader
     from common.plugin_sdk import InMemoryStorageBackend as InMemoryStorageBackend
     from common.plugin_sdk import InProcessSandbox as InProcessSandbox
     from common.plugin_sdk import InvalidPermissionError as InvalidPermissionError
@@ -109,6 +131,7 @@ if TYPE_CHECKING:
     from common.plugin_sdk import RouteRecord as RouteRecord
     from common.plugin_sdk import RuntimeRouteError as RuntimeRouteError
     from common.plugin_sdk import RuntimeRouteRegistry as RuntimeRouteRegistry
+    from common.plugin_sdk import RuntimeRouteTypeError as RuntimeRouteTypeError
     from common.plugin_sdk import SandboxDeclaration as SandboxDeclaration
     from common.plugin_sdk import SandboxError as SandboxError
     from common.plugin_sdk import SandboxManager as SandboxManager
@@ -163,15 +186,6 @@ if TYPE_CHECKING:
     from common.plugin_sdk import register_storage_backend as register_storage_backend
     from common.plugin_sdk import require_human as require_human
     from common.plugin_sdk import require_permission as require_permission
-    from common.plugin_sdk import reset_capabilities as reset_capabilities
-    from common.plugin_sdk import reset_container as reset_container
-    from common.plugin_sdk import reset_event_handlers as reset_event_handlers
-    from common.plugin_sdk import reset_extension_points as reset_extension_points
-    from common.plugin_sdk import reset_permission_audit_hooks as reset_permission_audit_hooks
-    from common.plugin_sdk import reset_plugin_manager as reset_plugin_manager
-    from common.plugin_sdk import reset_runtime_routes as reset_runtime_routes
-    from common.plugin_sdk import reset_sandbox_manager as reset_sandbox_manager
-    from common.plugin_sdk import reset_storage_backend as reset_storage_backend
     from common.plugin_sdk import resolve_contracts as resolve_contracts
     from common.plugin_sdk import resolve_plugin_order as resolve_plugin_order
     from common.plugin_sdk import restore_standard_point as restore_standard_point
@@ -190,6 +204,7 @@ __all__ = [
     "APPROVAL_BIZ_RENDERER_POINT",
     "AUTH_POLICY_POINT",
     "ApprovalRequired",
+    "AsyncJsonWebsocket",
     "BaseFilterSet",
     "BaseModelSerializer",
     "BaseModelSet",
@@ -200,6 +215,9 @@ __all__ = [
     "CircularDependencyError",
     "ContractEntry",
     "ContractProvider",
+    "ContractProviderRecord",
+    "ContractRuntimeError",
+    "ContractRuntimeRegistry",
     "ContractRequirement",
     "ContractResolution",
     "DATA_READ",
@@ -223,7 +241,14 @@ __all__ = [
     "ExtensionPointSpec",
     "FILESYSTEM_READ",
     "FILESYSTEM_WRITE",
+    "HOST_EVENT_PUBLISHER_TOKEN",
+    "HOST_REQUEST_SERVICE_TOKEN",
+    "HOST_SERVICE_TOKENS",
+    "HOST_SETTINGS_READER_TOKEN",
     "HTTP_INTERCEPTOR_POINT",
+    "HostEventPublisher",
+    "HostRequestService",
+    "HostSettingsReader",
     "InMemoryStorageBackend",
     "InProcessSandbox",
     "InvalidPermissionError",
@@ -261,6 +286,7 @@ __all__ = [
     "RouteMatch",
     "RouteRecord",
     "RuntimeRouteError",
+    "RuntimeRouteTypeError",
     "RuntimeRouteRegistry",
     "SANDBOX_SPAWN",
     "SEARCH_PROVIDER_POINT",
@@ -352,6 +378,41 @@ __all__ = [
 
 _SOURCE_MODULE = "common.plugin_sdk"
 
+#: 已弃用的进程级重置钩子兼容导出：名字 → 提供方模块（正式夹具在 xadmin.testing）
+_DEPRECATED_RESET_SOURCES: dict[str, str] = {
+    "reset_capabilities": "common.core.capability",
+    "reset_container": "common.core.plugin.container",
+    "reset_event_handlers": "common.core.events",
+    "reset_extension_points": "common.core.plugin.extension_points",
+    "reset_permission_audit_hooks": "common.core.plugin.permissions",
+    "reset_plugin_manager": "common.core.plugin.lifecycle",
+    "reset_runtime_routes": "common.core.plugin.routes",
+    "reset_sandbox_manager": "common.core.plugin.sandbox",
+    "reset_storage_backend": "common.core.plugin.storage",
+}
+
+
+def _build_deprecated_reset(name: str, module_path: str) -> Any:
+    """构造弃用兼容包装：调用时发 DeprecationWarning 并转发到提供方函数。"""
+
+    def deprecated(*args: Any, **kwargs: Any) -> Any:
+        import warnings
+        from importlib import import_module
+
+        warnings.warn(
+            f"xadmin.sdk.{name} 已弃用：请改从 xadmin.testing 导入"
+            f"（from xadmin.testing import {name}）；生产代码不应调用进程级重置钩子。",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+        return getattr(import_module(module_path), name)(*args, **kwargs)
+
+    deprecated.__name__ = name
+    deprecated.__qualname__ = name
+    deprecated.__module__ = __name__
+    deprecated.__doc__ = f"已弃用：请改从 xadmin.testing 导入 {name}。"
+    return deprecated
+
 
 def __getattr__(name: str) -> Any:
     """按需从 ``common.plugin_sdk`` 解析稳定面符号并缓存为模块属性。"""
@@ -360,6 +421,11 @@ def __getattr__(name: str) -> Any:
             f"module {__name__!r} has no attribute {name!r}"
             "（稳定 SDK 面未收录该名字；新能力先在内核 common.plugin_sdk 登记）"
         )
+    module_path = _DEPRECATED_RESET_SOURCES.get(name)
+    if module_path is not None:
+        value = _build_deprecated_reset(name, module_path)
+        globals()[name] = value
+        return value
     from importlib import import_module
 
     value = getattr(import_module(_SOURCE_MODULE), name)

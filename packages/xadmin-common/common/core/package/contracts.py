@@ -99,6 +99,61 @@ def _collect_providers(records: Sequence[PackageRecord]) -> dict[str, list[Contr
     return providers
 
 
+def _core_name_conflict_problems(records: Sequence[PackageRecord], core_names: set[str]) -> list[Problem]:
+    from .registry import Problem
+
+    problems: list[Problem] = []
+    for record in records:
+        manifest = record.manifest
+        if manifest.kind != "third-party":
+            continue
+        for ref in manifest.contracts.provides:
+            if ref.name not in core_names:
+                continue
+            problems.append(
+                Problem(
+                    code="XADM-PKG-211",
+                    message=f"第三方包 {manifest.id} 不得声明提供核心契约 {ref.name}（核心契约由宿主内核提供）",
+                    package=manifest.id,
+                    path=record.manifest_path,
+                )
+            )
+    return problems
+
+
+def _multi_provider_problems(
+    providers_by_name: dict[str, list[ContractProvider]],
+    path_by_package: dict[str, str],
+) -> list[Problem]:
+    from .registry import Problem
+
+    problems: list[Problem] = []
+    for name in sorted(providers_by_name):
+        grouped: dict[str, list[ContractProvider]] = {}
+        for provider in providers_by_name[name]:
+            grouped.setdefault(_major_version(provider.version), []).append(provider)
+        for major in sorted(grouped):
+            providers = grouped[major]
+            if len(providers) < 2:
+                continue
+            selected = _select_provider(providers, major)
+            assert selected is not None  # 同主版本至少两个提供方，必能选出
+            packages = "、".join(sorted(item.package for item in providers))
+            problems.append(
+                Problem(
+                    code="XADM-PKG-210",
+                    message=(
+                        f"contract {name}@{major} 存在多个同主版本提供方：{packages}"
+                        f"（已按最高版本→包名序选择 {selected.package}@{selected.version}）"
+                    ),
+                    package=selected.package,
+                    path=path_by_package.get(selected.package, ""),
+                    severity="warning",
+                )
+            )
+    return problems
+
+
 def _resolve_requirements(
     records: Sequence[PackageRecord],
     package_providers: dict[str, list[ContractProvider]],
@@ -142,11 +197,25 @@ def _resolve_requirements(
 
 
 def resolve_contracts(records: Sequence[PackageRecord]) -> ContractResolution:
-    """解析全部契约的提供方与需求并做同主版本版本协商（只读，不访问数据库）。"""
+    """解析全部契约的提供方与需求并做同主版本版本协商（只读，不访问数据库）。
+
+    - 同主版本存在多个包提供方时产出一条告警级 ``XADM-PKG-210``（选择仍确定性：
+      最高版本 → 包名序）；
+    - 第三方包 ``provides`` 与核心契约同名时产出错误级 ``XADM-PKG-211``；
+    - 无提供方满足需求时产出错误级 ``XADM-PKG-205``。
+    """
 
     core_names = set(CORE_CONTRACT_NAMES)
     providers_by_name = _collect_providers(records)
-    requirements_by_name, problems = _resolve_requirements(records, providers_by_name)
+    path_by_package: dict[str, str] = {}
+    for record in records:
+        path_by_package.setdefault(record.manifest.id, record.manifest_path)
+    requirements_by_name, missing_problems = _resolve_requirements(records, providers_by_name)
+    problems = [
+        *_core_name_conflict_problems(records, core_names),
+        *_multi_provider_problems(providers_by_name, path_by_package),
+        *missing_problems,
+    ]
     names = sorted(set(providers_by_name) | set(requirements_by_name))
     entries: list[ContractEntry] = []
     for name in names:

@@ -50,6 +50,7 @@ class TestModuleRemovePlan:
 
         assert before == after, "预演不得修改种子文件"
         assert "物理移除模块：chat" in output
+        assert "xadmin module enable/disable" in output
         assert "menu.json" in output
         assert "--apply" in output
         assert "未加 --apply" in output
@@ -132,8 +133,8 @@ class TestModuleRemoveApply:
         # 只被剔除菜单引用的 meta 一并剔除
         assert len(filtered_metas) < len(original_metas)
 
-        # 原文件按相对路径归档到工作区回收站（可整体还原）：PROJECT_DIR 的上一级 / _delete
-        archive_root = os.path.join(os.path.dirname(os.path.dirname(scratch_project.rstrip("/"))), "_delete")
+        # 原文件按相对路径归档到项目内安全目录：PROJECT_DIR/tmp/_delete（容器内不越出 PROJECT_DIR）
+        archive_root = os.path.join(project, "tmp", "_delete")
         archives = [name for name in os.listdir(archive_root) if name.startswith("module-chat-")]
         assert archives, "缺少归档目录"
         archived = os.path.join(archive_root, archives[0], "packages", "xadmin-chat", "message", "seeds", "menu.json")

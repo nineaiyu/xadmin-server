@@ -4,7 +4,6 @@
 
 from __future__ import annotations
 
-import json
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -13,6 +12,7 @@ from django.conf import settings
 
 from common.core.package import (
     MANIFEST_FILENAME,
+    PACKAGE_ENTRY_POINT_GROUP,
     PackageManifestError,
     Problem,
     SettingsSchemaError,
@@ -30,7 +30,10 @@ from common.plugin_sdk import PLUGIN_SDK_VERSION
 from ..package_deep_check import check_package_deep, find_package_matches
 from .output import CliResult, format_problem, format_table, problem_to_dict, problems_to_error_lines
 from .package_create import run_create
+from .package_display import package_table, settings_table, show_lines
 from .package_grants import run_grant, run_grants, run_revoke
+
+_DEEP_REGISTRY_NOTICE = "注册表模式不支持深度校验；请用 `xadmin package validate <路径> --deep`"
 
 
 def _resolve_host(options: dict[str, Any]) -> str:
@@ -44,95 +47,74 @@ def _not_found_problem(target: str, label: str = "package") -> Problem:
     return Problem(code="XADM-PKG-301", message=f"未找到 {label}：{target}", package=target)
 
 
-def _package_table(packages: list[dict[str, Any]]) -> str:
-    columns = ("ID", "名称", "版本", "类型", "来源", "APPS", "模块数", "已注册")
-    rows = [
-        (
-            str(item["id"]),
-            str(item["name"]),
-            str(item["version"]),
-            str(item["kind"]),
-            str(item["source"]),
-            ",".join(str(app) for app in item["apps"]) or "-",
-            str(len(item["modules"])),
-            "是" if item["registered"] else "否",
-        )
-        for item in packages
-    ]
-    return format_table(columns, rows)
+def _discovery_problems(records: Any) -> list[Problem]:
+    return list(getattr(records, "problems", []))
+
+
+def _has_errors(problems: list[Problem]) -> bool:
+    return any(problem.severity != "warning" for problem in problems)
+
+
+def _entry_point_manifest_paths() -> set[str]:
+    """入口点（``xadmin.packages``）提供的清单真实路径集合（供 ``list --source entry-point`` 过滤）。"""
+
+    from importlib.metadata import entry_points
+
+    paths: set[str] = set()
+    for entry_point in entry_points(group=PACKAGE_ENTRY_POINT_GROUP):
+        try:
+            provider = entry_point.load()
+            value = provider() if callable(provider) else provider
+        except Exception:  # noqa: BLE001 坏入口点由注册表发现报告，这里只跳过过滤
+            continue
+        if not isinstance(value, (str, Path)):
+            continue
+        candidate = Path(value)
+        if candidate.is_file():
+            paths.add(str(candidate.resolve()))
+    return paths
+
+
+def _selected_records(records: Any, options: dict[str, Any]) -> list[Any]:
+    kind = options.get("kind")
+    source = options.get("source")
+    entry_points: set[str] = _entry_point_manifest_paths() if source == "entry-point" else set()
+    selected = []
+    for record in records:
+        if kind and record.manifest.kind != kind:
+            continue
+        if source == "entry-point":
+            manifest_path = str(Path(record.manifest_path).resolve()) if record.manifest_path else ""
+            if manifest_path not in entry_points:
+                continue
+        elif source and record.source != source:
+            continue
+        selected.append(record)
+    return selected
 
 
 def run_list(options: dict[str, Any]) -> CliResult:
     records = discover_package_records()
-    problems = validate_package_registry(records, host_version=_resolve_host(options))
-    kind = options.get("kind")
-    source = options.get("source")
-    selected = [
-        record
-        for record in records
-        if (not kind or record.manifest.kind == kind) and (not source or record.source == source)
-    ]
+    problems = [*_discovery_problems(records), *validate_package_registry(records, host_version=_resolve_host(options))]
+    ok = not _has_errors(problems)
+    selected = _selected_records(records, options)
     packages = [package_dict(record) for record in selected]
     payload = {
-        "ok": not problems,
+        "ok": ok,
         "count": len(packages),
         "packages": packages,
         "problems": [problem_to_dict(problem) for problem in problems],
     }
-    result = CliResult(payload=payload, exit_code=0 if not problems else 1)
+    result = CliResult(payload=payload, exit_code=0 if ok else 1)
     result.error_lines.extend(problems_to_error_lines(problems))
     if options.get("json_output"):
         return result
     if packages:
         result.lines.append(f"[xadmin package list] 发现 {len(packages)} 个包")
-        result.lines.append(_package_table(packages))
+        result.lines.append(package_table(packages))
     else:
         result.lines.append("未发现包（请检查已安装 app 的 xadmin.json 清单或 xadmin.packages entry point）")
     return result
-
-
-def _show_lines(dto: dict[str, Any], schema_summary: dict[str, Any] | None = None) -> list[str]:
-    sdk = dto["sdk"]
-    lines = [
-        f"[xadmin package show] {dto['id']}",
-        f"名称：{dto['name']}",
-        f"版本：{dto['version']}",
-        f"类型：{dto['kind']}",
-        f"来源：{dto['source']}",
-        f"入口：{dto['entry'] or '-'}",
-        f"清单：{dto['manifest_path'] or '-'}",
-        f"宿主约束：{dto['host'] or '-'}",
-        f"SDK：backend={sdk['backend'] or '-'}，frontend={sdk['frontend'] or '-'}",
-        f"前端：{dto['frontend']['package'] or '-'}（{dto['frontend']['mode']}）",
-        f"运行时能力：{','.join(str(cap) for cap in dto['runtime']['capabilities']) or '-'}",
-        f"需重启：{'是' if dto['runtime']['requiresRestart'] else '否'}",
-        f"APPS：{','.join(str(app) for app in dto['apps']) or '-'}",
-        f"已注册：{'是' if dto['registered'] else '否'}",
-    ]
-    if schema_summary is not None:
-        path = schema_summary.get("path") or "-"
-        if "error" in schema_summary:
-            lines.append(f"配置Schema：{path}（校验失败：{schema_summary['error']['code']}）")
-        else:
-            lines.append(f"配置Schema：{path}（{schema_summary.get('count', 0)} 项）")
-    if dto["description"]:
-        lines.append(f"描述：{dto['description']}")
-    modules = dto["modules"]
-    if not modules:
-        lines.append("模块：（无）")
-        return lines
-    rows = [
-        (
-            str(module["id"]),
-            str(module["name"]),
-            str(module["level"]),
-            ",".join(str(dep) for dep in module["depends"]) or "-",
-            str(module["owner"] or "-"),
-        )
-        for module in modules
-    ]
-    lines.append(format_table(("模块ID", "名称", "等级", "依赖", "归属"), rows))
-    return lines
 
 
 def _settings_schema_summary(record: Any) -> dict[str, Any] | None:
@@ -173,7 +155,7 @@ def run_show(options: dict[str, Any]) -> CliResult:
     }
     result = CliResult(payload=payload)
     if not options.get("json_output"):
-        result.lines.extend(_show_lines(dto, schema_summary))
+        result.lines.extend(show_lines(dto, schema_summary))
     return result
 
 
@@ -207,27 +189,34 @@ def run_validate(options: dict[str, Any]) -> CliResult:
     # 深度校验默认严格（含函数/类内延迟导入）；--strict 单独使用时同样隐含 --deep
     deep = bool(options.get("deep") or options.get("strict"))
     strict = bool(options.get("strict") or deep)
+    registry_mode = not raw_path
     if raw_path:
         problems, checked = _validate_single_path(str(raw_path), host, deep=deep, strict=strict)
         target_label = str(raw_path)
     else:
         records = discover_package_records()
-        problems = validate_package_registry(records, host_version=host)
+        problems = [*_discovery_problems(records), *validate_package_registry(records, host_version=host)]
         checked = len(records)
         target_label = "注册表"
         deep = False
+    ok = not _has_errors(problems)
     payload: dict[str, Any] = {
-        "ok": not problems,
+        "ok": ok,
         "checked": checked,
         "problems": [problem_to_dict(problem) for problem in problems],
     }
     if deep:
         payload["deep"] = True
-    result = CliResult(payload=payload, exit_code=0 if not problems else 1)
+    elif registry_mode:
+        payload["deep"] = False
+        payload["notice"] = _DEEP_REGISTRY_NOTICE
+    result = CliResult(payload=payload, exit_code=0 if ok else 1)
     result.error_lines.extend(problems_to_error_lines(problems))
     if not options.get("json_output"):
-        status = "通过" if not problems else "失败"
+        status = "通过" if ok else "失败"
         note = "，深度校验" if deep else ""
+        if registry_mode:
+            note = f"；{_DEEP_REGISTRY_NOTICE}"
         result.lines.append(
             f"[xadmin package validate] {target_label}：校验 {checked} 个，问题 {len(problems)} 个（{status}{note}）"
         )
@@ -237,19 +226,20 @@ def run_validate(options: dict[str, Any]) -> CliResult:
 def run_check(options: dict[str, Any]) -> CliResult:
     host = _resolve_host(options)
     records = discover_package_records()
-    problems = validate_package_registry(records, host_version=host)
-    registered = sum(1 for record in records if record.registered)
+    problems = [*_discovery_problems(records), *validate_package_registry(records, host_version=host)]
+    ok = not _has_errors(problems)
+    registered = sum(1 for record in records if record.registered is True)
     payload = {
-        "ok": not problems,
+        "ok": ok,
         "host": host,
         "checked": len(records),
         "registered": registered,
         "problems": [problem_to_dict(problem) for problem in problems],
     }
-    result = CliResult(payload=payload, exit_code=0 if not problems else 1)
+    result = CliResult(payload=payload, exit_code=0 if ok else 1)
     result.error_lines.extend(problems_to_error_lines(problems))
     if not options.get("json_output"):
-        status = "通过" if not problems else "失败"
+        status = "通过" if ok else "失败"
         result.lines.append(
             f"[xadmin package check] 宿主 {host or '-'}：检查 {len(records)} 个包（已注册 {registered}），"
             f"问题 {len(problems)} 个（{status}）"
@@ -296,27 +286,6 @@ def _diagnostic_problems(diagnostics: dict[str, Any]) -> list[Problem]:
     ]
 
 
-def _settings_table(entries: list[dict[str, Any]]) -> str:
-    columns = ("KEY", "类型", "默认值", "密钥", "需重启", "模块", "存储键")
-    rows = []
-    for entry in entries:
-        default = json.dumps(entry["default"], ensure_ascii=False) if "default" in entry else "-"
-        if len(default) > 40:
-            default = default[:37] + "..."
-        rows.append(
-            (
-                str(entry["key"]),
-                str(entry["type"]),
-                default,
-                "是" if entry.get("secret") else "否",
-                "是" if entry.get("requiresRestart") else "否",
-                str(entry.get("module") or "-"),
-                str(entry.get("configKey") or entry["key"]),
-            )
-        )
-    return format_table(columns, rows)
-
-
 def _single_settings_result(record: Any, schema: dict[str, Any] | None, diagnostics: dict[str, Any]) -> CliResult:
     manifest = record.manifest
     problems = _diagnostic_problems(diagnostics)
@@ -351,7 +320,7 @@ def _settings_human_lines(package_id: str, schema: Any, diagnostics: dict[str, A
         lines.append(f"配置Schema：{schema.get('path') or '-'}（{schema.get('count', 0)} 项）")
         entries = schema.get("entries") or []
         if entries:
-            lines.append(_settings_table(entries))
+            lines.append(settings_table(entries))
     conflicts = diagnostics.get("conflicts") or []
     if conflicts:
         lines.append(f"键映射冲突：{len(conflicts)} 项")

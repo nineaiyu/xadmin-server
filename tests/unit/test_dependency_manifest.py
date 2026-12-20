@@ -50,12 +50,20 @@ WORKSPACE_MEMBERS = {
     "xadmin-demo": "packages/xadmin-demo",
     "xadmin-devtools": "packages/xadmin-devtools",
     "xadmin-cli": "packages/xadmin-cli",
+    "xadmin-io": "packages/xadmin-io",
     "xadmin-chat": "packages/xadmin-chat",
     "xadmin-dataset": "packages/xadmin-dataset",
     "xadmin-ai": "packages/xadmin-ai",
     "xadmin-approval": "packages/xadmin-approval",
     "xadmin-auth-extras": "packages/xadmin-auth-extras",
     "xadmin-open-platform": "packages/xadmin-open-platform",
+}
+#: 不随宿主根项目安装的工作区成员（分发元包等）：仍守护锁 / 元数据 / 依赖，但不进根 dependencies。
+ROOT_INSTALL_EXEMPT_MEMBERS = {
+    "xadmin-io": (
+        "PyPI 命名空间元包（仅依赖 xadmin-cli，供 `pip install xadmin-io` 使用）；"
+        "宿主根项目已直接依赖 xadmin-cli，不装配元包"
+    ),
 }
 # 内核成员：动态版本（版本事实源在 common/__init__.py），与静态版本的官方 app 成员区分
 KERNEL_MEMBER = "xadmin-common"
@@ -65,6 +73,7 @@ EXPECTED_WHEEL_PACKAGES = {
     "xadmin-demo": ["demo"],
     "xadmin-devtools": ["devtools"],
     "xadmin-cli": ["xadmin_cli"],
+    "xadmin-io": ["xadmin_io"],
     "xadmin-chat": ["message"],
     "xadmin-dataset": ["dataset"],
     "xadmin-ai": ["ai"],
@@ -288,8 +297,14 @@ def test_workspace_member_is_locked_editable_and_declared():
     uv_tool = pyproject["tool"]["uv"]
     assert uv_tool["workspace"]["members"] == ["packages/*"], "工作区成员声明缺失（[tool.uv.workspace].members）"
     locked = {normalize(pkg["name"]): pkg for pkg in load_lock()}
+    assert set(ROOT_INSTALL_EXEMPT_MEMBERS) <= set(WORKSPACE_MEMBERS), "豁免成员必须是工作区成员"
     for name, rel_dir in WORKSPACE_MEMBERS.items():
-        assert name in pyproject["project"]["dependencies"], f"根项目未声明工作区成员依赖 {name}"
+        if name not in ROOT_INSTALL_EXEMPT_MEMBERS:
+            assert name in pyproject["project"]["dependencies"], f"根项目未声明工作区成员依赖 {name}"
+        else:
+            assert name not in pyproject["project"]["dependencies"], (
+                f"{name} 已登记为不随根项目安装（{ROOT_INSTALL_EXEMPT_MEMBERS[name]}），不应写入根 dependencies"
+            )
         assert uv_tool["sources"].get(name) == {"workspace": True, "editable": True}, (
             f"{name} 的 [tool.uv.sources] 须为 workspace + editable（改源码即时生效）"
         )
@@ -313,6 +328,15 @@ def test_workspace_member_is_locked_editable_and_declared():
             assert entry.get("version") == version, f"{name} 在 uv.lock 中的版本须与成员 pyproject 一致"
         for dep in member["project"]["dependencies"]:
             assert _spec_name(dep) in locked, f"成员依赖 {dep!r} 未在 uv.lock 中解析"
+
+
+def test_workspace_members_are_covered_by_mypy_files():
+    """工作区成员的全部导入包须在根 mypy files 名单内（受检范围不缺口）。"""
+    pyproject = tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))
+    files = set(pyproject["tool"]["mypy"]["files"])
+    for name, rel_dir in WORKSPACE_MEMBERS.items():
+        for package in EXPECTED_WHEEL_PACKAGES[name]:
+            assert f"{rel_dir}/{package}" in files, f"{name} 的导入包 {package} 未纳入 mypy files 名单"
 
 
 def test_workspace_member_dependencies_covered_by_runtime_requirements():

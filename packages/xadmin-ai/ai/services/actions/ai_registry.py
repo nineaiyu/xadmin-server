@@ -25,7 +25,6 @@
 AppConfig.ready() 里构造**——那时 app registry 与数据库都可能未就绪。
 """
 
-import inspect
 from collections.abc import Mapping
 from functools import lru_cache
 from importlib import import_module
@@ -42,6 +41,12 @@ from common.core.capability import (
     register_capability,
     reset_capabilities,
     unregister_capability,
+)
+from common.core.plugin.spi_conflicts import (
+    POLICY_STRICT,
+    SOURCE_EXTENSION,
+    SpiCandidate,
+    resolve_spi_conflict,
 )
 from common.utils import get_logger
 
@@ -139,13 +144,31 @@ def register_action(spec: Any) -> Any:
         raise ImproperlyConfigured("AI 动作必须携带 key")
     # 与声明文件（ai_declarations.py）的冲突同样即时 fail-fast：静默登记会让
     # 冲突延迟到首个工具目录构建才爆（此时故障定位已远离登记点）
+    existing: list[SpiCandidate] = []
     for app_config in django_apps.get_app_configs():
         if key in _app_declarations(app_config):
-            raise ImproperlyConfigured(f"AI 动作 key 重复：{key}（与声明文件 {app_config.name} 冲突）")
-    if get_capability_record(action_capability_name(key)) is not None:
-        raise ImproperlyConfigured(f"AI 动作 key 重复：{key}（register_action）")
+            existing.append(SpiCandidate(key=key, source="declaration", package=app_config.name))
+    record = get_capability_record(action_capability_name(key))
+    if record is not None:
+        existing.append(
+            SpiCandidate(
+                key=key,
+                source=str(record.metadata.get("origin") or "capability"),
+                package=record.package,
+            )
+        )
     if key in _extension_action_specs():
-        raise ImproperlyConfigured(f"AI 动作 key 重复：{key}（与扩展点 core.ai.action 冲突）")
+        existing.append(SpiCandidate(key=key, source=SOURCE_EXTENSION))
+    decision = resolve_spi_conflict(
+        SpiCandidate(key=key, source="runtime", package="ai"), existing, policy=POLICY_STRICT
+    )
+    if not decision.accepted:
+        winner = decision.winner
+        if winner is not None and winner.source == "declaration":
+            raise ImproperlyConfigured(f"AI 动作 key 重复：{key}（与声明文件 {winner.package} 冲突）")
+        if winner is not None and winner.source == SOURCE_EXTENSION:
+            raise ImproperlyConfigured(f"AI 动作 key 重复：{key}（与扩展点 core.ai.action 冲突）")
+        raise ImproperlyConfigured(f"AI 动作 key 重复：{key}（register_action）")
     _register_action_capability(key, spec, origin="runtime")
     _base_action_specs.cache_clear()
     _invalidate_contract_cache()
@@ -159,12 +182,29 @@ def _sync_declared_actions() -> None:
         for key, spec in _app_declarations(app_config).items():
             name = action_capability_name(key)
             existing = get_capability_record(name)
+            existing_candidates: list[SpiCandidate] = []
+            override = False
             if existing is not None:
                 origin = existing.metadata.get("origin")
-                if origin == "runtime" or (
+                existing_candidates.append(
+                    SpiCandidate(
+                        key=key,
+                        source=str(origin or "capability"),
+                        package=str(existing.metadata.get("app") or existing.package or ""),
+                    )
+                )
+                conflict = origin == "runtime" or (
                     origin == "declaration" and existing.metadata.get("app") != app_config.label
-                ):
-                    raise ImproperlyConfigured(f"AI 动作 key 重复：{key}")
+                )
+                override = not conflict
+            decision = resolve_spi_conflict(
+                SpiCandidate(key=key, source="declaration", package=app_config.label),
+                existing_candidates,
+                policy=POLICY_STRICT,
+                override=override,
+            )
+            if not decision.accepted:
+                raise ImproperlyConfigured(f"AI 动作 key 重复：{key}")
             _register_action_capability(
                 key, spec, origin="declaration", app_label=app_config.label, replace=existing is not None
             )
@@ -223,18 +263,6 @@ def _default_extension_validate(rules: dict[str, Any]) -> Any:
     return validate
 
 
-def _invoke_extension_provider(provider: Any, params: Any, context: dict[str, Any]) -> Any:
-    """调用扩展动作 provider（兼容不接受 context 的签名）。"""
-    try:
-        parameters = inspect.signature(provider).parameters.values()
-        accepts_context = any(p.name == "context" or p.kind is inspect.Parameter.VAR_KEYWORD for p in parameters)
-    except (TypeError, ValueError):
-        accepts_context = False
-    if accepts_context:
-        return provider(params, context=context)
-    return provider(params)
-
-
 def _normalize_extension_result(result: Any) -> dict[str, Any]:
     """规整扩展动作返回值：映射且含 ``ok`` 直接采用，None 视为成功，其余判失败。"""
     if result is None:
@@ -279,10 +307,15 @@ def _build_extension_action_spec(contribution: Any) -> Any:
         available = _available
 
     def execute(user: Any, clean_params: Any) -> dict[str, Any]:
+        from common.core.plugin.hub import get_extension_hub
+        from common.core.plugin.standard_points import AI_ACTION_POINT
+
         context = {"user": user, "key": key, "contribution_id": contribution.contribution_id}
         try:
-            result = _invoke_extension_provider(contribution.provider, clean_params, context)
-        except Exception:  # noqa: BLE001 扩展动作 provider 异常隔离为可读失败结果
+            result = get_extension_hub().call_contribution(
+                AI_ACTION_POINT, contribution.contribution_id, clean_params, context=context
+            )
+        except Exception:  # noqa: BLE001 扩展动作 provider 异常 / 超时 / 熔断隔离为可读失败结果
             logger.warning(
                 "extension ai action failed: cid=%s key=%s", contribution.contribution_id, key, exc_info=True
             )
@@ -311,10 +344,20 @@ def _extension_action_specs() -> dict[str, Any]:
     from common.core.plugin.standard_points import AI_ACTION_POINT
 
     specs: dict[str, Any] = {}
+    existing: list[SpiCandidate] = []
     for contribution in get_extension_hub().registry.list_contributions(AI_ACTION_POINT):
         spec = _build_extension_action_spec(contribution)
-        if spec.key in specs:
+        candidate = SpiCandidate(
+            key=spec.key,
+            source=SOURCE_EXTENSION,
+            priority=int(contribution.priority or 0),
+            package=contribution.package,
+            contribution_id=contribution.contribution_id,
+        )
+        decision = resolve_spi_conflict(candidate, existing, policy=POLICY_STRICT)
+        if not decision.accepted:
             raise ImproperlyConfigured(f"AI 动作 key 重复：{spec.key}（扩展点 core.ai.action 贡献冲突）")
+        existing.append(candidate)
         specs[spec.key] = spec
     return specs
 
@@ -326,8 +369,14 @@ def action_specs() -> dict[str, Any]:
     if not extensions:
         return base
     merged = dict(base)
+    base_candidates = [SpiCandidate(key=key, source="capability") for key in base]
     for key, spec in extensions.items():
-        if key in merged:
+        decision = resolve_spi_conflict(
+            SpiCandidate(key=key, source=SOURCE_EXTENSION),
+            base_candidates,
+            policy=POLICY_STRICT,
+        )
+        if not decision.accepted:
             raise ImproperlyConfigured(f"AI 动作 key 重复：{key}（与扩展点 core.ai.action 冲突）")
         merged[key] = spec
     return dict(sorted(merged.items()))

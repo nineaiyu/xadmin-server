@@ -45,7 +45,7 @@ class TestDependencyDeclaration:
 
     def test_all_builtin_specs_have_owner_and_tuple_depends(self):
         specs = official_module_specs()
-        assert len(specs) == 23
+        assert len(specs) == 24
         for spec in specs:
             if spec.id != "demo":  # 官方示例模块的 owner 留空（演示模块随 demo 包装配）
                 assert spec.owner, f"{spec.id} 缺少 owner"

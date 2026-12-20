@@ -41,7 +41,6 @@
     "order": 90
   },
   "frontend": {
-    "package": "@xadmin-io/settings-ui",
     "mode": "bundled",
     "i18n": "",
     "contributions": "",

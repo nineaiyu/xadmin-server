@@ -4,15 +4,21 @@
 与生成器保持同源，可直接复制改名使用，也可作为二次开发时的结构参考。
 
 > 正式开发新插件时建议直接用命令生成，参数与产物和这里完全一致，避免手工拷贝遗漏清单字段。
+> 四套样例由 `tests/unit/devtools/test_xadmin_package_examples.py` 与生成器 `package_artifacts()`
+> 逐文件比对守护（改生成器必须用 `python manage.py xadmin package create ... --path ... --force` 重新生成）。
 
 ## 一、模板矩阵
 
-| 模板目录 | 对应命令 | 适用场景 | 后端产物 | 前端产物 |
-| --- | --- | --- | --- | --- |
-| [`fullstack/`](./fullstack) | `xadmin package create my-plugin --template fullstack --with-demo-model` | 需要「后端 CRUD + 前端页面」的完整插件（本样例带示例模型 `PluginNote`） | `xadmin.json`（含 `modules` 声明）、`apps.py`/`config.py`、`plugin.py` 运行时入口、示例 CRUD（models/serializers/views/urls/migration）、`seeds/`、冒烟测试 | `src/extensions/<dir>/index.vue` + `utils/api.ts` + `utils/hook.tsx` + `locales/` |
-| [`backend/`](./backend) | `xadmin package create my-plugin --template backend` | 仅后端 / 纯运行时插件（最小权限与沙箱声明、`plugin.py` 生命周期回调） | `xadmin.json`（含 `modules` 声明）、`plugin.py`、`apps.py`/`config.py`、空模型源码骨架、`seeds/`、冒烟测试 | 无 |
-| [`adapter/`](./adapter) | `xadmin package create my-plugin --template adapter` | 能力适配器 / SPI 贡献（无路由与模型） | `xadmin.json`、`adapter.py`（`register_capability` 示例）、`apps.py`、冒烟测试 | 无 |
-| [`widget/`](./widget) | `xadmin package create my-plugin --template widget` | 轻量前端扩展（`defineExtension` 贡献） | 最小清单包（无 Django app，用于 validate / build / install） | `src/extensions/<dir>/index.ts` + `Widget.vue` + `style.css` + `locales/` + README |
+| 模板目录 | 对应命令 | 信任模型 | 启用命令 | 是否需要重启 | 后端产物 | 前端产物 |
+| --- | --- | --- | --- | --- | --- | --- |
+| [`fullstack/`](./fullstack) | `xadmin package create my-plugin --template fullstack --with-demo-model` | 宿主源码 Django app + runtime 插件（两者，二选一） | 路线 A：`package install`；路线 B：`package build` + `runtime install --enable` | A 需重启；B 热加载 | `xadmin.json`（含 `modules` 声明）、`apps.py`/`config.py`、`plugin.py` 运行时入口、示例 CRUD（models/serializers/views/urls/migration）、`seeds/`、冒烟测试 | `src/extensions/<dir>/index.vue` + `utils/api.ts` + `utils/hook.tsx` + `locales/` |
+| [`backend/`](./backend) | `xadmin package create my-plugin --template backend` | 宿主源码 Django app（另含 `plugin.py` 运行时入口） | `python manage.py xadmin package install <插件目录>` | 需要重启 | `xadmin.json`（含 `modules` 声明）、`plugin.py`、`apps.py`/`config.py`、空模型源码骨架、`seeds/`、冒烟测试 | 无 |
+| [`adapter/`](./adapter) | `xadmin package create my-plugin --template adapter` | 宿主源码 Django app（`apps.py::ready()` 登记，不走运行时） | `python manage.py xadmin package install <插件目录>` | 需要重启 | `xadmin.json`、`adapter.py`（`register_capability` 示例）、`apps.py`、冒烟测试 | 无 |
+| [`widget/`](./widget) | `xadmin package create my-plugin --template widget` | 前端扩展（bundled，随宿主前端构建；附最小清单包） | `cd xadmin-client && pnpm dev`（或 `pnpm build`） | 重新构建宿主前端 | 最小清单包（无 Django app，用于 validate / build / install） | `src/extensions/<dir>/index.ts` + `Widget.vue` + `style.css` + `locales/` + README |
+
+`permissions` / `sandbox` 只约束 runtime `plugin.py` 通道；宿主源码 Django app 以宿主 app 全权限运行。
+`fullstack-runtime` 模板（不依赖宿主前端仓）的完整说明见 `python manage.py xadmin package create <name> --help`
+与 `docs/guide/plugin-quickstart.md`。
 
 ### 目录结构约定
 
@@ -43,7 +49,8 @@ python manage.py xadmin package create my-notes --template widget \
 ```
 
 常用参数：`--with-demo-model` 生成示例模型 CRUD 与 5 个标准动作权限点；`--no-frontend` 关闭前端页；
-`--host` 写宿主版本区间（默认 `>=6.0,<7`）；`--force` 覆盖同名文件；`--dry-run` 仅打印产物清单。
+`--host` 写宿主版本区间（省略时按当前宿主版本推导为 `>=主.次,<下一主版本`）；`--force` 覆盖同名文件；`--dry-run` 仅打印产物清单。
+`--trusted-inprocess`（等价环境变量 `XADMIN_PACKAGE_TRUSTED_INPROCESS=1`）生成 inprocess 契约模板（默认 subprocess）。
 
 ## 三、生成后自检与接入
 
@@ -63,15 +70,19 @@ python manage.py xadmin package build <插件目录> --output my-plugin.xadminpk
 
 ## 四、模板默认约定
 
-- 清单使用 schemaVersion 2，`permissions` 按最小权限声明
-  （`fullstack`/`backend`：`service.register` / `extension.register` / `event.subscribe`；
-  `adapter`：`capability.register` / `extension.register`；`widget`：`extension.register`），
-  `sandbox` 默认 `{"mode": "inprocess", "timeoutMs": 5000, "maxConcurrency": 4}`。
-- 运行时入口 `plugin.py` 提供 `register(ctx)` 与 `on_load/on_enable/on_disable/on_unload` 回调；
-  需要硬隔离/可强杀超时的插件可在清单把 `sandbox.mode` 改为 `subprocess`（子进程模式仅支持回调，
-  不能使用 `register(ctx)` 注册宿主扩展点）。
+- 清单使用 schemaVersion 2，`permissions` 按最小权限声明：
+  `backend`/`fullstack` 默认（subprocess）为 `extension.register` / `event.subscribe`
+  （`--trusted-inprocess` 额外含 `service.register`）；`widget` / `fullstack-runtime` 为 `extension.register`；
+  `adapter` 只走宿主源码 Django app 通道，不声明 `permissions` / `sandbox`。
+- `sandbox` 默认 `{"mode": "subprocess", "timeoutMs": 5000, "maxConcurrency": 4}`（安全默认）；
+  生产严格模式下第三方 subprocess 需宿主实测生效的 OS 隔离（`bwrap` / `XADMIN_PLUGIN_WORKER_WRAPPER`），
+  或管理员逐包 `xadmin package inprocess-opt-in <id>`；仅 `--trusted-inprocess` 生成 `inprocess` 版本。
+- 宿主源码 Django app 以宿主 app 全权限运行，`permissions` / `sandbox` 只约束 runtime `plugin.py` 通道。
+- 运行时入口 `plugin.py`（subprocess 版）经 `import xadmin_host` 调受控宿主 API；
+  inprocess 版提供 `register(ctx)` 与 `on_load/on_enable/on_disable/on_unload` 回调。
 - 权限点是数据：新增 action 后同步 `seeds/menu.json` 与 `seeds/menumeta.json`，并执行
   `python manage.py sync_menu_permissions --dry-run` 确认缺口为 0。
+- 彻底移除统一走 `python manage.py xadmin package remove <package_id> --confirm <package_id>`（保留数据）。
 
 更多说明见：
 [plugin-quickstart.md](../../docs/guide/plugin-quickstart.md) ·

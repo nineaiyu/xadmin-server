@@ -368,17 +368,38 @@ class TestUploadHelper:
 
 
 class TestModuleTrim:
-    def test_devtools_module_declares_plugin_runtime_route(self, module_config):
+    def test_plugin_runtime_module_declares_runtime_routes(self, module_config):
         from common.core.modules import match_disabled_module, module_index
 
         module_config()
-        spec = module_index()["devtools"]
+        spec = module_index()["plugin_runtime"]
         assert "^/api/xadmin/plugins" in spec.routes
+        assert "^/api/xadmin/plugins" not in module_index()["devtools"].routes
 
-        module_config(disable=["devtools"])
-        assert match_disabled_module("/api/xadmin/plugins") == "devtools"
-        assert match_disabled_module("/api/xadmin/plugins/health") == "devtools"
+        module_config(disable=["plugin_runtime"])
+        assert match_disabled_module("/api/xadmin/plugins") == "plugin_runtime"
+        assert match_disabled_module("/api/xadmin/plugins/health") == "plugin_runtime"
         response = Client().get(BASE)
         assert response.status_code == 404
         assert response.json()["code"] == 1001
-        assert response.json()["module"] == "devtools"
+        assert response.json()["module"] == "plugin_runtime"
+
+
+def test_http_lifecycle_operation_audits_request_user(auth_client, superuser, runtime_dir: Path):
+    from audit.models import OperationLog
+    from devtools.models import PackageLifecycleEvent
+
+    write_plugin(runtime_dir, "acme_api", source=plugin_source("v1"))
+    response = auth_client.post(f"{BASE}/acme_api/enable")
+    assert response.status_code == 200, response.data
+    log = OperationLog.objects.filter(module="plugin:lifecycle", object_pk="acme_api").latest("created_time")
+    assert log.creator_id == superuser.pk
+    assert "enable" in str(log.changes)
+    lifecycle_logs = [
+        item
+        for item in OperationLog.objects.filter(module="plugin:lifecycle", object_pk="acme_api")
+        if "lifecycle" in str(item.changes)
+    ]
+    assert lifecycle_logs and any(str(superuser.username) in str(item.changes) for item in lifecycle_logs)
+    event = PackageLifecycleEvent.objects.filter(package_id="acme_api", action="enable").first()
+    assert event is not None and event.actor == str(superuser.username)

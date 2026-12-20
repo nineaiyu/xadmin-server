@@ -67,7 +67,7 @@ class LifecycleQueryMixin:
             raise TypeError(f"lifecycle audit hook must be callable, got {type(callback).__name__}")
         with self._lock:
             if callback in self._audit_hooks:
-                raise ValueError("lifecycle audit hook already registered（重复登记）")
+                raise ValueError("生命周期审计回调已登记（重复登记 / lifecycle audit hook already registered）")
             self._audit_hooks.append(callback)
         return callback
 

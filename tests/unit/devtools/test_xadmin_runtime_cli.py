@@ -16,6 +16,7 @@ from common.core.plugin.storage import (
     register_storage_backend,
 )
 from devtools.services.plugin_runtime_store import read_state, state_file
+from devtools.services.xadmin_cli.runtime import run_health
 from tests.unit.devtools._plugin_runtime_helpers import (
     build_plugin_archive,
     clean_runtime_globals,  # noqa: F401 自动清理插件进程级单例
@@ -153,6 +154,9 @@ class TestListStatusHealth:
         payload = json.loads(stdout)
         assert payload["ok"] is True
         assert payload["watching"] is False
+        assert payload["perspective"] == "current-cli-process"
+        assert "当前 CLI 进程视角" in payload["note"]
+        assert "GET /api/xadmin/plugins/health" in payload["note"]
         assert payload["counts"]["total"] == 1
         assert "manager" in payload
         watcher = payload["watcher"]
@@ -163,6 +167,8 @@ class TestListStatusHealth:
         code, stdout, _stderr = _run("runtime", "health", "--dir", str(tmp_path))
         assert code == 0
         assert "[xadmin runtime health]" in stdout
+        assert "当前 CLI 进程视角" in stdout
+        assert "GET /api/xadmin/plugins/health" in stdout
         assert "插件：总数 1" in stdout
         assert "轮询统计" in stdout
 
@@ -622,3 +628,207 @@ class TestRuntimeRemove:
         payload = json.loads(stdout)
         assert payload["ok"] is False
         assert payload["problems"][0]["code"] == "XADM-PKG-301"
+
+
+@pytest.mark.django_db
+def test_runtime_cli_lifecycle_operation_audits_actor(tmp_path):
+    from audit.models import OperationLog
+    from devtools.models import PackageLifecycleEvent
+
+    _write_runtime_plugin(tmp_path, "acme_cli")
+    code, _stdout, stderr = _run(
+        "runtime", "enable", "acme_cli", "--dir", str(tmp_path), "--actor", "cli-bot", "--json"
+    )
+    assert code == 0, stderr
+    log = OperationLog.objects.filter(module="plugin:lifecycle", object_pk="acme_cli").latest("created_time")
+    assert '"actor": "cli-bot"' in str(log.changes)
+    event = PackageLifecycleEvent.objects.filter(package_id="acme_cli", action="enable").first()
+    assert event is not None and event.actor == "cli-bot"
+
+
+class _RemoteHealthResponse:
+    def __init__(self, body: bytes, status: int = 200):
+        self._body = body
+        self.status = status
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def getcode(self):
+        return self.status
+
+    def read(self):
+        return self._body
+
+
+class TestRuntimeHealthRemote:
+    def _health_data(self, ok: bool = True) -> dict:
+        return {
+            "ok": ok,
+            "degraded": [],
+            "root": "/srv/plugins_runtime",
+            "watching": True,
+            "watcher": {
+                "interval": 1.0,
+                "polls": 12,
+                "changes": 0,
+                "reloads": 0,
+                "syncs": 12,
+                "failures": 0,
+                "watcher_alive": True,
+                "watcher_threads": 1,
+            },
+            "order": ["acme"],
+            "counts": {"total": 1, "available": 1, "enabled": 1, "errors": 0},
+            "plugins": [],
+            "problems": [],
+            "manager": {"counts": {"total": 1}},
+        }
+
+    def test_url_json_success_unwraps_envelope_and_uses_server_perspective(self, monkeypatch):
+        import json
+        import urllib.request
+
+        captured = {}
+
+        def fake_urlopen(request, timeout=None):
+            captured["request"] = request
+            body = json.dumps({"code": 1000, "detail": "ok", "data": self._health_data()}).encode()
+            return _RemoteHealthResponse(body)
+
+        monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+        result = run_health({"url": "http://127.0.0.1:8896/", "token": "pat-health", "json_output": True})
+
+        assert result.exit_code == 0
+        request = captured["request"]
+        assert request.full_url == "http://127.0.0.1:8896/api/xadmin/plugins/health"
+        assert request.get_header("Authorization") == "Pat pat-health"
+        payload = result.payload
+        assert payload["ok"] is True
+        assert payload["perspective"] == "server"
+        assert payload["source_url"] == "http://127.0.0.1:8896"
+        assert payload["endpoint"] == "/api/xadmin/plugins/health"
+        assert "运行中服务视角" in payload["note"]
+        assert payload["counts"]["enabled"] == 1
+
+    def test_url_human_uses_env_token_and_remote_note(self, monkeypatch):
+        import json
+        import urllib.request
+
+        captured = {}
+        monkeypatch.setenv("XADMIN_API_TOKEN", "env-health")
+
+        def fake_urlopen(request, timeout=None):
+            captured["request"] = request
+            body = json.dumps({"code": 1000, "data": self._health_data()}).encode()
+            return _RemoteHealthResponse(body)
+
+        monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+        result = run_health({"url": "http://127.0.0.1:8896"})
+
+        assert result.exit_code == 0
+        assert captured["request"].get_header("Authorization") == "Pat env-health"
+        text = "\n".join(result.lines)
+        assert "[xadmin runtime health] 目录：/srv/plugins_runtime（轮询：是）" in text
+        assert "运行中服务视角" in text
+        assert "perspective=server" in text
+        assert "插件：总数 1，可用 1，启用 1，错误 0" in text
+
+    def test_url_401_returns_439_with_clear_message(self, monkeypatch):
+        import io
+        import urllib.error
+        import urllib.request
+
+        def fake_urlopen(request, timeout=None):
+            raise urllib.error.HTTPError(
+                request.full_url,
+                401,
+                "Unauthorized",
+                hdrs=None,
+                fp=io.BytesIO(b'{"detail":"Unauthorized"}'),
+            )
+
+        monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+        result = run_health({"url": "http://127.0.0.1:8896", "json_output": True})
+
+        assert result.exit_code == 1
+        assert result.payload["ok"] is False
+        assert result.payload["perspective"] == "server"
+        problem = result.payload["problems"][0]
+        assert problem["code"] == "XADM-PKG-439"
+        assert "HTTP 401" in problem["message"]
+        assert "XADMIN_API_TOKEN" in problem["message"]
+
+    def test_url_connection_refused_returns_439(self, monkeypatch):
+        import urllib.error
+        import urllib.request
+
+        def fake_urlopen(request, timeout=None):
+            raise urllib.error.URLError("connection refused")
+
+        monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+        result = run_health({"url": "http://127.0.0.1:1"})
+
+        assert result.exit_code == 1
+        problem = result.payload["problems"][0]
+        assert problem["code"] == "XADM-PKG-439"
+        assert "无法连接远端服务" in problem["message"]
+        assert result.lines == []
+
+    def test_url_remote_unhealthy_keeps_exit_code_one(self, monkeypatch):
+        import json
+        import urllib.request
+
+        def fake_urlopen(request, timeout=None):
+            payload = self._health_data(ok=False)
+            payload["problems"] = [{"code": "XADM-PKG-101", "message": "bad manifest"}]
+            return _RemoteHealthResponse(json.dumps({"code": 1000, "data": payload}).encode())
+
+        monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+        result = run_health({"url": "http://127.0.0.1:8896", "json_output": True})
+
+        assert result.exit_code == 1
+        assert result.payload["ok"] is False
+        assert result.payload["perspective"] == "server"
+        assert any("XADM-PKG-101" in line for line in result.error_lines)
+
+    def test_cli_parser_wires_url_and_token(self, monkeypatch):
+        import io
+        import json
+        import urllib.request
+
+        from django.core.management import call_command
+
+        captured = {}
+
+        def fake_urlopen(request, timeout=None):
+            captured["request"] = request
+            return _RemoteHealthResponse(json.dumps({"code": 1000, "data": self._health_data()}).encode())
+
+        monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+        out, err = io.StringIO(), io.StringIO()
+        code = 0
+        try:
+            call_command(
+                "xadmin",
+                "runtime",
+                "health",
+                "--url",
+                "http://127.0.0.1:8896",
+                "--token",
+                "cli-health",
+                "--json",
+                stdout=out,
+                stderr=err,
+            )
+        except SystemExit as exc:
+            code = exc.code if isinstance(exc.code, int) else 1
+
+        assert code == 0, err.getvalue()
+        assert captured["request"].get_header("Authorization") == "Pat cli-health"
+        payload = json.loads(out.getvalue())
+        assert payload["perspective"] == "server"
+        assert payload["source_url"] == "http://127.0.0.1:8896"

@@ -50,7 +50,12 @@
         "i18n": [
           "apiApp"
         ]
-      }
+      },
+      "impactTables": [
+        "api_app",
+        "application",
+        "oauth"
+      ]
     },
     {
       "id": "webhook",
@@ -84,7 +89,10 @@
         "i18n": [
           "webhook"
         ]
-      }
+      },
+      "impactTables": [
+        "webhook"
+      ]
     }
   ],
   "backend": {
@@ -98,7 +106,6 @@
     "order": 45
   },
   "frontend": {
-    "package": "@xadmin-io/open-platform-ui",
     "mode": "bundled",
     "i18n": "",
     "contributions": "",

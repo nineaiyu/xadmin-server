@@ -21,10 +21,17 @@ from devtools.services.extensions_store import (
     is_safe_relative_extension_path,
 )
 
-#: 单归档条目数上限
-MAX_ARCHIVE_ENTRIES = 4096
-#: 单归档解压后总大小上限（256 MB）
-MAX_ARCHIVE_UNCOMPRESSED_BYTES = 256 * 1024 * 1024
+from .xadmin_cli.archive_safety import (
+    MAX_ARCHIVE_ENTRIES,
+    MAX_COMPRESSED_BYTES,
+    MAX_COMPRESSION_RATIO,
+    MAX_ENTRY_BYTES,
+    MAX_TOTAL_BYTES,
+    RATIO_MIN_BYTES,
+)
+
+#: 兼容别名：解压后总大小上限（与统一归档读取限额同源，128 MiB）
+MAX_ARCHIVE_UNCOMPRESSED_BYTES = MAX_TOTAL_BYTES
 _CHUNK_SIZE = 1024 * 1024
 
 
@@ -56,7 +63,7 @@ def _open_zip(archive: Path) -> tuple[zipfile.ZipFile | None, Problem | None]:
 
 
 def _validate_members(
-    archive: zipfile.ZipFile, archive_text: str
+    archive: zipfile.ZipFile, archive_text: str, compressed_size: int
 ) -> tuple[list[tuple[zipfile.ZipInfo, str]], Problem | None]:
     infos = archive.infolist()
     if len(infos) > MAX_ARCHIVE_ENTRIES:
@@ -75,9 +82,30 @@ def _validate_members(
         if relative in seen:
             return [], _problem("XADM-PKG-401", f"归档包含重复条目：{relative}", path=archive_text)
         seen.add(relative)
-        declared_total += max(int(info.file_size or 0), 0)
-        if declared_total > MAX_ARCHIVE_UNCOMPRESSED_BYTES:
+        declared = max(int(info.file_size or 0), 0)
+        if declared > MAX_ENTRY_BYTES:
+            return [], _problem(
+                "XADM-PKG-401",
+                f"归档单条目解压大小超过上限：{relative}（{declared} > {MAX_ENTRY_BYTES} 字节）",
+                path=archive_text,
+            )
+        if declared > RATIO_MIN_BYTES:
+            compressed = max(int(info.compress_size or 0), 1)
+            if declared > compressed * MAX_COMPRESSION_RATIO:
+                return [], _problem(
+                    "XADM-PKG-401",
+                    f"归档条目压缩比超过上限：{relative}（{declared} > {compressed} × {MAX_COMPRESSION_RATIO}）",
+                    path=archive_text,
+                )
+        declared_total += declared
+        if declared_total > MAX_TOTAL_BYTES:
             return [], _problem("XADM-PKG-401", "归档解压大小超过限制", path=archive_text)
+        if (
+            declared_total > RATIO_MIN_BYTES
+            and compressed_size > 0
+            and declared_total > compressed_size * MAX_COMPRESSION_RATIO
+        ):
+            return [], _problem("XADM-PKG-401", "归档压缩比超过上限", path=archive_text)
         members.append((info, relative))
     return members, None
 
@@ -99,7 +127,7 @@ def _extract_members(
                     if not chunk:
                         break
                     total += len(chunk)
-                    if total > MAX_ARCHIVE_UNCOMPRESSED_BYTES:
+                    if total > MAX_TOTAL_BYTES:
                         return _problem("XADM-PKG-401", "归档解压大小超过限制", path=archive_text)
                     sink.write(chunk)
         except (OSError, zipfile.BadZipFile, RuntimeError, ValueError) as exc:
@@ -114,6 +142,16 @@ def extract_extension_archive(archive_path: str | Path, dest_dir: str | Path) ->
     archive_text = str(archive)
     if not archive.is_file():
         return _problem("XADM-PKG-401", f"归档不存在：{archive}", path=archive_text)
+    try:
+        compressed_size = archive.stat().st_size
+    except OSError as exc:
+        return _problem("XADM-PKG-401", f"读取归档失败：{exc}", path=archive_text)
+    if compressed_size > MAX_COMPRESSED_BYTES:
+        return _problem(
+            "XADM-PKG-401",
+            f"归档压缩包大小超过上限：{compressed_size} > {MAX_COMPRESSED_BYTES} 字节",
+            path=archive_text,
+        )
     dest = Path(dest_dir)
     try:
         dest.mkdir(parents=True, exist_ok=True)
@@ -123,7 +161,7 @@ def extract_extension_archive(archive_path: str | Path, dest_dir: str | Path) ->
     if archive_handle is None:
         return problem
     with archive_handle:
-        members, validation = _validate_members(archive_handle, archive_text)
+        members, validation = _validate_members(archive_handle, archive_text, compressed_size)
         if validation is not None:
             return validation
         return _extract_members(archive_handle, members, dest, archive_text)

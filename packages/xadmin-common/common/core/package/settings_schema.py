@@ -1,18 +1,11 @@
 #!/usr/bin/env python
 # -*- coding:utf-8 -*-
-"""包配置 Schema（``settings.schema.json``）解析、校验与运行期读取辅助。
-
-Schema 只描述包使用的既有配置键（类型 / 默认值 / 枚举 / 是否密钥 / 是否需重启 /
-环境变量名），**不另建配置存储**：键通过 ``key``（或点分新键声明的 ``configKey``
-存量别名）直接映射既有 ``SystemConfig`` / ``SysConfig`` 缓存与加密、掩码链路。
-存量键保持原名；新增键按 ``<package>.<module>.<key>`` 命名（点分）在后续版本演进。
-"""
+"""包配置 Schema 解析、校验与运行期读取辅助（键可经 configKey / dottedKey 别名映射既有存储）。"""
 
 from __future__ import annotations
 
 import copy
 import json
-import math
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -21,15 +14,23 @@ from typing import TYPE_CHECKING, Any
 from common.settings_contract import KERNEL_SETTINGS
 from common.utils import get_logger
 
+from .settings_constraints import (
+    SETTINGS_SCHEMA_TYPES,
+    VALUE_NODE_KEYS,
+    SettingsValueSchemaError,
+    SettingValueSchema,
+    parse_value_schema,
+    value_schema_problem,
+)
+from .settings_constraints import matches_setting_type as _matches_type
+
 if TYPE_CHECKING:
     from .models import PackageManifest
     from .registry import Problem
 
 logger = get_logger(__name__)
-
 SETTINGS_SCHEMA_FILENAME = "settings.schema.json"
 SETTINGS_SCHEMA_VERSION = 1
-SETTINGS_SCHEMA_TYPES = frozenset({"string", "integer", "number", "boolean", "array", "object"})
 
 _TOP_LEVEL_KEYS = frozenset({"version", "entries"})
 _ENTRY_KEYS = frozenset(
@@ -45,7 +46,9 @@ _ENTRY_KEYS = frozenset(
         "env",
         "module",
         "configKey",
+        "dottedKey",
     }
+    | VALUE_NODE_KEYS
 )
 _LEGACY_KEY_PATTERN = re.compile(r"^[A-Z][A-Z0-9_]*$")
 _DOTTED_KEY_PATTERN = re.compile(r"^[a-z][a-z0-9_-]*(\.[a-z][a-z0-9_-]*){2}$")
@@ -79,6 +82,26 @@ class SettingSchemaEntry:
     env: str = ""
     module: str = ""
     config_key: str = ""
+    dotted_key: str = ""
+    items: SettingValueSchema | None = None
+    properties: tuple[tuple[str, SettingValueSchema], ...] = ()
+    minimum: int | float | None = None
+    maximum: int | float | None = None
+    min_length: int | None = None
+    max_length: int | None = None
+    pattern: str = ""
+
+    def value_node(self) -> SettingValueSchema:
+        return SettingValueSchema(
+            type=self.type,
+            items=self.items,
+            properties=self.properties,
+            minimum=self.minimum,
+            maximum=self.maximum,
+            min_length=self.min_length,
+            max_length=self.max_length,
+            pattern=self.pattern,
+        )
 
     @property
     def storage_key(self) -> str:
@@ -110,6 +133,22 @@ class SettingSchemaEntry:
             payload["module"] = self.module
         if self.config_key and self.config_key != self.key:
             payload["configKey"] = self.config_key
+        if self.dotted_key:
+            payload["dottedKey"] = self.dotted_key
+        if self.items is not None:
+            payload["items"] = self.items.to_dict()
+        if self.properties:
+            payload["properties"] = {key: node.to_dict() for key, node in self.properties}
+        if self.minimum is not None:
+            payload["minimum"] = self.minimum
+        if self.maximum is not None:
+            payload["maximum"] = self.maximum
+        if self.min_length is not None:
+            payload["minLength"] = self.min_length
+        if self.max_length is not None:
+            payload["maxLength"] = self.max_length
+        if self.pattern:
+            payload["pattern"] = self.pattern
         return payload
 
 
@@ -127,6 +166,9 @@ class PackageSettingsSchema:
         for entry in self.entries:
             if entry.config_key and entry.config_key == key:
                 return entry
+        for entry in self.entries:
+            if entry.dotted_key and entry.dotted_key == key:
+                return entry
         return None
 
     def summary(self) -> dict[str, Any]:
@@ -135,22 +177,6 @@ class PackageSettingsSchema:
             "count": len(self.entries),
             "entries": [entry.to_dict() for entry in self.entries],
         }
-
-
-def _matches_type(type_name: str, value: Any) -> bool:
-    if type_name == "string":
-        return isinstance(value, str)
-    if type_name == "boolean":
-        return isinstance(value, bool)
-    if type_name == "integer":
-        return isinstance(value, int) and not isinstance(value, bool)
-    if type_name == "number":
-        return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(float(value))
-    if type_name == "array":
-        return isinstance(value, list)
-    if type_name == "object":
-        return isinstance(value, dict)
-    return False
 
 
 def _same_value(left: Any, right: Any) -> bool:
@@ -220,6 +246,25 @@ def _parse_config_key(raw: dict[str, Any], key: str, context: str, label: str) -
     return config_key
 
 
+def _parse_dotted_key(raw: dict[str, Any], key: str, context: str, label: str) -> str:
+    dotted_key = _entry_text(raw, "dottedKey", context, label)
+    if "dottedKey" in raw and raw.get("dottedKey") is not None and not dotted_key:
+        raise SettingsSchemaError(f"{label} 的 {context}.dottedKey 必须是非空字符串")
+    if not dotted_key:
+        return ""
+    if not _LEGACY_KEY_PATTERN.match(key) or not _DOTTED_KEY_PATTERN.match(dotted_key):
+        raise SettingsSchemaError(f"{label} 的 {context}.dottedKey {dotted_key!r} 不合法：须为存量键上的点分三段键")
+    return dotted_key
+
+
+def _parse_value_node(raw: dict[str, Any], context: str, label: str) -> SettingValueSchema:
+    node_raw = {name: raw[name] for name in raw if name in VALUE_NODE_KEYS}
+    try:
+        return parse_value_schema(node_raw, context, label)
+    except SettingsValueSchemaError as exc:
+        raise SettingsSchemaError(str(exc)) from exc
+
+
 def _parse_entry(raw: Any, index: int, label: str) -> SettingSchemaEntry:
     context = f"entries[{index}]"
     if not isinstance(raw, dict):
@@ -252,6 +297,11 @@ def _parse_entry(raw: Any, index: int, label: str) -> SettingSchemaEntry:
     module = _entry_text(raw, "module", context, label)
     if module and not _MODULE_PATTERN.match(module):
         raise SettingsSchemaError(f"{label} 的 {context}.module {module!r} 不合法：须匹配 ^[a-z][a-z0-9_]*$")
+    value_schema = _parse_value_node(raw, context, label)
+    if has_default:
+        problem = value_schema_problem(value_schema, default, f"{label} 的 {context}.default")
+        if problem:
+            raise SettingsSchemaError(problem)
     return SettingSchemaEntry(
         key=key,
         type=type_name,
@@ -265,6 +315,14 @@ def _parse_entry(raw: Any, index: int, label: str) -> SettingSchemaEntry:
         env=env,
         module=module,
         config_key=_parse_config_key(raw, key, context, label),
+        dotted_key=_parse_dotted_key(raw, key, context, label),
+        items=value_schema.items,
+        properties=value_schema.properties,
+        minimum=value_schema.minimum,
+        maximum=value_schema.maximum,
+        min_length=value_schema.min_length,
+        max_length=value_schema.max_length,
+        pattern=value_schema.pattern,
     )
 
 
@@ -292,6 +350,10 @@ def parse_settings_schema(data: Any, source: str = "") -> PackageSettingsSchema:
         if entry.key in seen:
             raise SettingsSchemaError(f"{label} 的配置键重复声明：{entry.key}")
         seen.add(entry.key)
+        if entry.dotted_key:
+            if entry.dotted_key in seen:
+                raise SettingsSchemaError(f"{label} 的点分别名重复声明：{entry.dotted_key}")
+            seen.add(entry.dotted_key)
         owner = storage_owners.get(entry.storage_key)
         if owner is not None:
             raise SettingsSchemaError(

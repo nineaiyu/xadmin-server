@@ -88,3 +88,43 @@ def test_read_archive_members_rejects_unsafe_folder_and_duplicate_entries(tmp_pa
     assert members is None and problem is not None
     assert problem.code == "XADM-PKG-401"
     assert "重复条目" in problem.message
+
+
+def test_archive_install_file_lock_serializes_and_releases_on_error(tmp_path):
+    import threading
+    import time
+
+    import pytest
+
+    from devtools.services.plugin_runtime_lease import ControlPlaneBusyError, archive_install_file_lock
+
+    root = tmp_path / "runtime"
+    ready = threading.Event()
+    release = threading.Event()
+
+    def holder() -> None:
+        with archive_install_file_lock(root, "acme", timeout=2.0):
+            ready.set()
+            release.wait(2.0)
+
+    thread = threading.Thread(target=holder)
+    thread.start()
+    try:
+        assert ready.wait(2.0)
+        with pytest.raises(ControlPlaneBusyError):
+            with archive_install_file_lock(root, "acme", timeout=0.1):
+                pass
+    finally:
+        release.set()
+        thread.join(2.0)
+
+    with archive_install_file_lock(root, "acme", timeout=1.0):
+        pass
+    time.sleep(0.01)
+    with pytest.raises(RuntimeError, match="boom"):
+        with archive_install_file_lock(root, "acme", timeout=1.0):
+            raise RuntimeError("boom")
+    with archive_install_file_lock(root, "acme", timeout=1.0):
+        pass
+    lock_file = root / ".control-plane" / "install-acme.lock"
+    assert lock_file.is_file()

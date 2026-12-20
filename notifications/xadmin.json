@@ -64,7 +64,6 @@
     "order": 110
   },
   "frontend": {
-    "package": "@xadmin-io/notifications-ui",
     "mode": "bundled",
     "i18n": "",
     "contributions": "",

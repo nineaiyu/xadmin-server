@@ -406,10 +406,6 @@ class TestInstallListRemove:
         assert code == 0, stderr
         assert _assert_single_json(stdout)["trust"] == "trusted"
 
-        trusted_dir = extensions_dir / "trusted_keys"
-        trusted_dir.mkdir(parents=True, exist_ok=True)
-        for key_file in keys_dir.iterdir():
-            (trusted_dir / key_file.name).write_bytes(key_file.read_bytes())
         unsigned_built = _write_built(tmp_path / "build-unsigned", extension_id="beta-ext", version="1.0.0")
         code, _stdout, stderr = _run(
             "extension",
@@ -424,7 +420,15 @@ class TestInstallListRemove:
         assert code == 0, stderr
 
         monkeypatch.setenv("XADMIN_PACKAGE_SIGNATURE_POLICY", "signed-only")
-        code, stdout, _stderr = _run("extension", "list", "--dir", str(extensions_dir), "--json")
+        code, stdout, _stderr = _run(
+            "extension",
+            "list",
+            "--dir",
+            str(extensions_dir),
+            "--trusted-keys",
+            str(keys_dir),
+            "--json",
+        )
         entries = {item["id"]: item for item in _assert_single_json(stdout)["extensions"]}
         assert entries["acme-demo"]["trust"] == "trusted"
         assert entries["acme-demo"]["trusted"] is True
@@ -730,9 +734,81 @@ class TestPublish:
         assert code == 1
         payload = _assert_single_json(stdout)
         assert payload["ok"] is False
-        assert payload["problems"][0]["code"] == "XADM-PKG-409"
+        assert payload["problems"][0]["code"] == "XADM-PKG-437"
         assert "发布请求失败" in payload["problems"][0]["message"]
-        assert "XADM-PKG-409" in stderr
+        assert "XADM-PKG-437" in stderr
+
+    def test_publish_service_network_failure_uses_437(self, tmp_path, monkeypatch):
+        built = _write_built(tmp_path / "build")
+
+        def _raise(**_kwargs):
+            raise urllib.error.URLError("connection refused")
+
+        monkeypatch.setattr(extensions_publish, "send_extension_archive", _raise)
+        assert extensions_publish.NETWORK_PROBLEM_CODE == "XADM-PKG-437"
+        result = extensions_publish.publish_extension(
+            built,
+            url="https://xadmin.example.test",
+            token="secret-token",
+            policy="allow-unsigned",
+        )
+        assert result.ok is False
+        assert result.problems[0].code == "XADM-PKG-437"
+
+    def test_publish_token_env_fallback_and_flag_priority(self, tmp_path, monkeypatch):
+        built = _write_built(tmp_path / "build")
+        captured: dict[str, Any] = {}
+        payload_ok = {"ok": True, "action": "install", "id": "acme-demo", "version": "1.0.0"}
+        monkeypatch.setenv("XADMIN_EXT_PUBLISH_TOKEN", "env-token")
+        self._stub_sender(monkeypatch, (200, payload_ok), captured)
+
+        code, stdout, stderr = _run(
+            "extension",
+            "publish",
+            str(built),
+            "--url",
+            "https://xadmin.example.test",
+            "--signature-policy",
+            "allow-unsigned",
+            "--json",
+        )
+        assert code == 0, stderr
+        assert captured["token"] == "env-token"
+        assert _assert_single_json(stdout)["ok"] is True
+
+        code, _stdout, stderr = _run(
+            "extension",
+            "publish",
+            str(built),
+            "--url",
+            "https://xadmin.example.test",
+            "--token",
+            "flag-token",
+            "--signature-policy",
+            "allow-unsigned",
+            "--json",
+        )
+        assert code == 0, stderr
+        assert captured["token"] == "flag-token"
+
+    def test_publish_missing_token_env_and_flag_returns_001(self, tmp_path, monkeypatch):
+        built = _write_built(tmp_path / "build")
+        monkeypatch.delenv("XADMIN_EXT_PUBLISH_TOKEN", raising=False)
+
+        code, stdout, _stderr = _run(
+            "extension",
+            "publish",
+            str(built),
+            "--url",
+            "https://xadmin.example.test",
+            "--signature-policy",
+            "allow-unsigned",
+            "--json",
+        )
+        assert code == 1
+        payload = _assert_single_json(stdout)
+        assert payload["problems"][0]["code"] == "XADM-PKG-001"
+        assert "token" in payload["problems"][0]["message"]
 
     def test_publish_local_verify_failure_skips_upload(self, tmp_path, monkeypatch):
         built = _write_built(tmp_path / "build")
@@ -832,3 +908,126 @@ class TestPublish:
         assert status == 409
         assert payload["ok"] is False
         assert payload["problems"][0]["code"] == "XADM-PKG-409"
+
+
+@pytest.mark.django_db
+def test_cli_install_and_remove_audit_actor(tmp_path, settings):
+    path = Path(tmp_path)
+    extension_base = path / "base"
+    settings.BASE_DIR = str(extension_base)
+    extensions_dir = extension_base / "extensions"
+    built = _write_built(path / "build")
+    code, stdout, stderr = _run(
+        "extension",
+        "install",
+        str(built),
+        "--dir",
+        str(extensions_dir),
+        "--signature-policy",
+        "allow-unsigned",
+        "--actor",
+        "cli-bot",
+        "--json",
+    )
+    assert code == 0, stderr
+    assert _assert_single_json(stdout)["ok"] is True
+    from audit.models import OperationLog
+    from devtools.models import PackageLifecycleEvent
+
+    log = OperationLog.objects.filter(module="plugin:lifecycle", object_pk="acme-demo").latest("created_time")
+    assert '"actor": "cli-bot"' in str(log.changes)
+    assert "extension-install" in str(log.changes)
+    assert (
+        PackageLifecycleEvent.objects.filter(package_id="acme-demo", action="extension-install").first().actor
+        == "cli-bot"
+    )
+
+    code, stdout, stderr = _run(
+        "extension",
+        "remove",
+        "acme-demo",
+        "--dir",
+        str(extensions_dir),
+        "--actor",
+        "cli-bot",
+        "--json",
+    )
+    assert code == 0, stderr
+    assert _assert_single_json(stdout)["ok"] is True
+    log = OperationLog.objects.filter(module="plugin:lifecycle", object_pk="acme-demo").latest("created_time")
+    assert "extension-remove" in str(log.changes)
+
+
+@pytest.mark.django_db
+def test_cli_managed_extension_remove_rejected(tmp_path, settings):
+    path = Path(tmp_path)
+    extension_base = path / "base"
+    settings.BASE_DIR = str(extension_base)
+    extensions_dir = extension_base / "extensions"
+    built = _write_built(path / "build")
+    code, _stdout, stderr = _run(
+        "extension",
+        "install",
+        str(built),
+        "--dir",
+        str(extensions_dir),
+        "--signature-policy",
+        "allow-unsigned",
+        "--json",
+    )
+    assert code == 0, stderr
+    from devtools.models import PackageInstallation
+
+    PackageInstallation.objects.create(
+        package_id="acme_pkg",
+        version="0.1.0",
+        source="runtime_archive",
+        mode="runtime",
+        path=str(path / "runtime" / "acme_pkg"),
+        frontend_id="acme-demo",
+        frontend_version="1.0.0",
+        extensions_dir=str(extensions_dir),
+    )
+    code, stdout, _stderr = _run(
+        "extension",
+        "remove",
+        "acme-demo",
+        "--dir",
+        str(extensions_dir),
+        "--json",
+    )
+    assert code == 1
+    payload = _assert_single_json(stdout)
+    assert payload["problems"][0]["code"] == "XADM-PKG-428"
+    assert "统一包 acme_pkg" in payload["problems"][0]["message"]
+    assert (extensions_dir / "acme-demo" / "1.0.0").is_dir()
+
+
+def test_list_uses_unified_trusted_keys_dir_with_custom_extensions_dir(tmp_path, settings):
+    base = tmp_path / "base"
+    settings.BASE_DIR = str(base)
+    private_key, keys_dir = _keypair(tmp_path)
+    built = _write_built(tmp_path / "build", sign_key=private_key)
+    custom_dir = tmp_path / "custom" / "extensions"
+    code, _stdout, stderr = _run(
+        "extension",
+        "install",
+        str(built),
+        "--dir",
+        str(custom_dir),
+        "--trusted-keys",
+        str(keys_dir),
+        "--signature-policy",
+        "signed-only",
+        "--json",
+    )
+    assert code == 0, stderr
+    default_keys = base / "extensions" / "trusted_keys"
+    default_keys.mkdir(parents=True)
+    for key_file in keys_dir.iterdir():
+        (default_keys / key_file.name).write_bytes(key_file.read_bytes())
+    from devtools.services.extensions_install import list_installed_extensions
+
+    entries = list_installed_extensions(custom_dir, policy="signed-only")
+    assert entries and entries[0]["trusted"] is True
+    assert entries[0]["trust"] == "trusted"

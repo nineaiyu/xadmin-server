@@ -38,6 +38,10 @@
   缓存）；`configured` 取 `wrapper|auto|bwrap|off`，`effective` 取 `wrapper|bwrap|none`，有二进制但
   userns / 挂载 `/proc` 被拒时 `available=false`、`effective=none`。
   启动日志在严格模式关闭且非 pytest 时输出告警，提示生产环境设置 `XADMIN_PLUGIN_STRICT_SECURITY=1` 并关闭 `DEBUG`。
+- **启动期清单严格开关（勿与严格安全模式混淆）**：`XADMIN_PLUGIN_STRICT=1`（`true` / `yes` / `on`）
+  只作用于启动期清单自检 `validate_installed_packages()`：存在坏清单或校验问题时抛
+  `ImproperlyConfigured` fail-fast，默认宽松只告警。它与运行时严格安全模式
+  `XADMIN_PLUGIN_STRICT_SECURITY` 作用域不同、互不影响，不是同一开关。
 - **`doctor` 自检**：`runtime_security_findings()` 生成 `level=pass|warn|fail` 条目（名称「插件运行时安全」）：
   严格模式 + `effective ∈ {bwrap,wrapper}` 通过；`unknown` → warn；`effective=none` → **fail**（`doctor`
   显示 ❌ 并以 exit 1 结束，detail 含 `available=no` 与「第三方插件 subprocess 将被拒绝加载」，fix 提示确认
@@ -167,6 +171,10 @@
 - **复核内容**：递归覆盖整个落位目录与前端扩展目录（`<extensions_dir>/<frontend_id>/<frontend_version>/`）：
   缺失、摘要不一致、未列入清单的多余文件 / 目录、清单格式错误 / 清单缺失、`xadmin.json` 的 `id` / 版本与安装记录不一致
   均报 `XADM-PKG-402`。拒绝符号链接与非常规文件；全路径 resolve 后必须位于所属根内。`frontend/` 文件同样按归档清单校验。
+  扫描忽略 `__pycache__/`、`*.pyc`、`*.pyo`（与打包默认忽略同源）；受统一包锚定的前端版本目录拒绝独立覆盖 / 移除
+  （`XADM-PKG-428`，需重装或移除整个 `.xadminpkg`）；制品入库失败（超限无目录回退等）安装 fail-closed `XADM-PKG-427`。
+  公开扩展索引 / 资产端点：清单结构非法（缺 `entry` / `files`）跳过；清单解析、信任判定按清单 mtime/size + 策略 +
+  可信公钥目录指纹进程内缓存；资产返回前校验 `files` SHA-256，不一致拒绝 404 并告警；一级 `<id>/` 布局仅读取兼容并弃用告警。
 - **先校验快照再加载**：托管包首次加载、`reload`、watcher 触发的重载以及同版本 `upgrade` 替换后，先把落位目录复制到
   私有 `0700` 临时快照（复制时不跟随符号链接），在快照上完成上述复核；通过后原子替换生效目录，随后才允许 manager
   加载 / 重载。拒绝时不切换生效目录，升级流程恢复原版本，`strict` 下停用违规包；不能绕过快照复核直接加载新代码。
@@ -229,7 +237,7 @@
 
 - **宿主保留与敏感点**：标准扩展点（9 个）与 `metadata` 中的 `execution` / `security` / `host_owned` 键属宿主
   保留面：`PluginContext.define_extension_point` 尝试定义 / 覆盖标准点或带保留元数据的宿主点抛
-  `ExtensionPointError`（`host_point_protected` / `reserved_metadata`）；清理撤销时按快照完整恢复 `stability`
+  `ExtensionPointError`（`XADM-PKG-411` / `XADM-PKG-412`，`reason` `host_point_protected` / `reserved_metadata`）；清理撤销时按快照完整恢复 `stability`
   与 `metadata`。敏感点 `core.auth.policy` / `core.http.interceptor` / `core.menu.provider` 声明
   `metadata.security.host_opt_in=True`，即使自定义注册表尚未注册标准点也按 `HOST_OPT_IN_POINTS` 兜底拦截
   （拒绝注册不污染注册表），第三方注册贡献须宿主开启 `XADMIN_ENABLED_SENSITIVE_EXTENSION_POINTS`
@@ -279,7 +287,13 @@
   `audit` 字段（工具缺失 / 解析失败按 `skipped` 记录，不崩溃）；`XADMIN_PACKAGE_AUDIT_STRICT=1` 时发现漏洞
   以 `XADM-PKG-405` 阻断构建。`xadmin package build --audit`（或 `options["audit"]` / 环境变量）可显式开启 / 关闭扫描。
 - **归档与签名**：`package verify` 校验条目路径、`checksums.txt`、`sbom.json`、清单与 Ed25519 签名；
-  生产默认 `signed-only`，验签通过写 `trust_level="verified"`。
+  生产默认 `signed-only`，验签通过写 `trust_level="verified"`。**统一归档（D-5）**：外层 `signature.ed25519` 覆盖
+  `checksums.txt`（含 `frontend/`）保证归档完整性；内层 `xadmin.extension.json` 的签名 + 可信公钥目录是前端索引 /
+  资产信任根。打包（`package build --frontend-dir`）、安装（`runtime install/upgrade`）与托管侧同按全局
+  `XADMIN_PACKAGE_SIGNATURE_POLICY`：`signed-only` 下外层与内层缺一不可，内层未签 / 未受信直接 `XADM-PKG-403`
+  且不落位一半；`allow-unsigned` 下未签放行但告警且生产不进索引。
+  多节点自动拉取（`record_installation=False`）固定 `allow-unsigned`：次级节点只比对控制面记录的 `artifact_sha256`
+  与制品字节 SHA-256，不复验外层 Ed25519 签名（验签发生在首个安装 / 升级节点，控制面库是信任根）。
 
 ## 八、领域事件事务出箱与失败可观测
 

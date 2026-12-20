@@ -40,6 +40,12 @@ permissions:
   id-token: write
   attestations: write
 
+# 同一包并发 dispatch 串行（xadmin-cli 与 publish-xadmin-cli.yml 共用 xadmin-cli-publish；
+# 叠加 --check-url 幂等，二选一或重复触发都不会竞争上传）；其它包按自身包名独立分组。
+concurrency:
+  group: ${{ inputs.package }}-publish
+  cancel-in-progress: false
+
 jobs:
   publish:
     name: Publish ${{ inputs.package }}

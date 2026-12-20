@@ -15,7 +15,7 @@ Django 侧由 `django-csp 4.0` 生成策略，运行期模式由系统配置控�
 - **上线节奏**：新版先跑 report-only 观察（或按 `pnpm test:e2e:csp` 做隔离验证），在日志里按
   `grep "CSP violation" data/logs/server.log` 统计 `directive=... blocked=...`，确认无业务阻塞
   （图片/字体/WS/预览内嵌均已放开）后再切强制头（Django 侧改 `CSP_MODE` 即时生效；页面层改 nginx 头 + reload）；
-- **策略要点**：`default-src 'self'`、`script-src 'self'`、`object-src 'none'`、`frame-ancestors 'self'`；
+- **策略要点**：`default-src 'self'`、`script-src 'self' blob: 'sha256-9ojvDOAMTW3b620KiDCkBJwW12eWG2W0FXKE98R71ik='`、`object-src 'none'`、`frame-ancestors 'self'`；
   按需放开 `worker-src blob:`（version-rocket 的 Blob 轮询 Worker）、`style-src 'unsafe-inline'`
   （Element Plus 注入内联样式）、`img-src data: blob:`、`frame-src blob:`（文档预览内嵌）、
   `connect-src ws: wss:`（WebSocket）——**connect-src 不含任何外部主机**（图标已离线化，见下）；
@@ -34,7 +34,7 @@ Django 侧由 `django-csp 4.0` 生成策略，运行期模式由系统配置控�
 ```nginx
 # 页面层（当前生效）：强制头 + 上报到真实端点（/api/common/api/csp-report，注意 common 前缀，
 # 写成 /api/csp-report 会 404 导致上报静默丢失）
-add_header Content-Security-Policy "default-src 'self'; script-src 'self'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' ws: wss:; frame-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'; report-uri /api/common/api/csp-report" always;
+add_header Content-Security-Policy "default-src 'self'; script-src 'self' blob:; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' ws: wss:; frame-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'; report-uri /api/common/api/csp-report" always;
 # 回滚：同一策略串改回 Content-Security-Policy-Report-Only 后 nginx -s reload
 ```
 

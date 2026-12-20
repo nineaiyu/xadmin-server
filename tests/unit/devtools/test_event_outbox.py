@@ -11,7 +11,6 @@ import io
 import json
 import logging
 from datetime import UTC, datetime, timedelta
-from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
@@ -24,6 +23,7 @@ from django.utils import timezone
 from common.core.events import (
     DomainEvent,
     emit_event,
+    handler_identity,
     list_event_outboxes,
     register_event_handler,
     register_event_outbox,
@@ -137,7 +137,8 @@ class TestSwitchParsing:
 class TestEnqueue:
     @pytest.mark.django_db
     def test_emit_event_persists_row(self, handlers):
-        handlers(EVENT_OK, lambda _event: None)
+        received: list[DomainEvent] = []
+        handler = handlers(EVENT_OK, received.append)
 
         with TestCase.captureOnCommitCallbacks(execute=True):
             emit_event(EVENT_OK, {"a": 1}, source="unit", event_id="evt-emit-1")
@@ -146,10 +147,15 @@ class TestEnqueue:
         assert row.name == EVENT_OK
         assert row.payload == {"a": 1}
         assert row.source == "unit"
-        assert row.status == DomainEventOutbox.Status.PENDING
+        # 本地订阅方已同步处理成功：入箱即 delivered 并记录已处理身份，出箱分派不再重复投递
+        assert row.status == DomainEventOutbox.Status.DELIVERED
+        assert row.delivered_handlers == [handler_identity(handler)]
+        assert row.failed_handlers == []
+        assert row.delivered_at is not None
         assert row.attempts == 0
         assert row.max_attempts == 5
-        assert row.next_retry_at is not None
+        assert row.next_retry_at is None
+        assert len(received) == 1
 
     @pytest.mark.django_db
     def test_non_json_payload_degrades_safely(self):
@@ -398,12 +404,22 @@ class TestDispatch:
 
     @pytest.mark.django_db
     def test_handler_disappeared_after_claim_releases_row(self, monkeypatch):
+        """领取后、分发前订阅方被撤销：行原样释放（尝试次数归还），不计投递也不计失败."""
+
         event_id = _enqueue(EVENT_GHOST, {"n": 5})
-        monkeypatch.setattr(
-            event_outbox,
-            "list_event_handlers",
-            lambda: (SimpleNamespace(name=EVENT_GHOST),),
-        )
+        received: list[DomainEvent] = []
+
+        def ghost(event: DomainEvent) -> None:
+            received.append(event)
+
+        register_event_handler(EVENT_GHOST, ghost)
+        real_dispatch = event_outbox.dispatch_event
+
+        def _vanished(event, **kwargs):
+            unregister_event_handler(EVENT_GHOST, ghost)
+            return real_dispatch(event, **kwargs)
+
+        monkeypatch.setattr(event_outbox, "dispatch_event", _vanished)
         t0 = timezone.now() + timedelta(seconds=10)
 
         stats = event_outbox.dispatch_outbox(now=t0)
@@ -414,6 +430,7 @@ class TestDispatch:
         row = DomainEventOutbox.objects.get(event_id=event_id)
         assert row.status == DomainEventOutbox.Status.PENDING
         assert row.attempts == 0
+        assert received == []
 
     @pytest.mark.django_db
     def test_dispatch_db_error_returns_stats_without_raising(self, monkeypatch, handlers):

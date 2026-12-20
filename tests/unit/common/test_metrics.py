@@ -39,3 +39,52 @@ def test_metrics_non_ascii_header_does_not_crash(api_client):
     assert response.status_code == 403
     # 前缀命中但不是完整令牌同样拒绝
     assert api_client.get(URL, HTTP_AUTHORIZATION="Bearer s3cre").status_code == 403
+
+
+def test_extra_collector_registration_and_exception_isolation(monkeypatch):
+    from common import metrics
+
+    original = list(metrics._METRICS_COLLECTORS)
+    metrics.reset_metrics_collectors()
+    try:
+        baseline, _content_type = metrics.render_metrics()
+        assert b"xadmin_test_collector" not in baseline
+
+        def good_collector():
+            return "# HELP xadmin_test_collector test\n# TYPE xadmin_test_collector gauge\nxadmin_test_collector 7\n"
+
+        def broken_collector():
+            raise RuntimeError("collector boom")
+
+        metrics.register_metrics_collector(broken_collector)
+        metrics.register_metrics_collector(good_collector)
+        metrics.register_metrics_collector(good_collector)
+        payload, _content_type = metrics.render_metrics()
+        assert b"xadmin_test_collector 7" in payload
+        assert payload.count(b"xadmin_test_collector 7") == 1
+    finally:
+        metrics.reset_metrics_collectors()
+        metrics._METRICS_COLLECTORS[:] = original
+
+
+@override_settings(METRICS_ENABLED=True, METRICS_TOKEN="s3cret")
+def test_metrics_endpoint_includes_registered_plugin_metrics(api_client):
+    from common import metrics
+    from devtools.services.plugin_metrics import collect_plugin_metrics_prometheus
+
+    original = list(metrics._METRICS_COLLECTORS)
+    metrics.reset_metrics_collectors()
+    try:
+        response = api_client.get(URL, HTTP_AUTHORIZATION="Bearer s3cret")
+        assert response.status_code == 200
+        assert b"xadmin_plugin_" not in response.content
+
+        metrics.register_metrics_collector(collect_plugin_metrics_prometheus)
+        response = api_client.get(URL, HTTP_AUTHORIZATION="Bearer s3cret")
+        assert response.status_code == 200
+        assert b"xadmin_plugin_sandbox_executed_total" in response.content
+        assert b"xadmin_plugin_info" in response.content
+        assert b'instance="' in response.content
+    finally:
+        metrics.reset_metrics_collectors()
+        metrics._METRICS_COLLECTORS[:] = original

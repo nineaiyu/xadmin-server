@@ -30,8 +30,9 @@ from devtools.services.xadmin_cli.dev_host_db import DB_NAME_ENV, derive_db_name
 
 __all__ = [
     "CONTAINER_RUNTIME_DIR",
-    "DEFAULT_CONTAINER_IMAGE",
     "DEFAULT_CONTAINER_NETWORK",
+    "default_container_image",
+    "apply_db_init_failure",
     "attach_plan",
     "build_container_plan",
     "container_cli_flags",
@@ -45,16 +46,32 @@ __all__ = [
     "serve_container",
     "stop_container",
     "terminate_as_interrupt",
+    "up_warnings",
     "write_problem_line",
 ]
 
-DEFAULT_CONTAINER_IMAGE = "xadmin-server:latest"
 DEFAULT_CONTAINER_NETWORK = "xadmin-server_net"
 CONTAINER_NAME_PREFIX = "xadmin-dev-"
 MANAGE_MOUNT_TARGET = "/data/xadmin-server"
 WORKSPACE_MOUNT_TARGET = "/data/xadmin-workspace"
 CONTAINER_RUNTIME_DIR = f"{WORKSPACE_MOUNT_TARGET}/plugins_runtime"
 STOP_TIMEOUT_SECONDS = "5"
+
+
+def default_container_image() -> str:
+    """默认容器镜像：与宿主版本对齐的 ``nineaiyu/xadmin-server:<宿主版本>``（本地镜像显式覆盖）。"""
+
+    from devtools.services.xadmin_cli.dev_runtime import default_runtime_image
+
+    return default_runtime_image()
+
+
+def exec_argv(name: str, *args: str) -> list[str]:
+    return ["docker", "exec", name, "python", *args]
+
+
+def manage_argv(name: str, *args: str) -> list[str]:
+    return exec_argv(name, "manage.py", *args)
 
 
 def derive_container_name(root: Path) -> str:
@@ -104,7 +121,7 @@ def build_container_plan(
     manage_dir: Path,
     port: int,
     db_name: str = "",
-    image: str = DEFAULT_CONTAINER_IMAGE,
+    image: str = "",
     name: str = "",
     network: str = "",
     host_overrides: str | None = None,
@@ -113,6 +130,7 @@ def build_container_plan(
 
     from devtools.services.xadmin_cli import dev_host
 
+    image = str(image or "").strip() or default_container_image()
     existing = host_overrides if host_overrides is not None else os.environ.get(dev_host.CONFIG_OVERRIDES_ENV)
     env_map: dict[str, str] = {
         dev_host.RUNTIME_DIR_ENV: CONTAINER_RUNTIME_DIR,
@@ -149,7 +167,7 @@ def plan_for_workspace(
     port: int,
     db_name: str = "",
     *,
-    image: str = DEFAULT_CONTAINER_IMAGE,
+    image: str = "",
     name: str = "",
     network: str = "",
     manage_py: Path | None = None,
@@ -176,7 +194,7 @@ def container_settings(options: dict[str, Any], root: Path) -> dict[str, str] | 
 
     if not bool(options.get("container")):
         return None
-    image = str(options.get("container_image") or DEFAULT_CONTAINER_IMAGE)
+    image = str(options.get("container_image") or "").strip() or default_container_image()
     name = str(options.get("container_name") or "").strip() or derive_container_name(root)
     network = resolve_container_network(str(options.get("container_network") or ""))
     return {"image": image, "name": name, "network": network}
@@ -228,6 +246,8 @@ def human_up_lines(payload: dict[str, Any]) -> list[str]:
     ]
     for step in payload.get("steps") or []:
         lines.append(f"    - {step.get('name')}：{step.get('status')}")
+    for warning in payload.get("warnings") or []:
+        lines.append(f"  警告：{warning}")
     if payload.get("isolated_db"):
         lines.append(f"  独立开发库：{payload.get('database')}")
     container = payload.get("container")
@@ -265,6 +285,30 @@ def write_problem_line(stderr: Any, problem: Problem) -> None:
     """写单行问题诊断到 stderr。"""
 
     stderr.write(f"[{problem.code}] {problem.message}\n")
+
+
+def up_warnings(isolated_db: bool) -> list[str]:
+    """``dev up`` 未隔离库告警（默认直接改写当前数据库）。"""
+
+    if isolated_db:
+        return []
+    return [
+        "未指定 --isolated-db：将直接改写当前数据库（执行 migrate / load_init_json；--dry-run 本次不执行）；"
+        "如需隔离请加 --isolated-db"
+    ]
+
+
+def apply_db_init_failure(payload: dict[str, Any], steps: list[dict[str, Any]], error: str) -> None:
+    """独立开发库创建失败：标记 database 错误、后续步骤 skipped 并写入 ``XADM-PKG-431``。"""
+
+    for step in steps:
+        name = str(step.get("name") or "")
+        if name == "database":
+            step["status"] = "error"
+        elif name != "workspace":
+            step["status"] = "skipped"
+    payload["ok"] = False
+    payload["problems"] = [problem_dict(Problem(code="XADM-PKG-431", message=error))]
 
 
 def emit_up(stdout: Any, stderr: Any, payload: dict[str, Any], json_output: bool) -> None:
@@ -360,7 +404,7 @@ def serve_container(
         manage_py = dev_host.locate_manage_py()
     if manage_py is None:
         problem = Problem(
-            code="XADM-PKG-409",
+            code="XADM-PKG-432",
             message=(
                 "未找到宿主 manage.py（请在 xadmin-server 目录执行，"
                 f"或手动运行 docker run 挂载源码后执行 runserver 0.0.0.0:{port} --noreload）"
@@ -381,11 +425,11 @@ def serve_container(
         process = dev_host.spawn_process(command, env=dict(os.environ), cwd=str(manage_py.parent))
     except FileNotFoundError as exc:
         message = f"未找到 docker CLI（{exc}）：{_hint(image, network)}"
-        problem = Problem(code="XADM-PKG-409", message=message)
+        problem = Problem(code="XADM-PKG-433", message=message)
         return _emit_container_problem(payload, steps, problem, stdout, stderr, json_output)
     except OSError as exc:
         message = f"启动容器失败：{exc}；{_hint(image, network)}"
-        problem = Problem(code="XADM-PKG-409", message=message)
+        problem = Problem(code="XADM-PKG-434", message=message)
         return _emit_container_problem(payload, steps, problem, stdout, stderr, json_output)
     dev_host._set_status(steps, "serve", "running")
     payload.update(
@@ -412,6 +456,6 @@ def serve_container(
         return 0
     if exit_code != 0:
         message = f"容器进程退出码 {exit_code}：{shlex.join(command)}；{_hint(image, network)}"
-        write_problem_line(stderr, Problem(code="XADM-PKG-409", message=message))
+        write_problem_line(stderr, Problem(code="XADM-PKG-436", message=message))
         return 1
     return 0

@@ -306,6 +306,55 @@ class TestInProcessSandbox:
         assert sandbox.stats()["executed"] == 0
         assert sandbox._gate._semaphores == {}  # noqa: SLF001
 
+    def test_pool_saturation_rejects_immediately_with_concurrency_limit(self, inprocess_factory, monkeypatch):
+        from common.core.plugin.sandbox_inprocess import _DaemonWorkerPool
+
+        monkeypatch.setattr(_DaemonWorkerPool, "MAX_WORKERS", 2)
+        sandbox = inprocess_factory()
+        policy = SandboxPolicy(max_concurrency=1, timeout_ms=30)
+        release = threading.Event()
+
+        def blocker():
+            release.wait(5)
+            return "late"
+
+        try:
+            first = sandbox.execute(blocker, policy=policy, key="demo")
+            second = sandbox.execute(blocker, policy=policy, key="demo")
+            assert first.timed_out is True
+            assert second.timed_out is True
+            # 池已达硬上限且两个工作线程仍被超时任务占用：新任务立即以「并发已满」拒绝，而不是等超时
+            called = []
+            third = sandbox.execute(lambda: called.append(1), policy=policy, key="demo")
+            assert third.ok is False
+            assert third.timed_out is False
+            assert third.error_type == "ConcurrencyLimit"
+            assert "并发已满" in third.error
+            assert "未进入排队" in third.error
+            assert called == []
+            assert sandbox.stats("demo")["busy"] >= 1
+        finally:
+            release.set()
+
+    def test_timed_out_queued_task_is_cancelled_and_has_no_delayed_side_effect(self, inprocess_factory, monkeypatch):
+        sandbox = inprocess_factory()
+        captured: list[object] = []
+
+        def capture_submit(job, *, workers):
+            captured.append(job)
+
+        monkeypatch.setattr(sandbox._pool, "submit", capture_submit)  # noqa: SLF001 测试捕获排队任务
+        calls = []
+        result = sandbox.execute(lambda: calls.append(1), policy=SandboxPolicy(timeout_ms=20), key="demo")
+        assert result.ok is False
+        assert result.timed_out is True
+        assert len(captured) == 1
+        assert calls == []
+        # 调用方已按超时返回：之后工作线程拿到这个任务时不得再执行副作用
+        captured[0]()
+        assert calls == []
+        assert sandbox.stats("demo")["timed_out"] == 1
+
     def test_discard_supports_prefix(self, inprocess_factory):
         sandbox = inprocess_factory()
         sandbox.execute(lambda: 1, key="extension.point.a")

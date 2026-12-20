@@ -148,6 +148,29 @@ class TestValidateInstalledPackages:
         assert any("entry_startup_probe" in warning for warning in warnings)
         assert any("不包含当前版本" in warning for warning in warnings)
 
+    def test_entry_point_custom_exception_is_isolated_and_reported(self, monkeypatch):
+        def raise_custom_error():
+            raise RuntimeError("broken entry provider")
+
+        _patch_app_configs(monkeypatch)
+        _patch_entry_points(monkeypatch, ("boom_entry", raise_custom_error))
+
+        warnings = validate_installed_packages()
+
+        assert any("boom_entry" in warning and "XADM-PKG-101" in warning for warning in warnings)
+        assert any("broken entry provider" in warning for warning in warnings)
+
+    def test_entry_point_custom_exception_fails_fast_in_strict_mode(self, monkeypatch):
+        def raise_custom_error():
+            raise RuntimeError("broken entry provider")
+
+        _patch_app_configs(monkeypatch)
+        _patch_entry_points(monkeypatch, ("boom_entry", raise_custom_error))
+        monkeypatch.setenv("XADMIN_PLUGIN_STRICT", "1")
+
+        with pytest.raises(ImproperlyConfigured, match="boom_entry"):
+            validate_installed_packages()
+
     def test_dedupes_entry_point_for_installed_app(self, tmp_path, monkeypatch):
         directory = _write_package(tmp_path, package="dup_startup_probe", host=">=9,<10")
         _patch_app_configs(monkeypatch, ("dup_startup_probe", directory))

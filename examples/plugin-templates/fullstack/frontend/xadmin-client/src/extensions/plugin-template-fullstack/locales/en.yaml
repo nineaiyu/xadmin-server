@@ -1,3 +1,9 @@
 # Plugin Template Fullstack extension messages (top-level key is the extension namespace; zh-CN / en keys must stay symmetric)
 pluginTemplateFullstack:
   title: Plugin Template Fullstack
+  permissions:
+    list: List
+    create: Create
+    retrieve: View
+    update: Update
+    destroy: Delete

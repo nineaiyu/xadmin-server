@@ -21,6 +21,7 @@ from .contracts import (
     ContractResolution,
     resolve_contracts,
 )
+from .i18n import clear_package_locale_cache
 from .manifest import (
     MANIFEST_FILENAME,
     MANIFEST_SCHEMA_VERSION,
@@ -49,8 +50,10 @@ from .models import (
 )
 from .registry import (
     PackageRecord,
+    PackageRecords,
     Problem,
     discover_package_records,
+    discover_package_records_with_problems,
     package_dict,
     validate_package_registry,
 )
@@ -58,6 +61,7 @@ from .runtime import (
     RUNTIME_CAPABILITIES,
     runtime_requires_restart,
 )
+from .settings_constraints import SettingValueSchema
 from .settings_registry import (
     diagnose_setting_key_mappings,
     find_package_settings_schema,
@@ -120,6 +124,7 @@ __all__ = [
     "PackageManifest",
     "PackageManifestError",
     "PackageRecord",
+    "PackageRecords",
     "PackageSettingsSchema",
     "Problem",
     "RuntimeDeclaration",
@@ -128,14 +133,17 @@ __all__ = [
     "WILDCARD_PERMISSION",
     "SettingSchemaEntry",
     "SettingValueError",
+    "SettingValueSchema",
     "SettingsSchemaError",
     "TrustLevel",
     "TrustResolver",
     "assemble_installed_apps",
     "coerce_setting_value",
+    "clear_package_locale_cache",
     "default_trust_resolver",
     "diagnose_setting_key_mappings",
     "discover_package_records",
+    "discover_package_records_with_problems",
     "find_package_settings_schema",
     "get_package_setting",
     "host_version",
