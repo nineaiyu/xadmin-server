@@ -72,7 +72,7 @@ class TestAuth:
         assert response.data["code"] == 403
 
     def test_granted_permission_point_allows_list(self, api_client, normal_user, role, menu_factory):
-        permission = menu_factory("list:SystemCodeGen", path="api/xadmin/plugins$", method="GET")
+        permission = menu_factory("list:SystemPlugin", path="api/xadmin/plugins$", method="GET")
         role.menu.add(permission)
         api_client.force_authenticate(user=normal_user)
 
@@ -83,7 +83,7 @@ class TestAuth:
         assert response.data["data"]["plugins"] == []
 
     def test_granted_action_point_requires_matching_method(self, api_client, normal_user, role, menu_factory):
-        permission = menu_factory("list:SystemCodeGen", path="api/xadmin/plugins$", method="GET")
+        permission = menu_factory("list:SystemPlugin", path="api/xadmin/plugins$", method="GET")
         role.menu.add(permission)
         api_client.force_authenticate(user=normal_user)
 
@@ -96,7 +96,7 @@ class TestAuth:
     ):
         write_plugin(runtime_dir, "acme_api", source=plugin_source("v1"))
         permission = menu_factory(
-            "retrieve:SystemCodeGen",
+            "retrieve:SystemPlugin",
             path="api/xadmin/plugins/(?P<pk>[^/.]+)$",
             method="GET",
         )
@@ -110,7 +110,7 @@ class TestAuth:
 
     def test_granted_action_permission_reaches_host(self, api_client, normal_user, role, menu_factory):
         permission = menu_factory(
-            "enable:SystemCodeGen",
+            "enable:SystemPlugin",
             path="api/xadmin/plugins/(?P<pk>[^/.]+)/enable$",
             method="POST",
         )

@@ -14,7 +14,7 @@
 - ``POST /api/xadmin/plugins/upgrade`` 上传 ``.xadminpkg`` 升级（保留启用状态）。
 
 鉴权：走项目默认 DRF 权限链（``IsAuthenticated`` + 菜单权限点），权限点由
-``system/seeds/menu.json`` 手工维护在 ``SystemCodeGen`` 页面下（``api/xadmin/plugins``
+``system/seeds/menu.json`` 手工维护在 ``SystemPlugin`` 页面下（``api/xadmin/plugins``
 不在 ``PERMISSION_SHOW_PREFIX`` 的自动生成面内，口径同聊天室）；
 运行时根目录取进程级默认宿主（尊重 ``XADMIN_PLUGIN_RUNTIME_DIR``），
 上传落盘到独立临时目录并随请求结束清理。

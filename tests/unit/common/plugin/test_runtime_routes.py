@@ -480,9 +480,9 @@ class TestPluginContextRuntimeRoutes:
         pattern = r"^/api/xadmin-ext/acme_routes/secret$"
         context = create_plugin_context(_manifest(permissions=(ROUTE_REGISTER,)))
         record = context.register_route(
-            pattern, _item_handler, methods=("GET",), metadata={"permission": "view:SystemCodeGen"}
+            pattern, _item_handler, methods=("GET",), metadata={"permission": "view:SystemPlugin"}
         )
-        assert record.metadata == {"permission": "view:SystemCodeGen", "requires_auth": True}
+        assert record.metadata == {"permission": "view:SystemPlugin", "requires_auth": True}
 
     @pytest.mark.parametrize(
         "metadata",
@@ -514,7 +514,7 @@ class TestPluginContextRuntimeRoutes:
             _item_handler,
             methods=("POST",),
             name="secret",
-            metadata={"permission": "view:SystemCodeGen"},
+            metadata={"permission": "view:SystemPlugin"},
         )
         described = describe_runtime_routes()
         assert described == [
@@ -535,8 +535,8 @@ class TestPluginContextRuntimeRoutes:
                 "name": "secret",
                 "requires_auth": True,
                 "public": False,
-                "permission": "view:SystemCodeGen",
-                "metadata": {"permission": "view:SystemCodeGen", "requires_auth": True},
+                "permission": "view:SystemPlugin",
+                "metadata": {"permission": "view:SystemPlugin", "requires_auth": True},
             },
         ]
         described[0]["metadata"]["public"] = False

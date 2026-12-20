@@ -56,21 +56,21 @@
   - `xadmin runtime clear-storage <id> [--collection <name>] [--confirm <id>] [--dry-run] [--dir] [--json]`；
   - `xadmin runtime verify <id> [--dir] [--json]`；`xadmin runtime routes [--json]`（路由表只读快照）；
   - `xadmin package grant|revoke|grants <id> [<permissions...>] [--actor ...] [--reason ...] [--json]`。
-- **HTTP 管理端点**（`/api/xadmin/plugins`，无尾斜杠，DRF 默认鉴权 + 菜单权限点，权限码挂在 `SystemCodeGen` 页面下）。停用 `plugin_runtime` 模块（standard 级，`devtools/xadmin.json` 声明）时 `/api/xadmin/plugins/*`、`/api/xadmin/extensions-admin/*`、`/api/xadmin/extensions/*`、`/api/xadmin-ext/*` 全部 404、watcher 不启动；存在已装 / 已启用 runtime 插件时启动期输出 warning；模型 / 迁移 / 种子保留（停用 `devtools` 只关代码生成页与 `/api/system/codegen`）：
+- **HTTP 管理端点**（`/api/xadmin/plugins`，无尾斜杠，DRF 默认鉴权 + 菜单权限点，权限码挂在 `SystemPlugin` 页面下）。停用 `plugin_runtime` 模块（standard 级，`devtools/xadmin.json` 声明）时 `/api/xadmin/plugins/*`、`/api/xadmin/extensions-admin/*`、`/api/xadmin/extensions/*`、`/api/xadmin-ext/*` 全部 404、watcher 不启动；存在已装 / 已启用 runtime 插件时启动期输出 warning；模型 / 迁移 / 种子保留（停用 `devtools` 关闭代码生成页、插件管理页 `SystemPlugin` 与 `/api/system/codegen`）：
 
   | 方法与路径 | 权限码 | 说明 |
   | --- | --- | --- |
-  | `GET /api/xadmin/plugins` | `list:SystemCodeGen` | 只读列表（条目 + 依赖顺序 + 问题，含 `integrity`） |
-  | `GET /api/xadmin/plugins/health` | `health:SystemCodeGen` | 健康快照（有插件问题时仍 200，由 `ok` 反映） |
-  | `GET /api/xadmin/plugins/routes` | `routes:SystemCodeGen` | 进程内 runtime 路由表只读快照 |
-  | `GET /api/xadmin/plugins/<id>` | `retrieve:SystemCodeGen` | 单插件详情；未知插件 404 |
-  | `POST /api/xadmin/plugins/<id>/enable` | `enable:SystemCodeGen` | 校验依赖后持久化并加载 |
-  | `POST /api/xadmin/plugins/<id>/disable` | `disable:SystemCodeGen` | 移除启用意图并停用 / 卸载 |
-  | `POST /api/xadmin/plugins/<id>/reload` | `reload:SystemCodeGen` | 热重载（保留启用状态，失败回滚） |
-  | `POST /api/xadmin/plugins/<id>/rollback` | `rollback:SystemCodeGen` | 恢复 `.history` 最近版本 |
-  | `POST /api/xadmin/plugins/<id>/remove` | `remove:SystemCodeGen` | 卸载：body 或 query 的 `confirm` 必须与 id 精确一致（否则 409 / `XADM-PKG-407`） |
-  | `POST /api/xadmin/plugins/install` | `install:SystemCodeGen` | `multipart` 上传 `file`（`.xadminpkg`，默认上限 20 MB），可选 `enable` / `force` |
-  | `POST /api/xadmin/plugins/upgrade` | `upgrade:SystemCodeGen` | `multipart` 上传 `file`，覆盖落盘并保留启用状态 |
+  | `GET /api/xadmin/plugins` | `list:SystemPlugin` | 只读列表（条目 + 依赖顺序 + 问题，含 `integrity`） |
+  | `GET /api/xadmin/plugins/health` | `health:SystemPlugin` | 健康快照（有插件问题时仍 200，由 `ok` 反映） |
+  | `GET /api/xadmin/plugins/routes` | `routes:SystemPlugin` | 进程内 runtime 路由表只读快照 |
+  | `GET /api/xadmin/plugins/<id>` | `retrieve:SystemPlugin` | 单插件详情；未知插件 404 |
+  | `POST /api/xadmin/plugins/<id>/enable` | `enable:SystemPlugin` | 校验依赖后持久化并加载 |
+  | `POST /api/xadmin/plugins/<id>/disable` | `disable:SystemPlugin` | 移除启用意图并停用 / 卸载 |
+  | `POST /api/xadmin/plugins/<id>/reload` | `reload:SystemPlugin` | 热重载（保留启用状态，失败回滚） |
+  | `POST /api/xadmin/plugins/<id>/rollback` | `rollback:SystemPlugin` | 恢复 `.history` 最近版本 |
+  | `POST /api/xadmin/plugins/<id>/remove` | `remove:SystemPlugin` | 卸载：body 或 query 的 `confirm` 必须与 id 精确一致（否则 409 / `XADM-PKG-407`） |
+  | `POST /api/xadmin/plugins/install` | `install:SystemPlugin` | `multipart` 上传 `file`（`.xadminpkg`，默认上限 20 MB），可选 `enable` / `force` |
+  | `POST /api/xadmin/plugins/upgrade` | `upgrade:SystemPlugin` | `multipart` 上传 `file`，覆盖落盘并保留启用状态 |
 
   健康快照 `GET /api/xadmin/plugins/health` 含 `ok`、`counts`、`desired{enabled,generation}`、`actual{active,generation}`、`drift[]`、`observed{applied_generation,desired_generation,generation_in_sync,effective_backend,worker_isolation,inprocess_opt_in[]}`、`plugins[]`、`problems[]`、`manager`。插件条目含 `enabled` / `active` / `desired_enabled` / `observed`（`active`、`generation{applied,desired,in_sync}`、`sandbox_mode`、`effective_backend`、`worker_isolation`、`inprocess_opt_in`、`last_error`）/ `drift`；`drift` 说明 desired 与实际激活的差异及原因，无 manager 状态时 `active=false`（`pending`）。
 
@@ -124,7 +124,7 @@
 | 统一 CLI | `xadmin`（`xadmin-cli` 分发名，`packages/xadmin-cli/`）；文件类命令零宿主可用 | `uv run python manage.py xadmin ...` / `xadmin ...` |
 | 脚手架 | `package create --template fullstack\|fullstack-runtime\|backend\|adapter\|widget`、`adopt`、`migrate-plugin`、`generate_crud --plugin` | 模板默认 `sandbox.mode="subprocess"`；`XADMIN_PACKAGE_TRUSTED_INPROCESS=1` 生成 inprocess |
 | 前端工具 | `@xadmin-io/cli`（`xadmin-ext`）已独立；宿主 `pnpm build:runtime-extension` 兼容转发 | `xadmin-client/packages/xadmin-cli/` |
-| 前端 SDK | `@xadmin-io/sdk` 自包含 `dist-bundle` + 自包含类型；发布脚本 `pnpm publish:sdk`（默认 dry-run） | `xadmin-client/packages/xadmin-sdk/` |
+| 前端 SDK | `@xadmin-io/sdk` 默认入口与 `./bundle` 别名均为自包含 `dist-bundle` + 自包含类型（`dist/` 为宿主内旧产物）；发布脚本 `pnpm publish:sdk`（默认 dry-run） | `xadmin-client/packages/xadmin-sdk/` |
 | 兼容矩阵 | `scripts/check_plugin_compat_matrix.py`（官方包 / 示例 / 模板清单与前端扩展清单；`--json`；`--host-versions 6.0.0` 多宿主静态矩阵）；`scripts/run_plugin_host_matrix.py`（容器安装级矩阵：安装 / 授权 / 启用 / health / verify / 不兼容拒绝） | 单宿主线接入 `lint.yml`；多宿主静态矩阵 `plugin-compat-matrix.yml`（夜间 + 手动，见 [ci-gates.md](../ci-gates.md)） |
 | watch 预算门禁 | `scripts/check_plugin_watch_budget.py --json`（fake watchdog 验证事件驱动 / 轮询回退统计字段与短基准；`--soak-seconds N`） | 已接入 `lint.yml` |
 | 指标聚合 | `devtools/services/plugin_metrics.py`：`collect_plugin_metrics()` / `render_prometheus()`；`xadmin runtime metrics --format prometheus|json [--json]`（当前进程视角）与宿主 `GET /api/common/api/metrics` 采集器（多 worker 进程本地计数带 `instance` 标签，`XADMIN_INSTANCE` 或 `pid:<pid>`） | `xadmin runtime metrics --help` |
@@ -161,17 +161,48 @@
   wrapper 同参数 + `/bin/true`，5s 超时、按路径缓存；`XADMIN_PLUGIN_WORKER_WRAPPER` 亦实测可执行，失败回退并记
   `probed=false` / 原因），探测失败时 `status` 报 `effective=none`、`auto/bwrap`
   告警回退无隔离、strict findings fail 并拒绝第三方 subprocess；不要把 `--privileged` 作为默认部署建议。
+- **非特权容器内的最小权限组合（2026-12-20 OrbStack 实测）**：`xadmin-server:verify`（`bubblewrap 0.12.0`、镜像
+  `USER 1001`、Debian 13、OrbStack 内核 `7.2.12-orbstack`、Docker 29.8.2）下：
+  - 默认 seccomp 挡 user namespace（`No permissions to create a new namespace`）；
+  - 仅 `seccomp=unconfined` 仍于 proc 挂载失败（`Can't mount proc on /proc: Operation not permitted`；`unshare` 侧
+    `mount: /proc: fsmount() failed: VFS: Mount too revealing.`，因 Docker 默认 masked/readonly 子挂载）；
+  - **`--security-opt seccomp=unconfined --security-opt systempaths=unconfined`（无 `--privileged`、无 `cap_add`）在
+    `uid=1001` 下即可成功**；`apparmor=unconfined` 在无 AppArmor 的宿主上非必需；`SYS_ADMIN` 单独或配合
+    `seccomp=unconfined` 并不能解决 proc 挂载问题；
+  - 验证命令：
+    ```bash
+    docker run --rm --security-opt seccomp=unconfined --security-opt systempaths=unconfined \
+      --entrypoint /usr/bin/bwrap xadmin-server:<ver> \
+      --ro-bind / / --dev /dev --proc /proc --unshare-all --die-with-parent /bin/true
+    ```
+  - 安装器可选开关：`./xadmin.sh config plugin-isolation 1`（`PLUGIN_ISOLATION=1`，默认 `0` 不改变默认部署）为
+    `server` / `celery` 追加同等 compose `security_opt`，`./xadmin.sh restart` 生效；目标机仍需允许非特权 user
+    namespace（Ubuntu 24.04 核查 `kernel.apparmor_restrict_unprivileged_userns`）。
+  - 同轮修复：`packages/xadmin-common/common/core/plugin/lifecycle_worker_env.py::_bwrap_wrapper` 原先只只读绑定
+    `lifecycle_worker_server.py` 单文件，bwrap 空根下同目录支撑模块（`host_import_boundary.py` /
+    `lifecycle_worker_host.py`）不可见，导致 `verify_worker_bwrap_linux.py` 的 `g_real_persistent_worker` 在任意
+    权限下均报 `ModuleNotFoundError`（`--privileged` 与最小权限同为 6/7）；现将 worker 脚本同目录支撑模块一并
+    只读绑定并加守护用例。修复后上述最小组合 `uid=1001` 实跑 `verify_worker_bwrap_linux.py` **7/7 PASS**
+    （2026-12-20，`total=7 pass=7 fail=0`）。
 - **部署前提（严格模式第三方 subprocess）**：官方镜像默认部署（默认 seccomp、`uid=1001`、compose 无特权 / `cap_add`）
   下 `bwrap` 探测失败使 `effective=none` 属**已记录事实**，严格模式会禁止第三方 `subprocess` 插件加载，
-  `doctor --plugin <id>` 会列出「插件隔离前提」阻断项。按环境已知事实满足前提（三选一，不要把 `--privileged`
+  `doctor --plugin <id>` 会列出「插件隔离前提」阻断项。按环境已知事实满足前提（不要把 `--privileged`
   或关闭 `XADMIN_PLUGIN_STRICT_SECURITY` 当默认方案——仅作最后手段且不推荐）：
   1. **允许非特权 user namespace**：宿主机 / 容器放开 userns（Ubuntu 24.04 检查 / 调整
      `kernel.apparmor_restrict_unprivileged_userns`、`kernel.unprivileged_userns_clone`，必要时核对
      `user.max_user_namespaces`），修改后复测 `bwrap` / `verify_worker_bwrap_linux.py`；
-  2. **配置实测生效的隔离 wrapper**：`XADMIN_PLUGIN_WORKER_WRAPPER`（可执行路径 + 参数前缀；启动前跑一次
+  2. **容器可选隔离档（2026-12-20 实测）**：安装器 `./xadmin.sh config plugin-isolation 1`
+     （`PLUGIN_ISOLATION=1`，默认 0）给 `server` / `celery` 追加
+     `security_opt: seccomp=unconfined, systempaths=unconfined`（无特权、无额外 capability），
+     目标机仍需允许非特权 userns；
+  3. **配置实测生效的隔离 wrapper**：`XADMIN_PLUGIN_WORKER_WRAPPER`（可执行路径 + 参数前缀；启动前跑一次
      `/bin/true` 实测，失败回退并记录 `probed=false` / 原因，严格模式不认作有效隔离）；
-  3. **管理员逐包 inprocess 授权**：`xadmin package inprocess-opt-in <id>`（进程内无 OS 隔离，隔离更弱，不推荐作为默认）。
+  4. **管理员逐包 inprocess 授权**：`xadmin package inprocess-opt-in <id>`（进程内无 OS 隔离，隔离更弱，不推荐作为默认）。
   处理后可运行 `python manage.py doctor --plugin <id>` 复检。
+- **分发包本地 dry-run 构建（2026-12-20）**：`python scripts/release_kernel.py check/build`（`xadmin-common` 0.3.0）与
+  `python scripts/release_pypi_package.py check/build --package xadmin-cli|xadmin-devtools|xadmin-io`（1.0.0）在临时目录实跑，
+  四包 wheel / sdist 产物校验全部通过（未触发 SBOM / attestation 与真实上传）；CI 真发布路径仍由首次
+  `dry_run=false` 专属 tag 发布验证。
 - **`dev up` 最小运行时**：用阿里云 `xadmin-server:5.1.1` 镜像在无宿主 `manage.py` 目录实跑 `dev init → dev up --isolated-db`，
   `database/migrate/load_init_json/runserver` 全 ok，`GET /api/common/api/health` 返回 HTTP 200
   （`status=true, db_status=true, redis_status=true`）；SIGINT/SIGTERM 均退出码 0 并清理容器与端口；`--no-serve` 正常退出。
@@ -207,7 +238,9 @@
   Ubuntu 24.04 宿主机 `kernel.apparmor_restrict_unprivileged_userns=1` 使非特权 `uid=1001` 的 bwrap /
   `unshare -Ur` 被拒（`loopback RTM_NEWADDR` / `uid_map EPERM`），默认非特权容器探测失败并降级
   `effective=none`（严格模式拒第三方 subprocess）。目标机需允许非特权 userns 或用 `XADMIN_PLUGIN_WORKER_WRAPPER`
-  / 容器隔离；不要把 `--privileged` 作为默认部署建议。
+  / 容器隔离；不要把 `--privileged` 作为默认部署建议。**2026-12-20 补充**：非特权容器最小权限组合
+  `seccomp=unconfined + systempaths=unconfined`（无特权/无 cap_add）已实测 `uid=1001` 7/7 PASS，
+  安装器提供 `./xadmin.sh config plugin-isolation 1` 可选开关（见 §七之二）。
 - **watcher / 多 worker / SDK**：3 进程共享根 60s 浸泡（`ok=true`、0 失败、无模块增长）与 15 分钟
   `--tracemalloc` 长时浸泡见远程页；gunicorn ASGI 3 worker（无 `--reload`）下插件路由 3 个 worker
   全部由 `v1` 热更新为 `v2` 且 pid 不变；`@xadmin-io/sdk@1.0.1` / `@xadmin-io/cli@1.0.2` npm 干净

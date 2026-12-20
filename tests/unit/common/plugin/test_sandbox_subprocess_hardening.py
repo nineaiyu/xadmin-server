@@ -330,7 +330,7 @@ class TestIsolationWrapperReuse:
         assert command[-2:] == [sys.executable, str(_WORKER_SCRIPT)]
         assert ("--tmpfs", "/") in list(zip(command, command[1:], strict=False))
         ro_binds = [(command[i + 1], command[i + 2]) for i, token in enumerate(command) if token == "--ro-bind"]
-        assert (str(_WORKER_SCRIPT), str(_WORKER_SCRIPT)) in ro_binds
+        assert (str(_WORKER_SCRIPT.parent), str(_WORKER_SCRIPT.parent)) in ro_binds
         resolved_root = str(root.resolve())
         assert (resolved_root, resolved_root) in ro_binds
         assert str(Path.cwd().resolve()) not in command

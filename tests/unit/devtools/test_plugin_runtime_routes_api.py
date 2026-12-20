@@ -34,7 +34,7 @@ class TestRuntimeRoutesEndpoint:
         assert response.status_code == 403
 
     def test_granted_permission_point_returns_routes(self, api_client, normal_user, role, menu_factory):
-        permission = menu_factory("routes:SystemCodeGen", path="api/xadmin/plugins/routes$", method="GET")
+        permission = menu_factory("routes:SystemPlugin", path="api/xadmin/plugins/routes$", method="GET")
         role.menu.add(permission)
         get_runtime_route_registry().register(
             r"^/api/xadmin-ext/acme/public$",
@@ -50,7 +50,7 @@ class TestRuntimeRoutesEndpoint:
             methods=("POST",),
             package_id="acme",
             name="secret",
-            metadata={"permission": "view:SystemCodeGen", "requires_auth": True},
+            metadata={"permission": "view:SystemPlugin", "requires_auth": True},
         )
         api_client.force_authenticate(user=normal_user)
 
@@ -65,7 +65,7 @@ class TestRuntimeRoutesEndpoint:
         assert routes[0]["permission"] == ""
         assert routes[1]["public"] is False
         assert routes[1]["requires_auth"] is True
-        assert routes[1]["permission"] == "view:SystemCodeGen"
+        assert routes[1]["permission"] == "view:SystemPlugin"
         assert routes[1]["methods"] == ["POST"]
 
     def test_superuser_sees_empty_routes_when_none_registered(self, auth_client):

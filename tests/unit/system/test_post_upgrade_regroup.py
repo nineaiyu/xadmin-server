@@ -78,6 +78,34 @@ def test_account_security_page_backfilled_for_moved_permissions():
     assert role.menu.filter(pk=new_page.pk).exists()
 
 
+def test_plugin_page_backfilled_for_roles_with_moved_permissions():
+    """运行时插件/扩展管理从「代码生成」页拆出：持有旧页面 + 被迁移权限点的角色补授新页面。"""
+    old_page = _menu("SystemCodeGen", Menu.MenuChoices.MENU, "/system/codegen/index", "system/codegen/index")
+    new_page = _menu("SystemPlugin", Menu.MenuChoices.MENU, "/system/plugin/index", "system/plugin/index")
+    moved = _menu("list:SystemPlugin", Menu.MenuChoices.PERMISSION, "api/xadmin/plugins$")
+    moved_extension = _menu(
+        "install:ExtensionAdmin", Menu.MenuChoices.PERMISSION, "api/xadmin/extensions-admin/install$"
+    )
+    untouched_codegen = _menu("preview:SystemCodeGen", Menu.MenuChoices.PERMISSION, "api/system/codegen/preview$")
+
+    role = _role("custom-plugin")
+    role.menu.add(old_page, moved)
+    role_extension = _role("custom-extension")
+    role_extension.menu.add(old_page, moved_extension)
+    role_codegen_only = _role("custom-codegen-only")
+    role_codegen_only.menu.add(old_page, untouched_codegen)
+    role_without_old_page = _role("custom-plugin-permission-only")
+    role_without_old_page.menu.add(moved)
+
+    assert Command()._backfill_regrouped_page_grants() == 2
+    assert role.menu.filter(pk=new_page.pk).exists()
+    assert role_extension.menu.filter(pk=new_page.pk).exists()
+    assert not role_codegen_only.menu.filter(pk=new_page.pk).exists()
+    assert not role_without_old_page.menu.filter(pk=new_page.pk).exists()
+    # 幂等：再次执行不重复计数
+    assert Command()._backfill_regrouped_page_grants() == 0
+
+
 def test_dead_permission_is_cleaned_on_upgrade():
     """旧库结构对齐路径不执行本仓库数据迁移，升级流程必须兜底清理。"""
     dead = _menu("retrieve:SystemUserLoginLog", Menu.MenuChoices.PERMISSION, "api/audit/logs/login$")

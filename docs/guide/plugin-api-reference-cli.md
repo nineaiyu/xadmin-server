@@ -151,27 +151,27 @@
 
 ## 二、HTTP 管理端点（`/api/xadmin/plugins`）
 
-与 `xadmin runtime` CLI 对齐；路径无尾斜杠，挂载 `server/urls.py` 的 `^api/xadmin/` 下。默认 DRF 权限链（`IsAuthenticated` + 菜单权限点，挂 `system/seeds/menu.json` 的 `SystemCodeGen` 页面，`admin` 角色由 `system/seeds/grants.json` 授予；未登录 401、无权限 403）。运行时根取进程级默认宿主（尊重 `XADMIN_PLUGIN_RUNTIME_DIR`），上传经独立临时目录并随请求清理。
+与 `xadmin runtime` CLI 对齐；路径无尾斜杠，挂载 `server/urls.py` 的 `^api/xadmin/` 下。默认 DRF 权限链（`IsAuthenticated` + 菜单权限点，挂 `system/seeds/menu.json` 的 `SystemPlugin` 页面，`admin` 角色由 `system/seeds/grants.json` 授予；未登录 401、无权限 403）。运行时根取进程级默认宿主（尊重 `XADMIN_PLUGIN_RUNTIME_DIR`），上传经独立临时目录并随请求清理。
 
 响应信封 `{code, detail, requestId, timestamp, data}`：成功 `code=1000`/200；失败 `code=1001`、`data` 结构化（`problems[]` 含码）；`XADM-PKG-301`→404、`XADM-PKG-409`/`407`→409、其余 400。
 
 | 方法与路径 | 权限码 | 参数 / 行为 | 成功 `data` 要点 |
 | --- | --- | --- | --- |
-| `GET /api/xadmin/plugins` | `list:SystemCodeGen` | 只读扫描 | `{ok, dir, order, plugins[], problems[]}`；条目含 `error_details`/`integrity`/`observed`/`drift` |
-| `GET /api/xadmin/plugins/health` | `health:SystemCodeGen` | 健康快照；有插件问题仍 200（`ok=false`） | `{ok, degraded, root, watching, watcher, order, counts, desired, actual, drift, observed, plugins, error_details, problems, manager}` |
-| `GET /api/xadmin/plugins/routes` | `routes:SystemCodeGen` | runtime 路由表只读快照 | `{routes: [{pattern, methods, package_id, name, requires_auth, public, permission, metadata}]}` |
-| `GET /api/xadmin/plugins/<id>` | `retrieve:SystemCodeGen` | 单插件详情；未知 404 | `{ok, id, name, version, kind, path, state, enabled, desired_enabled, available, integrity, error, error_details, degraded, manifest, plugin, manager_status, registered, service_count, extensions, capabilities, health, watcher, problems}` |
-| `POST /api/xadmin/plugins/<id>/enable` | `enable:SystemCodeGen` | 校验存在与依赖 → 持久化启用意图并加载；失败回滚 | `{ok, action:"enable", id, plugin, error, problems, order, plugins}`；阻塞依赖 400 |
-| `POST /api/xadmin/plugins/<id>/disable` | `disable:SystemCodeGen` | 移除启用意图并停用 / 卸载；未知 404 | 同上，`action:"disable"` |
-| `POST /api/xadmin/plugins/<id>/reload` | `reload:SystemCodeGen` | 热重载（保留启用状态）；失败回滚 | 同上，`action:"reload"`，另含 `state`、`version` |
-| `POST /api/xadmin/plugins/<id>/rollback` | `rollback:SystemCodeGen` | 恢复 `.history` 最新版并 `sync()`；无历史 / 同步失败 409，未知 404 | 同上，`action:"rollback"`，另含 `state`、`version` |
-| `POST /api/xadmin/plugins/<id>/remove` | `remove:SystemCodeGen` | 卸载（删目录 / 历史 / 启用意图 / 安装记录 / 制品）；`confirm` 须精确匹配，否则 409 / `XADM-PKG-407`；写 `remove` 审计 | `{ok, action:"remove", package_id, removed[], order, plugins, problems}` |
-| `POST /api/xadmin/plugins/install` | `install:SystemCodeGen` | multipart：`file`（必填 `.xadminpkg`）、`enable`、`force`；按可信公钥与策略验签；已存在未 `force` 409 | `{ok, action:"install", package_id, version, path, enabled, plugin, error, problems, order, plugins}` |
-| `POST /api/xadmin/plugins/upgrade` | `upgrade:SystemCodeGen` | multipart：`file`（必填）；验签；覆盖并保留启用状态（版本变化热更新 / 同版本重载） | 同上，`action:"upgrade"` |
+| `GET /api/xadmin/plugins` | `list:SystemPlugin` | 只读扫描 | `{ok, dir, order, plugins[], problems[]}`；条目含 `error_details`/`integrity`/`observed`/`drift` |
+| `GET /api/xadmin/plugins/health` | `health:SystemPlugin` | 健康快照；有插件问题仍 200（`ok=false`） | `{ok, degraded, root, watching, watcher, order, counts, desired, actual, drift, observed, plugins, error_details, problems, manager}` |
+| `GET /api/xadmin/plugins/routes` | `routes:SystemPlugin` | runtime 路由表只读快照 | `{routes: [{pattern, methods, package_id, name, requires_auth, public, permission, metadata}]}` |
+| `GET /api/xadmin/plugins/<id>` | `retrieve:SystemPlugin` | 单插件详情；未知 404 | `{ok, id, name, version, kind, path, state, enabled, desired_enabled, available, integrity, error, error_details, degraded, manifest, plugin, manager_status, registered, service_count, extensions, capabilities, health, watcher, problems}` |
+| `POST /api/xadmin/plugins/<id>/enable` | `enable:SystemPlugin` | 校验存在与依赖 → 持久化启用意图并加载；失败回滚 | `{ok, action:"enable", id, plugin, error, problems, order, plugins}`；阻塞依赖 400 |
+| `POST /api/xadmin/plugins/<id>/disable` | `disable:SystemPlugin` | 移除启用意图并停用 / 卸载；未知 404 | 同上，`action:"disable"` |
+| `POST /api/xadmin/plugins/<id>/reload` | `reload:SystemPlugin` | 热重载（保留启用状态）；失败回滚 | 同上，`action:"reload"`，另含 `state`、`version` |
+| `POST /api/xadmin/plugins/<id>/rollback` | `rollback:SystemPlugin` | 恢复 `.history` 最新版并 `sync()`；无历史 / 同步失败 409，未知 404 | 同上，`action:"rollback"`，另含 `state`、`version` |
+| `POST /api/xadmin/plugins/<id>/remove` | `remove:SystemPlugin` | 卸载（删目录 / 历史 / 启用意图 / 安装记录 / 制品）；`confirm` 须精确匹配，否则 409 / `XADM-PKG-407`；写 `remove` 审计 | `{ok, action:"remove", package_id, removed[], order, plugins, problems}` |
+| `POST /api/xadmin/plugins/install` | `install:SystemPlugin` | multipart：`file`（必填 `.xadminpkg`）、`enable`、`force`；按可信公钥与策略验签；已存在未 `force` 409 | `{ok, action:"install", package_id, version, path, enabled, plugin, error, problems, order, plugins}` |
+| `POST /api/xadmin/plugins/upgrade` | `upgrade:SystemPlugin` | multipart：`file`（必填）；验签；覆盖并保留启用状态（版本变化热更新 / 同版本重载） | 同上，`action:"upgrade"` |
 
 **上传 / 签名 / 审计**：上传上限默认 **20 MB**（`XADMIN_PLUGIN_UPLOAD_MAX_BYTES`），落盘名 `archive.xadminpkg`；缺 `file` / 空文件 400、超限 413；归档损坏 / 校验和或签名失败 400（`401/402/403`）；冲突 / 写盘失败 409；未知 404。HTTP 用 `trusted_keys()` 与 `package_signature_policy()`。enable / disable / reload / rollback / remove / install / upgrade 写 `OperationLog`（HTTP `request.user`，CLI `--actor`/`XADMIN_CLI_ACTOR` 缺省 `cli`；失败也记），`xadmin extension install/remove` 同样写审计；`extension list` 支持 `--trusted-keys`。
 
-**runtime 扩展管理端点（`/api/xadmin/extensions-admin`）**：默认 DRF 权限链（权限点挂 `SystemCodeGen`）：
+**runtime 扩展管理端点（`/api/xadmin/extensions-admin`）**：默认 DRF 权限链（权限点挂 `SystemPlugin`）：
 
 | 方法与路径 | 权限码 | 参数 / 行为 | 成功 `data` 要点 |
 | --- | --- | --- | --- |
@@ -179,7 +179,7 @@
 | `POST /api/xadmin/extensions-admin/install` | `install:ExtensionAdmin` | multipart：`file`（zip）、可选 `force`；复用上传上限 / 安全解包 / 验签后原子安装 | `{ok, action:"install", extension_id, version, path, trust, signed, policy, warnings, problems}` |
 | `POST /api/xadmin/extensions-admin/remove` | `remove:ExtensionAdmin` | JSON `{id, version?}` | `{ok, action:"remove", extension_id, removed[], problems}`；不存在 404 |
 
-错误码映射同插件端点。前端入口：代码生成页「扩展管理」抽屉（`ExtensionAdminPanel.vue`，`list|install|remove:ExtensionAdmin` 门控，无需新增菜单 / 路由）。
+错误码映射同插件端点。前端入口：插件管理页「扩展管理」抽屉（`ExtensionAdminPanel.vue`，挂 `SystemPlugin` 页面，`list|install|remove:ExtensionAdmin` 门控）。
 
 ## 三、watcher 浸泡脚本
 

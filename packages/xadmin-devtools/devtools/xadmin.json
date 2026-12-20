@@ -24,7 +24,8 @@
         "core_rbac"
       ],
       "menus": [
-        "SystemCodeGen"
+        "SystemCodeGen",
+        "SystemPlugin"
       ],
       "permissions": [],
       "routes": [
@@ -35,10 +36,13 @@
       "owner": "devtools",
       "frontend": {
         "views": [
-          "system/codegen/**"
+          "system/codegen/**",
+          "system/plugin/**"
         ],
         "api": [
-          "system/codegen.ts"
+          "system/codegen.ts",
+          "system/pluginRuntime.ts",
+          "system/extensionAdmin.ts"
         ],
         "i18n": [
           "codegen"

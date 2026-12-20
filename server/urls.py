@@ -64,7 +64,7 @@ urlpatterns = [
     re_path("^api/mfa/", include("mfa.urls", namespace="mfa")),
     re_path("^api/notifications/", include("notifications.urls", namespace="notifications")),
     # runtime 扩展托管管理端点（DRF ViewSet + 菜单权限点；权限点手工维护在
-    # system/seeds/menu.json 的 SystemCodeGen 页面下，需置于公开扩展资产路由之前）
+    # system/seeds/menu.json 的 SystemPlugin 页面下，需置于公开扩展资产路由之前）
     re_path("^api/xadmin/", include(extension_admin_urlpatterns), name="xadmin-extensions-admin"),
     # 前端 runtime 扩展索引（公开只读元数据；资产托管与签名校验随扩展包分发后续批次）
     re_path("^api/xadmin/extensions/index\\.json$", runtime_extension_index, name="xadmin-extensions-index"),

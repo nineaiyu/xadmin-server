@@ -32,7 +32,7 @@ def _register_routes():
         methods=("GET", "POST"),
         package_id="acme",
         name="secret",
-        metadata={"permission": "view:SystemCodeGen", "requires_auth": True},
+        metadata={"permission": "view:SystemPlugin", "requires_auth": True},
     )
 
 
@@ -52,7 +52,7 @@ class TestRuntimeRoutesCli:
         assert [item["name"] for item in routes] == ["public", "secret"]
         assert routes[0]["public"] is True
         assert routes[0]["requires_auth"] is False
-        assert routes[1]["permission"] == "view:SystemCodeGen"
+        assert routes[1]["permission"] == "view:SystemPlugin"
         assert routes[1]["methods"] == ["GET", "POST"]
 
     def test_text_output_renders_table(self):
@@ -66,7 +66,7 @@ class TestRuntimeRoutesCli:
         assert "当前 CLI 进程视角" in text
         assert "/api/xadmin/plugins/routes" in text
         assert "PATTERN" in text and "权限点" in text
-        assert "view:SystemCodeGen" in text
+        assert "view:SystemPlugin" in text
         assert "/api/xadmin-ext/acme/public" in text
 
     def test_empty_registry_text_hint(self):

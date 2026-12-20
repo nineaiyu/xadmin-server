@@ -34,16 +34,16 @@
 `ExtensionSlot`）简化为 `Component`，复杂 props 保留常用字段与开放索引签名；**仅 import `vue` 类型**，无 `@/` / `@build/` / `../../../src` /
 `node_modules/` / 相对导入残留；覆盖 39 个运行时导出与 39 个类型导出。**边界**：宿主复杂组件为简化声明，不保证与宿主内部类型逐字段一致；消费者需可解析 `vue` 类型。
 
-**发布就绪打包与校验**：`packages/xadmin-sdk/package.json` 的 `files` 增加 `dist-bundle`、`exports` 增加 `./bundle` 与 `./bundle/style.css`、
+**发布就绪打包与校验**：`packages/xadmin-sdk/package.json` 的 `files` 增加 `dist-bundle`、`main` / `module` / `types` 与默认入口 `exports["."]` 指向自包含产物 `dist-bundle/index.js` + `dist-bundle/index.d.ts`、`exports` 保留 `./bundle` 与 `./bundle/style.css` 兼容别名并增加 `./style.css`、
 `scripts` 增加 `build:bundle` / `verify`；新增 `scripts/verify-sdk-package.mjs` + 根 `package.json` 的 `pnpm verify:sdk:package`，
-用 `npm pack --dry-run --json --ignore-scripts` 校验包内容（必需 `README.md`、`dist/*`、`dist-bundle/*` 与 `dist-bundle/THIRD_PARTY_NOTICES.md`，不含 `src/` / `node_modules/` / 测试）。
-**分发契约（2026-12-18 20:05 核对）**：`@xadmin-io/sdk` 已发布并确认 npmjs latest 1.0.1（`@xadmin-io/cli` latest 1.0.2）；`peerDependencies` 6 项全部 optional（`vue ^3.5.0`、`vue-router ^5.6.0`、`pinia ^4.0.0`、`element-plus ^2.14.0`、`@element-plus/icons-vue ^2.3.0`、`echarts ^6.0.0`），消费方需自行安装（按需）这 6 个共享包，其余 66 个第三方包已内联，`@xadmin-io/sdk` 自身不再 external；`node scripts/verify-sdk-package.mjs` → `{ok:true, files:[README.md, dist-bundle/THIRD_PARTY_NOTICES.md, dist-bundle/index.d.ts, dist-bundle/index.js, dist-bundle/style.css, dist/index.d.ts, dist/index.js, package.json], size:2542940}`。
-bundle `index.js` 8,686,285 B（gzip 2,495,271 B）+ 223 KB 样式（较旧外置版 4.38 MB 约翻倍）；2026-12-18 本地 tarball 干净消费者实测通过（npm 1.0.1 发布后的干净消费者复验待补）；
-默认 `dist/` 入口仍约 35 KB（宿主桥接声明，依赖宿主源码树解析）。
-**两个入口的定位**：宿主耦合统一收敛到 `xadmin-client/src/sdk/plugin/hostBridge.ts` 单点桥接（`src/sdk/plugin/**` 其余生产模块不再直接导入 `@/…`）；默认入口仍为宿主绑定（`@/…` 外置，由宿主 alias / `paths` 解析），`./bundle` 自带一份宿主实现，
+用 `npm pack --dry-run --json --ignore-scripts` 校验包内容（必需 `README.md`、`dist/*`、`dist-bundle/*` 与 `dist-bundle/THIRD_PARTY_NOTICES.md`，且 `package.json` 的 `main` / `module` / `types` / 各 `exports` 目标都确实进入发布包；不含 `src/` / `node_modules/` / 测试）。
+**分发契约（2026-12-20 入口切换）**：`@xadmin-io/sdk` 已发布并确认 npmjs latest 1.0.1（`@xadmin-io/cli` latest 1.0.2）；`peerDependencies` 6 项全部 optional（`vue ^3.5.0`、`vue-router ^5.6.0`、`pinia ^4.0.0`、`element-plus ^2.14.0`、`@element-plus/icons-vue ^2.3.0`、`echarts ^6.0.0`），消费方需自行安装（按需）这 6 个共享包，其余 66 个第三方包已内联，`@xadmin-io/sdk` 自身不再 external；`node scripts/verify-sdk-package.mjs` → `{ok:true, problems:[], files:[README.md, dist-bundle/THIRD_PARTY_NOTICES.md, dist-bundle/index.d.ts, dist-bundle/index.js, dist-bundle/style.css, dist/index.d.ts, dist/index.js, package.json], size:2553456}`。
+bundle `index.js` 约 8.71 MB（gzip 约 2.50 MB）+ 223 KB 样式；2026-12-18 本地 tarball 干净消费者实测通过；2026-12-20 起发布包默认入口 `.` 即自包含 bundle，`./bundle` 保留为同一产物的兼容别名。
+`dist/` 保留为宿主内旧产物（约 40 KB 宿主桥接声明，依赖宿主源码树解析），不再作为发布包默认入口。
+**入口定位**：宿主耦合统一收敛到 `xadmin-client/src/sdk/plugin/hostBridge.ts` 单点桥接（`src/sdk/plugin/**` 其余生产模块不再直接导入 `@/…`）；宿主仓库内 `@xadmin-io/sdk` 仍由 alias / `paths` 指向源码门面，执行 `pnpm build:sdk` 仍产出宿主外置的 `dist/`（构建内部物）；对外发布的自包含入口自带一份宿主实现，
 其扩展注册表与宿主**不是同一份**（`registerExtension` 写进的是私有注册表，宿主看不到），只适用于不运行在宿主页面里的独立项目；
-**runtime 扩展不要用 `./bundle`**（源码写 `@xadmin-io/sdk`，构建时外置、运行时由宿主 import map 提供；`xadmin-ext` 会拒绝 `@xadmin-io/sdk/bundle`）。
-详见 `xadmin-client/packages/xadmin-sdk/README.md`「两个入口的定位」。
+**runtime 扩展不要直接引用自包含入口产物**（源码写 `@xadmin-io/sdk`，构建时外置、运行时由宿主 import map 提供；`xadmin-ext` 会拒绝 `@xadmin-io/sdk/bundle`，发布包安装用途仍是类型）。
+详见 `xadmin-client/packages/xadmin-sdk/README.md`「宿主内旧产物 / 自包含产物」章节。
 
 **runtime 扩展构建工具**：独立包 `@xadmin-io/cli`（`xadmin-client/packages/xadmin-cli/`，bin `xadmin-ext`，规范实现 `src/build-runtime-extension.mjs` + `src/lib/runtime-extension-manifest.mjs`）；
 宿主 `pnpm build:runtime-extension`（`scripts/build-runtime-extension.mjs`）兼容转发到该包，行为不变。
@@ -60,8 +60,9 @@ Python 风格控制字符转义），输出 `signature: {algorithm:"ed25519", ke
 产物校验与托管：`xadmin extension verify <built-dir>` / `xadmin extension install <built-dir> --dir <BASE_DIR>/extensions`
 （校验清单 / `files` SHA-256 / 签名策略后原子落位；`list` / `remove` 管理；`pack` 打 zip、`publish <built-dir> --url <host> --token <t>`
 上传到宿主 `/api/xadmin/extensions-admin/install`；详见 [CLI 参考](plugin-api-reference-cli.md)）。
-宿主前端「代码生成 → 扩展管理」抽屉（`src/views/system/codegen/components/ExtensionAdminPanel.vue` + `src/api/system/extensionAdmin.ts`）
-提供已安装扩展列表、zip 上传安装（可选 `force`）与移除，按 `list|install|remove:ExtensionAdmin` 权限门控，无需新增菜单 / 路由。
+宿主前端「插件管理 → 扩展管理」抽屉（`src/views/system/plugin/components/ExtensionAdminPanel.vue` + `src/api/system/extensionAdmin.ts`，
+页面菜单 `SystemPlugin`，路由 `/system/plugin/index`）
+提供已安装扩展列表、zip 上传安装（可选 `force`）与移除，按 `list|install|remove:ExtensionAdmin` 权限门控（父菜单 `SystemPlugin`）。
 安装 / 移除 / 刷新后抽屉联动运行时（`rescanRuntimeExtensions()` 重新扫描索引：新装的扩展在当前页面即生效，已不在索引中的扩展被卸载），
 并以「本页加载状态」列展示每个扩展在当前页面的加载结果（`getRuntimeExtensionLoadStates()`）；同步失败时提示刷新页面。
 `@xadmin-io/sdk` 发布链路：`pnpm publish:sdk`（默认 dry-run 预演；`--publish` 需 `NPM_TOKEN`/`NODE_AUTH_TOKEN`，token 不落日志；

@@ -106,7 +106,7 @@
 | `create:SystemFlower` | A | 文档外链类：同上（该点仅配对方法位存在，无前端交互） |
 | `enable:SystemTask` | A | 前端任务启停走批量端点（batch-enable / partialUpdate），单任务 enable 端点无前端交互 |
 | `syncRepoStatus:AiKnowledge` | A | 前端只调 sync-repo 触发同步，状态经列表刷新获得，status 查询端点无前端消费 |
-| `routes:SystemCodeGen` | A | 运行时插件只读路由表（`GET /api/xadmin/plugins/routes`）：供 CLI / 运维诊断使用，前端暂无独立调用位 |
+| `routes:SystemPlugin` | A | 运行时插件只读路由表（`GET /api/xadmin/plugins/routes`）：供 CLI / 运维诊断使用，前端暂无独立调用位 |
 | `update:SystemApprovalFlow` | B | 编辑兼容口径：前端 OR 检查 update/partialUpdate（两页编辑保存均走 partialUpdate，权限授予习惯不同，只认其一会让另一类角色看不到编辑入口），种子只授 partialUpdate |
 | `update:SystemApprovalRule` | B | 编辑兼容口径：同 SystemApprovalFlow |
 
@@ -125,3 +125,4 @@ hasAuth 校验不得回退删除。
 | `retrieve/partialUpdate:SettingWatermark` | 基本设置「水印设置」页签独立权限位，与 `SettingBasic` 两点同 path（`api/settings/basic$`）：读取仍为 OR 语义（任一点授权即可读全部设置字段；设置项非敏感值，读隔离需按角色分片元数据缓存，收益低）；写入时后端按提交字段校验所属权限码——水印前缀字段需 Watermark 码、其余字段需 Basic 码，越权字段返回 400；前端页签按 Watermark 码独立判权。存量自定义角色需显式勾选后水印页签才可见 |
 | `cancel/rerun:SystemTaskExecution` | 执行历史页取消/重跑按钮，走聚合端点 `/api/task/unified/{cancel,rerun}`；权限码归执行历史资源名（2026-10 由 `SystemTaskCenter` 改名，任务中心菜单已删除，pk 未变故存量授权自动延续） |
 | `SettingChannel` / `SettingAccountSecurity` | 设置页重组：渠道配置从 `SettingMessage` 拆到「通知渠道」，账号策略从 `SettingSecurity` 拆到「账号安全」；权限码不变，仅换父菜单。升级时 `post_upgrade` 按「旧页面 + 被迁移权限点」为自定义角色回填新页面授权（幂等，只增不删） |
+| `SystemPlugin` | 运行时插件/扩展管理从「代码生成」页（`SystemCodeGen`）拆出独立「插件管理」页（2026-12）：11 个权限点由 `*:SystemCodeGen` 改名 `*:SystemPlugin`，`list/install/remove:ExtensionAdmin` 换父菜单到新页面；权限码改名但 pk 未变，存量权限授权自动延续，旧页面不再能代表插件管理入口，升级时 `post_upgrade` 按「旧页面 + 任一被迁移权限点」为自定义角色回填新页面授权（幂等，只增不删） |

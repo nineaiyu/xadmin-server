@@ -472,7 +472,7 @@ class TestWorkerHardening:
         assert all(source != "/" for source, _dest in ro_binds)
         resolved_root = str(module_root.resolve())
         assert (resolved_root, resolved_root) in ro_binds
-        assert (str(WORKER_SCRIPT), str(WORKER_SCRIPT)) in ro_binds
+        assert (str(WORKER_SCRIPT.parent), str(WORKER_SCRIPT.parent)) in ro_binds
         assert str(sys.executable) in command
         # 不绑定宿主项目根 / 工作区根 / 整个 /etc
         project_root = Path.cwd().resolve()

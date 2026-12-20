@@ -228,7 +228,7 @@
 - **鉴权开关**：`XADMIN_RUNTIME_ROUTE_AUTH=0/false/no/off` 仅在 `DEBUG` 或 `XADMIN_DEV_MODE` 为真时生效；
   其余环境忽略该开关并输出一次告警（不再静默关闭全站插件路由鉴权）。
 - **只读路由表**：
-  - HTTP `GET /api/xadmin/plugins/routes`（权限点 `routes:SystemCodeGen`，挂在 `SystemCodeGen` 页面下），
+  - HTTP `GET /api/xadmin/plugins/routes`（权限点 `routes:SystemPlugin`，挂在 `SystemPlugin` 页面下），
     返回 `describe_runtime_routes()` 快照；
   - CLI `xadmin runtime routes [--json]`（服务实现 `xadmin_cli/runtime_routes.py`）；
   - 每条含 `pattern` / `methods` / `package_id` / `name` / `requires_auth` / `public` / `permission` / `metadata`。

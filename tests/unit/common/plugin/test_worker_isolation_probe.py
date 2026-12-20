@@ -199,3 +199,36 @@ def test_wrapper_probe_failure_falls_back_to_bwrap_when_available(monkeypatch, t
     assert status["configured"] == "wrapper"
     assert status["probed"] is False
     assert status["effective"] == "bwrap"
+
+
+def test_bwrap_binds_worker_sibling_modules(monkeypatch, tmp_path):
+    """bwrap 空根下 worker 以脚本模式导入的同目录模块必须被只读绑定（否则真实 worker 启动即失败）."""
+    import ast
+    from pathlib import Path
+
+    module_root = tmp_path / "pkg"
+    module_root.mkdir()
+    _patch_which(monkeypatch, True)
+    monkeypatch.setattr(lifecycle_worker_env, "_bwrap_probe", lambda path: True)
+    monkeypatch.delenv(WORKER_ISOLATION_ENV, raising=False)
+    command = _worker_command(module_root, "acme_siblings")
+    ro_binds = [(command[index + 1], command[index + 2]) for index, token in enumerate(command) if token == "--ro-bind"]
+
+    tree = ast.parse(WORKER_SCRIPT.read_text(encoding="utf-8"))
+    sibling_names: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.level > 0:
+            sibling_names.update(alias.name.split(".")[0] for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            sibling_names.add(node.module.split(".")[0])
+        elif isinstance(node, ast.Import):
+            sibling_names.update(alias.name.split(".")[0] for alias in node.names)
+    expected = {
+        WORKER_SCRIPT.parent / f"{name}.py" for name in sibling_names if (WORKER_SCRIPT.parent / f"{name}.py").is_file()
+    }
+    assert {path.name for path in expected} >= {"host_import_boundary.py", "lifecycle_worker_host.py"}
+    for path in expected:
+        text = str(path)
+        assert any(source == text or path.is_relative_to(Path(source)) for source, _dest in ro_binds), (
+            f"worker 依赖的同目录模块未绑定：{path}"
+        )

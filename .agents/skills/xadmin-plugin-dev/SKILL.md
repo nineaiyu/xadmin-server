@@ -154,7 +154,9 @@ python manage.py xadmin package create my-notes --dry-run           # 先看将�
   `effective=none` 属已记录事实，严格模式下第三方 `subprocess` 会被拒绝（`doctor --plugin <id>`
   报「插件隔离前提」阻断项）；部署前按环境已知事实满足其一：允许非特权 user namespace
   （Ubuntu 24.04 核对 `kernel.apparmor_restrict_unprivileged_userns` /
-  `kernel.unprivileged_userns_clone` 后复测）、配置经实测生效的 `XADMIN_PLUGIN_WORKER_WRAPPER`、
+  `kernel.unprivileged_userns_clone` 后复测）、安装器可选档 `./xadmin.sh config plugin-isolation 1`
+  （仅追加 `seccomp=unconfined + systempaths=unconfined`，无特权 / 无 cap_add；2026-12-20 非特权
+  `uid=1001` 实测 bwrap 7/7）、配置经实测生效的 `XADMIN_PLUGIN_WORKER_WRAPPER`、
   或管理员逐包 `xadmin package inprocess-opt-in <id>`（隔离更弱，不推荐作为默认）。不要把
   `--privileged` 或关闭 `XADMIN_PLUGIN_STRICT_SECURITY` 当默认方案，详见
   `docs/guide/plugin-distribution-and-ops.md`。

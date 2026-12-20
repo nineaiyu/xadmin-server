@@ -10,8 +10,8 @@
 - ``XADMIN_PLUGIN_WORKER_ISOLATION``：内置隔离模式，缺省 ``auto``（找到 bwrap 且实测能创建
   隔离命名空间才启用最小只读绑定隔离，找不到或不可用告警回退无隔离）；``off`` 显式关闭；
   ``bwrap`` 要求使用内置 bwrap；
-  内置 bwrap 以空根 ``tmpfs`` 起步，仅绑定系统必要路径、Python 运行时、worker 脚本、
-  插件目录与隔离数据目录，不绑定宿主根 / 项目目录 / 配置目录；
+  内置 bwrap 以空根 ``tmpfs`` 起步，仅绑定系统必要路径、Python 运行时、worker 脚本所在目录
+  （含同目录运行期支撑模块）、插件目录与隔离数据目录，不绑定宿主根 / 项目目录 / 配置目录；
 - ``XADMIN_PLUGIN_DATA_DIR`` / ``HOME`` / ``TMPDIR``：指向插件隔离数据目录
   （``XADMIN_PLUGIN_DATA_DIR_ROOT`` 或插件根同级的 ``.plugin-data/<package_id>``），
   目录创建失败仅告警，不阻断 worker 启动。
@@ -246,7 +246,8 @@ def _bwrap_wrapper(
         _append_ro_bind(wrapper, bound, Path(raw_path))
     for path in _python_runtime_paths():
         _append_ro_bind(wrapper, bound, path)
-    _append_ro_bind(wrapper, bound, Path(script_path) if script_path is not None else WORKER_SCRIPT)
+    script = Path(script_path) if script_path is not None else WORKER_SCRIPT
+    _append_ro_bind(wrapper, bound, script.parent)  # 绑定所在目录：脚本模式的同目录支撑模块需可见
     resolved_root: Path | None = None
     if module_root is not None:
         resolved_root = Path(module_root).resolve()

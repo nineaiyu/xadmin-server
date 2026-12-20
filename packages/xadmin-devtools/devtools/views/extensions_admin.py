@@ -9,7 +9,7 @@
 - ``POST /api/xadmin/extensions-admin/remove`` 移除指定版本或该 id 全部扩展。
 
 鉴权：走项目默认 DRF 权限链（``IsAuthenticated`` + 菜单权限点），权限点由
-``system/seeds/menu.json`` 手工维护在 ``SystemCodeGen`` 页面下（``api/xadmin/extensions-admin``
+``system/seeds/menu.json`` 手工维护在 ``SystemPlugin`` 页面下（``api/xadmin/extensions-admin``
 不在 ``PERMISSION_SHOW_PREFIX`` 的自动生成面内）；上传落盘到独立临时目录并随请求结束清理。
 """
 

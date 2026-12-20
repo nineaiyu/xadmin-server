@@ -8,6 +8,6 @@ DECLARATIONS = AppDeclarations(
     app="devtools",
     # api/xadmin/plugins/* 与 api/xadmin/extensions-admin/*：不在 PERMISSION_SHOW_PREFIX
     # （框架未纳入菜单生成面），权限点手工维护在 system/seeds/menu.json 的
-    # SystemCodeGen 页面下（口径同 message 的 api/chat/）
+    # SystemPlugin 页面下（口径同 message 的 api/chat/）
     audit_skip_prefixes=("api/xadmin/plugins", "api/xadmin/extensions-admin"),
 )
