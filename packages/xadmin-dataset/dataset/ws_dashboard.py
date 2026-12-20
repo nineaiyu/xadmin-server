@@ -19,11 +19,11 @@ from asgiref.sync import async_to_sync
 from channels.db import database_sync_to_async
 from django.utils.translation import gettext_lazy as _
 
+from common.core.ws.base import AsyncJsonWebsocket
 from common.utils import get_logger
 from dataset.dashboard_data import build_dashboard_data_payload, load_visible_dashboard
 from dataset.utils.push_throttle import claim_push, mark_pushed, push_due
-from message.ws.base import AsyncJsonWebsocket
-from message.ws.protocol import MessageAction
+from dataset.ws_protocol import DatasetAction
 
 logger = get_logger(__name__)
 
@@ -161,4 +161,4 @@ class DashboardDataNotify(AsyncJsonWebsocket):
         else:
             # 聚合成功才推进基准：失败帧的快速重试不被合并窗口吞掉
             self._last_built_at = time.monotonic()
-        await self.send_base_json(MessageAction.DASHBOARD_DATA.value, data=payload)
+        await self.send_base_json(DatasetAction.DASHBOARD_DATA.value, data=payload)

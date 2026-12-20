@@ -21,6 +21,7 @@ logger = get_logger(__name__)
 class FeiShu(ImBindingBackend):
     flavor = "feishu"
     is_enable_field_in_settings = "FEISHU_ENABLED"
+    requires_integrations = True
 
     @classmethod
     def get_credentials(cls) -> dict[str, Any]:

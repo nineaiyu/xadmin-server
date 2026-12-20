@@ -33,8 +33,12 @@ KINDS = frozenset({"official", "third-party"})
 MODULE_LEVELS = frozenset({"core", "standard", "optional"})
 FRONTEND_MODES = frozenset({"bundled", "runtime"})
 DATA_RETENTIONS = frozenset({"keep-on-disable", "purge-on-remove"})
-#: 官方装配语义枚举（非官方/legacy 清单保持 manual）
-ASSEMBLIES = frozenset({"core", "xadmin-apps", "demo-seed", "manual"})
+#: 官方装配语义枚举（非官方/legacy 清单保持 manual）：
+#: - core：默认装入 INSTALLED_APPS 核心段，不可摘除；
+#: - optional：默认装入核心段（与 core 同段同序），可经 PACKAGE_DISABLE 摘除（仅限 kind=official）；
+#: - xadmin-apps：仅经 XADMIN_APPS 接入；demo-seed：随 demo / DEBUG 条件装配；
+#: - manual：不参与装配
+ASSEMBLIES = frozenset({"core", "optional", "xadmin-apps", "demo-seed", "manual"})
 #: 官方 AppConfig 路径形态：<app>.apps.<Class>
 APP_CONFIG_PATTERN = re.compile(r"^[a-z][a-z0-9_]*\.apps\.[A-Za-z_][A-Za-z0-9_]*$")
 

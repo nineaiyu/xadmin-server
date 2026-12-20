@@ -8,6 +8,7 @@
 """
 
 import importlib.util
+import json
 import sys
 from pathlib import Path
 
@@ -912,3 +913,380 @@ class TestBroadExceptions:
         path = tmp_path / "baseline.json"
         broad.write_baseline(path, {"app/a.py": 2})
         assert broad.load_baseline(path) == {"app/a.py": 2}
+
+
+# ---------------------------------------------------------------------------
+# check_package_boundaries.py
+# ---------------------------------------------------------------------------
+
+BOUNDARY_BASELINE = "scripts/package_boundary_baseline.json"
+#: 包可用性守卫的规范导入（守卫函数只能来自该读取口）
+GUARD_IMPORT = "from common.core.package.availability import is_package_enabled\n"
+
+
+@pytest.fixture
+def cpb(tmp_path, monkeypatch):
+    """加载包边界门禁并把仓库根 / 基线文件指向 tmp 迷你仓库（基线文件由用例按需写入）。"""
+    module = load_gate("cpb_gate_under_test", "check_package_boundaries")
+    monkeypatch.setattr(module, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(module, "BASELINE_PATH", tmp_path / BOUNDARY_BASELINE)
+    return module
+
+
+def write_package(root: Path, app: str, *, assembly: str = "core", modules=(), app_configs=None, dist=None) -> str:
+    """在迷你仓库里落一个官方包（apps.py + xadmin.json）；dist 非空时放 packages/<dist>/<app>/，返回包目录相对路径。"""
+    base = f"packages/{dist}/{app}" if dist else app
+    write(root, f"{base}/apps.py", "")
+    manifest = {
+        "schemaVersion": 2,
+        "id": app,
+        "kind": "official",
+        "backend": {
+            "apps": [app],
+            "appConfigs": [f"{app}.apps.Config"] if app_configs is None else app_configs,
+            "assembly": assembly,
+        },
+        "modules": list(modules),
+    }
+    write(root, f"{base}/xadmin.json", json.dumps(manifest, ensure_ascii=False))
+    return base
+
+
+def write_boundary_baseline(root: Path, entries=()) -> None:
+    write(root, BOUNDARY_BASELINE, json.dumps({"entries": list(entries)}, ensure_ascii=False))
+
+
+def mini_repo(root: Path) -> None:
+    """默认迷你仓库：alpha（根目录 core）/ beta（packages 布局 core）/ gamma（packages 布局 optional）+ 三处固定内核根。"""
+    for fixed in ("server", "ops", "packages/xadmin-common/common"):
+        write(root, f"{fixed}/__init__.py", "")
+    write_package(root, "alpha", modules=[{"id": "core_a", "level": "core", "depends": []}])
+    write_package(root, "beta", dist="xadmin-beta", modules=[{"id": "core_b", "level": "core", "depends": ["core_a"]}])
+    write_package(
+        root,
+        "gamma",
+        assembly="optional",
+        dist="xadmin-gamma",
+        modules=[{"id": "g_opt", "level": "optional", "depends": []}],
+    )
+
+
+def _hits(items):
+    return sorted((item.file, item.line) for item in items)
+
+
+class TestPackageBoundaries:
+    """包边界门禁自测：可摘包的内核侧模块级 import / 守卫例外 / 内核依赖 / 放行前置 / 基线只减不增。"""
+
+    def test_kernel_module_level_import_of_optional_package_is_violation(self, cpb, tmp_path):
+        """固定三处内核代码根与常驻官方 app 里的模块级 import 全部命中，带行号与被 import 包。"""
+        mini_repo(tmp_path)
+        write(tmp_path, "packages/xadmin-common/common/x.py", "import os\nfrom gamma.tasks import run\n")
+        write(tmp_path, "server/settings/x.py", "import gamma\n")
+        write(tmp_path, "ops/x.py", "from gamma import helper\n")
+        write(tmp_path, "alpha/views.py", "import gamma.tasks as tasks\n")
+
+        result = cpb.scan(tmp_path)
+
+        assert result.optional_ids == ("gamma",)
+        assert _hits(result.violations) == [
+            ("alpha/views.py", 1),
+            ("ops/x.py", 1),
+            ("packages/xadmin-common/common/x.py", 2),
+            ("server/settings/x.py", 1),
+        ]
+        assert {item.kind for item in result.violations} == {cpb.KERNEL_IMPORT}
+        assert {item.package for item in result.violations} == {"gamma"}
+
+    def test_class_body_import_counts_and_function_import_is_observation(self, cpb, tmp_path):
+        mini_repo(tmp_path)
+        write(
+            tmp_path,
+            "server/x.py",
+            "class A:\n    from gamma import helper\n\n\ndef f():\n    import gamma\n    return gamma\n",
+        )
+
+        result = cpb.scan(tmp_path)
+
+        assert _hits(result.violations) == [("server/x.py", 2)]  # 类体在导入期执行
+        assert _hits(result.lazy_imports) == [("server/x.py", 6)]  # 函数内惰性：只观察
+
+    def test_optional_package_importing_itself_is_not_counted(self, cpb, tmp_path):
+        mini_repo(tmp_path)
+        write(tmp_path, "packages/xadmin-gamma/gamma/views.py", "from gamma.models import X\nimport gamma.tasks\n")
+
+        result = cpb.scan(tmp_path)
+
+        assert result.violations == [] and result.lazy_imports == [] and result.guarded_imports == []
+
+    def test_imports_between_core_packages_are_not_counted(self, cpb, tmp_path):
+        mini_repo(tmp_path)
+        write(tmp_path, "alpha/views.py", "from beta.models import B\n")
+
+        result = cpb.scan(tmp_path)
+
+        assert result.violations == [] and result.lazy_imports == []
+
+    def test_type_checking_block_is_ignored(self, cpb, tmp_path):
+        mini_repo(tmp_path)
+        write(
+            tmp_path,
+            "server/x.py",
+            "from typing import TYPE_CHECKING\n\nif TYPE_CHECKING:\n    from gamma.models import G\n\n\ndef f(g: G) -> None:\n    return None\n",
+        )
+
+        result = cpb.scan(tmp_path)
+
+        assert result.violations == [] and result.lazy_imports == []
+
+    def test_excluded_files_are_not_scanned(self, cpb, tmp_path):
+        mini_repo(tmp_path)
+        write(tmp_path, "alpha/migrations/0001.py", "from gamma.models import G\n")
+        write(tmp_path, "alpha/tests/test_x.py", "from gamma.models import G\n")
+        write(tmp_path, "server/test_helper.py", "from gamma.models import G\n")
+
+        assert cpb.scan(tmp_path).violations == []
+
+    def test_non_resident_packages_are_neither_kernel_roots_nor_scanned(self, cpb, tmp_path):
+        """xadmin-apps / demo-seed 这类非常驻包不保证在场：不算内核代码根，其 import 由清单 requires 守护。"""
+        mini_repo(tmp_path)
+        write_package(tmp_path, "demo", assembly="xadmin-apps")
+        write(tmp_path, "demo/views.py", "from gamma.models import G\n")
+
+        result = cpb.scan(tmp_path)
+
+        assert set(result.kernel_roots) == {
+            "ops",
+            "server",
+            "alpha",
+            "packages/xadmin-beta/beta",
+            "packages/xadmin-common/common",
+        }
+        assert result.violations == []
+
+    @pytest.mark.parametrize(
+        ("imports", "guard"),
+        [
+            (GUARD_IMPORT, "is_package_enabled"),
+            ("from common.core.package import is_package_enabled as enabled\n", "enabled"),
+            ("from common.core.package import availability\n", "availability.is_package_enabled"),
+            ("import common.core.package.availability as availability\n", "availability.is_package_enabled"),
+            ("import common.core.package.availability\n", "common.core.package.availability.is_package_enabled"),
+        ],
+    )
+    def test_guarded_import_with_matching_package_passes(self, cpb, tmp_path, imports, guard):
+        """守卫式 import：函数外 if is_package_enabled("<包 id>") 包住同包 import → 不违例、不进观察项。"""
+        mini_repo(tmp_path)
+        write(tmp_path, "server/urls.py", f"{imports}if {guard}('gamma'):\n    from gamma.urls import urlpatterns\n")
+
+        result = cpb.scan(tmp_path)
+
+        assert result.violations == [] and result.lazy_imports == []
+        assert _hits(result.guarded_imports) == [("server/urls.py", 3)]
+
+    def test_guard_covers_imports_nested_in_inner_blocks(self, cpb, tmp_path):
+        mini_repo(tmp_path)
+        write(
+            tmp_path,
+            "server/urls.py",
+            f"{GUARD_IMPORT}if is_package_enabled('gamma'):\n    if DEBUG:\n        from gamma import helper\n"
+            "    try:\n        import gamma.tasks\n    except ImportError:\n        pass\n",
+        )
+
+        result = cpb.scan(tmp_path)
+
+        assert result.violations == []
+        assert _hits(result.guarded_imports) == [("server/urls.py", 4), ("server/urls.py", 6)]
+
+    def test_guard_with_mismatched_package_is_violation(self, cpb, tmp_path):
+        mini_repo(tmp_path)
+        write(
+            tmp_path,
+            "server/urls.py",
+            f"{GUARD_IMPORT}if is_package_enabled('alpha'):\n    from gamma.urls import urlpatterns\n",
+        )
+
+        result = cpb.scan(tmp_path)
+
+        assert _hits(result.violations) == [("server/urls.py", 3)]
+        assert result.guarded_imports == []
+
+    def test_guard_inside_function_does_not_cover_module_level_import(self, cpb, tmp_path):
+        mini_repo(tmp_path)
+        write(
+            tmp_path,
+            "server/x.py",
+            f"{GUARD_IMPORT}def setup():\n    if is_package_enabled('gamma'):\n        from gamma.urls import urlpatterns\n"
+            "from gamma.tasks import run\n",
+        )
+
+        result = cpb.scan(tmp_path)
+
+        assert _hits(result.violations) == [("server/x.py", 5)]
+        assert _hits(result.lazy_imports) == [("server/x.py", 4)]
+        assert result.guarded_imports == []
+
+    @pytest.mark.parametrize(
+        "source",
+        [
+            f"{GUARD_IMPORT}if not is_package_enabled('gamma'):\n    from gamma import x\n",
+            f"{GUARD_IMPORT}if is_package_enabled('gamma') and DEBUG:\n    from gamma import x\n",
+            f"{GUARD_IMPORT}if is_package_enabled(name):\n    from gamma import x\n",
+            "def is_package_enabled(package_id):\n    return True\n\n\nif is_package_enabled('gamma'):\n    from gamma import x\n",
+            "from other.module import is_package_enabled\n\n\nif is_package_enabled('gamma'):\n    from gamma import x\n",
+            f"{GUARD_IMPORT}if is_package_enabled('gamma'):\n    pass\nelse:\n    from gamma import x\n",
+        ],
+    )
+    def test_non_guard_conditions_do_not_excuse_import(self, cpb, tmp_path, source):
+        """只认守卫来源函数的纯调用：not / 布尔组合 / 变量参数 / 同名外来函数 / else 分支都不豁免。"""
+        mini_repo(tmp_path)
+        write(tmp_path, "server/x.py", source)
+
+        result = cpb.scan(tmp_path)
+
+        assert [(item.kind, item.package) for item in result.violations] == [(cpb.KERNEL_IMPORT, "gamma")]
+        assert result.guarded_imports == []
+
+    def test_core_module_depending_on_optional_module_is_violation(self, cpb, tmp_path):
+        mini_repo(tmp_path)
+        write_package(
+            tmp_path,
+            "alpha",
+            modules=[
+                {"id": "core_a", "level": "core", "depends": ["g_opt", "core_rbac"]},
+                {"id": "opt_a", "level": "optional", "depends": ["g_opt"]},
+            ],
+        )
+
+        result = cpb.scan(tmp_path)
+
+        depends = [item for item in result.violations if item.kind == cpb.CORE_DEPENDS]
+        assert [(item.file, item.package) for item in depends] == [("alpha/xadmin.json", "gamma")]
+        assert "core_a" in depends[0].message and "g_opt" in depends[0].message
+
+    def test_optional_package_without_valid_app_configs_is_violation(self, cpb, tmp_path):
+        """放行前置：appConfigs 为空 / 形态非法都拦在门禁，不得等到摘包后装配期才暴露。"""
+        mini_repo(tmp_path)
+        write_package(tmp_path, "delta", assembly="optional", app_configs=[])
+        write_package(tmp_path, "epsilon", assembly="optional", app_configs=["epsilon.apps"])
+
+        result = cpb.scan(tmp_path)
+
+        assert {(item.kind, item.file, item.package) for item in result.violations} == {
+            (cpb.APP_CONFIGS, "delta/xadmin.json", "delta"),
+            (cpb.APP_CONFIGS, "epsilon/xadmin.json", "epsilon"),
+        }
+        assert any("为空" in item.message for item in result.violations)
+        assert any("数量" in item.message for item in result.violations)
+        assert any("含非法项" in item.message for item in result.violations)
+
+    def test_unparseable_manifest_exits_2(self, cpb, tmp_path, capsys):
+        mini_repo(tmp_path)
+        write(tmp_path, "alpha/xadmin.json", "{not json")
+        write_boundary_baseline(tmp_path)
+
+        assert cpb.main([]) == 2
+        assert "包边界门禁失败：官方清单或内核源码不可解析" in capsys.readouterr().out
+
+    def test_baseline_entry_excuses_and_vanished_entry_is_hinted(self, cpb, tmp_path, capsys):
+        mini_repo(tmp_path)
+        write(tmp_path, "server/x.py", "from gamma.tasks import run\n")
+        write_boundary_baseline(tmp_path)
+        assert cpb.main([]) == 1
+        assert "包边界门禁失败：1 处违例" in capsys.readouterr().out
+
+        write_boundary_baseline(tmp_path, [{"file": "server/x.py", "module": "gamma", "reason": "迁移期存量"}])
+        assert cpb.main([]) == 0
+        assert "包边界门禁通过" in capsys.readouterr().out
+
+        # 基线条目对应的 import 已移除：放行并提示收缩（只减不增）
+        write(tmp_path, "server/x.py", "from alpha.services import thing\n")
+        assert cpb.main([]) == 0
+        assert "1 个基线条目已消失" in capsys.readouterr().out
+
+    def test_baseline_does_not_excuse_declared_rules(self, cpb, tmp_path, capsys):
+        """基线只豁免规则 1：内核依赖与放行前置违例即使登记了同名条目也失败。"""
+        mini_repo(tmp_path)
+        write_package(tmp_path, "alpha", modules=[{"id": "core_a", "level": "core", "depends": ["g_opt"]}])
+        write_boundary_baseline(tmp_path, [{"file": "alpha/xadmin.json", "module": "gamma", "reason": "不应生效"}])
+
+        assert cpb.main([]) == 1
+        assert "包边界门禁失败：1 处违例" in capsys.readouterr().out
+
+    def test_report_mode_never_fails(self, cpb, tmp_path, capsys):
+        mini_repo(tmp_path)
+        write(tmp_path, "server/x.py", "from gamma.tasks import run\n")
+
+        assert cpb.main(["--report"]) == 0
+        assert "包边界门禁失败：1 处违例" in capsys.readouterr().out
+
+    def test_missing_baseline_fails_gate_but_not_report(self, cpb, tmp_path, capsys):
+        mini_repo(tmp_path)
+        write(tmp_path, "server/x.py", "import os\n")
+
+        assert cpb.main([]) == 1
+        assert "包边界基线校验失败" in capsys.readouterr().out
+        assert cpb.main(["--report"]) == 0
+        assert "[report] 基线不可用" in capsys.readouterr().out
+
+    def test_passes_when_optional_set_is_empty(self, cpb, tmp_path, capsys):
+        """没有可摘包时门禁恒通过：对非官方包 / 三方库的 import 不在管辖面内。"""
+        write_package(tmp_path, "alpha")
+        write(tmp_path, "server/x.py", "import requests\nfrom third_party.sdk import Client\n")
+        write_boundary_baseline(tmp_path)
+
+        result = cpb.scan(tmp_path)
+
+        assert result.optional_ids == () and result.violations == []
+        assert cpb.main([]) == 0
+        assert "包边界门禁通过" in capsys.readouterr().out
+
+    def test_third_party_manifest_is_not_official(self, cpb, tmp_path):
+        write(tmp_path, "vendor/apps.py", "")
+        write(tmp_path, "vendor/xadmin.json", json.dumps({"schemaVersion": 2, "id": "vendor", "kind": "third-party"}))
+        write(tmp_path, "legacy/apps.py", "")
+        write(
+            tmp_path,
+            "legacy/xadmin.json",
+            json.dumps({"schemaVersion": 2, "id": "legacy", "backend": {"assembly": "optional"}}),
+        )
+
+        assert cpb.load_official_packages(tmp_path) == ()
+
+    def test_module_level_include_of_optional_package_is_violation(self, cpb, tmp_path):
+        """URLConf 字符串挂载 include("<可摘包>...") 与模块级 import 同等处理（摘除即加载失败）。"""
+        mini_repo(tmp_path)
+        write(
+            tmp_path,
+            "server/urls.py",
+            'from django.urls import include, re_path\n\nurlpatterns = [re_path("^api/g/", include("gamma.urls"))]\n',
+        )
+
+        result = cpb.scan(tmp_path)
+
+        assert [(item.file, item.line, item.package) for item in result.violations] == [("server/urls.py", 3, "gamma")]
+        assert 'include("gamma…")' in result.violations[0].message
+        assert result.violations[0].kind == cpb.KERNEL_IMPORT
+
+    def test_guarded_include_with_matching_package_passes(self, cpb, tmp_path):
+        mini_repo(tmp_path)
+        write(
+            tmp_path,
+            "server/urls.py",
+            f"{GUARD_IMPORT}from django.urls import include, re_path\n\nurlpatterns = []\n"
+            'if is_package_enabled("gamma"):\n    urlpatterns.append(re_path("^api/g/", include("gamma.urls")))\n',
+        )
+
+        result = cpb.scan(tmp_path)
+
+        assert result.violations == [] and result.lazy_imports == []
+        assert _hits(result.guarded_imports) == [("server/urls.py", 6)]
+
+    def test_scan_face_covers_kernel_roots_and_resident_apps(self):
+        """真实仓库：固定三处 + 常驻官方 app 进内核代码根；非常驻 / 可摘包不在其列。"""
+        module = load_gate("cpb_gate_scan_face", "check_package_boundaries")
+        packages = module.load_official_packages()
+        roots = module.kernel_roots(module.REPO_ROOT, packages)
+
+        assert {"packages/xadmin-common/common", "server", "ops", "system"} <= set(roots)
+        assert not {"demo", "demo_seed", "integrations", "packages/xadmin-open-platform/open_platform"} & set(roots)

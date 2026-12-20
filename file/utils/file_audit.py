@@ -18,9 +18,21 @@ from typing import Any
 from django.conf import settings
 from django.utils.translation import gettext_lazy as _
 
+from common.core.package.availability import is_package_enabled
 from common.utils import get_logger
 
 logger = get_logger(__name__)
+
+
+def _user_display(user: Any) -> str:
+    """用户显示名：审批包可用时复用其契约门面，被摘除时回落内核显示名 API。"""
+    if is_package_enabled("approval"):
+        from approval.contracts import user_display as approval_user_display
+
+        return approval_user_display(user)
+    from common.utils.display import user_label
+
+    return user_label(user)
 
 
 def log_file_access(
@@ -37,7 +49,6 @@ def log_file_access(
     from file.models import FileAccessLog
 
     try:
-        from approval.contracts import user_display
         from common.utils.request import get_request_ip
 
         ip = get_request_ip(request) if request is not None else ""
@@ -45,7 +56,7 @@ def log_file_access(
             file=upload,
             filename=(filename or getattr(upload, "filename", "") or "")[:255],
             user=user if getattr(user, "pk", None) else None,
-            user_display=user_display(user) if getattr(user, "pk", None) else "",
+            user_display=_user_display(user) if getattr(user, "pk", None) else "",
             action=action,
             ipaddress=ip or "",
             result=bool(result),

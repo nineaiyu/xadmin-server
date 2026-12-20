@@ -23,9 +23,9 @@ from typing import Any
 
 from channels.db import database_sync_to_async
 
+from common.core.ws.base import AsyncJsonWebsocket
+from common.core.ws.protocol import CoreAction
 from common.utils import get_logger
-from message.ws.base import AsyncJsonWebsocket
-from message.ws.protocol import MessageAction
 from system.services.monitor import metrics
 
 logger = get_logger(__name__)
@@ -101,11 +101,11 @@ class MonitorNotify(AsyncJsonWebsocket):
             while not self.disconnected:
                 # live 轻量（psutil 纯 CPU 计算，无 IO），可直接在事件循环执行
                 await self.send_base_json(
-                    MessageAction.MONITOR.value,
+                    CoreAction.MONITOR.value,
                     {"section": "live", "live": metrics.collect_live_metrics()},
                 )
                 if tick % PANEL_PUSH_EVERY == 0:
-                    await self.send_base_json(MessageAction.MONITOR.value, await _collect_panel())
+                    await self.send_base_json(CoreAction.MONITOR.value, await _collect_panel())
                 tick += 1
                 await asyncio.sleep(LIVE_PUSH_INTERVAL)
         except asyncio.CancelledError:

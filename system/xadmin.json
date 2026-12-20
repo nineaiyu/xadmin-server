@@ -119,8 +119,6 @@
       "name": "全局搜索",
       "level": "optional",
       "depends": [
-        "approval",
-        "approval_flow",
         "core_file",
         "core_log",
         "core_rbac"

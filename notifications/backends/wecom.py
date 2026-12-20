@@ -21,6 +21,7 @@ logger = get_logger(__name__)
 class WeCom(ImBindingBackend):
     flavor = "wecom"
     is_enable_field_in_settings = "WECOM_ENABLED"
+    requires_integrations = True
 
     @classmethod
     def get_credentials(cls) -> dict[str, Any]:

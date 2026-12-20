@@ -4,7 +4,8 @@
 
 跨 app 消费开放平台能力统一经此导入：应用凭据签发与校验、OAuth 协议引擎、
 令牌签发与 Webhook 投递/事件目录。实现落在 ``open_platform.services`` 与
-``open_platform.webhook_tasks``；本模块只做 PEP 562 惰性同源再导出
+``open_platform.webhook_tasks``（``new_token_secret`` / ``PAT_TOKEN_PREFIX`` 归属
+内核 :mod:`common.core.auth`）；本模块只做 PEP 562 惰性同源再导出
 （对象 ``is`` 恒等，不复制实现，顶层零业务 import）。
 """
 
@@ -85,7 +86,7 @@ _LAZY_EXPORTS = {
     "application_token_expires_at": "open_platform.services.token_issue",
     "issue_access_token": "open_platform.services.token_issue",
     "issue_application_token": "open_platform.services.token_issue",
-    "new_token_secret": "open_platform.services.token_issue",
+    "new_token_secret": "common.core.auth",
     "revoke_application_tokens": "open_platform.services.token_issue",
     "AUTH_CODE_TTL_SECONDS": "open_platform.services.open_oauth",
     "CODE_CACHE_KEY": "open_platform.services.open_oauth",
@@ -129,6 +130,7 @@ _LAZY_EXPORTS = {
 
 
 if TYPE_CHECKING:
+    from common.core.auth import new_token_secret as new_token_secret
     from open_platform.services.open_oauth import (
         AUTH_CODE_TTL_SECONDS as AUTH_CODE_TTL_SECONDS,
     )
@@ -230,9 +232,6 @@ if TYPE_CHECKING:
     )
     from open_platform.services.token_issue import (
         issue_application_token as issue_application_token,
-    )
-    from open_platform.services.token_issue import (
-        new_token_secret as new_token_secret,
     )
     from open_platform.services.token_issue import (
         revoke_application_tokens as revoke_application_tokens,

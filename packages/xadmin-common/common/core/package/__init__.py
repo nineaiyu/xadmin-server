@@ -6,6 +6,7 @@ from .assembly import (
     ASSEMBLY_CORE,
     ASSEMBLY_DEMO_SEED,
     ASSEMBLY_MANUAL,
+    ASSEMBLY_OPTIONAL,
     ASSEMBLY_XADMIN_APPS,
     OFFICIAL_PACKAGE_IDS,
     InstalledAppsAssembly,
@@ -13,6 +14,7 @@ from .assembly import (
     load_official_packages,
     official_manifest_files,
 )
+from .availability import disabled_package_ids, is_package_enabled
 from .compat import v2_manifest_path
 from .contracts import (
     ContractEntry,
@@ -100,6 +102,7 @@ __all__ = [
     "ASSEMBLY_CORE",
     "ASSEMBLY_DEMO_SEED",
     "ASSEMBLY_MANUAL",
+    "ASSEMBLY_OPTIONAL",
     "ASSEMBLY_XADMIN_APPS",
     "InstalledAppsAssembly",
     "MANIFEST_FILENAME",
@@ -142,6 +145,7 @@ __all__ = [
     "clear_package_locale_cache",
     "default_trust_resolver",
     "diagnose_setting_key_mappings",
+    "disabled_package_ids",
     "discover_package_records",
     "discover_package_records_with_problems",
     "find_package_settings_schema",
@@ -149,6 +153,7 @@ __all__ = [
     "host_version",
     "is_valid_permission_name",
     "is_valid_declared_permission_name",
+    "is_package_enabled",
     "known_package_config_keys",
     "list_package_settings_schemas",
     "load_official_packages",

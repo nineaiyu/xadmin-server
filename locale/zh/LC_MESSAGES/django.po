@@ -14884,3 +14884,17 @@ msgstr "上传的归档超过大小上限"
 #: packages/xadmin-devtools/devtools/views/plugin_runtime_upload.py:2
 msgid "The uploaded archive is empty"
 msgstr "上传的归档为空"
+
+#: settings/services.py:1
+msgid "SMS service component is not installed"
+msgstr "短信服务组件未安装"
+
+#: settings/views/notify_im.py:1
+msgid "IM notification service component is not installed"
+msgstr "IM 通知服务组件未安装"
+
+msgid "Dataset capability is unavailable"
+msgstr "数据集能力不可用"
+
+msgid "AI capability is unavailable"
+msgstr "AI 能力不可用"

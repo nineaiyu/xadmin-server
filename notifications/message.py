@@ -4,8 +4,8 @@ from django.db import transaction
 from django.db.models import QuerySet
 
 from common.core.config import batch_user_config
+from common.core.ws.presence import get_online_users
 from common.utils import get_logger
-from message.ws.utils import get_online_users
 from notifications.serializers.message import NoticeMessageSerializer
 from notifications.tasks import json_safe, push_messages_job
 

@@ -93,7 +93,8 @@ def rotate_model_field(name: str, user: Any = None) -> dict[str, Any]:
     返回 ``{ok, action, detail, count}``。
     """
     from django.apps import apps
-    from open_platform.contracts import encrypt_secret
+
+    from common.base.crypto import signer
 
     name = str(name or "").strip()
     meta = MODEL_CREDENTIAL_FIELDS.get(name)
@@ -111,7 +112,7 @@ def rotate_model_field(name: str, user: Any = None) -> dict[str, Any]:
     # 「一部分行已换新密钥、一部分还是旧密钥」的半轮换状态——对端验签会全量失败
     with transaction.atomic():
         for row in queryset:
-            setattr(row, field, encrypt_secret(_model_secret_plaintext(name)))
+            setattr(row, field, signer.encrypt(_model_secret_plaintext(name)).decode("utf-8"))
             row.save(update_fields=[field, "updated_time"])
             count += 1
     if count == 0:

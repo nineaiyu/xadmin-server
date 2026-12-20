@@ -43,7 +43,7 @@ def _official_packages() -> tuple[PackageManifest, ...]:
         raise ImproperlyConfigured(f"官方包清单不可用（{exc.code}）：{exc}") from exc
 
 
-def build_installed_apps(xadmin_apps: list[str]) -> list[str]:
+def build_installed_apps(xadmin_apps: list[str], disabled_packages: list[str] | None = None) -> list[str]:
     """INSTALLED_APPS 装配（由 ``PROJECT_DIR/*/xadmin.json`` 官方清单驱动）。
 
     官方装配语义见 ``common/core/package/assembly.py``：
@@ -57,6 +57,10 @@ def build_installed_apps(xadmin_apps: list[str]) -> list[str]:
       非 PG 后端下 app 仅注册检查与 lookups、不产生任何 DDL（建索引迁移 0010 有
       vendor 守卫）；若条件化，显式使用 mysql/sqlite3 的部署会踩同样的 E005。
     - daphne 仅在 DEBUG/DEBUG_DEV 下插入（websocket 支持）。
+
+    ``disabled_packages`` 即 ``PACKAGE_DISABLE``：摘除 ``backend.assembly=optional`` 的官方包，
+    缺省 / 空名单时装配结果与不传完全一致。名单非法（未知包 / 非 optional / 被已装配包依赖）
+    时 ``ImproperlyConfigured`` 原样抛出——settings 导入期 fail-fast，不降级启动。
     """
     # 演示种子命令（seed_demo_* 家族）条件注册：XADMIN_APPS 含 demo（"demo" 与
     # "demo.apps.DemoConfig" 两种写法按点号首段判定）或 DEBUG/DEBUG_DEV 时，把
@@ -68,12 +72,18 @@ def build_installed_apps(xadmin_apps: list[str]) -> list[str]:
         debug=CONFIG.DEBUG,
         debug_dev=CONFIG.DEBUG_DEV,
         auto_demo_seed=auto_demo_seed,
+        disabled_packages=disabled_packages,
     )
     if assembly.demo_seed_source == "debug":
         logger.info(
             "DEBUG/DEBUG_DEV 触发 demo-seed 隐式装配（package=%s；设置 %s=0 可关闭）",
             "demo_seed",
             AUTO_DEMO_SEED_ENV,
+        )
+    if assembly.disabled_package_ids:
+        logger.info(
+            "PACKAGE_DISABLE 摘除官方包：%s（不进 INSTALLED_APPS，其模块按停用处理）",
+            "、".join(assembly.disabled_package_ids),
         )
     apps = [
         "django.contrib.admin",

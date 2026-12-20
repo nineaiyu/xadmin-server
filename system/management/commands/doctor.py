@@ -32,6 +32,7 @@ from typing import Any
 from django.conf import settings
 from django.core.management.base import BaseCommand
 
+from common.core.package.availability import is_package_enabled
 from system.utils.platform.capacity_doctor import report_table_capacity
 from system.utils.platform.captcha_doctor import captcha_risk_findings
 from system.utils.platform.ops_doctor import (
@@ -393,6 +394,8 @@ class Command(BaseCommand):
         - 声明式动作 path / 内置动作权限点路径无法 resolve：失败（工具目录会指向
           不存在的端点，执行端静默降级为「动作不可用」）。
         """
+        if not is_package_enabled("ai"):
+            return self._report(PASS, "AI 动作声明", "AI 包已摘除，跳过（能力不可用）")
         from django.urls import Resolver404, resolve
 
         from ai.contracts import PATH_PLACEHOLDER, action_specs, build_action_url

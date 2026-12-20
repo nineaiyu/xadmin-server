@@ -18,6 +18,7 @@ from typing import Any
 from django.conf import settings
 from django.utils.translation import gettext_lazy as _
 
+from common.core.package.availability import is_package_enabled
 from common.utils.ai_parse import extract_json_object
 from devtools.services.codegen.fields import (
     FIELD_CLASS_OPTIONS,
@@ -161,6 +162,8 @@ def parse_draft(raw: str, plan: dict[str, Any]) -> dict[str, Any]:
 
 def generate_ai_draft(user: Any, label: str, description: str) -> dict[str, Any]:
     """自然语言 → 字段覆盖草案（开关 + 配额 + 配置三闸；用量记账 feature=codegen）。"""
+    if not is_package_enabled("ai"):
+        raise CodegenError(str(_("AI capability is unavailable")))
     if not draft_enabled():
         raise CodegenError(str(_("AI field draft is disabled (enable it on the AI settings page)")))
     text = description.strip()

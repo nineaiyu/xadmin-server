@@ -80,7 +80,7 @@
     "appConfigs": [
       "integrations.apps.IntegrationsConfig"
     ],
-    "assembly": "core",
+    "assembly": "optional",
     "order": 140
   },
   "frontend": {

@@ -51,6 +51,11 @@ jobs:
         # 跨 app 服务/工具/适配器 SDK 顶层依赖只减不增：基线外新条目或计数增长即失败
         run: python scripts/check_package_dependencies.py
 
+      - name: Check package boundaries
+        # 可摘除（optional）官方包放行前的内核边界：内核代码不得在模块级依赖可摘包；
+        # 基线外新违例即失败（纯标准库脚本，直接用 python）
+        run: python scripts/check_package_boundaries.py
+
   i18n-catalog:
     name: i18n catalog gate
     runs-on: ubuntu-latest

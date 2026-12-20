@@ -6,6 +6,7 @@
 # date : 6/2/2023
 import functools
 import hashlib
+import secrets
 from typing import Any, cast
 from urllib.parse import urlsplit
 
@@ -74,6 +75,21 @@ def hash_pat_token(raw_token: str) -> str:
     循环依赖只能在文件底部 import」的写法。
     """
     return hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
+
+
+#: 个人访问令牌前缀（认证链的历史口径，``Authorization: Pat <token>``）
+PAT_TOKEN_PREFIX = "pat"
+
+
+def new_token_secret(prefix: str = PAT_TOKEN_PREFIX) -> tuple[str, str, str]:
+    """生成 (明文 token, 落库哈希, 展示前缀) 三元组。
+
+    个人访问令牌属内核身份能力（不随开放平台包摘除）：明文 = 前缀 + 32 字节 URL 安全
+    随机串（历史口径）；哈希 = sha256（:func:`hash_pat_token`，认证链同口径）；展示前缀
+    = 明文前 12 字符（列表页脱敏展示）。开放平台应用 / OAuth 凭证沿用同一签发口径。
+    """
+    raw_token = f"{prefix}_{secrets.token_urlsafe(32)}"
+    return raw_token, hash_pat_token(raw_token), raw_token[:12]
 
 
 def check_api_application_quota(application: Any) -> None:

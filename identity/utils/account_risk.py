@@ -22,6 +22,7 @@ from django.db.models import Q
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 
+from common.core.package.availability import is_package_enabled
 from common.utils import get_logger
 from settings.contracts import is_password_expired
 
@@ -196,6 +197,17 @@ def _existing_risk_rows(current: Any) -> Any:
     return {(row.user_id, row.risk_type): row for row in rows}
 
 
+def _user_display(user: Any) -> str:
+    """用户显示名：审批包可用时复用其契约门面，被摘除时回落内核显示名 API。"""
+    if is_package_enabled("approval"):
+        from approval.contracts import user_display
+
+        return user_display(user)
+    from common.utils.display import user_label
+
+    return user_label(user)
+
+
 def _classify_risk_rows(current: Any, existing: Any, now: Any) -> tuple[list[Any], list[Any], list[Any]]:
     """本次巡检结果 vs 既有行，按状态分流：新建 / 刷新 / 复活（判定顺序与阈值不变）。
 
@@ -204,7 +216,6 @@ def _classify_risk_rows(current: Any, existing: Any, now: Any) -> tuple[list[Any
     - RESOLVED → 复活（风险复现需再处理），清空处置人与留痕；
     - 其余（PENDING）→ 刷新等级与明细。
     """
-    from approval.contracts import user_display
     from identity.models import AccountRisk
 
     to_create, refreshed, revived = [], [], []
@@ -218,7 +229,7 @@ def _classify_risk_rows(current: Any, existing: Any, now: Any) -> tuple[list[Any
                     risk_type=risk_type,
                     level=item["level"],
                     detail=item["detail"],
-                    user_display=user_display(user) if user else str(_("Global")),
+                    user_display=_user_display(user) if user else str(_("Global")),
                 )
             )
             continue
@@ -227,7 +238,7 @@ def _classify_risk_rows(current: Any, existing: Any, now: Any) -> tuple[list[Any
             continue
         row.level = item["level"]
         row.detail = item["detail"]
-        row.user_display = user_display(user) if user else str(_("Global"))
+        row.user_display = _user_display(user) if user else str(_("Global"))
         row.updated_time = now
         if row.status == AccountRisk.Status.RESOLVED:
             # 风险复现：重新置为待处理

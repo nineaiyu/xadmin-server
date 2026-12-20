@@ -338,6 +338,26 @@ class TestMenuFilter:
         queryset = filter_menu_queryset(Menu.objects.filter(is_active=True))
         assert directory not in queryset
 
+    def test_empty_directory_hidden_only_when_package_disable_active(self, settings, module_config, menu_factory):
+        """整包摘除后被摘包种子未装载，平台占位目录在库里没有子行：仅包级摘除时按空分组隐藏。
+
+        普通模块级裁剪保持原口径（空目录不隐藏），`module remove --apply` 的种子幂等守护依赖该口径。
+        """
+        empty_dir = menu_factory("approval", menu_type=Menu.MenuChoices.DIRECTORY, path="/approval")
+        visible = menu_factory("SystemUser", menu_type=Menu.MenuChoices.MENU, path="/system/user/index")
+
+        module_config(disable=["dform"])
+        assert empty_dir in filter_menu_queryset(Menu.objects.filter(is_active=True))
+
+        settings.PACKAGE_DISABLE = ["approval", "dataset"]
+        module_config()  # 重新应用配置并清派生缓存（读取当前 PACKAGE_DISABLE）
+        queryset = filter_menu_queryset(Menu.objects.filter(is_active=True))
+        assert empty_dir not in queryset
+        assert visible in queryset
+
+        settings.PACKAGE_DISABLE = []
+        module_config()
+
     def test_permission_prefix_hidden_for_core_directory(self, module_config, menu_factory, normal_user, role):
         """菜单树覆盖不到的权限点（如全局搜索）按 permissions 前缀隐藏。"""
         root = menu_factory("system", menu_type=Menu.MenuChoices.DIRECTORY, path="/system")

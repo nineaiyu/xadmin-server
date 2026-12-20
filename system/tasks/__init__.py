@@ -23,6 +23,7 @@ from django.utils.translation import gettext_lazy as _
 
 from audit.contracts import auto_clean_operation_log
 from common.celery.decorator import register_as_period_task
+from common.core.package.availability import is_package_enabled
 from common.utils import get_logger
 from file.contracts import (
     auto_clean_preview_cache,
@@ -40,12 +41,18 @@ logger = get_logger(__name__)
 
 # LDAP 同步周期任务：celery autodiscover 只导入 <app>.tasks，
 # 子包任务必须在此显式引入才会注册到 django_celery_beat
-from open_platform.webhook_tasks import deliver_webhook as _deliver_webhook  # noqa: F401,E402
-from open_platform.webhook_tasks import (  # noqa: F401,E402
-    sweep_expired_webhook_retries as _sweep_expired_webhook_retries,
-)
+# 出站 Webhook 周期任务随 open_platform 装配；包被 PACKAGE_DISABLE 摘除时不导入
+# （任务不注册，遗留周期任务由既有 clean_celery_periodic_tasks 清理）
+if is_package_enabled("open_platform"):
+    from open_platform.webhook_tasks import deliver_webhook as _deliver_webhook  # noqa: F401,E402
+    from open_platform.webhook_tasks import (  # noqa: F401,E402
+        sweep_expired_webhook_retries as _sweep_expired_webhook_retries,
+    )
 
-from dataset.analysis_tasks import dispatch_scheduled_reports as _dispatch_scheduled_reports  # noqa: F401,E402
+# 定时报表周期任务随 dataset 装配；包被 PACKAGE_DISABLE 摘除时不导入
+# （任务不注册，遗留周期任务由既有 clean_celery_periodic_tasks 清理）
+if is_package_enabled("dataset"):
+    from dataset.analysis_tasks import dispatch_scheduled_reports as _dispatch_scheduled_reports  # noqa: F401,E402
 from identity.ldap.tasks import sync_ldap_directory_job as _sync_ldap_directory_job  # noqa: F401,E402
 
 

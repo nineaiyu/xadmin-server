@@ -5,7 +5,8 @@
 官方包（18 个内置 app）各自在 ``<app>/xadmin.json`` 声明 ``backend.assembly`` /
 ``order`` / ``appConfigs``；本模块把清单按装配语义归并为三段：
 
-- ``core``：按 ``(order, package id)`` 升序展开 ``appConfigs``；
+- ``core`` / ``optional``：按 ``(order, package id)`` 升序展开 ``appConfigs``；
+  ``optional`` 与 ``core`` 同段同序，仅多出「可经 ``PACKAGE_DISABLE`` 摘除」的资格；
 - ``xadmin-apps``：``XADMIN_APPS`` 中命中官方包 label 的项替换为清单 ``appConfigs``，
   未命中的项（第三方 app）原样保留；
 - ``demo-seed``：``XADMIN_APPS`` 含 ``demo`` 或 ``DEBUG``/``DEBUG_DEV``（且隐式开关
@@ -13,13 +14,19 @@
 
 清单缺失 / 非法 / AppConfig 缺失时抛 ``PackageManifestError``（调用方按启动期
 fail-fast 口径包装成 ``ImproperlyConfigured`` 并带清单路径与问题码）。
+``PACKAGE_DISABLE`` 名单自身的问题（未知包 / 非 optional 装配 / 被已装配包依赖）属于
+部署配置错误，直接抛 ``ImproperlyConfigured``（与 ``core/modules/registry.py`` 口径一致），
+供 settings 导入期 fail-fast。
 """
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+
+from django.core.exceptions import ImproperlyConfigured
 
 from .manifest import (
     MANIFEST_FILENAME,
@@ -31,15 +38,21 @@ from .models import PackageManifest
 
 #: 官方装配语义常量（与 manifest.ASSEMBLIES 同源）
 ASSEMBLY_CORE = "core"
+#: 可摘除装配：默认与 core 同段装入，可经 ``PACKAGE_DISABLE`` 摘除（仅限 kind=official）
+ASSEMBLY_OPTIONAL = "optional"
 ASSEMBLY_XADMIN_APPS = "xadmin-apps"
 ASSEMBLY_DEMO_SEED = "demo-seed"
 ASSEMBLY_MANUAL = "manual"
+#: 默认装入核心段的装配语义（``optional`` 未被摘除时与 ``core`` 同段同序）
+CORE_SEGMENT_ASSEMBLIES = (ASSEMBLY_CORE, ASSEMBLY_OPTIONAL)
 #: 触发 demo-seed 条件装配的 app label
 DEMO_APP_LABEL = "demo"
 #: 显式关闭 DEBUG/DEBUG_DEV 触发 demo-seed 隐式装配的环境变量（默认开启）
 AUTO_DEMO_SEED_ENV = "XADMIN_AUTO_DEMO_SEED"
 #: 显式关闭 DEBUG/DEBUG_DEV 插入 daphne 的环境变量（默认开启）
 AUTO_DAPHNE_ENV = "XADMIN_AUTO_DAPHNE"
+#: requires 项的包 id 前缀（「包id」或「包id+版本约束」两种写法，与 validation 层同口径）
+_REQUIRES_ID_PATTERN = re.compile(r"^([a-z][a-z0-9_-]*)")
 #: 官方包 id 白名单（内置 18 个官方包；目录布局仅用于定位，官方身份以 id 白名单为准）
 OFFICIAL_PACKAGE_IDS: frozenset[str] = frozenset(
     {
@@ -78,6 +91,8 @@ class InstalledAppsAssembly:
     demo_seed_app_configs: tuple[str, ...]
     #: demo-seed 触发来源：``explicit``（XADMIN_APPS 显式含 demo）/ ``debug``（DEBUG 隐式）/ 空
     demo_seed_source: str = ""
+    #: 被 ``PACKAGE_DISABLE`` 摘除的官方包 id（归一后保序；空 = 未摘除任何包）
+    disabled_package_ids: tuple[str, ...] = ()
 
 
 def official_manifest_files(
@@ -157,8 +172,15 @@ def load_official_packages(
     return tuple(manifests)
 
 
-def _ordered_packages(packages: Sequence[PackageManifest], assembly: str) -> list[PackageManifest]:
-    selected = [package for package in packages if package.backend.assembly == assembly]
+def _ordered_packages(
+    packages: Sequence[PackageManifest],
+    assemblies: str | tuple[str, ...],
+) -> list[PackageManifest]:
+    """按装配语义筛选并按 ``(order, package id)`` 升序排列。"""
+
+    if isinstance(assemblies, str):
+        assemblies = (assemblies,)
+    selected = [package for package in packages if package.backend.assembly in assemblies]
     return sorted(selected, key=lambda package: (package.backend.order, package.id))
 
 
@@ -233,6 +255,105 @@ def _demo_seed_configs(
     return tuple(configs), source
 
 
+def _normalize_disabled(disabled_packages: Iterable[str] | None) -> tuple[str, ...]:
+    """``PACKAGE_DISABLE`` 名单归一：去空白、去重、保序；字符串按逗号 / 空白切分。"""
+
+    if disabled_packages is None:
+        return ()
+    items = [disabled_packages] if isinstance(disabled_packages, str) else disabled_packages
+    return tuple(dict.fromkeys(part for item in items for part in re.split(r"[,\s]+", str(item)) if part))
+
+
+def _detachable_ids(packages: Sequence[PackageManifest]) -> str:
+    """可摘除官方包 id（升序、顿号分隔；没有则为「无」）。"""
+
+    detachable = sorted(package.id for package in packages if package.backend.assembly == ASSEMBLY_OPTIONAL)
+    return "、".join(detachable) or "无"
+
+
+def _in_xadmin_apps(package: PackageManifest, labels: set[str]) -> bool:
+    """包的 label（``backend.apps`` 或包 id）是否出现在 ``XADMIN_APPS``。"""
+
+    return package.id in labels or any(app in labels for app in package.backend.apps)
+
+
+def _detach_conflict_message(conflicts: Sequence[tuple[str, PackageManifest]]) -> str:
+    """依赖冲突提示：按依赖方所在装配段给出可操作的处置办法。"""
+
+    by_dependent: dict[str, list[str]] = {}
+    dependents: dict[str, PackageManifest] = {}
+    for package_id, dependent in conflicts:
+        by_dependent.setdefault(dependent.id, []).append(package_id)
+        dependents[dependent.id] = dependent
+    parts = [
+        f"摘除的包 {'、'.join(sorted(ids))} 被已装配包 {dependent_id} 依赖（清单 requires）"
+        for dependent_id, ids in by_dependent.items()
+    ]
+    tips: list[str] = []
+    removable = sorted(pid for pid, package in dependents.items() if package.backend.assembly == ASSEMBLY_XADMIN_APPS)
+    if removable:
+        tips.append(f"请一并从 XADMIN_APPS 摘除 {'、'.join(removable)}")
+    if any(package.backend.assembly == ASSEMBLY_DEMO_SEED for package in dependents.values()):
+        tips.append("关闭 demo-seed 条件装配（XADMIN_AUTO_DEMO_SEED=0 且 XADMIN_APPS 不含 demo）")
+    locked = sorted(pid for pid, package in dependents.items() if package.backend.assembly in CORE_SEGMENT_ASSEMBLIES)
+    if locked:
+        tips.append(f"核心段依赖方 {'、'.join(locked)} 不可摘除")
+    kept = "、".join(sorted({package_id for package_id, _dependent in conflicts}))
+    return f"PACKAGE_DISABLE {'；'.join(parts)}；{'；'.join(tips)}，或保留 {kept}"
+
+
+def _check_disabled_packages(
+    packages: Sequence[PackageManifest],
+    disabled: tuple[str, ...],
+    xadmin_apps: Sequence[str],
+    demo_seed_source: str,
+) -> None:
+    """校验 ``PACKAGE_DISABLE`` 名单（部署配置错误 → ``ImproperlyConfigured``，settings 导入期 fail-fast）。"""
+
+    by_id = {package.id: package for package in packages}
+    detachable = _detachable_ids(packages)
+    unknown = [package_id for package_id in disabled if package_id not in by_id]
+    if unknown:
+        raise ImproperlyConfigured(f"PACKAGE_DISABLE 含未知官方包：{'、'.join(unknown)}；可摘除的包：{detachable}")
+    locked = [
+        f"{package_id}（assembly={by_id[package_id].backend.assembly}）"
+        for package_id in disabled
+        if by_id[package_id].backend.assembly != ASSEMBLY_OPTIONAL
+    ]
+    if locked:
+        raise ImproperlyConfigured(
+            f"PACKAGE_DISABLE 不可摘除包 {'、'.join(locked)}；仅 backend.assembly=optional 的官方包可摘除，"
+            f"可摘除的包：{detachable}"
+        )
+    disabled_set = frozenset(disabled)
+    labels = {_app_label(str(item)) for item in xadmin_apps if str(item).strip()}
+    clash = [package_id for package_id in disabled if _in_xadmin_apps(by_id[package_id], labels)]
+    if clash:
+        raise ImproperlyConfigured(
+            f"PACKAGE_DISABLE 摘除的包 {'、'.join(clash)} 仍登记在 XADMIN_APPS；二者互斥，请移除其一"
+        )
+    # 「已装配包」= 核心段未被摘的包 + XADMIN_APPS 段命中的官方包 + 本次条件装配的 demo-seed 包
+    assembled = [
+        package for package in _ordered_packages(packages, CORE_SEGMENT_ASSEMBLIES) if package.id not in disabled_set
+    ]
+    assembled += [
+        package
+        for package in _ordered_packages(packages, ASSEMBLY_XADMIN_APPS)
+        if package.id not in disabled_set and _in_xadmin_apps(package, labels)
+    ]
+    if demo_seed_source:
+        assembled += _ordered_packages(packages, ASSEMBLY_DEMO_SEED)
+    conflicts: list[tuple[str, PackageManifest]] = []
+    for dependent in assembled:
+        for raw in dependent.requires:
+            # requires 允许「包id+版本约束」写法：取包 id 再比对（与 validation._check_package_requires 同口径）
+            match = _REQUIRES_ID_PATTERN.match(str(raw).strip())
+            if match and match.group(1) in disabled_set:
+                conflicts.append((match.group(1), dependent))
+    if conflicts:
+        raise ImproperlyConfigured(_detach_conflict_message(conflicts))
+
+
 def assemble_installed_apps(
     packages: Sequence[PackageManifest],
     xadmin_apps: Sequence[str],
@@ -240,12 +361,19 @@ def assemble_installed_apps(
     debug: bool = False,
     debug_dev: bool = False,
     auto_demo_seed: bool = True,
+    disabled_packages: Iterable[str] | None = None,
 ) -> InstalledAppsAssembly:
-    """按官方清单装配语义解析三段 AppConfig 列表（纯函数，不读 settings）。"""
+    """按官方清单装配语义解析三段 AppConfig 列表（纯函数，不读 settings）。
 
+    ``disabled_packages`` 即 ``PACKAGE_DISABLE`` 名单：为空时结果与不带该参数完全一致；
+    非空时先校验名单（见 ``_check_disabled_packages``），再把命中的 ``optional`` 包从核心段摘除。
+    """
+    disabled = _normalize_disabled(disabled_packages)
+    excluded = frozenset(disabled)
     core_configs: list[str] = []
-    for package in _ordered_packages(packages, ASSEMBLY_CORE):
-        core_configs.extend(_app_configs(package))
+    for package in _ordered_packages(packages, CORE_SEGMENT_ASSEMBLIES):
+        if package.id not in excluded:
+            core_configs.extend(_app_configs(package))
     demo_seed_configs, demo_seed_source = _demo_seed_configs(
         packages,
         xadmin_apps,
@@ -253,9 +381,12 @@ def assemble_installed_apps(
         debug_dev=debug_dev,
         auto_demo_seed=auto_demo_seed,
     )
+    if disabled:
+        _check_disabled_packages(packages, disabled, xadmin_apps, demo_seed_source)
     return InstalledAppsAssembly(
         core_app_configs=tuple(core_configs),
         xadmin_app_configs=_resolve_xadmin_apps(packages, xadmin_apps),
         demo_seed_app_configs=demo_seed_configs,
         demo_seed_source=demo_seed_source,
+        disabled_package_ids=disabled,
     )

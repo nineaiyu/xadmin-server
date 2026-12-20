@@ -15,6 +15,8 @@ tests/conftest.py 预检 fail-fast 并给出恢复指引。
 环境变量驱动（CI services 与本地 compose.test.yml 容器同构）：
 - DB_HOST/DB_PORT/DB_DATABASE/DB_USER/DB_PASSWORD —— PostgreSQL（settings_pg 已验证形态）
 - REDIS_HOST/REDIS_PORT/REDIS_PASSWORD            —— Redis（新增）
+- XADMIN_TEST_XADMIN_APPS —— 覆盖 XADMIN_APPS（缺省 demo；传空串即不装配任何 XADMIN_APPS 项，
+  供 tests/package_trim_probe.py 在无 demo 的装配下验证摘包启动）
 - PYTEST_XDIST_WORKER —— xdist 每 worker 独立 Redis 逻辑库/前缀；PG 测试库的
   _gwN 后缀由 pytest-django 的 xdist 扩展统一追加（见下）
 
@@ -58,7 +60,10 @@ _pg_database = os.environ.get("DB_DATABASE", "xadmin_realtest")
 
 _real_config = Config()
 _real_config["SECRET_KEY"] = "test-only-secret-key-0123456789abcdef"
-_real_config["XADMIN_APPS"] = ["demo"]  # 与测试基座对齐：启用 demo app
+# 与测试基座对齐：启用 demo app；XADMIN_TEST_XADMIN_APPS 可覆盖（逗号分隔，空串 = 不装配）
+_real_config["XADMIN_APPS"] = [
+    app for app in os.environ.get("XADMIN_TEST_XADMIN_APPS", "demo").split(",") if app.strip()
+]
 # 前置 Config 注入（loadtest/settings_loadtest.py 同款形态）：让 base settings 的
 # DATABASES / CACHES / CHANNEL_LAYERS 按真实 PG + Redis 参数构造——psycopg3 连接池
 # （OPTIONS.pool）与 django_redis（生产同款 backend 与参数）由此被测试首次真实创建。

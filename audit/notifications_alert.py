@@ -86,6 +86,6 @@ def maybe_alert_sensitive_operation(info: dict[str, Any]) -> None:
         except Exception:  # noqa: BLE001 缓存不可用时不影响主流程
             logger.warning("rollback sensitive alert throttle key failed", exc_info=True)
     # 出站 Webhook：敏感操作事件（emit 全程吞异常）
-    from open_platform.contracts import emit_webhook_event
+    from common.contracts import emit_webhook_event
 
     emit_webhook_event("security.sensitive_operation", info or {})

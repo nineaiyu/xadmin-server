@@ -23,6 +23,7 @@ from typing import Any
 from django.utils.translation import gettext_lazy as _
 from rest_framework.exceptions import ValidationError
 
+from common.core.package.availability import is_package_enabled
 from common.utils import get_logger
 
 logger = get_logger(__name__)
@@ -108,16 +109,17 @@ def _impact_deptinfo(obj: Any) -> list[ImpactCheck]:
 
 
 def _impact_datadict(obj: Any) -> list[ImpactCheck]:
-    from dataset.models import DynamicForm
-
     children = obj.children.count() if getattr(obj, "parent_id", None) is None else 0
     forms = []
-    for form in DynamicForm.objects.filter(is_active=True).only("name", "schema").iterator():
-        fields = (form.schema or {}).get("fields") if isinstance(form.schema, dict) else form.schema
-        for field in fields or []:
-            if isinstance(field, dict) and str(field.get("dict") or "") == str(obj.code):
-                forms.append(form.name)
-                break
+    if is_package_enabled("dataset"):
+        from dataset.models import DynamicForm
+
+        for form in DynamicForm.objects.filter(is_active=True).only("name", "schema").iterator():
+            fields = (form.schema or {}).get("fields") if isinstance(form.schema, dict) else form.schema
+            for field in fields or []:
+                if isinstance(field, dict) and str(field.get("dict") or "") == str(obj.code):
+                    forms.append(form.name)
+                    break
     return [
         _check("dict_children", _("Child dictionary items"), children, hint=_("Child items will be removed")),
         _check(
@@ -131,6 +133,8 @@ def _impact_datadict(obj: Any) -> list[ImpactCheck]:
 
 
 def _impact_dataset(obj: Any) -> list[ImpactCheck]:
+    if not is_package_enabled("dataset"):
+        return []
     from dataset.models import Dashboard, Report, Screen
 
     dashboards = []
@@ -212,6 +216,8 @@ def _impact_screen(obj: Any) -> list[ImpactCheck]:
 
 def _impact_dashboard(obj: Any) -> list[ImpactCheck]:
     """仪表盘被大屏引用：dashboards 清单与 layout/free_layout 窗格三类引用。"""
+    if not is_package_enabled("dataset"):
+        return []
     from dataset.models.dataset import Screen
 
     referenced_by: list[str] = []

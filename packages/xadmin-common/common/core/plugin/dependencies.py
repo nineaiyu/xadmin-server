@@ -207,6 +207,9 @@ def _parse_requires(
     add: Any,
     missing: set[str],
 ) -> dict[str, list[str]]:
+    from common.core.package.availability import disabled_package_ids
+
+    removed = disabled_package_ids()
     edges: dict[str, list[str]] = {manifest.id: []}
     for raw in manifest.requires:
         text = raw.strip() if isinstance(raw, str) else ""
@@ -216,6 +219,12 @@ def _parse_requires(
             continue
         dep_id = match.group("id")
         specifier = match.group("specifier").strip()
+        if dep_id in removed:
+            # 被 PACKAGE_DISABLE 摘除的官方包不在装配中：清单在盘上也不算已满足依赖
+            # （与 registry 级校验 validation._check_package_requires 同码同口径）
+            missing.add(dep_id)
+            add(CODE_DEPENDENCY, f"package 依赖未满足：{dep_id} 已被 PACKAGE_DISABLE 摘除", manifest.id)
+            continue
         target = by_id.get(dep_id)
         if target is None:
             missing.add(dep_id)

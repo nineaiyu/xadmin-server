@@ -5,6 +5,7 @@ from django.db.models.signals import m2m_changed, post_migrate, post_save, pre_s
 from django.dispatch import receiver
 from django.utils.functional import LazyObject
 
+from common.core.package.availability import is_package_enabled
 from common.utils import get_logger
 from common.utils.connection import RedisPubSub
 from identity.contracts import UserInfo
@@ -29,7 +30,8 @@ def create_system_messages(app_config: AppConfig, **kwargs: Any) -> None:
     # 且 `if not created: return` 会在首个已存在订阅时中断后续补建。
     # migrate 时刻 URL 未加载，承载消息子类的模块需在此显式触发装饰器注册
     # （生产运行期它们由登录/改密/任务链路自然导入）。
-    import approval.notifications  # noqa: F401
+    if is_package_enabled("approval"):
+        import approval.notifications  # noqa: F401
     import audit.notifications  # noqa: F401
     import captcha.notifications  # noqa: F401
     import common.alerts  # noqa: F401

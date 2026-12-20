@@ -16,6 +16,8 @@ _LAZY_EXPORTS = {
     "auth_required": "authentication",
     "PAT_IP_REJECT_LOG_THROTTLE_SECONDS": "authentication",
     "hash_pat_token": "authentication",
+    "PAT_TOKEN_PREFIX": "authentication",
+    "new_token_secret": "authentication",
     "check_api_application_quota": "authentication",
     "check_api_application_rate_limit": "authentication",
     "notify_api_quota_warning": "authentication",
@@ -73,6 +75,9 @@ if TYPE_CHECKING:
         PAT_IP_REJECT_LOG_THROTTLE_SECONDS as PAT_IP_REJECT_LOG_THROTTLE_SECONDS,
     )
     from .authentication import (
+        PAT_TOKEN_PREFIX as PAT_TOKEN_PREFIX,
+    )
+    from .authentication import (
         CookieJWTAuthentication as CookieJWTAuthentication,
     )
     from .authentication import (
@@ -95,6 +100,9 @@ if TYPE_CHECKING:
     )
     from .authentication import (
         hash_pat_token as hash_pat_token,
+    )
+    from .authentication import (
+        new_token_secret as new_token_secret,
     )
     from .authentication import (
         notify_api_quota_warning as notify_api_quota_warning,

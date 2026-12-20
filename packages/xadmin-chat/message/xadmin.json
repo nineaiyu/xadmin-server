@@ -60,7 +60,7 @@
     "appConfigs": [
       "message.apps.MessageConfig"
     ],
-    "assembly": "core",
+    "assembly": "optional",
     "order": 130
   },
   "frontend": {

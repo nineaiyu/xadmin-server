@@ -9,6 +9,7 @@ from typing import Any
 
 from django.conf import settings
 
+from common.core.package.availability import is_package_enabled
 from common.utils import get_logger
 
 logger = get_logger(__name__)
@@ -99,7 +100,9 @@ def embedding_profile() -> Any:
 
 
 def embedding_credentials() -> Any:
-    """向量化客户端凭据：无激活 embedding 档案 / 档案未配置齐全时返回 None。"""
+    """向量化客户端凭据：无激活 embedding 档案 / 档案未配置齐全 / 适配器包被摘除时返回 None。"""
+    if not is_package_enabled("integrations"):
+        return None
     profile = embedding_profile()
     if profile is None or not profile.is_configured:
         return None
@@ -203,7 +206,9 @@ def _setting_credentials() -> dict[str, Any]:
 
 
 def is_configured(purpose: str = PURPOSE_CHAT) -> bool:
-    """该用途的 AI 链路是否可用：档案按用途取（embedding 不回落），无档案走 Setting 通路。"""
+    """该用途的 AI 链路是否可用：适配器包可用 + 档案按用途取（embedding 不回落），无档案走 Setting 通路。"""
+    if not is_package_enabled("integrations"):
+        return False
     profile = profile_for(purpose)
     if profile is not None:
         typed_value: bool = profile.is_configured
@@ -262,6 +267,8 @@ def native_tools_enabled() -> bool:
     未探测 / 探测失败 / Setting 通路（无画像）一律回落 prompt-JSON 轨道（fail-safe）。
     """
     if not bool(getattr(settings, "AI_NATIVE_TOOLS_ENABLED", False)):
+        return False
+    if not is_package_enabled("integrations"):
         return False
     from ai.services.assistant.ai_probe import capability_ok
 

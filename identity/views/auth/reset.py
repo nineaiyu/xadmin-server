@@ -26,6 +26,7 @@ from settings.contracts import (
     check_leak_password,
     check_password_rules,
     record_password_hash,
+    sms_service_ready,
 )
 
 
@@ -53,10 +54,10 @@ class ResetPasswordAPIView(GenericAPIView):
         if not settings.SECURITY_RESET_PASSWORD_ACCESS_ENABLED:
             return ApiResponse(code=1001, detail=_("Reset password forbidden"))
         query_key, target, verify_token = verify_sms_email_code(request, ResetBlockUtil, scenes=("reset",))
-        # 通道开关复核:与验证码登录同口径,防止发码后关闭通道绕过
+        # 通道开关复核:与验证码登录同口径,防止发码后关闭通道绕过；短信通道同理要求组件可用
         channel_enabled = {
             "email": settings.SECURITY_RESET_PASSWORD_BY_EMAIL_ENABLED and settings.EMAIL_ENABLED,
-            "phone": settings.SECURITY_RESET_PASSWORD_BY_SMS_ENABLED and settings.SMS_ENABLED,
+            "phone": settings.SECURITY_RESET_PASSWORD_BY_SMS_ENABLED and sms_service_ready(),
         }.get(query_key)
         if channel_enabled is False:
             return ApiResponse(code=1001, detail=_("Reset password forbidden"))

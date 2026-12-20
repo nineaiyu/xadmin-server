@@ -26,6 +26,7 @@ DTO_KEYS = {
     "tasks",
     "permissions",
     "enabled",
+    "package_disabled",
     "source",
 }
 
@@ -73,11 +74,40 @@ def test_list_json_default_fields(module_config):
     ]
     assert analysis["permissions"] == []
     assert analysis["enabled"] is True
+    assert analysis["package_disabled"] is False
     assert analysis["source"] == "builtin"
 
     demo = next(item for item in payload["modules"] if item["id"] == "demo")
     assert demo["source"] == "builtin"
     assert demo["tasks"] == []
+
+
+def test_list_and_show_flag_package_disabled_modules(module_config, settings):
+    """PACKAGE_DISABLE 摘除包的模块在 DTO 中标记 package_disabled 且恒停用。"""
+
+    from common.core.modules import reset_module_state
+
+    module_config(preset="full")
+    settings.PACKAGE_DISABLE = ["open_platform"]
+    reset_module_state()
+    try:
+        code, stdout, _stderr = _run("module", "list", "--json")
+        assert code == 0
+        by_id = {item["id"]: item for item in json.loads(stdout)["modules"]}
+        for module_id in ("open_platform", "webhook"):
+            assert by_id[module_id]["package_disabled"] is True
+            assert by_id[module_id]["enabled"] is False
+        assert by_id["core_auth"]["package_disabled"] is False
+        assert by_id["core_auth"]["enabled"] is True
+
+        code, stdout, _stderr = _run("module", "show", "webhook", "--json")
+        assert code == 0
+        dto = json.loads(stdout)["module"]
+        assert dto["package_disabled"] is True
+        assert dto["enabled"] is False
+    finally:
+        settings.PACKAGE_DISABLE = []
+        reset_module_state()
 
 
 def test_list_and_show_tasks_follow_periodic_registry(module_config, monkeypatch):

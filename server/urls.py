@@ -21,6 +21,7 @@ from django.urls import include, re_path
 from django.views.static import serve as static_serve
 
 from common.celery.flower import CeleryFlowerAPIView
+from common.core.package.availability import is_package_enabled
 from common.core.url_inventory import auto_register_app_url
 from common.swagger.views import ApiLogin, ApiLogout, JsonApi, Redoc, SwaggerUI
 from common.utils.media import media_serve
@@ -50,18 +51,9 @@ urlpatterns = [
     re_path("^api/audit/", include("audit.urls", namespace="audit")),
     # 任务域（task app）：导入导出下载中心、定时任务、任务中心、出站 Webhook
     re_path("^api/task/", include("task.urls", namespace="task")),
-    # 审批流域（approval app）：URL 前缀与 app 对齐
-    re_path("^api/approval/", include("approval.urls", namespace="approval")),
-    # AI 平台域（ai app）：URL 前缀与 app 对齐
-    re_path("^api/ai/", include("ai.urls", namespace="ai")),
-    # 数据分析与动态表单域（dataset app）：URL 前缀与 app 对齐
-    re_path("^api/dataset/", include("dataset.urls", namespace="dataset")),
-    # 聊天室：会话/历史/私聊/撤回/联系人/AI 助手
-    re_path("^api/chat/", include("message.urls", namespace="chat")),
     # SCIM 2.0 用户目录同步：独立 Bearer Token 鉴权，不走 JWT/菜单权限链
     re_path("^api/scim/v2/", include("identity.scim.urls", namespace="scim")),
     re_path("^api/settings/", include("settings.urls", namespace="settings")),
-    re_path("^api/mfa/", include("mfa.urls", namespace="mfa")),
     re_path("^api/notifications/", include("notifications.urls", namespace="notifications")),
     # runtime 扩展托管管理端点（DRF ViewSet + 菜单权限点；权限点手工维护在
     # system/seeds/menu.json 的 SystemPlugin 页面下，需置于公开扩展资产路由之前）
@@ -82,6 +74,19 @@ urlpatterns = [
     # media路径配置 开发环境可以启动下面配置，正式环境需要让nginx读取资源，无需进行转发
     re_path("^media/(?P<path>.*)$", media_serve, {"document_root": settings.MEDIA_ROOT}),
 ]
+
+# 可摘官方包（backend.assembly=optional）的域路由：被 PACKAGE_DISABLE 摘除时不挂载
+# （守卫写成字面量包 id，scripts/check_package_boundaries.py 据此豁免内核边界规则）
+if is_package_enabled("approval"):
+    urlpatterns.append(re_path("^api/approval/", include("approval.urls", namespace="approval")))  # 审批流域
+if is_package_enabled("ai"):
+    urlpatterns.append(re_path("^api/ai/", include("ai.urls", namespace="ai")))  # AI 平台域
+if is_package_enabled("dataset"):
+    urlpatterns.append(re_path("^api/dataset/", include("dataset.urls", namespace="dataset")))  # 数据分析与动态表单域
+if is_package_enabled("message"):
+    urlpatterns.append(re_path("^api/chat/", include("message.urls", namespace="chat")))  # 聊天室
+if is_package_enabled("mfa"):
+    urlpatterns.append(re_path("^api/mfa/", include("mfa.urls", namespace="mfa")))
 
 # 静态文件兜底仅开发环境启用：django.views.static.serve 官方标注仅供开发（无缓存头、
 # 无清单校验，且每个请求都走 Python）。生产由 nginx 直接托管构建产物（xadmin-web），

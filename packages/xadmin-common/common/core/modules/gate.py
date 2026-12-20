@@ -168,7 +168,9 @@ def _disabled_menu_pks_uncached() -> frozenset[Any]:
         logger.warning("module menu filter read failed (fail-closed, retry next request): %s", exc)
         raise
 
-    hidden = compute_hidden_menu_pks(rows)
+    # 整包摘除时被摘包种子不装载（其叶子行不在库中），平台占位目录在库里没有子行可判；
+    # 传 prune_empty_dirs 让「空目录」同样按空分组隐藏（仅配置了包级摘除时生效）
+    hidden = compute_hidden_menu_pks(rows, prune_empty_dirs=bool(resolve_modules().package_disabled))
     if hidden:
         logger.info("module menu filter: %s menus hidden", len(hidden))
     _disabled_menu_pks_cache = hidden
@@ -187,18 +189,23 @@ def _disabled_menu_pks() -> frozenset[Any]:
     return _disabled_menu_pks_uncached()
 
 
-def compute_hidden_menu_pks(rows: Any, names: Any = None, prefixes: Any = None) -> frozenset[Any]:
+def compute_hidden_menu_pks(
+    rows: Any, names: Any = None, prefixes: Any = None, *, prune_empty_dirs: bool = False
+) -> frozenset[Any]:
     """计算需隐藏的菜单主键（纯函数：运行期过滤与种子导入共用同一口径）。
 
     规则：
 
     1. ``names`` 指定的菜单根 → 其整棵子树（含权限点行）；
     2. 权限点行 ``path`` 命中 ``prefixes`` → 该行本身（不依赖菜单层级，防止被改挂）；
-    3. 子节点被全部隐藏的目录 → 目录本身（避免前端出现空分组）。
+    3. 子节点被全部隐藏的目录 → 目录本身（避免前端出现空分组）；``prune_empty_dirs=True``
+       时（整包摘除：被摘包种子未装载，其平台占位目录在库里没有子行）本就无子行的空目录
+       同样隐藏。
 
     :param rows: 可迭代的 ``(pk, parent_id, menu_type, name, path)``
     :param names: 需隐藏的菜单根 name（默认取停用模块声明）
     :param prefixes: 需隐藏的权限点 path 前缀（默认取停用模块声明）
+    :param prune_empty_dirs: 是否把无子行的空目录也按空分组隐藏（包级摘除场景）
     """
 
     names = {name for spec in _disabled_specs() for name in spec.menus} if names is None else set(names)
@@ -235,7 +242,7 @@ def compute_hidden_menu_pks(rows: Any, names: Any = None, prefixes: Any = None) 
             if pk in hidden:
                 continue
             kids = children.get(pk) or []
-            if kids and all(child in hidden for child in kids):
+            if (kids or prune_empty_dirs) and all(child in hidden for child in kids):
                 hidden.add(pk)
                 changed = True
     return frozenset(hidden)

@@ -13,6 +13,7 @@ from typing import Any
 from django.core.exceptions import ImproperlyConfigured
 
 from common.core.package.assembly import OFFICIAL_PACKAGE_IDS, load_official_packages, official_manifest_files
+from common.core.package.availability import disabled_package_ids
 from common.core.package.manifest import MANIFEST_FILENAME, PackageManifestError, load_package_manifest
 from common.core.package.models import ModuleDeclaration, PackageManifest
 from common.settings_contract import kernel_required_setting, kernel_setting
@@ -21,7 +22,15 @@ from common.utils import get_logger
 from .legacy import clear_legacy_warnings, warn_ignored_once, warn_legacy_once
 from .override import load_override, load_override_state
 from .routes import _apply_derived_routes
-from .specs import _PRESET_LEVELS, CORE, DEFAULT_PRESET, PRESETS, ModuleResolution, ModuleSpec
+from .specs import (
+    _PRESET_LEVELS,
+    DEFAULT_PRESET,
+    PRESETS,
+    ModuleResolution,
+    ModuleSpec,
+    detached_manifests,
+    resolve_module_set,
+)
 
 logger = get_logger(__name__)
 
@@ -104,8 +113,9 @@ def official_module_specs() -> tuple[ModuleSpec, ...]:
     """官方模块清单（来自已装官方 app 的 ``xadmin.json``，按装配 ``order`` 排序）。
 
     以已安装 app 的清单目录为准（与 ``discovered_modules`` 同源，避免运行期可变
-    ``settings.PROJECT_DIR`` 污染）；无已装官方清单时回落 ``PROJECT_DIR`` 官方清单扫描，
-    仍无清单返回空元组。
+    ``settings.PROJECT_DIR`` 污染）；无已装官方清单时回落 ``PROJECT_DIR`` 官方清单扫描，仍无
+    清单返回空元组。被 ``PACKAGE_DISABLE`` 摘除的官方包没有已装 AppConfig，其模块声明按盘上
+    清单补入索引（恒停用，见 ``_resolve``），否则依赖不可解析、遗留菜单无法隐藏。
     """
 
     from django.apps import apps as django_apps
@@ -129,6 +139,11 @@ def official_module_specs() -> tuple[ModuleSpec, ...]:
         manifests.append(manifest)
     if not manifests:
         manifests = list(official_package_manifests())
+    detached = disabled_package_ids()
+    if detached:
+        appended = detached_manifests(official_package_manifests(), detached)
+        covered = {manifest.id for manifest in manifests}
+        manifests.extend(package for package in appended if package.id not in covered)
     if not manifests:
         return ()
     ordered = sorted(manifests, key=lambda manifest: (manifest.backend.order, manifest.id))
@@ -358,38 +373,22 @@ def preview_modules(preset: Any = None, enable: Any = None, disable: Any = None)
 
 
 def _resolve(preset: str, enable: tuple[Any, ...], disable: tuple[Any, ...]) -> ModuleResolution:
-    index = module_index()
-    unknown = [mid for mid in (*enable, *disable) if mid not in index]
-    if unknown:
-        raise ImproperlyConfigured(
-            f"MODULE_ENABLE/MODULE_DISABLE 中存在未知模块：{', '.join(unknown)}；可用模块：{', '.join(sorted(index))}"
-        )
+    """解析生效模块集合：``(preset, enable, disable)`` + 包级摘除（纯步骤见 ``specs.resolve_module_set``）。"""
 
-    allowed_levels = _PRESET_LEVELS[preset]
-    enabled = {spec.id for spec in all_module_specs() if spec.level in allowed_levels}
-    conflict = sorted(set(disable) & {spec.id for spec in all_module_specs() if spec.level == CORE})
-    if conflict:
-        raise ImproperlyConfigured(f"内核模块不可关闭：{', '.join(conflict)}")
-    enabled.update(enable)
-    enabled.difference_update(disable)
-
-    missing = sorted(f"{mid}→{dep}" for mid in enabled for dep in index[mid].depends if dep not in enabled)
-    if missing:
-        raise ImproperlyConfigured("模块依赖未满足（请同时开启被依赖模块，或关闭依赖方）：" + "；".join(missing))
-
-    disabled = frozenset(index) - frozenset(enabled)
-    resolution = ModuleResolution(
-        preset=preset,
-        enabled=frozenset(enabled),
-        disabled=disabled,
-        overrides=tuple(f"{mid}={'+' if mid in enable else '-'}" for mid in (*enable, *disable)),
-    )
+    detached = detached_manifests(official_package_manifests(), disabled_package_ids())
+    resolution = resolve_module_set(module_index(), preset, enable, disable, detached)
     logger.info(
         "module resolution: preset=%s enabled=%s disabled=%s",
         preset,
         len(resolution.enabled),
-        ",".join(sorted(disabled)) or "-",
+        ",".join(sorted(resolution.disabled)) or "-",
     )
+    if resolution.package_disabled:
+        logger.info(
+            "module resolution: PACKAGE_DISABLE 摘除包的模块=%s；级联停用=%s",
+            ",".join(sorted(resolution.package_disabled)),
+            ",".join(sorted(resolution.cascaded)) or "-",
+        )
     return resolution
 
 
@@ -493,6 +492,8 @@ def modules_report(resolution: ModuleResolution | None = None) -> list[Any]:
             "menus": len(spec.menus),
             "routes": len(spec.routes),
             "enabled": spec.id in resolution.enabled,
+            # 所属官方包被 PACKAGE_DISABLE 摘除：恒停用，不可经 MODULE_ENABLE / 后台覆盖加白
+            "package_disabled": spec.id in resolution.package_disabled,
             "note": spec.note,
         }
         for spec in all_module_specs()

@@ -28,11 +28,11 @@ from common.core.filter import BaseFilterSet, PkMultipleFilter, get_filter_query
 from common.core.modelset import ListDeleteModelSet, OnlyExportDataAction
 from common.core.pagination import DynamicPageNumber
 from common.core.response import ApiResponse
+from common.core.ws.presence import get_online_info, send_logout_msg
 from common.swagger.utils import get_default_response_schema
 from identity.models import UserInfo, UserSession
 from identity.serializers.session import UserSessionSerializer
 from identity.utils.session import filter_force_logout_targets, force_logout_user, force_logout_users
-from message.contracts import get_online_info, send_logout_msg
 
 
 class UserOnlineFilter(BaseFilterSet):

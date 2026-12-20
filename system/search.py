@@ -28,6 +28,7 @@ from django.utils.translation import gettext_lazy as _
 from audit.contracts import OperationLog
 from common.core.filter import get_filter_queryset
 from common.core.mask import apply_output_mask
+from common.core.package.availability import is_package_enabled
 from common.core.permission import get_menu_pk, get_user_field_queryset_for_menus, get_user_permission
 from common.settings_contract import kernel_required_setting
 from common.utils import get_logger
@@ -50,12 +51,16 @@ def _match_keyword(queryset: QuerySet, text_fields: Any, keyword: str) -> QueryS
 
 
 def _approval_queryset() -> Any:
+    if not is_package_enabled("approval"):
+        return None
     from approval.models import ApprovalRequest
 
     return ApprovalRequest.objects.all().order_by("-created_time")
 
 
 def _leave_queryset() -> Any:
+    if not is_package_enabled("approval"):
+        return None
     from approval.models import Leave
 
     return Leave.objects.select_related("creator").order_by("-created_time")
@@ -98,6 +103,12 @@ class SearchProvider:
     # route.query → 搜索默认值装配）。跳转带 ?<search_field>=<关键词> 让列表页
     # 直接过滤到命中；None = 列表页无对齐搜索字段，跳转不带 query
     search_field: str | None = None
+    #: 所属官方包（可摘包）：包被 PACKAGE_DISABLE 摘除时该分组整体跳过
+    package: str | None = None
+
+    def available(self) -> bool:
+        """所属官方包是否在装配中（未声明包的提供方恒可用）。"""
+        return self.package is None or is_package_enabled(self.package)
 
     def visible_to(self, user: Any, permission_data: dict[str, Any]) -> bool:
         """页面权限门：按 list 权限 URL 匹配用户的菜单权限码集合（超管与全局 URL 门同口径直通）。"""
@@ -127,6 +138,8 @@ class SearchProvider:
     def search(
         self, user: Any, keyword: str, request: Any = None, permission_data: Any = None
     ) -> dict[str, Any] | None:
+        if not self.available():
+            return None
         allowed = self._allowed_fields(user, permission_data)
         if allowed is not None:
             # 显示字段不可见时整组跳过：只返回空 text / 其它元信息的命中
@@ -256,6 +269,7 @@ SEARCH_PROVIDERS: list[SearchProvider] = [
         display_field="path",
         meta_fields=("module", "status"),
         row_scope=_approval_row_scope,
+        package="approval",
     ),
     SearchProvider(
         key="leave",
@@ -267,6 +281,7 @@ SEARCH_PROVIDERS: list[SearchProvider] = [
         display_field="reason",
         meta_fields=("leave_type", "status"),
         row_scope=_leave_row_scope,
+        package="approval",
     ),
     SearchProvider(
         key="log",
@@ -373,6 +388,8 @@ def run_global_search(user: Any, keyword: str, scope: str | None = None) -> list
     groups = []
     for provider in SEARCH_PROVIDERS:
         if scope and provider.key != scope:
+            continue
+        if not provider.available():
             continue
         if not provider.visible_to(user, permission_data):
             continue

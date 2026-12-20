@@ -9,10 +9,9 @@
 from typing import Any
 
 from django.utils.translation import gettext_lazy as _
-from open_platform.contracts import new_token_secret
 from rest_framework import serializers
 
-from common.core.auth import normalize_scope_entry
+from common.core.auth import new_token_secret, normalize_scope_entry
 from common.core.serializers import BaseModelSerializer
 from identity.models.token import PersonalAccessToken
 from identity.utils.ip_allowlist import clean_ip_allowlist

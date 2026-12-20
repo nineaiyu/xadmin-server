@@ -19,6 +19,7 @@ from django.db.models import CharField, Exists, OuterRef
 from django.db.models.functions import Cast
 from django.utils.translation import gettext_lazy as _
 
+from common.core.package.availability import is_package_enabled
 from common.utils import get_logger
 
 logger = get_logger(__name__)
@@ -69,14 +70,37 @@ def taggable_visit(model: Any) -> tuple[str, str]:
     return str(meta.get("method") or "PATCH").upper(), str(meta.get("visit") or "")
 
 
+def _kernel_user_can_visit(user: Any, method: str, path: str) -> bool:
+    """内核侧访问判定（AI 包被摘除时回落，口径同 ``ai.contracts.user_can_visit``）。"""
+    if not getattr(user, "is_authenticated", False) or not getattr(user, "pk", None):
+        return False
+    if getattr(user, "is_superuser", False):
+        return True
+    from common.core.permission import get_menu_pk, get_user_permission, match_permission_white_url
+
+    if match_permission_white_url(method, path):
+        return True
+    try:
+        permission_data = get_user_permission(user, method.upper())
+    except Exception:  # noqa: BLE001 权限查询失败按无权限处理（fail-closed）
+        logger.warning("check tag visit permission failed. user:%s", getattr(user, "pk", ""), exc_info=True)
+        return False
+    return bool(permission_data and get_menu_pk(permission_data, path))
+
+
 def ensure_tag_permission(user: Any, model: Any, pk: Any) -> None:
     """打标权限校验：回落业务对象的写权限点（fail-closed，模板见 TAGGABLE_MODELS）。"""
-    from ai.contracts import user_can_visit
-
     method, visit = taggable_visit(model)
     if not visit:
         raise DjangoValidationError(_("The object type cannot be tagged"))
-    if not user_can_visit(user, method, visit.replace("<pk>", str(pk))):
+    target = visit.replace("<pk>", str(pk))
+    if is_package_enabled("ai"):
+        from ai.contracts import user_can_visit
+
+        allowed = user_can_visit(user, method, target)
+    else:
+        allowed = _kernel_user_can_visit(user, method, target)
+    if not allowed:
         raise DjangoValidationError(_("You do not have permission to tag this object"))
 
 
@@ -89,6 +113,9 @@ def _data_scope_queryset(model: Any, user: Any) -> Any:
 
 def _approval_instance_queryset(model: Any, user: Any) -> Any:
     """审批实例可见域：我发起 ∪ 待我审批 ∪ 我参与过 ∪ 我被抄送（列表页缺省页签同源）。"""
+    if not is_package_enabled("approval"):
+        # 审批包被摘除：该资源不可用，可见域按空集 fail-closed
+        return model._default_manager.none()
     from approval.contracts import visible_instances_for
 
     return visible_instances_for(user)

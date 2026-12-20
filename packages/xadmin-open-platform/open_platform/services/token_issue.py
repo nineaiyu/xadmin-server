@@ -2,6 +2,8 @@
 # -*- coding:utf-8 -*-
 """PAT 凭证签发服务：个人令牌 / 开放平台应用凭证 / OAuth 访问凭证同源。
 
+``PAT_TOKEN_PREFIX`` 与 ``new_token_secret`` 归属内核 :mod:`common.core.auth`（个人访问
+令牌是内核身份能力，不随开放平台包摘除），本模块同源再导出保持既有导入面与对象恒等。
 三类凭证此前各自实现「明文前缀 + 随机串 → sha256 哈希 + 截断前缀 + create」
 （个人令牌在序列化器、应用凭证与 OAuth 访问凭证在视图模块），签发口径统一
 收口到本模块：
@@ -12,33 +14,20 @@
 - 轮换 = 失效旧凭证再签发（明文不可回读，无「复用」语义）。
 """
 
-import secrets
 from datetime import timedelta
 from typing import Any
 
 from django.db import transaction
 from django.utils import timezone
 
-from common.core.auth import hash_pat_token
+from common.core.auth import PAT_TOKEN_PREFIX as PAT_TOKEN_PREFIX
+from common.core.auth import new_token_secret as new_token_secret
 from identity.contracts import OAuthRefreshToken, PersonalAccessToken
 
-#: 个人访问令牌前缀（认证链的历史口径，``Authorization: Pat <token>``）
-PAT_TOKEN_PREFIX = "pat"
 #: 开放平台应用凭证前缀（client-credentials 换发）
 APP_TOKEN_PREFIX = "apst"
 #: OAuth「代表用户」访问凭证前缀
 OAUTH_ACCESS_PREFIX = "aoat"
-
-
-def new_token_secret(prefix: str = PAT_TOKEN_PREFIX) -> tuple[str, str, str]:
-    """生成 (明文 token, 落库哈希, 展示前缀) 三元组。
-
-    明文 = 前缀 + 32 字节 URL 安全随机串（历史口径）；哈希 = sha256
-    （common.core.auth.hash_pat_token，认证链同口径）；展示前缀 = 明文前
-    12 字符（列表页脱敏展示）。
-    """
-    raw_token = f"{prefix}_{secrets.token_urlsafe(32)}"
-    return raw_token, hash_pat_token(raw_token), raw_token[:12]
 
 
 def application_token_expires_at(application: Any) -> Any:

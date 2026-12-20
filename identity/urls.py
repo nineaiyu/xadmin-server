@@ -8,9 +8,9 @@ URL 前缀与 app 对齐：``/api/identity/...``；Menu.path 权限点、前端 
 
 from django.conf import settings
 from django.urls import re_path
-from open_platform.urls import open_urlpatterns, register_identity
 from rest_framework.routers import SimpleRouter
 
+from common.core.package.availability import is_package_enabled
 from common.core.routers import NoDetailRouter
 from identity.views.admin.account_risk import AccountRiskViewSet
 from identity.views.admin.dept import DeptViewSet
@@ -156,9 +156,14 @@ router.register("search/role", SearchRoleViewSet, basename="SearchRole")
 router.register("search/dept", SearchDeptViewSet, basename="SearchDept")
 router.register("search/post", SearchPostViewSet, basename="SearchPost")
 
-# 开放平台：API 应用管理与已授权应用视图由 open_platform 包注册（原 path / basename 不变）
-register_identity(router)
+# 开放平台：API 应用管理与已授权应用视图由 open_platform 包注册（原 path / basename 不变）；
+# 包被 PACKAGE_DISABLE 摘除时不挂载开放平台路由，其余 identity 路由不受影响
+if is_package_enabled("open_platform"):
+    from open_platform.urls import open_urlpatterns, register_identity
+
+    register_identity(router)
 
 urlpatterns = no_auth_url + auth_url + router_url + router.urls + no_detail_router.urls
 # 开放平台换发与 OAuth 端点：匿名可达（白名单）由视图 / 路由层决定
-urlpatterns += open_urlpatterns()
+if is_package_enabled("open_platform"):
+    urlpatterns += open_urlpatterns()

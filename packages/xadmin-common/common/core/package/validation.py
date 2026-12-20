@@ -159,7 +159,10 @@ def _requires_version_problem(specifier_text: str, target_version: str) -> str |
 
 
 def _check_package_requires(records: Sequence[PackageRecord]) -> list[Problem]:
+    from .availability import disabled_package_ids
+
     problems: list[Problem] = []
+    removed = disabled_package_ids()
     by_id: dict[str, PackageManifest] = {}
     for record in records:
         by_id.setdefault(record.manifest.id, record.manifest)
@@ -180,6 +183,17 @@ def _check_package_requires(records: Sequence[PackageRecord]) -> list[Problem]:
                 continue
             dep_id = match.group("id")
             specifier = match.group("specifier").strip()
+            if dep_id in removed:
+                # 被 PACKAGE_DISABLE 摘除的官方包不在装配中：清单仍在盘上也不算已满足依赖
+                problems.append(
+                    _problem(
+                        CODE_DEPENDENCY,
+                        f"package 依赖未满足：{dep_id} 已被 PACKAGE_DISABLE 摘除",
+                        package=manifest.id,
+                        path=record.manifest_path,
+                    )
+                )
+                continue
             target = by_id.get(dep_id)
             if target is None:
                 problems.append(

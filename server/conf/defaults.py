@@ -54,6 +54,9 @@ BASE_CONFIG = {
     "MODULE_PRESET": "full",  # core / standard / full
     "MODULE_ENABLE": [],  # 在预设基础上额外启用，如 ["chat"]
     "MODULE_DISABLE": [],  # 在预设基础上关闭，如 ["analysis", "chat"]
+    # 包级摘除（硬裁剪）：列出的官方包不进 INSTALLED_APPS，其模块恒停用并级联依赖方；
+    # 仅 backend.assembly=optional 的官方包可摘除，默认空 = 全部装配（约束见 docs/ops/config-reference.md）
+    "PACKAGE_DISABLE": [],
     # 表前缀 abc_
     "DB_PREFIX": "",
     # redis
@@ -195,7 +198,7 @@ BASE_CONFIG = {
     "AI_TIMEOUT": 60,
     # 历史 ws/message 通道的 chat_message 兼容开关（默认关）：
     # 该路径无落库/无校验直广播，前端已切换 ws/chat（落库 + 校验 + 权限 + 限流），
-    # 仅确需兼容老客户端时显式开启（见 message/notify.py）
+    # 仅确需兼容老客户端时显式开启（见 identity/ws/notify.py）
     "CHAT_LEGACY_WS_BROADCAST_ENABLED": False,
     # AI 二期 NL 查数：2026-10-03 灰度转正；视图侧仍有 is_enabled 双闸
     # 与数据权限（visible_datasets）口径

@@ -28,6 +28,8 @@
 
 from typing import Any
 
+from common.core.package.availability import is_package_enabled
+
 # 惰性导出名经 PEP 562 __getattr__ 提供，静态分析不可见，统一 noqa F822
 __all__ = [
     # 模型契约
@@ -85,7 +87,7 @@ _LAZY_EXPORTS = {
     "WebhookDelivery": "task.models",
     "CeleryTaskRecordModel": "task.models",
     "DisplayRelatedField": "common.core.fields",  # 展示增强关联字段已下沉内核（task 侧保留再导出）
-    "emit_webhook_event": "open_platform.services.webhook",
+    "emit_webhook_event": "common.contracts",
     "deliver_webhook": "open_platform.webhook_tasks",
     "EVENT_CATALOG": "open_platform.services.webhook",
     "MAX_ATTEMPTS": "open_platform.services.webhook",
@@ -120,6 +122,12 @@ _LAZY_EXPORTS = {
 def __getattr__(name: Any) -> Any:
     module_path = _LAZY_EXPORTS.get(name)
     if module_path is not None:
+        # open_platform 被 PACKAGE_DISABLE 摘除：其余 webhook 导出项不导入被摘包代码；
+        # emit_webhook_event 已改经 common.contracts 契约缝（摘除态解析为空实现）
+        if module_path.startswith("open_platform.") and not is_package_enabled("open_platform"):
+            raise AttributeError(
+                f"module {__name__!r} has no attribute {name!r}（所属包 open_platform 已被 PACKAGE_DISABLE 摘除）"
+            )
         from importlib import import_module
 
         value = getattr(import_module(module_path), name)

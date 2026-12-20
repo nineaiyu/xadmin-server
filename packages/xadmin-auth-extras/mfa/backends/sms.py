@@ -8,7 +8,8 @@ from django.conf import settings
 from django.utils.translation import gettext_lazy as _
 
 from common.contracts import CodeError, CodeExpired, CodeSendOverRate
-from common.utils.verify_code import SendAndVerifyCodeUtil
+from common.core.package.availability import is_package_enabled
+from common.utils.verify_code import SendAndVerifyCodeUtil, VerifyCodeSenderNotRegistered
 from mfa.backends.base import BaseMFA
 from mfa.const import ConfirmType
 
@@ -24,16 +25,25 @@ class SmsBackend(BaseMFA):
 
     @classmethod
     def global_enabled(cls) -> bool:
-        return "sms" in settings.SECURITY_MFA_CONFIRM_BACKENDS and settings.SMS_ENABLED
+        return (
+            "sms" in settings.SECURITY_MFA_CONFIRM_BACKENDS
+            and settings.SMS_ENABLED
+            and is_package_enabled("integrations")
+        )
 
     def is_active(self) -> bool:
         return bool(self.user.phone)
 
     def send_challenge(self) -> tuple[bool, Any]:
+        if not is_package_enabled("integrations"):
+            return False, str(_("SMS service component is not installed"))
         try:
             SendAndVerifyCodeUtil(self.user.phone, backend="sms").gen_and_send_async()
         except CodeSendOverRate as e:
             return False, str(e.detail)
+        except VerifyCodeSenderNotRegistered:
+            # 集成包未装配时验证码发送实现未注册：按可读业务错误返回，不把内部异常抛出视图
+            return False, str(_("SMS service component is not installed"))
         return True, ""
 
     def check_code(self, code: str) -> tuple[bool, Any]:

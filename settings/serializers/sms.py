@@ -13,16 +13,24 @@ from common.core.response.validators import PhoneValidator
 from settings.serializers.contract import SettingSaveContractMixin
 
 
+def _sms_backend_field() -> serializers.ChoiceField:
+    """构建短信服务商选择字段：组件被摘除（空枚举）时缺省值降级为 None 并允许空值。"""
+    choices = list(BACKENDS.choices)
+    default = BACKENDS.ALIBABA
+    return serializers.ChoiceField(
+        choices=choices,
+        default=default,
+        allow_null=default is None,
+        label=_("Provider"),
+        help_text=_("Short Message Service (SMS) provider or protocol"),
+    )
+
+
 class SMSSettingSerializer(SettingSaveContractMixin, serializers.Serializer):
     SMS_ENABLED = serializers.BooleanField(
         default=False, label=_("SMS"), help_text=_("Enable Short Message Service (SMS)")
     )
-    SMS_BACKEND = serializers.ChoiceField(
-        choices=BACKENDS.choices,
-        default=BACKENDS.ALIBABA,
-        label=_("Provider"),
-        help_text=_("Short Message Service (SMS) provider or protocol"),
-    )
+    SMS_BACKEND = _sms_backend_field()
 
 
 class BaseSMSSettingSerializer(SettingSaveContractMixin, serializers.Serializer):

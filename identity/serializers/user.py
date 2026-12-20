@@ -18,12 +18,12 @@ from common.base.crypto import AESCipherV2
 from common.core.fields import DictChoiceField
 from common.core.filter import assert_within_data_scope
 from common.core.serializers import BaseModelSerializer
+from common.core.ws.presence import get_online_users_layers
 from common.fields.utils import input_wrapper
 from common.utils import get_logger
 from identity.models import DeptInfo, UserInfo, UserRole
 from identity.models.ldap import LdapUserBinding
 from identity.utils import user_invite
-from message.contracts import get_online_users_layers
 from settings.contracts import (
     LoginBlockUtil,
     check_history_password,

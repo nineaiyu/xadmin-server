@@ -193,7 +193,7 @@ FORWARD_KEYS = [
     "WEBHOOK_ENABLED",
     "WEBHOOK_URL",
     "WEBHOOK_SECRET",
-    # 聊天：历史 ws/message 通道的直广播兼容开关（默认关闭，见 message/notify.py）
+    # 聊天：历史 ws/message 通道的直广播兼容开关（默认关闭，见 identity/ws/notify.py）
     "CHAT_LEGACY_WS_BROADCAST_ENABLED",
     # AI 助手
     "AI_ASSISTANT_ENABLED",

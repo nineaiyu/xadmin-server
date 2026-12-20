@@ -72,7 +72,13 @@ def _module_tasks(module_id: str) -> list[str]:
     return sorted(tasks)
 
 
-def module_to_dto(spec: Any, *, enabled: bool, builtin_ids: set[str] | None = None) -> dict[str, Any]:
+def module_to_dto(
+    spec: Any,
+    *,
+    enabled: bool,
+    builtin_ids: set[str] | None = None,
+    package_disabled: bool = False,
+) -> dict[str, Any]:
     """ModuleSpec → 协议 ModuleDTO（字段见数据结构文档 §9.2）。"""
 
     builtins = _builtin_ids() if builtin_ids is None else builtin_ids
@@ -89,6 +95,8 @@ def module_to_dto(spec: Any, *, enabled: bool, builtin_ids: set[str] | None = No
         "tasks": _module_tasks(spec.id),
         "permissions": list(spec.permissions),
         "enabled": bool(enabled),
+        # 所属官方包被 PACKAGE_DISABLE 摘除：恒停用，不可经 MODULE_ENABLE / 后台覆盖加白
+        "package_disabled": bool(package_disabled),
         "source": "builtin" if spec.id in builtins else "app",
     }
 
@@ -240,7 +248,15 @@ def run_list(options: dict[str, Any]) -> CliResult:
 
     builtins = _builtin_ids()
     specs = _sorted_specs(all_module_specs())
-    modules = [module_to_dto(spec, enabled=spec.id in resolution.enabled, builtin_ids=builtins) for spec in specs]
+    modules = [
+        module_to_dto(
+            spec,
+            enabled=spec.id in resolution.enabled,
+            builtin_ids=builtins,
+            package_disabled=spec.id in resolution.package_disabled,
+        )
+        for spec in specs
+    ]
     payload: dict[str, Any] = {
         "ok": True,
         "preset": resolution.preset,
@@ -321,7 +337,11 @@ def run_show(options: dict[str, Any]) -> CliResult:
         resolution = resolve_modules()
     except ImproperlyConfigured as exc:
         return _show_failure(str(exc))
-    dto = module_to_dto(spec, enabled=spec.id in resolution.enabled)
+    dto = module_to_dto(
+        spec,
+        enabled=spec.id in resolution.enabled,
+        package_disabled=spec.id in resolution.package_disabled,
+    )
     payload = {"ok": True, "module": dto, "problems": []}
     result = CliResult(payload=payload)
     _append_override_warning(result)

@@ -42,7 +42,7 @@ from identity.utils.auth import (
     request_payload,
     verify_sms_email_code,
 )
-from settings.contracts import LoginBlockUtil
+from settings.contracts import LoginBlockUtil, sms_service_ready
 
 logger = get_logger(__name__)
 
@@ -187,10 +187,11 @@ class VerifyCodeLoginAPIView(GenericAPIView):
         ipaddr = get_request_ip(request)
         query_key, target, verify_token = verify_sms_email_code(request, LoginBlockUtil, scenes=("login",))
         # 通道开关复核:发码后到提交前开关被关闭(或旧 token 绕过发码端校验)时,
-        # 提交侧同样拒绝——通道开关不能只拦发码入口
+        # 提交侧同样拒绝——通道开关不能只拦发码入口；短信通道走「可实际投递」口径，
+        # 外部服务适配器组件被摘除时同样拒绝，避免已缓存验证码绕过组件缺席
         channel_enabled = {
             "email": settings.SECURITY_LOGIN_BY_EMAIL_ENABLED and settings.EMAIL_ENABLED,
-            "phone": settings.SECURITY_LOGIN_BY_SMS_ENABLED and settings.SMS_ENABLED,
+            "phone": settings.SECURITY_LOGIN_BY_SMS_ENABLED and sms_service_ready(),
         }.get(query_key)
         if channel_enabled is False:
             return ApiResponse(code=1001, detail=_("Login forbidden"))

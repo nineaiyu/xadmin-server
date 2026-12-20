@@ -110,14 +110,15 @@ def build_payload() -> dict[str, Any]:
     diff = module_diff(effective, desired)
     baseline_preset, baseline_enable, baseline_disable = deployment_config()
     report = modules_report(effective)
-    # 各预设的模块数：按预设纯口径计算（忽略当前的显式增删），供前端展示选择项；
-    # module_ids 供前端按预设推导开关默认值，避免前端复制一份等级表
+    # 各预设的模块数：按预设纯口径计算（忽略当前的显式增删与包级摘除），供前端展示选择项；
+    # module_ids 供前端按预设推导开关默认值，避免前端复制一份等级表；被 PACKAGE_DISABLE 摘除的
+    # 模块恒停用、不可显式启用，不进入任何预设的 module_ids
     presets = [
         {
             "value": preset,
             "label": PRESET_LABELS[preset],
             "enabled_count": len(preview_modules(preset=preset, enable=(), disable=()).enabled),
-            "module_ids": sorted(preset_module_ids(preset)),
+            "module_ids": sorted(set(preset_module_ids(preset)) - set(effective.package_disabled)),
         }
         for preset in PRESETS
     ]

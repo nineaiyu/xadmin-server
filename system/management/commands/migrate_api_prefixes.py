@@ -27,6 +27,8 @@ from typing import Any
 
 from django.core.management.base import BaseCommand
 
+from common.core.package.availability import is_package_enabled
+
 #: 旧前缀 → 新前缀（顺序敏感：长前缀在前——user/log 归 audit 域须先于 user，
 #: login-policies 须先于 login，userinfo 须先于 user）
 PREFIX_MAP: tuple[tuple[str, str], ...] = (
@@ -98,7 +100,6 @@ class Command(BaseCommand):
     def handle(self, *args: Any, **options: Any) -> None:
         apply = bool(options["apply"])
         # 跨 app 消费一律函数内延迟导入（内核命令对业务 app 无模块级依赖）
-        from approval.models.approval_rule import ApprovalRule
         from common.core.config import SysConfig
         from identity.models.token import ApiApplication, OAuthRefreshToken, PersonalAccessToken
         from system.models import Menu
@@ -128,16 +129,19 @@ class Command(BaseCommand):
                     row.scopes = new_items
                     row.save(update_fields=["scopes"])
 
-        # 3) 审批规则的路径正则清单
-        for rule in ApprovalRule.objects.exclude(path_patterns=[]).order_by("pk"):
-            new_items, changed = translate_list(rule.path_patterns)
-            if not changed:
-                continue
-            total += changed
-            self.stdout.write(f"  ApprovalRule[{rule.pk}] {rule.path_patterns} -> {new_items}")
-            if apply:
-                rule.path_patterns = new_items
-                rule.save(update_fields=["path_patterns"])
+        # 3) 审批规则的路径正则清单（approval 包被摘除时跳过）
+        if is_package_enabled("approval"):
+            from approval.models.approval_rule import ApprovalRule
+
+            for rule in ApprovalRule.objects.exclude(path_patterns=[]).order_by("pk"):
+                new_items, changed = translate_list(rule.path_patterns)
+                if not changed:
+                    continue
+                total += changed
+                self.stdout.write(f"  ApprovalRule[{rule.pk}] {rule.path_patterns} -> {new_items}")
+                if apply:
+                    rule.path_patterns = new_items
+                    rule.save(update_fields=["path_patterns"])
 
         # 4) 操作审批必需路径（系统配置）
         required_paths = [str(item) for item in (SysConfig.APPROVAL_REQUIRED_PATHS or []) if item]

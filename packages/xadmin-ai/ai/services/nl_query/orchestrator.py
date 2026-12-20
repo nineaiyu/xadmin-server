@@ -32,7 +32,11 @@ from ai.services.nl_query.nl_query import (
     visible_datasets,
 )
 from common.contracts import AiSdkError
-from dataset.contracts import Dataset, aggregate_dataset, build_queryset, execute_dataset
+from common.core.package.availability import is_package_enabled
+
+# 数据集包被 PACKAGE_DISABLE 摘除时不导入其契约；解释/执行入口先给出可读降级。
+if is_package_enabled("dataset"):
+    from dataset.contracts import Dataset, aggregate_dataset, build_queryset, execute_dataset
 
 
 def preview_text(count: int, capped: bool) -> str:
@@ -51,6 +55,8 @@ def interpret_gate(user: Any, question: str, conversation: Any = None) -> tuple[
 
     if not question:
         return str(_("Question cannot be empty")), []
+    if not is_package_enabled("dataset"):
+        return str(_("Dataset capability is unavailable")), []
     if not settings.AI_NL_QUERY_ENABLED:
         return str(_("NL query is not enabled")), []
     if not ai_enabled_check():
@@ -71,6 +77,8 @@ def run_gate() -> str | None:
     """执行链路前置门禁（灰度 + AI 可用）。数据集可见性由 validate_dsl 白名单校验。"""
     from ai.services.assistant.ai import is_enabled as ai_enabled_check
 
+    if not is_package_enabled("dataset"):
+        return str(_("Dataset capability is unavailable"))
     if not settings.AI_NL_QUERY_ENABLED:
         return str(_("NL query is not enabled"))
     if not ai_enabled_check():

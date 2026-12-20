@@ -183,6 +183,15 @@ def _check_backend_assembly(manifest: PackageManifest, add: Any) -> None:
         order=backend.order,
     ):
         add(code, message)
+    # optional 装配 = 可经 PACKAGE_DISABLE 摘除，只对官方包成立（第三方包用 manual + XADMIN_APPS 接入）；
+    # 该规则要同时看到 kind 与 backend，故放在校验层而不是只认 backend 字段的 backend_rule_problems
+    from .assembly import ASSEMBLY_OPTIONAL  # 延迟导入：assembly 依赖本模块，模块级导入会成环
+
+    if backend.assembly == ASSEMBLY_OPTIONAL and manifest.kind != "official":
+        add(
+            "XADM-PKG-102",
+            f"backend.assembly={ASSEMBLY_OPTIONAL!r} 仅允许 kind=official（第三方包请用 manual + XADMIN_APPS 接入）",
+        )
 
 
 def validate_package_manifest(

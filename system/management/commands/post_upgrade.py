@@ -30,6 +30,8 @@ from typing import Any
 from django.core import management
 from django.core.management.base import BaseCommand
 
+from common.core.package.availability import is_package_enabled
+
 
 class Command(BaseCommand):
     help = "Post-upgrade tasks: API prefix migration + seed sync + compilemessages + cache invalidation"
@@ -187,6 +189,9 @@ class Command(BaseCommand):
         多会话上线前的消息没有 ``conversation``：常规 ``migrate`` 由迁移里的数据操作
         归组，旧库结构对齐路径不执行该操作，故升级收尾兜底；归组本身幂等，失败不阻断。
         """
+        if not is_package_enabled("ai"):
+            self.stdout.write("      跳过 AI 历史消息归组（AI 包已摘除）")
+            return
         try:
             from ai.contracts import backfill_legacy_conversations
 

@@ -55,7 +55,7 @@ def login_failed(request: Any, username: Any) -> None:
 
     captcha_signals.record_account_fail(str(username or ""))
     # 出站 Webhook：登录失败事件
-    from open_platform.contracts import emit_webhook_event
+    from common.contracts import emit_webhook_event
 
     emit_webhook_event("user.login_failed", {"username": username, "ip": get_request_ip(request)})
     login_block_util.incr_failed_count()
@@ -96,7 +96,7 @@ def login_success(
         return
     request.user = user_obj
     # 出站 Webhook：登录成功事件（emit 全程吞异常）
-    from open_platform.contracts import emit_webhook_event
+    from common.contracts import emit_webhook_event
 
     emit_webhook_event("user.login_succeeded", {"username": user_obj.username, "ip": ipaddr})
     check_different_city_login_if_need(user_obj, ipaddr)

@@ -11,6 +11,8 @@
 
 - 每个模块声明：等级 / 依赖 / 菜单子树 / 请求路由前缀 / 补充权限路径；
 - 装配开关来自 config.yml 的 ``MODULE_PRESET`` / ``MODULE_ENABLE`` / ``MODULE_DISABLE``；
+- 官方包可经 ``PACKAGE_DISABLE`` 整包摘除（不进 ``INSTALLED_APPS``，名单合法性在 settings
+  导入期由 ``common/core/package/assembly.py`` 校验；被摘包的模块在本包恒停用）；
 - 所有裁剪动作都从声明派生，不允许在别处再写一份模块清单。
 
 生效范围（软裁剪）：
@@ -26,6 +28,10 @@
     3. 依赖未满足时启动期 fail-fast，不做隐式连带禁用；
     4. 默认 ``preset=full``（全部开启），与改造前行为零差异。
 
+包级摘除是第 3 条的唯一例外：被 ``PACKAGE_DISABLE`` 摘除的官方包没有已装 AppConfig，
+其模块声明仍进入索引并恒停用，依赖它的非内核模块级联停用；内核模块依赖它则 fail-fast
+（见 ``registry._resolve`` 与 ``specs.resolve_module_set``）。
+
 前端构建期脚手架构：``xadmin-client/build/modulePrune.ts`` 读取由官方清单派生的
 ``src/modules/manifest.json``，按 ``VITE_MODULE_*`` 裁剪视图 / 路由声明 / 语言包。
 边界与后续计划见 docs/adr 模块化裁剪档案。
@@ -33,6 +39,8 @@
 本包按职责拆分（specs / registry / gate / seeding），对外 API 由本文件统一再导出，
 导入路径保持 ``common.core.modules`` 不变。
 """
+
+from common.core.package.availability import disabled_package_ids
 
 from .attribution import attribute_menu_rows, menu_module_info_map
 from .gate import (
@@ -90,6 +98,7 @@ from .specs import (
     STANDARD,
     ModuleResolution,
     ModuleSpec,
+    module_owner_packages,
 )
 
 __all__ = [
@@ -115,6 +124,7 @@ __all__ = [
     "derive_route_prefixes",
     "desired_modules",
     "disabled_module_ids",
+    "disabled_package_ids",
     "disabled_permission_prefixes",
     "disabled_route_patterns",
     "disabled_ws_patterns",
@@ -131,6 +141,7 @@ __all__ = [
     "module_combination_signature",
     "module_id_conflict",
     "module_index",
+    "module_owner_packages",
     "module_signature",
     "modules_report",
     "official_module_specs",

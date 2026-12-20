@@ -27,8 +27,11 @@ class ModuleSeedFilter:
     MENU_MODEL = "system.menu"
     MENU_META_MODEL = "system.menumeta"
 
-    def __init__(self, specs: Any = ()) -> None:
+    def __init__(self, specs: Any = (), *, prune_empty_dirs: bool = False) -> None:
         self.specs = tuple(specs)
+        #: 整包摘除时被摘包种子不进装载计划（叶子行缺席），占位目录在过滤视图里没有子行；
+        #: 置 True 时空目录同样剔除（与运行期 filter_menu_queryset 同源口径）
+        self.prune_empty_dirs = prune_empty_dirs
         self.hidden: frozenset[Any] = frozenset()
         self._all_meta_refs: set[Any] = set()
         self._kept_meta_refs: set[Any] = set()
@@ -38,7 +41,11 @@ class ModuleSeedFilter:
         """按当前配置构造过滤器；无停用模块时返回 None（调用方走原始种子）。"""
 
         specs = _disabled_specs()
-        return cls(specs) if specs else None
+        if not specs:
+            return None
+        from .registry import resolve_modules
+
+        return cls(specs, prune_empty_dirs=bool(resolve_modules().package_disabled))
 
     def compute_hidden(self, menu_rows: Any) -> frozenset[Any]:
         """按本过滤器的模块集合计算需剔除的菜单主键（口径与运行期一致）。"""
@@ -57,6 +64,7 @@ class ModuleSeedFilter:
             rows,
             names={name for spec in self.specs for name in spec.menus},
             prefixes=permission_prefixes_of(self.specs),
+            prune_empty_dirs=self.prune_empty_dirs,
         )
 
     def filter_rows(self, model_label: str, rows: list[Any]) -> list[Any]:

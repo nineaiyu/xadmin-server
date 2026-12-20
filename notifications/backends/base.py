@@ -2,6 +2,7 @@ from typing import Any
 
 from django.conf import settings
 
+from common.core.package.availability import is_package_enabled
 from common.utils import get_logger
 
 logger = get_logger(__name__)
@@ -35,6 +36,9 @@ class BackendBase:
 
     # Django setting 中的字段名（子类必须设置；未设置时 is_enable 回落 False）
     is_enable_field_in_settings: str = ""
+    #: 渠道投递依赖外部服务适配器包（integrations）时置 True：包被摘除则渠道恒不可用，
+    #: 按既有「未配置」口径从订阅矩阵与发送链路剔除，不触碰被摘除的 SDK 客户端
+    requires_integrations: bool = False
 
     def get_accounts(self, users: Any) -> Any:
         accounts = []
@@ -58,5 +62,7 @@ class BackendBase:
 
     @classmethod
     def is_enable(cls) -> Any:
+        if cls.requires_integrations and not is_package_enabled("integrations"):
+            return False
         # 渠道开关未在 settings 暴露时按禁用处理，避免发送链路 AttributeError
         return bool(getattr(settings, cls.is_enable_field_in_settings, False))

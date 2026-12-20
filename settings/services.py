@@ -13,6 +13,7 @@ from typing import Any
 from django.conf import settings as django_settings
 from django.utils.translation import gettext_lazy as _
 
+from common.core.package.availability import is_package_enabled
 from settings.models import Setting
 from settings.utils.password import (
     PASSWORD_EXPIRED_MESSAGE,
@@ -97,7 +98,9 @@ def _email_service_state() -> tuple[bool, list[str]]:
 
 
 def _sms_service_state() -> tuple[bool, list[str]]:
-    """短信投递服务状态：开关 + 凭据完整性（阿里云可判，缺失即未生效）。"""
+    """短信投递服务状态：组件可用 + 开关 + 凭据完整性（阿里云可判，缺失即未生效）。"""
+    if not is_package_enabled("integrations"):
+        return False, [_("SMS service component is not installed")]
     if not django_settings.SMS_ENABLED:
         return False, []
     if django_settings.SMS_BACKEND == "alibaba" and not (
@@ -133,6 +136,8 @@ def _email_channel_reason(scenario_switch_key: str) -> str | None:
 
 def _sms_channel_reason(scenario_switch_key: str) -> str | None:
     """短信通道在给定场景下不可用的原因;可用返回 None（开关级口径）。"""
+    if not is_package_enabled("integrations"):
+        return str(_("SMS service component is not installed"))
     if not getattr(django_settings, scenario_switch_key, False):
         return str(_("Sms verify code switch is off"))
     if not django_settings.SMS_ENABLED:

@@ -10,7 +10,7 @@
     "backend": ">=1,<2",
     "frontend": "^1"
   },
-  "requires": [],
+  "requires": ["demo", "approval", "ai", "dataset", "message", "open_platform"],
   "contracts": {
     "provides": [],
     "requires": []

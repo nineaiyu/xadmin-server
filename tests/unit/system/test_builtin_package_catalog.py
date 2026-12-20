@@ -9,6 +9,7 @@ import pytest
 from common.core.package import (
     ASSEMBLY_CORE,
     ASSEMBLY_DEMO_SEED,
+    ASSEMBLY_OPTIONAL,
     ASSEMBLY_XADMIN_APPS,
     discover_package_records,
     load_official_packages,
@@ -36,6 +37,21 @@ EXPECTED_CORE_APP_CONFIGS = (
     "file.apps.FileConfig",
     "audit.apps.AuditConfig",
     "task.apps.TaskConfig",
+    "system.apps.SystemConfig",
+    "settings.apps.SettingsConfig",
+    "mfa.apps.MfaConfig",
+    "notifications.apps.NotificationsConfig",
+    "captcha.apps.CaptchaConfig",
+    "devtools.apps.DevtoolsConfig",
+)
+
+# 默认核心段 = 常驻包（core）+ 默认装入的可摘包（optional，与 core 同段按 (order, id) 排序）；
+# 默认配置不摘除任何包，所以默认 INSTALLED_APPS 快照仍含 6 个 optional 包
+EXPECTED_DEFAULT_CORE_APP_CONFIGS = (
+    "identity.apps.IdentityConfig",
+    "file.apps.FileConfig",
+    "audit.apps.AuditConfig",
+    "task.apps.TaskConfig",
     "open_platform.apps.OpenPlatformConfig",
     "system.apps.SystemConfig",
     "approval.apps.ApprovalConfig",
@@ -57,7 +73,7 @@ EXPECTED_INSTALLED_APPS = (
     "django.contrib.sessions",
     "django.contrib.messages",
     "django.contrib.staticfiles",
-    *EXPECTED_CORE_APP_CONFIGS,
+    *EXPECTED_DEFAULT_CORE_APP_CONFIGS,
     "rest_framework_simplejwt",
     "rest_framework_simplejwt.token_blacklist",
     "corsheaders",
@@ -102,7 +118,7 @@ def test_official_manifests_have_18_unique_apps():
 
 
 def test_core_catalog_matches_assembly_order():
-    assert len(CORE_PACKAGES) == 16
+    assert len(CORE_PACKAGES) == 10
     assert CORE_APP_CONFIGS == EXPECTED_CORE_APP_CONFIGS
     non_core = {
         package.id: package.backend.app_configs[0]
@@ -110,6 +126,12 @@ def test_core_catalog_matches_assembly_order():
         if package.backend.assembly != ASSEMBLY_CORE
     }
     assert non_core == {
+        "ai": "ai.apps.AiConfig",
+        "approval": "approval.apps.ApprovalConfig",
+        "dataset": "dataset.apps.DatasetConfig",
+        "integrations": "integrations.apps.IntegrationsConfig",
+        "message": "message.apps.MessageConfig",
+        "open_platform": "open_platform.apps.OpenPlatformConfig",
         "demo": "demo.apps.DemoConfig",
         "demo_seed": "demo_seed.apps.DemoSeedConfig",
     }
@@ -119,9 +141,26 @@ def test_core_catalog_matches_assembly_order():
         if package.backend.assembly != ASSEMBLY_CORE
     }
     assert assemblies == {
+        "ai": ASSEMBLY_OPTIONAL,
+        "approval": ASSEMBLY_OPTIONAL,
+        "dataset": ASSEMBLY_OPTIONAL,
+        "integrations": ASSEMBLY_OPTIONAL,
+        "message": ASSEMBLY_OPTIONAL,
+        "open_platform": ASSEMBLY_OPTIONAL,
         "demo": ASSEMBLY_XADMIN_APPS,
         "demo_seed": ASSEMBLY_DEMO_SEED,
     }
+
+
+def test_default_core_segment_adds_optional_packages_in_order():
+    default_core = sorted(
+        (package for package in OFFICIAL_PACKAGES if package.backend.assembly in (ASSEMBLY_CORE, ASSEMBLY_OPTIONAL)),
+        key=lambda package: (package.backend.order, package.id),
+    )
+
+    assert tuple(config for package in default_core for config in package.backend.app_configs) == (
+        EXPECTED_DEFAULT_CORE_APP_CONFIGS
+    )
 
 
 def test_installed_apps_snapshot_without_optional_apps(config_stub):
@@ -130,7 +169,8 @@ def test_installed_apps_snapshot_without_optional_apps(config_stub):
     assert tuple(installed) == EXPECTED_INSTALLED_APPS
     assert len(installed) == len(set(installed))
     core_start = installed.index("django.contrib.staticfiles") + 1
-    assert tuple(installed[core_start : core_start + 16]) == CORE_APP_CONFIGS == EXPECTED_CORE_APP_CONFIGS
+    segment = tuple(installed[core_start : core_start + len(EXPECTED_DEFAULT_CORE_APP_CONFIGS)])
+    assert segment == EXPECTED_DEFAULT_CORE_APP_CONFIGS
 
 
 def test_xadmin_apps_appended_before_common(config_stub):

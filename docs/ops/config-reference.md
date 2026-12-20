@@ -76,7 +76,20 @@
 |---|---|---|---|---|
 | `MODULE_PRESET` | 同名 | `full` | 否 | `core` / `standard` / `full`，详见[模块化与功能裁剪](../architecture/模块化与功能裁剪.md) |
 | `MODULE_ENABLE` / `MODULE_DISABLE` | 同名（JSON 数组） | `[]` | 否 | 在预设基础上增删模块 |
+| `PACKAGE_DISABLE` | 同名（JSON 数组） | `[]` | 否 | 包级摘除（硬裁剪）：列出的官方包不进 `INSTALLED_APPS`（表与数据保留），其模块恒停用——路由 / WS / 菜单 / 权限点一并隐藏，依赖它的非内核模块级联停用；仅 `backend.assembly=optional` 的官方包可摘除，约束见下 |
 | `XADMIN_APPS` | 同名（JSON 数组） | `["demo"]` | 否 | 新业务 app 必须登记（参与 migrate 与路由注入）；**代码兜底值为 `[]`**（模板为开发友好开启 demo） |
+
+`PACKAGE_DISABLE` 补充说明：
+
+- **取值来源**：`XADMIN_CONFIG_OVERRIDES`（最高）> `config.yml` > 同名环境变量（JSON 数组，或逗号分隔串）> 默认 `[]`（= 全部装配）。
+- **启动期 fail-fast**（settings 导入期抛 `ImproperlyConfigured`，拒绝启动）：
+  1. 名单里只能是已知官方包，否则报「含未知官方包」；
+  2. 只能摘 `backend.assembly=optional` 的官方包，否则报「不可摘除包」，错误信息末尾列出当前可摘除的包（没有则显示「无」）；
+  3. 被已装配包的清单 `requires` 依赖时报「被已装配包依赖」，需一并从 `XADMIN_APPS` 摘除依赖方（或关闭 demo-seed 条件装配），或保留被依赖的包；
+  4. 同一个包不得同时出现在 `XADMIN_APPS`（二者互斥）。
+- **生效方式**：改后需重启进程；前端需按同组模块重新构建（前端构建期按模块清单裁剪视图与路由）。被摘包的模块不得再经 `MODULE_ENABLE` 或模块管理页显式启用。
+- **现状**：可摘除（`optional`）官方包为 `ai`、`approval`、`dataset`、`integrations`、`message`、`open_platform`；
+  `approval` 被 `dataset` 的 `requires` 依赖，须与 `dataset` 一起摘除；其余为 `core` 常驻 / `xadmin-apps` / `demo-seed` 装配（`captcha` / `mfa` 为内核身份内置，不开放摘除）。
 
 ### 9.6 可观测与调试
 

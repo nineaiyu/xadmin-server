@@ -73,7 +73,7 @@
     "appConfigs": [
       "ai.apps.AiConfig"
     ],
-    "assembly": "core",
+    "assembly": "optional",
     "order": 70
   },
   "frontend": {

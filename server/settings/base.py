@@ -93,6 +93,9 @@ XADMIN_APPS = CONFIG.XADMIN_APPS
 MODULE_PRESET = CONFIG.MODULE_PRESET
 MODULE_ENABLE = CONFIG.MODULE_ENABLE
 MODULE_DISABLE = CONFIG.MODULE_DISABLE
+# 包级摘除（硬裁剪）：被摘除的官方包不进 INSTALLED_APPS，其模块在注册表恒停用；名单只认
+# backend.assembly=optional 的官方包，非法名单在下方 INSTALLED_APPS 装配期即 ImproperlyConfigured
+PACKAGE_DISABLE = CONFIG.PACKAGE_DISABLE
 
 # 表前缀设置
 # 1.指定配置
@@ -109,7 +112,7 @@ DB_PREFIX = CONFIG.DB_PREFIX
 # 应用与中间件装配拆分至 apps.py（文件行数门禁），装配本体与注释见该模块
 from .apps import build_installed_apps, build_middleware  # noqa: E402
 
-INSTALLED_APPS = build_installed_apps(XADMIN_APPS)
+INSTALLED_APPS = build_installed_apps(XADMIN_APPS, PACKAGE_DISABLE)
 MIDDLEWARE = build_middleware()
 
 # CSP 策略（独立于 Office 预览）：django-csp 生成，运行期模式由

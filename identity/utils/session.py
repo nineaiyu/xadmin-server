@@ -62,8 +62,8 @@ def force_logout_users(user_pks: Any, operator: Any = None) -> int:
     """
     from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken, OutstandingToken
 
+    from common.core.ws.presence import batch_send_logout_msg, get_online_users_layers
     from identity.models import UserSession
-    from message.contracts import batch_send_logout_msg, get_online_users_layers
 
     pks = list(dict.fromkeys(user_pks))
     if not pks:

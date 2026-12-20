@@ -21,11 +21,19 @@
 from enum import StrEnum
 from typing import Any, TypedDict
 
-PROTOCOL_VERSION = 1
+from common.core.ws.protocol import PROTOCOL_VERSION as PROTOCOL_VERSION
+from common.core.ws.protocol import CoreAction as CoreAction
+
+#: 协议版本与内核动作枚举归属 ``common.core.ws.protocol``；本模块再导出以保兼容，
+#: 聊天室动作与历史全量枚举值保留在 ``MessageAction``（ws-frame.schema 与前端镜像同源）。
 
 
 class MessageAction(StrEnum):
     """消息动作枚举（字符串值，方便 match/比较与载荷路由）。
+
+    内核动作（PING/USERINFO/PUSH_MESSAGE/TASK_LOG/MONITOR）以 ``CoreAction`` 为准；
+    本枚举保留全量取值与聊天室动作（含历史大屏/仪表盘动作）以维持 ws-frame.schema
+    与既有调用面——新增聊天动作在此登记并同步 payload 与 schema 生成。
 
     `chat_message` 在两条通道上语义不同（历史原因，见各 Payload 文档）：
     - `ws/message/<group>/<username>`（MessageNotify，历史通道，仅兼容保留）载荷 = ChatMessagePayload；

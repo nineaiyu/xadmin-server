@@ -24,9 +24,9 @@ import aiofiles
 from channels.db import database_sync_to_async
 
 from common.celery.utils import CELERY_LOG_MAGIC_MARK, get_celery_task_log_path
+from common.core.ws.base import AsyncJsonWebsocket
+from common.core.ws.protocol import CoreAction
 from common.utils import get_logger
-from message.ws.base import AsyncJsonWebsocket
-from message.ws.protocol import MessageAction
 from task.models.task import TaskExecution
 
 logger = get_logger(__name__)
@@ -151,7 +151,7 @@ class TaskLogNotify(AsyncJsonWebsocket):
             content = chunk.replace(CELERY_LOG_MAGIC_MARK, b"").decode("utf-8", errors="replace")
             finished = self.offset >= size and await _tail_has_mark(path)
             await self.send_base_json(
-                MessageAction.TASK_LOG.value,
+                CoreAction.TASK_LOG.value,
                 {
                     "offset": self.offset,
                     "content": content,
@@ -164,7 +164,7 @@ class TaskLogNotify(AsyncJsonWebsocket):
         if not finished:
             finished = await _execution_finished(self.pk)
         await self.send_base_json(
-            MessageAction.TASK_LOG.value,
+            CoreAction.TASK_LOG.value,
             {
                 "offset": self.offset,
                 "content": "",

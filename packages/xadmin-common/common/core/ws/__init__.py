@@ -4,6 +4,19 @@
 
 from __future__ import annotations
 
-from common.core.ws.base import AsyncJsonWebsocket as AsyncJsonWebsocket
+from typing import Any
 
-__all__ = ["AsyncJsonWebsocket"]
+from common.core.ws.base import AsyncJsonWebsocket as AsyncJsonWebsocket
+from common.core.ws.protocol import PROTOCOL_VERSION as PROTOCOL_VERSION
+from common.core.ws.protocol import CoreAction as CoreAction
+
+__all__ = ["AsyncJsonWebsocket", "CoreAction", "PROTOCOL_VERSION"]
+
+
+def __getattr__(name: str) -> Any:
+    """在线态 / 会话推送原语（惰性解析，避免包导入期即读取 channel layer）。"""
+    from common.core.ws import presence
+
+    if name in presence.__all__:
+        return getattr(presence, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

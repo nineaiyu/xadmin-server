@@ -1235,10 +1235,11 @@ class TestNodeLimitAndBatchPaths:
         )
 
         emitted = []
-        # 消费方（engine_events）经 open_platform.contracts 调用期导入到实现模块，补丁须落在实现上
-        monkeypatch.setattr(
-            "open_platform.services.webhook.emit_webhook_event", lambda event, data: emitted.append((event, data))
-        )
+        # 消费方（engine_events）经 common.contracts 契约缝调用；契约注入覆盖优先于默认提供方，
+        # 不依赖实现模块属性（契约值首次解析后缓存进 globals，改实现模块属性不再生效）
+        from common.contracts import register_contract, unregister_contract
+
+        register_contract("emit_webhook_event", lambda event, data: emitted.append((event, data)))
         notified = []
 
         class _Recorder:
@@ -1251,8 +1252,11 @@ class TestNodeLimitAndBatchPaths:
         monkeypatch.setattr("approval.notifications.ApprovalFlowMessage", _Recorder)
 
         # 通知经 transaction.on_commit 入队：测试事务内需显式执行回调
-        with django_capture_on_commit_callbacks(execute=True):
-            assert _enter_node(instance, node) is False
+        try:
+            with django_capture_on_commit_callbacks(execute=True):
+                assert _enter_node(instance, node) is False
+        finally:
+            unregister_contract("emit_webhook_event")
 
         assert [event for event, _data in emitted] == ["flow.node_no_approver"]
         assert emitted[0][1]["node_name"] == "空节点"

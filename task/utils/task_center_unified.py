@@ -11,6 +11,7 @@ from django.utils import timezone
 from django.utils.module_loading import import_string
 from django.utils.translation import gettext_lazy as _
 
+from common.core.package.availability import is_package_enabled
 from common.utils import get_logger
 from task.utils.task_center import (
     ACTIVE_STATUSES,
@@ -285,7 +286,7 @@ def cancel_record(user: Any, kind: str, pk: str) -> dict[str, Any]:
         # 执行体不会运行，占位会一直挂到 TTL（最长 32 分钟）挡住后续期次。
         if kind == TYPE_EXPORT and getattr(record, "module", "") == "Report":
             report_id = (getattr(record, "params", None) or {}).get("report_id")
-            if report_id:
+            if report_id and is_package_enabled("dataset"):
                 from dataset.analysis_tasks import release_report_dispatch
 
                 release_report_dispatch(report_id)
@@ -411,6 +412,8 @@ def _rerun_import(record: Any, user: Any) -> dict[str, Any]:
 
 
 def _rerun_report(record: Any, user: Any = None) -> dict[str, Any]:
+    if not is_package_enabled("dataset"):
+        return {"ok": False, "detail": str(_("Dataset capability is unavailable"))}
     from dataset.analysis_tasks import _precreate_record, run_scheduled_report
     from dataset.models.dataset import Report
 

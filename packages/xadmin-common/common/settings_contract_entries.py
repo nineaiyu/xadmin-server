@@ -217,7 +217,7 @@ KERNEL_SETTINGS: dict[str, KernelSetting] = {
     "CACHE_KEY_TEMPLATE": KS(
         "dict[str, str]",
         "缓存键模板表（token 黑名单 / 待办状态等跨组件共享键名）",
-        consumers=("cache/channel.py", "cache/storage.py", "core/filter.py"),
+        consumers=("cache/channel.py", "cache/storage.py", "core/filter.py", "core/ws/presence.py"),
     ),
     "SIMPLE_JWT": KS(
         "dict[str, Any]",
@@ -313,6 +313,13 @@ KERNEL_SETTINGS: dict[str, KernelSetting] = {
         "显式停用模块清单（预设之内的裁剪）",
         default=(),
         consumers=("core/modules/registry.py",),
+    ),
+    "PACKAGE_DISABLE": KS(
+        "list[str] | tuple[str, ...]",
+        "包级摘除清单：摘除 backend.assembly=optional 的官方包（不进 INSTALLED_APPS，其模块全部按停用处理并级联依赖方）；"
+        "缺省空 = 全部装配（读取口唯一：core/package/availability.py）",
+        default=(),
+        consumers=("core/package/availability.py",),
     ),
     # ---------------------------------------------------------------
     # 九、路由与工程装配

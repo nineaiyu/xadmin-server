@@ -126,7 +126,7 @@ Django 内置键中的身份、媒体与本地化配置（密钥、用户模型�
 | `CSRF_REQUIRE_ORIGIN` | bool | False | Cookie 认证写请求在 Origin/Referer 双缺失时是否拒绝（默认放行保持 CLI/脚本兼容） | `core/auth/authentication.py` |
 | `FILE_UPLOAD_SIZE` | int | 10485760 | 单文件上传大小上限（字节） | `core/modelset/upload.py` |
 | `EXPORT_MAX_LIMIT` | int | 20000 | 同步导出最大行数（超过引导异步导出） | `drf/renders/base.py` |
-| `CACHE_KEY_TEMPLATE` | dict[str, str] | 必给 | 缓存键模板表（token 黑名单 / 待办状态等跨组件共享键名） | `cache/channel.py`、`cache/storage.py` |
+| `CACHE_KEY_TEMPLATE` | dict[str, str] | 必给 | 缓存键模板表（token 黑名单 / 待办状态等跨组件共享键名） | `cache/channel.py`、`cache/storage.py`、`core/ws/presence.py` |
 | `SIMPLE_JWT` | dict[str, Any] | 必给 | simplejwt 配置（内核按 ACCESS/REFRESH 生命周期管理黑名单缓存 TTL） | `cache/storage.py` |
 | `REST_FRAMEWORK` | dict[str, Any] | 必给 | DRF 配置（内核读取认证/渲染等全局项） | `drf/renders/base.py`、`utils/request.py` |
 | `CELERY_BROKER_URL` | str | '' | celery broker 地址（指标端点脱敏展示用） | `metrics.py` |
@@ -150,6 +150,7 @@ Django 内置键中的身份、媒体与本地化配置（密钥、用户模型�
 | `MODULE_PRESET` | str | 'full' | 模块发行预设（core / standard / full；与 core/modules/registry.py 的 DEFAULT_PRESET 同值） | `core/modules/registry.py` |
 | `MODULE_ENABLE` | list[str] \| tuple[str, ...] | () | 显式启用模块清单（预设之外的加白） | `core/modules/registry.py` |
 | `MODULE_DISABLE` | list[str] \| tuple[str, ...] | () | 显式停用模块清单（预设之内的裁剪） | `core/modules/registry.py` |
+| `PACKAGE_DISABLE` | list[str] \| tuple[str, ...] | () | 包级摘除清单：摘除 backend.assembly=optional 的官方包（不进 INSTALLED_APPS，其模块全部按停用处理并级联依赖方）；缺省空 = 全部装配（读取口唯一：core/package/availability.py） | `core/package/availability.py` |
 | `ROOT_URLCONF` | str | 必给 | 根 URLConf（路由收集/OpenAPI 生成用） | `core/url_inventory.py` |
 | `ROUTE_IGNORE_URL` | list[str] | [] | 路由收集忽略表（正则，不纳入权限点/路由树；缺省空表 = 不忽略） | `core/url_inventory.py` |
 | `XADMIN_APPS` | list[str] | [] | 二开 app 注册表（路由/WS/周期任务自动发现；缺省空表 = 不自动发现） | `core/url_inventory.py` |

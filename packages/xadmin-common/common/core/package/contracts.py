@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING
 from packaging.version import InvalidVersion, Version
 
 from common.contracts import __all__ as CORE_CONTRACT_NAMES
+from common.contracts import disabled_provider_package
 
 if TYPE_CHECKING:
     from .registry import PackageRecord, Problem
@@ -88,10 +89,28 @@ def _select_provider(providers: Sequence[ContractProvider], major: str) -> Contr
     return candidates[0]
 
 
-def _collect_providers(records: Sequence[PackageRecord]) -> dict[str, list[ContractProvider]]:
+def _removed_packages() -> frozenset[str]:
+    """被 ``PACKAGE_DISABLE`` 摘除的包 id（名单读取口：``availability``）。
+
+    Django 未配置（独立运行的门禁脚本、插件自测）时没有装配可言，按无摘除处理——
+    与 ``trust._project_dir`` 读取 ``PROJECT_DIR`` 的兜底同口径。
+    """
+    from django.core.exceptions import ImproperlyConfigured
+
+    from .availability import disabled_package_ids
+
+    try:
+        return disabled_package_ids()
+    except ImproperlyConfigured:
+        return frozenset()
+
+
+def _collect_providers(records: Sequence[PackageRecord], removed: frozenset[str]) -> dict[str, list[ContractProvider]]:
     providers: dict[str, list[ContractProvider]] = {}
     for record in records:
         package_id = record.manifest.id
+        if package_id in removed:
+            continue  # 被摘除的包不在装配中：清单仍在盘上也不算运行期提供方
         for ref in record.manifest.contracts.provides:
             providers.setdefault(ref.name, []).append(
                 ContractProvider(package=package_id, name=ref.name, version=ref.version)
@@ -157,6 +176,7 @@ def _multi_provider_problems(
 def _resolve_requirements(
     records: Sequence[PackageRecord],
     package_providers: dict[str, list[ContractProvider]],
+    removed: frozenset[str],
 ) -> tuple[dict[str, list[ContractRequirement]], list[Problem]]:
     from .registry import Problem
 
@@ -165,11 +185,33 @@ def _resolve_requirements(
     problems: list[Problem] = []
     for record in records:
         manifest = record.manifest
+        if manifest.id in removed:
+            continue  # 被摘除的包自身不装配：它的 requires 不构成运行期依赖
         for ref in manifest.contracts.requires:
             if ref.name in core_names:
+                # 核心契约只在提供方包在装配中时可用：提供方被摘除后契约缝只剩空实现，
+                # 不能据此认定依赖已满足（否则第三方包会被空实现静默满足）
+                disabled_package = disabled_provider_package(ref.name)
                 requirements.setdefault(ref.name, []).append(
-                    ContractRequirement(package=manifest.id, name=ref.name, version=ref.version, resolved=True)
+                    ContractRequirement(
+                        package=manifest.id,
+                        name=ref.name,
+                        version=ref.version,
+                        resolved=disabled_package is None,
+                    )
                 )
+                if disabled_package is not None:
+                    problems.append(
+                        Problem(
+                            code="XADM-PKG-205",
+                            message=(
+                                f"contract {ref.name}@{ref.version} 的提供方包 {disabled_package} "
+                                "已被 PACKAGE_DISABLE 摘除，核心契约仅余空实现（dependency unavailable）"
+                            ),
+                            package=manifest.id,
+                            path=record.manifest_path,
+                        )
+                    )
                 continue
             selected = _select_provider(package_providers.get(ref.name, ()), _major_version(ref.version))
             if selected is None:
@@ -203,14 +245,20 @@ def resolve_contracts(records: Sequence[PackageRecord]) -> ContractResolution:
       最高版本 → 包名序）；
     - 第三方包 ``provides`` 与核心契约同名时产出错误级 ``XADM-PKG-211``；
     - 无提供方满足需求时产出错误级 ``XADM-PKG-205``。
+
+    结果随部署态变化：被 ``PACKAGE_DISABLE`` 摘除的包不参与提供、其自身 ``requires``
+    也不计入；其核心契约在契约缝只剩空实现，任何包对它的 ``contracts.requires`` 按
+    依赖未满足报 ``XADM-PKG-205``（已有注入覆盖的契约不受摘除影响）。Django 未配置
+    （独立运行的门禁脚本、插件自测）时按无摘除处理。
     """
 
     core_names = set(CORE_CONTRACT_NAMES)
-    providers_by_name = _collect_providers(records)
+    removed = _removed_packages()
+    providers_by_name = _collect_providers(records, removed)
     path_by_package: dict[str, str] = {}
     for record in records:
         path_by_package.setdefault(record.manifest.id, record.manifest_path)
-    requirements_by_name, missing_problems = _resolve_requirements(records, providers_by_name)
+    requirements_by_name, missing_problems = _resolve_requirements(records, providers_by_name, removed)
     problems = [
         *_core_name_conflict_problems(records, core_names),
         *_multi_provider_problems(providers_by_name, path_by_package),

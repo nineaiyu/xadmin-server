@@ -21,11 +21,19 @@ class SMS(BackendBase):
 
     account_field = "phone"
     is_enable_field_in_settings = "SMS_ENABLED"
+    requires_integrations = True
 
     def __init__(self) -> None:
         # 注意：本模块类名 SMS 遮蔽同名契约符号，契约客户端以 SmsClient 别名导入，
         # 避免递归实例化自身导致 send_msg 调用 self.client.send_sms 时报 AttributeError
-        self.client = SmsClient()
+        self._client: Any = None
+
+    @property
+    def client(self) -> Any:
+        """懒实例化 SDK 客户端：组件被摘除时 is_enable() 已判不可用，构造期不触碰空实现。"""
+        if self._client is None:
+            self._client = SmsClient()
+        return self._client
 
     @classmethod
     def get_notify_template_config(cls) -> Any:

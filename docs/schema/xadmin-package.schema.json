@@ -238,6 +238,7 @@
           "type": "string",
           "enum": [
             "core",
+            "optional",
             "xadmin-apps",
             "demo-seed",
             "manual"

@@ -18,19 +18,34 @@
 import 期（或调用期，对属性访问式消费点），模型加载时机不前移不后移；
 解析异常不在此吞掉，迁移期降级语义仍由调用方既有 except 分支承担。
 
+解析序 = 注入覆盖 → 提供方包被摘除则空实现 → 白名单默认 → 未声明名
+AttributeError。官方包可经 ``PACKAGE_DISABLE`` 摘除——只是不装配，代码仍在盘上、
+模块仍可 import；契约缝若照旧导入提供方模块，被摘包代码就会在内核消费点照常执行
+（「摘了还在跑」），或在模型未注册时拖垮启动。故按提供方模块的根包判定（名单读取
+口唯一：``common/core/package/availability.py``），命中即解析为显式空实现。边界：
+
+- 空实现在 ``_PACKAGE_DISABLED_PROVIDERS`` **逐名显式登记**（形态与安全依据见各条
+  注释），提供方根包不是内核包的契约名必须登记（守护用例锁定完整性）；表外名字
+  兜底为「访问即抛 ``PackageDisabledError``」的占位对象，不静默；
+- 注入覆盖先于摘除判定：二开显式注入的提供方不受摘除影响；空实现与默认值一样
+  缓存进模块 globals，register / unregister / invalidate 对它的清理语义不变；
+- 依赖校验同口径（``core/package/contracts.py`` 的 ``resolve_contracts``）：被摘包
+  不参与提供，其核心契约只余空实现，不满足任何 ``contracts.requires``。
+
 门禁（``scripts/check_cross_app_imports.py``）保证：common 内除本模块外
 出现任何业务 app 模块级 import 即违例；本模块的缝在 CONTRACT_SEAMS 登记
 （双向漂移校验）。
 
 注入制：二开生态经 ``register_contract`` 在
 ``AppConfig.ready()`` 注册实现，或经 entry points（group 见
-``ENTRY_POINT_GROUP``）由 ``common/apps.py`` 装配。解析序 = 注入覆盖 →
-白名单默认 → 未声明名 AttributeError；白名单外名字不可注入（缝面不因
-注入扩大），重复注册 fail-fast。from-import 消费点在消费方模块 import 期
-绑定对象——注入须先于其 import；属性访问式消费点（credentials / gate）
-调用期解析，注册后即时生效。
+``ENTRY_POINT_GROUP``）由 ``common/apps.py`` 装配。白名单外名字不可注入
+（缝面不因注入扩大），重复注册 fail-fast。from-import 消费点在消费方模块
+import 期绑定对象——注入须先于其 import；属性访问式消费点（credentials /
+gate）调用期解析，注册后即时生效。
 """
 
+from collections.abc import Callable, Iterator, Mapping
+from types import MappingProxyType
 from typing import Any, Protocol
 
 #: 契约名 → (提供方模块, 原因)。新增契约：此处登记 + 门禁 CONTRACT_SEAMS
@@ -229,41 +244,257 @@ class SystemConfigContract(Protocol):
     objects: Any  # .filter(key__in=...) → .values_list("key", "value")
 
 
-def default_contract_provider(name: str) -> Any:
-    """返回契约白名单声明的默认提供方（不经注入覆盖）。
+class PackageDisabledError(RuntimeError):
+    """被摘除包的能力被真实调用（提供方包在 ``PACKAGE_DISABLE`` 中，空实现无法直通）。
 
-    供插件覆盖某契约时复用内核默认实现，避免经 ``common.contracts`` 解析到自身
-    形成递归；未声明名字抛 ``AttributeError``。
+    仅「实例化 / 调用即抛」的客户端替身与表外兜底占位对象会抛出，消息含契约名与被摘包
+    id；它不是任何被替换异常契约的子类，消费方既有的 ``except`` 分支吞不掉它。
     """
-    provider = _CONTRACT_PROVIDERS.get(name)
-    if provider is None:
-        raise AttributeError(
-            f"module {__name__!r} has no contract {name!r} "
-            f"(框架层契约面未声明该名字——业务能力须经 common/contracts.py 声明后消费)"
+
+
+class _ContractAbsentError(Exception):
+    """被摘包异常契约的替身：内核任何路径都不抛出它，消费方的 ``except`` 恒不命中。
+
+    仅用于异常类由被摘包定义的契约名；内核自己定义、仅经被摘包再导出的异常不能用（内核
+    照常抛出，替身会让既有 ``except`` 失配）。
+    """
+
+
+class _PackageDisabledClient:
+    """被摘包的客户端 / 工厂契约替身：实例化或调用即抛，不触碰被摘包代码。"""
+
+    _disabled_package: str
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        raise PackageDisabledError(_disabled_message(type(self).__name__, self._disabled_package))
+
+
+class _UnregisteredEmptyImplementation:
+    """空实现表未登记时的兜底占位：取属性 / 调用 / 求布尔即抛，其余运算按类型报 TypeError。
+
+    守护用例保证提供方根包不是内核包的契约名都已登记；走到这里说明有包被摘除却没有
+    定义空实现——必须显式失败，不能静默成 None。
+    """
+
+    def __init__(self, contract: str, package: str) -> None:
+        self._contract = contract
+        self._package = package
+
+    def _fail(self) -> PackageDisabledError:
+        return PackageDisabledError(
+            _disabled_message(self._contract, self._package)
+            + "，且未在 common/contracts.py 的 _PACKAGE_DISABLED_PROVIDERS 登记空实现"
         )
+
+    def __getattr__(self, name: str) -> Any:
+        raise self._fail()
+
+    def __call__(self, *args: Any, **kwargs: Any) -> Any:
+        raise self._fail()
+
+    def __bool__(self) -> bool:
+        raise self._fail()
+
+
+class _NoSmsBackends:
+    """短信供应商枚举的空实现：与真实 ``BACKENDS``（Django ``TextChoices``）同读面、零成员。
+
+    消费面（settings 的短信序列化器与视图）只读 ``choices``，序列化器另以 ``BACKENDS.ALIBABA``
+    作字段缺省值：供应商为空 → 后端列表为空、任何 category 都报未知供应商，「供应商不可用」类逻辑自然降级。
+    """
+
+    @property
+    def choices(self) -> list[tuple[str, str]]:
+        return []
+
+    @property
+    def values(self) -> list[str]:
+        return []
+
+    def __contains__(self, item: object) -> bool:
+        return False
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(())
+
+    def __len__(self) -> int:
+        return 0
+
+    def __getattr__(self, name: str) -> Any:
+        # 枚举成员恒为大写标识符：成员访问 = 该供应商不可用，返回 None 而不抛——抛
+        # AttributeError 会在 URLConf 装配期（序列化器模块 import）拖垮启动；其余未知
+        # 属性照常 AttributeError，不掩盖拼写错误
+        if name.isupper():
+            return None
+        raise AttributeError(f"{type(self).__name__!r} object has no attribute {name!r}")
+
+
+def _disabled_message(contract: str, package: str) -> str:
+    return (
+        f"契约 {contract} 的提供方包 {package} 已被 PACKAGE_DISABLE 摘除，能力不可用"
+        "（contract provider package is disabled）"
+    )
+
+
+def _webhook_event_noop(name: str, package: str) -> Callable[..., None]:
+    """出站 Webhook 投递的空实现：no-op 返回 None，debug 日志带被摘包名。
+
+    真实实现「全程吞异常」且返回值无人消费（调用点均丢弃）：丢弃事件等价于「没有任何
+    订阅」，唯一的变化是事件不再投递——这正是摘除开放平台包的语义。
+    """
+    from common.utils import get_logger
+
+    logger = get_logger(__name__)
+
+    def emit_webhook_event(event: str, data: dict[str, Any]) -> None:
+        logger.debug("webhook event %s dropped: contract provider package %s is disabled", event, package)
+
+    return emit_webhook_event
+
+
+def _approval_passthrough(name: str, package: str) -> Callable[..., None]:
+    """审批流拦截入口的空实现：恒返回 None（= 放行），被包装的视图 / 函数原样执行。
+
+    安全含义：摘除 approval 包 = 不再有审批拦截，``APPROVAL_REQUIRED_PATHS`` 不再生效
+    ——命中清单的敏感操作直接执行，不建审批单、不校验一次性令牌。摘除审批引擎是
+    部署方的显式决定，要求审批的环境不得摘除该包。
+    """
+
+    def process_approval(view: Any, request: Any) -> None:
+        return None
+
+    return process_approval
+
+
+def _empty_action_specs(name: str, package: str) -> Mapping[str, Any]:
+    """AI 动作声明注册表的空实现：空映射（不是空元组）——唯一消费方
+    ``common/swagger/ai_meta.py`` 以 ``API_ACTION_SPECS.values()`` 迭代（类型面
+    ``Mapping[str, Any]``）；空元组没有 ``.values()``，而 OpenAPI 生成对每个 operation 都会调用它。
+    """
+    return MappingProxyType({})
+
+
+def _kernel_verify_code_exception(name: str, package: str) -> type[Exception]:
+    """验证码异常的空实现 = 内核定义本体（类型同一，不是替身）。
+
+    三个验证码异常定义在 ``common/utils/verify_code.py``（校验与限流是内核编排），
+    integrations 只做同源再导出：摘除后内核照常抛出，而 mfa 的邮件 / 短信后端正是靠
+    ``except`` 它们把异常转成「验证码错误」的业务回执——换成永不匹配的替身，不依赖
+    integrations 的邮件验证码链路会把内核异常漏成未处理错误。
+    """
+    from importlib import import_module
+
+    exception_class: type[Exception] = getattr(import_module("common.utils.verify_code"), name)
+    return exception_class
+
+
+def _disabled_client(name: str, package: str) -> type[Any]:
+    """生成以契约名命名的客户端 / 工厂替身类（日志与回显能直接定位契约名）。"""
+    return type(
+        name,
+        (_PackageDisabledClient,),
+        {
+            "__module__": __name__,
+            "__doc__": f"契约 {name} 的空实现：提供方包 {package} 已被摘除，实例化或调用即抛 PackageDisabledError。",
+            "_disabled_package": package,
+        },
+    )
+
+
+def _constant(value: Any) -> Callable[[str, str], Any]:
+    """空实现与被摘包 id 无关时用的常量构造器（保持表的构造器签名统一）。"""
+    return lambda name, package: value
+
+
+#: 提供方根包被摘除时的空实现表：契约名 → 构造器（入参为契约名与被摘包 id）。提供方根包
+#: 不是内核包的契约名必须在此逐名登记并注明该形态为何安全（守护用例见 test_contract_package_disabled）。
+_PACKAGE_DISABLED_PROVIDERS: dict[str, Callable[[str, str], Any]] = {
+    "emit_webhook_event": _webhook_event_noop,  # 投递全程吞异常、返回值无人消费：丢弃 = 没有订阅
+    "process_approval": _approval_passthrough,  # ApprovalRequired 以「返回 None = 放行」为协议：直通即无审批
+    "API_ACTION_SPECS": _empty_action_specs,  # 消费方调 .values()：空映射 → OpenAPI 零 x-ai-action 且不抛
+    "AiSdkError": _constant(_ContractAbsentError),  # 异常只在 integrations SDK 内抛出：替身内核永不抛
+    "ImSdkError": _constant(_ContractAbsentError),  # 同上（企业 IM SDK 异常）
+    "CodeError": _kernel_verify_code_exception,  # 定义在内核 verify_code：类型同一，mfa 的 except 仍匹配
+    "CodeExpired": _kernel_verify_code_exception,  # 同上（过期分支）
+    "CodeSendOverRate": _kernel_verify_code_exception,  # 同上（发送限流分支）
+    "ChatCompletionsClient": _disabled_client,  # 无实现可直通：实例化即抛 PackageDisabledError
+    "AsyncChatCompletionsClient": _disabled_client,  # 同上（异步对话）
+    "EmbeddingClient": _disabled_client,  # 同上（向量化）
+    "SMS": _disabled_client,  # 同上（短信客户端）
+    "load_sms_provider": _disabled_client,  # 同上（供应商模块加载入口，调用即抛）
+    "DingTalkClient": _disabled_client,  # 同上（钉钉），不被 except ImSdkError 吞掉
+    "FeishuClient": _disabled_client,  # 同上（飞书）
+    "WeComClient": _disabled_client,  # 同上（企业微信）
+    "SMS_BACKENDS": _constant(_NoSmsBackends()),  # 真实形态是 TextChoices：零成员同读面，不可用逻辑自然降级
+}
+
+
+def _disabled_package_of(module: str) -> str | None:
+    """提供方模块的根包是否被摘除（名单读取口唯一：``core/package/availability``）；Django
+    未配置（独立运行的门禁脚本、插件自测）时没有装配可言，按无摘除处理（同 ``trust._project_dir``）。
+    """
+    from django.core.exceptions import ImproperlyConfigured
+
+    from common.core.package.availability import disabled_package_of_module
+
+    try:
+        return disabled_package_of_module(module)
+    except ImproperlyConfigured:
+        return None
+
+
+def disabled_provider_package(name: str) -> str | None:
+    """契约当前是否只能解析为空实现：是则返回被摘的提供方包 id，否则返回 ``None``。
+
+    与 ``__getattr__`` 同一判定——已有注入覆盖的契约不受摘除影响；依赖校验据此把
+    「requires 指向被摘包提供的核心契约」报告为依赖未满足。
+    """
+    if name in _CONTRACT_OVERRIDES:
+        return None
+    provider = _CONTRACT_PROVIDERS.get(name)
+    return None if provider is None else _disabled_package_of(provider[0])
+
+
+def _build_default(name: str) -> Any:
+    """构造白名单默认提供方（不读写缓存）：提供方包被摘除 → 空实现，否则导入提供方模块。"""
+    provider = _CONTRACT_PROVIDERS[name]
+    package = _disabled_package_of(provider[0])
+    if package is not None:
+        factory = _PACKAGE_DISABLED_PROVIDERS.get(name, _UnregisteredEmptyImplementation)
+        return factory(name, package)
     from importlib import import_module
 
     return getattr(import_module(provider[0]), name)
 
 
-def __getattr__(name: str) -> Any:
-    """PEP 562 惰性解析：注入覆盖 → 白名单默认 → 未声明名 AttributeError。
+def default_contract_provider(name: str) -> Any:
+    """返回契约白名单声明的默认提供方（不经注入覆盖）。
 
-    默认值按白名单从提供方模块取值并缓存（与 ``system.services.__getattr__``
-    同构）；注入覆盖查注册表返回、不写 globals 缓存（注册/撤销随时生效）。
-    解析失败（迁移期模型不可用 / 未声明名字）原样抛出，不在此降级——降级
-    口径归调用方。
+    供插件覆盖某契约时复用内核默认实现，避免经 ``common.contracts`` 解析到自身形成递归；
+    提供方包被摘除时与 ``__getattr__`` 同样返回空实现；未声明名字抛 ``AttributeError``。
+    """
+    if name not in _CONTRACT_PROVIDERS:
+        raise AttributeError(
+            f"module {__name__!r} has no contract {name!r} "
+            f"(框架层契约面未声明该名字——业务能力须经 common/contracts.py 声明后消费)"
+        )
+    return _build_default(name)
+
+
+def __getattr__(name: str) -> Any:
+    """PEP 562 惰性解析：注入覆盖 → 提供方包被摘除则空实现 → 白名单默认 → 未声明名 AttributeError。
+
+    默认值（真实实现或空实现）按白名单解析并缓存（与 ``system.services.__getattr__``
+    同构）；注入覆盖查注册表返回、不写 globals 缓存；解析失败（迁移期模型不可用 /
+    未声明名字）原样抛出，不在此降级——降级口径归调用方。
     """
     if name in _CONTRACT_OVERRIDES:
         return _CONTRACT_OVERRIDES[name]
-    provider = _CONTRACT_PROVIDERS.get(name)
-    if provider is None:
+    if name not in _CONTRACT_PROVIDERS:
         raise AttributeError(
             f"module {__name__!r} has no attribute {name!r} "
             f"(框架层契约面未声明该名字——业务能力须经 common/contracts.py 声明后消费)"
         )
-    from importlib import import_module
-
-    value = getattr(import_module(provider[0]), name)
+    value = _build_default(name)
     globals()[name] = value  # 首次访问后缓存为模块属性
     return value

@@ -84,7 +84,7 @@ def _emit_flow_event(event: str, instance: Any, extra: Any = None) -> None:
     用自身凭证走 API 按流程取（与轻量审批 _emit_approval_event 同口径）。
     ``extra`` 可覆盖/补充摘要字段（如自动通过事件的 node_name 与 current_node）。
     """
-    from open_platform.contracts import emit_webhook_event
+    from common.contracts import emit_webhook_event
 
     data = {
         "instance_no": str(instance.pk)[:8].upper(),

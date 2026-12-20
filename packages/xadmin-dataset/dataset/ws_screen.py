@@ -30,11 +30,11 @@ from django.core.exceptions import ValidationError as DjangoValidationError
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 
+from common.core.ws.base import AsyncJsonWebsocket
 from common.utils import get_logger
 from dataset.screen_data import build_screen_data_payload, load_visible_screen
 from dataset.utils.push_throttle import claim_push, mark_pushed, push_due
-from message.ws.base import AsyncJsonWebsocket
-from message.ws.protocol import MessageAction
+from dataset.ws_protocol import DatasetAction
 
 logger = get_logger(__name__)
 
@@ -128,7 +128,7 @@ def broadcast_screen_command(screen_pk: Any, frame: dict[str, Any]) -> None:
     if layer is None:
         return
     async_to_sync(layer.group_send)(
-        screen_group_name(screen_pk), {"type": MessageAction.SCREEN_COMMAND.value, "data": frame}
+        screen_group_name(screen_pk), {"type": DatasetAction.SCREEN_COMMAND.value, "data": frame}
     )
 
 
@@ -223,7 +223,7 @@ class ScreenDisplayNotify(AsyncJsonWebsocket):
         await self.accept()
         # 回放当前控制态：后开/重连的展示端与最近一次指令对齐
         state = await database_sync_to_async(load_screen_state)(self.pk)
-        await self.send_base_json(MessageAction.SCREEN_COMMAND.value, data={"command": "state", **state})
+        await self.send_base_json(DatasetAction.SCREEN_COMMAND.value, data={"command": "state", **state})
 
     async def disconnect(self, close_code: Any) -> None:
         self.disconnected = True
@@ -236,7 +236,7 @@ class ScreenDisplayNotify(AsyncJsonWebsocket):
         页码合法性在聚合侧兜底（越界回退全页），这里只做类型收敛；canvas 模式
         展示端不上报，误报也被忽略（画布单帧与页码无关）。
         """
-        if action != MessageAction.SCREEN_PAGE_STATE.value:
+        if action != DatasetAction.SCREEN_PAGE_STATE.value:
             await self._send_base_json_error(action)
             return
         try:
@@ -313,4 +313,4 @@ class ScreenDisplayNotify(AsyncJsonWebsocket):
             self._last_built_rev = rev
             self._last_built_page = page_index
         for payload in payloads:
-            await self.send_base_json(MessageAction.SCREEN_DATA.value, data=payload)
+            await self.send_base_json(DatasetAction.SCREEN_DATA.value, data=payload)

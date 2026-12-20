@@ -10,6 +10,29 @@
 
 ## [Unreleased]
 
+### 新增
+
+- **官方包级摘除（ADR-110）**：新增清单装配语义 `backend.assembly="optional"` 与配置键
+  `PACKAGE_DISABLE`（可选官方包默认装配、可整包摘除：不进 `INSTALLED_APPS`，表与数据保留）。
+  装配期 fail-fast（未知包 / 非 optional 包 / 与 `XADMIN_APPS` 同包 / 被已装配包 `requires` 依赖）；
+  被摘包模块恒停用，依赖它的非内核模块级联停用，遗留菜单/权限点复用六层裁剪；
+  `common/contracts.py` 对提供方根包被摘的契约名解析为显式空实现（二开注入仍优先，插件
+  `require_contract` 对被摘包核心契约 fail-closed）；依赖校验与插件求解把被摘包判为依赖未满足。
+  新增包边界门禁 `scripts/check_package_boundaries.py`（内核不得模块级 import 可摘包或用
+  `include("<包>...")` 挂载其路由，`if is_package_enabled("<包 id>"):` 守卫合法，基线只减不增）
+  与启动探针 `tests/unit/common/test_package_trim_boot.py`。
+- **已放行 6 个可摘官方包**：`open_platform`、`integrations`、`message`、`dataset`、`ai`、`approval`
+  （`approval` 被 `dataset` 的 `requires` 依赖，须与 `dataset` 一起摘除）。`integrations` 摘除后
+  短信/IM 渠道、AI 供应商客户端、MFA 短信因子与渠道设置端点按「不可用」优雅降级；WS 基类与在线态
+  下沉 `common.core.ws`，全局 `ws/message` 通知/会话通道（消费体与路由）归位 `identity`（摘 `message`
+  包后前端站内信建连、WS 会话登记仍可用），PAT 签发下沉 `common.core.auth`，全局搜索解除对 `approval` 的模块依赖；
+  安装器 `config-example.txt` 补充 `PACKAGE_DISABLE` 说明；`captcha` / `mfa` 经裁定保留内核常驻，不开放包级摘除。
+- **前端包级构建裁剪与模块管理页**：`src/modules/manifest.json` 保留 `packages` 映射（官方包 → 模块归属）并新增
+  `VITE_PACKAGE_DISABLE`（按包展开禁用模块，未知包 / 内核模块冲突报错，无模块包告警不失败），构建通道
+  （`Dockerfile` / `docker-compose.yml` / `build.sh` / `build-image.yml`）与 CI 摘包构建步骤透传；模块管理页消费
+  `package_disabled`（「所属包已摘除」标识、开关锁定、草稿/预设切换/保存载荷排除被摘模块）；`xadmin module list --json`
+  DTO 补 `package_disabled`；包级摘除下被摘包种子未装载导致的空目录随菜单裁剪隐藏。
+
 ## [6.0.0] - 2026-12-18
 
 6.0 为**大版本**：插件体系与模块化架构全量落地（统一清单、运行时框架、扩展点、权限与信任、

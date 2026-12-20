@@ -14,6 +14,7 @@ from common.core.package import (
     ASSEMBLY_CORE,
     ASSEMBLY_DEMO_SEED,
     ASSEMBLY_MANUAL,
+    ASSEMBLY_OPTIONAL,
     ASSEMBLY_XADMIN_APPS,
     OFFICIAL_PACKAGE_IDS,
     BackendDeclaration,
@@ -159,7 +160,18 @@ class TestOfficialManifests:
             (module for package in load_official_packages(REPO_ROOT) for module in package.modules),
             key=lambda item: item.id,
         )
-        expected = {"schemaVersion": 1, "modules": [], "ownership": {"views": {}, "api": {}, "i18n": {}}}
+        expected = {
+            "schemaVersion": 1,
+            "packages": {},
+            "modules": [],
+            "ownership": {"views": {}, "api": {}, "i18n": {}},
+        }
+        # 前端清单保留「官方包 → 模块」归属（VITE_PACKAGE_DISABLE 按包展开禁用模块的依据）
+        for package in sorted(load_official_packages(REPO_ROOT), key=lambda item: item.id):
+            expected["packages"][package.id] = {
+                "assembly": package.backend.assembly,
+                "modules": sorted(module.id for module in package.modules),
+            }
         for module in rows:
             expected["modules"].append({"id": module.id, "level": module.level, "depends": sorted(module.depends)})
             for kind in ("views", "api", "i18n"):
@@ -181,25 +193,28 @@ class TestOfficialManifests:
                 core_configs.append((package.backend.order, package.id, package.backend.app_configs[0]))
             else:
                 non_core[package_id] = package.backend.assembly
-        assert len(core_configs) == 16
-        assert non_core == {"demo": ASSEMBLY_XADMIN_APPS, "demo_seed": ASSEMBLY_DEMO_SEED}
+        assert len(core_configs) == 10
+        assert non_core == {
+            "ai": ASSEMBLY_OPTIONAL,
+            "approval": ASSEMBLY_OPTIONAL,
+            "dataset": ASSEMBLY_OPTIONAL,
+            "integrations": ASSEMBLY_OPTIONAL,
+            "message": ASSEMBLY_OPTIONAL,
+            "open_platform": ASSEMBLY_OPTIONAL,
+            "demo": ASSEMBLY_XADMIN_APPS,
+            "demo_seed": ASSEMBLY_DEMO_SEED,
+        }
         core_configs.sort()
         assert [item[1] for item in core_configs] == [
             "identity",
             "file",
             "audit",
             "task",
-            "open_platform",
             "system",
-            "approval",
-            "ai",
-            "dataset",
             "settings",
             "mfa",
             "notifications",
             "captcha",
-            "message",
-            "integrations",
             "devtools",
         ]
 

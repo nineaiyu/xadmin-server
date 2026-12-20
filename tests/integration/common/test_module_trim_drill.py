@@ -54,7 +54,7 @@ from system.services.seeding import read_model_rows
 TRIMMED = "chat"
 LOADJSON_DIR = os.path.join(dj_settings.PROJECT_DIR, "loadjson")
 
-# WS 通道归属登记表（与 message.routing / system.routing 一一对应）：
+# WS 通道归属登记表（与 identity/message/system/task/dataset routing 一一对应）：
 #   channel 正则 → (模块 id | None=内核通道, 该通道的真实访问样例路径)
 # 新增 WS 通道时必须先在 ModuleSpec.ws_routes 声明归属（或登记为内核豁免），
 # 否则下面的声明一致性测试会失败——防止新通道漏出裁剪矩阵。
@@ -96,16 +96,17 @@ def _run_ws_middleware(path):
 
 
 def _registered_ws_regexes():
-    """message/system routing 中实际注册的 WS 路径正则（唯一事实源的运行期投影）。"""
+    """identity/message/system/task/dataset routing 中实际注册的 WS 路径正则（运行期投影）。"""
 
     from dataset.routing import urlpatterns as dataset_patterns
+    from identity.routing import urlpatterns as identity_patterns
     from message.routing import urlpatterns as message_patterns
     from system.routing import urlpatterns as system_patterns
     from task.routing import urlpatterns as task_patterns
 
     return [
         pattern.pattern.regex.pattern
-        for pattern in (*message_patterns, *system_patterns, *task_patterns, *dataset_patterns)
+        for pattern in (*identity_patterns, *message_patterns, *system_patterns, *task_patterns, *dataset_patterns)
     ]
 
 

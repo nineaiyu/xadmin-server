@@ -354,7 +354,10 @@ class TestTrafficSoak:
         assert traffic_soak._is_ok({**base, "port_released": False}) is False
         assert traffic_soak._is_ok({**base, "cleanup": False}) is False
 
-    @pytest.mark.django_db
+    # 子进程以独立连接向当前测试库提交插件生命周期审计（OperationLog / PackageLifecycleEvent），
+    # 普通 django_db 的事务回滚看不到这些已提交行，会污染后续按操作日志计数的用例；
+    # transaction=True 让用例结束 flush 全表，把子进程写入一并清掉。
+    @pytest.mark.django_db(transaction=True)
     @pytest.mark.skipif(
         not (_port_open(55433) and _port_open(56379)),
         reason="本地测试栈（PG 55433 / Redis 56379）未启动",

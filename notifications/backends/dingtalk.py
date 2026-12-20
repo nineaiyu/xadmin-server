@@ -21,6 +21,7 @@ logger = get_logger(__name__)
 class DingTalk(ImBindingBackend):
     flavor = "dingtalk"
     is_enable_field_in_settings = "DINGTALK_ENABLED"
+    requires_integrations = True
 
     @classmethod
     def get_credentials(cls) -> dict[str, Any]:

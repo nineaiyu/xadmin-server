@@ -54,9 +54,7 @@ class Webhook(BackendBase):
         )
 
     def send_msg(self, users: Any, message: Any, subject: Any = "", **kwargs: Any) -> Any:
-        from open_platform.contracts import outbound_allowed_hosts
-
-        from common.utils.outbound import loopback_allowed, pinned_request
+        from common.utils.outbound import loopback_allowed, outbound_allowed_hosts, pinned_request
 
         url = settings.WEBHOOK_URL
         if not url:

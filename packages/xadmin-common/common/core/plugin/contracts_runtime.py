@@ -21,6 +21,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from common.contracts import __all__ as CORE_CONTRACT_NAMES
+from common.contracts import disabled_provider_package
 from common.core.package.issue_codes import (
     CODE_CONTRACT_PROVIDER_DUPLICATE,
     CODE_CONTRACT_PROVIDER_UNDECLARED,
@@ -170,6 +171,15 @@ def _resolve_core_provider(name: str, required_major: str | None) -> Any:
             name=name,
             required_major=required_major,
         )
+    disabled_package = disabled_provider_package(name)
+    if disabled_package is not None:
+        raise ContractRuntimeError(
+            f"宿主核心契约 {name} 的提供方包 {disabled_package} 已被 PACKAGE_DISABLE 摘除，契约仅余空实现"
+            f"（contract unavailable；{CODE_CONTRACT_UNRESOLVED}）",
+            CODE_CONTRACT_UNRESOLVED,
+            name=name,
+            required_major=required_major or "",
+        )
     try:
         import common.contracts as core_contracts
 
@@ -198,6 +208,15 @@ def ensure_manifest_requires_available(manifest: Any, registry: ContractRuntimeR
                 raise ContractRuntimeError(
                     f"插件 {package_id} 需要的宿主核心契约 {name}@{version} 主版本不满足"
                     f"（core contract major mismatch）：宿主核心契约仅提供主版本 1（{CODE_CONTRACT_UNRESOLVED}）",
+                    CODE_CONTRACT_UNRESOLVED,
+                    name=name,
+                    required_major=required_major,
+                )
+            disabled_package = disabled_provider_package(name)
+            if disabled_package is not None:
+                raise ContractRuntimeError(
+                    f"插件 {package_id} 需要的宿主核心契约 {name}@{version} 的提供方包 {disabled_package} "
+                    f"已被 PACKAGE_DISABLE 摘除，契约仅余空实现（contract unavailable；{CODE_CONTRACT_UNRESOLVED}）",
                     CODE_CONTRACT_UNRESOLVED,
                     name=name,
                     required_major=required_major,

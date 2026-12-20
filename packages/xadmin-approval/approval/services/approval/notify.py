@@ -60,7 +60,7 @@ def notify_step(approval: Any, step: Any) -> None:
 
 def _emit_approval_event(event: str, approval: Any) -> None:
     """出站 Webhook：审批事件（emit 全程吞异常，不影响审批流转）。"""
-    from open_platform.contracts import emit_webhook_event
+    from common.contracts import emit_webhook_event
 
     try:
         emit_webhook_event(

@@ -20,6 +20,7 @@ from rest_framework.exceptions import ValidationError
 from rest_framework.request import Request
 
 from common.contracts import DingTalkClient, FeishuClient, ImSdkError, WeComClient
+from common.core.package.availability import is_package_enabled
 from common.core.response import ApiResponse
 from common.utils import get_logger
 from settings.serializers.notify_im import (
@@ -83,6 +84,11 @@ _CHANNELS = {
 }
 
 
+def _im_component_unavailable() -> Any:
+    """IM 通知组件（integrations 包）被摘除时的统一业务错误回执。"""
+    return ApiResponse(code=1001, detail=_("IM notification service component is not installed"))
+
+
 def _test_channel(channel: dict[str, Any], values: dict[str, Any]) -> str:
     """单渠道连通性：按生效配置快照（表单值 ∪ 已存配置）测试，不改进程全局。
 
@@ -121,8 +127,22 @@ class ImNotifySettingViewSet(BaseSettingViewSet):
         """元数据字段面随 `?channel=` 变化（get_serializer_class 收敛），并入缓存键。"""
         return str(self.request.query_params.get("channel") or "")
 
+    def retrieve(self, request: Request, *args: Any, **kwargs: Any) -> Any:
+        """IM 组件被摘除时返回业务错误，避免设置页读取到不可用渠道的字段面。"""
+        if not is_package_enabled("integrations"):
+            return _im_component_unavailable()
+        return super().retrieve(request, *args, **kwargs)
+
+    def update(self, request: Request, *args: Any, **kwargs: Any) -> Any:
+        """IM 组件被摘除时拒绝写入渠道配置。"""
+        if not is_package_enabled("integrations"):
+            return _im_component_unavailable()
+        return super().update(request, *args, **kwargs)
+
     def create(self, request: Request, *args: Any, **kwargs: Any) -> Any:
         """测试{cls}"""
+        if not is_package_enabled("integrations"):
+            return _im_component_unavailable()
         serializer = self.get_serializer_class()(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data

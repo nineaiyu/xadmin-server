@@ -18,6 +18,7 @@ from rest_framework.request import Request
 from common.base.crypto import get_choices_dict
 from common.contracts import SMS_BACKENDS as BACKENDS
 from common.contracts import load_sms_provider
+from common.core.package.availability import is_package_enabled
 from common.core.response import ApiResponse
 from common.swagger.utils import get_default_response_schema
 from common.utils import get_logger
@@ -32,6 +33,11 @@ logger = get_logger(__name__)
 TEST_CODE_DIGIT = "6"
 
 
+def _sms_component_unavailable() -> Any:
+    """短信组件（integrations 包）被摘除时的统一业务错误回执。"""
+    return ApiResponse(code=1001, detail=_("SMS service component is not installed"))
+
+
 class SmsSettingViewSet(BaseSettingViewSet):
     """短信配置"""
 
@@ -41,6 +47,12 @@ class SmsSettingViewSet(BaseSettingViewSet):
     def get_readonly_values(self, values: dict[str, Any]) -> dict[str, Any]:
         """附加「实际生效状态」诊断(服务开关 + 凭据完整性软提示)。"""
         return {"effective": build_setting_effective("sms")}
+
+    def update(self, request: Request, *args: Any, **kwargs: Any) -> Any:
+        """短信组件被摘除时拒绝写入，返回可读业务错误（不让枚举校验炸成异常）。"""
+        if not is_package_enabled("integrations"):
+            return _sms_component_unavailable()
+        return super().update(request, *args, **kwargs)
 
     @extend_schema(
         parameters=None,
@@ -60,6 +72,8 @@ class SmsSettingViewSet(BaseSettingViewSet):
     @action(methods=["get"], detail=False)  # type: ignore[untyped-decorator]  # 第三方装饰器（celery / django / DRF）无类型存根：函数自身标注完整，此处不因装饰器降级
     def backends(self, request: Request, *args: Any, **kwargs: Any) -> Any:
         """获取可配置短信后端"""
+        if not is_package_enabled("integrations"):
+            return _sms_component_unavailable()
         return ApiResponse(data=get_choices_dict(BACKENDS.choices))
 
 
@@ -79,10 +93,26 @@ class SmsConfigViewSet(BaseSettingViewSet):
     category_whitelist = frozenset(value for value, _label in BACKENDS.choices)
 
     def get_serializer_class(self) -> Any:
+        if not is_package_enabled("integrations"):
+            # 组件未安装：字段面回落公共测试字段面（元数据端点不因空枚举抛 400），
+            # 实际读写/连通性测试由下方显式守卫返回业务错误
+            return BaseSMSSettingSerializer
         requested = self.request.query_params.get("category")
         if requested and requested not in {value for value, _label in BACKENDS.choices}:
             raise ValidationError(_("Unknown SMS provider: {}").format(requested))
         return super().get_serializer_class()
+
+    def retrieve(self, request: Request, *args: Any, **kwargs: Any) -> Any:
+        """服务商配置读取：组件被摘除时返回业务错误（无可用服务商可配置）。"""
+        if not is_package_enabled("integrations"):
+            return _sms_component_unavailable()
+        return super().retrieve(request, *args, **kwargs)
+
+    def update(self, request: Request, *args: Any, **kwargs: Any) -> Any:
+        """服务商配置保存：组件被摘除时拒绝写入。"""
+        if not is_package_enabled("integrations"):
+            return _sms_component_unavailable()
+        return super().update(request, *args, **kwargs)
 
     @property
     def test_code(self) -> str:
@@ -128,6 +158,8 @@ class SmsConfigViewSet(BaseSettingViewSet):
 
     def create(self, request: Request, *args: Any, **kwargs: Any) -> Any:
         """测试{cls}"""
+        if not is_package_enabled("integrations"):
+            return _sms_component_unavailable()
         serializer = self.get_serializer_class()(data=request.data)
         serializer.is_valid(raise_exception=True)
 

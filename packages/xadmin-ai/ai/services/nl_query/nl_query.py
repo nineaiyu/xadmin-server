@@ -12,26 +12,30 @@
 """
 
 import json
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from django.core.exceptions import ValidationError
 from django.utils.translation import gettext_lazy as _
 
+from common.core.package.availability import is_package_enabled
 from common.core.response import API_SUCCESS_CODE
 from common.utils import get_logger
-from dataset.contracts import (
-    ALLOWED_METRICS,
-    ALLOWED_OPS,
-    ROW_LIMIT_CAP,
-    available_fields,
-    get_whitelisted_model,
-    parse_column,
-)
+
+# 数据集包被 PACKAGE_DISABLE 摘除时不导入其契约（代码仍在盘上也不执行）；
+# 入口函数先按 is_package_enabled("dataset") 给出可读降级，以下名字仅在数据集可用时使用。
+if is_package_enabled("dataset"):
+    from dataset.contracts import (
+        ALLOWED_METRICS,
+        ALLOWED_OPS,
+        ROW_LIMIT_CAP,
+        Dataset,
+        available_fields,
+        get_whitelisted_model,
+        parse_column,
+        visible_dataset_queryset,
+    )
 
 logger = get_logger(__name__)
-
-if TYPE_CHECKING:
-    from dataset.contracts import Dataset
 
 NL_ROW_LIMIT_CAP = 200
 DSL_KEYS = {"dataset", "mode", "filters", "group_by", "metric", "date_trunc", "value_field", "limit"}
@@ -60,10 +64,10 @@ def visible_datasets(user_obj: Any) -> list[Any]:
     """当前用户可见数据集（shared ∪ 本人创建；superuser 全部）。
 
     复用数据集域可见性单源（``visible_dataset_queryset``），避免与 REST 读侧
-    各自维护一份口径后漂移。
+    各自维护一份口径后漂移；数据集包被摘除时返回空列表（能力不可用降级）。
     """
-    from dataset.contracts import visible_dataset_queryset
-
+    if not is_package_enabled("dataset"):
+        return []
     queryset = visible_dataset_queryset(user_obj)
     return list(queryset.values("pk", "name", "description", "bound_model", "columns", "config", "row_limit"))
 
@@ -104,13 +108,13 @@ def _validate_filter_field(dataset: "Dataset", field: str, op: str, value: Any) 
 
 def validate_dsl(dsl: dict[str, Any], user_obj: Any) -> dict[str, Any]:
     """DSL 服务端全量校验（interpret 与 run 双侧执行）。返回规范化 DSL。"""
+    if not is_package_enabled("dataset"):
+        raise ValidationError(_("Dataset capability is unavailable"))
     if not isinstance(dsl, dict) or not dsl.get("dataset"):
         raise ValidationError(_("Invalid NL query DSL"))
     allowed_pks = {str(item["pk"]) for item in visible_datasets(user_obj)}
     if str(dsl["dataset"]) not in allowed_pks:
         raise ValidationError(_("Unknown dataset in NL query"))
-
-    from dataset.contracts import Dataset
 
     dataset = Dataset.objects.get(pk=dsl["dataset"])
     raw_mode = dsl.get("mode")

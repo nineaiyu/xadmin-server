@@ -32,32 +32,18 @@
 > 滚动归档（移入工作区 `_delete/2026-12-14-dev-tasks-archive/`，可恢复）；2026-12-05 两条快照记录
 > 已于 2026-12-16 滚动归档（移入工作区 `_delete/2026-12-16-dev-tasks-archive/`，可恢复）。
 > 2026-12-06 ~ 2026-12-10 批次记录已于 2026-12-19 滚动归档（移入工作区
-> `_delete/2026-12-19-dev-tasks-archive/`，可恢复），为 12-19 插件/模块审查整改批次腾出预算。
+> `_delete/2026-12-19-dev-tasks-archive/`，可恢复），为 12-19 插件/模块审查整改批次腾出预算；
+> 2026-12-13 ~ 2026-12-16 批次记录已于 2026-12-20 滚动归档（移入工作区
+> `_delete/2026-12-20-dev-tasks-archive/`，可恢复），为官方包级摘除批次记录腾出预算。
 >
 > 2026-12-07 起各批共用验证口径（vitest / typecheck / lint / `check:*` / 行数门禁 / 构建与首屏体积预算，
 > E2E 双浏览器 + `smoke`）；各批验证行只记差异。
 
+- **2026-12-20 官方包级摘除（server/client/installer，未提交）**：按 ADR-110 完成机制层、两波放行 6 个可摘包与前端包级构建通道。机制：清单 `backend.assembly=optional` + `PACKAGE_DISABLE`（装配期 fail-fast：未知包 / 非 optional / 与 `XADMIN_APPS` 同包 / 被已装配包 `requires` 依赖）；被摘包模块恒停用、非 core 依赖方级联、遗留菜单与空目录随裁剪隐藏；`common/contracts.py` 17 个契约名空实现（注入优先、插件 fail-closed），依赖校验与求解判被摘包未满足；`demo` / `demo_seed` / `dataset` 的 `requires` 补齐；门禁 `scripts/check_package_boundaries.py`（含 `include("...")` 规则，基线空）与启动探针 `tests/unit/common/test_package_trim_boot.py`（9 阶段，含 requires 耦合同摘断言）。放行 `open_platform`、`integrations`（渠道/AI/MFA/设置端点降级）、`message`、`dataset`、`ai`、`approval`（须与 `dataset` 同摘）；WS 基类/在线态下沉 `common.core.ws`，PAT 签发下沉 `common.core.auth`，`search` 解除对 approval 依赖，7 个 `ai_declarations.py` 改守卫式；`captcha` / `mfa` 裁定保留内核常驻。前端：清单 `packages` 映射 + `VITE_PACKAGE_DISABLE` 包级构建裁剪（真实构建验证）与 CI 摘包构建步骤、模块管理页消费 `package_disabled`；CLI `module list --json` 补该字段；安装器 `config-example.txt` 补说明。验证：后端全量 pytest 12457 passed / 29 skipped、mypy 1394、17 项静态门禁、6 包摘除探针全绿、临时库全摘全新安装/登录/菜单、默认配置与摘包态 E2E smoke 9 passed、生产镜像构建/容器启动重启+种子 2705 已验证（2 个 CLI wheel 用例补 uv 缓存后通过）；全局 `ws/message` 通知/会话通道（消费体+路由）归位 `identity.ws.notify`，摘 message 后前端建连与会话登记正常；soak 子进程用例改事务清库防审计日志污染后续用例。
 - **2026-12-20 审查延后边界项第二轮收口（server/client，未提交）**：PM-14/15/16/27余/30余/44余(导入锁)/67余（WP-X1）与 PM-54余/56余/57余/32（WP-X2）落地；`xadmin-settings.schema.json` / `xadmin-package.schema.json` 更新并同步客户端契约镜像；后端全量 pytest 12202 passed / 29 skipped，mypy 1387 文件，24 项 check 与文档门禁通过；前端 784 文件 / 5522 用例 + typecheck / lint / 各 check 通过（`VITE_MODULE_PRESET=core` 真实构建通过）；新码 `439`；CSP 三层同源放行 `script-src blob:` 与内联 importmap 哈希（chromium+webkit 页面层 E2E 零违规）；真进程 2 web + 1 CLI 演练通过。
 - **2026-12-20 审查延后项第三轮收口（server/client/installer，未提交）**：PM-80 余——`@xadmin-io/sdk` 默认入口 `.` 切到自包含 `dist-bundle`（`./bundle` 兼容别名，`dist/` 保留宿主内产物），校验 / 测试 / README 同步；PM-62 余——新增独立 `SystemPlugin` 插件管理页，11 个 `*:SystemCodeGen` 权限码改 `*:SystemPlugin`（pk 不变，`*:ExtensionAdmin` 3 码换父菜单），`post_upgrade` 回填新页面，前端页面拆分与 E2E；PM-41 余——非特权最小组合 `seccomp=unconfined + systempaths=unconfined` 实测 7/7（安装器新增 `PLUGIN_ISOLATION=1` 可选档），并修复 `_bwrap_wrapper` 未绑定 worker 同目录支撑模块；PM-26 核实客户端 CI 已覆盖销项；PM-44 余 / PM-40 余 / D-3 转接受项。
 - **2026-12-19 插件 / 模块方向代码审查整改（server/client/installer，未提交）**：审查登记簿 93 条发现（P1×5 / P2×27 / P3×58 / OPT×3）与 8 条文档漂移全部处置完成（延后项见 §七「2026-12-19 插件 / 模块审查延后项」）。P1：PM-58 领域事件按「(事件, 订阅方)」恰好一次去重（`delivered_handlers`/`failed_handlers` + 迁移 0009）；PM-59 watcher 比较控制面权限代次触发 `sync()`（授权 / 撤权 / reload 收敛）；PM-60 启动接线顺序 + 存储后端惰性解析；PM-41 严格模式隔离前提（doctor 阻断项 + denial 文案 + 部署文档）；PM-64 统一归档内层 `xadmin.extension.json` 同策略签名（`signed-only` 未签 403 不落位）。其余主要项：契约运行期 `provide_contract`/`require_contract` 三层打通、宿主服务 DI 首批 3 个 token、subprocess `get_setting`/`storage_*`/`translate` 与 worker 按需重拉（`RLIMIT_CPU` 取消、0=不设限）、路由代理头白名单 + `user`/`granted_permission`、模块 `plugin_runtime`（standard，24 模块）+ 前后端模块签名对账 + `VITE_MODULE_*` 构建通道、归档 `.xadminignore` 与 signer keyId（迁移 0010）、inprocess 授权物化 `RuntimeInprocessOptIn`（迁移 0011）+ 生命周期事件保留清理、`xadmin dev --policy strict`、新问题码 210~215 / 411~438。验证：后端全量 pytest 12101 passed / 29 skipped；ruff / mypy 1379 文件 / 行数与异常等门禁全过；前端 782 文件 / 5510 用例 + typecheck / lint / 各 check 全过；`dump_openapi` 契约已重生成并同步客户端（含 HEAD 遗留漂移）。
 - **2026-12-17 生产级插件运行时框架（server/client，已提交未推送）**：新增内核五层 `common/core/plugin/`（DI 容器、扩展点/9 标准点、进程内/子进程沙箱与熔断降级、权限管控、生命周期/热加载热卸载热更新/依赖求解）、清单 `permissions`/`sandbox`、`RuntimePluginHost` 与 `xadmin runtime/dev` CLI、4 类脚手架模板与运行时示例插件、前端 runtime 热重载与动态扩展点、3 篇文档与 ADR-109。验证：后端全量 pytest 退出码 0、ruff/mypy 1235 文件、21 门禁全过、package validate 18/0、容器重启健康；前端 753 文件 5230 用例 + typecheck/lint/29 门禁/build 通过；`workspace_health --tier fast` 0 fail；残余见巡检报告 §48.3。
-- **2026-12-16 插件化收尾与质量基线（server/client/installer，已提交未推送）**：完成 open-platform 阶段 2 种子与模块归属迁出
-  （ownership 裸前缀修正）、前端 runtime 扩展共享运行时 import map 与可交互示例、T53 远端验证及 2 个缺陷修复（示例插件种子
-  `deleted_at`、remove 墓碑与 upgrade_check/purge 衔接）、集中 SPI/Capability 与领域事件（通知渠道/AI 动作/审批渲染器）、
-  `file` 配置 Schema 试点、`xadmin` CLI 与 `xadmin.sdk`/`@xadmin/sdk`（历史名，现 `@xadmin-io/sdk`，CLI 为 `@xadmin-io/cli`）、模块清单单源生成。验证：后端全量 pytest 退出码 0、
-  ruff/mypy 1202 文件通过、21 项门禁全过、`package validate/seeds` 18 包 0 问题、模块 23；前端 750 文件 5179 用例 +
-  typecheck/lint/29 项门禁/build 通过；开发镜像重建后裸 exec/CLI/健康检查通过；`workspace_health --tier fast` 0 fail；
-  T52：双浏览器 matrix 905 passed（1 webkit 组合用例隔离复跑通过、2 flaky 重试通过）、visual 26/26、a11y 全档 PASS、
-  perf 通过（welcome 首次 LCP 抖动重试通过）。残余与边界见巡检报告 §47.4。
-- **2026-12-15 巡检**：pages 71/71；a11y 三档+深层交互全绿，转硬门禁。
-- **2026-12-15 优化/重构第三批**：大屏列表 733→6.2KB/20 行、数据集列表 −87.6%（裁 filters/ordering）；
-  权限点列表 SQL 27→6、9 条常量重复清零；新增重复 SQL 守具；a11y 深层暗色全绿。
-- **2026-12-14 巡检剩余面与决策项收口（两仓，未提交）**：补扫后端 9 个 / 前端 4 个未覆盖工作面，
-  修复 62 项缺陷并落地 27 项决策项（明细见报告 §十六）。
-  验证：后端 8668 passed / 2 skipped、前端 662 测试文件全绿、smoke 9 + 定向 E2E 82 passed；函数行数
-  门禁改有效代码行口径（阈值 100）。
-- **2026-12-13 五赛道收口**：外部身份源、AI/MCP、RePlusPage 字段面、dataset/file/captcha、
-  工程基线；后端 8318 passed、前端 4467 例、12 个新 E2E 全过。
 ## 一、近期待办（2026-10 ~ 2026-11）
 
 | # | 事项 | 验收 / 触发口径 |
@@ -259,7 +245,7 @@ R57-5（linkage 剔除早有提示）。
 
 | 项 | 事项 | 待后期开发说明 / 立项触发 |
 |---|---|---|
-| PM-17 | 16 个官方包 `assembly=core` 常驻（仅 demo / demo_seed 可选装配） | 有意分批；旧机制清理已随 6.0.0 落地但不含包级裁剪；触发条件：某官方域需独立发版 / 独立许可分发 / 包级安装剥离时再评估（模块级六层裁剪 + 前端构建裁剪已覆盖功能裁剪） |
+| PM-17 | 16 个官方包 `assembly=core` 常驻（仅 demo / demo_seed 可选装配） | **已交付（2026-12-20，ADR-110）**：机制层 + 两波放行 6 个可摘包（`open_platform`、`integrations`、`message`、`dataset`、`ai`、`approval`；`approval` 须与 `dataset` 同摘），详见 §〇 记录；`captcha` / `mfa` 已裁定保留内核常驻（不放行），`devtools` 为 CLI/插件宿主恒常驻；镜像/Distro 级剥离与独立发版不在范围 |
 | PM-41 余 | 容器隔离 profile 已交付（安装器 `config plugin-isolation 1`，非特权 `seccomp=unconfined + systempaths=unconfined` 2026-12-20 实测 7/7） | 余：Ubuntu 24.04 AppArmor/userns 真机复测与是否预置隔离 wrapper（当前 `XADMIN_PLUGIN_WORKER_WRAPPER` 外部提供） |
 | PM-44 余 | 一次性子进程沙箱每调用新起解释器 | 接受项（记录不改）：隔离 / 无状态设计取舍，已文档化（导入锁超时已于 12-20 落地） |
 | PM-40 余 | 命名 camelCase/snake_case 分裂（默认 / 托管管理器已于 12-20 统一） | 接受项（记录不改）：命名口径属兼容面记录项 |
