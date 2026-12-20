@@ -40,10 +40,13 @@ M2M_CHANGED_ACTIONS = ("post_add", "post_remove", "post_clear")
 
 @receiver([post_save, pre_delete], sender=Menu)  # type: ignore[untyped-decorator]  # 第三方装饰器（celery / django / DRF）无类型存根：函数自身标注完整，此处不因装饰器降级
 def clean_cache_handler(sender: Any, instance: Any, **kwargs: Any) -> None:
+    from common.core.data_scope.menu_scope import invalidate_menu_scope_cache
     from common.core.modelset.metadata import invalidate_metadata_payload_cache
     from identity.contracts import invalidate_menu_user_caches
 
     invalidate_menu_user_caches([instance])
+    # 权限码 / 启用状态可能变化：同资源 list 权限点映射的进程内缓存同源失效
+    invalidate_menu_scope_cache()
     invalidate_metadata_payload_cache()
     logger.info(f"invalid cache {instance}")
 
@@ -122,11 +125,17 @@ def invalid_dict_cache_handler(sender: Any, instance: Any, **kwargs: Any) -> Non
     dispatch_uid="system.signal_handler.field_permission_metadata_cache",
 )  # type: ignore[untyped-decorator]  # 同上
 def invalid_field_permission_metadata_cache(sender: Any, instance: Any, action: Any = "", **kwargs: Any) -> None:
-    """字段授权变更：元数据载荷缓存（search-columns/search-fields）整族失效。"""
+    """字段授权变更：角色成员的权限束（字段白名单）失效 + 元数据载荷缓存整族失效。
+
+    字段白名单在权限束里按权限版本签名缓存，翻转角色成员的用户版本即即时生效
+    （历史上只靠 10s TTL 收敛，收回字段授权最长 10 秒才生效）。
+    """
     if action and action not in M2M_CHANGED_ACTIONS:
         return
     from common.core.modelset.metadata import invalidate_metadata_payload_cache
+    from identity.contracts import invalidate_role_user_caches
 
+    invalidate_role_user_caches(instance.role)
     invalidate_metadata_payload_cache()
     logger.info(f"invalid metadata payload cache by field permission {instance}")
 

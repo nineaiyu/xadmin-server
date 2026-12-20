@@ -16,7 +16,6 @@
 
 import re
 import uuid
-from collections import defaultdict
 from typing import Any
 
 from django.utils.translation import gettext_lazy as _
@@ -32,6 +31,7 @@ from common.core.permission_field import (
     get_user_field_queryset_for_menus,
     get_user_menu_queryset,
     role_dept_q,
+    user_permission_bundle,
 )
 from common.core.permission_pat import (
     PAT_SCOPE_FALLBACK_CACHE_SECONDS,
@@ -40,7 +40,6 @@ from common.core.permission_pat import (
     resolve_pat_scopes,
 )
 from common.core.url_inventory import permission_path_matches
-from common.decorators import MagicCacheData
 from common.local import get_current_request, set_current_request
 from common.settings_contract import kernel_required_setting, kernel_setting
 from common.utils import get_logger
@@ -88,32 +87,20 @@ SHARED_PERMISSION_PRIORITY: dict[tuple[str, str], tuple[str, ...]] = {
 }
 
 
-@MagicCacheData.make_cache(timeout=3600 * 24, key_func=lambda x, y: f"{x.pk}_{y}")
 def get_user_permission_menus(user_obj: Any, method: Any) -> dict[str, list[tuple[Any, str, Any]]]:
     """用户在各权限 path 上持有的全部权限点：``path -> [(menu_pk, code, model), ...]``。
 
     运行时访问控制只需一个主权限点（见 ``get_user_permission``），但字段权限上下文
     需要该端点用户持有的全部权限码做并集，避免同 path 多码时只命中其中一个。
     ``model`` 保留权限点绑定的模型 id（无绑定为 ``None``），供父级回退判定使用。
+
+    取自用户权限束（``permission_field.user_permission_bundle``：全部权限点 + 字段
+    白名单一次取齐，按权限版本签名缓存、请求内 memo），HEAD 与 GET 同权。
+    返回结构只读，调用方不得修改。
     """
     method = "GET" if str(method).upper() == "HEAD" else method
-    menu_queryset = get_user_menu_queryset(user_obj)
-    if not menu_queryset:
-        return {}
-    rows = (
-        menu_queryset.filter(menu_type=Menu.MenuChoices.PERMISSION, method=method)
-        .values_list("path", "pk", "name", "model")
-        .distinct()
-    )
-    grouped: dict[str, dict[tuple[Any, str], Any]] = defaultdict(dict)
-    for path, menu_pk, name, model in rows:
-        key = (menu_pk, str(name))
-        if grouped[path].get(key) is None:
-            grouped[path][key] = model
-    return {
-        path: [(menu_pk, name, model) for (menu_pk, name), model in entries.items()]
-        for path, entries in grouped.items()
-    }
+    menus: dict[str, list[tuple[Any, str, Any]]] = user_permission_bundle(user_obj)["menus"].get(str(method), {})
+    return menus
 
 
 def select_shared_permission(path: str, method: Any, entries: list[tuple[Any, str, Any]]) -> tuple[Any, str, Any]:
@@ -131,8 +118,12 @@ def select_shared_permission(path: str, method: Any, entries: list[tuple[Any, st
     return sorted(entries, key=sort_key)[0]
 
 
-@MagicCacheData.make_cache(timeout=3600 * 24, key_func=lambda x, y: f"{x.pk}_{y}")
 def get_user_permission(user_obj: Any, method: Any) -> Any:
+    """用户按请求方法持有的权限点映射：``path -> (menu_pk, 绑定模型)``。
+
+    同一 path 登记多个权限码时只取主权限点（见 ``select_shared_permission``）；数据取自
+    用户权限束（按权限版本签名缓存），本函数本身只做派生，不再单独缓存。
+    """
     menus = get_user_permission_menus(user_obj, method)
     return {
         path: (entry[0], entry[2])

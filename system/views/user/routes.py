@@ -13,6 +13,7 @@ from drf_spectacular.utils import extend_schema
 from rest_framework.generics import GenericAPIView
 
 from common.base.crypto import format_menu_data, menu_list_to_tree
+from common.core import permission_version
 from common.core.modelset import CacheDetailResponseMixin
 from common.core.modules import filter_menu_queryset
 from common.core.permission import get_user_menu_queryset
@@ -84,13 +85,35 @@ def get_routes_version(data: Any, auths: Any) -> str:
     return hashlib.md5(payload.encode("utf-8")).hexdigest()
 
 
+def routes_cache_key(user_pk: Any, signature: str) -> str:
+    """路由快照的完整缓存键（供用户权限版本翻转时清理旧条目）。
+
+    菜单扩展点修订号取当前进程值：其它进程以不同修订号写入的旧条目定位不到，交给 TTL
+    回收——正确性只依赖键里的权限版本签名，不依赖清理。
+    """
+    return f"magic_cache_response_UserRoutesAPIView_get_{user_pk}_{signature}_{_menu_extension_revision()}"
+
+
+permission_version.register_user_scoped_key(routes_cache_key)
+
+
+def _routes_cache_suffix(user_pk: Any) -> str:
+    """路由快照键的用户维度后缀：权限版本签名 + 菜单扩展点修订号。
+
+    权限版本签名让授权变更后的失效退化为一次版本自增（无需按模式扫描）；
+    缓存不可读时签名缺失，仅由修订号与 TTL 兜底。
+    """
+    signature = permission_version.signature(user_pk)
+    return "_".join(part for part in (signature, str(_menu_extension_revision())) if part)
+
+
 class UserRoutesAPIView(GenericAPIView, CacheDetailResponseMixin):
     """获取菜单路由"""
 
     def get_cache_key(self, view_instance: Any, view_method: Any, request: Any, args: Any, kwargs: Any) -> str:
-        """路由缓存键 = 用户维度键 + 菜单扩展点修订号（贡献注册 / 卸载后自动换键刷新）。"""
+        """路由缓存键 = 用户维度键 + 权限版本签名 + 菜单扩展点修订号。"""
         base_key = super().get_cache_key(view_instance, view_method, request, args, kwargs)
-        return f"{base_key}_{_menu_extension_revision()}"
+        return f"{base_key}_{_routes_cache_suffix(request.user.pk)}"
 
     @extend_schema(exclude=True)
     @cache_response(timeout=3600 * 24, key_func="get_cache_key")

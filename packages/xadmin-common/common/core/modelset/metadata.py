@@ -8,7 +8,6 @@
 from hashlib import md5
 from typing import TYPE_CHECKING, Any
 
-from django.core.cache import cache
 from django.forms.widgets import DateTimeInput, SelectMultiple
 from django.utils.translation import gettext_lazy as _
 from django_filters.utils import get_model_field
@@ -21,8 +20,9 @@ from rest_framework.decorators import action
 from common.base.crypto import get_choices_dict
 from common.contracts import application_of_request
 from common.core.fields import get_search_choices_max_count
+from common.core.modelset.field_scope import metadata_field_scope
 from common.core.modelset.input_types import get_format_intput_type
-from common.core.modelset.metadata_cache import cached_payload
+from common.core.modelset.metadata_cache import PAYLOAD_KEY_PREFIX, cached_payload, invalidate_payloads
 from common.core.response import ApiResponse
 from common.swagger.utils import get_default_response_schema
 from common.utils import get_logger
@@ -63,20 +63,18 @@ def metadata_cache_key(view_instance: Any, method_name: Any, request: Any) -> st
         if application is not None
         else ""
     )
-    return f"metadata_payload_{view_instance.__class__.__name__}_{method_name}_{user_pk}{digest}{app_digest}{extra}"
+    return f"{PAYLOAD_KEY_PREFIX}{view_instance.__class__.__name__}_{method_name}_{user_pk}{digest}{app_digest}{extra}"
 
 
 def invalidate_metadata_payload_cache() -> None:
-    """嵌入元数据的可变引用数据（如标签选项）变更后整族失效载荷缓存。
+    """嵌入元数据的可变引用数据（如标签选项、字段授权、字典）变更后整族失效载荷缓存。
 
     载荷缓存键（用户 / ?fields= / 视图集扩展槽位）不随引用数据变化——标签等
-    选项在构建时被固化进载荷，不失效则「新建标签最长 TTL 内不可选」。键族小、
-    重建廉价，按信号整族失效即可；调用量大的引用数据应改走独立接口而非内嵌。
+    选项在构建时被固化进载荷，不失效则「新建标签最长 TTL 内不可选」。失效 = 翻转载荷
+    版本号（一次自增）；历史上 ``delete_pattern`` 扫描整个键空间，字段授权 / 字典 / 标签 /
+    菜单模型的每一次保存都触发一次，往返数 = 键空间 ÷ 10。
     """
-    try:
-        cache.delete_pattern("metadata_payload_*")
-    except Exception:  # noqa: BLE001 缓存不可用时依赖 TTL 自愈
-        logger.debug("invalidate metadata payload cache failed", exc_info=True)
+    invalidate_payloads()
 
 
 def metadata_cache_bypass(request: Any) -> bool:
@@ -217,9 +215,13 @@ class SearchFieldsAction:
             # 整体无法构建（filterset 配置异常等）：由调用方转失败码
             logger.error(f"get search-field failed {e}")
             return None
+        # 字段权限：不可见字段不下发筛选项与排序选项（UI 不提供填了也不生效的选项）
+        hidden = metadata_field_scope(self, getattr(self, "request", None), self.filterset_class._meta.model)
         results = []
         for field_name, value in filterset_class.items():
             if field_name not in filter_fields:
+                continue
+            if hidden(value.field_name):
                 continue
             # 单字段异常只跳过该字段并记录，不牵连其余字段的元数据
             try:
@@ -265,6 +267,8 @@ class SearchFieldsAction:
                 if choice.startswith("-"):
                     choice = choice[1:]
                     is_des = True
+                if hidden(choice):
+                    continue
                 label = choice
                 field = get_model_field(self.filterset_class._meta.model, choice)
                 if field:

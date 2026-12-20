@@ -4,21 +4,31 @@
 
 自 system/signal_handler.py 按模型域拆出；Menu/MenuMeta/SystemConfig/Tag/
 DataPermission/DataDict 等平台面接收器留在 system 侧同名模块。
+
+按用户缓存的权限数据（权限束 / 路由快照）的缓存键带权限版本签名，失效 = 翻转该用户的
+权限版本（``common.core.permission_version``）：一次自增，往返次数与用户数无关。历史实现
+按键枚举删除，并对每个用户做一次 ``delete_pattern`` 全键空间扫描，成本 = 用户数 × 键空间。
 """
 
-import itertools
 from typing import Any
 
 from django.conf import settings
 from django.contrib.auth import user_logged_out
 from django.db import transaction
-from django.db.models.signals import m2m_changed, post_migrate, post_save, pre_delete, pre_save
+from django.db.models.signals import (
+    m2m_changed,
+    post_delete,
+    post_migrate,
+    post_save,
+    pre_delete,
+    pre_save,
+)
 from django.dispatch import receiver
 
 from common.core.filter import invalidate_data_permission_grants_cache
-from common.decorators import MagicCacheData, cache_response
+from common.core.permission_version import bump_user_versions
 from common.utils import get_logger
-from identity.models import DeptInfo, UserInfo, UserRole
+from identity.models import DeptInfo, DeptManagerAssignment, UserInfo, UserRole
 from identity.signal import invalid_user_cache_signal
 
 logger = get_logger(__name__)
@@ -26,31 +36,31 @@ logger = get_logger(__name__)
 # m2m 直改（绕过 API 不触发实例 save）同样需要失效权限缓存
 M2M_CHANGED_ACTIONS = ("post_add", "post_remove", "post_clear")
 
-
-def get_cache_data_keys(pks: Any) -> Any:
-    for pk in pks:
-        for method in ["GET", "PUT", "DELETE", "POST", "PATCH"]:
-            # 同 path 多权限码的全量清单与主权限点字典必须一起失效，否则主字典刷新后
-            # 仍会从旧清单里选权限点（字段权限上下文也会停留在旧授权）
-            yield f"get_user_permission_menus_{pk}_{method}"
-            yield f"get_user_permission_{pk}_{method}"
-
-
-def get_cache_response_keys(pks: Any) -> Any:
-    for pk in pks:
-        # 路由缓存键带菜单扩展点修订号后缀（UserRoutesAPIView.get_cache_key），
-        # 必须按前缀模式清理，否则修订号变化后精确键删不到真实缓存键。
-        yield f"UserRoutesAPIView_get_{pk}_*"
+#: 用户行上会影响权限解析的字段：只有这些字段变更（或不带 ``update_fields`` 的整行保存）
+#: 才需要失效权限缓存。其余保存——刷新令牌写 ``last_login``、改昵称 / 头像 / 密码等——与权限
+#: 无关：历史上任意保存都清空该用户全部权限缓存，24h 缓存实际只活到下一次刷新令牌。
+PERMISSION_RELEVANT_USER_FIELDS = frozenset({"dept", "dept_id", "is_active", "is_superuser", "deleted_at"})
 
 
 def batch_invalid_cache(pks: Any, batch_length: int = 1000) -> None:
-    cleans = [
-        (MagicCacheData.invalid_caches, get_cache_data_keys(pks)),
-        (cache_response.invalid_caches, get_cache_response_keys(pks)),
-    ]
-    for keys in cleans:
-        for data in itertools.batched(keys[1], batch_length, strict=False):
-            keys[0](data)
+    """失效这些用户的权限缓存（接口权限 / 字段权限 / 路由快照）。
+
+    翻转用户权限版本后，按版本签名缓存的条目立即不可达；旧条目能定位的顺手删除。
+    ``batch_length`` 是批大小（每批 MGET / 管线 / DEL 各一轮往返）。
+    """
+    bump_user_versions(pks, batch_size=batch_length)
+
+
+def role_member_pks(role: Any) -> set[Any]:
+    """角色成员用户主键：直挂成员 ∪ 挂载该角色的部门的成员。"""
+    direct = role.userinfo_set.values_list("pk", flat=True).distinct()
+    via_dept = DeptInfo.objects.filter(roles=role).values_list("dept_query", flat=True).distinct()
+    return set(direct) | set(via_dept)
+
+
+def invalidate_role_user_caches(role: Any) -> None:
+    """角色成员的权限缓存失效（角色行变更、角色菜单授权变更、角色字段授权变更共用）。"""
+    batch_invalid_cache(role_member_pks(role))
 
 
 def invalidate_menu_user_caches(menus: Any) -> None:
@@ -75,9 +85,7 @@ def invalidate_menu_user_caches(menus: Any) -> None:
 
 @receiver([post_save, pre_delete], sender=UserRole)  # type: ignore[untyped-decorator]  # 第三方装饰器（celery / django / DRF）无类型存根：函数自身标注完整，此处不因装饰器降级
 def invalid_role_cache_handler(sender: Any, instance: Any, **kwargs: Any) -> None:
-    pk1 = instance.userinfo_set.values_list("pk", flat=True).distinct()
-    pk2 = DeptInfo.objects.filter(roles=instance).values_list("dept_query", flat=True).distinct()
-    batch_invalid_cache(set(pk1) | set(pk2))
+    invalidate_role_user_caches(instance)
     logger.info(f"invalid cache {instance}")
 
 
@@ -100,19 +108,51 @@ def invalid_user_rules_m2m_cache_handler(sender: Any, instance: Any, action: Any
     logger.info(f"invalid data permission grants cache by user rules m2m {instance}")
 
 
+@receiver([post_save, post_delete], sender=DeptManagerAssignment)  # type: ignore[untyped-decorator]  # 第三方装饰器（celery / django / DRF）无类型存根：函数自身标注完整，此处不因装饰器降级
+def invalid_manager_assignment_cache_handler(sender: Any, instance: Any, **kwargs: Any) -> None:
+    """任命 / 解任部门管理员：任命关系决定「部门管理员」类规则（``value.manager.*``）的取值。
+
+    数据范围的编译结果按授权池版本号做进程内缓存，任命关系变化必须翻转版本，
+    否则被解任的管理员最长一个 TTL 内仍按旧管辖范围取数。
+    """
+    invalidate_data_permission_grants_cache()
+    logger.info(f"invalid data permission grants cache by manager assignment {instance}")
+
+
 @receiver(m2m_changed, sender=UserRole.menu.through)  # type: ignore[untyped-decorator]  # 第三方装饰器（celery / django / DRF）无类型存根：函数自身标注完整，此处不因装饰器降级
-def invalid_role_menu_m2m_cache_handler(sender: Any, instance: Any, action: Any, **kwargs: Any) -> None:
+def invalid_role_menu_m2m_cache_handler(
+    sender: Any, instance: Any, action: Any, reverse: Any = False, pk_set: Any = None, **kwargs: Any
+) -> None:
     if action not in M2M_CHANGED_ACTIONS:
         return
-    invalid_role_cache_handler(sender=UserRole, instance=instance)
+    if reverse:
+        # 反向操作（menu.userrole_set.add(role)）时 instance 是菜单、pk_set 是角色主键
+        for role in UserRole.objects.filter(pk__in=pk_set or ()):
+            invalidate_role_user_caches(role)
+    else:
+        invalid_role_cache_handler(sender=UserRole, instance=instance)
     # 菜单授权集合变化会改变 search-columns 的字段面：元数据载荷缓存同源失效
     from common.core.modelset.metadata import invalidate_metadata_payload_cache
 
     invalidate_metadata_payload_cache()
 
 
-@receiver([post_save, pre_delete], sender=UserInfo)  # type: ignore[untyped-decorator]  # 第三方装饰器（celery / django / DRF）无类型存根：函数自身标注完整，此处不因装饰器降级
+@receiver([post_save, post_delete], sender=UserInfo)  # type: ignore[untyped-decorator]  # 第三方装饰器（celery / django / DRF）无类型存根：函数自身标注完整，此处不因装饰器降级
 def invalid_user_cache_handler(sender: Any, instance: Any, **kwargs: Any) -> None:
+    """用户行变更 → 失效该用户权限缓存。
+
+    带了 ``update_fields`` 且不含权限相关字段时跳过（见 ``PERMISSION_RELEVANT_USER_FIELDS``）：
+    刷新令牌写 ``last_login`` 这类高频保存不应把 24h 权限缓存打回冷态。整行保存与删除
+    无法廉价判定变更面，一律失效。
+    """
+    update_fields = kwargs.get("update_fields")
+    permission_relevant = update_fields is None or bool(set(update_fields) & PERMISSION_RELEVANT_USER_FIELDS)
+    if update_fields is None or {"dept", "dept_id"} & set(update_fields):
+        # 归属部门变化会改变「按部门枚举成员」类规则的可见面（不只影响本人）：授权池
+        # 版本翻转，进程内已编译的数据范围随之失效
+        invalidate_data_permission_grants_cache()
+    if not permission_relevant:
+        return
     batch_invalid_cache([instance.pk])
     logger.info(f"invalid cache {instance}")
 
@@ -203,17 +243,28 @@ def invalid_dept_rules_m2m_cache_handler(sender: Any, instance: Any, action: Any
 
 
 @receiver(m2m_changed, sender=UserInfo.roles.through)  # type: ignore[untyped-decorator]  # 第三方装饰器（celery / django / DRF）无类型存根：函数自身标注完整，此处不因装饰器降级
-def invalid_user_roles_m2m_cache_handler(sender: Any, instance: Any, action: Any, **kwargs: Any) -> None:
+def invalid_user_roles_m2m_cache_handler(
+    sender: Any, instance: Any, action: Any, reverse: Any = False, pk_set: Any = None, **kwargs: Any
+) -> None:
     if action not in M2M_CHANGED_ACTIONS:
         return
-    batch_invalid_cache([instance.pk])
+    # 反向操作（role.userinfo_set.add(user)）时 instance 是角色、pk_set 是用户主键：
+    # 只失效 instance.pk 会把角色的主键当成用户主键，真正受影响的用户缓存没有任何失效
+    batch_invalid_cache(pk_set or () if reverse else [instance.pk])
 
 
 @receiver(m2m_changed, sender=DeptInfo.roles.through)  # type: ignore[untyped-decorator]  # 第三方装饰器（celery / django / DRF）无类型存根：函数自身标注完整，此处不因装饰器降级
-def invalid_dept_roles_m2m_cache_handler(sender: Any, instance: Any, action: Any, **kwargs: Any) -> None:
+def invalid_dept_roles_m2m_cache_handler(
+    sender: Any, instance: Any, action: Any, reverse: Any = False, pk_set: Any = None, **kwargs: Any
+) -> None:
     if action not in M2M_CHANGED_ACTIONS:
         return
-    batch_invalid_cache(instance.userinfo_set.values_list("pk", flat=True).distinct())
+    # 反向操作（role.deptinfo_set.add(dept)）时 instance 是角色、pk_set 是部门主键
+    depts = DeptInfo.objects.filter(pk__in=pk_set or ()) if reverse else [instance]
+    user_pks: set[Any] = set()
+    for dept in depts:
+        user_pks.update(dept.userinfo_set.values_list("pk", flat=True).distinct())
+    batch_invalid_cache(user_pks)
 
 
 @receiver(post_migrate, dispatch_uid="identity.signal_handler.sync_builtin_roles")  # type: ignore[untyped-decorator]  # 第三方装饰器（celery / django / DRF）无类型存根：函数自身标注完整，此处不因装饰器降级

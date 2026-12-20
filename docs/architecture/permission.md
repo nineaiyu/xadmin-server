@@ -159,10 +159,11 @@ FieldPermission(角色 × 菜单) ──> ModelLabelField 树（模型 → 字�
 BaseModelSerializer.__init__ 读取 request.fields，裁剪 serializer.fields
 ```
 
-- `get_user_field_queryset(user, menu)`（缓存 10s）：汇总该用户在当前菜单下的字段授权，产出 `{模型名: {字段名集合}}`。
+- 字段授权取自**用户权限束**（`common.core.permission_field.user_permission_bundle`）：接口权限点、字段白名单、权限码索引一次取齐，按权限版本签名缓存 24h；角色 / 部门 / 字段授权变更即翻转受影响用户的版本（即时生效，不再靠 10s TTL 收敛）。`get_user_field_queryset(user, menu)` / `get_user_field_queryset_for_menus(user, menus)` 只读权限束，产出 `{模型名: {字段名集合}}`；同端点多个权限点取并集，空白名单（`{}`）按零字段 fail-closed。
 - `BaseModelSerializer` 在实例化时按 `request.fields` 保留/剔除字段，未配置字段权限的用户输出为空集（需显式授权）。
 - 跳过条件：超管、白名单 URL、`PERMISSION_FIELD_ENABLED=False`（`ignore_field_permission`）。
 - 单个字段可通过 `ignore_field_permission=True`（extra_kwargs）豁免，如文件回显字段。
+- **查询侧同口径收敛**：列表筛选 / 排序参数与 `search-fields` 元数据按同一可见字段集合裁剪（`common/core/modelset/field_scope.py`）：不可见字段的声明过滤器参数（含 `<name>_min/_max`、`_after/_before` 子参数）与 `ordering` 项被丢弃，`search-fields` 不再下发不可见字段的筛选项 / 排序选项；未映射过滤器、注解字段、分页等参数原样保留，不报 400。可见字段来源与序列化器同源（已装载 `request.fields` 取精确白名单，空字典按空集；无权限点上下文的白名单端点回退用户对模型可见字段并集）。视图自担字段可见性时声明 `ignore_field_scope = True` 关闭；超管 / 字段权限关闭 / 白名单豁免请求不收敛。
 - **异步任务链同源**：导入任务不经过视图 dispatch，`task_request.bind_view_task_context`
   在绑定视图上下文后复用 `IsAuthenticated.has_permission` 装载 `request.fields`
   （契约第 6 项）。缺少这一步时非超管的 serializer 字段白名单 fail-closed 为空集，
@@ -202,27 +203,43 @@ REST、定时报表 xlsx、仪表盘/大屏 WS 推送共用该内核，不存在
 `phone` / `email` 是否出现在列表响应与列元数据中，由「通讯录」菜单（`SystemDirectory`）
 下的 `FieldPermission` 白名单决定，不需要额外代码开关。行级可见范围由全局数据权限
 控制（看不到的用户不会出现在名录中）。对 PII 敏感的组织在角色管理里取消勾选这两列
-即可；字段授权变更 10s 内生效（字段权限缓存 TTL），无需重启。
+即可；字段授权变更即时生效（翻转角色成员的权限版本），无需重启。
 
 ## 五、缓存与失效
 
-### 5.1 缓存 key 一览（`packages/xadmin-common/common/decorators/cache.py`）
+### 5.1 缓存 key 一览
 
-| 数据                  | key 形态                                        | TTL  |
-|---------------------|-----------------------------------------------|------|
-| API 权限映射            | `get_user_permission_{user_pk}_{method}`      | 24h  |
-| 字段权限集合              | `get_user_field_queryset_{user_pk}_{menu_pk}` | 10s  |
-| 响应缓存（list/retrieve） | `{视图}_{方法}_{user_pk}[_query_hash]`            | 视图配置 |
+| 数据 | key 形态 | TTL |
+|------|----------|-----|
+| 用户权限束（接口权限点 + 字段白名单 + 权限码索引） | `magic_cache_data_get_user_permission_bundle_{user_pk}_{签名}` | 24h |
+| 用户路由快照 | `magic_cache_response_UserRoutesAPIView_get_{user_pk}_{签名}_{路由修订号}` | 24h |
+| 元数据载荷（search-columns / search-fields） | `metadata_payload_v2_{视图}_{方法}_{user_pk}[_字段摘要][_应用][_扩展]` | 300s |
+| 数据权限授权池 | `data_permission_grants_{版本}_{用户}_{部门}_{菜单}_{范围}` | 300s（版本失效） |
+| 响应缓存（list/retrieve） | `{视图}_{方法}_{user_pk}[_query_hash]` | 视图配置 |
+| 权限版本键（无 TTL） | `perm_global_version` / `perm_user_version_{user_pk}` / `metadata_version` / `data_permission_grants_version` | — |
 
-### 5.2 信号失效链路（`system/signal_handler.py`）
+权限版本签名 = `u{用户版本}g{全局版本}`，并入按用户缓存的键。权限束把历史上的两个缓存
+（`get_user_permission_{pk}_{method}` 24h、`get_user_field_queryset_{pk}_{menu}` 10s）合并为一组查询、一份条目；
+同请求内还有一层请求级 memo（`common.core.request_memo`），过滤后端 / 写侧范围校验不再重复读版本与加载授权池。
 
-| 触发源                                                      | 信号                                              | 动作                   |
-|----------------------------------------------------------|-------------------------------------------------|----------------------|
-| Menu / SystemConfig / UserRole / DeptInfo / UserInfo 变更  | `post_save` / `pre_delete`                      | 批量失效相关用户权限缓存         |
-| `UserRole.menu` / `UserInfo.roles` / `DeptInfo.roles` 变更 | `m2m_changed`                                   | 同上（覆盖 ORM 直改 M2M 场景） |
-| 用户登出 / 显式踢出                                              | `user_logged_out` / `invalid_user_cache_signal` | 失效该用户权限缓存            |
+### 5.2 失效链路：版本号翻转 + 提交后再翻转
 
-变更**立即生效**（信号驱动），不依赖 TTL 过期；TTL 仅作兜底。
+失效 = 翻转版本号（`packages/xadmin-common/common/core/permission_version.py`、`cache_version.py`），
+不再按键枚举删除，更不扫描键空间（历史上按受影响用户逐个 `delete_pattern`，成本 = 用户数 × 键空间）：
+
+| 变更 | 动作 |
+|------|------|
+| 角色变更 / 角色字段授权同步 / 角色成员或部门成员变更 / 用户归属变更 / 用户登出 | 翻转受影响用户的 `perm_user_version_{pk}`（批量：一次 MGET + 一轮管线，往返数与用户数无关；失效前已缓存的旧条目顺手删除） |
+| Menu / MenuMeta / 菜单模型变更 | 翻转 `perm_global_version`（另：持有该菜单的角色成员翻转用户版本） |
+| FieldPermission / 字典 / 标签 / 菜单模型变更 | 翻转 `metadata_version`（载荷条目带版本，版本不一致即未命中） |
+| 数据权限规则 / 部门 / 任命关系 / 授权关系 / 用户归属变更 | 翻转 `data_permission_grants_version` |
+
+- 版本键缺失时写 53 位随机初值再自增（固定初值会让被驱逐前写入的同版本条目重新可达）；不可自增的历史值自动改写为新随机值。
+- 处于数据库事务中时，立即翻转之外再登记一次提交后翻转（`run_after_commit`）：收口「翻转后、提交前」并发请求重建缓存把未提交旧授权按新版本写回的窗口。
+- 用户行保存带 `update_fields` 且不含权限相关字段（`dept` / `is_active` / `is_superuser` / `deleted_at`）时不失效权限缓存：刷新令牌写 `last_login` 不再把 24h 权限缓存打回冷态。
+- 角色字段授权的整份提交走差量同步（`identity/services/field_permissions.py`）：只写变化的授权行与字段关系（行主键 `{角色}-{权限点}` 与创建时间保持不变），结束后按角色各失效一次；被移除的权限点仍走标准删除保留删除信号。
+
+变更**立即生效**（信号 + 版本翻转），不依赖 TTL 过期；TTL 仅作兜底。
 
 ## 六、调试指引
 
@@ -272,7 +289,7 @@ user.rules.all()  # 用户直接挂载的数据权限
 ## 八、已知限制与设计取舍
 
 - 菜单权限经角色控制后**不再**叠加数据权限过滤（避免双重配置，见 `get_user_menu_queryset` 注释）——给角色配数据权限即可，无需两处都配。
-- `get_user_permission` 缓存 24h 是性能取舍，正确性由信号失效保证；若新增绕过 ORM 的写路径，必须补信号或手动失效。
+- 权限束 / 路由快照 24h TTL 是性能取舍，正确性由权限版本翻转保证（信号触发）；若新增绕过 ORM 的写路径，必须调用 `bump_user_versions` / `bump_global_version` / `bump_version_key` 或补信号。
 - `request.fields` 由权限类 `IsAuthenticated._load_field_permission` 注入（非 DRF 中间件），非 DRF 权限类场景（WebSocket 等）需自行处理字段权限。
 - **Cookie 承载 JWT 的残余风险面**：无感刷新与 WS/SSE 认证需要 Cookie 通道，SameSite=Lax
   已封住跨站 POST；剩余理论面是「名为 GET、实际改状态」的 action。全仓当前无此类端点，

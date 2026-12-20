@@ -9,7 +9,7 @@ import re
 from functools import reduce
 from typing import Any
 
-from django.db.models import Q
+from django.db.models import Q, QuerySet
 from django.forms.utils import from_current_timezone
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
@@ -144,10 +144,17 @@ def _leader_dept_pks(user: Any) -> Any:
 
 
 def _leader_user_pks(user: Any) -> Any:
+    """主管部门及下级部门的成员：子查询（不物化主键列表）。
+
+    历史实现把管辖范围内的全部用户主键取回内存再拼 ``id IN (...)``：每个请求编译时
+    多一次查询，且随组织规模膨胀成上千个绑定参数的主键列表。改为 ``values("pk")``
+    子查询后由数据库半连接完成，结果集逐项等价（同一管理器、同一部门范围）。
+    无主管职责返回空列表（恒假）。
+    """
     dept_pks = _leader_dept_pks(user)
     if not dept_pks:
         return []
-    return list(UserInfo.objects.filter(dept__in=dept_pks).values_list("pk", flat=True))
+    return UserInfo.objects.filter(dept__in=dept_pks).values("pk")
 
 
 def _manager_dept_pks(user: Any) -> Any:
@@ -161,10 +168,11 @@ def _manager_dept_pks(user: Any) -> Any:
 
 
 def _manager_user_pks(user: Any) -> Any:
+    """管理部门及下级部门的成员：子查询（同 ``_leader_user_pks`` 口径）；无管理职责返回空列表。"""
     dept_pks = _manager_dept_pks(user)
     if not dept_pks:
         return []
-    return list(UserInfo.objects.filter(dept__in=dept_pks).values_list("pk", flat=True))
+    return UserInfo.objects.filter(dept__in=dept_pks).values("pk")
 
 
 def resolve_rule(rule: Any, user: Any) -> Any:
@@ -280,8 +288,12 @@ def rule_to_q(rule: Any) -> Any:
         for v in values:
             q &= Q(**{f"{name}__in": [v]})
     elif match in ("m2m", "in"):
-        values = val if isinstance(val, (list, tuple)) else [val]
-        q = Q() if "*" in values else Q(**{f"{name}__in": values})
+        if isinstance(val, QuerySet):
+            # 运行期注入的成员类取值（主管 / 部门管理员）是子查询：直接作为 in 的右值
+            q = Q(**{f"{name}__in": val})
+        else:
+            values = val if isinstance(val, (list, tuple)) else [val]
+            q = Q() if "*" in values else Q(**{f"{name}__in": values})
     elif match == "regex":
         try:
             re.compile(val)

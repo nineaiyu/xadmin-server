@@ -17,6 +17,7 @@ from rest_framework.exceptions import NotFound
 
 from common.contracts import ensure_impact_confirmed
 from common.core.fields_related import M2M_PREFETCH_ATTR_PREFIX
+from common.core.modelset.field_scope import trim_request_query_params
 from common.core.serializers import BaseModelSerializer, field_permission_enabled
 from common.utils import get_logger
 
@@ -101,6 +102,9 @@ class BaseViewSet:
     #: 当前请求命中的 action 名（DRF ViewSetMixin 在 initialize_request 中按方法写入）
     action: str
     extra_filter_class: Sequence[type] = []
+    #: 关闭字段权限对筛选 / 排序参数的收敛：视图自担字段可见性（如筛选面与序列化输出
+    #: 不同源的专用查询视图）时显式声明 True；缺省与序列化器字段裁剪同口径收敛
+    ignore_field_scope = False
 
     if TYPE_CHECKING:  # 宿主 ViewSet 提供的接口（mixin 模式）
         request: "Request"
@@ -155,6 +159,9 @@ class BaseViewSet:
             raise NotFound() from exc
 
     def filter_queryset(self, queryset: Any) -> Any:
+        # 字段权限先于任何后端：不可见字段的筛选 / 排序参数从查询串移除（各后端读到的
+        # 即收敛后的 query_params；不满足条件时零开销，见 field_scope.trim_request_query_params）
+        trim_request_query_params(self, getattr(self, "request", None), queryset)
         # 有序去重（dict.fromkeys）：`set()` 的迭代顺序不定，多后端组合时过滤顺序
         # 会随哈希漂移——数据权限/受控 lookup 等后端的求值顺序必须稳定可预期
         backends = dict.fromkeys(list(self.filter_backends) + list(self.extra_filter_class or []))

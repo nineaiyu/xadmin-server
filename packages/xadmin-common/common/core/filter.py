@@ -25,8 +25,11 @@ from rest_framework.filters import BaseFilterBackend
 from common.base.decorators import count_sql_queries, timeit
 from common.cache.storage import CommonResourceIDsCache
 from common.contracts import DataPermission, DeptInfo, apply_grant_row_scope
-from common.core.data_scope import ScopeResult, combine, compile_grant
+from common.core.cache_version import bump_version_key, init_version
+from common.core.data_scope import ScopeResult, combine, compile_grant, has_relative_time_rules
 from common.core.data_scope.menu_scope import resolve_scope_for_user, select_compiled_grants
+from common.core.data_scope.scope_cache import get_or_compile
+from common.core.request_memo import request_memo
 from common.settings_contract import kernel_required_setting
 from common.utils import get_logger
 
@@ -60,20 +63,13 @@ def _grants_cache_key(version: Any, object_pk: Any, dept_pk: Any, menu_pk: Any, 
 
 
 def invalidate_data_permission_grants_cache() -> None:
-    """失效授权池缓存（数据权限 / 部门 / 用户或部门-授权关系变更时调用）。"""
-    version_key = _grants_version_key()
-    try:
-        cache.incr(version_key)
-    except ValueError:
-        # 版本键不存在（尚未初始化 / 被清理）：写入不可复现的随机值，让任何旧版本
-        # 条目全部不可达。固定初值会在版本键被 LRU 驱逐后重新命中撤销前的快照
-        # （fail-open 方向，已撤销的数据权限继续放行）。
-        try:
-            cache.set(version_key, uuid.uuid4().int, None)
-        except Exception:  # noqa: BLE001 数据权限缓存故障降级并告警，不阻断查询
-            logger.warning("reset data permission grants cache version failed", exc_info=True)
-    except Exception:  # noqa: BLE001 数据权限缓存故障降级并告警，不阻断查询
-        logger.warning("invalidate data permission grants cache failed", exc_info=True)
+    """失效授权池缓存（数据权限 / 部门 / 用户或部门-授权关系变更时调用）：翻转版本号。
+
+    历史实现的初值是 128 位随机数，``INCR`` 必然越界报错，每次失效靠捕获异常后整体改写
+    一个新随机值（4 轮往返）；现与权限版本共用同一翻转原语（自增 2 轮；不可自增的历史值
+    自动改写收敛）。
+    """
+    bump_version_key(_grants_version_key())
 
 
 def _grants_cache_version() -> Any:
@@ -85,27 +81,33 @@ def _grants_cache_version() -> Any:
         logger.warning("read data permission grants cache version failed", exc_info=True)
         return None
     if version is None:
-        # 初值不可复现：版本键被驱逐后若回落固定值（历史为 1），撤销前写入的
-        # 同版本条目会重新可达（fail-open），随机值保证旧条目永不复用。
-        version = uuid.uuid4().int
-        try:
-            cache.set(version_key, version, None)
-        except Exception:  # noqa: BLE001 数据权限缓存故障降级并告警，不阻断查询
-            logger.warning("init data permission grants cache version failed", exc_info=True)
-    return version
+        # 初值不可复现：版本键被驱逐后若回落固定值，撤销前写入的同版本条目会重新可达
+        return init_version(version_key)
+    try:
+        return int(version)
+    except (TypeError, ValueError):
+        logger.warning("data permission grants cache version is corrupt, skip cache. value:%r", version)
+        return None
 
 
-def _load_grants(user_obj: Any, dq: Any, scope_key: str = "") -> Any:
+#: 调用方未显式传入版本号时的占位（``None`` 表示「缓存不可用、跳过缓存」，不能兼作缺省）
+_VERSION_UNSET = object()
+
+
+def _load_grants(user_obj: Any, dq: Any, scope_key: str = "", version: Any = _VERSION_UNSET) -> Any:
     """加载授权池（部门祖先链授权 + 个人授权）。
 
     单次 OR 查询取代旧实现的「部门 / 个人」两次查询；结果按
     (版本, 用户, 部门, 菜单上下文) 短缓存，命中时零 SQL。同一授权行同时命中部门与个人时由
     distinct 去重——同池 OR 合并对重复授权不敏感，编译结果与旧实现等价。
+
+    ``version``：授权池版本号；调用方已读过时传入以省一次往返，缺省时自行读取。
     """
     dept = user_obj.dept
     dept_pk = dept.pk if dept and dept.pk else ""
     menu_pk = getattr(user_obj, "menu", None) or ""
-    version = _grants_cache_version()
+    if version is _VERSION_UNSET:
+        version = _grants_cache_version()
     cache_key = _grants_cache_key(version, user_obj.pk, dept_pk, menu_pk, scope_key)
     if version is not None:
         try:
@@ -176,6 +178,11 @@ def get_filter_queryset(queryset: QuerySet, user_obj: Any, extra_grants: Any = N
 
     fallback_q：仅当「对该模型没有任何适用授权」时生效的安全兜底范围（Q 对象）。
     缺省 None = 保持 fail-closed；显式授权的优先级不受影响（有适用授权即按授权求值）。
+
+    解析结果两级复用（授权池版本号 ``_grants_cache_version`` 进缓存键，变更即不可达）：
+    请求内 memo——同一请求多次调用（过滤后端 + 写侧范围校验）只解析一次；
+    进程级编译缓存——「解析 → 拼 Q → SQL 预编译探测」不再每请求重做。
+    含相对时间规则（``value.date``）、带试算草稿或缓存不可用时不进进程级缓存。
     """
     if not kernel_required_setting("PERMISSION_DATA_ENABLED") or queryset is None:
         return queryset
@@ -186,6 +193,7 @@ def get_filter_queryset(queryset: QuerySet, user_obj: Any, extra_grants: Any = N
 
     # 候选范围 = 当前 action + 同资源 list；具体用哪一组由 select_compiled_grants
     # 按「显式配置优先、未配置回退 list」决定（显式授权以对当前模型可编译为准）。
+    version = _grants_cache_version()
     scope = resolve_scope_for_user(user_obj)
     candidate_menus = scope.candidate_pks if scope else frozenset()
     if candidate_menus:
@@ -195,33 +203,50 @@ def get_filter_queryset(queryset: QuerySet, user_obj: Any, extra_grants: Any = N
         dq = Q(menu__isnull=True)
         scope_key = ""
 
-    # 部门授权与个人授权同池「或」合并（单次查询 + 版本化缓存，见 _load_grants）
-    grants = _load_grants(user_obj, dq, scope_key)
-    for grant in extra_grants or []:
-        # 试算草稿等临时授权：不落库，直接参与本次编译；menu_ids 由调用方按草稿绑定设置
-        if not hasattr(grant, "menu_ids"):
-            grant.menu_ids = frozenset()
-        grants.append(grant)
-
-    if not grants:
-        if fallback_q is not None:
-            logger.debug(f"get filter end. {queryset.model._meta.label} : no grant, use fallback scope")
-            return queryset.filter(fallback_q)
-        logger.debug(f"get filter end. {queryset.model._meta.label} : no grant, return none")
-        return queryset.none()
-
     model = queryset.model
-    compiled = [(dp, compile_grant(dp, model, user_obj)) for dp in grants]
-    selected = select_compiled_grants(compiled, scope)
-    if not selected:
+    dept_pk = getattr(user_obj, "dept_id", None) or ""
+    memoizable = version is not None and not extra_grants
+
+    def _resolve() -> Any:
+        """授权池加载 + 编译组合，返回 ``(是否有授权, 组合后的范围或 None)``。"""
+        # 部门授权与个人授权同池「或」合并（单次查询 + 版本化缓存，见 _load_grants）
+        grants = _load_grants(user_obj, dq, scope_key, version)
+        for grant in extra_grants or []:
+            # 试算草稿等临时授权：不落库，直接参与本次编译；menu_ids 由调用方按草稿绑定设置
+            if not hasattr(grant, "menu_ids"):
+                grant.menu_ids = frozenset()
+            grants.append(grant)
+        if not grants:
+            return (False, None)
+
+        def _combine() -> Any:
+            """选中并组合适用授权；没有适用授权返回 None（调用方按「无授权」兜底）。"""
+            compiled = [(dp, compile_grant(dp, model, user_obj)) for dp in grants]
+            selected = select_compiled_grants(compiled, scope)
+            if not selected:
+                return None
+            return combine([result for _, result in selected])
+
+        if memoizable and not has_relative_time_rules(grants):
+            compile_key = ("data_scope_compile", version, user_obj.pk, dept_pk, scope, model._meta.label_lower)
+            combined = get_or_compile(compile_key, _combine)
+        else:
+            combined = _combine()
+        return (combined is not None, combined)
+
+    if memoizable:
+        memo_key = ("data_scope_resolve", version, user_obj.pk, dept_pk, scope, model._meta.label_lower)
+        has_grants, combined = request_memo(memo_key, _resolve)
+    else:
+        has_grants, combined = _resolve()
+
+    if not has_grants:
         if fallback_q is not None:
-            logger.debug(f"get filter end. {model._meta.label} : no applicable grant, use fallback scope")
+            logger.debug(f"get filter end. {model._meta.label} : no grant, use fallback scope")
             return queryset.filter(fallback_q)
-        logger.debug(f"get filter end. {model._meta.label} : no applicable grant, return none")
+        logger.debug(f"get filter end. {model._meta.label} : no grant, return none")
         return queryset.none()
 
-    results = [result for _, result in selected]
-    combined = combine(results)
     if combined.kind == ScopeResult.KIND_ALLOW:
         logger.debug(f"{model._meta.label_lower} : all queryset")
         return queryset

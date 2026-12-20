@@ -10,14 +10,14 @@
 | ① 数据缓存  | Django cache（redis） | `MagicCacheData.make_cache` 装饰器            | `magic_cache_data_{函数名}_{key}`                               | 按装饰参数                 |
 | ② 响应缓存  | Django cache        | `cache_response` 装饰器（视图方法）                 | `magic_cache_response_{View}_{method}_{user_pk}[_queryhash]` | 按装饰参数                 |
 | ③ 配置缓存  | Django cache        | `UserSystemConfigCache`（storage 封装，带写锁合并写） | `{px}_{key}` / `user_{pk}_{key}`                             | 600s                  |
-| ④ 部门树缓存 | Django cache        | `DeptInfo.recursion_dept_info` 内部          | `dept_recursion_{is_parent}_{dept_id}`                       | `DEPT_TREE_CACHE_TTL` |
+| ④ 部门树缓存 | Django cache        | `DeptInfo._dept_adjacency`（单键邻接表，进程内迭代展开）  | `dept_tree_adjacency`                                        | 60s（变更删单键）           |
 
 ## 二、① 数据缓存（MagicCacheData）
 
 | 缓存内容     | 位置                                                   | key                   | TTL | 失效             |
 |----------|------------------------------------------------------|-----------------------|-----|----------------|
-| API 权限映射 | `packages/xadmin-common/common/core/permission.py::get_user_permission`     | `{user_pk}_{method}`  | 24h | 信号失效（见 §五）+ 登出 |
-| 字段权限集合   | `packages/xadmin-common/common/core/permission_field.py::get_user_field_queryset` | `{user_pk}_{menu_pk}` | 10s | TTL 短，靠过期收敛    |
+| 用户权限束（接口权限点 + 字段白名单 + 权限码索引） | `packages/xadmin-common/common/core/permission_field.py::get_user_permission_bundle` | `{user_pk}_{u用户版本g全局版本}` | 24h | 版本翻转（见 §五 / permission.md §5.2）；`get_user_permission*` / `get_user_field_queryset*` 只读权限束 |
+| 部门树邻接表 | `identity/models/department.py::DeptInfo._dept_adjacency` | `dept_tree_adjacency`（单键） | 60s | DeptInfo 信号删单键（提交后再删一次） |
 
 规范：`make_cache(timeout, key_func)` 的 `key_func` 必须包含**所有**影响结果的输入
 维度（user pk、method、菜单等）；fail-closed 原则——权限类缓存读取异常按 403 处理
@@ -43,36 +43,47 @@
   用户变更信号失效。
 - `UserSystemConfigCache.del_many` 批量失效用户侧键（`packages/xadmin-common/common/cache/storage.py`）。
 
-## 五、失效链路（唯一入口：`system/signal_handler.py`）
+## 五、失效链路（版本号翻转；原语 `common/core/cache_version.py` + `permission_version.py`）
 
-| 触发源                                             | 信号                                          | 失效目标                             |
-|-------------------------------------------------|---------------------------------------------|----------------------------------|
-| Menu 变更                                         | post_save / pre_delete                      | 权限映射 + 路由响应缓存（全量相关用户）            |
-| SystemConfig 变更                                 | post_save / pre_delete                      | 配置缓存                             |
-| UserRole / DeptInfo / UserInfo 变更               | post_save / pre_delete                      | 相关用户权限与响应缓存（batch_invalid_cache） |
-| UserRole.menu / UserInfo.roles / DeptInfo.roles | m2m_changed                                 | 同上（覆盖 ORM 直改 M2M）                |
-| 用户登出 / 踢出                                       | user_logged_out / invalid_user_cache_signal | 该用户权限缓存                          |
+| 触发源 | 信号入口 | 失效目标 |
+|---|---|---|
+| Menu / MenuMeta / 菜单模型变更 | `system/signal_handler.py` | 翻转 `perm_global_version` + `metadata_version`；持有该菜单的角色成员另翻转用户版本 |
+| SystemConfig 变更 | `system/signal_handler.py` | 配置缓存 |
+| UserRole 变更（含成员 / 角色菜单 m2m） | `identity/signal_handler.py` | 翻转角色成员（直挂 ∪ 部门挂）的 `perm_user_version_{pk}`；角色菜单变化另翻转 `metadata_version` |
+| FieldPermission 变更 / 角色字段授权同步 | `system/signal_handler.py` / `identity/services/field_permissions.py` | 翻转角色成员用户版本 + `metadata_version`（整份保存只失效一次） |
+| UserInfo / DeptInfo 变更 | `identity/signal_handler.py` | 翻转受影响用户的 `perm_user_version_{pk}`；部门 / 归属变化同时翻转 `data_permission_grants_version`（部门变更另删 `dept_tree_adjacency` 单键） |
+| 数据权限规则 / 任命关系 / 授权关系变更 | `system/signal_handler.py` / `identity/signal_handler.py` | 翻转 `data_permission_grants_version`（进程内编译缓存随之失效） |
+| 用户登出 / 踢出 | user_logged_out / invalid_user_cache_signal | 翻转该用户版本 |
 
-红线：**任何绕过 ORM 的批量写路径**（raw SQL、bulk_update 绕过信号、外部脚本直改库）
-必须手动调用 `MagicCacheData.invalid_caches([...])` / `cache_response.invalid_caches`，
-或补挂信号——否则权限变更最长 24h 不生效。
+红线：**任何绕过 ORM 的批量写路径**（raw SQL、bulk_create/update 绕过信号、外部脚本直改库）
+必须手动调用 `common.core.permission_version.bump_user_versions` / `bump_global_version`，
+或 `cache_version.bump_version_key` / `DeptInfo.invalid_dept_tree_cache`，或补挂信号——否则权限变更最长 24h 不生效。
+
+- 版本键缺失时写 53 位随机初值再自增；不可自增的历史值自动改写为新随机值。
+- 事务内触发的翻转会再登记一次**提交后**翻转（`run_after_commit`）：收口「翻转后、提交前」并发重建写回的旧数据。
+- UserInfo 保存带 `update_fields` 且不含权限相关字段（`dept` / `is_active` / `is_superuser` / `deleted_at`）时不失效权限缓存。
 
 ## 六、调试与测试地图
 
 - 日志关键字：`magic_cache_data_`（数据缓存键）、`invalid_cache_data cache_key:`
   （失效轨迹）、`invalid_response_cache cache_key:`。
-- 旁路验证：`cache_response.invalid_cache(key)` / `MagicCacheData.invalid_caches([...])`。
-- 测试：`tests/unit/common/test_magic_cache_data.py`（机制）、
+- 旁路验证：`signature(user_pk)`（当前权限版本签名）、`cache.get("perm_user_version_{pk}")`。
+- 测试：`tests/unit/common/test_permission_version.py`（版本翻转 / 权限束 / 失效开销）、
+  `tests/unit/common/test_data_scope_memo.py`（编译复用 / 子查询 / 菜单范围）、
+  `tests/integration/common/test_authz_hot_path_budget.py`（非超管热路径预算）、
+  `tests/unit/common/test_magic_cache_data.py`（机制）、
   `tests/unit/system/test_signal_handler.py`（失效链路 + m2m_changed）、
   `tests/unit/system/test_routes_view.py`（路由缓存失效）、
   `tests/unit/common/test_dept_tree_cache.py`（部门树缓存）。
 
 ## 七、已知取舍
 
-- 权限映射 24h TTL 是性能取舍，正确性完全依赖信号失效（含 M2M 直改挂钩）。
+- 权限束 / 路由快照 24h TTL 是性能取舍，正确性完全依赖版本号翻转（含 M2M 直改挂钩）。
 - 响应缓存与数据缓存键前缀不同（`magic_cache_response_` / `magic_cache_data_`），
   批量失效分别走 `invalid_caches` 的两个入口，勿混用。
 - 消息未读等高频计数不走缓存，直接聚合查询（PERF-04 索引覆盖），避免缓存一致性问题。
+- 用户权限束按「用户 × 版本」缓存 24h：角色成员变更一次翻转全部成员版本（管线批量），
+  单用户版本自增；全局变更（菜单 / 全量重建）翻转 `perm_global_version`，旧条目等 TTL（或登记键清理）回收。
 
 ## 八、缓存命中率指标（2026-10-09）
 
@@ -177,8 +188,8 @@ celery 结果后端的 task_id 是全局命名空间；`test-result` 回读必�
 
 | 键 | 位置 | TTL / 语义 |
 |----|------|-----------|
-| `metadata_payload_*` | `core/modelset/metadata.py` | 300s；字段权限 / 角色菜单 / 字典 / 模块裁剪变更时整族失效 |
-| `data_permission_grants_*` / `data_permission_grants_version` | `core/filter.py` | 300s / 全局版本号；授权规则与用户/部门/菜单绑定变更即失效 |
+| `metadata_payload_v2_*` / `metadata_version` | `core/modelset/metadata.py` / `metadata_cache.py` | 300s 载荷条目（值 = `(版本, 载荷)`）/ 载荷版本号（无 TTL）；字段权限 / 角色菜单 / 字典 / 标签 / 菜单模型变更时翻转版本整族失效（不再 `delete_pattern`） |
+| `data_permission_grants_*` / `data_permission_grants_version` | `core/filter.py` | 300s / 全局版本号（53 位随机初值 + `INCR`）；授权规则与用户/部门/菜单绑定变更即失效 |
 | `pat_scope_fallback_*` | `core/permission_pat.py` | 60s；PAT 作用域解析降级兜底 |
 | `api_app_quota_*` / `api_app_rate_*` / `pat_ip_rejected_*` | `core/auth/authentication.py` | 应用配额 / 速率 / 被拒 IP 缓存 |
 | `throttle_*` | `core/throttle.py` | DRF 限流计数（PAT 维度） |
@@ -194,3 +205,6 @@ celery 结果后端的 task_id 是全局命名空间；`test-result` 回读必�
 | `xadmin:metrics:celery_tasks*` | `metrics.py` | Prometheus 任务指标聚合 |
 | `xadmin:lock:*` | `cache/lock.py` | 缓存写锁（ReentrantLock） |
 | `DELAY_RUN_*` / `MERGE_DELAY_RUN_*` | `decorators/debounce.py` | 防抖 / 合并延迟任务登记 |
+| `metadata_payload_*`（旧格式） | — | 仅可能由旧版本代码写入；新代码不读（键前缀已隔开），等 TTL 自然过期 |
+| `perm_global_version` / `perm_user_version_{pk}` | `core/permission_version.py` | 权限版本键（无 TTL；53 位随机初值 + `INCR`）；权限束 / 路由快照键带版本签名 |
+| `dept_tree_adjacency` | `identity/models/department.py` | 60s；全量部门邻接表（单键），DeptInfo 信号删键 |

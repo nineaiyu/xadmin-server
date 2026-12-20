@@ -17,7 +17,7 @@
 导入路径保持 ``common.core.data_scope`` 不变。
 """
 
-from .compiler import compile_condition, compile_grant, validate_rules
+from .compiler import compile_condition, compile_grant, has_relative_time_rules, validate_rules
 from .constants import (
     AND_MODE,
     OR_MODE,
@@ -58,6 +58,7 @@ __all__ = [
     "compile_condition",
     "compile_grant",
     "condition_result",
+    "has_relative_time_rules",
     "ip_in_q",
     "normalize_match_value",
     "resolve_rule",

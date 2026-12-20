@@ -5,7 +5,6 @@
 # author : ly_13
 # date : 8/10/2024
 
-import hashlib
 import json
 from typing import Any
 
@@ -14,12 +13,20 @@ from django.db import models
 from django.utils.translation import gettext_lazy as _
 from rest_framework.utils import encoders
 
+from common.core.cache_version import run_after_commit
 from common.core.models import DbAuditModel, DbUuidModel
+from common.utils import get_logger
+
+logger = get_logger(__name__)
 
 
 class DeptInfo(DbAuditModel, DbUuidModel):
     # 部门树缓存有效期（秒）。部门变更通过信号即时失效，TTL 仅兜底。
     DEPT_TREE_CACHE_TTL = 60
+    #: 部门树邻接表缓存键：值 = ``{部门主键: 上级主键或 None}``（全量部门一张表）。
+    #: 历史上按 (部门, 方向) 缓存展开结果——键随部门数 / 调用组合膨胀，每个键各查一次
+    #: 全表，失效靠 ``delete_pattern("dept_recursion_*")`` 扫描整个键空间。
+    DEPT_TREE_CACHE_KEY = "dept_tree_adjacency"
 
     name = models.CharField(verbose_name=_("Department name"), max_length=128)
     code = models.CharField(max_length=128, verbose_name=_("Department code"), unique=True)
@@ -61,23 +68,53 @@ class DeptInfo(DbAuditModel, DbUuidModel):
     is_active = models.BooleanField(verbose_name=_("Is active"), default=True)
 
     @classmethod
+    def _dept_adjacency(cls) -> dict[str, str | None]:
+        """全量部门邻接表 ``{主键: 上级主键或 None}``（单键缓存；变更经信号删键）。"""
+        cached: dict[str, str | None] | None = cache.get(cls.DEPT_TREE_CACHE_KEY)
+        if cached is not None:
+            return cached
+        adjacency = {
+            str(pk): (str(parent) if parent is not None else None)
+            for pk, parent in cls.objects.values_list("pk", "parent")
+        }
+        cache.set(cls.DEPT_TREE_CACHE_KEY, adjacency, cls.DEPT_TREE_CACHE_TTL)
+        return adjacency
+
+    @classmethod
+    def _expand_depts(cls, dept_ids: Any, is_parent: Any, adjacency: dict[str, str | None]) -> list[str]:
+        """在邻接表上迭代展开（含输入自身，字符串主键，结果有序）。"""
+        result: set[str] = set()
+        if is_parent:
+            for dept_id in dept_ids:
+                current: str | None = str(dept_id)
+                while current is not None and current not in result:
+                    result.add(current)
+                    current = adjacency.get(current)
+            return sorted(result)
+        children: dict[str | None, list[str]] = {}
+        for pk, parent in adjacency.items():
+            children.setdefault(parent, []).append(pk)
+        stack = [str(dept_id) for dept_id in dept_ids]
+        while stack:
+            current = stack.pop()
+            if current in result:
+                continue
+            result.add(current)
+            stack.extend(children.get(current, []))
+        return sorted(result)
+
+    @classmethod
     def recursion_dept_info(
         cls, dept_id: Any, dept_all_list: Any = None, dept_list: Any = None, is_parent: bool = False
     ) -> Any:
         """递归获取部门（含自身）及其全部下级（is_parent=True 时向上级方向）。
 
-        全量部门表 + O(n²) 递归扫描被数据权限过滤的每个请求调用。
-        这里按 (dept_id, is_parent) 维度缓存结果，DeptInfo 变更时通过信号失效。
-        传入自定义 dept_all_list/dept_list 的调用（仅递归内部使用）不走缓存。
+        展开在进程内由全量部门邻接表（``DEPT_TREE_CACHE_KEY``）迭代求得：一次缓存读取 +
+        O(部门数) 内存遍历，不再按 (部门, 方向) 各缓存一份结果（键数随部门数增长）。
+        传入自定义 dept_all_list/dept_list 的调用保持原语义（兼容 / 测试），不走缓存。
         """
         if dept_all_list is None and dept_list is None and not isinstance(dept_id, (list, tuple)):
-            cache_key = f"dept_recursion_{int(bool(is_parent))}_{dept_id}"
-            cached = cache.get(cache_key)
-            if cached is not None:
-                return cached
-            result = cls._recursion_dept_info(dept_id, None, None, is_parent)
-            cache.set(cache_key, result, cls.DEPT_TREE_CACHE_TTL)
-            return result
+            return cls._expand_depts([dept_id], is_parent, cls._dept_adjacency())
         return cls._recursion_dept_info(dept_id, dept_all_list, dept_list, is_parent)
 
     @classmethod
@@ -114,52 +151,32 @@ class DeptInfo(DbAuditModel, DbUuidModel):
 
     @classmethod
     def dept_tree_pks(cls, dept_ids: Any, is_parent: Any = False) -> Any:
-        """批量展开：一次取全表 + 内存建索引（结果 = 逐个 ``recursion_dept_info`` 的并集）。
+        """批量展开：结果 = 逐个 ``recursion_dept_info`` 的并集（含输入自身，字符串主键）。
 
-        数据权限编译期按「部门集合」展开子树时，逐 pk 调用会各自全表扫描（缓存未命中
-        时 N 个部门 = N 次全表查询）；这里一次查询 + parent→children 索引 + 迭代展开，
-        结果与逐个调用并集**逐项一致**（含输入部门自身，已归一为字符串主键，可直接
-        用于 ``dept__in=``）。结果按「输入集合 + 方向」缓存，缓存键前缀与单条路径同源
-        （``dept_recursion_*``），因此共用同一失效信号。
+        与单条路径共用同一份邻接表缓存：未命中时一次查询建邻接表，命中后纯内存展开，
+        不再为每组输入各缓存一份结果（每份都是全表查询 + 独立缓存键）。
         """
         wanted = sorted({str(item) for item in dept_ids or [] if item is not None})
         if not wanted:
             return []
-        digest = hashlib.md5(",".join(wanted).encode()).hexdigest()[:12]
-        cache_key = f"dept_recursion_batch_{int(bool(is_parent))}_{digest}"
-        cached = cache.get(cache_key)
-        if cached is not None:
-            return cached
-
-        children: dict[str, Any] = {}
-        parents: dict[str, Any] = {}
-        for row in cls.objects.values("pk", "parent"):
-            pk, parent = str(row["pk"]), row["parent"]
-            parents[pk] = str(parent) if parent is not None else None
-            children.setdefault(str(parent) if parent is not None else "", []).append(pk)
-
-        result = set()
-        stack = list(wanted)
-        while stack:
-            current = stack.pop()
-            if current in result:
-                continue
-            result.add(current)
-            if is_parent:
-                upstream = parents.get(current)
-                if upstream:
-                    stack.append(upstream)
-            else:
-                stack.extend(children.get(current, []))
-
-        payload = json.loads(json.dumps(sorted(result), cls=encoders.JSONEncoder))
-        cache.set(cache_key, payload, cls.DEPT_TREE_CACHE_TTL)
-        return payload
+        return cls._expand_depts(wanted, is_parent, cls._dept_adjacency())
 
     @classmethod
     def invalid_dept_tree_cache(cls) -> None:
-        """部门树缓存失效（DeptInfo 增删改时调用）。"""
-        cache.delete_pattern("dept_recursion_*")
+        """部门树缓存失效（DeptInfo 增删改时调用）：单键删除，提交后再删一次。
+
+        事务中的删除发生在提交之前：提交前并发重建会把未提交的旧部门结构按同一键写回，
+        第二次删除收口该窗口（见 ``common.core.cache_version.run_after_commit``）。
+        """
+
+        def _drop() -> None:
+            try:
+                cache.delete(cls.DEPT_TREE_CACHE_KEY)
+            except Exception:  # noqa: BLE001 缓存故障：TTL 自愈，不阻断部门保存
+                logger.warning("invalidate dept tree cache failed", exc_info=True)
+
+        _drop()
+        run_after_commit(_drop)
 
     rules = models.ManyToManyField("system.DataPermission", verbose_name=_("Data permission"), blank=True)
 

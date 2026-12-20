@@ -50,6 +50,7 @@ __all__ = [
     "get_users_by_role_codes",  # noqa: F822
     "invalid_user_cache_signal",  # noqa: F822
     "invalidate_menu_user_caches",  # noqa: F822
+    "invalidate_role_user_caches",  # noqa: F822
     "login_success",  # noqa: F822
     "mask_providers",  # noqa: F822
     "notify_expiring_accounts",  # noqa: F822
@@ -99,6 +100,7 @@ _LAZY_EXPORTS = {
     "get_users_by_role_codes": "identity.services.roles",
     "invalid_user_cache_signal": "identity.signal",
     "invalidate_menu_user_caches": "identity.signal_handler",
+    "invalidate_role_user_caches": "identity.signal_handler",
     "login_success": "identity.services.auth_login",
     "register_user_session": "identity.services",
     "serialize_user_info": "identity.services",
@@ -149,6 +151,7 @@ if TYPE_CHECKING:
     from identity.services.roles import get_users_by_role_codes as get_users_by_role_codes  # noqa: F401
     from identity.signal import invalid_user_cache_signal as invalid_user_cache_signal  # noqa: F401
     from identity.signal_handler import invalidate_menu_user_caches as invalidate_menu_user_caches  # noqa: F401
+    from identity.signal_handler import invalidate_role_user_caches as invalidate_role_user_caches  # noqa: F401
     from identity.utils.account_expiry import disable_expired_accounts as disable_expired_accounts  # noqa: F401
     from identity.utils.account_expiry import notify_expiring_accounts as notify_expiring_accounts  # noqa: F401
     from identity.utils.account_risk import scan_account_risks as scan_account_risks  # noqa: F401

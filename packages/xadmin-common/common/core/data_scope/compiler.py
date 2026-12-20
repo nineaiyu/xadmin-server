@@ -101,6 +101,12 @@ def _normalize_datetime_values(model: Any, rule: Any) -> Any:
     return rule if normalized is value else {**rule, "value": normalized}
 
 
+def _summarize_q(q: Any, limit: int = 500) -> str:
+    """Q 的日志摘要：截断超长字面量（成员类规则曾把上千个主键原样打进一行告警）。"""
+    text = repr(q)
+    return text if len(text) <= limit else f"{text[:limit]}...(共 {len(text)} 字符)"
+
+
 def _is_compilable(model: Any, q: Any) -> bool:
     """把 Q 编译成 SQL 探测合法性（只构建查询，不连库、不执行）。
 
@@ -117,11 +123,24 @@ def _is_compilable(model: Any, q: Any) -> bool:
         logger.warning(
             "data scope rule is not compilable, fail-closed. model:%s q:%s error:%s",
             model._meta.label_lower,
-            q,
+            _summarize_q(q),
             exc,
         )
         return False
     return True
+
+
+def has_relative_time_rules(grants: Any) -> bool:
+    """授权池里是否有相对时间规则（``value.date``）。
+
+    相对时间取值随「当前时间」变化，编译结果不能跨请求复用——含此类规则的授权池只做
+    请求内 memo，不进进程级编译缓存（见 ``scope_cache``）。
+    """
+    return any(
+        isinstance(rule, dict) and rule.get("type") == KeyChoices.DATE
+        for grant in grants or ()
+        for rule in (getattr(grant, "rules", None) or ())
+    )
 
 
 def compile_condition(model: Any, cond: Any) -> Any:

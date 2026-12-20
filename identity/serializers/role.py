@@ -6,17 +6,20 @@
 # date : 8/10/2024
 from typing import Any
 
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction
 from django.db.models import Count, Q
 from django.utils.translation import gettext_lazy as _
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
+from rest_framework.relations import PrimaryKeyRelatedField
 
 from common.core.response.validation import ActiveUniqueValidationMixin
 from common.core.serializers import BaseModelSerializer
 from common.utils import get_logger
 from identity.models import UserRole
+from identity.services.field_permissions import sync_role_field_permissions
 from system.contracts import FieldPermission
 
 logger = get_logger(__name__)
@@ -133,6 +136,7 @@ class RoleSerializer(ActiveUniqueValidationMixin, BaseModelSerializer):
         return data
 
     def save_fields(self, fields: Any, instance: Any) -> None:
+        """逐权限点经序列化器建行（单点写入口径；整份提交走差量同步 ``_sync_fields``）。"""
         for k, v in fields.items():
             serializer = FieldPermissionSerializer(
                 data={"role": instance.pk, "menu": k, "field": v}, ignore_field_permission=True
@@ -141,15 +145,40 @@ class RoleSerializer(ActiveUniqueValidationMixin, BaseModelSerializer):
             serializer.save()
 
     @staticmethod
-    def _normalize_fields(fields: Any) -> Any:
-        return {str(menu): sorted(str(pk) for pk in field_pks or []) for menu, field_pks in fields.items()}
+    def _missing_refs(model: Any, pks: set[str]) -> set[str]:
+        """pks 中不存在的引用；格式非法（如非 UUID）按不存在处理，与 DRF 主键字段同口径。"""
+        parsed: dict[str, Any] = {}
+        for pk in pks:
+            try:
+                parsed[pk] = model._meta.pk.to_python(pk)
+            except (DjangoValidationError, ValueError, TypeError):
+                continue
+        existing = {str(pk) for pk in model.objects.filter(pk__in=list(parsed.values())).values_list("pk", flat=True)}
+        return (pks - set(parsed)) | {pk for pk, value in parsed.items() if str(value) not in existing}
 
-    @staticmethod
-    def _current_fields(instance: Any) -> Any:
-        data = {}
-        for fp in FieldPermission.objects.filter(role=instance).prefetch_related("field"):
-            data[str(fp.menu_id)] = sorted(str(item.pk) for item in fp.field.all())
-        return data
+    @classmethod
+    def _validate_field_refs(cls, fields: Any) -> None:
+        """整份提交引用的权限点 / 字段必须存在（与逐行序列化器校验同一错误口径）。"""
+        from system.contracts import Menu, ModelLabelField
+
+        menu_ids = {str(menu) for menu in fields}
+        field_ids = {str(pk) for field_pks in fields.values() for pk in field_pks or []}
+        errors: dict[str, list[str]] = {}
+        # 复用 DRF 主键字段的错误文案（延迟翻译：随请求语言走 rest_framework 自带的词条）
+        template = PrimaryKeyRelatedField.default_error_messages["does_not_exist"]
+        for key, missing in (
+            ("menu", cls._missing_refs(Menu, menu_ids)),
+            ("field", cls._missing_refs(ModelLabelField, field_ids)),
+        ):
+            if missing:
+                errors[key] = [str(template).format(pk_value=pk) for pk in sorted(missing)]
+        if errors:
+            raise serializers.ValidationError(errors)
+
+    def _sync_fields(self, fields: Any, instance: Any) -> None:
+        """整份字段授权差量落库：只写变化部分，结束后统一失效一次。"""
+        self._validate_field_refs(fields)
+        sync_role_field_permissions(instance, fields)
 
     def update(self, instance: Any, validated_data: Any) -> Any:
         # 空字典是显式「清空字段授权」，与「未提交 fields 键」语义不同：
@@ -158,16 +187,15 @@ class RoleSerializer(ActiveUniqueValidationMixin, BaseModelSerializer):
         fields = validated_data.pop("fields", missing)
         with transaction.atomic():
             instance = super().update(instance, validated_data)
-            if fields is not missing and self._normalize_fields(fields) != self._current_fields(instance):
-                FieldPermission.objects.filter(role=instance).delete()
-                self.save_fields(fields, instance)
+            if fields is not missing:
+                self._sync_fields(fields, instance)
         return instance
 
     def create(self, validated_data: Any) -> Any:
         fields = validated_data.pop("fields", {})
         with transaction.atomic():
             instance = super().create(validated_data)
-            self.save_fields(fields, instance)
+            self._sync_fields(fields, instance)
         return instance
 
 

@@ -41,6 +41,7 @@ class TestManagerRuleResolution:
         assert resolve_rule(_rule("value.manager.dept.ids"), normal_user)["value"] == []
 
     def test_manager_users_returns_managed_members(self, dept, normal_user):
+        """成员集合以 ``values("pk")`` 子查询返回（不物化主键列表）：求值后含管理部门成员。"""
         DeptManagerAssignment.objects.create(dept=dept, user=normal_user)
         normal_user.dept = dept
         normal_user.save(update_fields=["dept"])
@@ -49,8 +50,9 @@ class TestManagerRuleResolution:
         member.save(update_fields=["dept"])
 
         cond = resolve_rule(_rule("value.manager.user.ids"), normal_user)
-        pks = {str(pk) for pk in cond["value"]}
-        assert {str(normal_user.pk), str(member.pk)} <= pks
+        assert cond["match"] == "in"
+        pks = {row["pk"] for row in cond["value"]}
+        assert {normal_user.pk, member.pk} <= pks
 
     def test_non_manager_resolves_to_empty(self, dept, normal_user):
         assert resolve_rule(_rule("value.manager.dept.ids"), normal_user)["value"] == []

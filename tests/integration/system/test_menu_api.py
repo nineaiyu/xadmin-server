@@ -213,17 +213,20 @@ class TestMenuCacheInvalidation:
 
     @staticmethod
     def _prime(user):
-        """预热该用户的路由快照 + 权限数据缓存键（只关心是否被清空）。"""
+        """预热该用户的路由快照 + 权限束缓存键（只关心是否被清空）。
+
+        两类键都带权限版本签名：授权变更翻转版本后旧条目立即不可达并被顺手清理。
+        """
         import time
 
         from django.core.cache import cache
 
-        from system.views.user.routes import _menu_extension_revision
+        from common.core.permission_field import bundle_cache_key
+        from common.core.permission_version import signature
+        from system.views.user.routes import routes_cache_key
 
-        keys = [
-            f"magic_cache_response_UserRoutesAPIView_get_{user.pk}_{_menu_extension_revision()}",
-            f"magic_cache_data_get_user_permission_{user.pk}_GET",
-        ]
+        sig = signature(user.pk)
+        keys = [routes_cache_key(user.pk, sig), bundle_cache_key(user.pk, sig)]
         for key in keys:
             cache.set(key, {"status": "ok", "c_time": time.time(), "data": []}, 300)
         return keys

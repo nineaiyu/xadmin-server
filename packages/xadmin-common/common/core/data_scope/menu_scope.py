@@ -20,6 +20,7 @@
 
 from collections import defaultdict
 from dataclasses import dataclass
+from time import monotonic
 from typing import Any
 
 from common.contracts import Menu
@@ -31,6 +32,17 @@ _SCOPE_CACHE_ATTR = "_data_scope_menu_scope"
 
 #: 无菜单上下文哨兵：权限层对白名单/超管请求显式写入，数据权限只应用通用授权
 NO_MENU_SENTINEL = "__no_menu__"
+
+#: 同资源 list 权限点主键的进程内短缓存：``{资源名: (写入时刻, 主键)}``。
+#: 菜单变更信号在本进程即时清空；其它进程由 TTL 收敛——新建权限点后最迟一个 TTL 内，
+#: 其它进程按「仅显式授权」这一更窄口径解析（fail-closed 方向），权限点通常尚未授予角色。
+LIST_MENU_PK_TTL = 30.0
+_LIST_MENU_PK_CACHE: dict[str, tuple[float, Any]] = {}
+
+
+def invalidate_menu_scope_cache() -> None:
+    """菜单变更时清空 list 权限点映射缓存（Menu 保存 / 删除信号调用）。"""
+    _LIST_MENU_PK_CACHE.clear()
 
 
 @dataclass(frozen=True)
@@ -64,9 +76,17 @@ def _load_menu(menu_pk: Any) -> tuple[Any, Any] | None:
 
 
 def _load_list_menu_pk(resource: str) -> Any:
-    """同资源 list 权限点主键；不存在（自定义页面/非 ViewSet 端点）返回 None。"""
+    """同资源 list 权限点主键；不存在（自定义页面/非 ViewSet 端点）返回 None。
+
+    进程内按资源名短缓存：历史上每个非列表动作的请求都回表一次（列表之外的每个
+    请求 1~2 次菜单查询）。
+    """
+    hit = _LIST_MENU_PK_CACHE.get(resource)
+    now = monotonic()
+    if hit is not None and now - hit[0] < LIST_MENU_PK_TTL:
+        return hit[1]
     try:
-        return (
+        list_pk = (
             Menu.objects.filter(name=f"list:{resource}", menu_type=Menu.MenuChoices.PERMISSION, is_active=True)
             .values_list("pk", flat=True)
             .first()
@@ -74,6 +94,8 @@ def _load_list_menu_pk(resource: str) -> Any:
     except Exception:  # noqa: BLE001 菜单反查失败按空范围降级并告警
         logger.warning("resolve data scope list menu failed. resource:%s", resource, exc_info=True)
         return None
+    _LIST_MENU_PK_CACHE[resource] = (now, list_pk)
+    return list_pk
 
 
 def _split_action(name: Any) -> tuple[str, str | None]:
@@ -167,15 +189,31 @@ def resolve_menu_scope(menu_pk: Any) -> MenuScope | None:
     if menu_type != Menu.MenuChoices.PERMISSION:
         pks = _descendant_permission_pks(menu_pk, list_only=True)
         return MenuScope(exact_pks=pks, fallback_pks=pks)
+    return _scope_for_permission(key, name)
 
+
+def _scope_for_permission(key: str, name: Any) -> MenuScope:
+    """接口权限点的范围：``exact={自身}``；非 list 动作回退同资源 list（``fallback={list}``）。"""
     action, resource = _split_action(name)
     if action == "list" or not resource:
         return MenuScope(exact_pks=frozenset({key}))
-
     list_pk = _load_list_menu_pk(resource)
     if list_pk:
         return MenuScope(exact_pks=frozenset({key}), fallback_pks=frozenset({str(list_pk)}))
     return MenuScope(exact_pks=frozenset({key}))
+
+
+def _permission_code_from_bundle(user_obj: Any, menu_pk: Any) -> str | None:
+    """从用户权限束取权限点代码：用户自己持有的权限点不必再回表查菜单名。
+
+    不在束内（页面/目录上下文、试算目标用户之外的对象等）返回 None，由调用方回表。
+    """
+    if not hasattr(user_obj, "pk") or not hasattr(user_obj, "roles"):
+        return None
+    from common.core.permission_field import user_permission_bundle
+
+    code: str | None = user_permission_bundle(user_obj)["index"].get(str(menu_pk))
+    return code
 
 
 def resolve_menu_scope_pks(menu_pk: Any) -> frozenset[str] | None:
@@ -196,7 +234,10 @@ def resolve_scope_for_user(user_obj: Any) -> MenuScope | None:
         typed_cached: MenuScope | None = cached[1]
         return typed_cached
 
-    result = resolve_menu_scope(menu_pk)
+    # 用户自己持有的权限点：权限束里已有权限码，不必回表；其余上下文（页面/目录、
+    # 试算目标等）仍走数据库解析
+    name = _permission_code_from_bundle(user_obj, menu_pk)
+    result = _scope_for_permission(key, name) if name is not None else resolve_menu_scope(menu_pk)
     try:
         setattr(user_obj, _SCOPE_CACHE_ATTR, (key, result))
     except Exception:  # noqa: BLE001 自定义 user 对象禁止写属性时退回重算

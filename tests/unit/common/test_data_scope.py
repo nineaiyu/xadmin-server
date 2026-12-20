@@ -210,13 +210,15 @@ class TestLeaderRules:
         assert resolve_rule(self._rule("value.leader.dept.ids"), normal_user)["value"] == []
 
     def test_leader_users_returns_led_dept_members(self, dept, normal_user):
+        """成员集合以 ``values("pk")`` 子查询返回（不物化主键列表）：求值后含主管部门成员。"""
         dept.leader = normal_user
         dept.save(update_fields=["leader"])
         normal_user.dept = dept
         normal_user.save(update_fields=["dept"])
 
         cond = resolve_rule(self._rule("value.leader.user.ids"), normal_user)
-        assert str(normal_user.pk) in {str(pk) for pk in cond["value"]}
+        assert cond["match"] == "in"
+        assert [row["pk"] for row in cond["value"]] == [normal_user.pk]
 
     def test_non_leader_resolves_to_empty(self, dept, normal_user):
         """非主管：两类 leader 规则都解析为空集（恒假），不影响其他授权。"""

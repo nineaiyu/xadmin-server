@@ -62,6 +62,26 @@ def pytest_unconfigure(config):
 
 
 @pytest.fixture(autouse=True)
+def _clean_kernel_process_caches():
+    """内核进程内缓存跨测试清理（cache.delete_pattern 清不到进程内层）。
+
+    数据范围编译结果按授权池版本号键控、list 权限点映射按资源名短缓存：同一 worker
+    内前后两个测试若用户主键 / 资源名复用，残留条目会把上一个测试库状态的结论带进
+    下一个测试。名字独立：部分测试文件会覆盖同名 ``_clean_cache`` fixture。
+    """
+    from common.core.data_scope.menu_scope import invalidate_menu_scope_cache
+    from common.core.data_scope.scope_cache import clear_scope_cache
+
+    def _clear() -> None:
+        clear_scope_cache()
+        invalidate_menu_scope_cache()
+
+    _clear()
+    yield
+    _clear()
+
+
+@pytest.fixture(autouse=True)
 def _clean_index_meta():
     """知识库索引元数据短缓存为进程内层，cache.clear() 清不到（跨测试会读到旧行）。
 

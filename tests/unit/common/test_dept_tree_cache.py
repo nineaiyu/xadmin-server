@@ -9,7 +9,6 @@
 """
 
 import pytest
-from django.core.cache import cache
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 
@@ -48,9 +47,9 @@ def books(superuser, normal_user, upload_file):
 
 @pytest.fixture(autouse=True)
 def _clear_dept_tree_cache():
-    cache.delete_pattern("dept_recursion_*")
+    DeptInfo.invalid_dept_tree_cache()
     yield
-    cache.delete_pattern("dept_recursion_*")
+    DeptInfo.invalid_dept_tree_cache()
 
 
 def _business_queries(ctx):
@@ -101,13 +100,29 @@ class TestDeptTreeCache:
         result = [str(pk) for pk in DeptInfo.recursion_dept_info(leaf.pk, is_parent=True)]
         assert len(result) == 3
 
+    def test_invalidation_is_single_key_not_keyspace_scan(self, db, monkeypatch):
+        """部门变更失效只删邻接表一个键：不再 delete_pattern 扫描整个键空间。"""
+        from django.core.cache import cache
+
+        leaf = _make_dept_chain(2, "e")
+        assert len(DeptInfo.recursion_dept_info(leaf.pk, is_parent=True)) == 2
+        assert cache.get(DeptInfo.DEPT_TREE_CACHE_KEY) is not None
+
+        def _forbidden(pattern, *args, **kwargs):
+            raise AssertionError(f"must not scan keyspace: {pattern}")
+
+        with monkeypatch.context() as patcher:
+            patcher.setattr(cache, "delete_pattern", _forbidden)
+            DeptInfo.invalid_dept_tree_cache()
+        assert cache.get(DeptInfo.DEPT_TREE_CACHE_KEY) is None
+
 
 class TestFilterQueryCount:
     def _measure(self, normal_user, depth, code_prefix):
         leaf = _make_dept_chain(depth, code_prefix)
         normal_user.dept = leaf
         normal_user.save(update_fields=["dept"])
-        cache.delete_pattern("dept_recursion_*")
+        DeptInfo.invalid_dept_tree_cache()
 
         with CaptureQueriesContext(connection) as ctx:
             get_filter_queryset(Book.objects.all(), normal_user)
@@ -161,7 +176,7 @@ class TestPermissionBehaviorUnchanged:
             DeptInfo.objects.get(code=code).rules.add(
                 make_permission(f"perm-{code}", [make_rule("admin", "value.user.id")])
             )
-        cache.delete_pattern("dept_recursion_*")
+        DeptInfo.invalid_dept_tree_cache()
 
         result = list(get_filter_queryset(Book.objects.all(), normal_user))
         assert books[2] in result and b4 in result
@@ -176,7 +191,7 @@ class TestPermissionBehaviorUnchanged:
                 "perm-root", [make_rule("admin", "value.table.user.ids", value=f'[{{"pk": {superuser.pk}}}]')]
             )
         )
-        cache.delete_pattern("dept_recursion_*")
+        DeptInfo.invalid_dept_tree_cache()
 
         assert set(get_filter_queryset(Book.objects.all(), normal_user)) == {books[0], books[1]}
 
@@ -193,7 +208,7 @@ class TestPermissionBehaviorUnchanged:
         child.rules.add(shared)
         normal_user.dept = child
         normal_user.save(update_fields=["dept"])
-        cache.delete_pattern("dept_recursion_*")
+        DeptInfo.invalid_dept_tree_cache()
 
         result = list(get_filter_queryset(Book.objects.all(), normal_user))
         assert books[2] in result and b4 in result

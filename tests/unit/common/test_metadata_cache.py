@@ -11,7 +11,9 @@ import pytest
 from django.core.cache import cache
 from rest_framework.test import APIClient
 
+import common.core.cache_version as cache_version
 import common.core.modelset.metadata as metadata_module
+import common.core.modelset.metadata_cache as metadata_cache
 import common.core.modelset.metadata_columns as metadata_columns_module
 
 pytestmark = pytest.mark.django_db
@@ -208,12 +210,13 @@ def test_with_meta_reads_both_payloads_in_one_round_trip(superuser, monkeypatch)
     payload = response.data["data"]
     assert payload["search_columns"] == columns
     assert payload["search_fields"] == fields
-    # 两段载荷合并成一次 MGET；命中后不再逐键读取
+    # 两段载荷与当前版本合并成一次 MGET；命中后不再逐键读取
     assert len(proxy.get_manys) == 1
     assert sorted(proxy.get_manys[0]) == sorted(
         [
             _metadata_key(superuser, "search_columns"),
             _metadata_key(superuser, "search_fields"),
+            metadata_cache.METADATA_VERSION_KEY,
         ]
     )
     assert proxy.gets == []
@@ -270,6 +273,7 @@ def test_with_meta_inline_rebuilds_after_invalidation(superuser, monkeypatch):
 
 
 def test_cache_entry_written_with_ttl(superuser, monkeypatch):
+    from common.core.modelset import metadata_cache
     from common.core.modelset.metadata import METADATA_CACHE_TIMEOUT
 
     writes = []
@@ -288,7 +292,8 @@ def test_cache_entry_written_with_ttl(superuser, monkeypatch):
 
     assert METADATA_CACHE_TIMEOUT == 60 * 5
     assert any(
-        key.startswith("metadata_payload_BookViewSet_search_columns") and timeout == METADATA_CACHE_TIMEOUT
+        key.startswith(f"{metadata_cache.PAYLOAD_KEY_PREFIX}BookViewSet_search_columns")
+        and timeout == METADATA_CACHE_TIMEOUT
         for key, timeout in writes
     )
 
@@ -355,7 +360,11 @@ class _FakeLock:
 
 
 class _RecordingCache:
-    """可编排的缓存替身：按序返回 get 结果、记录 set 与锁获取。"""
+    """可编排的缓存替身：按序返回 get 结果、记录 set 与锁获取。
+
+    ``get_many`` 与真实后端同形——一次取回条目与当前版本（版本键固定返回
+    :data:`_VERSION`，不消耗编排序列）；编排的条目值须是 ``(版本, 载荷)`` 形态。
+    """
 
     def __init__(self, gets=None, lock_error=None):
         self._gets = list(gets or [])
@@ -370,6 +379,17 @@ class _RecordingCache:
             return self._gets.pop(0)
         return None
 
+    def get_many(self, keys):
+        result = {}
+        for key in keys:
+            if key == metadata_cache.METADATA_VERSION_KEY:
+                result[key] = _VERSION
+                continue
+            value = self.get(key)
+            if value is not None:
+                result[key] = value
+        return result
+
     def set(self, key, value, timeout):
         self.set_calls.append((key, value, timeout))
 
@@ -380,14 +400,15 @@ class _RecordingCache:
         return _FakeLock()
 
 
+_VERSION = 1
+
+
 class TestSingleFlight:
     """单飞重建（与 MagicCacheResponse 同范式）：冷缓存击穿只回源一次。"""
 
     def test_lock_second_check_reuses_winner(self, monkeypatch):
         """进入锁前未命中、锁内命中（并发对手已完成重建）时不再重建、不回写。"""
-        from common.core.modelset import metadata_cache
-
-        fake = _RecordingCache(gets=[None, ["cached"]])
+        fake = _RecordingCache(gets=[None, (_VERSION, ["cached"])])
         monkeypatch.setattr(metadata_cache, "cache", fake)
         built = []
 
@@ -402,19 +423,15 @@ class TestSingleFlight:
         assert fake.set_calls == []
 
     def test_miss_builds_and_writes_once(self, monkeypatch):
-        from common.core.modelset import metadata_cache
-
         fake = _RecordingCache()
         monkeypatch.setattr(metadata_cache, "cache", fake)
         result = metadata_cache.cached_payload("k", 60, lambda: ["built"])
         assert result == ["built"]
-        assert fake.set_calls == [("k", ["built"], 60)]
+        assert fake.set_calls == [("k", (_VERSION, ["built"]), 60)]
 
     def test_lock_timeout_falls_back_to_direct_build(self, monkeypatch):
         """等锁超时（生产 redis LockError）：降级直接重建，不把争用升级为错误。"""
         from redis.exceptions import LockError
-
-        from common.core.modelset import metadata_cache
 
         fake = _RecordingCache(lock_error=LockError("timeout"))
         monkeypatch.setattr(metadata_cache, "cache", fake)
@@ -423,27 +440,112 @@ class TestSingleFlight:
 
     def test_none_build_result_not_cached(self, monkeypatch):
         """构建失败（None）不写缓存——避免把失败态缓存成「成功但残缺」。"""
-        from common.core.modelset import metadata_cache
-
         fake = _RecordingCache()
         monkeypatch.setattr(metadata_cache, "cache", fake)
         assert metadata_cache.cached_payload("k", 60, lambda: None) is None
         assert fake.set_calls == []
 
     def test_bypass_skips_cache(self, monkeypatch):
-        from common.core.modelset import metadata_cache
-
-        fake = _RecordingCache(gets=[["stale"]])
+        fake = _RecordingCache(gets=[(_VERSION, ["stale"])])
         monkeypatch.setattr(metadata_cache, "cache", fake)
         assert metadata_cache.cached_payload("k", 60, lambda: ["fresh"], bypass=True) == ["fresh"]
         assert fake.get_calls == 0
         assert fake.set_calls == []
 
 
+class _StoreCache:
+    """进程内字典后端：只有 get_many / set / add / incr / lock——没有 delete_pattern，
+    实现若退回按键删除会直接 AttributeError。"""
+
+    def __init__(self):
+        self.data: dict = {}
+
+    def get_many(self, keys):
+        return {key: self.data[key] for key in keys if key in self.data}
+
+    def set(self, key, value, timeout):
+        self.data[key] = value
+
+    def add(self, key, value, timeout):
+        if key in self.data:
+            return False
+        self.data[key] = value
+        return True
+
+    def incr(self, key, delta=1):
+        self.data[key] += delta
+        return self.data[key]
+
+    def lock(self, *args, **kwargs):
+        return _FakeLock()
+
+
+class TestVersionedInvalidation:
+    """整族失效 = 翻转版本：条目原地不动只是不再命中，开销与键空间大小无关。"""
+
+    @pytest.fixture
+    def store(self, monkeypatch):
+        store = _StoreCache()
+        # 载荷读写与版本翻转分处两个模块，各自持有后端引用：替身必须同时注入
+        monkeypatch.setattr(metadata_cache, "cache", store)
+        monkeypatch.setattr(cache_version, "cache", store)
+        return store
+
+    def test_invalidate_flips_version_without_touching_entries(self, store):
+        version_key = metadata_cache.METADATA_VERSION_KEY
+        assert metadata_cache.cached_payload("k", 60, lambda: ["v1"]) == ["v1"]
+        first_version = store.data[version_key]
+
+        metadata_cache.invalidate_payloads()
+
+        assert store.data[version_key] == first_version + 1
+        assert store.data["k"] == (first_version, ["v1"])  # 旧条目原地不动，等 TTL 回收
+        assert metadata_cache.cached_payload("k", 60, lambda: ["v2"]) == ["v2"]
+        assert store.data["k"] == (first_version + 1, ["v2"])
+
+    def test_entry_built_during_invalidation_is_not_served(self, store):
+        """构建期间发生失效：写回的条目带构建前的旧版本，下一次读取重新构建。"""
+
+        def builder():
+            metadata_cache.invalidate_payloads()
+            return ["built-from-stale-source"]
+
+        assert metadata_cache.cached_payload("k", 60, builder) == ["built-from-stale-source"]
+        assert metadata_cache.cached_payload("k", 60, lambda: ["fresh"]) == ["fresh"]
+
+    def test_legacy_plain_payload_is_treated_as_miss(self, store):
+        """旧格式（裸载荷）条目与其它版本的条目都按未命中处理，不把整包当成载荷返回。"""
+        store.data[metadata_cache.METADATA_VERSION_KEY] = 7
+        store.data["legacy"] = ["legacy-payload"]
+        store.data["other-version"] = (6, ["revoked"])
+        assert metadata_cache.cached_payload("legacy", 60, lambda: ["fresh"]) == ["fresh"]
+        assert metadata_cache.cached_payload("other-version", 60, lambda: ["fresh"]) == ["fresh"]
+
+    def test_read_payloads_filters_stale_segments(self, store):
+        store.data[metadata_cache.METADATA_VERSION_KEY] = 3
+        store.data["hit"] = (3, ["a"])
+        store.data["stale"] = (2, ["b"])
+        assert metadata_cache.read_payloads(["hit", "stale", "missing"]) == {"hit": ["a"]}
+
+    def test_missing_version_key_initializes_to_unpredictable_value(self, store):
+        """版本键被驱逐后不得回到固定初值：否则失效前写入的同版本条目会重新可达。"""
+        store.data["k"] = (1, ["revoked-before-eviction"])  # 假设历史版本曾是 1
+        assert metadata_cache.cached_payload("k", 60, lambda: ["rebuilt"]) == ["rebuilt"]
+        assert store.data[metadata_cache.METADATA_VERSION_KEY] > 1_000_000
+
+    def test_unreadable_version_disables_caching_for_this_call(self, store):
+        store.data[metadata_cache.METADATA_VERSION_KEY] = "corrupt"
+        assert metadata_cache.cached_payload("k", 60, lambda: ["fresh"]) == ["fresh"]
+        assert "k" not in store.data
+
+
 class _BrokenCache:
-    """缓存后端抖动替身：get / lock / set 抛连接异常。"""
+    """缓存后端抖动替身：get / get_many / lock / set 抛连接异常。"""
 
     def get(self, key):
+        raise ConnectionError("cache down")
+
+    def get_many(self, keys):
         raise ConnectionError("cache down")
 
     def lock(self, *args, **kwargs):
@@ -469,8 +571,8 @@ class TestCacheFailureFallback:
         from common.core.modelset import metadata_cache
 
         class _NoLockCache(_BrokenCache):
-            def get(self, key):
-                return None  # 读正常但无锁能力（本地内存缓存）
+            def get_many(self, keys):
+                return {metadata_cache.METADATA_VERSION_KEY: 1}  # 读正常但无锁能力（本地内存缓存）
 
         monkeypatch.setattr(metadata_cache, "cache", _NoLockCache())
         assert metadata_cache.cached_payload("k", 60, lambda: ["fresh"]) == ["fresh"]
@@ -482,8 +584,8 @@ class TestCacheFailureFallback:
         calls = []
 
         class _WorkingCache:
-            def get(self, key):
-                return None
+            def get_many(self, keys):
+                return {metadata_cache.METADATA_VERSION_KEY: 1}  # 读正常（未命中）
 
             def lock(self, *args, **kwargs):
                 return _FakeLock()
