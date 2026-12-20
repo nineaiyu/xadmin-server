@@ -126,6 +126,34 @@ class UserViewSet(
     # API 查询能力试点：受控 lookup 透传（字段面 = UserFilter 已声明字段；字段可见性 fail-closed）
     controlled_lookup = True
     extra_filter_class = [TagFilterBackend, ControlledLookupFilterBackend]
+    # 声明式权限码：覆盖本视图有独立权限点的 action（以 identity/seeds/menu.json 为准）。
+    # 未写入的 action 属于以下情形，继续走 URL 权限点匹配轨道：
+    # - update（PUT）/ search_columns / search_fields：无独立权限码（后者白名单或复用 list）；
+    # - im_binding：GET+POST 单码回退（shared_method_paths），写入声明会绕过兄弟方法回退；
+    # - import/export 系列：parent_fallback 语义，声明后会改变 request.user.menu 与字段权限上下文。
+    permission_map: dict[str, str | tuple[str, ...]] = {
+        "list": "list:SystemUser",
+        "create": "create:SystemUser",
+        "retrieve": "retrieve:SystemUser",
+        "partial_update": "partialUpdate:SystemUser",
+        "destroy": "destroy:SystemUser",
+        "batch_destroy": "batchDestroy:SystemUser",
+        "batch_update": "batchUpdate:SystemUser",
+        "reset_password": "resetPassword:SystemUser",
+        "reset_mfa": "resetMfa:SystemUser",
+        "invite": "invite:SystemUser",
+        "unblock": "unblock:SystemUser",
+        "logout": "logout:SystemUser",
+        "impersonate": "impersonate:SystemUser",
+        "im_unbind": "imUnbind:SystemUser",
+        "upload": "upload:SystemUser",
+        "empower": "empower:SystemUser",
+        "preview": "preview:SystemUser",
+        "preview_trial": "previewTrial:SystemUser",
+        "recycle": "recycleList:SystemUser",
+        "recycle_restore": "recycleRestore:SystemUser",
+        "recycle_purge": "recyclePurge:SystemUser",
+    }
 
     # export_as_zip = True  导出 zip 压缩包（口令为响应头 X-Export-Zip-Password 中的一次性随机值）
 

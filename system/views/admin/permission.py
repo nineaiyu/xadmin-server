@@ -32,12 +32,29 @@ class DataPermissionFilter(BaseFilterSet):
 class DataPermissionViewSet(BaseModelSet, ImportExportDataAction, RecycleBinAction, ImpactPreviewAction):
     """数据权限"""
 
+    # 声明式权限码：覆盖本视图有独立权限点的 action（以 system/seeds/menu.json 为准）；
+    # update（PUT）/ import_*/export_*（parent_fallback 回退 list/create）/ search_* 不写入，
+    # 继续走 URL 权限点匹配轨道
+    permission_map: dict[str, str | tuple[str, ...]] = {
+        "list": "list:SystemDataPermission",
+        "create": "create:SystemDataPermission",
+        "retrieve": "retrieve:SystemDataPermission",
+        "partial_update": "partialUpdate:SystemDataPermission",
+        "destroy": "destroy:SystemDataPermission",
+        "batch_destroy": "batchDestroy:SystemDataPermission",
+        "impact": "impact:SystemDataPermission",
+        "recycle": "recycleList:SystemDataPermission",
+        "recycle_restore": "recycleRestore:SystemDataPermission",
+        "recycle_purge": "recyclePurge:SystemDataPermission",
+    }
+
     queryset = DataPermission.objects.all()
     serializer_class = DataPermissionSerializer
     ordering_fields = ["created_time"]
     filterset_class = DataPermissionFilter
-    # menu 关联字段输出 meta__title：按行 × 绑定菜单逐次查 meta 是主要 N+1
-    prefetch_related_fields = ("menu__meta",)
+    # menu 关联字段输出 meta__title：按行 × 绑定菜单逐次查 meta 是主要 N+1；
+    # userrole_set 供序列化器反查绑定角色，避免逐行查询
+    prefetch_related_fields = ("menu__meta", "userrole_set")
 
     @ApprovalRequired()
     def destroy(self, request: Any, *args: Any, **kwargs: Any) -> Any:

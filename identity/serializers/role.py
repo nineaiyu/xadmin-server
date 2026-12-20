@@ -19,16 +19,30 @@ from common.core.response.validation import ActiveUniqueValidationMixin
 from common.core.serializers import BaseModelSerializer
 from common.utils import get_logger
 from identity.models import UserRole
-from identity.services.field_permissions import sync_role_field_permissions
+from identity.services.field_permissions import (
+    current_field_grants,
+    current_readonly_field_grants,
+    normalize_field_grants,
+    sync_role_field_permissions,
+)
 from system.contracts import FieldPermission
 
 logger = get_logger(__name__)
 
 
+class GrantDictField(serializers.DictField):
+    """字段授权字典（导入口径）：空单元格归一为 {}（显式清空），非空按 JSON/字典校验。"""
+
+    def to_file_internal_value(self, value: Any) -> Any:
+        if value is None or (isinstance(value, str) and not value.strip()):
+            return {}
+        return value
+
+
 class FieldPermissionSerializer(BaseModelSerializer):
     class Meta:
         model = FieldPermission
-        fields = ["pk", "role", "menu", "field"]
+        fields = ["pk", "role", "menu", "field", "readonly_field"]
         read_only_fields = ["pk"]
 
 
@@ -44,13 +58,34 @@ class RoleSerializer(ActiveUniqueValidationMixin, BaseModelSerializer):
             "user_count",
             "description",
             "menu",
+            "rules",
             "updated_time",
             "field",
             "fields",
+            "field_readonly",
+            "readonly_fields",
         ]
-        table_fields = ["pk", "name", "code", "is_active", "builtin", "user_count", "description", "updated_time"]
+        table_fields = [
+            "pk",
+            "name",
+            "code",
+            "is_active",
+            "builtin",
+            "user_count",
+            "description",
+            "rules",
+            "updated_time",
+        ]
         read_only_fields = ["pk", "builtin"]
-        extra_kwargs = {"menu": {"attrs": ["pk", "name"], "many": True, "input_type": "input"}}
+        extra_kwargs = {
+            "menu": {"attrs": ["pk", "name"], "many": True, "input_type": "input"},
+            "rules": {
+                "required": False,
+                "attrs": ["pk", "name", "get_mode_type_display"],
+                "format": "{name}",
+                "many": True,
+            },
+        }
 
     # 上面写的 extra_kwargs['menu'] 和下面下结果一样，但是上面写法少写了 label 和 queryset
     # menu = BasePrimaryKeyRelatedField(queryset=Menu.objects, many=True, label=_("Menu"), attrs=['pk', 'name'],
@@ -58,7 +93,9 @@ class RoleSerializer(ActiveUniqueValidationMixin, BaseModelSerializer):
 
     # field和fields 设置两个相同的label，可以进行文件导入导出
     field = serializers.SerializerMethodField(read_only=True, label=_("Fields"))
-    fields = serializers.DictField(write_only=True, required=False, label=_("Fields"))
+    fields = GrantDictField(write_only=True, required=False, label=_("Fields"))
+    field_readonly = serializers.SerializerMethodField(read_only=True, label=_("Read-only fields"))
+    readonly_fields = GrantDictField(write_only=True, required=False, label=_("Read-only fields"))
 
     # 关联计数声明：列表/详情/导出由 RelationCountMixin 预聚合（与影响面同源，
     # 角色→用户为「删除/停用影响谁」的同一口径）；单对象序列化回退为单次 COUNT
@@ -124,6 +161,15 @@ class RoleSerializer(ActiveUniqueValidationMixin, BaseModelSerializer):
                 raise serializers.ValidationError({"code": _("Builtin role code cannot be changed")})
         return attrs
 
+    @staticmethod
+    def _field_permission_rows(obj: Any) -> Any:
+        """字段授权行：优先复用导出/详情预取缓存，未预取时按原口径查询。"""
+        cache = getattr(obj, "_prefetched_objects_cache", None) or {}
+        prefetched = cache.get("fieldpermission_set")
+        if prefetched is not None:
+            return prefetched
+        return FieldPermission.objects.filter(role=obj).prefetch_related("field", "readonly_field")
+
     @extend_schema_field(OpenApiTypes.OBJECT)
     def get_field(self, obj: Any) -> Any:
         # 前端授权树回显契约（treeKeys.ts）：{menuPk: [fieldPk]}，pk 一律为纯字符串。
@@ -131,8 +177,20 @@ class RoleSerializer(ActiveUniqueValidationMixin, BaseModelSerializer):
         # {'pk':..., 'label':...} 结构，会把字典键变成 str(dict)、值变成 dict 列表，
         # 前端合成键匹配不到树节点，勾选回显全丢（表现为字段权限设置后不渲染）。
         data = {}
-        for fp in FieldPermission.objects.filter(role=obj).prefetch_related("field"):
+        for fp in self._field_permission_rows(obj):
             data[str(fp.menu_id)] = [str(item.pk) for item in fp.field.all()]
+        return data
+
+    @extend_schema_field(OpenApiTypes.OBJECT)
+    def get_field_readonly(self, obj: Any) -> Any:
+        """只读字段回显：``{menuPk: [fieldPk]}``，仅输出非空项（只读与可见白名单取交集）。"""
+        data = {}
+        for fp in self._field_permission_rows(obj):
+            visible = [str(item.pk) for item in fp.field.all()]
+            readonly_pks = {str(item.pk) for item in fp.readonly_field.all()}
+            selected = [pk for pk in visible if pk in readonly_pks]
+            if selected:
+                data[str(fp.menu_id)] = selected
         return data
 
     def save_fields(self, fields: Any, instance: Any) -> None:
@@ -157,12 +215,15 @@ class RoleSerializer(ActiveUniqueValidationMixin, BaseModelSerializer):
         return (pks - set(parsed)) | {pk for pk, value in parsed.items() if str(value) not in existing}
 
     @classmethod
-    def _validate_field_refs(cls, fields: Any) -> None:
-        """整份提交引用的权限点 / 字段必须存在（与逐行序列化器校验同一错误口径）。"""
+    def _validate_field_refs(cls, fields: Any, readonly_fields: Any = None) -> None:
+        """整份提交引用的权限点 / 字段必须存在（fields 与 readonly_fields 同口径校验）。"""
         from system.contracts import Menu, ModelLabelField
 
-        menu_ids = {str(menu) for menu in fields}
-        field_ids = {str(pk) for field_pks in fields.values() for pk in field_pks or []}
+        menu_ids = {str(menu) for menu in (fields or {})}
+        field_ids = {str(pk) for field_pks in (fields or {}).values() for pk in field_pks or []}
+        for menu, field_pks in (readonly_fields or {}).items():
+            menu_ids.add(str(menu))
+            field_ids.update(str(pk) for pk in field_pks or [])
         errors: dict[str, list[str]] = {}
         # 复用 DRF 主键字段的错误文案（延迟翻译：随请求语言走 rest_framework 自带的词条）
         template = PrimaryKeyRelatedField.default_error_messages["does_not_exist"]
@@ -175,6 +236,42 @@ class RoleSerializer(ActiveUniqueValidationMixin, BaseModelSerializer):
         if errors:
             raise serializers.ValidationError(errors)
 
+    @staticmethod
+    def _readonly_target(readonly_fields: Any, fields: Any) -> dict[str, list[str]]:
+        """只读集合归一并与可见白名单取交集（只读仅在可见字段内生效）。"""
+        visible = {menu: set(field_pks) for menu, field_pks in normalize_field_grants(fields).items()}
+        target: dict[str, list[str]] = {}
+        for menu, field_pks in normalize_field_grants(readonly_fields).items():
+            effective = [pk for pk in field_pks if pk in visible.get(menu, set())]
+            if effective:
+                target[menu] = effective
+        return target
+
+    def _sync_grants(
+        self,
+        instance: Any,
+        fields: Any,
+        *,
+        fields_submitted: bool,
+        readonly_fields: Any,
+        readonly_submitted: bool,
+    ) -> None:
+        """字段授权与只读字段授权的整份差量落库：先校验引用，结束后只失效一次。"""
+        if not fields_submitted and not readonly_submitted:
+            return
+        if not fields_submitted:
+            fields = current_field_grants(instance)
+        effective_fields = normalize_field_grants(fields)
+        self._validate_field_refs(
+            fields if fields_submitted else None,
+            readonly_fields if readonly_submitted else None,
+        )
+        if readonly_submitted:
+            readonly_target = self._readonly_target(readonly_fields, effective_fields)
+        else:
+            readonly_target = self._readonly_target(current_readonly_field_grants(instance), effective_fields)
+        sync_role_field_permissions(instance, effective_fields, readonly_fields=readonly_target)
+
     def _sync_fields(self, fields: Any, instance: Any) -> None:
         """整份字段授权差量落库：只写变化部分，结束后统一失效一次。"""
         self._validate_field_refs(fields)
@@ -185,17 +282,30 @@ class RoleSerializer(ActiveUniqueValidationMixin, BaseModelSerializer):
         # 未提交键保留原授权，提交 {} 删除全部 FieldPermission（前端撤销白名单的唯一通道）
         missing = object()
         fields = validated_data.pop("fields", missing)
+        readonly_fields = validated_data.pop("readonly_fields", missing)
         with transaction.atomic():
             instance = super().update(instance, validated_data)
-            if fields is not missing:
-                self._sync_fields(fields, instance)
+            self._sync_grants(
+                instance,
+                fields if fields is not missing else None,
+                fields_submitted=fields is not missing,
+                readonly_fields=readonly_fields if readonly_fields is not missing else None,
+                readonly_submitted=readonly_fields is not missing,
+            )
         return instance
 
     def create(self, validated_data: Any) -> Any:
         fields = validated_data.pop("fields", {})
+        readonly_fields = validated_data.pop("readonly_fields", None)
         with transaction.atomic():
             instance = super().create(validated_data)
-            self._sync_fields(fields, instance)
+            self._sync_grants(
+                instance,
+                fields,
+                fields_submitted=True,
+                readonly_fields=readonly_fields or {},
+                readonly_submitted=True,
+            )
         return instance
 
 
@@ -209,12 +319,15 @@ class ListRoleSerializer(RoleSerializer):
             "code",
             "user_count",
             "menu",
+            "rules",
             "builtin",
             "description",
             "updated_time",
             "deleted_at",
             "field",
             "fields",
+            "field_readonly",
+            "readonly_fields",
         ]
         # 主列表列白名单：deleted_at（回收站口径）/ field / fields 不上主表格
         table_fields = [
@@ -224,16 +337,26 @@ class ListRoleSerializer(RoleSerializer):
             "code",
             "user_count",
             "menu",
+            "rules",
             "builtin",
             "description",
             "updated_time",
         ]
         read_only_fields = [x.name for x in UserRole._meta.fields]
+        extra_kwargs = {
+            "rules": {
+                "required": False,
+                "attrs": ["pk", "name", "get_mode_type_display"],
+                "format": "{name}",
+                "many": True,
+            },
+        }
 
     # 列表行的 field 刻意只是空列表占位（不逐行回显字段权限字典：整页逐行查
     # FieldPermission 的查询与体积成本都不可接受），编辑回显以 retrieve 的
     # get_field 逐对象输出为准
     field = serializers.ListField(default=[], read_only=True)
+    field_readonly = serializers.ListField(default=[], read_only=True)
     menu = serializers.SerializerMethodField(read_only=True)
 
     @extend_schema_field(serializers.ListField)

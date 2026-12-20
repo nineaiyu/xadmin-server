@@ -71,6 +71,25 @@ class PostViewSet(RelationCountMixin, PostPreviewAction, BatchPartialUpdateActio
     # 批量更新白名单：仅批量启停用（低风险字段，与部门同口径）
     batch_update_fields = ("is_active",)
     ordering_fields = ["rank", "name", "created_time"]
+    # 声明式权限码：覆盖本视图有独立权限点的 action（以 identity/seeds/menu.json 为准）。
+    # 未写入的 action 继续走 URL 权限点匹配轨道：
+    # - update（PUT）/ search_columns / search_fields：无独立权限码；
+    # - user_options：shared_list 语义，与 list 同口径（种子保留的 userOptions:SystemPost 不参与运行期解析）。
+    permission_map: dict[str, str | tuple[str, ...]] = {
+        "list": "list:SystemPost",
+        "create": "create:SystemPost",
+        "retrieve": "retrieve:SystemPost",
+        "partial_update": "partialUpdate:SystemPost",
+        "destroy": "destroy:SystemPost",
+        "batch_destroy": "batchDestroy:SystemPost",
+        "batch_update": "batchUpdate:SystemPost",
+        "recycle": "recycle:SystemPost",
+        "recycle_restore": "recycleRestore:SystemPost",
+        "recycle_purge": "recyclePurge:SystemPost",
+        "members": "members:SystemPost",
+        "assign": "assign:SystemPost",
+        "preview": "preview:SystemPost",
+    }
 
     def get_queryset(self) -> Any:
         # 成员数注解由 RelationCountMixin 按声明完成；部门名逐行读取需预取

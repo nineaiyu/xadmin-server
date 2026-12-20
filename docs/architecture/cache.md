@@ -49,8 +49,8 @@
 |---|---|---|
 | Menu / MenuMeta / 菜单模型变更 | `system/signal_handler.py` | 翻转 `perm_global_version` + `metadata_version`；持有该菜单的角色成员另翻转用户版本 |
 | SystemConfig 变更 | `system/signal_handler.py` | 配置缓存 |
-| UserRole 变更（含成员 / 角色菜单 m2m） | `identity/signal_handler.py` | 翻转角色成员（直挂 ∪ 部门挂）的 `perm_user_version_{pk}`；角色菜单变化另翻转 `metadata_version` |
-| FieldPermission 变更 / 角色字段授权同步 | `system/signal_handler.py` / `identity/services/field_permissions.py` | 翻转角色成员用户版本 + `metadata_version`（整份保存只失效一次） |
+| UserRole 变更（含成员 / 角色菜单 m2m） | `identity/signal_handler.py` | 翻转角色成员（直挂 ∪ 部门挂）的 `perm_user_version_{pk}`；角色菜单变化另翻转 `metadata_version`；角色行变更与 `UserRole.rules`（角色数据权限）变化翻转 `data_permission_grants_version` |
+| FieldPermission 变更（含 `readonly_field` m2m）/ 角色字段授权同步 | `system/signal_handler.py` / `identity/services/field_permissions.py` | 翻转角色成员用户版本 + `metadata_version`（整份保存只失效一次；只读字段变更同口径） |
 | UserInfo / DeptInfo 变更 | `identity/signal_handler.py` | 翻转受影响用户的 `perm_user_version_{pk}`；部门 / 归属变化同时翻转 `data_permission_grants_version`（部门变更另删 `dept_tree_adjacency` 单键） |
 | 数据权限规则 / 任命关系 / 授权关系变更 | `system/signal_handler.py` / `identity/signal_handler.py` | 翻转 `data_permission_grants_version`（进程内编译缓存随之失效） |
 | 用户登出 / 踢出 | user_logged_out / invalid_user_cache_signal | 翻转该用户版本 |

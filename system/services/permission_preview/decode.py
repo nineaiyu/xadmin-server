@@ -16,6 +16,16 @@ from .labels import _field_label, _humanize_seconds, _join_names, _model_label, 
 
 logger = get_logger(__name__)
 
+_ROLE_SUBJECT_TEXTS = {
+    "value.user.id": "角色成员本人（各自）",
+    "value.user.dept.id": "角色成员所在部门",
+    "value.user.dept.ids": "角色成员所在部门及下级",
+    "value.leader.dept.ids": "角色成员主管的部门及下级",
+    "value.leader.user.ids": "角色成员主管部门的成员",
+    "value.manager.dept.ids": "角色成员管理的部门及下级",
+    "value.manager.user.ids": "角色成员管理部门的成员",
+}
+
 
 def _short_value_text(value: Any) -> str:
     """自由值文案：结构化值压成单行 JSON，并统一截断到展示上限。
@@ -40,6 +50,7 @@ def _resolve_value_text(rule: dict[str, Any], user_obj: UserInfo | None, subject
     历史脏数据（非法 JSON / 非预期结构）不应让预览接口 500，统一回退原始值文案。
 
     subject="dept" 时主语是「部门成员」（部门维度预览没有单一用户上下文），
+    subject="role" 时主语是「角色成员」（角色维度授权作用于持有该角色的成员），
     注入类类型直接给固定文案、不访问 user_obj。
     """
     try:
@@ -66,12 +77,22 @@ def _resolve_dept_subject_text(f_type: Any, val: Any) -> str:
     return _resolve_value_text_inner({"type": f_type, "value": val}, None, "user")
 
 
+def _resolve_role_subject_text(f_type: Any, val: Any) -> str:
+    """角色维度：注入类类型的主语是「角色成员」，与具体用户无关。"""
+    if f_type in _ROLE_SUBJECT_TEXTS:
+        return _ROLE_SUBJECT_TEXTS[f_type]
+    # 与具体用户无关的类型（指定部门/指定用户/时间窗等）复用通用解析
+    return _resolve_value_text_inner({"type": f_type, "value": val}, None, "user")
+
+
 def _resolve_value_text_inner(rule: dict[str, Any], user_obj: UserInfo | None, subject: str = "user") -> str:
     f_type, val = rule.get("type"), rule.get("value")
     if f_type == "value.all":
         return "不限（全部）"
     if subject == "dept":
         return _resolve_dept_subject_text(f_type, val)
+    if subject == "role":
+        return _resolve_role_subject_text(f_type, val)
     if user_obj is None:
         # 缺目标用户上下文时退化为原值（预览文案不应因上下文缺失而抛异常）
         return _short_value_text(val)

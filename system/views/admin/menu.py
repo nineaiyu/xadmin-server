@@ -85,6 +85,27 @@ class MenuViewSet(
     select_related_fields = ("meta",)
     # 批量更新白名单：批量启停（与行内启停同一字段口径，逐项走序列化器校验）
     batch_update_fields = ("is_active",)
+    # 声明式权限码：覆盖本视图有独立权限点的 action（以 system/seeds/menu.json 为准）。
+    # 未写入的 action 继续走 URL 权限点匹配轨道：
+    # - update（PUT）/ search_columns / search_fields / choices_dict：无独立权限码（后三者白名单或复用 list）；
+    # - import/export 系列：parent_fallback 语义，声明后会改变 request.user.menu 与字段权限上下文。
+    permission_map: dict[str, str | tuple[str, ...]] = {
+        "list": "list:SystemMenu",
+        "create": "create:SystemMenu",
+        "retrieve": "retrieve:SystemMenu",
+        "partial_update": "partialUpdate:SystemMenu",
+        "destroy": "destroy:SystemMenu",
+        "batch_destroy": "batchDestroy:SystemMenu",
+        "batch_update": "batchUpdate:SystemMenu",
+        "recycle": "recycleList:SystemMenu",
+        "recycle_restore": "recycleRestore:SystemMenu",
+        "recycle_purge": "recyclePurge:SystemMenu",
+        "impact": "impact:SystemMenu",
+        "rank": "rank:SystemMenu",
+        "api_url": "apiUrl:SystemMenu",
+        "permission_audit": "permissionAudit:SystemMenu",
+        "permissions": "permissions:SystemMenu",
+    }
 
     def get_serializer_context(self) -> Any:
         """列表/详情附带菜单模块归属标注（模块裁剪展示，与运行期隐藏口径同源）。"""

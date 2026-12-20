@@ -151,6 +151,55 @@ def test_preview_superuser_bypass_flag(auth_client, superuser):
     assert data["data_permissions"]["superuser_bypass"] is True
 
 
+def test_user_preview_role_grants_endpoint(auth_client, normal_user, role):
+    """用户预览：角色绑定的数据权限出现在 role_grants 并计入摘要与 has_any_grant。"""
+    grant = make_owner_book_permission("角色数据规则")
+    role.rules.add(grant)
+
+    response = auth_client.get(preview_url(normal_user))
+    assert response.status_code == 200, response.data
+    data = response.data["data"]
+    role_grants = data["data_permissions"]["role_grants"]
+    assert len(role_grants) == 1
+    item = role_grants[0]
+    assert item["role"]["code"] == "common"
+    assert item["effective"] is True
+    assert len(item["permissions"]) == 1
+    permission = item["permissions"][0]
+    assert permission["name"] == "角色数据规则"
+    assert permission["rules"][0]["value_text"] == "角色成员本人（各自）"
+    assert data["data_permissions"]["has_any_grant"] is True
+    assert data["summary"]["data_permission_count"] == 1
+
+
+def test_user_preview_role_grants_empty_key(auth_client, normal_user):
+    """无角色数据权限绑定时 role_grants 键仍存在且为空列表。"""
+    response = auth_client.get(preview_url(normal_user))
+    assert response.status_code == 200, response.data
+    data = response.data["data"]
+    assert data["data_permissions"]["role_grants"] == []
+    assert data["data_permissions"]["has_any_grant"] is False
+    assert data["summary"]["data_permission_count"] == 0
+
+
+def test_user_preview_field_matrix_readonly_endpoint(auth_client, normal_user, role, menu_factory):
+    """用户预览字段矩阵：readonly_fields 为 fields 子集，顺序跟随 fields。"""
+    from system.models import Menu
+
+    _, (name_field, author_field) = make_role_field_tree()
+    menu = menu_factory("书籍菜单", menu_type=Menu.MenuChoices.MENU)
+    fp = FieldPermission.objects.create(role=role, menu=menu)
+    fp.field.add(name_field, author_field)
+    fp.readonly_field.add(name_field)
+
+    response = auth_client.get(preview_url(normal_user))
+    assert response.status_code == 200, response.data
+    row = response.data["data"]["field_permissions"][0]
+    assert set(row["fields"]) == {"name", "author"}
+    assert row["readonly_fields"] == ["name"]
+    assert set(row["readonly_fields"]) <= set(row["fields"])
+
+
 # ---------- 规则解码 ----------
 
 
@@ -393,9 +442,35 @@ def test_role_preview_contract(auth_client, role, normal_user, menu_factory):
     assert data["menu_tree"][0]["name"] == "SystemRole"
     assert data["field_permissions"][0]["menu"]["title"] == page_menu.meta.title
     assert data["field_permissions"][0]["models"][0]["fields"] == ["name"]
+    assert data["data_permissions"] == []
     assert data["users"]["total"] >= 1
     assert any(user["username"] == "zhangsan" for user in data["users"]["list"])
     assert data["users"]["truncated"] is False
+
+
+def test_role_preview_includes_data_permissions(auth_client, role, menu_factory):
+    """角色维度数据权限：只列启用授权，角色主语解码，空列表口径另有守护。"""
+    active = make_owner_book_permission("角色规则")
+    active.menu.add(menu_factory(name="角色绑定菜单", menu_type=2))
+    inactive = DataPermission.objects.create(
+        name="停用角色规则",
+        rules=[{"table": "demo.book", "field": "admin", "type": "value.all", "value": "*", "match": "all"}],
+        is_active=False,
+    )
+    role.rules.add(active, inactive)
+
+    response = auth_client.get(role_preview_url(role))
+    assert response.status_code == 200, response.data
+    data = response.data["data"]
+    assert len(data["data_permissions"]) == 1
+    permission = data["data_permissions"][0]
+    assert permission["pk"] == str(active.pk)
+    assert permission["name"] == "角色规则"
+    assert permission["menu_scoped"] is True
+    assert permission["rules"][0]["value_text"] == "角色成员本人（各自）"
+    # 既有键形状保持不变
+    for key in ("role", "menu_tree", "field_permissions", "users"):
+        assert key in data
 
 
 def test_role_preview_filters_users_by_caller_scope(api_client, normal_user, role, menu_factory):

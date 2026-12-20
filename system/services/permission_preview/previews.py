@@ -16,6 +16,7 @@ from .labels import _new_label_cache
 from .queries import (
     _count_menu_nodes,
     _field_groups,
+    _role_data_permissions,
     _serialize_menu_tree,
     get_trial_candidates,
     get_user_api_permissions,
@@ -59,7 +60,8 @@ def get_user_preview(user_obj: UserInfo) -> dict[str, Any]:
             "menu_count": _count_menu_nodes(menu_tree),
             "api_code_count": len(api_permissions),
             "data_permission_count": len(data_permissions["personal"])
-            + sum(len(item["permissions"]) for item in data_permissions["dept_chain"]),
+            + sum(len(item["permissions"]) for item in data_permissions["dept_chain"])
+            + sum(len(item["permissions"]) for item in data_permissions["role_grants"]),
             "field_permission_count": len(field_permissions),
         },
     }
@@ -93,7 +95,7 @@ def get_dept_preview(dept_obj: DeptInfo, operator: UserInfo) -> dict[str, Any]:
         queryset = (
             FieldPermission.objects.filter(role__in=roles)
             .select_related("menu__meta", "role")
-            .prefetch_related("field__parent")
+            .prefetch_related("field__parent", "readonly_field")
         )
         for fp in queryset:
             field_permissions.append(
@@ -159,14 +161,19 @@ def get_dept_preview(dept_obj: DeptInfo, operator: UserInfo) -> dict[str, Any]:
 
 
 def get_role_preview(role_obj: UserRole, operator: UserInfo) -> dict[str, Any]:
-    """角色维度授权预览载荷（授权菜单树 / 字段授权 / 持有用户采样）。
+    """角色维度授权预览载荷（数据权限 / 授权菜单树 / 字段授权 / 持有用户采样）。
 
-    持有用户列表经调用者数据权限过滤（不泄漏调用者不可见的用户）。
+    数据权限展示该角色绑定且启用的 DataPermission（角色维度主语，与用户预览
+    role_grants[].permissions 同口径）；持有用户列表经调用者数据权限过滤。
     """
+    label_cache = _new_label_cache()
+    data_permissions = _role_data_permissions(role_obj, label_cache)
     menu_tree = _serialize_menu_tree(role_obj.menu.all())
     field_permissions = []
     queryset = (
-        FieldPermission.objects.filter(role=role_obj).select_related("menu__meta").prefetch_related("field__parent")
+        FieldPermission.objects.filter(role=role_obj)
+        .select_related("menu__meta")
+        .prefetch_related("field__parent", "readonly_field")
     )
     for fp in queryset:
         field_permissions.append(
@@ -196,6 +203,7 @@ def get_role_preview(role_obj: UserRole, operator: UserInfo) -> dict[str, Any]:
             "is_active": role_obj.is_active,
         },
         "menu_tree": menu_tree,
+        "data_permissions": data_permissions,
         "field_permissions": field_permissions,
         "users": {
             "total": total,

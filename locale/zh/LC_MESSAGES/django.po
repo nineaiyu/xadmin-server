@@ -14898,3 +14898,9 @@ msgstr "数据集能力不可用"
 
 msgid "AI capability is unavailable"
 msgstr "AI 能力不可用"
+
+msgid "Read-only field"
+msgstr "只读字段"
+
+msgid "Read-only fields"
+msgstr "只读字段集合"

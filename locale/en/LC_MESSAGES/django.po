@@ -14674,3 +14674,9 @@ msgstr ""
 
 msgid "AI capability is unavailable"
 msgstr ""
+
+msgid "Read-only field"
+msgstr ""
+
+msgid "Read-only fields"
+msgstr ""

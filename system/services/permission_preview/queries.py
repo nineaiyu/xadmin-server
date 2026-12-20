@@ -108,14 +108,65 @@ def get_user_api_permissions(user_obj: UserInfo) -> list[Any]:
     ]
 
 
-def get_user_data_permissions(user_obj: UserInfo) -> dict[str, Any]:
-    """数据权限明细：个人授权 + 部门祖先链逐层分组（语义对齐 get_filter_queryset）。
+def _role_sources(user_obj: UserInfo) -> list[tuple[Any, bool]]:
+    """角色数据权限来源：直挂角色 + 所属启用部门挂载的角色（对齐 filter.py _load_grants）。
 
-    与运行时口径对齐的两个关键点（否则会出现「预览显示有授权、实际看不到」）：
+    按角色去重；``effective`` 要求角色启用且来源有效（直挂或所属部门启用）。
+    停用角色 / 停用部门挂载的角色仍保留以便定位配置，但标记 effective=False。
+    软删角色由关联管理器默认过滤（与运行时 deleted_at is None 一致）。
+    """
+    sources: dict[str, tuple[Any, bool]] = {}
+    for role in user_obj.roles.all():
+        sources[str(role.pk)] = (role, bool(role.is_active))
+    dept = user_obj.dept
+    if dept:
+        dept_effective = bool(dept.is_active)
+        for role in dept.roles.all():
+            key = str(role.pk)
+            role_effective = dept_effective and bool(role.is_active)
+            if key in sources:
+                existing_role, effective = sources[key]
+                sources[key] = (existing_role, effective or role_effective)
+            else:
+                sources[key] = (role, role_effective)
+    return list(sources.values())
+
+
+def _role_data_permissions(role: Any, label_cache: dict[str, Any]) -> list[Any]:
+    """角色绑定且启用的 DataPermission 解码列表（角色维度主语，用户/角色预览共用）。"""
+    return [
+        decode_data_permission(dp, None, label_cache, subject="role")
+        for dp in role.rules.filter(is_active=True).prefetch_related("menu__meta")
+    ]
+
+
+def _role_grants(user_obj: UserInfo, label_cache: dict[str, Any]) -> list[Any]:
+    """角色维度数据权限分组：每个有绑定启用授权的角色一行（无绑定的角色不产出空行）。"""
+    grants = []
+    for role, effective in _role_sources(user_obj):
+        permissions = _role_data_permissions(role, label_cache)
+        if not permissions:
+            continue
+        grants.append(
+            {
+                "role": {"pk": str(role.pk), "name": role.name, "code": role.code},
+                "effective": effective,
+                "permissions": permissions,
+            }
+        )
+    return grants
+
+
+def get_user_data_permissions(user_obj: UserInfo) -> dict[str, Any]:
+    """数据权限明细：个人授权 + 部门祖先链逐层分组 + 角色维度分组（对齐 get_filter_queryset）。
+
+    与运行时口径对齐的关键点（否则会出现「预览显示有授权、实际看不到」）：
     1. 只有**启用部门**上的授权参与过滤（filter.py 只把 active 部门加入 active_chain），
        停用层仍列出以便定位，但标记 is_active/effective=False 且不计入 has_any_grant；
     2. 绑定菜单的授权（menu_scoped）只在对应菜单上下文生效，通用列表接口下不生效，
-       同样不计入 has_any_grant，由展示层提示。
+       同样不计入 has_any_grant，由展示层提示；
+    3. 角色维度：直挂角色与所属部门挂载角色须角色启用且未软删才生效（effective 标记），
+       有效角色的非 menu_scoped 授权计入 has_any_grant。
     """
     label_cache = _new_label_cache()
     personal = [
@@ -152,19 +203,31 @@ def get_user_data_permissions(user_obj: UserInfo) -> dict[str, Any]:
                     "permissions": permissions,
                 }
             )
+    role_grants = _role_grants(user_obj, label_cache)
+    for item in role_grants:
+        if item["effective"] and any(not permission["menu_scoped"] for permission in item["permissions"]):
+            has_any_grant = True
     return {
         "enabled": settings.PERMISSION_DATA_ENABLED,
         "superuser_bypass": user_obj.is_superuser,
         "has_any_grant": has_any_grant,
         "personal": personal,
         "dept_chain": dept_chain,
+        "role_grants": role_grants,
         "semantic_note": DATA_PERMISSION_SEMANTIC_NOTE,
     }
 
 
 def _field_groups(field_permission: FieldPermission) -> list[Any]:
-    """FieldPermission.field M2M → 按父模型分组的字段结构。"""
+    """FieldPermission.field M2M → 按父模型分组的字段结构（含只读字段维度）。
+
+    ``readonly_fields`` 与运行时权限束同口径：仅保留位于本权限点可见白名单（field）
+    内的只读字段（readonly ∩ field），顺序跟随 ``fields``；无只读字段时为 ``[]``。
+    """
     models: dict[str, Any] = {}
+    readonly_keys = {
+        (field.parent_id, field.name) for field in field_permission.readonly_field.all() if field.parent_id
+    }
     for field in field_permission.field.all().select_related("parent"):
         parent = field.parent
         if not parent:
@@ -176,18 +239,22 @@ def _field_groups(field_permission: FieldPermission) -> list[Any]:
                 "model_label": parent.label,
                 "fields": [],
                 "field_labels": [],
+                "readonly_fields": [],
             },
         )
         group["fields"].append(field.name)
         group["field_labels"].append(field.label)
+        if (field.parent_id, field.name) in readonly_keys:
+            group["readonly_fields"].append(field.name)
     return list(models.values())
 
 
 def get_user_field_matrix(user_obj: UserInfo) -> list[Any]:
-    """字段权限矩阵（菜单 × 角色 × 模型 → 字段白名单）。
+    """字段权限矩阵（菜单 × 角色 × 模型 → 字段白名单 + 只读字段）。
 
-    复刻 get_user_field_queryset 的取数范围（用户角色 ∪ 部门挂载角色），
-    但直查并保留完整关联关系，不经 10s 缓存。
+    与 get_user_field_queryset_for_menus 同源：复用 role_dept_q 的取数范围
+    （用户角色 ∪ 部门挂载角色，角色/部门启用），直查并保留 role 归属便于展示，
+    不经 10s 缓存；只读字段按同一权限束口径与可见白名单取交集。
     """
     from common.core.permission import role_dept_q
 
@@ -195,7 +262,11 @@ def get_user_field_matrix(user_obj: UserInfo) -> list[Any]:
     if not has_q:
         return []
     rows = []
-    queryset = FieldPermission.objects.filter(q).select_related("menu__meta", "role").prefetch_related("field__parent")
+    queryset = (
+        FieldPermission.objects.filter(q)
+        .select_related("menu__meta", "role")
+        .prefetch_related("field__parent", "readonly_field")
+    )
     for fp in queryset:
         for group in _field_groups(fp):
             rows.append(

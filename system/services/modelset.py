@@ -28,6 +28,13 @@ from system.services.permission_preview import (
     run_data_trial,
     run_field_trial,
 )
+from system.services.permission_preview.schemas import (
+    dept_preview_schema,
+    post_preview_schema,
+    preview_trial_schema,
+    role_preview_schema,
+    user_preview_schema,
+)
 
 #: 赋值对象越权/无取值域的拒绝文案（与部门序列化器同口径，复用既有译文）
 _ROLE_SCOPE_DENY = _("Some roles are outside your data scope")
@@ -138,7 +145,7 @@ class PermissionPreviewAction:
     （详见 system/services/permission_preview/ 包模块注释）。
     """
 
-    @extend_schema(request=None, responses=get_default_response_schema())
+    @extend_schema(request=None, responses=user_preview_schema())
     @action(methods=["get"], detail=True, url_path="preview")  # type: ignore[untyped-decorator]  # 第三方装饰器（celery / django / DRF）无类型存根：函数自身标注完整，此处不因装饰器降级
     def preview(self, request: Any, *args: Any, **kwargs: Any) -> Any:
         """获取{cls}的权限预览"""
@@ -155,7 +162,7 @@ class PermissionPreviewAction:
                 },
             )
         ),
-        responses=get_default_response_schema(),
+        responses=preview_trial_schema(),
     )
     @action(methods=["post"], detail=True, url_path="preview/trial")  # type: ignore[untyped-decorator]  # 第三方装饰器（celery / django / DRF）无类型存根：函数自身标注完整，此处不因装饰器降级
     def preview_trial(self, request: Any, *args: Any, **kwargs: Any) -> Any:
@@ -188,7 +195,7 @@ class DeptPreviewAction:
 
     """部门维度授权预览（挂载角色 / 数据权限 / 字段权限 / 成员采样）。"""
 
-    @extend_schema(request=None, responses=get_default_response_schema())
+    @extend_schema(request=None, responses=dept_preview_schema())
     @action(methods=["get"], detail=True, url_path="preview")  # type: ignore[untyped-decorator]  # 第三方装饰器（celery / django / DRF）无类型存根：函数自身标注完整，此处不因装饰器降级
     def preview(self, request: Any, *args: Any, **kwargs: Any) -> Any:
         """获取{cls}的授权预览"""
@@ -202,7 +209,7 @@ class RolePreviewAction:
 
     """角色授权预览（授权菜单树 / 字段权限 / 持有用户采样）。"""
 
-    @extend_schema(request=None, responses=get_default_response_schema())
+    @extend_schema(request=None, responses=role_preview_schema())
     @action(methods=["get"], detail=True, url_path="preview")  # type: ignore[untyped-decorator]  # 第三方装饰器（celery / django / DRF）无类型存根：函数自身标注完整，此处不因装饰器降级
     def preview(self, request: Any, *args: Any, **kwargs: Any) -> Any:
         """获取{cls}的授权预览"""
@@ -216,7 +223,7 @@ class PostPreviewAction:
 
     """岗位维度预览（岗位信息 / 持有用户采样；岗位不参与权限判定，无授权段）。"""
 
-    @extend_schema(request=None, responses=get_default_response_schema())
+    @extend_schema(request=None, responses=post_preview_schema())
     @action(methods=["get"], detail=True, url_path="preview")  # type: ignore[untyped-decorator]  # 第三方装饰器（celery / django / DRF）无类型存根：函数自身标注完整，此处不因装饰器降级
     def preview(self, request: Any, *args: Any, **kwargs: Any) -> Any:
         """获取{cls}的授权预览"""

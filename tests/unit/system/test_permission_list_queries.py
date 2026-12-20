@@ -1,7 +1,8 @@
 # -*- coding: utf-8 -*-
 """数据权限列表的菜单元数据读取次数。
 
-``menu`` 关联字段输出 ``meta__title``，视图声明了 ``prefetch_related_fields = ("menu__meta",)``。
+``menu`` 关联字段输出 ``meta__title``，视图声明了
+``prefetch_related_fields = ("menu__meta", "userrole_set")``。
 框架的自动推断曾把同一条 ``menu`` 关系再包一层 ``to_attr`` 预取：两批 Menu 实例互不共享
 缓存，嵌套预取填好的 meta 落在默认预取那批上，而序列化读的是 ``to_attr`` 那批，于是
 「每行 × 每个菜单」各查一次菜单元数据（10 行 × 2 菜单 = 21 条 menumeta 查询），并多出
@@ -21,9 +22,10 @@ ROWS = 10
 MENUS_PER_ROW = 2
 
 MENU_META_SQL = 'FROM "system_menumeta"'
-# 关联表在 SQL 里可能出现在 FROM / JOIN 段（列表注解与分页计数都会命中），
-# 只按预取别名判定「取关联菜单行」的那条查询
-PERMISSION_MENU_SQL = 'AS "_prefetch_related_val_datapermission_id"'
+# 关联表在 SQL 里可能出现在 FROM / JOIN 段（列表注解与分页计数都会命中）；
+# 菜单预取与角色预取（反向 M2M）都使用 _prefetch_related_val_datapermission_id 别名，
+# 列表注解/分页计数也 JOIN 菜单关联表，因此只按「从菜单表取行」判定菜单元数据预取
+PERMISSION_MENU_SQL = 'FROM "system_menu"'
 
 
 def _rule():
@@ -91,6 +93,7 @@ class TestPermissionListQueries:
             "menu_count",
             "user_count",
             "dept_count",
+            "roles",
             "created_time",
         ):
             assert key in row, key

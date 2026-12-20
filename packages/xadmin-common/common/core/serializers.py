@@ -184,6 +184,32 @@ class BaseModelSerializer(ModelSerializer):
         allowed = self.get_allow_fields(fields, ignore_field_permission)
         for field_name in set(self.fields) - allowed:
             self.fields.pop(field_name)
+        self._apply_readonly_fields()
+
+    def _apply_readonly_fields(self) -> None:
+        """字段只读分级：可见但只读字段的写侧按 DRF ``read_only`` 处理（提交值被忽略）。
+
+        只读集合来自 ``request.readonly_fields``（与 ``request.fields`` 同一权限点上下文
+        装载），始终叠加在可见白名单之上：不在白名单内的字段已被裁掉、不产出。超管 /
+        白名单 / 字段权限关闭 / ``ignore_field_permission`` 与字段白名单同口径豁免。
+        """
+        if not field_permission_enabled() or self.ignore_field_permission:
+            return
+        request = self.request
+        if request is None or getattr(request, "ignore_field_permission", False):
+            return
+        user = getattr(request, "user", None)
+        if user is not None and getattr(user, "is_superuser", False):
+            return
+        readonly_map = getattr(request, "readonly_fields", None)
+        if not isinstance(readonly_map, dict):
+            return
+        model = getattr(getattr(self, "Meta", None), "model", None)
+        if model is None:
+            return
+        readonly = readonly_map.get(model._meta.label_lower) or ()
+        for field_name in set(self.fields) & set(readonly):
+            self.fields[field_name].read_only = True
 
     @staticmethod
     def get_fields_from_tabs(tabs: list[Any]) -> list[str]:

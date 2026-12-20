@@ -29,6 +29,8 @@ class UserRole(SoftDeleteModel, DbAuditModel, DbUuidModel):
     allowed_mfa_types = models.JSONField(verbose_name=_("Allowed MFA types"), default=list, blank=True)
 
     menu = models.ManyToManyField("system.Menu", verbose_name=_("Menu"), blank=True)
+    # 角色承载数据权限：与 UserInfo.rules / DeptInfo.rules 同名同义，授权池按并集合并
+    rules = models.ManyToManyField("system.DataPermission", verbose_name=_("Data permission"), blank=True)
 
     class Meta:
         verbose_name = _("User role")

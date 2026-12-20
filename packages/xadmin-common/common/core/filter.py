@@ -128,6 +128,8 @@ def _load_grants(user_obj: Any, dq: Any, scope_key: str = "", version: Any = _VE
             ]
 
     conditions = Q(userinfo=user_obj)
+    # 角色维度的数据权限：用户启用的角色（未软删，且在启用部门上挂载的角色同样生效）
+    role_source = Q(userrole__userinfo=user_obj)
     if dept_pk:
         # 递归取祖先链（含自身，树缓存 60s），仅启用部门上的授权生效
         chain = [str(pk) for pk in DeptInfo.recursion_dept_info(dept_pk, is_parent=True)]
@@ -136,6 +138,8 @@ def _load_grants(user_obj: Any, dq: Any, scope_key: str = "", version: Any = _VE
         ]
         if active_chain:
             conditions |= Q(deptinfo__in=active_chain)
+        role_source |= Q(userrole__deptinfo=dept, userrole__deptinfo__is_active=True)
+    conditions |= Q(userrole__is_active=True, userrole__deleted_at__isnull=True) & role_source
     grant_rows = list(
         DataPermission.objects.filter(is_active=True).filter(conditions).filter(dq).distinct().prefetch_related("menu")
     )

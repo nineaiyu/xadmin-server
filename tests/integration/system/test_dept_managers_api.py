@@ -94,7 +94,7 @@ class TestManagerDataScope:
     def _setup_manager(self, dept, manager, role, menu_factory):
         DeptManagerAssignment.objects.create(dept=dept, user=manager)
         sync_manager_assembly(manager)
-        list_menu = grant_menu(role, menu_factory, USER_LIST_PATH, "GET", name="p-user-list")
+        list_menu = grant_menu(role, menu_factory, USER_LIST_PATH, "GET", name="list:SystemUser")
         make_user_field_whitelist(role, list_menu)
 
     def test_manager_sees_only_scoped_members(self, api_client, dept, normal_user, role, menu_factory):
@@ -115,7 +115,7 @@ class TestManagerDataScope:
         """对象级写侧（既有机制回归）：管辖外用户按 pk 修改 → 400。"""
         outsider = UserInfo.objects.create_user(username="outsider2", password="Test@123456")
         self._setup_manager(dept, normal_user, role, menu_factory)
-        grant_menu(role, menu_factory, USER_DETAIL_PATH, "PATCH", name="p-user-patch")
+        grant_menu(role, menu_factory, USER_DETAIL_PATH, "PATCH", name="partialUpdate:SystemUser")
 
         api_client.force_authenticate(user=normal_user)
         resp = api_client.patch(f"{USER_URL}/{outsider.pk}", {"nickname": "篡改"}, format="json")
@@ -134,7 +134,7 @@ class TestManagedScopeAPI:
         DeptManagerAssignment.objects.create(dept=dept, user=normal_user)
         dept.leader = manager_member
         dept.save(update_fields=["leader"])
-        grant_menu(role, menu_factory, DEPT_MANAGED_PATH, "GET", name="p-dept-managed")
+        grant_menu(role, menu_factory, DEPT_MANAGED_PATH, "GET", name="managed:SystemDept")
 
         api_client.force_authenticate(user=normal_user)
         resp = api_client.get(f"{DEPT_URL}/managed")
@@ -176,7 +176,7 @@ class TestManagedScopeAPI:
         removed_member.delete()  # 软删除进回收站：成员列表不可见，统计同口径排除
 
         DeptManagerAssignment.objects.create(dept=dept, user=normal_user)
-        grant_menu(role, menu_factory, DEPT_MANAGED_PATH, "GET", name="p-dept-managed")
+        grant_menu(role, menu_factory, DEPT_MANAGED_PATH, "GET", name="managed:SystemDept")
 
         api_client.force_authenticate(user=normal_user)
         resp = api_client.get(f"{DEPT_URL}/managed")
@@ -198,7 +198,7 @@ class TestWriteScopeGuardAPI:
         """真实装配场景：任命 + 预置规则（用户面可见=管辖成员）+ PATCH 菜单字段白名单。"""
         DeptManagerAssignment.objects.create(dept=dept, user=manager)
         sync_manager_assembly(manager)
-        patch_menu = grant_menu(role, menu_factory, USER_DETAIL_PATH, "PATCH", name="p-user-patch")
+        patch_menu = grant_menu(role, menu_factory, USER_DETAIL_PATH, "PATCH", name="partialUpdate:SystemUser")
         make_user_field_whitelist(role, patch_menu, fields=fields)
         return patch_menu
 
@@ -271,7 +271,7 @@ class TestWriteScopeGuardAPI:
                 rules=[{"table": "identity.userinfo", "field": "id", "type": "value.all", "match": "all", "value": ""}],
             )
         )
-        patch_menu = grant_menu(role, menu_factory, USER_DETAIL_PATH, "PATCH", name="p-user-patch")
+        patch_menu = grant_menu(role, menu_factory, USER_DETAIL_PATH, "PATCH", name="partialUpdate:SystemUser")
         make_user_field_whitelist(role, patch_menu, fields=("dept",))
         with_dept = self._target(dept)
         blank = self._target()
@@ -292,7 +292,7 @@ class TestEmailTakeoverGuard:
     def _setup(self, dept, manager, role, menu_factory):
         DeptManagerAssignment.objects.create(dept=dept, user=manager)
         sync_manager_assembly(manager)
-        patch_menu = grant_menu(role, menu_factory, USER_DETAIL_PATH, "PATCH", name="p-user-email")
+        patch_menu = grant_menu(role, menu_factory, USER_DETAIL_PATH, "PATCH", name="partialUpdate:SystemUser")
         make_user_field_whitelist(role, patch_menu, fields=("email", "phone"))
         member = UserInfo.objects.create_user(username="email-member", password="Test@123456")
         member.dept = dept
@@ -314,7 +314,7 @@ class TestEmailTakeoverGuard:
         """非敏感字段不受影响：只改昵称不触发二次确认。"""
         DeptManagerAssignment.objects.create(dept=dept, user=normal_user)
         sync_manager_assembly(normal_user)
-        patch_menu = grant_menu(role, menu_factory, USER_DETAIL_PATH, "PATCH", name="p-user-nickname")
+        patch_menu = grant_menu(role, menu_factory, USER_DETAIL_PATH, "PATCH", name="partialUpdate:SystemUser")
         make_user_field_whitelist(role, patch_menu, fields=("nickname",))
         member = UserInfo.objects.create_user(username="nick-member", password="Test@123456")
         member.dept = dept

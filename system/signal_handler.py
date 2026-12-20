@@ -124,6 +124,11 @@ def invalid_dict_cache_handler(sender: Any, instance: Any, **kwargs: Any) -> Non
     sender=FieldPermission.field.through,
     dispatch_uid="system.signal_handler.field_permission_metadata_cache",
 )  # type: ignore[untyped-decorator]  # 同上
+@receiver(
+    m2m_changed,
+    sender=FieldPermission.readonly_field.through,
+    dispatch_uid="system.signal_handler.field_permission_readonly_metadata_cache",
+)  # type: ignore[untyped-decorator]  # 同上
 def invalid_field_permission_metadata_cache(sender: Any, instance: Any, action: Any = "", **kwargs: Any) -> None:
     """字段授权变更：角色成员的权限束（字段白名单）失效 + 元数据载荷缓存整族失效。
 

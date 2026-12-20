@@ -14,24 +14,36 @@ from .labels import _model_label
 from .queries import _visible_menu_or_error
 
 
-def _direct_user_field_matrix(user_obj: UserInfo, menu_pk: Any) -> dict[str, Any]:
-    """字段权限生效矩阵直查（与 get_user_field_queryset 同口径，不经 10s 缓存）。
+def _direct_user_field_matrix(user_obj: UserInfo, menu_pk: Any) -> tuple[dict[str, set[str]], dict[str, set[str]]]:
+    """字段权限生效矩阵直查（与 get_user_field_queryset / 只读字段查询同口径）。
 
-    试算需反映「当前配置」，即便 10s 缓存也会让「刚改完立刻试算」失真；
-    多角色/部门角色的白名单按字段并集合并（运行时同款语义）。
+    试算需反映「当前配置」；运行时权限束按权限版本签名缓存，授权变更即翻版本，
+    直查 DB 可避免同版本下读到尚未刷新的旧束。
+    多角色/部门角色的白名单按字段并集合并（运行时同款语义）；只读字段与运行时权限束
+    同口径，仅保留在当前生效可见字段并集内（readonly ∩ field）。
     """
     from common.core.permission import role_dept_q
 
+    visible: dict[str, set[str]] = {}
+    readonly: dict[str, set[str]] = {}
     q, has_q = role_dept_q(user_obj, "role")
-    data: dict[str, Any] = {}
     if not has_q:
-        return data
+        return visible, readonly
     queryset = FieldPermission.objects.filter(q).filter(menu=menu_pk)
     for model_name, field_name in queryset.values_list("field__parent__name", "field__name").distinct():
         if not model_name or not field_name:
             continue
-        data.setdefault(model_name, set()).add(field_name)
-    return data
+        visible.setdefault(model_name, set()).add(field_name)
+    for model_name, field_name in (
+        queryset.filter(readonly_field__isnull=False)
+        .values_list("readonly_field__parent__name", "readonly_field__name")
+        .distinct()
+    ):
+        if not model_name or not field_name:
+            continue
+        if field_name in visible.get(model_name, ()):
+            readonly.setdefault(model_name, set()).add(field_name)
+    return visible, readonly
 
 
 def _registered_model_fields(model_label: str) -> dict[str, Any]:
@@ -86,6 +98,8 @@ def run_field_trial(user_obj: UserInfo, menu_pk: Any, draft: Any = None) -> dict
 
     - 生效口径与运行时 get_user_field_queryset 同源（用户角色 ∪ 部门角色，字段并集）；
     - 「未配置白名单 = 字段被裁空」显式标注（configured=False），避免把空矩阵误读成"没限制"；
+    - readonly_fields 与预览字段矩阵同口径：readonly ∩ 当前生效可见字段，顺序跟随 fields；
+      draft 新增的可见字段只模拟白名单，不产生只读；
     - draft.fields（{model: [field]}）模拟「该菜单新增一份白名单」后的效果：经注册表校验后
       与现有生效字段取并集，draft_fields 标出草稿带来的新增字段。
     """
@@ -94,7 +108,7 @@ def run_field_trial(user_obj: UserInfo, menu_pk: Any, draft: Any = None) -> dict
     menu_obj = _visible_menu_or_error(user_obj, menu_pk)
 
     draft_fields = _validate_draft_fields(draft.get("fields") if isinstance(draft, dict) else None)
-    current = _direct_user_field_matrix(user_obj, menu_obj.pk)
+    current, current_readonly = _direct_user_field_matrix(user_obj, menu_obj.pk)
     if user_obj.is_superuser:
         bypass_reason = "superuser"
     elif not settings.PERMISSION_FIELD_ENABLED:
@@ -117,6 +131,7 @@ def run_field_trial(user_obj: UserInfo, menu_pk: Any, draft: Any = None) -> dict
         ordered = [name for name in registered if name in visible]
         # 注册表外的历史字段（脏数据）也如实展示，便于管理员定位
         ordered += sorted(visible - set(registered))
+        readonly = set() if bypass_reason else current_readonly.get(model_label, set())
         models.append(
             {
                 "model": model_label,
@@ -124,6 +139,7 @@ def run_field_trial(user_obj: UserInfo, menu_pk: Any, draft: Any = None) -> dict
                 "configured": bool(current.get(model_label)),
                 "fields": ordered,
                 "field_labels": [registered.get(name, name) for name in ordered],
+                "readonly_fields": [name for name in ordered if name in readonly],
                 "draft_fields": list(draft_fields.get(model_label, [])),
                 "total_fields": len(registered),
                 "total_field_labels": [registered[name] for name in registered],

@@ -89,6 +89,22 @@ def invalid_role_cache_handler(sender: Any, instance: Any, **kwargs: Any) -> Non
     logger.info(f"invalid cache {instance}")
 
 
+@receiver([post_save, pre_delete], sender=UserRole)  # type: ignore[untyped-decorator]  # 第三方装饰器（celery / django / DRF）无类型存根：函数自身标注完整，此处不因装饰器降级
+def invalid_role_grants_cache_handler(sender: Any, instance: Any, **kwargs: Any) -> None:
+    """角色行变更（停用 / 软删 / 删除）：角色承载的数据权限授权池立即失效。"""
+    invalidate_data_permission_grants_cache()
+    logger.info(f"invalid data permission grants cache by role {instance}")
+
+
+@receiver(m2m_changed, sender=UserRole.rules.through)  # type: ignore[untyped-decorator]  # 第三方装饰器（celery / django / DRF）无类型存根：函数自身标注完整，此处不因装饰器降级
+def invalid_role_rules_m2m_cache_handler(sender: Any, instance: Any, action: Any, **kwargs: Any) -> None:
+    """角色-数据权限绑定直改（含反向访问器）：授权池立即失效，不翻转用户权限版本。"""
+    if action not in M2M_CHANGED_ACTIONS:
+        return
+    invalidate_data_permission_grants_cache()
+    logger.info(f"invalid data permission grants cache by role rules m2m {instance}")
+
+
 @receiver([post_save, pre_delete], sender=DeptInfo)  # type: ignore[untyped-decorator]  # 第三方装饰器（celery / django / DRF）无类型存根：函数自身标注完整，此处不因装饰器降级
 def invalid_dept_cache_handler(sender: Any, instance: Any, **kwargs: Any) -> None:
     batch_invalid_cache(instance.userinfo_set.values_list("pk", flat=True).distinct())

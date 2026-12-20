@@ -47,6 +47,10 @@ class FieldPermission(DbAuditModel, DbCharModel):
     role = models.ForeignKey("identity.UserRole", on_delete=models.CASCADE, verbose_name=_("Role"))
     menu = models.ForeignKey("system.Menu", on_delete=models.CASCADE, verbose_name=_("Menu"))
     field = models.ManyToManyField("system.ModelLabelField", verbose_name=_("Field"), blank=True)
+    # 字段只读分级：仅对同时位于可见白名单（field）内的字段生效；默认空 = 可见字段全部可写
+    readonly_field = models.ManyToManyField(
+        "system.ModelLabelField", verbose_name=_("Read-only field"), blank=True, related_name="+"
+    )
 
     class Meta:
         verbose_name = _("Field permission")

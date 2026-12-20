@@ -30,6 +30,7 @@ from common.core.permission_field import (
     get_user_field_queryset,
     get_user_field_queryset_for_menus,
     get_user_menu_queryset,
+    get_user_readonly_fields_for_menus,
     role_dept_q,
     user_permission_bundle,
 )
@@ -39,6 +40,7 @@ from common.core.permission_pat import (
     check_pat_scope,
     resolve_pat_scopes,
 )
+from common.core.request_memo import request_memo
 from common.core.url_inventory import permission_path_matches
 from common.local import get_current_request, set_current_request
 from common.settings_contract import kernel_required_setting, kernel_setting
@@ -306,6 +308,39 @@ def enforce_auth_policy(request: Any, view: Any = None) -> None:
             raise PermissionDenied(_("Permission denied"))
 
 
+def _declared_codes_for_action(view: Any) -> tuple[str, ...] | None:
+    """视图当前 action 的声明式权限码；未声明该 action 返回 None（继续走 URL 匹配轨道）。"""
+    action = getattr(view, "action", None)
+    if not action:
+        return None
+    permission_map = getattr(type(view), "permission_map", None)
+    if not permission_map or action not in permission_map:
+        return None
+    declared = permission_map[action]
+    if isinstance(declared, str):
+        return (declared,) if declared else ()
+    return tuple(str(code) for code in declared)
+
+
+def _match_declared_menu_pk(menus: Any, codes: tuple[str, ...]) -> Any:
+    """按声明顺序在用户权限点中匹配：同码多权限点按主键字符串排序取第一个。"""
+    for code in codes:
+        hits = [entry for entries in menus.values() for entry in entries if entry[1] == code]
+        if hits:
+            # get_user_permission_menus 已按请求方法归一过滤（HEAD→GET），命中条目方法一致
+            return sorted(hits, key=lambda entry: str(entry[0]))[0][0]
+    return None
+
+
+def _declared_code_exists(code: str) -> bool:
+    """数据库是否存在使用该权限码的启用权限点（缺失即种子/配置缺口，fail-closed）。"""
+    try:
+        return bool(Menu.objects.filter(name=code, menu_type=Menu.MenuChoices.PERMISSION, is_active=True).exists())
+    except Exception:  # noqa: BLE001 菜单反查失败按缺失处理，fail-closed 不放行
+        logger.warning("declared permission code lookup failed. code:%s", code, exc_info=True)
+        return False
+
+
 class IsAuthenticated(BasePermission):
     """
     Allows access only to authenticated users.
@@ -375,6 +410,29 @@ class IsAuthenticated(BasePermission):
             raise PermissionDenied(_("Permission denied")) from None
 
     @staticmethod
+    def _resolve_declared_menu_pk(request: Any, view: Any, codes: tuple[str, ...]) -> Any:
+        """声明式权限码解析（声明是权威口径：未命中直接拒绝，绝不回退 URL 匹配）。"""
+        method = "GET" if str(request.method).upper() == "HEAD" else request.method
+        key = ("declared_permission_map", getattr(request.user, "pk", None), str(method).upper(), codes)
+        menu_pk = request_memo(
+            key, lambda: _match_declared_menu_pk(get_user_permission_menus(request.user, method), codes)
+        )
+        if menu_pk is not None:
+            return menu_pk
+        action = getattr(view, "action", None)
+        joined = ",".join(codes)
+        if any(_declared_code_exists(code) for code in codes):
+            logger.info("declared permission denied. user:%s action:%s codes:%s", request.user, action, joined)
+        else:
+            logger.warning(
+                "declared permission code missing in database. user:%s action:%s codes:%s",
+                request.user,
+                action,
+                joined,
+            )
+        raise PermissionDenied(_("Permission denied"))
+
+    @staticmethod
     def _resolve_menu_pk(request: Any, permission_data: Any, view: Any = None) -> Any:
         """解析当前请求命中的权限菜单主键（``permission_data[path] = (pk, model)``）。
 
@@ -389,6 +447,9 @@ class IsAuthenticated(BasePermission):
         二开新增同类子 action 时，在 ViewSet 声明处改用对应装饰器即可，无需改本类。
         """
         url = request.path_info
+        declared_codes = _declared_codes_for_action(view)
+        if declared_codes is not None:
+            return IsAuthenticated._resolve_declared_menu_pk(request, view, declared_codes)
         shared = permission_meta.shared_list_pattern()
         if shared:
             url = shared.sub("", url, count=1)
@@ -424,13 +485,13 @@ class IsAuthenticated(BasePermission):
 
     @classmethod
     def _load_field_permission(cls, request: Any, menu_pk: Any) -> None:
-        """装载字段级权限到 ``request.fields``（未启用字段权限时跳过）。"""
+        """装载字段级权限到 ``request.fields`` 与 ``request.readonly_fields``（未启用字段权限时跳过）。"""
         if not kernel_required_setting("PERMISSION_FIELD_ENABLED"):
             return
         try:
-            request.fields = get_user_field_queryset_for_menus(
-                request.user, cls._resolve_field_menu_pks(request, menu_pk)
-            )
+            menu_pks = cls._resolve_field_menu_pks(request, menu_pk)
+            request.fields = get_user_field_queryset_for_menus(request.user, menu_pks)
+            request.readonly_fields = get_user_readonly_fields_for_menus(request.user, menu_pks)
         except Exception as e:  # noqa: BLE001 字段权限查询异常 fail-closed
             logger.error(f"get user field permission failed. user:{request.user} menu:{menu_pk} error:{e}")
             raise PermissionDenied(_("Permission denied")) from None

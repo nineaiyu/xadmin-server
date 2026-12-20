@@ -155,7 +155,7 @@ class TestDeptLeaderDataScope:
     @pytest.fixture
     def scoped_client(self, api_client, dept, normal_user, role, menu_factory):
         """操作者：非超管，仅可见 code=dev 部门与 username=zhangsan 的用户。"""
-        menu = menu_factory(name="p-dept-patch", path=DEPT_DETAIL_PATH, method="PATCH")
+        menu = menu_factory(name="partialUpdate:SystemDept", path=DEPT_DETAIL_PATH, method="PATCH")
         role.menu.add(menu)
         _make_dept_field_whitelist(role, menu)
         normal_user.rules.add(

@@ -304,7 +304,7 @@ class TestOptimizeQuerysetBehavior:
         assert {str(pk) for pk in user.roles.values_list("pk", flat=True)} == expected
 
     def test_explicit_nested_prefetch_skips_auto_to_attr(self):
-        """显式嵌套预取（``menu__meta``）优先：不再为同一条关系自动追加 ``to_attr`` 预取。
+        """显式嵌套预取（``menu__meta`` + ``userrole_set`` 反查绑定角色）优先：不再为同一条关系自动追加 ``to_attr`` 预取。
 
         两批 Menu 实例互不共享缓存：嵌套预取把 meta 填在默认预取那批上，序列化读的却是
         ``to_attr`` 那批，于是每行 × 每个菜单各查一次菜单元数据，并多一条重复关联查询。
@@ -317,7 +317,8 @@ class TestOptimizeQuerysetBehavior:
         view = DataPermissionViewSet()
         view.action = "list"
         result = view.optimize_queryset(DataPermission.objects.all())
-        assert _prefetch_names(result) == {"menu__meta"}
+        # 列表列包含 roles（反查绑定角色），显式预取同时声明 menu__meta 与 userrole_set
+        assert _prefetch_names(result) == {"menu__meta", "userrole_set"}
         assert not [item for item in result._prefetch_related_lookups if isinstance(item, Prefetch)]
 
     def test_explicit_fields_apply_on_all_actions(self):

@@ -347,7 +347,7 @@ class TestEmpowerScopeIsolation:
 
     def test_foreign_rule_not_assignable(self, api_client, normal_user, role, menu_factory):
         """取值域仅本人（规则不覆盖数据权限模型）时，全量规则不能挂到自己名下。"""
-        grant_menu(role, menu_factory, self.EMPOWER_PATH, "POST")
+        grant_menu(role, menu_factory, self.EMPOWER_PATH, "POST", name="empower:SystemUser")
         normal_user.rules.add(make_owner_permission("self-userinfo", "identity.userinfo", "pk"))
         full = self._all_rule()
         api_client.force_authenticate(user=normal_user)
@@ -358,7 +358,7 @@ class TestEmpowerScopeIsolation:
 
     def test_visible_rule_assignable(self, api_client, normal_user, role, menu_factory):
         """正向对照：调用者自身持有全量数据权限（table=*）时指派正常生效。"""
-        grant_menu(role, menu_factory, self.EMPOWER_PATH, "POST")
+        grant_menu(role, menu_factory, self.EMPOWER_PATH, "POST", name="empower:SystemUser")
         normal_user.rules.add(self._all_rule())
         target = make_owner_permission("own-book", "demo.book", "admin")
         api_client.force_authenticate(user=normal_user)
@@ -437,7 +437,7 @@ class TestEmpowerEmptyClearGuard:
     EMPOWER_PATH = r"api/identity/user/(?P<pk>[^/.]+)/empower$"
 
     def test_empty_clear_rejected_without_scope(self, api_client, normal_user, role, menu_factory):
-        grant_menu(role, menu_factory, self.EMPOWER_PATH, "POST")
+        grant_menu(role, menu_factory, self.EMPOWER_PATH, "POST", name="empower:SystemUser")
         keep = make_owner_permission("keep-own", "demo.book", "admin")
         normal_user.rules.add(keep)
         api_client.force_authenticate(user=normal_user)

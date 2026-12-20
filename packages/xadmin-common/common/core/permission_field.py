@@ -33,6 +33,8 @@ __all__ = (
     "get_user_field_queryset",
     "get_user_field_queryset_for_menus",
     "get_user_menu_queryset",
+    "get_user_readonly_field_queryset",
+    "get_user_readonly_fields_for_menus",
     "get_user_menu_queryset_from",
     "role_dept_q",
     "user_permission_bundle",
@@ -93,11 +95,13 @@ def build_user_permission_bundle(user_obj: Any) -> dict[str, Any]:
         {
           "menus":  {请求方法: {path: [(菜单主键, 权限码, 绑定模型)]}},
           "fields": {权限点主键: {模型标签: {字段名}}},
+          "readonly_fields": {权限点主键: {模型标签: {字段名}}},
           "index":  {权限点主键: 权限码},
         }
 
     - ``menus`` 与历史 ``get_user_permission_menus`` 的单方法输出同形，这里一次取齐全部方法；
     - ``fields`` 是该用户（直挂角色 ∪ 部门挂角色）的全部字段白名单，按权限点主键分组；
+    - ``readonly_fields`` 是同口径的只读字段集合（与 ``fields`` 取交集后仅保留可见字段）；
     - ``index`` 供数据范围解析按权限点主键直接拿到权限码，不必回表查菜单名。
     """
     roles = list(user_obj.roles.all())
@@ -128,6 +132,7 @@ def build_user_permission_bundle(user_obj: Any) -> dict[str, Any]:
         }
     q, has_q = _role_dept_q(roles, dept, "role")
     field_rows: dict[str, dict[str, set[str]]] = defaultdict(lambda: defaultdict(set))
+    readonly_rows: dict[str, dict[str, set[str]]] = {}
     if has_q:
         # 用户查询用户权限，无需使用权限过滤
         # 空白名单的授权行（字段被全部移除）不产出条目：不排除会得到 {None: {None}}
@@ -137,9 +142,22 @@ def build_user_permission_bundle(user_obj: Any) -> dict[str, Any]:
             .distinct()
         ):
             field_rows[str(menu_id)][parent_name].add(field_name)
+        # 只读字段只在可见白名单内生效（readonly ∩ field），白名单外的只读记录不产出噪声
+        for menu_id, parent_name, field_name in (
+            FieldPermission.objects.filter(q, field__isnull=False, readonly_field__isnull=False)
+            .values_list("menu_id", "readonly_field__parent__name", "readonly_field__name")
+            .distinct()
+        ):
+            menu_key = str(menu_id)
+            if field_name in field_rows.get(menu_key, {}).get(parent_name, ()):
+                readonly_rows.setdefault(menu_key, {}).setdefault(parent_name, set()).add(field_name)
     return {
         "menus": menus,
         "fields": {menu_id: dict(models) for menu_id, models in field_rows.items()},
+        "readonly_fields": {
+            menu_id: {parent_name: set(field_names) for parent_name, field_names in models.items()}
+            for menu_id, models in readonly_rows.items()
+        },
         "index": index,
     }
 
@@ -199,6 +217,26 @@ def get_user_field_queryset_for_menus(user_obj: Any, menus: Any) -> Any:
     bundle_fields = user_permission_bundle(user_obj)["fields"]
     for menu in menus:
         for parent_name, field_names in bundle_fields.get(_menu_key(menu), {}).items():
+            merged[parent_name].update(field_names)
+    return dict(merged)
+
+
+def get_user_readonly_field_queryset(user_obj: Any, menu: Any) -> dict[str, set[str]]:
+    """单个权限点的只读字段集合：``{模型标签: {字段名}}``（已与可见白名单取交集）。"""
+    return {
+        parent_name: set(field_names)
+        for parent_name, field_names in user_permission_bundle(user_obj)["readonly_fields"]
+        .get(_menu_key(menu), {})
+        .items()
+    }
+
+
+def get_user_readonly_fields_for_menus(user_obj: Any, menus: Any) -> dict[str, set[str]]:
+    """同端点多个权限点的只读字段并集（按模型标签聚合，与可见白名单同源取并集）。"""
+    merged: dict[str, set[str]] = defaultdict(set)
+    bundle_readonly = user_permission_bundle(user_obj)["readonly_fields"]
+    for menu in menus:
+        for parent_name, field_names in bundle_readonly.get(_menu_key(menu), {}).items():
             merged[parent_name].update(field_names)
     return dict(merged)
 

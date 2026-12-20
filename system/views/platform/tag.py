@@ -87,6 +87,19 @@ class TagViewSet(
     ordering = ["name"]
     ordering_fields = ["name", "created_time", "updated_time"]
     select_related_fields = ("creator",)
+    # 声明式权限码：覆盖本视图有独立权限点的全部 action（以 system/seeds/menu.json 为准）；
+    # update（PUT）无独立权限码，不写入声明，继续走 URL 权限点匹配轨道
+    permission_map: dict[str, str | tuple[str, ...]] = {
+        "list": "list:Tag",
+        "retrieve": "retrieve:Tag",
+        "create": "create:Tag",
+        "partial_update": "partialUpdate:Tag",
+        "destroy": "destroy:Tag",
+        "resources": "resources:Tag",
+        "objects": "objects:Tag",
+        "assign": "assign:Tag",
+        "batch_assign": "batchAssign:Tag",
+    }
 
     def perform_create(self, serializer: Any) -> Any:
         instance = super().perform_create(serializer)

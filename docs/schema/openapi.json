@@ -1122,7 +1122,7 @@
           "status": {
             "allOf": [
               {
-                "$ref": "#/components/schemas/ApprovalInstanceStatusEnum"
+                "$ref": "#/components/schemas/StatusC03Enum"
               }
             ],
             "readOnly": true
@@ -1162,16 +1162,6 @@
           "updated_time"
         ],
         "type": "object"
-      },
-      "ApprovalInstanceStatusEnum": {
-        "description": "* `PENDING` - 待审批\n* `APPROVED` - 已通过\n* `REJECTED` - 已驳回\n* `CANCELLED` - 已撤回",
-        "enum": [
-          "PENDING",
-          "APPROVED",
-          "REJECTED",
-          "CANCELLED"
-        ],
-        "type": "string"
       },
       "ApprovalRequest": {
         "properties": {
@@ -3404,7 +3394,15 @@
         "type": "object"
       },
       "CategoryEnum": {
-        "enum": []
+        "description": "* `image` - 图片\n* `document` - 文档\n* `video` - 视频\n* `archive` - 压缩包\n* `other` - 其他",
+        "enum": [
+          "image",
+          "document",
+          "video",
+          "archive",
+          "other"
+        ],
+        "type": "string"
       },
       "ChangePassword": {
         "description": "改密载荷：字段少而语义特殊，改动前先读本说明。\n\n字段面只有 ``old_password`` + ``sure_password``：后者即**新密码**——前端表单的\n「新密码 / 确认密码」两栏在提交层只发一栏（确认栏仅用于本地一致性比对），\n后端字段名沿用了表单里的「确认」语义；改名会同时触碰两端契约，保持现状并以\n本说明消歧。",
@@ -4051,6 +4049,25 @@
             "title": "主键ID",
             "type": "string"
           },
+          "roles": {
+            "items": {
+              "properties": {
+                "code": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "pk": {
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "readOnly": true,
+            "title": "角色",
+            "type": "array"
+          },
           "rule_count": {
             "description": "规则数",
             "readOnly": true
@@ -4068,6 +4085,7 @@
           "dept_count",
           "menu_count",
           "name",
+          "roles",
           "rule_count",
           "rules",
           "user_count"
@@ -5047,7 +5065,7 @@
           "status": {
             "allOf": [
               {
-                "$ref": "#/components/schemas/Status8dcEnum"
+                "$ref": "#/components/schemas/ExportRecordStatusEnum"
               }
             ],
             "readOnly": true
@@ -5078,6 +5096,17 @@
           "updated_time"
         ],
         "type": "object"
+      },
+      "ExportRecordStatusEnum": {
+        "description": "* `PENDING` - 等待中\n* `RUNNING` - 导出中\n* `SUCCESS` - 成功\n* `FAILURE` - 失败\n* `REVOKED` - 已撤回",
+        "enum": [
+          "PENDING",
+          "RUNNING",
+          "SUCCESS",
+          "FAILURE",
+          "REVOKED"
+        ],
+        "type": "string"
       },
       "FormDataDetail": {
         "description": "表单数据（管理端）详情：列表口径 + schema 快照 / 审批轨迹 / 流程实例号。",
@@ -5251,7 +5280,7 @@
         "type": "object"
       },
       "GenderEnum": {
-        "description": "* `0` - 未知\n* `1` - 男性\n* `2` - 女性",
+        "description": "* `0` - 未知\n* `1` - 男\n* `2` - 女",
         "enum": [
           0,
           1,
@@ -5437,7 +5466,7 @@
           "status": {
             "allOf": [
               {
-                "$ref": "#/components/schemas/Status8dcEnum"
+                "$ref": "#/components/schemas/ImportRecordStatusEnum"
               }
             ],
             "readOnly": true
@@ -5482,6 +5511,17 @@
           "updated_time"
         ],
         "type": "object"
+      },
+      "ImportRecordStatusEnum": {
+        "description": "* `PENDING` - 等待中\n* `RUNNING` - 导入中\n* `SUCCESS` - 成功\n* `FAILURE` - 失败\n* `REVOKED` - 已撤回",
+        "enum": [
+          "PENDING",
+          "RUNNING",
+          "SUCCESS",
+          "FAILURE",
+          "REVOKED"
+        ],
+        "type": "string"
       },
       "ImportTemplate": {
         "description": "导入列映射模板：mapping/options 形态清洗 + 共享模板仅超管可维护。\n\n``mapping`` 的目标字段合法性不在此处校验：字段随目标模型而定，解释权在\n导入链路的 ``packages/xadmin-common/common/core/import_mapping.build_field_index``（未知目标按未匹配处理）。",
@@ -5874,7 +5914,7 @@
         "type": "object"
       },
       "LeaveStatusEnum": {
-        "description": "* `DRAFT` - 草稿\n* `PENDING` - 待审批\n* `APPROVED` - 已通过\n* `REJECTED` - 已驳回\n* `CANCELLED` - 已撤回",
+        "description": "* `DRAFT` - 草稿\n* `PENDING` - 审批中\n* `APPROVED` - 已通过\n* `REJECTED` - 已驳回\n* `CANCELLED` - 已撤回",
         "enum": [
           "DRAFT",
           "PENDING",
@@ -5938,6 +5978,12 @@
             "readOnly": true,
             "type": "array"
           },
+          "field_readonly": {
+            "default": [],
+            "items": {},
+            "readOnly": true,
+            "type": "array"
+          },
           "fields": {
             "additionalProperties": {},
             "title": "字段",
@@ -5964,6 +6010,34 @@
             "title": "主键ID",
             "type": "string"
           },
+          "readonly_fields": {
+            "additionalProperties": {},
+            "title": "只读字段集合",
+            "type": "object",
+            "writeOnly": true
+          },
+          "rules": {
+            "items": {
+              "properties": {
+                "get_mode_type_display": {
+                  "description": "get_mode_type_display field",
+                  "type": "string"
+                },
+                "name": {
+                  "description": "name field",
+                  "type": "string"
+                },
+                "pk": {
+                  "description": "pk field",
+                  "type": "string"
+                }
+              },
+              "title": "数据权限",
+              "type": "object"
+            },
+            "title": "数据权限",
+            "type": "array"
+          },
           "updated_time": {
             "format": "date-time",
             "nullable": true,
@@ -5983,6 +6057,7 @@
           "deleted_at",
           "description",
           "field",
+          "field_readonly",
           "is_active",
           "menu",
           "name",
@@ -10864,6 +10939,25 @@
             "title": "主键ID",
             "type": "string"
           },
+          "roles": {
+            "items": {
+              "properties": {
+                "code": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "pk": {
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "readOnly": true,
+            "title": "角色",
+            "type": "array"
+          },
           "rule_count": {
             "description": "规则数",
             "readOnly": true
@@ -12906,6 +13000,13 @@
             "title": "字段",
             "type": "object"
           },
+          "field_readonly": {
+            "additionalProperties": {},
+            "description": "只读字段回显：``{menuPk: [fieldPk]}``，仅输出非空项（只读与可见白名单取交集）。",
+            "readOnly": true,
+            "title": "只读字段集合",
+            "type": "object"
+          },
           "fields": {
             "additionalProperties": {},
             "title": "字段",
@@ -12945,6 +13046,34 @@
             "readOnly": true,
             "title": "主键ID",
             "type": "string"
+          },
+          "readonly_fields": {
+            "additionalProperties": {},
+            "title": "只读字段集合",
+            "type": "object",
+            "writeOnly": true
+          },
+          "rules": {
+            "items": {
+              "properties": {
+                "get_mode_type_display": {
+                  "description": "get_mode_type_display field",
+                  "type": "string"
+                },
+                "name": {
+                  "description": "name field",
+                  "type": "string"
+                },
+                "pk": {
+                  "description": "pk field",
+                  "type": "string"
+                }
+              },
+              "title": "数据权限",
+              "type": "object"
+            },
+            "title": "数据权限",
+            "type": "array"
           },
           "updated_time": {
             "format": "date-time",
@@ -14354,7 +14483,6 @@
             "type": "string"
           },
           "category": {
-            "description": "",
             "nullable": true,
             "oneOf": [
               {
@@ -15692,6 +15820,13 @@
             "title": "字段",
             "type": "object"
           },
+          "field_readonly": {
+            "additionalProperties": {},
+            "description": "只读字段回显：``{menuPk: [fieldPk]}``，仅输出非空项（只读与可见白名单取交集）。",
+            "readOnly": true,
+            "title": "只读字段集合",
+            "type": "object"
+          },
           "fields": {
             "additionalProperties": {},
             "title": "字段",
@@ -15732,6 +15867,34 @@
             "title": "主键ID",
             "type": "string"
           },
+          "readonly_fields": {
+            "additionalProperties": {},
+            "title": "只读字段集合",
+            "type": "object",
+            "writeOnly": true
+          },
+          "rules": {
+            "items": {
+              "properties": {
+                "get_mode_type_display": {
+                  "description": "get_mode_type_display field",
+                  "type": "string"
+                },
+                "name": {
+                  "description": "name field",
+                  "type": "string"
+                },
+                "pk": {
+                  "description": "pk field",
+                  "type": "string"
+                }
+              },
+              "title": "数据权限",
+              "type": "object"
+            },
+            "title": "数据权限",
+            "type": "array"
+          },
           "updated_time": {
             "format": "date-time",
             "nullable": true,
@@ -15749,6 +15912,7 @@
           "builtin",
           "code",
           "field",
+          "field_readonly",
           "name",
           "pk",
           "updated_time",
@@ -17661,17 +17825,6 @@
         ],
         "type": "object"
       },
-      "Status8dcEnum": {
-        "description": "* `PENDING` - 等待中\n* `RUNNING` - 运行中\n* `SUCCESS` - 成功\n* `FAILURE` - 失败\n* `REVOKED` - 已撤回",
-        "enum": [
-          "PENDING",
-          "RUNNING",
-          "SUCCESS",
-          "FAILURE",
-          "REVOKED"
-        ],
-        "type": "string"
-      },
       "StatusC03Enum": {
         "description": "* `PENDING` - 待审批\n* `APPROVED` - 已通过\n* `REJECTED` - 已驳回\n* `EXPIRED` - 已过期\n* `CANCELLED` - 已撤回\n* `FAILED` - 校验失败",
         "enum": [
@@ -18021,7 +18174,7 @@
         "type": "object"
       },
       "TaskExecutionStatusEnum": {
-        "description": "* `PENDING` - 等待中\n* `RUNNING` - 运行中\n* `SUCCESS` - 成功\n* `FAILURE` - 失败\n* `REVOKED` - 已撤销",
+        "description": "* `PENDING` - 等待中\n* `RUNNING` - 执行中\n* `SUCCESS` - 成功\n* `FAILURE` - 失败\n* `REVOKED` - 已撤销",
         "enum": [
           "PENDING",
           "RUNNING",
@@ -18069,7 +18222,6 @@
             "type": "string"
           },
           "category": {
-            "description": "",
             "nullable": true,
             "oneOf": [
               {
@@ -52344,6 +52496,428 @@
                     "code": {
                       "type": "number"
                     },
+                    "data": {
+                      "description": "部门授权预览载荷",
+                      "properties": {
+                        "data_permissions": {
+                          "description": "部门维度数据权限",
+                          "properties": {
+                            "enabled": {
+                              "description": "数据权限总开关",
+                              "type": "boolean"
+                            },
+                            "has_any_grant": {
+                              "description": "是否存在部门绑定的启用数据权限",
+                              "type": "boolean"
+                            },
+                            "rules": {
+                              "description": "部门绑定的启用数据权限（主语为部门成员）",
+                              "items": {
+                                "description": "解码后的数据权限授权组",
+                                "properties": {
+                                  "is_active": {
+                                    "description": "是否启用",
+                                    "type": "boolean"
+                                  },
+                                  "menu_scoped": {
+                                    "description": "是否绑定菜单（仅对应菜单上下文生效）",
+                                    "type": "boolean"
+                                  },
+                                  "menus": {
+                                    "description": "绑定菜单列表",
+                                    "items": {
+                                      "description": "菜单引用",
+                                      "properties": {
+                                        "pk": {
+                                          "description": "菜单主键",
+                                          "type": "string"
+                                        },
+                                        "title": {
+                                          "description": "菜单标题",
+                                          "nullable": true,
+                                          "type": "string"
+                                        }
+                                      },
+                                      "type": "object"
+                                    },
+                                    "type": "array"
+                                  },
+                                  "mode_type": {
+                                    "description": "规则组合模式：0 或模式 / 1 且模式",
+                                    "type": "integer"
+                                  },
+                                  "name": {
+                                    "description": "数据权限名称",
+                                    "type": "string"
+                                  },
+                                  "pk": {
+                                    "description": "数据权限主键",
+                                    "type": "string"
+                                  },
+                                  "rule_text": {
+                                    "description": "模式与规则的总述文案",
+                                    "type": "string"
+                                  },
+                                  "rules": {
+                                    "description": "解码后的规则列表",
+                                    "items": {
+                                      "description": "解码后的数据权限规则",
+                                      "properties": {
+                                        "exclude": {
+                                          "description": "是否排除（取反）",
+                                          "type": "boolean"
+                                        },
+                                        "field": {
+                                          "description": "规则字段名（* 表示全部字段）",
+                                          "nullable": true,
+                                          "type": "string"
+                                        },
+                                        "field_label": {
+                                          "description": "字段中文名（未注册回退原值）",
+                                          "type": "string"
+                                        },
+                                        "match": {
+                                          "description": "匹配符（缺省 exact）",
+                                          "type": "string"
+                                        },
+                                        "match_text": {
+                                          "description": "匹配符中文文案",
+                                          "type": "string"
+                                        },
+                                        "table": {
+                                          "description": "规则表标识（模型 label_lower，* 表示全部表）",
+                                          "nullable": true,
+                                          "type": "string"
+                                        },
+                                        "table_label": {
+                                          "description": "表中文名（未注册回退原值）",
+                                          "type": "string"
+                                        },
+                                        "type": {
+                                          "description": "规则类型码（如 value.user.id）",
+                                          "nullable": true,
+                                          "type": "string"
+                                        },
+                                        "type_text": {
+                                          "description": "规则类型中文文案",
+                                          "type": "string"
+                                        },
+                                        "value": {
+                                          "description": "规则原始值（任意 JSON：字符串/数组/对象/数字/布尔/null）"
+                                        },
+                                        "value_text": {
+                                          "description": "规则值解码后的可读文案",
+                                          "type": "string"
+                                        }
+                                      },
+                                      "type": "object"
+                                    },
+                                    "type": "array"
+                                  }
+                                },
+                                "type": "object"
+                              },
+                              "type": "array"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "dept": {
+                          "description": "部门信息",
+                          "properties": {
+                            "active_child_count": {
+                              "description": "启用的直属子部门数量",
+                              "type": "integer"
+                            },
+                            "child_count": {
+                              "description": "直属子部门数量",
+                              "type": "integer"
+                            },
+                            "code": {
+                              "description": "部门编码",
+                              "type": "string"
+                            },
+                            "is_active": {
+                              "description": "是否启用",
+                              "type": "boolean"
+                            },
+                            "leader": {
+                              "description": "部门主管，未指定时为 null",
+                              "nullable": true,
+                              "properties": {
+                                "nickname": {
+                                  "description": "昵称",
+                                  "type": "string"
+                                },
+                                "pk": {
+                                  "description": "用户主键",
+                                  "type": "string"
+                                },
+                                "username": {
+                                  "description": "用户名",
+                                  "type": "string"
+                                }
+                              },
+                              "type": "object"
+                            },
+                            "name": {
+                              "description": "部门名称",
+                              "type": "string"
+                            },
+                            "parent": {
+                              "description": "上级部门，无上级时为 null",
+                              "nullable": true,
+                              "properties": {
+                                "name": {
+                                  "description": "名称",
+                                  "type": "string"
+                                },
+                                "pk": {
+                                  "description": "主键",
+                                  "type": "string"
+                                }
+                              },
+                              "type": "object"
+                            },
+                            "pk": {
+                              "description": "部门主键",
+                              "type": "string"
+                            },
+                            "rank": {
+                              "description": "排序号",
+                              "type": "integer"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "field_permission_enabled": {
+                          "description": "字段权限总开关",
+                          "type": "boolean"
+                        },
+                        "field_permissions": {
+                          "description": "部门挂载角色的字段权限分组",
+                          "items": {
+                            "description": "字段权限分组",
+                            "properties": {
+                              "menu": {
+                                "description": "菜单引用",
+                                "properties": {
+                                  "pk": {
+                                    "description": "菜单主键",
+                                    "type": "string"
+                                  },
+                                  "title": {
+                                    "description": "菜单标题",
+                                    "nullable": true,
+                                    "type": "string"
+                                  }
+                                },
+                                "type": "object"
+                              },
+                              "models": {
+                                "description": "按模型分组的字段权限",
+                                "items": {
+                                  "description": "按模型分组的字段权限",
+                                  "properties": {
+                                    "field_labels": {
+                                      "description": "与 fields 同序的字段中文名",
+                                      "items": {
+                                        "type": "string"
+                                      },
+                                      "type": "array"
+                                    },
+                                    "fields": {
+                                      "description": "字段权限可见白名单（字段名）",
+                                      "items": {
+                                        "type": "string"
+                                      },
+                                      "type": "array"
+                                    },
+                                    "model": {
+                                      "description": "模型标识（app_label.model_name）",
+                                      "type": "string"
+                                    },
+                                    "model_label": {
+                                      "description": "模型中文名",
+                                      "type": "string"
+                                    },
+                                    "readonly_fields": {
+                                      "description": "只读字段名列表（fields 的子集，顺序跟随 fields）",
+                                      "items": {
+                                        "type": "string"
+                                      },
+                                      "type": "array"
+                                    }
+                                  },
+                                  "type": "object"
+                                },
+                                "type": "array"
+                              },
+                              "role": {
+                                "description": "角色引用",
+                                "properties": {
+                                  "code": {
+                                    "description": "角色编码",
+                                    "type": "string"
+                                  },
+                                  "name": {
+                                    "description": "角色名",
+                                    "type": "string"
+                                  },
+                                  "pk": {
+                                    "description": "角色主键",
+                                    "type": "string"
+                                  }
+                                },
+                                "type": "object"
+                              }
+                            },
+                            "type": "object"
+                          },
+                          "type": "array"
+                        },
+                        "menu_tree": {
+                          "description": "部门挂载角色可见的页面菜单树",
+                          "items": {
+                            "description": "页面菜单树节点",
+                            "properties": {
+                              "children": {
+                                "description": "子节点列表（同节点结构，递归；仅存在子节点时出现）",
+                                "items": {
+                                  "additionalProperties": {},
+                                  "type": "object"
+                                },
+                                "type": "array"
+                              },
+                              "count": {
+                                "description": "直接子节点数（仅存在子节点时出现）",
+                                "type": "integer"
+                              },
+                              "menu_type": {
+                                "description": "菜单类型：0 目录 / 1 菜单 / 2 权限点",
+                                "type": "integer"
+                              },
+                              "name": {
+                                "description": "组件名或权限码",
+                                "type": "string"
+                              },
+                              "parent": {
+                                "description": "父节点引用，根节点为 null",
+                                "nullable": true,
+                                "properties": {
+                                  "name": {
+                                    "description": "名称",
+                                    "type": "string"
+                                  },
+                                  "pk": {
+                                    "description": "主键",
+                                    "type": "string"
+                                  }
+                                },
+                                "type": "object"
+                              },
+                              "path": {
+                                "description": "路由路径或 API 路径",
+                                "type": "string"
+                              },
+                              "pk": {
+                                "description": "菜单主键",
+                                "type": "string"
+                              },
+                              "rank": {
+                                "description": "排序号",
+                                "type": "integer"
+                              },
+                              "title": {
+                                "description": "菜单标题（无 meta 标题时回退 name）",
+                                "nullable": true,
+                                "type": "string"
+                              }
+                            },
+                            "type": "object"
+                          },
+                          "type": "array"
+                        },
+                        "notes": {
+                          "description": "固定说明文案",
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "roles": {
+                          "description": "部门挂载角色列表",
+                          "items": {
+                            "description": "角色引用",
+                            "properties": {
+                              "code": {
+                                "description": "角色编码",
+                                "type": "string"
+                              },
+                              "is_active": {
+                                "description": "是否启用",
+                                "type": "boolean"
+                              },
+                              "name": {
+                                "description": "角色名",
+                                "type": "string"
+                              },
+                              "pk": {
+                                "description": "角色主键",
+                                "type": "string"
+                              }
+                            },
+                            "type": "object"
+                          },
+                          "type": "array"
+                        },
+                        "users": {
+                          "description": "持有用户采样",
+                          "properties": {
+                            "list": {
+                              "description": "成员样本列表",
+                              "items": {
+                                "description": "部门直属成员样本",
+                                "properties": {
+                                  "is_active": {
+                                    "description": "是否启用",
+                                    "type": "boolean"
+                                  },
+                                  "nickname": {
+                                    "description": "昵称",
+                                    "type": "string"
+                                  },
+                                  "pk": {
+                                    "description": "用户主键",
+                                    "type": "string"
+                                  },
+                                  "username": {
+                                    "description": "用户名",
+                                    "type": "string"
+                                  }
+                                },
+                                "type": "object"
+                              },
+                              "type": "array"
+                            },
+                            "sample_limit": {
+                              "description": "采样上限",
+                              "type": "integer"
+                            },
+                            "total": {
+                              "description": "可见成员总数",
+                              "type": "integer"
+                            },
+                            "truncated": {
+                              "description": "采样是否被截断",
+                              "type": "boolean"
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    },
                     "detail": {
                       "type": "string"
                     },
@@ -58111,6 +58685,123 @@
                     "code": {
                       "type": "number"
                     },
+                    "data": {
+                      "description": "岗位预览载荷",
+                      "properties": {
+                        "notes": {
+                          "description": "固定说明文案",
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "post": {
+                          "description": "岗位信息",
+                          "properties": {
+                            "code": {
+                              "description": "岗位编码",
+                              "type": "string"
+                            },
+                            "dept": {
+                              "description": "所属部门，未绑定部门时为 null",
+                              "nullable": true,
+                              "properties": {
+                                "name": {
+                                  "description": "名称",
+                                  "type": "string"
+                                },
+                                "pk": {
+                                  "description": "主键",
+                                  "type": "string"
+                                }
+                              },
+                              "type": "object"
+                            },
+                            "description": {
+                              "description": "岗位描述，缺省为空字符串",
+                              "type": "string"
+                            },
+                            "is_active": {
+                              "description": "是否启用",
+                              "type": "boolean"
+                            },
+                            "name": {
+                              "description": "岗位名称",
+                              "type": "string"
+                            },
+                            "pk": {
+                              "description": "岗位主键",
+                              "type": "string"
+                            },
+                            "rank": {
+                              "description": "排序号",
+                              "type": "integer"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "users": {
+                          "description": "持有用户采样",
+                          "properties": {
+                            "list": {
+                              "description": "成员样本列表",
+                              "items": {
+                                "description": "持有该岗位的用户样本",
+                                "properties": {
+                                  "dept": {
+                                    "description": "所属部门，未绑定部门时为 null",
+                                    "nullable": true,
+                                    "properties": {
+                                      "name": {
+                                        "description": "名称",
+                                        "type": "string"
+                                      },
+                                      "pk": {
+                                        "description": "主键",
+                                        "type": "string"
+                                      }
+                                    },
+                                    "type": "object"
+                                  },
+                                  "is_active": {
+                                    "description": "是否启用",
+                                    "type": "boolean"
+                                  },
+                                  "nickname": {
+                                    "description": "昵称",
+                                    "type": "string"
+                                  },
+                                  "pk": {
+                                    "description": "用户主键",
+                                    "type": "string"
+                                  },
+                                  "username": {
+                                    "description": "用户名",
+                                    "type": "string"
+                                  }
+                                },
+                                "type": "object"
+                              },
+                              "type": "array"
+                            },
+                            "sample_limit": {
+                              "description": "采样上限",
+                              "type": "integer"
+                            },
+                            "total": {
+                              "description": "可见成员总数",
+                              "type": "integer"
+                            },
+                            "truncated": {
+                              "description": "采样是否被截断",
+                              "type": "boolean"
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    },
                     "detail": {
                       "type": "string"
                     },
@@ -59982,6 +60673,328 @@
                   "properties": {
                     "code": {
                       "type": "number"
+                    },
+                    "data": {
+                      "description": "角色授权预览载荷",
+                      "properties": {
+                        "data_permissions": {
+                          "description": "角色绑定的启用数据权限（主语为角色成员）",
+                          "items": {
+                            "description": "解码后的数据权限授权组",
+                            "properties": {
+                              "is_active": {
+                                "description": "是否启用",
+                                "type": "boolean"
+                              },
+                              "menu_scoped": {
+                                "description": "是否绑定菜单（仅对应菜单上下文生效）",
+                                "type": "boolean"
+                              },
+                              "menus": {
+                                "description": "绑定菜单列表",
+                                "items": {
+                                  "description": "菜单引用",
+                                  "properties": {
+                                    "pk": {
+                                      "description": "菜单主键",
+                                      "type": "string"
+                                    },
+                                    "title": {
+                                      "description": "菜单标题",
+                                      "nullable": true,
+                                      "type": "string"
+                                    }
+                                  },
+                                  "type": "object"
+                                },
+                                "type": "array"
+                              },
+                              "mode_type": {
+                                "description": "规则组合模式：0 或模式 / 1 且模式",
+                                "type": "integer"
+                              },
+                              "name": {
+                                "description": "数据权限名称",
+                                "type": "string"
+                              },
+                              "pk": {
+                                "description": "数据权限主键",
+                                "type": "string"
+                              },
+                              "rule_text": {
+                                "description": "模式与规则的总述文案",
+                                "type": "string"
+                              },
+                              "rules": {
+                                "description": "解码后的规则列表",
+                                "items": {
+                                  "description": "解码后的数据权限规则",
+                                  "properties": {
+                                    "exclude": {
+                                      "description": "是否排除（取反）",
+                                      "type": "boolean"
+                                    },
+                                    "field": {
+                                      "description": "规则字段名（* 表示全部字段）",
+                                      "nullable": true,
+                                      "type": "string"
+                                    },
+                                    "field_label": {
+                                      "description": "字段中文名（未注册回退原值）",
+                                      "type": "string"
+                                    },
+                                    "match": {
+                                      "description": "匹配符（缺省 exact）",
+                                      "type": "string"
+                                    },
+                                    "match_text": {
+                                      "description": "匹配符中文文案",
+                                      "type": "string"
+                                    },
+                                    "table": {
+                                      "description": "规则表标识（模型 label_lower，* 表示全部表）",
+                                      "nullable": true,
+                                      "type": "string"
+                                    },
+                                    "table_label": {
+                                      "description": "表中文名（未注册回退原值）",
+                                      "type": "string"
+                                    },
+                                    "type": {
+                                      "description": "规则类型码（如 value.user.id）",
+                                      "nullable": true,
+                                      "type": "string"
+                                    },
+                                    "type_text": {
+                                      "description": "规则类型中文文案",
+                                      "type": "string"
+                                    },
+                                    "value": {
+                                      "description": "规则原始值（任意 JSON：字符串/数组/对象/数字/布尔/null）"
+                                    },
+                                    "value_text": {
+                                      "description": "规则值解码后的可读文案",
+                                      "type": "string"
+                                    }
+                                  },
+                                  "type": "object"
+                                },
+                                "type": "array"
+                              }
+                            },
+                            "type": "object"
+                          },
+                          "type": "array"
+                        },
+                        "field_permissions": {
+                          "description": "角色的字段权限分组",
+                          "items": {
+                            "description": "字段权限分组",
+                            "properties": {
+                              "menu": {
+                                "description": "菜单引用",
+                                "properties": {
+                                  "pk": {
+                                    "description": "菜单主键",
+                                    "type": "string"
+                                  },
+                                  "title": {
+                                    "description": "菜单标题",
+                                    "nullable": true,
+                                    "type": "string"
+                                  }
+                                },
+                                "type": "object"
+                              },
+                              "models": {
+                                "description": "按模型分组的字段权限",
+                                "items": {
+                                  "description": "按模型分组的字段权限",
+                                  "properties": {
+                                    "field_labels": {
+                                      "description": "与 fields 同序的字段中文名",
+                                      "items": {
+                                        "type": "string"
+                                      },
+                                      "type": "array"
+                                    },
+                                    "fields": {
+                                      "description": "字段权限可见白名单（字段名）",
+                                      "items": {
+                                        "type": "string"
+                                      },
+                                      "type": "array"
+                                    },
+                                    "model": {
+                                      "description": "模型标识（app_label.model_name）",
+                                      "type": "string"
+                                    },
+                                    "model_label": {
+                                      "description": "模型中文名",
+                                      "type": "string"
+                                    },
+                                    "readonly_fields": {
+                                      "description": "只读字段名列表（fields 的子集，顺序跟随 fields）",
+                                      "items": {
+                                        "type": "string"
+                                      },
+                                      "type": "array"
+                                    }
+                                  },
+                                  "type": "object"
+                                },
+                                "type": "array"
+                              }
+                            },
+                            "type": "object"
+                          },
+                          "type": "array"
+                        },
+                        "menu_tree": {
+                          "description": "角色授权菜单树",
+                          "items": {
+                            "description": "页面菜单树节点",
+                            "properties": {
+                              "children": {
+                                "description": "子节点列表（同节点结构，递归；仅存在子节点时出现）",
+                                "items": {
+                                  "additionalProperties": {},
+                                  "type": "object"
+                                },
+                                "type": "array"
+                              },
+                              "count": {
+                                "description": "直接子节点数（仅存在子节点时出现）",
+                                "type": "integer"
+                              },
+                              "menu_type": {
+                                "description": "菜单类型：0 目录 / 1 菜单 / 2 权限点",
+                                "type": "integer"
+                              },
+                              "name": {
+                                "description": "组件名或权限码",
+                                "type": "string"
+                              },
+                              "parent": {
+                                "description": "父节点引用，根节点为 null",
+                                "nullable": true,
+                                "properties": {
+                                  "name": {
+                                    "description": "名称",
+                                    "type": "string"
+                                  },
+                                  "pk": {
+                                    "description": "主键",
+                                    "type": "string"
+                                  }
+                                },
+                                "type": "object"
+                              },
+                              "path": {
+                                "description": "路由路径或 API 路径",
+                                "type": "string"
+                              },
+                              "pk": {
+                                "description": "菜单主键",
+                                "type": "string"
+                              },
+                              "rank": {
+                                "description": "排序号",
+                                "type": "integer"
+                              },
+                              "title": {
+                                "description": "菜单标题（无 meta 标题时回退 name）",
+                                "nullable": true,
+                                "type": "string"
+                              }
+                            },
+                            "type": "object"
+                          },
+                          "type": "array"
+                        },
+                        "role": {
+                          "description": "角色引用",
+                          "properties": {
+                            "code": {
+                              "description": "角色编码",
+                              "type": "string"
+                            },
+                            "is_active": {
+                              "description": "是否启用",
+                              "type": "boolean"
+                            },
+                            "name": {
+                              "description": "角色名",
+                              "type": "string"
+                            },
+                            "pk": {
+                              "description": "角色主键",
+                              "type": "string"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "users": {
+                          "description": "持有用户采样",
+                          "properties": {
+                            "list": {
+                              "description": "成员样本列表",
+                              "items": {
+                                "description": "持有该角色的用户样本",
+                                "properties": {
+                                  "dept": {
+                                    "description": "所属部门，未绑定部门时为 null",
+                                    "nullable": true,
+                                    "properties": {
+                                      "name": {
+                                        "description": "名称",
+                                        "type": "string"
+                                      },
+                                      "pk": {
+                                        "description": "主键",
+                                        "type": "string"
+                                      }
+                                    },
+                                    "type": "object"
+                                  },
+                                  "is_active": {
+                                    "description": "是否启用",
+                                    "type": "boolean"
+                                  },
+                                  "nickname": {
+                                    "description": "昵称",
+                                    "type": "string"
+                                  },
+                                  "pk": {
+                                    "description": "用户主键",
+                                    "type": "string"
+                                  },
+                                  "username": {
+                                    "description": "用户名",
+                                    "type": "string"
+                                  }
+                                },
+                                "type": "object"
+                              },
+                              "type": "array"
+                            },
+                            "sample_limit": {
+                              "description": "采样上限",
+                              "type": "integer"
+                            },
+                            "total": {
+                              "description": "可见成员总数",
+                              "type": "integer"
+                            },
+                            "truncated": {
+                              "description": "采样是否被截断",
+                              "type": "boolean"
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
                     },
                     "detail": {
                       "type": "string"
@@ -63940,6 +64953,710 @@
                     "code": {
                       "type": "number"
                     },
+                    "data": {
+                      "description": "用户权限预览载荷",
+                      "properties": {
+                        "api_permissions": {
+                          "description": "可见 API 权限码列表",
+                          "items": {
+                            "description": "API 权限码",
+                            "properties": {
+                              "code": {
+                                "description": "权限码（动作:组件名）",
+                                "type": "string"
+                              },
+                              "menu_pk": {
+                                "description": "权限点菜单主键",
+                                "type": "string"
+                              },
+                              "method": {
+                                "description": "HTTP 方法（权限点可为 null）",
+                                "nullable": true,
+                                "type": "string"
+                              },
+                              "path": {
+                                "description": "接口路径（匹配用正则）",
+                                "type": "string"
+                              },
+                              "title": {
+                                "description": "权限点标题",
+                                "nullable": true,
+                                "type": "string"
+                              }
+                            },
+                            "type": "object"
+                          },
+                          "type": "array"
+                        },
+                        "data_permissions": {
+                          "description": "用户数据权限明细",
+                          "properties": {
+                            "dept_chain": {
+                              "description": "部门祖先链逐层分组（自身→上级）",
+                              "items": {
+                                "description": "部门祖先链分组",
+                                "properties": {
+                                  "dept": {
+                                    "description": "{pk, name} 对象引用",
+                                    "properties": {
+                                      "name": {
+                                        "description": "名称",
+                                        "type": "string"
+                                      },
+                                      "pk": {
+                                        "description": "主键",
+                                        "type": "string"
+                                      }
+                                    },
+                                    "type": "object"
+                                  },
+                                  "effective": {
+                                    "description": "该层部门授权是否生效",
+                                    "type": "boolean"
+                                  },
+                                  "is_active": {
+                                    "description": "部门是否启用",
+                                    "type": "boolean"
+                                  },
+                                  "permissions": {
+                                    "description": "该层部门绑定的启用数据权限",
+                                    "items": {
+                                      "description": "解码后的数据权限授权组",
+                                      "properties": {
+                                        "is_active": {
+                                          "description": "是否启用",
+                                          "type": "boolean"
+                                        },
+                                        "menu_scoped": {
+                                          "description": "是否绑定菜单（仅对应菜单上下文生效）",
+                                          "type": "boolean"
+                                        },
+                                        "menus": {
+                                          "description": "绑定菜单列表",
+                                          "items": {
+                                            "description": "菜单引用",
+                                            "properties": {
+                                              "pk": {
+                                                "description": "菜单主键",
+                                                "type": "string"
+                                              },
+                                              "title": {
+                                                "description": "菜单标题",
+                                                "nullable": true,
+                                                "type": "string"
+                                              }
+                                            },
+                                            "type": "object"
+                                          },
+                                          "type": "array"
+                                        },
+                                        "mode_type": {
+                                          "description": "规则组合模式：0 或模式 / 1 且模式",
+                                          "type": "integer"
+                                        },
+                                        "name": {
+                                          "description": "数据权限名称",
+                                          "type": "string"
+                                        },
+                                        "pk": {
+                                          "description": "数据权限主键",
+                                          "type": "string"
+                                        },
+                                        "rule_text": {
+                                          "description": "模式与规则的总述文案",
+                                          "type": "string"
+                                        },
+                                        "rules": {
+                                          "description": "解码后的规则列表",
+                                          "items": {
+                                            "description": "解码后的数据权限规则",
+                                            "properties": {
+                                              "exclude": {
+                                                "description": "是否排除（取反）",
+                                                "type": "boolean"
+                                              },
+                                              "field": {
+                                                "description": "规则字段名（* 表示全部字段）",
+                                                "nullable": true,
+                                                "type": "string"
+                                              },
+                                              "field_label": {
+                                                "description": "字段中文名（未注册回退原值）",
+                                                "type": "string"
+                                              },
+                                              "match": {
+                                                "description": "匹配符（缺省 exact）",
+                                                "type": "string"
+                                              },
+                                              "match_text": {
+                                                "description": "匹配符中文文案",
+                                                "type": "string"
+                                              },
+                                              "table": {
+                                                "description": "规则表标识（模型 label_lower，* 表示全部表）",
+                                                "nullable": true,
+                                                "type": "string"
+                                              },
+                                              "table_label": {
+                                                "description": "表中文名（未注册回退原值）",
+                                                "type": "string"
+                                              },
+                                              "type": {
+                                                "description": "规则类型码（如 value.user.id）",
+                                                "nullable": true,
+                                                "type": "string"
+                                              },
+                                              "type_text": {
+                                                "description": "规则类型中文文案",
+                                                "type": "string"
+                                              },
+                                              "value": {
+                                                "description": "规则原始值（任意 JSON：字符串/数组/对象/数字/布尔/null）"
+                                              },
+                                              "value_text": {
+                                                "description": "规则值解码后的可读文案",
+                                                "type": "string"
+                                              }
+                                            },
+                                            "type": "object"
+                                          },
+                                          "type": "array"
+                                        }
+                                      },
+                                      "type": "object"
+                                    },
+                                    "type": "array"
+                                  },
+                                  "relation": {
+                                    "description": "与用户关系：self 本部门 / ancestor 上级部门",
+                                    "type": "string"
+                                  }
+                                },
+                                "type": "object"
+                              },
+                              "type": "array"
+                            },
+                            "enabled": {
+                              "description": "数据权限总开关",
+                              "type": "boolean"
+                            },
+                            "has_any_grant": {
+                              "description": "是否存在通用生效的数据授权",
+                              "type": "boolean"
+                            },
+                            "personal": {
+                              "description": "个人绑定的启用数据权限",
+                              "items": {
+                                "description": "解码后的数据权限授权组",
+                                "properties": {
+                                  "is_active": {
+                                    "description": "是否启用",
+                                    "type": "boolean"
+                                  },
+                                  "menu_scoped": {
+                                    "description": "是否绑定菜单（仅对应菜单上下文生效）",
+                                    "type": "boolean"
+                                  },
+                                  "menus": {
+                                    "description": "绑定菜单列表",
+                                    "items": {
+                                      "description": "菜单引用",
+                                      "properties": {
+                                        "pk": {
+                                          "description": "菜单主键",
+                                          "type": "string"
+                                        },
+                                        "title": {
+                                          "description": "菜单标题",
+                                          "nullable": true,
+                                          "type": "string"
+                                        }
+                                      },
+                                      "type": "object"
+                                    },
+                                    "type": "array"
+                                  },
+                                  "mode_type": {
+                                    "description": "规则组合模式：0 或模式 / 1 且模式",
+                                    "type": "integer"
+                                  },
+                                  "name": {
+                                    "description": "数据权限名称",
+                                    "type": "string"
+                                  },
+                                  "pk": {
+                                    "description": "数据权限主键",
+                                    "type": "string"
+                                  },
+                                  "rule_text": {
+                                    "description": "模式与规则的总述文案",
+                                    "type": "string"
+                                  },
+                                  "rules": {
+                                    "description": "解码后的规则列表",
+                                    "items": {
+                                      "description": "解码后的数据权限规则",
+                                      "properties": {
+                                        "exclude": {
+                                          "description": "是否排除（取反）",
+                                          "type": "boolean"
+                                        },
+                                        "field": {
+                                          "description": "规则字段名（* 表示全部字段）",
+                                          "nullable": true,
+                                          "type": "string"
+                                        },
+                                        "field_label": {
+                                          "description": "字段中文名（未注册回退原值）",
+                                          "type": "string"
+                                        },
+                                        "match": {
+                                          "description": "匹配符（缺省 exact）",
+                                          "type": "string"
+                                        },
+                                        "match_text": {
+                                          "description": "匹配符中文文案",
+                                          "type": "string"
+                                        },
+                                        "table": {
+                                          "description": "规则表标识（模型 label_lower，* 表示全部表）",
+                                          "nullable": true,
+                                          "type": "string"
+                                        },
+                                        "table_label": {
+                                          "description": "表中文名（未注册回退原值）",
+                                          "type": "string"
+                                        },
+                                        "type": {
+                                          "description": "规则类型码（如 value.user.id）",
+                                          "nullable": true,
+                                          "type": "string"
+                                        },
+                                        "type_text": {
+                                          "description": "规则类型中文文案",
+                                          "type": "string"
+                                        },
+                                        "value": {
+                                          "description": "规则原始值（任意 JSON：字符串/数组/对象/数字/布尔/null）"
+                                        },
+                                        "value_text": {
+                                          "description": "规则值解码后的可读文案",
+                                          "type": "string"
+                                        }
+                                      },
+                                      "type": "object"
+                                    },
+                                    "type": "array"
+                                  }
+                                },
+                                "type": "object"
+                              },
+                              "type": "array"
+                            },
+                            "role_grants": {
+                              "description": "角色维度数据权限分组列表（仅含存在绑定授权的角色）",
+                              "items": {
+                                "description": "角色维度数据权限分组",
+                                "properties": {
+                                  "effective": {
+                                    "description": "角色及来源部门是否启用生效",
+                                    "type": "boolean"
+                                  },
+                                  "permissions": {
+                                    "description": "角色绑定的启用数据权限",
+                                    "items": {
+                                      "description": "解码后的数据权限授权组",
+                                      "properties": {
+                                        "is_active": {
+                                          "description": "是否启用",
+                                          "type": "boolean"
+                                        },
+                                        "menu_scoped": {
+                                          "description": "是否绑定菜单（仅对应菜单上下文生效）",
+                                          "type": "boolean"
+                                        },
+                                        "menus": {
+                                          "description": "绑定菜单列表",
+                                          "items": {
+                                            "description": "菜单引用",
+                                            "properties": {
+                                              "pk": {
+                                                "description": "菜单主键",
+                                                "type": "string"
+                                              },
+                                              "title": {
+                                                "description": "菜单标题",
+                                                "nullable": true,
+                                                "type": "string"
+                                              }
+                                            },
+                                            "type": "object"
+                                          },
+                                          "type": "array"
+                                        },
+                                        "mode_type": {
+                                          "description": "规则组合模式：0 或模式 / 1 且模式",
+                                          "type": "integer"
+                                        },
+                                        "name": {
+                                          "description": "数据权限名称",
+                                          "type": "string"
+                                        },
+                                        "pk": {
+                                          "description": "数据权限主键",
+                                          "type": "string"
+                                        },
+                                        "rule_text": {
+                                          "description": "模式与规则的总述文案",
+                                          "type": "string"
+                                        },
+                                        "rules": {
+                                          "description": "解码后的规则列表",
+                                          "items": {
+                                            "description": "解码后的数据权限规则",
+                                            "properties": {
+                                              "exclude": {
+                                                "description": "是否排除（取反）",
+                                                "type": "boolean"
+                                              },
+                                              "field": {
+                                                "description": "规则字段名（* 表示全部字段）",
+                                                "nullable": true,
+                                                "type": "string"
+                                              },
+                                              "field_label": {
+                                                "description": "字段中文名（未注册回退原值）",
+                                                "type": "string"
+                                              },
+                                              "match": {
+                                                "description": "匹配符（缺省 exact）",
+                                                "type": "string"
+                                              },
+                                              "match_text": {
+                                                "description": "匹配符中文文案",
+                                                "type": "string"
+                                              },
+                                              "table": {
+                                                "description": "规则表标识（模型 label_lower，* 表示全部表）",
+                                                "nullable": true,
+                                                "type": "string"
+                                              },
+                                              "table_label": {
+                                                "description": "表中文名（未注册回退原值）",
+                                                "type": "string"
+                                              },
+                                              "type": {
+                                                "description": "规则类型码（如 value.user.id）",
+                                                "nullable": true,
+                                                "type": "string"
+                                              },
+                                              "type_text": {
+                                                "description": "规则类型中文文案",
+                                                "type": "string"
+                                              },
+                                              "value": {
+                                                "description": "规则原始值（任意 JSON：字符串/数组/对象/数字/布尔/null）"
+                                              },
+                                              "value_text": {
+                                                "description": "规则值解码后的可读文案",
+                                                "type": "string"
+                                              }
+                                            },
+                                            "type": "object"
+                                          },
+                                          "type": "array"
+                                        }
+                                      },
+                                      "type": "object"
+                                    },
+                                    "type": "array"
+                                  },
+                                  "role": {
+                                    "description": "角色引用",
+                                    "properties": {
+                                      "code": {
+                                        "description": "角色编码",
+                                        "type": "string"
+                                      },
+                                      "name": {
+                                        "description": "角色名",
+                                        "type": "string"
+                                      },
+                                      "pk": {
+                                        "description": "角色主键",
+                                        "type": "string"
+                                      }
+                                    },
+                                    "type": "object"
+                                  }
+                                },
+                                "type": "object"
+                              },
+                              "type": "array"
+                            },
+                            "semantic_note": {
+                              "description": "数据权限语义说明",
+                              "type": "string"
+                            },
+                            "superuser_bypass": {
+                              "description": "目标用户是否超管旁路",
+                              "type": "boolean"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "field_permission_enabled": {
+                          "description": "字段权限总开关",
+                          "type": "boolean"
+                        },
+                        "field_permissions": {
+                          "description": "字段权限矩阵",
+                          "items": {
+                            "description": "用户字段权限矩阵行",
+                            "properties": {
+                              "field_labels": {
+                                "description": "与 fields 同序的字段中文名",
+                                "items": {
+                                  "type": "string"
+                                },
+                                "type": "array"
+                              },
+                              "fields": {
+                                "description": "字段权限可见白名单（字段名）",
+                                "items": {
+                                  "type": "string"
+                                },
+                                "type": "array"
+                              },
+                              "menu": {
+                                "description": "菜单引用",
+                                "properties": {
+                                  "pk": {
+                                    "description": "菜单主键",
+                                    "type": "string"
+                                  },
+                                  "title": {
+                                    "description": "菜单标题",
+                                    "nullable": true,
+                                    "type": "string"
+                                  }
+                                },
+                                "type": "object"
+                              },
+                              "model": {
+                                "description": "模型标识（app_label.model_name）",
+                                "type": "string"
+                              },
+                              "model_label": {
+                                "description": "模型中文名",
+                                "type": "string"
+                              },
+                              "readonly_fields": {
+                                "description": "只读字段名列表（fields 的子集，顺序跟随 fields）",
+                                "items": {
+                                  "type": "string"
+                                },
+                                "type": "array"
+                              },
+                              "role": {
+                                "description": "角色引用",
+                                "properties": {
+                                  "code": {
+                                    "description": "角色编码",
+                                    "type": "string"
+                                  },
+                                  "name": {
+                                    "description": "角色名",
+                                    "type": "string"
+                                  },
+                                  "pk": {
+                                    "description": "角色主键",
+                                    "type": "string"
+                                  }
+                                },
+                                "type": "object"
+                              }
+                            },
+                            "type": "object"
+                          },
+                          "type": "array"
+                        },
+                        "menu_tree": {
+                          "description": "可见页面菜单树（目录/菜单）",
+                          "items": {
+                            "description": "页面菜单树节点",
+                            "properties": {
+                              "children": {
+                                "description": "子节点列表（同节点结构，递归；仅存在子节点时出现）",
+                                "items": {
+                                  "additionalProperties": {},
+                                  "type": "object"
+                                },
+                                "type": "array"
+                              },
+                              "count": {
+                                "description": "直接子节点数（仅存在子节点时出现）",
+                                "type": "integer"
+                              },
+                              "menu_type": {
+                                "description": "菜单类型：0 目录 / 1 菜单 / 2 权限点",
+                                "type": "integer"
+                              },
+                              "name": {
+                                "description": "组件名或权限码",
+                                "type": "string"
+                              },
+                              "parent": {
+                                "description": "父节点引用，根节点为 null",
+                                "nullable": true,
+                                "properties": {
+                                  "name": {
+                                    "description": "名称",
+                                    "type": "string"
+                                  },
+                                  "pk": {
+                                    "description": "主键",
+                                    "type": "string"
+                                  }
+                                },
+                                "type": "object"
+                              },
+                              "path": {
+                                "description": "路由路径或 API 路径",
+                                "type": "string"
+                              },
+                              "pk": {
+                                "description": "菜单主键",
+                                "type": "string"
+                              },
+                              "rank": {
+                                "description": "排序号",
+                                "type": "integer"
+                              },
+                              "title": {
+                                "description": "菜单标题（无 meta 标题时回退 name）",
+                                "nullable": true,
+                                "type": "string"
+                              }
+                            },
+                            "type": "object"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "description": "预览摘要计数",
+                          "properties": {
+                            "api_code_count": {
+                              "description": "API 权限码数量",
+                              "type": "integer"
+                            },
+                            "data_permission_count": {
+                              "description": "生效数据权限组数量（个人 + 部门链 + 角色）",
+                              "type": "integer"
+                            },
+                            "field_permission_count": {
+                              "description": "字段权限矩阵行数",
+                              "type": "integer"
+                            },
+                            "menu_count": {
+                              "description": "菜单树节点总数（含各层子节点）",
+                              "type": "integer"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "trial_candidates": {
+                          "description": "数据权限试算候选模型",
+                          "items": {
+                            "description": "数据权限试算候选模型",
+                            "properties": {
+                              "display": {
+                                "description": "展示文案：中文名 (模型标识)",
+                                "type": "string"
+                              },
+                              "has_rules": {
+                                "description": "是否存在启用授权规则命中该表",
+                                "type": "boolean"
+                              },
+                              "label": {
+                                "description": "候选模型名称",
+                                "type": "string"
+                              }
+                            },
+                            "type": "object"
+                          },
+                          "type": "array"
+                        },
+                        "user": {
+                          "description": "目标用户信息",
+                          "properties": {
+                            "dept": {
+                              "description": "所属部门，未绑定部门时为 null",
+                              "nullable": true,
+                              "properties": {
+                                "name": {
+                                  "description": "名称",
+                                  "type": "string"
+                                },
+                                "pk": {
+                                  "description": "主键",
+                                  "type": "string"
+                                }
+                              },
+                              "type": "object"
+                            },
+                            "is_active": {
+                              "description": "是否启用",
+                              "type": "boolean"
+                            },
+                            "is_superuser": {
+                              "description": "是否超级管理员",
+                              "type": "boolean"
+                            },
+                            "nickname": {
+                              "description": "昵称",
+                              "type": "string"
+                            },
+                            "pk": {
+                              "description": "用户主键",
+                              "type": "string"
+                            },
+                            "roles": {
+                              "description": "直挂角色列表",
+                              "items": {
+                                "description": "角色引用",
+                                "properties": {
+                                  "code": {
+                                    "description": "角色编码",
+                                    "type": "string"
+                                  },
+                                  "is_active": {
+                                    "description": "是否启用",
+                                    "type": "boolean"
+                                  },
+                                  "name": {
+                                    "description": "角色名",
+                                    "type": "string"
+                                  },
+                                  "pk": {
+                                    "description": "角色主键",
+                                    "type": "string"
+                                  }
+                                },
+                                "type": "object"
+                              },
+                              "type": "array"
+                            },
+                            "username": {
+                              "description": "用户名",
+                              "type": "string"
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    },
                     "detail": {
                       "type": "string"
                     },
@@ -64094,6 +65811,204 @@
                   "properties": {
                     "code": {
                       "type": "number"
+                    },
+                    "data": {
+                      "description": "试算结果：scope=data 返回 model/scope_mode/count/sql/sample/sample_limit/grants/elapsed_ms/is_superuser/data_enabled；scope=field 返回 enabled/superuser_bypass/models；scope/menu/draft_applied/note 两作用域共有；所有属性均可缺省",
+                      "properties": {
+                        "count": {
+                          "description": "命中行数（scope=data）",
+                          "type": "integer"
+                        },
+                        "data_enabled": {
+                          "description": "数据权限总开关（scope=data）",
+                          "type": "boolean"
+                        },
+                        "draft_applied": {
+                          "description": "本次试算是否应用了草稿（两作用域通用）",
+                          "type": "boolean"
+                        },
+                        "elapsed_ms": {
+                          "description": "试算耗时毫秒（scope=data）",
+                          "type": "number"
+                        },
+                        "enabled": {
+                          "description": "字段权限总开关（scope=field）",
+                          "type": "boolean"
+                        },
+                        "grants": {
+                          "description": "授权诊断列表（scope=data）",
+                          "items": {
+                            "description": "授权诊断项",
+                            "properties": {
+                              "applied": {
+                                "description": "规则是否编译成功并参与诊断",
+                                "type": "boolean"
+                              },
+                              "dept_name": {
+                                "description": "来源部门名（仅 source=dept）",
+                                "nullable": true,
+                                "type": "string"
+                              },
+                              "kind": {
+                                "description": "判定结果：all / condition / deny / none",
+                                "type": "string"
+                              },
+                              "name": {
+                                "description": "授权组名称",
+                                "type": "string"
+                              },
+                              "selected": {
+                                "description": "是否进入本次合并集合",
+                                "type": "boolean"
+                              },
+                              "source": {
+                                "description": "授权来源：dept / personal / draft",
+                                "type": "string"
+                              }
+                            },
+                            "type": "object"
+                          },
+                          "type": "array"
+                        },
+                        "is_superuser": {
+                          "description": "目标用户是否超级管理员（scope=data）",
+                          "type": "boolean"
+                        },
+                        "menu": {
+                          "description": "菜单上下文：scope=data 时为可见页面菜单主键（可为 null）；scope=field 时为 {pk, title} 对象",
+                          "oneOf": [
+                            {
+                              "description": "scope=data 时的菜单主键，通用上下文为 null",
+                              "nullable": true,
+                              "type": "string"
+                            },
+                            {
+                              "description": "菜单引用",
+                              "properties": {
+                                "pk": {
+                                  "description": "菜单主键",
+                                  "type": "string"
+                                },
+                                "title": {
+                                  "description": "菜单标题",
+                                  "nullable": true,
+                                  "type": "string"
+                                }
+                              },
+                              "type": "object"
+                            }
+                          ]
+                        },
+                        "model": {
+                          "description": "试算模型标识（app_label.model_name，scope=data）",
+                          "type": "string"
+                        },
+                        "models": {
+                          "description": "字段矩阵（scope=field）",
+                          "items": {
+                            "description": "字段权限试算模型分组",
+                            "properties": {
+                              "configured": {
+                                "description": "该菜单下是否已配置白名单",
+                                "type": "boolean"
+                              },
+                              "draft_fields": {
+                                "description": "草稿带来的字段列表",
+                                "items": {
+                                  "type": "string"
+                                },
+                                "type": "array"
+                              },
+                              "field_labels": {
+                                "description": "与 fields 同序的字段中文名",
+                                "items": {
+                                  "type": "string"
+                                },
+                                "type": "array"
+                              },
+                              "fields": {
+                                "description": "生效可见字段名列表（注册表顺序 + 注册表外历史字段）",
+                                "items": {
+                                  "type": "string"
+                                },
+                                "type": "array"
+                              },
+                              "model": {
+                                "description": "模型标识",
+                                "type": "string"
+                              },
+                              "model_label": {
+                                "description": "模型中文名",
+                                "type": "string"
+                              },
+                              "readonly_fields": {
+                                "description": "只读字段名列表（fields 的子集，顺序跟随 fields；draft 新增字段不产生只读）",
+                                "items": {
+                                  "type": "string"
+                                },
+                                "type": "array"
+                              },
+                              "total_field_labels": {
+                                "description": "注册表字段中文名列表",
+                                "items": {
+                                  "type": "string"
+                                },
+                                "type": "array"
+                              },
+                              "total_fields": {
+                                "description": "注册表字段总数",
+                                "type": "integer"
+                              }
+                            },
+                            "type": "object"
+                          },
+                          "type": "array"
+                        },
+                        "note": {
+                          "description": "补充说明（超管/总开关关闭/草稿/未配置裁空等提示），无则为 null",
+                          "nullable": true,
+                          "type": "string"
+                        },
+                        "sample": {
+                          "description": "样本行列表（scope=data）",
+                          "items": {
+                            "description": "样本行",
+                            "properties": {
+                              "label": {
+                                "description": "样本行标识 str(obj)",
+                                "type": "string"
+                              },
+                              "pk": {
+                                "description": "样本行主键",
+                                "type": "string"
+                              }
+                            },
+                            "type": "object"
+                          },
+                          "type": "array"
+                        },
+                        "sample_limit": {
+                          "description": "样本行展示上限（scope=data）",
+                          "type": "integer"
+                        },
+                        "scope": {
+                          "description": "试算作用域：data（数据权限，默认）或 field（字段权限）",
+                          "type": "string"
+                        },
+                        "scope_mode": {
+                          "description": "实际走的菜单范围：generic / list / exact（scope=data）",
+                          "type": "string"
+                        },
+                        "sql": {
+                          "description": "最终过滤 SQL 文本（scope=data，SQL 不执行）",
+                          "type": "string"
+                        },
+                        "superuser_bypass": {
+                          "description": "目标用户是否超管旁路（scope=field）",
+                          "type": "boolean"
+                        }
+                      },
+                      "type": "object"
                     },
                     "detail": {
                       "type": "string"
@@ -73963,7 +75878,7 @@
     },
     "/api/settings/notify/im": {
       "get": {
-        "description": "获取{cls}的详情",
+        "description": "IM 组件被摘除时返回业务错误，避免设置页读取到不可用渠道的字段面。",
         "operationId": "api_settings_notify_im_retrieve",
         "responses": {
           "200": {
@@ -74093,7 +76008,7 @@
         ]
       },
       "put": {
-        "description": "整体更新{cls}信息",
+        "description": "IM 组件被摘除时拒绝写入渠道配置。",
         "operationId": "api_settings_notify_im_update",
         "requestBody": {
           "content": {
@@ -76536,7 +78451,7 @@
         ]
       },
       "put": {
-        "description": "整体更新{cls}信息",
+        "description": "短信组件被摘除时拒绝写入，返回可读业务错误（不让枚举校验炸成异常）。",
         "operationId": "api_settings_sms_update",
         "requestBody": {
           "content": {
@@ -76645,7 +78560,7 @@
     },
     "/api/settings/sms/config": {
       "get": {
-        "description": "获取{cls}的详情",
+        "description": "服务商配置读取：组件被摘除时返回业务错误（无可用服务商可配置）。",
         "operationId": "api_settings_sms_config_retrieve",
         "responses": {
           "200": {
@@ -76776,7 +78691,7 @@
         ]
       },
       "put": {
-        "description": "整体更新{cls}信息",
+        "description": "服务商配置保存：组件被摘除时拒绝写入。",
         "operationId": "api_settings_sms_config_update",
         "requestBody": {
           "content": {

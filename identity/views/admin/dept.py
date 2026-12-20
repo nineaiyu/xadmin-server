@@ -55,6 +55,25 @@ class DeptViewSet(
     pagination_class = DynamicPageNumber(1000)
     ordering_fields = ["created_time", "rank"]
     filterset_class = DeptFilter
+    # 声明式权限码：覆盖本视图有独立权限点的 action（以 identity/seeds/menu.json 为准）。
+    # 未写入的 action 继续走 URL 权限点匹配轨道：
+    # - update（PUT）/ search_columns / search_fields：无独立权限码；
+    # - user_options：shared_list 语义，与 list 同口径；
+    # - import/export 系列：parent_fallback 语义，声明后会改变 request.user.menu 与字段权限上下文。
+    permission_map: dict[str, str | tuple[str, ...]] = {
+        "list": "list:SystemDept",
+        "create": "create:SystemDept",
+        "retrieve": "retrieve:SystemDept",
+        "partial_update": "partialUpdate:SystemDept",
+        "destroy": "destroy:SystemDept",
+        "batch_destroy": "batchDestroy:SystemDept",
+        "batch_update": "batchUpdate:SystemDept",
+        "impact": "impact:SystemDept",
+        "empower": "empower:SystemDept",
+        "preview": "preview:SystemDept",
+        "assign_managers": "assignManagers:SystemDept",
+        "managed": "managed:SystemDept",
+    }
 
     @ApprovalRequired()
     def destroy(self, request: Any, *args: Any, **kwargs: Any) -> Any:

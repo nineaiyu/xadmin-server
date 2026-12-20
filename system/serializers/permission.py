@@ -9,6 +9,7 @@ from typing import Any
 
 from django.db.models import Q
 from django.utils.translation import gettext_lazy as _
+from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 from rest_framework.exceptions import ValidationError
 
@@ -18,6 +19,18 @@ from common.utils import get_logger
 from system.models import DataPermission, Menu
 
 logger = get_logger(__name__)
+
+BOUND_ROLES_SCHEMA = {
+    "type": "array",
+    "items": {
+        "type": "object",
+        "properties": {
+            "pk": {"type": "string"},
+            "name": {"type": "string"},
+            "code": {"type": "string"},
+        },
+    },
+}
 
 
 def get_menu_queryset() -> Any:
@@ -65,6 +78,8 @@ class DataPermissionSerializer(BaseModelSerializer):
     menu_count = serializers.SerializerMethodField(help_text=_("Number of bound menus"))
     user_count = serializers.SerializerMethodField(help_text=_("Number of bound users"))
     dept_count = serializers.SerializerMethodField(help_text=_("Number of bound departments"))
+    # 反查绑定角色：DataPermission ← UserRole.rules（无 related_name，反向访问器 userrole_set）
+    roles = serializers.SerializerMethodField(label=_("Roles"))
 
     class Meta:
         model = DataPermission
@@ -80,6 +95,7 @@ class DataPermissionSerializer(BaseModelSerializer):
             "menu_count",
             "user_count",
             "dept_count",
+            "roles",
             "created_time",
         ]
         table_fields = [
@@ -90,6 +106,7 @@ class DataPermissionSerializer(BaseModelSerializer):
             "menu_count",
             "user_count",
             "dept_count",
+            "roles",
             "is_active",
             "description",
             "created_time",
@@ -123,6 +140,11 @@ class DataPermissionSerializer(BaseModelSerializer):
 
     def get_dept_count(self, obj: Any) -> Any:
         return self._annotated(obj, "scope_dept_count", obj.deptinfo_set.count)
+
+    @extend_schema_field(BOUND_ROLES_SCHEMA)
+    def get_roles(self, obj: Any) -> list[dict[str, str]]:
+        """绑定该数据权限的角色（仅未软删角色；视图已 prefetch userrole_set）。"""
+        return [{"pk": str(role.pk), "name": role.name, "code": role.code} for role in obj.userrole_set.all()]
 
     def validate_menu(self, value: Any) -> Any:
         """生效范围归一：页面级勾选展开为权限点集合（空集合拒绝，避免范围被意外放大）。"""

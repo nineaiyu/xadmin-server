@@ -608,9 +608,9 @@ class TestMaskOriginalChannelAPI:
         dp.menu.clear()
         normal_user.rules.add(dp)
         role.menu.add(
-            menu_factory("用户列表", path="api/identity/user$", method="GET"),
-            menu_factory("用户详情", path="api/identity/user/(?P<pk>[^/.]+)$", method="GET"),
-            menu_factory("用户更新", path="api/identity/user/(?P<pk>[^/.]+)$", method="PATCH"),
+            menu_factory("list:SystemUser", path="api/identity/user$", method="GET"),
+            menu_factory("retrieve:SystemUser", path="api/identity/user/(?P<pk>[^/.]+)$", method="GET"),
+            menu_factory("partialUpdate:SystemUser", path="api/identity/user/(?P<pk>[^/.]+)$", method="PATCH"),
         )
         cache.clear()
 

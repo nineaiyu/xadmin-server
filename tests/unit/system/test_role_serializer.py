@@ -35,23 +35,31 @@ class TestFieldPermissionSerializer:
         _, children = field_tree()
         fp = FieldPermission.objects.create(role=role, menu=menu)
         fp.field.add(*children)
+        fp.readonly_field.add(children[1])
 
         data = FieldPermissionSerializer(fp, ignore_field_permission=True).data
-        assert set(data.keys()) == {"pk", "role", "menu", "field"}
+        assert set(data.keys()) == {"pk", "role", "menu", "field", "readonly_field"}
         assert data["role"]["pk"] == role.pk
         assert data["menu"]["pk"] == menu.pk
         assert {item["pk"] for item in data["field"]} == {c.pk for c in children}
+        assert {item["pk"] for item in data["readonly_field"]} == {children[1].pk}
 
     def test_deserialize_creates_field_permission(self, role, menu_factory, field_tree):
         menu = menu_factory("menu", menu_type=Menu.MenuChoices.MENU)
         _, children = field_tree()
         serializer = FieldPermissionSerializer(
-            data={"role": role.pk, "menu": menu.pk, "field": [c.pk for c in children]}
+            data={
+                "role": role.pk,
+                "menu": menu.pk,
+                "field": [c.pk for c in children],
+                "readonly_field": [children[2].pk],
+            }
         )
         assert serializer.is_valid(), serializer.errors
         fp = serializer.save()
         assert FieldPermission.objects.filter(role=role, menu=menu).exists()
         assert set(fp.field.values_list("pk", flat=True)) == {c.pk for c in children}
+        assert set(fp.readonly_field.values_list("pk", flat=True)) == {children[2].pk}
 
 
 class TestRoleSerializer:

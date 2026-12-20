@@ -101,6 +101,9 @@ def _store_related_fields_cache(cache_key: tuple[Any, tuple[Any, ...]], result: 
 class BaseViewSet:
     #: 当前请求命中的 action 名（DRF ViewSetMixin 在 initialize_request 中按方法写入）
     action: str
+    #: 声明式权限码：action 名 -> 权限码（``动作:资源``）或按优先级排列的权限码元组；
+    #: 缺省空字典 = 未声明，运行时继续按 URL 匹配权限点（双轨并存，按视图切换）
+    permission_map: dict[str, str | tuple[str, ...]] = {}
     extra_filter_class: Sequence[type] = []
     #: 关闭字段权限对筛选 / 排序参数的收敛：视图自担字段可见性（如筛选面与序列化输出
     #: 不同源的专用查询视图）时显式声明 True；缺省与序列化器字段裁剪同口径收敛

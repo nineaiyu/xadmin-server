@@ -53,6 +53,24 @@ class RoleViewSet(
     # 批量更新白名单：批量启停用
     batch_update_fields = ("is_active",)
 
+    # 声明式权限码：覆盖本视图有独立权限点的 action（以 identity/seeds/menu.json 为准）；
+    # update（PUT）/ import_*/export_*（parent_fallback 回退 list/create）/ search_* 不写入，
+    # 继续走 URL 权限点匹配轨道
+    permission_map: dict[str, str | tuple[str, ...]] = {
+        "list": "list:SystemRole",
+        "create": "create:SystemRole",
+        "retrieve": "retrieve:SystemRole",
+        "partial_update": "partialUpdate:SystemRole",
+        "destroy": "destroy:SystemRole",
+        "batch_destroy": "batchDestroy:SystemRole",
+        "batch_update": "batchUpdate:SystemRole",
+        "impact": "impact:SystemRole",
+        "preview": "preview:SystemRole",
+        "recycle": "recycleList:SystemRole",
+        "recycle_restore": "recycleRestore:SystemRole",
+        "recycle_purge": "recyclePurge:SystemRole",
+    }
+
     queryset = UserRole.objects.all()
     serializer_class = RoleSerializer
     list_serializer_class = ListRoleSerializer
@@ -67,6 +85,13 @@ class RoleViewSet(
         if self.action in ("destroy", "batch_destroy"):
             return super().get_queryset().exclude(code__in=BUILTIN_ROLE_CODES)
         return super().get_queryset()
+
+    def optimize_queryset(self, queryset: Any) -> Any:
+        """详情/导出预取字段授权与只读关系，消除逐行查询 FieldPermission 的 N+1。"""
+        queryset = super().optimize_queryset(queryset)
+        if getattr(self, "action", None) in ("retrieve", "export_data") and hasattr(queryset, "prefetch_related"):
+            queryset = queryset.prefetch_related("fieldpermission_set__field", "fieldpermission_set__readonly_field")
+        return queryset
 
     def get_recycle_purge_queryset(self, pks: Any) -> Any:
         # 回收站物理清除走 all_objects：显式排除内置角色

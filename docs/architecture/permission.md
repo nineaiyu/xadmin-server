@@ -65,7 +65,27 @@ xadmin 的权限模型由三层组成；开放平台 API 应用以 PAT（个人�
 - 通过校验后，`request.user.menu` 被注入当前菜单（供第二/三层与导入导出复用），`request.fields`
   由权限类 `IsAuthenticated._load_field_permission` 注入字段权限集合（非中间件）。
 
-### 2.4 应用级授权（开放平台 API 应用，第四道收敛）
+### 2.4 声明式权限码（`permission_map`，双轨解析）
+
+除 URL 匹配轨道外，视图可在类上声明 `permission_map: dict[str, str | tuple[str, ...]]`
+（`common/core/modelset/base.py::BaseViewSet`）：key 为 DRF action 名，value 为权限码
+（`Menu.name`，如 `list:Tag`）或按优先级排列的权限码元组。`IsAuthenticated._resolve_menu_pk`
+在 URL 匹配前先看 `view.action` 是否已声明：
+
+- **未声明该 action**：完全沿用原 `(method, path)` 菜单权限点匹配轨道（行为不变）；
+- **已声明**：从权限束 `get_user_permission_menus(user, method)`（HEAD→GET 归一，请求内 memo）找码——
+  元组按声明顺序取第一个用户持有的码，同码多权限点按 `str(menu_pk)` 排序取第一个；命中得到
+  `menu_pk` 后照旧执行 `request.user.menu`、`_load_field_permission`、`_check_application_grant`
+  （字段白名单与数据范围按该权限点生效）；
+- 用户不持有任何声明码 → 403 + `logger.info`，**不回退 URL 匹配**（声明即权威口径，回退等于放大权限）；
+- 声明码在数据库无启用权限点（种子/配置缺失）→ 403 + `logger.warning`（fail-closed）。
+
+参考声明：`TagViewSet`、`UserViewSet`、`RoleViewSet`、`DeptViewSet`、`PostViewSet`、`MenuViewSet`、`DataPermissionViewSet`
+已声明（覆盖各自有独立权限码的 action；无独立码的 action 不写入 map，继续走 URL 轨道：PUT `update`、
+`import_*`/`export_*` 的 parent_fallback、`search_*` / 共享 list 子 action）。同一视图内可同时存在已声明与未声明 action。
+门禁 `tests/unit/common/test_permission_map_gate.py` 校验：声明 key 为该视图真实 action、值为非空字符串/元组、每个权限码存在于各层菜单种子（`*/seeds/menu.json` 与 `loadjson/menu.json` 的权限点 `name`）。共享多码端点声明按 priority 顺序取元组（`tests/unit/common/test_declared_shared_permission.py`）。
+
+### 2.5 应用级授权（开放平台 API 应用，第四道收敛）
 
 仅供以 **PAT 应用凭证**（`request.auth` 绑定 `ApiApplication`）访问的请求生效；JWT / 匿名请求不适用。
 实现见 `identity/utils/api_grant.py`，由三处挂载叠加在原有三层之上：
@@ -83,14 +103,19 @@ xadmin 的权限模型由三层组成；开放平台 API 应用以 PAT（个人�
 ### 3.1 原理
 
 `BaseDataPermissionFilter.filter_queryset` 在**每个列表/详情查询**上追加 `queryset.filter(...)`：
-`get_filter_queryset(queryset, user)` 汇总用户身上所有 `DataPermission`（个人直接绑定 + 所在部门及其祖先链上的
-部门绑定，仅启用部门生效），池内各授权组统一「或」合并（取最宽生效），组内多规则按授权自身模式（AND/OR）组合为 Q 对象。
+`get_filter_queryset(queryset, user)` 汇总用户身上所有 `DataPermission`（个人直接绑定 `UserInfo.rules` +
+所在部门及其祖先链上的部门绑定 `DeptInfo.rules` + 所属角色绑定 `UserRole.rules`，仅启用未软删的角色与启用部门生效），
+池内各授权组统一「或」合并（取最宽生效），组内多规则按授权自身模式（AND/OR）组合为 Q 对象。
 
 - **且模式（AND）**：行必须满足规则列表中的每一条；
 - **或模式（OR）**：满足任意一条即可（`ModeTypeAbstract.ModeChoices`）。
 - 规则可绑定菜单：当前 action 有可编译的显式授权时只用它，未配置时回退同资源 `list` 权限点；
   显式 action 与 list 互不影响；通用授权始终参与（授权只放宽、不改变动作权限）。
 - 部门维度的规则依赖 `DeptInfo.recursion_dept_info` 展开部门树。
+- 角色维度（`UserRole.rules`）：授权池同池 OR 合并（取并集）；角色经启用部门挂载时该部门成员同样命中；
+  角色解绑 / 停用 / 软删经 m2m / 角色信号翻转 `data_permission_grants_version` 即时失效。
+  `role.rules` 变化**不翻转用户权限版本**（接口权限与字段白名单不受影响）。
+- 管理面反查：数据权限列表 / 详情返回只读 `roles`（`[{pk, name, code}]`，绑定该规则的未软删角色；列表预取 `userrole_set` 避免 N+1），导出同带。
 
 ### 3.2 规则类型速查表（`ModelLabelField.KeyChoices`，共 18 种）
 
@@ -205,13 +230,38 @@ REST、定时报表 xlsx、仪表盘/大屏 WS 推送共用该内核，不存在
 控制（看不到的用户不会出现在名录中）。对 PII 敏感的组织在角色管理里取消勾选这两列
 即可；字段授权变更即时生效（翻转角色成员的权限版本），无需重启。
 
+### 4.5 字段只读分级与角色数据权限
+
+- **字段只读分级**（`FieldPermission.readonly_field`，M2M → `ModelLabelField`）：在可见白名单 `field`
+  之上叠加「可见但只读」；默认空 = 所有可见字段可写（加法式，向后兼容）。只对同时位于 `field` 内的
+  字段生效——权限束 `readonly_fields` / `get_user_readonly_fields_for_menus` 统一按 `readonly ∩ field`
+  计算，`_load_field_permission` 同步装载 `request.fields` 与 `request.readonly_fields`。
+- **写侧强制**（`BaseModelSerializer._apply_readonly_fields`）：命中只读集合的可见字段按 DRF `read_only`
+  处理——create / update 提交的值被忽略（不报错），响应仍含该字段且为数据库当前值；超管 / 白名单 URL /
+  `PERMISSION_FIELD_ENABLED=False` / `ignore_field_permission` 豁免。
+- **角色序列化器契约**（`RoleSerializer`）：
+  - `rules`：可读写（读为权限对象数组，写为 `DataPermission` 主键数组；缺省保留，`[]` 清空），与用户 / 部门同形；
+  - `field_readonly`（读）：`{菜单主键: [字段主键]}`，仅输出非空项且始终是 `field` 的子集；列表接口固定占位 `[]`；
+  - `readonly_fields`（写）：`{菜单主键: [字段主键]}`，缺省 = 不改，`{}` = 清空全部只读，按菜单整份替换；
+    提交项与可见白名单（同次 `fields` 或已存 `field`）取交集静默收敛，引用不存在的菜单 / 字段返回 400；
+  - 整份保存经 `sync_role_field_permissions(role, fields, readonly_fields=...)` 差量写入只读关系（through 表直写），
+    与可见授权合并成一次失效；`FieldPermissionSerializer` 输出新增 `readonly_field`。
+- **角色导入 / 导出**：导出列自动带 `rules`（`name(pk)` 数组）与 `field_readonly`（`{menuPk: [fieldPk]}`），详情 / 导出预取 `fieldpermission_set` 关系（无 N+1）；导入模板可写 `rules` / `fields` / `readonly_fields`，空单元格按清空处理（`[]` / `{}`）、缺列保留原值，整行走 `RoleSerializer` 差量同步与权限束即时失效。
+
+### 4.6 权限预览中的角色数据权限与字段只读
+
+- 用户预览 `data_permissions.role_grants` 按角色分组展示直挂角色与所属部门挂载角色的数据权限；只有角色启用且来源有效（直挂或所属部门启用）的授权计入 `has_any_grant`，停用角色/停用部门挂载以 `effective=false` 列出便于定位；`summary.data_permission_count` 纳入角色授权条数。
+- 角色维度规则解码使用 `subject="role"`（注入类文案主语为「角色成员」，不依赖具体目标用户）；角色预览以 `data_permissions` 同形输出角色绑定且启用的 `DataPermission`。
+- 字段权限矩阵每个模型分组新增 `readonly_fields`（口径 `readonly_field ∩ field`，顺序跟随 `fields`）；`get_user_field_matrix` 与 `get_user_field_queryset_for_menus` 同用 `role_dept_q` 取数口径。字段试算（`preview/trial` `scope=field`）的 `models[]` 同口径带 `readonly_fields`（draft 只模拟可见白名单，不产生只读）。
+- 用户/部门/角色/岗位四类权限预览接口与用户数据/字段试算接口的响应体已纳入 OpenAPI 契约（`docs/schema/openapi.json` 的强类型 `data`，声明在 `system/services/permission_preview/schemas.py`，可选/可空字段以 `nullable` 标注）；契约覆盖 `role_grants`、`readonly_fields`、角色 `data_permissions` 与试算 `scope=data/field` 并集，前端类型经 `pnpm sync:contract` 生成。
+
 ## 五、缓存与失效
 
 ### 5.1 缓存 key 一览
 
 | 数据 | key 形态 | TTL |
 |------|----------|-----|
-| 用户权限束（接口权限点 + 字段白名单 + 权限码索引） | `magic_cache_data_get_user_permission_bundle_{user_pk}_{签名}` | 24h |
+| 用户权限束（接口权限点 + 字段白名单（含只读）+ 权限码索引） | `magic_cache_data_get_user_permission_bundle_{user_pk}_{签名}` | 24h |
 | 用户路由快照 | `magic_cache_response_UserRoutesAPIView_get_{user_pk}_{签名}_{路由修订号}` | 24h |
 | 元数据载荷（search-columns / search-fields） | `metadata_payload_v2_{视图}_{方法}_{user_pk}[_字段摘要][_应用][_扩展]` | 300s |
 | 数据权限授权池 | `data_permission_grants_{版本}_{用户}_{部门}_{菜单}_{范围}` | 300s（版本失效） |
@@ -229,10 +279,10 @@ REST、定时报表 xlsx、仪表盘/大屏 WS 推送共用该内核，不存在
 
 | 变更 | 动作 |
 |------|------|
-| 角色变更 / 角色字段授权同步 / 角色成员或部门成员变更 / 用户归属变更 / 用户登出 | 翻转受影响用户的 `perm_user_version_{pk}`（批量：一次 MGET + 一轮管线，往返数与用户数无关；失效前已缓存的旧条目顺手删除） |
+| 角色变更 / 角色字段授权同步（含只读字段）/ 角色成员或部门成员变更 / 用户归属变更 / 用户登出 | 翻转受影响用户的 `perm_user_version_{pk}`（批量：一次 MGET + 一轮管线，往返数与用户数无关；失效前已缓存的旧条目顺手删除） |
 | Menu / MenuMeta / 菜单模型变更 | 翻转 `perm_global_version`（另：持有该菜单的角色成员翻转用户版本） |
-| FieldPermission / 字典 / 标签 / 菜单模型变更 | 翻转 `metadata_version`（载荷条目带版本，版本不一致即未命中） |
-| 数据权限规则 / 部门 / 任命关系 / 授权关系 / 用户归属变更 | 翻转 `data_permission_grants_version` |
+| FieldPermission（`field` / `readonly_field`）/ 字典 / 标签 / 菜单模型变更 | 翻转 `metadata_version`（载荷条目带版本，版本不一致即未命中） |
+| 数据权限规则 / 部门 / 任命关系 / 授权关系 / 用户归属 / 角色行与 `UserRole.rules` 变更 | 翻转 `data_permission_grants_version` |
 
 - 版本键缺失时写 53 位随机初值再自增（固定初值会让被驱逐前写入的同版本条目重新可达）；不可自增的历史值自动改写为新随机值。
 - 处于数据库事务中时，立即翻转之外再登记一次提交后翻转（`run_after_commit`）：收口「翻转后、提交前」并发请求重建缓存把未提交旧授权按新版本写回的窗口。
@@ -284,6 +334,9 @@ user.rules.all()  # 用户直接挂载的数据权限
 | 任务链字段权限契约（异步导入）          | `tests/unit/system/test_import_export_execution_context.py`                      |
 | 数据集执行链值级脱敏              | `tests/integration/dataset/test_dataset_output_mask.py`                          |
 | 副作用 GET 清单门禁              | `tests/unit/common/test_side_effect_get_actions.py`                              |
+| 声明式权限码 / 门禁 / 共享端点    | `tests/unit/common/test_declared_permission_map.py`、`test_permission_map_gate.py`、`test_declared_shared_permission.py` |
+| 角色数据权限 / 字段只读 / 导入导出  | `tests/unit/system/test_role_data_permission.py`、`tests/unit/common/test_field_readonly_permission.py`、`tests/integration/system/test_role_import_export.py` |
+| 权限预览 / 试算 / 强类型 schema  | `tests/unit/system/test_permission_preview_role_readonly.py`、`test_permission_preview_schema.py`、`test_data_permission_roles.py` |
 | 三层联动端到端（越权验证）            | `tests/integration/demo/test_book_viewset.py::TestBookDataPermissionIntegration` |
 
 ## 八、已知限制与设计取舍

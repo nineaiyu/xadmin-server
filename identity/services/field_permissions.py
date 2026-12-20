@@ -15,7 +15,12 @@ from common.signal_handlers import on_create_set_creator, on_update_set_modifier
 from common.utils import get_logger
 from system.contracts import FieldPermission
 
-__all__ = ["current_field_grants", "normalize_field_grants", "sync_role_field_permissions"]
+__all__ = [
+    "current_field_grants",
+    "current_readonly_field_grants",
+    "normalize_field_grants",
+    "sync_role_field_permissions",
+]
 
 logger = get_logger(__name__)
 
@@ -51,11 +56,47 @@ def _invalidate(role: Any) -> None:
     invalidate_metadata_payload_cache()
 
 
-def sync_role_field_permissions(role: Any, fields: Any) -> bool:
+def current_readonly_field_grants(role: Any) -> dict[str, set[str]]:
+    """角色现有的只读字段授权：``{权限点主键: {字段主键}}``（仅已有只读关系的权限点）。"""
+    current: dict[str, set[str]] = {}
+    rows = FieldPermission.readonly_field.through.objects.filter(fieldpermission__role=role).values_list(
+        "fieldpermission__menu_id", "modellabelfield_id"
+    )
+    for menu_id, field_id in rows:
+        current.setdefault(str(menu_id), set()).add(str(field_id))
+    return current
+
+
+def _sync_readonly_fields(role: Any, target_readonly: dict[str, set[str]]) -> bool:
+    """只读字段关系差量写入：按 (权限点, 字段) 增删，未变化关系不重写。"""
+    through = FieldPermission.readonly_field.through
+    current = current_readonly_field_grants(role)
+    changed = False
+    for menu in set(current) | set(target_readonly):
+        existing = current.get(menu, set())
+        desired = target_readonly.get(menu, set())
+        stale = existing - desired
+        if stale:
+            through.objects.filter(fieldpermission_id=_row_pk(role, menu), modellabelfield_id__in=stale).delete()
+            changed = True
+        additions = desired - existing
+        if additions:
+            through.objects.bulk_create(
+                [through(fieldpermission_id=_row_pk(role, menu), modellabelfield_id=pk) for pk in additions]
+            )
+            changed = True
+    return changed
+
+
+def sync_role_field_permissions(role: Any, fields: Any, readonly_fields: Any = None) -> bool:
     """把角色的字段授权同步成 ``{权限点主键: [字段主键]}``；返回是否发生写入。
 
     调用方负责校验引用的权限点 / 字段存在（:meth:`RoleSerializer._validate_field_refs`）。
     未变化的授权行与字段关系不写库——行主键、创建时间、创建人保持不变。
+
+    ``readonly_fields`` 为 ``None`` 时不触碰只读字段关系（兼容旧调用方）；为字典时按
+    同一差量口径替换只读集合，且仅保留「可见白名单（``fields``）内的权限点与字段」
+    （只读只对可见字段生效；不在白名单内的项静默收敛，不落库）。
     """
     target = {menu: set(field_pks) for menu, field_pks in normalize_field_grants(fields).items()}
     current = current_field_grants(role)
@@ -91,6 +132,15 @@ def sync_role_field_permissions(role: Any, fields: Any) -> bool:
     if additions:
         through.objects.bulk_create(additions)
         changed = True
+
+    if readonly_fields is not None:
+        normalized_readonly: dict[str, set[str]] = {}
+        for menu, readonly_pks in normalize_field_grants(readonly_fields).items():
+            effective = target.get(menu, set()) & set(readonly_pks)
+            if effective:
+                normalized_readonly[menu] = effective
+        if _sync_readonly_fields(role, normalized_readonly):
+            changed = True
 
     if changed:
         _invalidate(role)
