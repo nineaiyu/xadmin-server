@@ -188,7 +188,7 @@ celery 结果后端的 task_id 是全局命名空间；`test-result` 回读必�
 
 | 键 | 位置 | TTL / 语义 |
 |----|------|-----------|
-| `metadata_payload_v2_*` / `metadata_version` | `core/modelset/metadata.py` / `metadata_cache.py` | 300s 载荷条目（值 = `(版本, 载荷)`）/ 载荷版本号（无 TTL）；字段权限 / 角色菜单 / 字典 / 标签 / 菜单模型变更时翻转版本整族失效（不再 `delete_pattern`） |
+| `metadata_payload_v2_*` / `metadata_version` | `core/modelset/metadata.py` / `metadata_cache.py` | 300s 载荷条目（值 = `(版本, 载荷)`）/ 载荷版本号（无 TTL）；字段权限 / 角色菜单 / 数据权限 / 字典 / 标签 / 菜单模型变更时翻转版本整族失效（不再 `delete_pattern`） |
 | `data_permission_grants_*` / `data_permission_grants_version` | `core/filter.py` | 300s / 全局版本号（53 位随机初值 + `INCR`）；授权规则与用户/部门/菜单绑定变更即失效 |
 | `pat_scope_fallback_*` | `core/permission_pat.py` | 60s；PAT 作用域解析降级兜底 |
 | `api_app_quota_*` / `api_app_rate_*` / `pat_ip_rejected_*` | `core/auth/authentication.py` | 应用配额 / 速率 / 被拒 IP 缓存 |

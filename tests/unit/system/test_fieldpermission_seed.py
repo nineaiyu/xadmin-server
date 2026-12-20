@@ -147,3 +147,39 @@ def test_seed_whitelist_covers_menu_model() -> None:
     assert mismatched == [], (
         "字段权限种子的白名单与权限点模型脱节（模型迁移残留，该角色页面将输出空对象）：\n" + "\n".join(mismatched)
     )
+
+
+def test_datapermission_whitelists_cover_computed_columns() -> None:
+    """数据权限页的种子白名单必须覆盖非模型展示列（统计列 + 反查绑定角色）。
+
+    这些列是 SerializerMethodField / 注解输出，不在括号内模型字段集里，字段权限
+    fail-closed 下漏配会让非超管角色的列表缺列；新增计算列时须同步 ROLE 字段树与种子白名单。
+    """
+    entries = read_model_rows("system.fieldpermission")
+    menus = {row["pk"]: row["fields"] for row in read_model_rows("system.menu")}
+    fields = {row["pk"]: row["fields"] for row in read_model_rows("system.modellabelfield")}
+
+    dp_menus = {
+        pk: name
+        for pk, row in menus.items()
+        if (name := row.get("name")) and str(name).endswith(":SystemDataPermission")
+    }
+    roots = [
+        pk
+        for pk, row in fields.items()
+        if row["name"] == "system.datapermission" and row.get("field_type") == 0 and not row.get("parent")
+    ]
+    assert len(roots) == 1, "DataPermission ROLE 字段树根不唯一"
+    children = {pk: row["name"] for pk, row in fields.items() if row.get("parent") == roots[0]}
+    computed = {"roles", "rule_count", "menu_count", "user_count", "dept_count"}
+    assert computed <= set(children.values()), f"ROLE 字段树缺计算列节点: {sorted(computed - set(children.values()))}"
+
+    checked = 0
+    for entry in entries:
+        if entry["fields"].get("menu") not in dp_menus:
+            continue
+        actual = set(entry["fields"].get("field") or [])
+        missing = sorted(name for cid, name in children.items() if name in computed and cid not in actual)
+        assert not missing, f"白名单缺计算列（{entry['pk']}）: {missing}"
+        checked += 1
+    assert checked >= 1, "数据权限权限点的种子白名单不应为空"

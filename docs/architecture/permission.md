@@ -246,6 +246,7 @@ REST、定时报表 xlsx、仪表盘/大屏 WS 推送共用该内核，不存在
     提交项与可见白名单（同次 `fields` 或已存 `field`）取交集静默收敛，引用不存在的菜单 / 字段返回 400；
   - 整份保存经 `sync_role_field_permissions(role, fields, readonly_fields=...)` 差量写入只读关系（through 表直写），
     与可见授权合并成一次失效；`FieldPermissionSerializer` 输出新增 `readonly_field`。
+- **菜单保存的展开边界**（`RoleSerializer.validate_menu`）：仅对提交中「最深选中节点」向下展开后代权限点，并向上补齐活跃祖先目录；已含选中后代的祖先目录视为父链上下文不参与展开，避免授权树提交单权限点及其祖先时把祖先目录下兄弟菜单一并授予（整页 / 整目录折叠提交仍按整棵子树展开）。
 - **角色导入 / 导出**：导出列自动带 `rules`（`name(pk)` 数组）与 `field_readonly`（`{menuPk: [fieldPk]}`），详情 / 导出预取 `fieldpermission_set` 关系（无 N+1）；导入模板可写 `rules` / `fields` / `readonly_fields`，空单元格按清空处理（`[]` / `{}`）、缺列保留原值，整行走 `RoleSerializer` 差量同步与权限束即时失效。
 
 ### 4.6 权限预览中的角色数据权限与字段只读

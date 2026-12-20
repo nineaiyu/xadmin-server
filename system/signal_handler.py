@@ -90,8 +90,13 @@ def invalid_user_config_cache_handler(sender: Any, instance: Any, **kwargs: Any)
 
 @receiver([post_save, pre_delete], sender=DataPermission)  # type: ignore[untyped-decorator]  # 第三方装饰器（celery / django / DRF）无类型存根：函数自身标注完整，此处不因装饰器降级
 def invalid_data_permission_cache_handler(sender: Any, instance: Any, **kwargs: Any) -> None:
+    from common.core.modelset.metadata import invalidate_metadata_payload_cache
+
     # 授权规则 / 模式 / 启用状态变化：授权池缓存立即失效（全局版本号自增）
     invalidate_data_permission_grants_cache()
+    # 数据权限名称/模式固化进角色搜索列元数据的 rules choices：变更后必须失效载荷缓存，
+    # 否则新建/改名后的规则最长 5min 内不出现在角色表单「数据权限」多选
+    invalidate_metadata_payload_cache()
     logger.info(f"invalid data permission grants cache {instance}")
 
 

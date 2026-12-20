@@ -378,8 +378,9 @@ class TestValidate:
         # 2026-12 运行时插件 HTTP 卸载端点：新增 remove:SystemCodeGen 权限点（菜单 +1、权限点 +1）
         # 2026-12 运行时插件路由表只读端点：新增 routes:SystemCodeGen 权限点（菜单 +1、权限点 +1）
         # 2026-12 运行时插件/扩展管理拆出独立 SystemPlugin 页面（权限点仅改名并迁父页面）：菜单 +1、权限点不变
+        # 2026-12 DataPermission 字段树补反查列 roles（字段 +1；统计列补入既有白名单不增字段）
         assert summary.totals["menu"] == 787
-        assert summary.totals["field"] == 2217
+        assert summary.totals["field"] == 2218
         assert summary.totals["grant"] == 252
         assert summary.permission_total == 697
 

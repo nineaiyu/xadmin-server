@@ -73,6 +73,28 @@ class TestRoleSerializer:
         result = RoleSerializer().validate_menu([page])
         assert {menu.pk for menu in result} == {root.pk, group.pk, page.pk, perm.pk}
 
+    def test_validate_menu_does_not_expand_selected_ancestor_siblings(self, menu_factory):
+        """选中权限点并携带祖先目录提交：不得把祖先目录展开成整棵子树。
+
+        前端授权树提交的 menu 含祖先目录（展示父链完整），若后端继续把祖先当
+        「整目录勾选」展开，勾选单个权限点会静默授予父目录下所有兄弟菜单。
+        """
+        root = menu_factory("系统管理", menu_type=Menu.MenuChoices.DIRECTORY)
+        group = menu_factory("组织与权限", menu_type=Menu.MenuChoices.DIRECTORY, parent=root)
+        page = menu_factory("用户管理", menu_type=Menu.MenuChoices.MENU, parent=group)
+        perm = menu_factory("list:SystemUser", path="api/identity/user$", method="GET", parent=page)
+        sibling_page = menu_factory("岗位管理", menu_type=Menu.MenuChoices.MENU, parent=group)
+        sibling_perm = menu_factory("list:SystemPost", path="api/identity/posts$", method="GET", parent=sibling_page)
+        sibling_root = menu_factory("演示模块", menu_type=Menu.MenuChoices.DIRECTORY)
+        sibling_root_page = menu_factory("书籍管理", menu_type=Menu.MenuChoices.MENU, parent=sibling_root)
+
+        result = RoleSerializer().validate_menu([root, group, page, perm])
+        result_pks = {menu.pk for menu in result}
+        assert result_pks == {root.pk, group.pk, page.pk, perm.pk}
+        assert sibling_perm.pk not in result_pks
+        assert sibling_page.pk not in result_pks
+        assert sibling_root_page.pk not in result_pks
+
     def test_save_fields_builds_field_permission(self, role, menu_factory, field_tree):
         menu = menu_factory("menu", menu_type=Menu.MenuChoices.MENU)
         _, children = field_tree()

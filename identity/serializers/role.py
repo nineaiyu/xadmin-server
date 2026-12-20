@@ -115,11 +115,29 @@ class RoleSerializer(ActiveUniqueValidationMixin, BaseModelSerializer):
         所有接口权限（菜单仍可见、接口 403）。向上补齐**活跃**祖先目录：只勾叶子
         页面/权限点时父链缺失，该页会在导航树里失去归属（被当成顶级菜单挂到默认
         分组下）；停用目录不进路由，授权它既不可见也会污染「持有全部活跃菜单」口径。
+
+        仅对「提交中最深的选中节点」做向下展开：前端授权树会把选中节点的祖先目录
+        一并放进 menu 列表（用于展示完整父链），若这些祖先也被当作整页/整目录勾选
+        展开，勾选单个权限点会静默放大成整个父目录的授权（菜单越权）。祖先目录已在
+        选中集中且有后代被选中，故不参与展开；无选中后代的页面/目录仍是折叠态，
+        按整棵子树展开。
         """
         from system.models import Menu
 
         selected = {menu.pk: menu for menu in (value or [])}
-        frontier = list(selected)
+        rows = list(Menu.objects.filter(deleted_at__isnull=True).values_list("id", "parent_id", "is_active"))
+        parent_by_id = {pk: parent_id for pk, parent_id, _ in rows}
+        # 选中节点中「已有后代同时被选中」的是父链上下文节点，不得向下展开
+        ancestors_of_selected: set[Any] = set()
+        for pk in selected:
+            parent_id = parent_by_id.get(pk)
+            seen_parents: set[Any] = set()
+            while parent_id and parent_id not in seen_parents:
+                seen_parents.add(parent_id)
+                if parent_id in selected:
+                    ancestors_of_selected.add(parent_id)
+                parent_id = parent_by_id.get(parent_id)
+        frontier = [pk for pk in selected if pk not in ancestors_of_selected]
         while frontier:
             children = list(Menu.objects.filter(parent_id__in=frontier))
             frontier = []
@@ -128,8 +146,6 @@ class RoleSerializer(ActiveUniqueValidationMixin, BaseModelSerializer):
                     continue
                 selected[child.pk] = child
                 frontier.append(child.pk)
-        rows = list(Menu.objects.filter(deleted_at__isnull=True).values_list("id", "parent_id", "is_active"))
-        parent_by_id = {pk: parent_id for pk, parent_id, _ in rows}
         active_ids = {pk for pk, _, is_active in rows if is_active}
         missing: set[Any] = set()
         for pk in list(selected):

@@ -160,6 +160,19 @@ class TestRoleDataPermissionGrants:
         role.rules.clear()
         assert len(calls) == 4
 
+    def test_data_permission_save_invalidates_metadata_payload_cache(self, monkeypatch):
+        """数据权限改名/新建后角色表单的 rules choices 元数据必须失效，避免多选缺项。"""
+        calls: list[int] = []
+        monkeypatch.setattr(
+            "common.core.modelset.metadata.invalidate_metadata_payload_cache",
+            lambda: calls.append(1),
+        )
+        grant = make_grant("角色元数据缓存", [own_rule()])
+        assert len(calls) == 1
+        grant.name = "角色元数据缓存改名"
+        grant.save(update_fields=["name"])
+        assert len(calls) == 2
+
 
 class TestRoleSerializerRules:
     def test_create_with_rules(self):
