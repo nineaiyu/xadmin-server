@@ -17,11 +17,12 @@
 | 权限 / 菜单 / 字段权限 | [permission.md](docs/architecture/permission.md) · [menu-maintenance.md](docs/guide/menu-maintenance.md) |
 | 升级 / 存量库 / 内核包 | [upgrade-stock.md](docs/ops/upgrade-stock.md) · [kernel-package.md](docs/architecture/kernel-package.md) |
 
-**仓库地图（只列定位）**：`server/` 是工程装配与 `const.py` 的 `VERSION`；顶层仅 9 个 app：
-`audit/` `demo_seed/` `file/` `identity/` `integrations/` `notifications/` `settings/` `system/` `task/`，
-另有 `extensions/`（扩展资产）与 `loadjson/`（平台种子）；业务域已迁入 `packages/xadmin-*`
+**仓库地图（只列定位）**：`server/` 是工程装配与 `const.py` 的 `VERSION`；顶层仅 7 个 app：
+`audit/` `file/` `identity/` `notifications/` `settings/` `system/` `task/`，
+另有 `extensions/`（扩展资产）与 `loadjson/`（平台种子）；官方 app 已全部迁入 `packages/xadmin-*`
 （`xadmin-ai/ai`、`xadmin-approval/approval`、`xadmin-auth-extras/{mfa,captcha}`、`xadmin-chat/message`、
-`xadmin-dataset/dataset`、`xadmin-demo/demo`、`xadmin-devtools/devtools`、`xadmin-open-platform/open_platform` 等）；
+`xadmin-dataset/dataset`、`xadmin-demo/demo`、`xadmin-demo-seed/demo_seed`、`xadmin-devtools/devtools`、
+`xadmin-integrations/integrations`、`xadmin-open-platform/open_platform`）；
 `packages/xadmin-common/` 是内核包（导入名 `common`），`xadmin-cli` / `xadmin-io` 为分发包；
 `<app>/seeds/` 是应用种子；`ops/` `scripts/` `tests/` `locale/` `docs/` 分别是运维、门禁、测试、译文与文档。
 完整目录职责见 `docs/architecture/handbook-backend.md`。
@@ -72,9 +73,8 @@
 - **平台通道**：`vX.Y.Z` tag 触发 `build-image.yml`，推送 `nineaiyu/xadmin-server`，并把
   `sbom-server.cdx.json` 与 `openapi.json` 挂 GitHub Release；版本以 `server/const.py` 的 `VERSION`
   为准，客户端同版本，**不得用平台 `v*` tag 发 PyPI/npm 包**。
-- **PyPI 通道**（4 个独立版本包）：`xadmin-common`（`common-vX.Y.Z` → `publish-kernel.yml`）；
-  `xadmin-devtools`、`xadmin-cli`、`xadmin-io`（`<package>-vX.Y.Z` → `publish-pypi.yml`；
-  `publish-xadmin-cli.yml` 是 CLI 薄包装）。稳定顺序 common → devtools → cli → io；真实发布须从
-  专属 tag 触发且 `dry_run=false`，默认只做校验 / 构建。`packages/xadmin-*` 其余目录是宿主 app。
+- **PyPI 通道**（独立版本包）：`xadmin-common`（`common-vX.Y.Z` → `publish-kernel.yml`）；`xadmin-devtools`、
+  `xadmin-cli`、`xadmin-io` 与官方 app 包（`<dist>-vX.Y.Z` → `publish-pypi.yml`；`publish-xadmin-cli.yml`
+  是 CLI 薄包装）。真实发布须专属 tag 且 `dry_run=false`，默认只校验 / 构建；口径见 [official-package-release](docs/ops/official-package-release.md)。
 - **唯一矩阵**：[release-channels](docs/ops/release-channels.md)。平台 → `xadmin-release`；PyPI →
   `xadmin-pypi-release`。只有用户明确要求发版且 secrets 已配置时才真实发布，不自行造版本 / tag。

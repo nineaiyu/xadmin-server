@@ -49,7 +49,10 @@ class SmsSettingViewSet(BaseSettingViewSet):
         return {"effective": build_setting_effective("sms")}
 
     def update(self, request: Request, *args: Any, **kwargs: Any) -> Any:
-        """短信组件被摘除时拒绝写入，返回可读业务错误（不让枚举校验炸成异常）。"""
+        """短信组件被摘除时拒绝写入。
+
+        返回可读业务错误，避免枚举校验炸成异常。
+        """
         if not is_package_enabled("integrations"):
             return _sms_component_unavailable()
         return super().update(request, *args, **kwargs)
@@ -103,7 +106,10 @@ class SmsConfigViewSet(BaseSettingViewSet):
         return super().get_serializer_class()
 
     def retrieve(self, request: Request, *args: Any, **kwargs: Any) -> Any:
-        """服务商配置读取：组件被摘除时返回业务错误（无可用服务商可配置）。"""
+        """服务商配置读取（组件被摘除时降级）。
+
+        无可用服务商可配置时返回业务错误。
+        """
         if not is_package_enabled("integrations"):
             return _sms_component_unavailable()
         return super().retrieve(request, *args, **kwargs)

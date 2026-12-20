@@ -142,6 +142,25 @@ xadmin-server/packages/
 | **T53 ubuntu-test Linux 验证** | 在 `ubuntu-test` 干净机（Ubuntu 24.04 + Docker，仅 3.4G 可用磁盘）上验证安装器端到端：生产镜像安装、容器健康与裸 exec 导入、`config profile` 预设切换、`.xadminpkg` 离线包 `verify/install/upgrade/remove`、主程序 `upgrade` 与备份/回滚指引、清理全部测试数据后恢复机器原状 | 安装/升级/包生命周期证据；清理后容器/镜像/网络/卷/目录无残留且磁盘恢复；不改动机器上既有 hive 服务数据 |
 | **T54 open-platform 抽取设计** | 针对蓝图目标包 `xadmin-open-platform`（`open_platform` / `webhook` / `oauth_server`）产出可执行抽取设计：现状文件/符号清单与耦合面、契约/SPI 导出清单、清单/种子/路由/权限归属、模型与迁移不变量边界、分阶段步骤与测试验收；登记 `docs/plans/README.md` | 文档门禁通过；明确第一阶段可安全实施的范围与不可迁模型边界 |
 
+## 8.5 WP5 执行结果（2026-12-20：剩余官方 app 迁出与独立版本化）
+
+- **迁出完成**：`integrations/` → `packages/xadmin-integrations/integrations/`（`xadmin-integrations`）；
+  `demo_seed/` → `packages/xadmin-demo-seed/demo_seed/`（`xadmin-demo-seed`）；导入名 / `app_label` /
+  表 / 迁移 / URL / 权限码 / 任务名 / 种子不变。
+- **工作区与运行**：新增两成员 `pyproject.toml`（静态版本 `1.0.0` 对齐 `xadmin.json`、hatchling 只收 app 目录、
+  `xadmin-common>=0.3.0,<1`）；根 `pyproject.toml`（dependencies / uv.sources / mypy files）、`pytest.ini`
+  pythonpath、`Dockerfile*` / `entrypoint.sh` / `xadmin-installer/compose/*.yml` 的 `PYTHONPATH` 同步；
+  各官方 app 成员 `xadmin-common` 依赖统一加 `>=0.3.0,<1` 区间。
+- **门禁与测试**：`check_file_length` / `check_function_length` / `check_broad_exceptions` / `check_cache_keys` /
+  `check_task_acks` 扫描面、`check_cross_app_imports` ALLOWLIST 键、`check_doc_paths` / `check_tutorial_mirror`
+  别名解析、`test_dependency_manifest` 成员清单同步。
+- **独立版本化与发布链路**：新增 [ADR-111](../adr/ADR-111-official-package-independent-versioning.md) 与
+  [ops/official-package-release.md](../ops/official-package-release.md)；`release_pypi_artifacts.py` /
+  `release_pypi_tags.py` / `publish-pypi.yml` 扩展官方 app 包（`<dist>-vX.Y.Z`、`XADMIN_OFFICIAL_PUBLISH_*`、
+  多导入包 `xadmin-auth-extras` 校验），并补单测；`docs/ops/release-channels.md` 矩阵登记全部官方包通道。
+- **验证**：`uv lock --check` / `uv run pytest` 定向用例 / 门禁脚本 / `xadmin package validate` /
+  `xadmin package list --json` / 发布脚本 check-build dry-run（详见 WP5 汇报与后续主控全量验证）。
+
 ## 8. 执行结果（2026-12-16 收尾）
 
 - **T52 质量基线**：已执行并登记巡检报告 §47.3——双浏览器 matrix 905 passed（1 个 webkit dashboard 组合用例隔离复跑通过、

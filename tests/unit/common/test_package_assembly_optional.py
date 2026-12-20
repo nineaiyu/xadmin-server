@@ -345,11 +345,11 @@ class TestShippedPackagesAnchor:
         # 有意的现状锚点：放行 / 回收一个可摘除官方包（把某份清单的 backend.assembly 改为 optional）时，
         # 必须有意识地更新这份名单与「未被放行的包逐一被拒绝」的断言，并核对其余包的 requires 冲突。
         assert [package.id for package in shipped if package.backend.assembly == ASSEMBLY_OPTIONAL] == [
-            "integrations",
             "ai",
             "approval",
             "message",
             "dataset",
+            "integrations",
             "open_platform",
         ]
         assert len(shipped) == 18

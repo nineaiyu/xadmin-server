@@ -11,18 +11,21 @@ xadmin-server/                      # uv 工作区根 + 服务端本体（packag
 ├── pyproject.toml                  # [tool.uv.workspace] members = ["packages/*"]
 │                                   # dependencies 含 xadmin-common（sources: workspace + editable）
 ├── packages/
-│   └── xadmin-common/
-│       ├── pyproject.toml          # 分发元数据（hatchling；wheel 收 common 与 xadmin 两个导入包）
-│       ├── README.md               # 分发视角说明（安装 / 接线 / 边界）
-│       ├── common/                 # 框架内核源码（导入包名 = common）
-│       └── xadmin/                 # 开发者命名空间（xadmin.sdk / xadmin.testing + py.typed）
-└── （业务 app：system / identity / approval / …）
+│   ├── xadmin-common/
+│   │   ├── pyproject.toml          # 分发元数据（hatchling；wheel 收 common 与 xadmin 两个导入包）
+│   │   ├── README.md               # 分发视角说明（安装 / 接线 / 边界）
+│   │   ├── common/                 # 框架内核源码（导入包名 = common）
+│   │   └── xadmin/                 # 开发者命名空间（xadmin.sdk / xadmin.testing + py.typed）
+│   ├── xadmin-{demo,devtools,chat,dataset,ai,approval,auth-extras,open-platform,integrations,demo-seed}/
+│   │                               # 官方 app 工作区成员（导入名 = app 目录名，独立分发包）
+│   └── xadmin-{cli,io}/            # 独立分发包（CLI 入口 / 元包）
+└── （仍留守仓库根的内核/宿主 app：system / identity / file / audit / task / settings / notifications）
 ```
 
 | 动作 | 命令 |
 |---|---|
 | 本地开发（工作区内消费） | `uv sync --all-groups`（成员以 **editable** 安装，改 `common/` 源码即时生效） |
-| 构建分发包 | `uv build --package xadmin-common`（wheel + sdist → `dist/`） |
+| 构建分发包 | `uv build --package xadmin-common`（wheel + sdist → `dist/`）；官方 app 包同理 `uv build --package xadmin-<dist>` |
 | 导出依赖产物 | `uv export … --no-emit-workspace …`（工作区成员为路径依赖，pip 产物剔除） |
 | 宿主安装 | `uv add xadmin-common`（或 `pip install xadmin-common`，可选 `[storage]` extra） |
 
@@ -33,7 +36,10 @@ xadmin-server/                      # uv 工作区根 + 服务端本体（packag
 （范围约束，工作区内实际锁定版本由 `uv.lock` 决定）。版本一致性由
 `scripts/release_kernel.py check` 与 `tests/unit/test_kernel_release.py` 守护；三方依赖一致性
 （pyproject ↔ 产物 ↔ uv.lock）与工作区骨架由 `tests/unit/test_dependency_manifest.py` 守护。
-**发布渠道（私有源接入 / 发版流程 / 宿主升级）见 [ops/kernel-release.md](../ops/kernel-release.md)**。
+**发布渠道（私有源接入 / 发版流程 / 宿主升级）见 [ops/kernel-release.md](../ops/kernel-release.md)**；
+官方 app 分发包的独立版本、wheel 发布、前端裁剪与升级 / 回滚见
+[ops/official-package-release.md](../ops/official-package-release.md) 与
+[ADR-111](../adr/ADR-111-official-package-independent-versioning.md)。
 
 ## 二、边界与消费面
 
@@ -150,7 +156,8 @@ Django 内置键中的身份、媒体与本地化配置（密钥、用户模型�
 | `MODULE_PRESET` | str | 'full' | 模块发行预设（core / standard / full；与 core/modules/registry.py 的 DEFAULT_PRESET 同值） | `core/modules/registry.py` |
 | `MODULE_ENABLE` | list[str] \| tuple[str, ...] | () | 显式启用模块清单（预设之外的加白） | `core/modules/registry.py` |
 | `MODULE_DISABLE` | list[str] \| tuple[str, ...] | () | 显式停用模块清单（预设之内的裁剪） | `core/modules/registry.py` |
-| `PACKAGE_DISABLE` | list[str] \| tuple[str, ...] | () | 包级摘除清单：摘除 backend.assembly=optional 的官方包（不进 INSTALLED_APPS，其模块全部按停用处理并级联依赖方）；缺省空 = 全部装配（读取口唯一：core/package/availability.py） | `core/package/availability.py` |
+| `PACKAGE_PROFILE` | str | '' | 包级 profile 快捷档（full / standard / minimal；空 = 不启用、等价 full；展开后与 PACKAGE_DISABLE 取并集） | `core/package/availability.py` |
+| `PACKAGE_DISABLE` | list[str] \| tuple[str, ...] | () | 包级摘除清单：摘除 backend.assembly=optional 的官方包（不进 INSTALLED_APPS，其模块全部按停用处理并级联依赖方）；缺省空 = 全部装配；显式名单与 PACKAGE_PROFILE 展开结果取并集（读取口唯一：core/package/availability.py） | `core/package/availability.py` |
 | `ROOT_URLCONF` | str | 必给 | 根 URLConf（路由收集/OpenAPI 生成用） | `core/url_inventory.py` |
 | `ROUTE_IGNORE_URL` | list[str] | [] | 路由收集忽略表（正则，不纳入权限点/路由树；缺省空表 = 不忽略） | `core/url_inventory.py` |
 | `XADMIN_APPS` | list[str] | [] | 二开 app 注册表（路由/WS/周期任务自动发现；缺省空表 = 不自动发现） | `core/url_inventory.py` |

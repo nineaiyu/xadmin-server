@@ -128,7 +128,10 @@ class ImNotifySettingViewSet(BaseSettingViewSet):
         return str(self.request.query_params.get("channel") or "")
 
     def retrieve(self, request: Request, *args: Any, **kwargs: Any) -> Any:
-        """IM 组件被摘除时返回业务错误，避免设置页读取到不可用渠道的字段面。"""
+        """IM 组件被摘除时返回业务错误。
+
+        避免设置页读取到不可用渠道的字段面。
+        """
         if not is_package_enabled("integrations"):
             return _im_component_unavailable()
         return super().retrieve(request, *args, **kwargs)

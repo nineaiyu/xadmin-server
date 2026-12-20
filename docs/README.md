@@ -82,6 +82,7 @@
 | [ops/log-archive.md](ops/log-archive.md) | 审计日志冷归档（归档水位驱动清理 / 离线恢复查询 / 校验与演练） |
 | [ops/storage.md](ops/storage.md) | 文件存储后端：声明式可插拔（local / S3）+ 搬迁校验命令 + health 探针 + 排障 |
 | [ops/kernel-release.md](ops/kernel-release.md) | 内核分发包（xadmin-common）发布渠道与版本策略：私有源接入 / 发版流程 / 宿主升级与回滚 |
+| [ops/official-package-release.md](ops/official-package-release.md) | 官方 app 包独立发布与运维：双版本事实源 / wheel dry-run 与上传 / 专属 tag / 前端 bundle 构建裁剪 / 升级与回滚 / 许可 |
 | [ops/release-channels.md](ops/release-channels.md) | **全部对外发布通道的唯一明细矩阵**：平台镜像 / installer / docs / PyPI / npm / 基础镜像的版本源、tag、触发、顺序、凭据入口与新增通道强制清单 |
 | [ops/workspace-health.md](ops/workspace-health.md) | 工作区级跨仓一致性健康报告：五个同源面（CSP / 权限种子 / 契约 schema / 词条 / 版本矩阵）+ 门禁聚合的只读校验、退出码与周报 CI |
 | [ops/observability.md](ops/observability.md) | 可观测性与 SLO（指标 / 告警分级 / 追踪评估；历史演练记录已清理） |
@@ -94,7 +95,7 @@
 
 | 文档 | 内容 |
 |------|------|
-| [adr/README.md](adr/README.md) | **架构决策记录索引（104 篇；ADR-050~055 为废弃草案号，不回收）**——"当时为什么这样选"；新增决策按编号顺延并登记（篇数由 `check_doc_facts.py` 按 `docs/adr/ADR-*.md` 计数守护） |
+| [adr/README.md](adr/README.md) | **架构决策记录索引（105 篇；ADR-050~055 为废弃草案号，不回收）**——"当时为什么这样选"；新增决策按编号顺延并登记（篇数由 `check_doc_facts.py` 按 `docs/adr/ADR-*.md` 计数守护） |
 | [plans/README.md](plans/README.md) | 规划与治理：活跃台账（**工作区级**开发任务总清单 / 长期任务方案 / 触发制任务清单 / 保留任务决策 / 5.0.1 发布清单 + 四域与种子映射 / 验证码实施细则 / 候选提案）；**已完成的一次性方案与审查快照已于 2026-10-27 / 2026-10-30 分批清理**（去向见 [plans/README.md](plans/README.md) 末尾） |
 | [ci-gates.md](ci-gates.md) | **CI 门禁统一清单**：全部流水线门禁与守护测试的登记处（守护语义 / 所在 workflow / 本地复跑；新增门禁必须登记） |
 | [metrics.md](metrics.md) | 基线指标看板（测试 / 体积 / 性能 KPI 基线概览）；历史履历已清理 |

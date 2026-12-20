@@ -51,14 +51,16 @@ def canonical_manifest_checksum(manifest: PackageManifest) -> str:
 def select_official_packages(
     records: Sequence[PackageRecord],
     enabled_modules: Iterable[str],
+    disabled_packages: Iterable[str] = (),
 ) -> list[dict[str, Any]]:
-    """选出启用的官方包并按 id 升序：``kind==official`` 且（无模块 或 与启用集合有交集）。"""
+    """选出启用的官方包并按 id 升序：``kind==official``、未摘除 且（无模块 或 与启用集合有交集）。"""
 
     enabled = {str(item) for item in enabled_modules}
+    disabled = {str(item) for item in disabled_packages}
     selected: list[dict[str, Any]] = []
     for record in records:
         manifest = record.manifest
-        if manifest.kind != "official":
+        if manifest.kind != "official" or manifest.id in disabled:
             continue
         module_ids = sorted(str(module.id) for module in manifest.modules)
         if module_ids and not (set(module_ids) & enabled):
@@ -86,6 +88,7 @@ def build_lock_dto(
     enable_overrides: Iterable[str],
     disable_overrides: Iterable[str],
     packages: list[dict[str, Any]],
+    package_disable: Iterable[str] = (),
 ) -> dict[str, Any]:
     """构造 schemaVersion 1 的锁 DTO（集合统一排序，便于复现）。"""
 
@@ -102,6 +105,7 @@ def build_lock_dto(
             "enabled": sorted(str(item) for item in enabled),
             "disabled": sorted(str(item) for item in disabled),
         },
+        "packageDisable": sorted({str(item) for item in package_disable}),
         "packages": packages,
     }
 
@@ -162,6 +166,9 @@ def validate_lock_payload(data: Any) -> list[str]:
         or not _is_str_list(modules.get("disabled"))
     ):
         errors.append("modules.enabled/disabled 必须是字符串数组")
+    package_disable = data.get("packageDisable")
+    if package_disable is not None and not _is_str_list(package_disable):
+        errors.append("packageDisable 必须是字符串数组")
     packages = data.get("packages")
     if not isinstance(packages, list):
         errors.append("缺少数组字段 packages")
@@ -228,5 +235,9 @@ def lock_drift(locked: dict[str, Any], expected: dict[str, Any]) -> list[str]:
         message = _module_drift(locked, expected, key, label)
         if message:
             drift.append(message)
+    locked_disable = sorted({str(item) for item in locked.get("packageDisable") or []})
+    expected_disable = sorted({str(item) for item in expected.get("packageDisable") or []})
+    if locked_disable != expected_disable:
+        drift.append(f"packageDisable（摘除包）不一致：锁内 {locked_disable}，当前 {expected_disable}")
     drift.extend(_package_drift(locked, expected))
     return drift

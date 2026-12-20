@@ -201,6 +201,56 @@ class TestRouteGate:
         response = Client().get("/api/chat/room")
         assert response.status_code != 404
 
+    def test_oauth_server_route_gate_isolated_from_other_open_platform_paths(self, module_config):
+        """停用 oauth_server 只拦 OAuth 授权/换发端点，API 应用与 open/token 仍可达。"""
+        from common.core.modules import match_disabled_module
+
+        module_config(disable=["oauth_server"])
+        for path in (
+            "/api/identity/open/oauth/authorize",
+            "/api/identity/open/oauth/approve",
+            "/api/identity/open/oauth/token",
+            "/api/identity/open/oauth/revoke",
+        ):
+            assert match_disabled_module(path) == "oauth_server", path
+        for path in ("/api/identity/api-applications", "/api/identity/open/token"):
+            assert match_disabled_module(path) == "", path
+
+        blocked = Client().get("/api/identity/open/oauth/token")
+        assert blocked.status_code == 404
+        assert blocked.json()["code"] == 1001
+        assert blocked.json()["module"] == "oauth_server"
+
+        for path, method in (
+            ("/api/identity/api-applications", "get"),
+            ("/api/identity/open/token", "post"),
+        ):
+            request = getattr(Client(), method)(
+                path,
+                data="{}" if method == "post" else None,
+                content_type="application/json" if method == "post" else None,
+            )
+            body = request.json() if request.get("Content-Type", "").startswith("application/json") else {}
+            assert body.get("module") != "oauth_server", path
+            assert not (request.status_code == 404 and body.get("code") == 1001), path
+
+    def test_open_platform_wide_route_still_covers_oauth_when_disabled_alone(self, module_config):
+        """旧语义不变：只停用 open_platform 时宽路由仍覆盖 OAuth 端点。"""
+        from common.core.modules import match_disabled_module
+
+        module_config(disable=["open_platform"])
+        for path in (
+            "/api/identity/api-applications",
+            "/api/identity/open/token",
+            "/api/identity/open/oauth/token",
+        ):
+            assert match_disabled_module(path) == "open_platform", path
+
+        blocked = Client().get("/api/identity/open/oauth/authorize")
+        assert blocked.status_code == 404
+        assert blocked.json()["code"] == 1001
+        assert blocked.json()["module"] == "open_platform"
+
     def test_devtools_route_blocked_when_disabled(self, module_config):
         """代码生成页/方案端点随 devtools 模块停用（同为单一路由前缀）。"""
         module_config(disable=["devtools"])

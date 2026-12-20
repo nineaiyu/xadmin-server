@@ -30,6 +30,8 @@
     python manage.py xadmin package grant acme_demo data.read --actor admin --reason 审核通过 --json
     python manage.py xadmin package revoke acme_demo data.read --json
     python manage.py xadmin package grants acme_demo --json
+    python manage.py xadmin package profile list --json
+    python manage.py xadmin package profile show minimal --json
     python manage.py xadmin package validate path/to/package --strict --json
     python manage.py xadmin module list --json
     python manage.py xadmin module list --config
@@ -77,6 +79,7 @@ from devtools.services.xadmin_cli.module import run_module_command
 from devtools.services.xadmin_cli.output import CliResult, emit_cli_result
 from devtools.services.xadmin_cli.package import run_package_command
 from devtools.services.xadmin_cli.package_install import run_package_install_command
+from devtools.services.xadmin_cli.package_profile import add_profile_parser
 from devtools.services.xadmin_cli.runtime_cli import register_runtime_parsers, run_runtime_command
 
 _SOURCE_CHOICES = ("xadmin.json", "entry-point")
@@ -96,7 +99,7 @@ class Command(BaseCommand):
     help = (
         "Unified plugin CLI: xadmin package "
         "list|show|validate|check|why|settings|create|adopt|migrate-plugin|install|contracts|seeds|build|verify|"
-        "upgrade|remove|purge|restore|grant|revoke|grants, "
+        "upgrade|remove|purge|restore|grant|revoke|grants|profile, "
         "xadmin module list|show|enable|disable|clear-override, xadmin distro plan|build|verify|export|inspect, "
         "xadmin runtime list|status|health|verify|routes|metrics|enable|disable|reload|rollback|install|upgrade|clear-storage, "
         "xadmin extension list|verify|install|remove|pack|publish, "
@@ -110,7 +113,8 @@ class Command(BaseCommand):
             "package",
             help=(
                 "统一包注册表：list / show / validate / check / why / settings / create / adopt / migrate-plugin / "
-                "install / contracts / seeds / build / verify / upgrade / remove / purge / restore / grant / revoke / grants"
+                "install / contracts / seeds / build / verify / upgrade / remove / purge / restore / grant / revoke / "
+                "grants / profile"
             ),
         )
         actions = package_parser.add_subparsers(dest="action", required=True, metavar="<action>")
@@ -135,6 +139,7 @@ class Command(BaseCommand):
         self._add_grant_parser(actions)
         self._add_revoke_parser(actions)
         self._add_grants_parser(actions)
+        add_profile_parser(actions, _add_json_flag)
         self._add_inprocess_opt_in_parsers(actions)
 
         module_parser = groups.add_parser("module", help="功能模块：list / show / enable / disable / clear-override")

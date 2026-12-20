@@ -58,6 +58,34 @@
       ]
     },
     {
+      "id": "oauth_server",
+      "name": "OAuth 授权服务器",
+      "level": "optional",
+      "depends": [
+        "core_auth",
+        "core_log",
+        "core_open_credential",
+        "core_rbac"
+      ],
+      "menus": [],
+      "permissions": [],
+      "routes": [
+        "^/api/identity/open/oauth/"
+      ],
+      "ws": [],
+      "note": "开放平台 OAuth 授权/令牌换发与撤销端点；可单独停用，不改 URL、权限码与菜单（停用 open_platform 仍按宽路由覆盖全部开放平台端点）",
+      "owner": "open_platform",
+      "frontend": {
+        "views": [
+          "oauth/authorize.vue",
+          "oauth/routes.ts"
+        ],
+        "api": [],
+        "i18n": []
+      },
+      "impactTables": []
+    },
+    {
       "id": "webhook",
       "name": "事件订阅（出站 Webhook）",
       "level": "optional",

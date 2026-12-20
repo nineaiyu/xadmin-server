@@ -12,7 +12,8 @@ version = "1.0.0"
 description = "xadmin AI 平台 app（助手/知识库/用量账本/MCP）"
 requires-python = ">=3.14"
 dependencies = [
-    "xadmin-common",
+    # 内部依赖下界对齐当前 common 版本（0.3.0），上界锁定到下一主版本
+    "xadmin-common>=0.3.0,<1",
     "django>=6.0,<7",
     "djangorestframework>=3.18,<4",
     "drf-spectacular>=0.30,<1",

@@ -10,6 +10,8 @@ import os
 
 from django.core.exceptions import ImproperlyConfigured
 
+from common.core.package.profiles import merge_package_disable
+
 from ..const import CONFIG, PROJECT_DIR
 
 BASE_DIR = PROJECT_DIR
@@ -95,7 +97,10 @@ MODULE_ENABLE = CONFIG.MODULE_ENABLE
 MODULE_DISABLE = CONFIG.MODULE_DISABLE
 # 包级摘除（硬裁剪）：被摘除的官方包不进 INSTALLED_APPS，其模块在注册表恒停用；名单只认
 # backend.assembly=optional 的官方包，非法名单在下方 INSTALLED_APPS 装配期即 ImproperlyConfigured
-PACKAGE_DISABLE = CONFIG.PACKAGE_DISABLE
+# PACKAGE_PROFILE 为包级 profile 快捷档（full/standard/minimal）：展开后与显式 PACKAGE_DISABLE
+# 取并集；留空 = 完全沿用 PACKAGE_DISABLE，未知 profile 在 settings 导入期 fail-fast
+PACKAGE_PROFILE = CONFIG.PACKAGE_PROFILE
+PACKAGE_DISABLE = merge_package_disable(PACKAGE_PROFILE, CONFIG.PACKAGE_DISABLE)
 
 # 表前缀设置
 # 1.指定配置

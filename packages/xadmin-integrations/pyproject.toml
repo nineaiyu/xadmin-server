@@ -1,0 +1,40 @@
+# xadmin-integrations —— 外部服务接入（integrations）独立分发包
+#
+# 定位：把官方 app integrations 以「uv 工作区成员」形态作为独立分发包维护；
+# 导入名保持 `integrations`（包目录名 = 导入名，分发名 xadmin-integrations）。
+# 版本静态声明，与 integrations/xadmin.json 的 version 对齐。
+#
+# 依赖策略：只声明本 app 直接 import 的第三方库（实际锁定版本由 uv.lock 决定）；
+# 根项目以 workspace + editable 消费。
+[project]
+name = "xadmin-integrations"
+version = "1.0.0"
+description = "xadmin 外部服务接入 app（IM / 短信 / AI 供应商适配器）"
+requires-python = ">=3.14"
+dependencies = [
+    # 内部依赖下界对齐当前 common 版本（0.3.0），上界锁定到下一主版本
+    "xadmin-common>=0.3.0,<1",
+    "django>=6.0,<7",
+    "djangorestframework>=3.18,<4",
+    "asgiref>=3.12,<4",
+    "httpx>=0.28,<1",
+    "requests>=2.34,<3",
+    "alibabacloud-dysmsapi20170525>=4.6,<5",
+    "alibabacloud-tea>=0.4,<1",
+    "alibabacloud-tea-openapi>=0.4,<1",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+# wheel 只收 integrations 包本体（含 seeds/、xadmin.json 等数据文件）
+[tool.hatch.build.targets.wheel]
+packages = ["integrations"]
+
+# sdist 只收包本体与包级元数据
+[tool.hatch.build.targets.sdist]
+include = [
+    "/integrations",
+    "/pyproject.toml",
+]

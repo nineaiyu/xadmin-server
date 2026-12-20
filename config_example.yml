@@ -220,6 +220,17 @@ CELERY_HEAVY_CONCURRENCY: 4
 #   - analysis
 #   - webhook
 
+# 包级 profile 快捷档（硬裁剪预设）：按官方包集合自动展开 PACKAGE_DISABLE，并
+# 与显式 PACKAGE_DISABLE 取并集；留空 = 不启用（等价 full，行为完全不变）。
+#   full     = 不摘除任何官方包（默认）
+#   standard = 摘除 open_platform、integrations（保留 message/dataset/ai/approval）
+#   minimal  = 摘除全部 6 个可摘包：open_platform、integrations、message、dataset、ai、approval
+# 注意：demo 依赖 approval；demo-seed 条件装配依赖全部可摘包，使用 standard/minimal 时
+#       需确保 XADMIN_APPS 不含 demo 且关闭隐式 demo-seed（生产默认关闭）。
+# 前端需按同组包用 VITE_PACKAGE_DISABLE=<csv> 重建；
+# `python manage.py xadmin package profile show <name>` 可打印展开结果与校验。
+# PACKAGE_PROFILE: standard
+
 # 包级摘除（硬裁剪，默认不摘除）：列出的官方包不进 INSTALLED_APPS（表与数据保留），
 # 其模块恒停用——路由 / WS / 菜单 / 权限点随模块裁剪一并隐藏，依赖它的非内核模块级联停用。
 # 约束（违反即拒绝启动，错误信息会列出可摘除的包）：

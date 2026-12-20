@@ -334,5 +334,6 @@ common.contracts（提供方路径阶段 0~1 不动）──> identity.services 
 
 - 清理 shim：`identity/services/{open_platform,open_oauth,token_issue}.py`、`task/utils/webhook.py` 移入 `_delete/20261217-open-platform-phase3/`；调用方改从 `open_platform.contracts` 导入；`task.contracts`/`task.services` 保留兼容（`is` 恒等）。
 - 契约切换：`common/contracts._CONTRACT_PROVIDERS["emit_webhook_event"]` 切至 `open_platform.contracts` 并同步 `CONTRACT_SEAMS`；`open_platform/xadmin.json` provides 登记 `emit_webhook_event@1`，`task/xadmin.json` provides 清空；`apply_grant_*`/`publish_api_quota_warning` 仍留 `identity`。
-- `oauth_server` 按 §5.5 方案 A 单独立项，不新增模块（23 不变）；活跃文档已无旧 shim 路径。
-- 验证：定向 pytest、`xadmin package validate --json`（18/0）、`xadmin module list`（23）、`makemigrations --check --dry-run`、`load_init_json --check`、ruff/mypy/check_* 通过。
+- `oauth_server` 按 §5.5 方案 A 单独立项（当时不新增模块，23 不变）；旧 shim 路径已清。
+- 2026-12-20：§5.5 方案 A 已落地 `oauth_server`（optional，模块数 25）
+- 验证：定向 pytest、`xadmin package validate`（18/0）、`module list`（23）、`makemigrations --check`、`load_init_json --check`、ruff/mypy/check_*。

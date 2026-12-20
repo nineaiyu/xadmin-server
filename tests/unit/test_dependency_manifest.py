@@ -57,6 +57,8 @@ WORKSPACE_MEMBERS = {
     "xadmin-approval": "packages/xadmin-approval",
     "xadmin-auth-extras": "packages/xadmin-auth-extras",
     "xadmin-open-platform": "packages/xadmin-open-platform",
+    "xadmin-integrations": "packages/xadmin-integrations",
+    "xadmin-demo-seed": "packages/xadmin-demo-seed",
 }
 #: 不随宿主根项目安装的工作区成员（分发元包等）：仍守护锁 / 元数据 / 依赖，但不进根 dependencies。
 ROOT_INSTALL_EXEMPT_MEMBERS = {
@@ -80,6 +82,8 @@ EXPECTED_WHEEL_PACKAGES = {
     "xadmin-approval": ["approval"],
     "xadmin-auth-extras": ["mfa", "captcha"],
     "xadmin-open-platform": ["open_platform"],
+    "xadmin-integrations": ["integrations"],
+    "xadmin-demo-seed": ["demo_seed"],
 }
 
 

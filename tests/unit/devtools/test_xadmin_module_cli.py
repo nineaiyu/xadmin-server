@@ -56,7 +56,7 @@ def test_list_json_default_fields(module_config):
     assert payload["count"] == len(payload["modules"]) == len(real_all_module_specs())
     assert all(set(item) == DTO_KEYS for item in payload["modules"])
     ids = {item["id"] for item in payload["modules"]}
-    assert {"analysis", "core_rbac", "demo"} <= ids
+    assert {"analysis", "core_rbac", "demo", "oauth_server"} <= ids
 
     analysis = next(item for item in payload["modules"] if item["id"] == "analysis")
     assert analysis["name"] == "数据分析（数据集/仪表盘/报表/大屏）"
@@ -81,6 +81,15 @@ def test_list_json_default_fields(module_config):
     assert demo["source"] == "builtin"
     assert demo["tasks"] == []
 
+    oauth_server = next(item for item in payload["modules"] if item["id"] == "oauth_server")
+    assert oauth_server["name"] == "OAuth 授权服务器"
+    assert oauth_server["level"] == "optional"
+    assert oauth_server["depends"] == ["core_auth", "core_log", "core_open_credential", "core_rbac"]
+    assert oauth_server["owner"] == "open_platform"
+    assert oauth_server["menus"] == []
+    assert oauth_server["permissions"] == []
+    assert oauth_server["routes"] == ["^/api/identity/open/oauth/"]
+
 
 def test_list_and_show_flag_package_disabled_modules(module_config, settings):
     """PACKAGE_DISABLE 摘除包的模块在 DTO 中标记 package_disabled 且恒停用。"""
@@ -94,7 +103,7 @@ def test_list_and_show_flag_package_disabled_modules(module_config, settings):
         code, stdout, _stderr = _run("module", "list", "--json")
         assert code == 0
         by_id = {item["id"]: item for item in json.loads(stdout)["modules"]}
-        for module_id in ("open_platform", "webhook"):
+        for module_id in ("oauth_server", "open_platform", "webhook"):
             assert by_id[module_id]["package_disabled"] is True
             assert by_id[module_id]["enabled"] is False
         assert by_id["core_auth"]["package_disabled"] is False
@@ -315,7 +324,8 @@ def test_list_human_reports_disabled_modules(module_config):
     assert "预演" in stdout
     assert f"已启用 {non_optional} / {total} 个模块" in stdout
     assert (
-        "停用：ai, analysis, approval_flow, chat, demo, devtools, dform, open_platform, scim, search, webhook" in stdout
+        "停用：ai, analysis, approval_flow, chat, demo, devtools, dform, oauth_server, open_platform, scim, search, webhook"
+        in stdout
     )
 
 

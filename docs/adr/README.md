@@ -120,3 +120,4 @@
 | [ADR-108](ADR-108-seed-declaration-and-package-data-retention.md) | 已接受 | 种子声明化与包归属对账（`XADM-SEED-001~005`）及包生命周期数据语义：disable/remove 保留数据、purge 显式备份+审计+dry-run、expand-contract 迁移约束与包降级保护 |
 | [ADR-109](ADR-109-plugin-runtime-framework.md) | 已接受 | 生产级插件运行时框架：内核五层模块（DI 容器/扩展点与标准目录/沙箱与熔断降级/权限上下文/生命周期与热加载热更新）、清单 `permissions`/`sandbox` 兼容扩展、`PluginContext` 自动撤销与失败回滚、前端 runtime 热更新/动态扩展点与本地调试工具链 |
 | [ADR-110](ADR-110-official-package-trimming.md) | 已接受 | 官方包级摘除：`backend.assembly=optional`（默认装配、可经 `PACKAGE_DISABLE` 摘除；内核与 `devtools` 恒不可摘）、装配期 fail-fast、被摘包模块恒停用与级联、契约缝空实现、包边界门禁与启动探针；分三波放行，不含镜像剥离与独立发版 |
+| [ADR-111](ADR-111-official-package-independent-versioning.md) | 已接受 | 官方包独立语义化版本（`xadmin.json` 与成员 pyproject 双事实源一致；与平台版本解耦）、兼容口径与旧版兼容窗口、PyPI 兼容索引 wheel 发布与专属 tag `<dist>-vX.Y.Z`、`.xadminpkg`/`xadmin.lock` 离线分发与 pin 校验、bundled 前端按 `VITE_MODULE_*`/`VITE_PACKAGE_DISABLE` 构建期裁剪、沿用宿主许可、wheel/离线包升级与回滚链路 |

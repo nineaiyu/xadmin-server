@@ -34,6 +34,15 @@
 | PyPI `xadmin-devtools` | `packages/xadmin-devtools/devtools/xadmin.json` 的 `version` = `pyproject.toml` 的 `project.version` | `xadmin-devtools-vX.Y.Z` | `xadmin-server/.github/workflows/publish-pypi.yml`（`package=xadmin-devtools`） | 同上（各自 index 配置） | 第 2 步；要求 `xadmin-common>=0.3.0,<1` |
 | PyPI `xadmin-cli` | `packages/xadmin-cli/xadmin_cli/__init__.py` 的 `__version__` = `pyproject.toml` | `xadmin-cli-vX.Y.Z` | `xadmin-server/.github/workflows/publish-pypi.yml`（`package=xadmin-cli`）或薄包装 `xadmin-server/.github/workflows/publish-xadmin-cli.yml`（固定 cli，二选一；同名 `concurrency` 组 `xadmin-cli-publish` 串行 + `--check-url` 幂等，重复 / 并行 dispatch 不竞争） | 同上；console script `xadmin` | 第 3 步；要求 `xadmin-devtools>=1.0.0,<2` |
 | PyPI `xadmin-io` | `packages/xadmin-io/xadmin_io/__init__.py` 的 `__version__` = `pyproject.toml` | `xadmin-io-vX.Y.Z` | `xadmin-server/.github/workflows/publish-pypi.yml`（`package=xadmin-io`） | 同上 | 第 4 步；要求 `xadmin-cli>=1.0.0,<2` |
+| PyPI `xadmin-demo` | `packages/xadmin-demo/demo/xadmin.json` 的 `version` = `packages/xadmin-demo/pyproject.toml` 的 `project.version` | `xadmin-demo-vX.Y.Z` | `xadmin-server/.github/workflows/publish-pypi.yml`（`package=xadmin-demo`） | 同上（官方 app 包统一 secrets `XADMIN_OFFICIAL_PUBLISH_*`） | 官方包线；要求 `xadmin-common>=0.3.0,<1` |
+| PyPI `xadmin-chat` | `packages/xadmin-chat/message/xadmin.json` 的 `version` = `packages/xadmin-chat/pyproject.toml` 的 `project.version` | `xadmin-chat-vX.Y.Z` | `xadmin-server/.github/workflows/publish-pypi.yml`（`package=xadmin-chat`） | 同上（官方 app 包统一 secrets `XADMIN_OFFICIAL_PUBLISH_*`） | 官方包线；要求 `xadmin-common>=0.3.0,<1` |
+| PyPI `xadmin-dataset` | `packages/xadmin-dataset/dataset/xadmin.json` 的 `version` = `packages/xadmin-dataset/pyproject.toml` 的 `project.version` | `xadmin-dataset-vX.Y.Z` | `xadmin-server/.github/workflows/publish-pypi.yml`（`package=xadmin-dataset`） | 同上（官方 app 包统一 secrets `XADMIN_OFFICIAL_PUBLISH_*`） | 官方包线；要求 `xadmin-common>=0.3.0,<1` |
+| PyPI `xadmin-ai` | `packages/xadmin-ai/ai/xadmin.json` 的 `version` = `packages/xadmin-ai/pyproject.toml` 的 `project.version` | `xadmin-ai-vX.Y.Z` | `xadmin-server/.github/workflows/publish-pypi.yml`（`package=xadmin-ai`） | 同上（官方 app 包统一 secrets `XADMIN_OFFICIAL_PUBLISH_*`） | 官方包线；要求 `xadmin-common>=0.3.0,<1` |
+| PyPI `xadmin-approval` | `packages/xadmin-approval/approval/xadmin.json` 的 `version` = `packages/xadmin-approval/pyproject.toml` 的 `project.version` | `xadmin-approval-vX.Y.Z` | `xadmin-server/.github/workflows/publish-pypi.yml`（`package=xadmin-approval`） | 同上（官方 app 包统一 secrets `XADMIN_OFFICIAL_PUBLISH_*`） | 官方包线；要求 `xadmin-common>=0.3.0,<1` |
+| PyPI `xadmin-auth-extras` | `packages/xadmin-auth-extras/mfa/xadmin.json` 的 `version` = `packages/xadmin-auth-extras/pyproject.toml` 的 `project.version` | `xadmin-auth-extras-vX.Y.Z` | `xadmin-server/.github/workflows/publish-pypi.yml`（`package=xadmin-auth-extras`） | 同上（官方 app 包统一 secrets `XADMIN_OFFICIAL_PUBLISH_*`） | 官方包线；要求 `xadmin-common>=0.3.0,<1` |
+| PyPI `xadmin-open-platform` | `packages/xadmin-open-platform/open_platform/xadmin.json` 的 `version` = `packages/xadmin-open-platform/pyproject.toml` 的 `project.version` | `xadmin-open-platform-vX.Y.Z` | `xadmin-server/.github/workflows/publish-pypi.yml`（`package=xadmin-open-platform`） | 同上（官方 app 包统一 secrets `XADMIN_OFFICIAL_PUBLISH_*`） | 官方包线；要求 `xadmin-common>=0.3.0,<1` |
+| PyPI `xadmin-integrations` | `packages/xadmin-integrations/integrations/xadmin.json` 的 `version` = `packages/xadmin-integrations/pyproject.toml` 的 `project.version` | `xadmin-integrations-vX.Y.Z` | `xadmin-server/.github/workflows/publish-pypi.yml`（`package=xadmin-integrations`） | 同上（官方 app 包统一 secrets `XADMIN_OFFICIAL_PUBLISH_*`） | 官方包线；要求 `xadmin-common>=0.3.0,<1` |
+| PyPI `xadmin-demo-seed` | `packages/xadmin-demo-seed/demo_seed/xadmin.json` 的 `version` = `packages/xadmin-demo-seed/pyproject.toml` 的 `project.version` | `xadmin-demo-seed-vX.Y.Z` | `xadmin-server/.github/workflows/publish-pypi.yml`（`package=xadmin-demo-seed`） | 同上（官方 app 包统一 secrets `XADMIN_OFFICIAL_PUBLISH_*`） | 官方包线；要求 `xadmin-common>=0.3.0,<1` |
 | npm `@xadmin-io/sdk` | `xadmin-client/packages/xadmin-sdk/package.json` 的 `version` | `npm-sdk-vX.Y.Z` | `xadmin-client/.github/workflows/publish-sdk.yml`（`workflow_dispatch`，dry-run 默认） | npm registry `@xadmin-io/sdk@X.Y.Z`（public，provenance） | npm 独立线；不依赖 CLI，不随平台 tag |
 | npm `@xadmin-io/cli` | `xadmin-client/packages/xadmin-cli/package.json` 的 `version` | `npm-cli-vX.Y.Z` | `xadmin-client/.github/workflows/publish-cli.yml`（同上） | npm registry `@xadmin-io/cli@X.Y.Z`（public，bin `xadmin-ext`） | 与 SDK 独立；不依赖平台版本 |
 
@@ -42,12 +51,12 @@
 ## 三、tag / 版本与触发规则
 
 1. **平台线**：`vX.Y.Z` 是唯一平台 tag；打在各自默认分支（server/client 为 `dev`，installer/web/docs 为 `main`）且指向含本次修复提交。只推用户授权的 tag/分支。
-2. **PyPI 线**：前缀固定映射 `common-v` / `xadmin-devtools-v` / `xadmin-cli-v` / `xadmin-io-v`；`release_pypi_tags.py` / `release_pypi_package.py` 是映射与 tag 门禁事实源。真实上传要求 `GITHUB_REF_TYPE=tag` 且 `GITHUB_REF_NAME=<prefix><version>`；普通分支只能 dry-run。
+2. **PyPI 线**：前缀固定映射 `common-v` / `xadmin-devtools-v` / `xadmin-cli-v` / `xadmin-io-v` 与官方 app 包 `<dist>-v`（`xadmin-demo-v` / `xadmin-chat-v` / `xadmin-dataset-v` / `xadmin-ai-v` / `xadmin-approval-v` / `xadmin-auth-extras-v` / `xadmin-open-platform-v` / `xadmin-integrations-v` / `xadmin-demo-seed-v`）；`release_pypi_tags.py` / `release_pypi_package.py` 是映射与 tag 门禁事实源。真实上传要求 `GITHUB_REF_TYPE=tag` 且 `GITHUB_REF_NAME=<prefix><version>`；普通分支只能 dry-run。
 3. **npm 线**：`publish-policy.mjs` 的 `RELEASE_TAG_PREFIX_BY_PACKAGE` 是前缀事实源（sdk → `npm-sdk-v`，cli → `npm-cli-v`）；`verify-release-tag.mjs --tag-prefix` 校验包名匹配、tag==`<prefix><version>`、HEAD 被该 tag 指向。`vX.Y.Z`、裸版本、另一包的 tag 都会被拒绝。
 4. **package workflows 只做 `workflow_dispatch`（及 cli 薄包装的 `workflow_call`）**，不会因 push tag 自动上传：真实发布必须由用户明确授权后，**把专属 tag 作为 workflow ref 触发、`dry_run=false`**；不新增可自由填 tag 的 input。
 5. **稳定顺序**：
    - 平台：server/client（并行）→ web → docs → installer release → 阿里云镜像同步。任何前序未成功不推后序；同步失败用 `workflow_dispatch` 补跑，**不要 rerun 旧 tag 的工作流**。
-   - PyPI：`xadmin-common` → `xadmin-devtools` → `xadmin-cli` → `xadmin-io`；每一步在目标 index 可安装后再发下游。
+   - PyPI：`xadmin-common` → `xadmin-devtools` → `xadmin-cli` → `xadmin-io`；官方 app 包在 `xadmin-common` 就绪后可按清单 `requires` 拓扑独立发布（如 `xadmin-demo-seed` 依赖 `demo` / `approval` / `ai` / `dataset` / `message` / `open_platform`）。每一步在目标 index 可安装后再发下游。
    - npm：SDK 与 CLI 独立，无互相依赖，可分别发布；不要假设同版本。
    - 基础镜像：server / client 的依赖层底座由各自 push 变更或手动触发，自动构建并回写 Dockerfile，不属于平台 `vX.Y.Z` 列车。
    - 第三方基础镜像同步由 `base-images.yml` 变更触发，独立于平台发布。
@@ -59,6 +68,7 @@
 |---|---|---|
 | PyPI common | GitHub secrets `KERNEL_PUBLISH_URL`、`KERNEL_PUBLISH_TOKEN`；workflow 内映射 `XADMIN_COMMON_PUBLISH_URL`、`UV_PUBLISH_TOKEN` | 索引地址可指向 pypi.org 或私有 PyPI 兼容源；缺失时真实发布 fail-fast |
 | PyPI devtools/cli/io | secrets `XADMIN_DEVTOOLS_PUBLISH_URL` / `_TOKEN`、`XADMIN_CLI_PUBLISH_URL` / `_TOKEN`、`XADMIN_IO_PUBLISH_URL` / `_TOKEN` | 每个包独立；脚本凭据环境 `XADMIN_PYPI_PUBLISH_URL`、`UV_PUBLISH_TOKEN` |
+| PyPI 官方 app 包（demo/chat/dataset/ai/approval/auth-extras/open-platform/integrations/demo-seed） | secrets `XADMIN_OFFICIAL_PUBLISH_URL` / `XADMIN_OFFICIAL_PUBLISH_TOKEN` | 官方 app 包共用一组凭据；脚本凭据环境同为 `XADMIN_PYPI_PUBLISH_URL`、`UV_PUBLISH_TOKEN`；缺失时真实发布 fail-fast，dry-run 不需要 |
 | npm sdk/cli | GitHub environment `npm-release`（审批）与 secret `NPM_TOKEN`（workflow 内 `NODE_AUTH_TOKEN`）；`id-token: write` OIDC | `--provenance` 必须开启，不本地直发绕过 |
 | 基础镜像 server/client | GitHub secrets `DOCKERHUB_USERNAME` / `DOCKERHUB_TOKEN` | workflow 构建并推送 `*-base` 镜像，随后自动提交 Dockerfile 的 `FROM` 回写 |
 | installer 镜像同步 | secrets `ALIYUN_REGISTRY_USER` / `ALIYUN_REGISTRY_PASSWORD`（installer sync workflows） | 只配置 secrets，不写入任何仓库文件 |
@@ -94,6 +104,7 @@ python3 xadmin-server/scripts/workspace_health.py --tier fast
 ## 七、相关权威文档
 
 - `docs/ops/kernel-release.md`：`xadmin-common` 的版本、changelog、SBOM/溯源与宿主升级边界。
+- `docs/ops/official-package-release.md`：官方 app 分发包的独立版本、wheel 发布 / 前端裁剪 / 升级与回滚 / 许可。
 - `docs/ci-gates.md`：全部门禁索引与 CI 归属（含 `AI skills gate` / 发布门禁）。
 - `../guide/plugin-distribution-and-ops.md`：插件分发与用户侧运维说明（不代替本矩阵）。
 - 五仓 `AGENTS.md`：工作区根与各仓「发布通道事实卡」；平台总控 `xadmin-release` 与三个通道 skill 在 `.agents/skills/`。

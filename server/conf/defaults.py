@@ -57,6 +57,9 @@ BASE_CONFIG = {
     # 包级摘除（硬裁剪）：列出的官方包不进 INSTALLED_APPS，其模块恒停用并级联依赖方；
     # 仅 backend.assembly=optional 的官方包可摘除，默认空 = 全部装配（约束见 docs/ops/config-reference.md）
     "PACKAGE_DISABLE": [],
+    # 包级 profile 快捷档：full / standard / minimal，展开后与显式 PACKAGE_DISABLE 取并集；
+    # 留空（默认）= 不启用 profile，行为与未配置本键完全一致（映射见 common/core/package/profiles.py）
+    "PACKAGE_PROFILE": "",
     # 表前缀 abc_
     "DB_PREFIX": "",
     # redis

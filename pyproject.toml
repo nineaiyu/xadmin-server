@@ -3,8 +3,8 @@
 # 单一事实源约定：
 #   - 运行依赖写在本文件 [project].dependencies（框架内核 xadmin-common 与官方 app
 #     xadmin-demo / xadmin-devtools / xadmin-cli / xadmin-chat / xadmin-dataset / xadmin-ai /
-#     xadmin-approval / xadmin-auth-extras / xadmin-open-platform 为工作区成员，
-#     见 packages/xadmin-*/，其自身依赖声明在各成员 pyproject 中）；
+#     xadmin-approval / xadmin-auth-extras / xadmin-open-platform / xadmin-integrations /
+#     xadmin-demo-seed 为工作区成员，见 packages/xadmin-*/，其自身依赖声明在各成员 pyproject 中）；
 #   - 开发 / 测试依赖写在 [dependency-groups].dev；
 #   - requirements.txt / requirements-dev.txt 是 `uv export` 的导出产物，
 #     由 tests/unit/test_dependency_manifest.py 守护三方一致（pyproject ↔ 产物 ↔ uv.lock），
@@ -47,6 +47,8 @@ dependencies = [
     "xadmin-approval",
     "xadmin-auth-extras",
     "xadmin-open-platform",
+    "xadmin-integrations",
+    "xadmin-demo-seed",
     "django==6.0.11",
     "djangorestframework==3.18.3",
     "django-cors-headers==4.9.0",
@@ -158,7 +160,7 @@ dev = [
 #     drf-spectacular 的 build_basic_type 可能返回 None / 运行期替换第三方方法）；
 #   - CI 在 lint.yml 独立 job 跑 `uv run --no-sync mypy`，配置即口径。
 python_version = "3.14"
-files = ["packages/xadmin-ai/ai", "packages/xadmin-approval/approval", "audit", "packages/xadmin-auth-extras/captcha", "packages/xadmin-cli/xadmin_cli", "packages/xadmin-common/common", "packages/xadmin-common/xadmin", "packages/xadmin-dataset/dataset", "packages/xadmin-demo/demo", "demo_seed", "examples", "file", "identity", "packages/xadmin-io/xadmin_io", "packages/xadmin-chat/message", "packages/xadmin-auth-extras/mfa", "notifications", "packages/xadmin-open-platform/open_platform", "server", "settings", "system", "task", "ops", "integrations", "packages/xadmin-devtools/devtools"]
+files = ["packages/xadmin-ai/ai", "packages/xadmin-approval/approval", "audit", "packages/xadmin-auth-extras/captcha", "packages/xadmin-cli/xadmin_cli", "packages/xadmin-common/common", "packages/xadmin-common/xadmin", "packages/xadmin-dataset/dataset", "packages/xadmin-demo/demo", "packages/xadmin-demo-seed/demo_seed", "examples", "file", "identity", "packages/xadmin-io/xadmin_io", "packages/xadmin-chat/message", "packages/xadmin-auth-extras/mfa", "notifications", "packages/xadmin-open-platform/open_platform", "server", "settings", "system", "task", "ops", "packages/xadmin-integrations/integrations", "packages/xadmin-devtools/devtools"]
 # 说明：受检面覆盖全部一级应用（含 system 四域拆分后的 identity / file / task / audit
 # 与条件注册的 demo_seed——2026-10-09 补齐，此前仅经 follow_imports=silent 间接分析）；
 # 新增业务 app 必须同步加入本清单（二开门禁：tests/unit/test_mypy_strict_pilot.py）。
@@ -280,3 +282,5 @@ xadmin-approval = { workspace = true, editable = true }
 xadmin-auth-extras = { workspace = true, editable = true }
 xadmin-io = { workspace = true, editable = true }
 xadmin-open-platform = { workspace = true, editable = true }
+xadmin-integrations = { workspace = true, editable = true }
+xadmin-demo-seed = { workspace = true, editable = true }

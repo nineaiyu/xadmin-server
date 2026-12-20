@@ -114,7 +114,7 @@ TOOL_PARAMS = {
 
 # 只匹配仓库根下的 app 路径：`tests/integration/demo/...` 是测试目录，不是 app 路径
 APP_SERVER_RE = re.compile(
-    r"(?<![\w/.-])((?:demo|devtools|message|dataset|ai|approval|mfa|captcha)/[a-zA-Z0-9_/]+\.py)\b"
+    r"(?<![\w/.-])((?:demo|devtools|message|dataset|ai|approval|mfa|captcha|integrations|demo_seed)/[a-zA-Z0-9_/]+\.py)\b"
 )
 DEMO_CLIENT_RE = re.compile(r"(?<![\w/.-])(src/views/demo/[a-zA-Z0-9_/]*)")
 # 官方 app 已迁出为 workspace 成员：文档仍按旧顶层路径引用，落盘校验时按别名映射到新路径
@@ -127,6 +127,8 @@ APP_PATH_ALIASES = {
     "approval/": "packages/xadmin-approval/approval/",
     "mfa/": "packages/xadmin-auth-extras/mfa/",
     "captcha/": "packages/xadmin-auth-extras/captcha/",
+    "integrations/": "packages/xadmin-integrations/integrations/",
+    "demo_seed/": "packages/xadmin-demo-seed/demo_seed/",
 }
 
 

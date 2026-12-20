@@ -25,6 +25,12 @@ def _add_common_options(parser: Any, add_json_flag: Callable[[Any], None]) -> No
     parser.add_argument("--enable", default=None, help="额外启用的模块 id，逗号/空白分隔")
     parser.add_argument("--disable", default=None, help="额外停用的模块 id，逗号/空白分隔")
     parser.add_argument("--host", default=None, help="覆盖宿主版本（默认当前宿主版本）")
+    parser.add_argument(
+        "--package-disable",
+        dest="package_disable",
+        default=None,
+        help="覆盖 PACKAGE_DISABLE 摘除名单（逗号/空白分隔；缺省沿用当前配置）",
+    )
     add_json_flag(parser)
 
 

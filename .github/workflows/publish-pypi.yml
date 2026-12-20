@@ -1,12 +1,15 @@
 name: Publish PyPI package
 
-# xadmin-devtools / xadmin-cli / xadmin-io 的统一发布流水线（`workflow_dispatch` 选择包，
-# 也可被 publish-xadmin-cli.yml 之类的薄包装经 workflow_call 调用）。
+# xadmin-devtools / xadmin-cli / xadmin-io 与官方 app 分发包的统一发布流水线
+# （`workflow_dispatch` 选择包，也可被 publish-xadmin-cli.yml 之类的薄包装经 workflow_call 调用）。
 # 默认 dry_run=true：只在任意分支做版本校验、构建、产物校验、SBOM 与构建溯源，不上传/不建 Release。
 # 真实发布（dry_run=false）必须从专属 tag 触发且 tag 名严格等于 <prefix><version>：
 #   xadmin-devtools -> xadmin-devtools-vX.Y.Z；xadmin-cli -> xadmin-cli-vX.Y.Z；
-#   xadmin-io -> xadmin-io-vX.Y.Z；xadmin-common 由 publish-kernel.yml 校验 common-vX.Y.Z。
-# 凭据来自仓库 secrets（devtools/cli/io 各自 XADMIN_*_PUBLISH_URL / XADMIN_*_PUBLISH_TOKEN），
+#   xadmin-io -> xadmin-io-vX.Y.Z；xadmin-common 由 publish-kernel.yml 校验 common-vX.Y.Z；
+#   官方 app 包（xadmin-demo/chat/dataset/ai/approval/auth-extras/open-platform/integrations/
+#   demo-seed）-> <dist>-vX.Y.Z（见 scripts/release_pypi_tags.py）。
+# 凭据来自仓库 secrets（devtools/cli/io 各自 XADMIN_*_PUBLISH_URL / XADMIN_*_PUBLISH_TOKEN；
+# 官方 app 包统一使用 XADMIN_OFFICIAL_PUBLISH_URL / XADMIN_OFFICIAL_PUBLISH_TOKEN），
 # 缺失即 fail-fast；上传端点与凭据经环境变量传入发布脚本，不写死任何真实 token。
 on:
   workflow_dispatch:
@@ -18,6 +21,15 @@ on:
           - xadmin-devtools
           - xadmin-cli
           - xadmin-io
+          - xadmin-demo
+          - xadmin-chat
+          - xadmin-dataset
+          - xadmin-ai
+          - xadmin-approval
+          - xadmin-auth-extras
+          - xadmin-open-platform
+          - xadmin-integrations
+          - xadmin-demo-seed
         default: xadmin-devtools
       dry_run:
         description: "只做 dry-run（校验 + 构建 + SBOM + 溯源，不上传、不建 Release）"
@@ -83,11 +95,11 @@ jobs:
       - name: Validate publish configuration
         if: ${{ !inputs.dry_run }}
         env:
-          XADMIN_PYPI_PUBLISH_URL: ${{ inputs.package == 'xadmin-devtools' && secrets.XADMIN_DEVTOOLS_PUBLISH_URL || inputs.package == 'xadmin-cli' && secrets.XADMIN_CLI_PUBLISH_URL || inputs.package == 'xadmin-io' && secrets.XADMIN_IO_PUBLISH_URL || '' }}
-          UV_PUBLISH_TOKEN: ${{ inputs.package == 'xadmin-devtools' && secrets.XADMIN_DEVTOOLS_PUBLISH_TOKEN || inputs.package == 'xadmin-cli' && secrets.XADMIN_CLI_PUBLISH_TOKEN || inputs.package == 'xadmin-io' && secrets.XADMIN_IO_PUBLISH_TOKEN || '' }}
+          XADMIN_PYPI_PUBLISH_URL: ${{ inputs.package == 'xadmin-devtools' && secrets.XADMIN_DEVTOOLS_PUBLISH_URL || inputs.package == 'xadmin-cli' && secrets.XADMIN_CLI_PUBLISH_URL || inputs.package == 'xadmin-io' && secrets.XADMIN_IO_PUBLISH_URL || inputs.package == 'xadmin-demo' && secrets.XADMIN_OFFICIAL_PUBLISH_URL || inputs.package == 'xadmin-chat' && secrets.XADMIN_OFFICIAL_PUBLISH_URL || inputs.package == 'xadmin-dataset' && secrets.XADMIN_OFFICIAL_PUBLISH_URL || inputs.package == 'xadmin-ai' && secrets.XADMIN_OFFICIAL_PUBLISH_URL || inputs.package == 'xadmin-approval' && secrets.XADMIN_OFFICIAL_PUBLISH_URL || inputs.package == 'xadmin-auth-extras' && secrets.XADMIN_OFFICIAL_PUBLISH_URL || inputs.package == 'xadmin-open-platform' && secrets.XADMIN_OFFICIAL_PUBLISH_URL || inputs.package == 'xadmin-integrations' && secrets.XADMIN_OFFICIAL_PUBLISH_URL || inputs.package == 'xadmin-demo-seed' && secrets.XADMIN_OFFICIAL_PUBLISH_URL || '' }}
+          UV_PUBLISH_TOKEN: ${{ inputs.package == 'xadmin-devtools' && secrets.XADMIN_DEVTOOLS_PUBLISH_TOKEN || inputs.package == 'xadmin-cli' && secrets.XADMIN_CLI_PUBLISH_TOKEN || inputs.package == 'xadmin-io' && secrets.XADMIN_IO_PUBLISH_TOKEN || inputs.package == 'xadmin-demo' && secrets.XADMIN_OFFICIAL_PUBLISH_TOKEN || inputs.package == 'xadmin-chat' && secrets.XADMIN_OFFICIAL_PUBLISH_TOKEN || inputs.package == 'xadmin-dataset' && secrets.XADMIN_OFFICIAL_PUBLISH_TOKEN || inputs.package == 'xadmin-ai' && secrets.XADMIN_OFFICIAL_PUBLISH_TOKEN || inputs.package == 'xadmin-approval' && secrets.XADMIN_OFFICIAL_PUBLISH_TOKEN || inputs.package == 'xadmin-auth-extras' && secrets.XADMIN_OFFICIAL_PUBLISH_TOKEN || inputs.package == 'xadmin-open-platform' && secrets.XADMIN_OFFICIAL_PUBLISH_TOKEN || inputs.package == 'xadmin-integrations' && secrets.XADMIN_OFFICIAL_PUBLISH_TOKEN || inputs.package == 'xadmin-demo-seed' && secrets.XADMIN_OFFICIAL_PUBLISH_TOKEN || '' }}
         run: |
-          test -n "$XADMIN_PYPI_PUBLISH_URL" || { echo "::error::缺少 $PACKAGE 的发布地址 secret（devtools/cli/io 分别使用 XADMIN_DEVTOOLS/XADMIN_CLI/XADMIN_IO_PUBLISH_URL）"; exit 1; }
-          test -n "$UV_PUBLISH_TOKEN" || { echo "::error::缺少 $PACKAGE 的发布凭据 secret（devtools/cli/io 分别使用 XADMIN_DEVTOOLS/XADMIN_CLI/XADMIN_IO_PUBLISH_TOKEN）"; exit 1; }
+          test -n "$XADMIN_PYPI_PUBLISH_URL" || { echo "::error::缺少 $PACKAGE 的发布地址 secret（devtools/cli/io 分别使用 XADMIN_DEVTOOLS/XADMIN_CLI/XADMIN_IO_PUBLISH_URL；官方 app 包使用 XADMIN_OFFICIAL_PUBLISH_URL）"; exit 1; }
+          test -n "$UV_PUBLISH_TOKEN" || { echo "::error::缺少 $PACKAGE 的发布凭据 secret（devtools/cli/io 分别使用 XADMIN_DEVTOOLS/XADMIN_CLI/XADMIN_IO_PUBLISH_TOKEN；官方 app 包使用 XADMIN_OFFICIAL_PUBLISH_TOKEN）"; exit 1; }
           python scripts/release_pypi_package.py check-config --package "$PACKAGE" --upload
 
       - name: Build and verify artifacts
@@ -119,8 +131,8 @@ jobs:
       - name: Upload to private index
         if: ${{ !inputs.dry_run }}
         env:
-          XADMIN_PYPI_PUBLISH_URL: ${{ inputs.package == 'xadmin-devtools' && secrets.XADMIN_DEVTOOLS_PUBLISH_URL || inputs.package == 'xadmin-cli' && secrets.XADMIN_CLI_PUBLISH_URL || inputs.package == 'xadmin-io' && secrets.XADMIN_IO_PUBLISH_URL || '' }}
-          UV_PUBLISH_TOKEN: ${{ inputs.package == 'xadmin-devtools' && secrets.XADMIN_DEVTOOLS_PUBLISH_TOKEN || inputs.package == 'xadmin-cli' && secrets.XADMIN_CLI_PUBLISH_TOKEN || inputs.package == 'xadmin-io' && secrets.XADMIN_IO_PUBLISH_TOKEN || '' }}
+          XADMIN_PYPI_PUBLISH_URL: ${{ inputs.package == 'xadmin-devtools' && secrets.XADMIN_DEVTOOLS_PUBLISH_URL || inputs.package == 'xadmin-cli' && secrets.XADMIN_CLI_PUBLISH_URL || inputs.package == 'xadmin-io' && secrets.XADMIN_IO_PUBLISH_URL || inputs.package == 'xadmin-demo' && secrets.XADMIN_OFFICIAL_PUBLISH_URL || inputs.package == 'xadmin-chat' && secrets.XADMIN_OFFICIAL_PUBLISH_URL || inputs.package == 'xadmin-dataset' && secrets.XADMIN_OFFICIAL_PUBLISH_URL || inputs.package == 'xadmin-ai' && secrets.XADMIN_OFFICIAL_PUBLISH_URL || inputs.package == 'xadmin-approval' && secrets.XADMIN_OFFICIAL_PUBLISH_URL || inputs.package == 'xadmin-auth-extras' && secrets.XADMIN_OFFICIAL_PUBLISH_URL || inputs.package == 'xadmin-open-platform' && secrets.XADMIN_OFFICIAL_PUBLISH_URL || inputs.package == 'xadmin-integrations' && secrets.XADMIN_OFFICIAL_PUBLISH_URL || inputs.package == 'xadmin-demo-seed' && secrets.XADMIN_OFFICIAL_PUBLISH_URL || '' }}
+          UV_PUBLISH_TOKEN: ${{ inputs.package == 'xadmin-devtools' && secrets.XADMIN_DEVTOOLS_PUBLISH_TOKEN || inputs.package == 'xadmin-cli' && secrets.XADMIN_CLI_PUBLISH_TOKEN || inputs.package == 'xadmin-io' && secrets.XADMIN_IO_PUBLISH_TOKEN || inputs.package == 'xadmin-demo' && secrets.XADMIN_OFFICIAL_PUBLISH_TOKEN || inputs.package == 'xadmin-chat' && secrets.XADMIN_OFFICIAL_PUBLISH_TOKEN || inputs.package == 'xadmin-dataset' && secrets.XADMIN_OFFICIAL_PUBLISH_TOKEN || inputs.package == 'xadmin-ai' && secrets.XADMIN_OFFICIAL_PUBLISH_TOKEN || inputs.package == 'xadmin-approval' && secrets.XADMIN_OFFICIAL_PUBLISH_TOKEN || inputs.package == 'xadmin-auth-extras' && secrets.XADMIN_OFFICIAL_PUBLISH_TOKEN || inputs.package == 'xadmin-open-platform' && secrets.XADMIN_OFFICIAL_PUBLISH_TOKEN || inputs.package == 'xadmin-integrations' && secrets.XADMIN_OFFICIAL_PUBLISH_TOKEN || inputs.package == 'xadmin-demo-seed' && secrets.XADMIN_OFFICIAL_PUBLISH_TOKEN || '' }}
         run: python scripts/release_pypi_package.py publish --package "$PACKAGE" --out-dir dist --upload
 
       - name: Create package release

@@ -16,8 +16,15 @@ from typing import Any
 
 from django.core.exceptions import ImproperlyConfigured
 
-from common.core.modules import DEFAULT_PRESET, preview_modules
-from common.core.package import Problem, discover_package_records, host_version
+from common.core.modules import DEFAULT_PRESET, module_index, official_package_manifests, preview_modules
+from common.core.modules.specs import detached_manifests, resolve_module_set
+from common.core.package import (
+    Problem,
+    assemble_installed_apps,
+    disabled_package_ids,
+    discover_package_records,
+    host_version,
+)
 from common.plugin_sdk import PLUGIN_SDK_VERSION
 
 from .distro_apply import run_apply
@@ -41,16 +48,43 @@ def _resolve_host(options: dict[str, Any]) -> str:
     return str(host_version() or "").strip()
 
 
+def _resolve_lock_modules(
+    preset: str,
+    enable: list[str],
+    disable: list[str],
+    package_disable: list[str] | None,
+) -> tuple[Any, list[str]]:
+    """按 CLI 选项解析模块组合；``package_disable`` 为空表示沿用当前配置。"""
+
+    if package_disable is None:
+        resolution = preview_modules(preset=preset, enable=tuple(enable), disable=tuple(disable))
+        return resolution, sorted(disabled_package_ids())
+    assemble_installed_apps(
+        official_package_manifests(),
+        [],
+        disabled_packages=package_disable,
+        debug=False,
+        debug_dev=False,
+        auto_demo_seed=False,
+    )
+    detached = detached_manifests(official_package_manifests(), package_disable)
+    resolution = resolve_module_set(module_index(), preset, tuple(enable), tuple(disable), detached)
+    return resolution, sorted(package_disable)
+
+
 def _compute_lock(options: dict[str, Any]) -> tuple[dict[str, Any] | None, list[Problem]]:
     preset = str(options.get("preset") or DEFAULT_PRESET).strip().lower()
     enable = parse_override_list(options.get("enable"))
     disable = parse_override_list(options.get("disable"))
+    raw_package_disable = options.get("package_disable")
+    package_disable = None if raw_package_disable is None else parse_override_list(raw_package_disable)
     try:
-        resolution = preview_modules(preset=preset, enable=tuple(enable), disable=tuple(disable))
+        resolution, package_disable_ids = _resolve_lock_modules(preset, enable, disable, package_disable)
     except ImproperlyConfigured as exc:
-        problem = Problem(code="XADM-PKG-103", message=f"模块组合非法：{exc}")
+        prefix = "包摘除配置非法" if "PACKAGE_DISABLE" in str(exc) else "模块组合非法"
+        problem = Problem(code="XADM-PKG-103", message=f"{prefix}：{exc}")
         return None, [problem]
-    packages = select_official_packages(discover_package_records(), resolution.enabled)
+    packages = select_official_packages(discover_package_records(), resolution.enabled, package_disable_ids)
     lock = build_lock_dto(
         preset=preset,
         host_version=_resolve_host(options),
@@ -60,6 +94,7 @@ def _compute_lock(options: dict[str, Any]) -> tuple[dict[str, Any] | None, list[
         enable_overrides=enable,
         disable_overrides=disable,
         packages=packages,
+        package_disable=package_disable_ids,
     )
     return lock, []
 
@@ -75,6 +110,8 @@ def _plan_lines(lock: dict[str, Any], title: str = "[xadmin distro plan]") -> li
     ]
     if modules["disabled"]:
         lines.append(f"停用模块：{', '.join(modules['disabled'])}")
+    if lock.get("packageDisable"):
+        lines.append(f"摘除官方包：{', '.join(lock['packageDisable'])}")
     if packages:
         rows = [
             (
@@ -106,6 +143,8 @@ def _verify_lines(
         f"模块：启用 {len(modules['enabled'])} 个，停用 {len(modules['disabled'])} 个",
         f"包：{len(lock['packages'])} 个（与当前清单一致）",
     ]
+    if lock.get("packageDisable"):
+        lines.append(f"摘除官方包：{', '.join(lock['packageDisable'])}")
     if runtime_dir and runtime_info is not None:
         lines.append(
             f"运行时根：{runtime_dir}（{runtime_info.get('enabled_source')} 启用 {len(runtime_info.get('enabled_packages') or [])} 个包；"
@@ -210,6 +249,7 @@ def lock_drift_problems(lock: dict[str, Any], raw_path: str) -> tuple[list[str],
             "enable": overrides.get("enable"),
             "disable": overrides.get("disable"),
             "host": lock.get("hostVersion"),
+            "package_disable": lock.get("packageDisable") or [],
         }
     )
     if compute_problems or expected is None:

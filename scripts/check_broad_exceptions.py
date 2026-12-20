@@ -55,7 +55,8 @@ SCAN_DIRS = sorted(
 ) + [
     "ops",
     "server",
-    "integrations",
+    "packages/xadmin-integrations/integrations",
+    "packages/xadmin-demo-seed/demo_seed",
     "examples",
     "scripts",
 ]

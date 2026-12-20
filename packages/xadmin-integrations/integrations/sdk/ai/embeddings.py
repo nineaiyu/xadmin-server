@@ -12,9 +12,10 @@
 import time
 from typing import Any
 
-from common.utils import get_logger
 from integrations.sdk.ai.chat import AiSdkError as AiSdkError
 from integrations.sdk.ai.chat import outbound_pinned_post
+
+from common.utils import get_logger
 
 logger = get_logger(__name__)
 

@@ -5,6 +5,15 @@ WORKDIR /data/xadmin-server
 
 COPY . .
 
+# 官方包硬剥离（可选）：按 PACKAGE_DISABLE / PACKAGE_PROFILE / PACKAGE_LOCK（xadmin.lock）
+# 移除被摘包 app 的源码与种子/迁移，只保留 xadmin.json 清单（模块注册表仍需读取声明以隐藏
+# 遗留菜单/权限点）。使用 /data/py3/bin/python：profile 解析复用服务端 profiles.py（需 Django）。
+ARG PACKAGE_DISABLE=""
+ARG PACKAGE_PROFILE=""
+ARG PACKAGE_LOCK=""
+
+RUN /data/py3/bin/python scripts/strip_disabled_packages.py --root . --apply
+
 RUN echo > config.yml \
     && \
     if [ -n "${VERSION}" ]; then \
@@ -13,9 +22,11 @@ RUN echo > config.yml \
 
 FROM python:3.14.11-slim
 
+# PYTHONPATH 为无 entrypoint 场景（如 --entrypoint bash）的兜底全量列表；
+# entrypoint.sh 启动时按实际仍含源码的工作区成员动态重建（硬剥离后的成员不加入）。
 ENV LANG=en_US.UTF-8 \
     PATH=/data/py3/bin:$PATH \
-    PYTHONPATH=/data/xadmin-server/packages/xadmin-common:/data/xadmin-server/packages/xadmin-demo:/data/xadmin-server/packages/xadmin-devtools:/data/xadmin-server/packages/xadmin-cli:/data/xadmin-server/packages/xadmin-chat:/data/xadmin-server/packages/xadmin-dataset:/data/xadmin-server/packages/xadmin-ai:/data/xadmin-server/packages/xadmin-approval:/data/xadmin-server/packages/xadmin-auth-extras:/data/xadmin-server/packages/xadmin-open-platform
+    PYTHONPATH=/data/xadmin-server/packages/xadmin-common:/data/xadmin-server/packages/xadmin-demo:/data/xadmin-server/packages/xadmin-devtools:/data/xadmin-server/packages/xadmin-cli:/data/xadmin-server/packages/xadmin-chat:/data/xadmin-server/packages/xadmin-dataset:/data/xadmin-server/packages/xadmin-ai:/data/xadmin-server/packages/xadmin-approval:/data/xadmin-server/packages/xadmin-auth-extras:/data/xadmin-server/packages/xadmin-open-platform:/data/xadmin-server/packages/xadmin-integrations:/data/xadmin-server/packages/xadmin-demo-seed
 
 ARG APT_MIRROR=http://deb.debian.org
 

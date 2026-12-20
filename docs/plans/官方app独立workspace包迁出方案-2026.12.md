@@ -101,3 +101,18 @@ xadmin-server/
 按同一模式依次迁出 `message/chat`、`dataset`、`ai`、`approval`、`auth-extras/open-platform`；
 每批保持 `app_label` / 表 / 迁移 / URL / 权限码 / 任务名不变，独立清单 + 测试；全部完成后进入
 Phase 4 清理（删除 `catalog.py` 兼容镜像、硬编码目录与 legacy 适配器）。
+
+## 8. 执行状态（2026-12-20，WP5）
+
+剩余根目录官方 app 已全部迁出为 uv workspace 独立分发包：
+
+- `integrations/` → `packages/xadmin-integrations/integrations/`（分发名 `xadmin-integrations`）；
+- `demo_seed/` → `packages/xadmin-demo-seed/demo_seed/`（分发名 `xadmin-demo-seed`）。
+
+成员 `pyproject.toml` 静态版本与 `xadmin.json` 对齐（`1.0.0`），`xadmin-common` 依赖统一带
+`>=0.3.0,<1` 区间；根 `pyproject.toml` / `pytest.ini` / `uv.lock` / `requirements*.txt`、
+容器与安装器 `PYTHONPATH`、门禁/测试路径与文档别名已同步（历史文档路径经别名解析，
+不改写）。独立版本化与发布 / 升级 / 回滚口径见
+[ADR-111](../adr/ADR-111-official-package-independent-versioning.md) 与
+[ops/official-package-release.md](../ops/official-package-release.md)；此时根目录仅剩内核/宿主
+app（`audit` / `file` / `identity` / `notifications` / `settings` / `system` / `task`）。

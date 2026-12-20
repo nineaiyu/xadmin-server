@@ -1,9 +1,33 @@
 #!/bin/bash
 
-# 框架内核与官方 app 为工作区成员：源码在 /data/xadmin-server/packages/xadmin-{common,demo,devtools,chat,dataset,ai,approval,auth-extras,open-platform}/，
-# 运行期经 PYTHONPATH 引入（镜像 ENV 同口径）。放在 entrypoint 里可让
-# bind mount 部署「重启容器即生效」，无需重建镜像。
-export PYTHONPATH="/data/xadmin-server/packages/xadmin-common:/data/xadmin-server/packages/xadmin-demo:/data/xadmin-server/packages/xadmin-devtools:/data/xadmin-server/packages/xadmin-cli:/data/xadmin-server/packages/xadmin-chat:/data/xadmin-server/packages/xadmin-dataset:/data/xadmin-server/packages/xadmin-ai:/data/xadmin-server/packages/xadmin-approval:/data/xadmin-server/packages/xadmin-auth-extras:/data/xadmin-server/packages/xadmin-open-platform${PYTHONPATH:+:${PYTHONPATH}}"
+# 框架内核与官方 app 为工作区成员：源码在 /data/xadmin-server/packages/xadmin-*/ 下。
+# 按实际仍含可导入源码（子目录有 __init__.py）的成员动态构造 PYTHONPATH：镜像硬剥离
+# （PACKAGE_DISABLE / PACKAGE_PROFILE / PACKAGE_LOCK）后只剩 xadmin.json 的成员不加入；
+# 同时保留调用方传入的非 packages 路径（如 /data/xadmin-server/plugins），去掉旧的
+# packages 路径，保证 bind mount 与镜像场景一致、重启即生效。
+function build_pythonpath() {
+    local member path result=""
+    local extra="${PYTHONPATH:-}"
+    local entry
+    local -a entries
+    for member in /data/xadmin-server/packages/*/; do
+        [ -d "${member}" ] || continue
+        if compgen -G "${member}*/__init__.py" > /dev/null; then
+            path="${member%/}"
+            result="${result:+${result}:}${path}"
+        fi
+    done
+    IFS=':' read -r -a entries <<< "${extra}"
+    for entry in "${entries[@]}"; do
+        [ -n "${entry}" ] || continue
+        case "${entry}" in
+            /data/xadmin-server/packages/*) continue ;;
+        esac
+        result="${result:+${result}:}${entry}"
+    done
+    printf '%s' "${result}"
+}
+export PYTHONPATH="$(build_pythonpath)"
 
 function cleanup()
 {

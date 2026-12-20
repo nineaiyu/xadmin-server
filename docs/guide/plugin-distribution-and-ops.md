@@ -199,6 +199,25 @@
      `/bin/true` 实测，失败回退并记录 `probed=false` / 原因，严格模式不认作有效隔离）；
   4. **管理员逐包 inprocess 授权**：`xadmin package inprocess-opt-in <id>`（进程内无 OS 隔离，隔离更弱，不推荐作为默认）。
   处理后可运行 `python manage.py doctor --plugin <id>` 复检。
+- **Ubuntu 24.04 真机 AppArmor/userns 复测与隔离档补充（2026-12-20，ubuntu 100.104.141.107）**：
+  宿主 `kernel.apparmor_restrict_unprivileged_userns=1`、`kernel.unprivileged_userns_clone=1`、
+  `user.max_user_namespaces=63640`，Docker 29.1.3 / 内核 6.8.0-151-generic；实测矩阵：
+  - 宿主非 root `bwrap --unshare-all`：失败（`loopback: Failed RTM_NEWADDR: Operation not permitted` /
+    `uid_map: Operation not permitted`）；宿主 root 成功；为 `/usr/bin/bwrap` 增加 AppArmor `userns,` profile 后
+    宿主非 root 成功（宿主级可选方案，容器内不适用）。
+  - 容器 `uid=1001` 默认安全选项：`No permissions to create new namespace`；
+    `seccomp=unconfined + systempaths=unconfined`（`PLUGIN_ISOLATION=1`）：`Failed to make / slave: Permission denied`
+    （Ubuntu 24.04 Docker 默认 AppArmor 拒绝挂载传播）；再追加 `apparmor=unconfined` 且宿主机
+    `kernel.apparmor_restrict_unprivileged_userns=1` 时仍失败（`loopback: Failed RTM_NEWADDR`）。
+  - 临时将宿主机 `kernel.apparmor_restrict_unprivileged_userns=0` 后，
+    `seccomp=unconfined + systempaths=unconfined + apparmor=unconfined`（无 `--privileged`、无 cap_add）在
+    `uid=1001` 下成功；`--privileged --user 0` 成功，`--privileged --user 1001` 仍失败。
+  - 结论：Ubuntu 24.04 目标机需同时满足「宿主机允许非特权 userns（`kernel.apparmor_restrict_unprivileged_userns=0`
+    或等价 AppArmor bwrap profile）」与「容器安全选项」——无 AppArmor 限制的宿主用 `PLUGIN_ISOLATION=1`，
+    Ubuntu 24.04 用新增的 `PLUGIN_ISOLATION=2`（`seccomp=unconfined + systempaths=unconfined + apparmor=unconfined`，
+    仍不使用 `--privileged` / `cap_add`）。
+  - **不预置隔离 wrapper**：`XADMIN_PLUGIN_WORKER_WRAPPER` 仍由外部提供（nsjail / 容器等宿主特定隔离技术，
+    且需外部权限配置）；内置 bwrap 探测失败时按既有口径回退/严格模式拒绝，不以特权 wrapper 或关闭严格模式作为默认。
 - **分发包本地 dry-run 构建（2026-12-20）**：`python scripts/release_kernel.py check/build`（`xadmin-common` 0.3.0）与
   `python scripts/release_pypi_package.py check/build --package xadmin-cli|xadmin-devtools|xadmin-io`（1.0.0）在临时目录实跑，
   四包 wheel / sdist 产物校验全部通过（未触发 SBOM / attestation 与真实上传）；CI 真发布路径仍由首次
@@ -253,3 +272,4 @@
 - CLI 与 HTTP 端点参考：[plugin-api-reference-cli.md](plugin-api-reference-cli.md)
 - 已知限制与边界：[plugin-limitations-and-roadmap.md](plugin-limitations-and-roadmap.md)
 - 专项验证与复跑命令：[plugin-verification-and-roadmap.md](plugin-verification-and-roadmap.md)
+- 官方 app 包发布与回滚：[official-package-release.md](../ops/official-package-release.md)

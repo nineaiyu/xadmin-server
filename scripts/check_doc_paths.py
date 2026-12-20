@@ -203,6 +203,8 @@ PATH_ALIASES = {
     "approval/": "packages/xadmin-approval/approval/",
     "mfa/": "packages/xadmin-auth-extras/mfa/",
     "captcha/": "packages/xadmin-auth-extras/captcha/",
+    "integrations/": "packages/xadmin-integrations/integrations/",
+    "demo_seed/": "packages/xadmin-demo-seed/demo_seed/",
 }
 
 

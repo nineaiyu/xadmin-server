@@ -12,7 +12,8 @@ version = "1.0.0"
 description = "xadmin 开放平台 app（API 应用 / OAuth 授权码 / 出站 Webhook）"
 requires-python = ">=3.14"
 dependencies = [
-    "xadmin-common",
+    # 内部依赖下界对齐当前 common 版本（0.3.0），上界锁定到下一主版本
+    "xadmin-common>=0.3.0,<1",
     "django>=6.0,<7",
     "djangorestframework>=3.18,<4",
     "drf-spectacular>=0.30,<1",

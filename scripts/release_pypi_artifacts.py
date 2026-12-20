@@ -2,7 +2,10 @@
 # -*- coding:utf-8 -*-
 """xadmin PyPI 分发包的版本事实源校验与构建产物校验。
 
-覆盖 ``xadmin-devtools`` / ``xadmin-cli`` / ``xadmin-io``：
+覆盖 ``xadmin-devtools`` / ``xadmin-cli`` / ``xadmin-io`` 与官方 app 分发包
+（``xadmin-demo`` / ``xadmin-chat`` / ``xadmin-dataset`` / ``xadmin-ai`` /
+``xadmin-approval`` / ``xadmin-auth-extras`` / ``xadmin-open-platform`` /
+``xadmin-integrations`` / ``xadmin-demo-seed``）：
 - pyproject 静态版本必须与包内版本事实源一致；
 - 内部依赖必须带上下界，并与 wheel/sdist 中声明的区间一致；
 - 只接受当前版本的 wheel/sdist，拒绝旧版本、错包或混入非本包内容的产物。
@@ -36,6 +39,35 @@ class PackageSpec:
     url_secret: str
     token_secret: str
     entry_point: str = ""
+    #: 单分发包含多个导入包时列出全部（如 xadmin-auth-extras: mfa + captcha）；
+    #: 留空时回退 ``(import_package,)``。
+    import_packages: tuple[str, ...] = ()
+
+    @property
+    def packages(self) -> tuple[str, ...]:
+        return self.import_packages or (self.import_package,)
+
+
+def _official_app(
+    name: str,
+    import_package: str,
+    required_members: tuple[str, ...],
+    *,
+    import_packages: tuple[str, ...] = (),
+) -> PackageSpec:
+    """官方 app 工作区成员的发布规格（版本事实源对齐各 app 的 xadmin.json）。"""
+    return PackageSpec(
+        name=name,
+        member_dir=f"packages/{name}",
+        import_package=import_package,
+        version_source=f"{import_package}/xadmin.json",
+        version_kind="xadmin_json",
+        required_members=required_members,
+        internal_requirement="xadmin-common>=0.3.0,<1",
+        url_secret="XADMIN_OFFICIAL_PUBLISH_URL",
+        token_secret="XADMIN_OFFICIAL_PUBLISH_TOKEN",
+        import_packages=import_packages,
+    )
 
 
 PACKAGE_SPECS = {
@@ -84,6 +116,100 @@ PACKAGE_SPECS = {
         url_secret="XADMIN_IO_PUBLISH_URL",
         token_secret="XADMIN_IO_PUBLISH_TOKEN",
     ),
+    "xadmin-demo": _official_app(
+        "xadmin-demo",
+        "demo",
+        (
+            "demo/__init__.py",
+            "demo/apps.py",
+            "demo/xadmin.json",
+            "demo/models.py",
+            "demo/tasks.py",
+        ),
+    ),
+    "xadmin-chat": _official_app(
+        "xadmin-chat",
+        "message",
+        (
+            "message/__init__.py",
+            "message/apps.py",
+            "message/xadmin.json",
+            "message/models.py",
+        ),
+    ),
+    "xadmin-dataset": _official_app(
+        "xadmin-dataset",
+        "dataset",
+        (
+            "dataset/__init__.py",
+            "dataset/apps.py",
+            "dataset/xadmin.json",
+            "dataset/models.py",
+        ),
+    ),
+    "xadmin-ai": _official_app(
+        "xadmin-ai",
+        "ai",
+        (
+            "ai/__init__.py",
+            "ai/apps.py",
+            "ai/xadmin.json",
+            "ai/contracts.py",
+        ),
+    ),
+    "xadmin-approval": _official_app(
+        "xadmin-approval",
+        "approval",
+        (
+            "approval/__init__.py",
+            "approval/apps.py",
+            "approval/xadmin.json",
+            "approval/contracts.py",
+        ),
+    ),
+    "xadmin-auth-extras": _official_app(
+        "xadmin-auth-extras",
+        "mfa",
+        (
+            "mfa/__init__.py",
+            "mfa/apps.py",
+            "mfa/xadmin.json",
+            "captcha/__init__.py",
+            "captcha/apps.py",
+            "captcha/xadmin.json",
+        ),
+        import_packages=("mfa", "captcha"),
+    ),
+    "xadmin-open-platform": _official_app(
+        "xadmin-open-platform",
+        "open_platform",
+        (
+            "open_platform/__init__.py",
+            "open_platform/apps.py",
+            "open_platform/xadmin.json",
+            "open_platform/contracts.py",
+        ),
+    ),
+    "xadmin-integrations": _official_app(
+        "xadmin-integrations",
+        "integrations",
+        (
+            "integrations/__init__.py",
+            "integrations/apps.py",
+            "integrations/xadmin.json",
+            "integrations/contracts.py",
+        ),
+    ),
+    "xadmin-demo-seed": _official_app(
+        "xadmin-demo-seed",
+        "demo_seed",
+        (
+            "demo_seed/__init__.py",
+            "demo_seed/apps.py",
+            "demo_seed/xadmin.json",
+            "demo_seed/management/commands/seed_demo_admin.py",
+        ),
+    ),
 }
 
 
@@ -128,8 +254,9 @@ def _dependency_problems(project: dict, spec: PackageSpec) -> list[str]:
 def _wheel_package_problems(data: dict, spec: PackageSpec) -> list[str]:
     tool = data.get("tool", {})
     packages = tool.get("hatch", {}).get("build", {}).get("targets", {}).get("wheel", {}).get("packages")
-    if packages != [spec.import_package]:
-        return [f"{spec.member_dir}/pyproject.toml wheel packages 应为 {[spec.import_package]}，实际 {packages}"]
+    expected = list(spec.packages)
+    if packages != expected:
+        return [f"{spec.member_dir}/pyproject.toml wheel packages 应为 {expected}，实际 {packages}"]
     return []
 
 
@@ -157,6 +284,24 @@ def check_package_version(spec: PackageSpec) -> tuple[str, list[str]]:
             problems.append(
                 f"版本事实源不一致：{spec.member_dir}/pyproject.toml={version}，{spec.version_source}={source_version}"
             )
+    if spec.version_kind == "xadmin_json":
+        for package in spec.packages:
+            relative = f"{package}/xadmin.json"
+            if relative == spec.version_source:
+                continue
+            path = REPO_ROOT / spec.member_dir / relative
+            if not path.is_file():
+                problems.append(f"缺少清单版本事实源：{spec.member_dir}/{relative}")
+                continue
+            try:
+                package_version = str(json.loads(path.read_text(encoding="utf-8")).get("version", "")).strip()
+            except (OSError, json.JSONDecodeError) as exc:
+                problems.append(f"无法读取 {path}：{exc}")
+                continue
+            if version and package_version != version:
+                problems.append(
+                    f"版本事实源不一致：{spec.member_dir}/pyproject.toml={version}，{spec.member_dir}/{relative}={package_version}"
+                )
     problems.extend(_dependency_problems(project, spec))
     problems.extend(_wheel_package_problems(data, spec))
     return version, problems
@@ -214,13 +359,8 @@ def verify_wheel(wheel: Path, spec: PackageSpec, version: str) -> list[str]:
             entry_text = archive.read(entry_name).decode("utf-8", errors="replace") if entry_name in names else ""
             if spec.entry_point not in entry_text:
                 problems.append(f"wheel 缺少入口声明 {spec.entry_point}")
-        bad_roots = sorted(
-            {
-                name.split("/", 1)[0]
-                for name in names
-                if name.split("/", 1)[0] not in {spec.import_package, expected_info}
-            }
-        )
+        allowed_roots = {*spec.packages, expected_info}
+        bad_roots = sorted({name.split("/", 1)[0] for name in names if name.split("/", 1)[0] not in allowed_roots})
         for root in bad_roots:
             problems.append(f"wheel 混入非本包内容：{root}/")
     return problems
@@ -243,7 +383,8 @@ def verify_sdist(sdist: Path, spec: PackageSpec, version: str) -> list[str]:
         bad_roots = sorted({name.split("/", 1)[0] for name in names if name and name.split("/", 1)[0] != root})
         for bad_root in bad_roots:
             problems.append(f"sdist 顶层条目异常：{bad_root}")
-        for member in ("pyproject.toml", f"{spec.import_package}/__init__.py", *spec.required_members):
+        package_inits = tuple(f"{package}/__init__.py" for package in spec.packages)
+        for member in ("pyproject.toml", *package_inits, *spec.required_members):
             if f"{root}/{member}" not in names:
                 problems.append(f"sdist 缺少 {root}/{member}")
         try:

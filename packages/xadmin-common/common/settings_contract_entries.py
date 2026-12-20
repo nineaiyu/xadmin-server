@@ -314,10 +314,16 @@ KERNEL_SETTINGS: dict[str, KernelSetting] = {
         default=(),
         consumers=("core/modules/registry.py",),
     ),
+    "PACKAGE_PROFILE": KS(
+        "str",
+        "包级 profile 快捷档（full / standard / minimal；空 = 不启用、等价 full；展开后与 PACKAGE_DISABLE 取并集）",
+        default="",
+        consumers=("core/package/availability.py",),
+    ),
     "PACKAGE_DISABLE": KS(
         "list[str] | tuple[str, ...]",
         "包级摘除清单：摘除 backend.assembly=optional 的官方包（不进 INSTALLED_APPS，其模块全部按停用处理并级联依赖方）；"
-        "缺省空 = 全部装配（读取口唯一：core/package/availability.py）",
+        "缺省空 = 全部装配；显式名单与 PACKAGE_PROFILE 展开结果取并集（读取口唯一：core/package/availability.py）",
         default=(),
         consumers=("core/package/availability.py",),
     ),

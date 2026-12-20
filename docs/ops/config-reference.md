@@ -76,8 +76,25 @@
 |---|---|---|---|---|
 | `MODULE_PRESET` | 同名 | `full` | 否 | `core` / `standard` / `full`，详见[模块化与功能裁剪](../architecture/模块化与功能裁剪.md) |
 | `MODULE_ENABLE` / `MODULE_DISABLE` | 同名（JSON 数组） | `[]` | 否 | 在预设基础上增删模块 |
+| `PACKAGE_PROFILE` | 同名 | 空（等价 `full`） | 否 | 包级 profile 快捷档：`full` / `standard` / `minimal`，启动期展开为 `PACKAGE_DISABLE` 并与显式 `PACKAGE_DISABLE` 取并集（见下） |
 | `PACKAGE_DISABLE` | 同名（JSON 数组） | `[]` | 否 | 包级摘除（硬裁剪）：列出的官方包不进 `INSTALLED_APPS`（表与数据保留），其模块恒停用——路由 / WS / 菜单 / 权限点一并隐藏，依赖它的非内核模块级联停用；仅 `backend.assembly=optional` 的官方包可摘除，约束见下 |
 | `XADMIN_APPS` | 同名（JSON 数组） | `["demo"]` | 否 | 新业务 app 必须登记（参与 migrate 与路由注入）；**代码兜底值为 `[]`**（模板为开发友好开启 demo） |
+
+`PACKAGE_PROFILE` 补充说明：
+
+- **映射（单一事实源 `packages/xadmin-common/common/core/package/profiles.py`）**：
+  - `full`（默认 / 留空）：不禁用任何官方包；
+  - `standard`：禁用 `open_platform`、`integrations`（保留 `message` / `dataset` / `ai` / `approval`）；
+  - `minimal`：禁用全部 6 个可摘包 `open_platform`、`integrations`、`message`、`dataset`、`ai`、`approval`
+    （`dataset` 依赖 `approval`，同摘合法）。
+- **合并与生效**：settings 导入期把 profile 展开为禁用清单，与显式 `PACKAGE_DISABLE` 取并集（profile 在前、显式追加、去重保序）；
+  `PACKAGE_PROFILE` 留空时行为与未配置该键完全一致；未知 profile 在 settings 导入期抛 `ImproperlyConfigured` 拒绝启动。
+- **前端与校验**：`python manage.py xadmin package profile list|show <name>` 输出禁用包清单、`PACKAGE_DISABLE` 与
+  `VITE_PACKAGE_DISABLE`（前端构建期参数，需同组重建）；`validate_package_profile` 复用装配期校验，检查禁用项均为合法
+  `optional` 官方包且无已装配核心段包 `requires` 命中。`demo`（`XADMIN_APPS`）依赖 `approval`，`demo_seed` 条件装配依赖全部
+  可摘包，使用 `standard` / `minimal` 时需确保 `XADMIN_APPS` 不含 `demo` 且关闭隐式 demo-seed（生产默认关闭）。
+- **安装器**：`./xadmin.sh config package-profile [full|standard|minimal]` 写入 `config.txt` 的 `PACKAGE_PROFILE`（重启生效），
+  并打印对应的 `PACKAGE_DISABLE` / `VITE_PACKAGE_DISABLE` 与前端重建命令。
 
 `PACKAGE_DISABLE` 补充说明：
 

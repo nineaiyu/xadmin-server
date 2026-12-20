@@ -1,6 +1,6 @@
 #!/usr/bin/env python
 # -*- coding:utf-8 -*-
-"""xadmin PyPI 分发包（xadmin-devtools / xadmin-cli / xadmin-io）的统一发布入口。
+"""xadmin PyPI 分发包（devtools / cli / io 与官方 app 分发包）的统一发布入口。
 
 子命令：version / meta / check / check-tag / check-config / build / publish。
 - 真实上传必须 ``--upload``，要求 ``GITHUB_REF_TYPE=tag`` 且

@@ -7,6 +7,9 @@
 - ``xadmin-devtools`` -> ``xadmin-devtools-vX.Y.Z``
 - ``xadmin-cli`` -> ``xadmin-cli-vX.Y.Z``
 - ``xadmin-io`` -> ``xadmin-io-vX.Y.Z``
+- 官方 app 包（``xadmin-demo`` / ``xadmin-chat`` / ``xadmin-dataset`` / ``xadmin-ai`` /
+  ``xadmin-approval`` / ``xadmin-auth-extras`` / ``xadmin-open-platform`` /
+  ``xadmin-integrations`` / ``xadmin-demo-seed``）-> ``<dist>-vX.Y.Z``
 """
 
 from __future__ import annotations
@@ -19,6 +22,15 @@ TAG_PREFIXES = {
     "xadmin-devtools": "xadmin-devtools-v",
     "xadmin-cli": "xadmin-cli-v",
     "xadmin-io": "xadmin-io-v",
+    "xadmin-demo": "xadmin-demo-v",
+    "xadmin-chat": "xadmin-chat-v",
+    "xadmin-dataset": "xadmin-dataset-v",
+    "xadmin-ai": "xadmin-ai-v",
+    "xadmin-approval": "xadmin-approval-v",
+    "xadmin-auth-extras": "xadmin-auth-extras-v",
+    "xadmin-open-platform": "xadmin-open-platform-v",
+    "xadmin-integrations": "xadmin-integrations-v",
+    "xadmin-demo-seed": "xadmin-demo-seed-v",
 }
 
 ENV_REF_TYPE = "GITHUB_REF_TYPE"

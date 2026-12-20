@@ -291,3 +291,53 @@ def test_plan_consistent_with_module_list(module_config):
     lock = _plan_lock("--preset", "full", "--disable", "chat")
     assert lock["modules"]["enabled"] == enabled
     assert lock["modules"]["disabled"] == disabled
+
+
+def test_plan_package_disable_excludes_packages_and_records_field(module_config):
+    module_config(preset="full")
+    lock = _plan_lock("--preset", "full", "--package-disable", "open_platform")
+    assert lock["packageDisable"] == ["open_platform"]
+    ids = {item["id"] for item in lock["packages"]}
+    assert "open_platform" not in ids
+    assert "integrations" in ids
+    assert "open_platform" in lock["modules"]["disabled"]
+    assert "webhook" in lock["modules"]["disabled"]
+
+
+def test_plan_package_disable_invalid_reports_103(module_config):
+    module_config(preset="full")
+    for value, marker in (("system", "不可摘除包"), ("approval", "被已装配包")):
+        code, stdout, stderr = _run("distro", "plan", "--preset", "full", "--package-disable", value, "--json")
+        assert code == 1
+        payload = json.loads(stdout)
+        assert payload["ok"] is False
+        assert payload["lock"] is None
+        assert payload["problems"][0]["code"] == "XADM-PKG-103"
+        assert payload["problems"][0]["message"].startswith("包摘除配置非法")
+        assert marker in payload["problems"][0]["message"]
+        assert "XADM-PKG-103" in stderr
+
+
+def test_verify_detects_package_disable_drift(tmp_path, module_config):
+    module_config(preset="full")
+    target, _built = _build_lock(tmp_path, "--preset", "full", "--package-disable", "open_platform")
+    lock = json.loads(target.read_text(encoding="utf-8"))
+    lock["packageDisable"] = []
+    target.write_text(json.dumps(lock, ensure_ascii=False, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    code, stdout, stderr = _run("distro", "verify", str(target), "--json")
+    assert code == 1
+    payload = json.loads(stdout)
+    assert payload["problems"][0]["code"] == "XADM-PKG-438"
+    assert any("open_platform" in item or "包集合" in item for item in payload["drift"])
+    assert "XADM-PKG-438" in stderr
+
+
+def test_verify_accepts_legacy_lock_without_package_disable(tmp_path, module_config):
+    module_config(preset="full")
+    target, _built = _build_lock(tmp_path, "--preset", "core")
+    lock = json.loads(target.read_text(encoding="utf-8"))
+    lock.pop("packageDisable", None)
+    target.write_text(json.dumps(lock, ensure_ascii=False, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    code, stdout, _stderr = _run("distro", "verify", str(target), "--json")
+    assert code == 0
+    assert json.loads(stdout)["ok"] is True

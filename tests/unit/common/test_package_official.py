@@ -114,7 +114,7 @@ class TestOfficialManifests:
             assert package.frontend.contributions == ""
             assert package.frontend.extensions == ""
             total_modules += len(package.modules)
-        assert total_modules == 24
+        assert total_modules == 25
         empty = {package.id for package in packages if not package.modules}
         assert empty == NO_MODULE_APPS
 
@@ -144,6 +144,7 @@ class TestOfficialManifests:
             "devtools",
             "dform",
             "ldap",
+            "oauth_server",
             "open_platform",
             "ops",
             "task_center",
@@ -244,7 +245,7 @@ class TestModuleManifestSource:
             )
             expected_ids = [module.id for package in packages for module in package.modules]
             assert [spec.id for spec in specs] == expected_ids
-            assert len(specs) == len(set(expected_ids)) == 24
+            assert len(specs) == len(set(expected_ids)) == 25
             by_id = {spec.id: spec for spec in specs}
             demo = by_id["demo"]
             assert demo.label == "官方示例（图书管理）"
@@ -269,7 +270,7 @@ class TestModuleManifestSource:
         settings.PROJECT_DIR = str(REPO_ROOT)
         reset_module_state()
         try:
-            assert len(official_module_specs()) == 24
+            assert len(official_module_specs()) == 25
         finally:
             reset_module_state()
 
@@ -278,7 +279,7 @@ class TestModuleManifestSource:
         try:
             specs = all_module_specs()
             ids = [spec.id for spec in specs]
-            assert len(ids) == len(set(ids)) == 24
+            assert len(ids) == len(set(ids)) == 25
             assert "demo" in ids
         finally:
             reset_module_state()

@@ -35,7 +35,14 @@ if not _e2e_db_name:
 
 _e2e_config = Config()
 _e2e_config["SECRET_KEY"] = "test-only-secret-key-0123456789abcdef"
-_e2e_config["XADMIN_APPS"] = ["demo"]  # 二开样板页场景（demo.Book）依赖
+# 摘包态不装配 demo / demo_seed：demo_seed requires 覆盖全部可摘包，且 DEBUG 会触发
+# demo-seed 条件装配，与 PACKAGE_DISABLE 互斥；生产默认同样不装 demo，摘包 E2E 与
+# 部署基线保持同口径（二开样板页场景仅在未摘包时启用）。
+if os.environ.get("PACKAGE_DISABLE") or os.environ.get("PACKAGE_PROFILE"):
+    _e2e_config["XADMIN_APPS"] = []
+    os.environ["XADMIN_AUTO_DEMO_SEED"] = "0"
+else:
+    _e2e_config["XADMIN_APPS"] = ["demo"]  # 二开样板页场景（demo.Book）依赖
 # 前置 Config 注入（settings_real/settings_pg 同款形态）：DATABASES 由 base settings
 # 按 PG 分支整体构造（ATOMIC_REQUESTS=True、psycopg 连接参数与生产同构），本模块
 # 不再自行拼 DATABASES——库名经 DB_DATABASE 注入，每 shard 独立库互不串扰

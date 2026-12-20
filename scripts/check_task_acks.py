@@ -49,7 +49,8 @@ SCAN_DIRS = (
     "audit",
     "notifications",
     "server",
-    "integrations",
+    "packages/xadmin-integrations/integrations",
+    "packages/xadmin-demo-seed/demo_seed",
 )
 IGNORE_PARTS = ("/tests/", "/migrations/")
 

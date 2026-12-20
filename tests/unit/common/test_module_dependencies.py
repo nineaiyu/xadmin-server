@@ -45,7 +45,7 @@ class TestDependencyDeclaration:
 
     def test_all_builtin_specs_have_owner_and_tuple_depends(self):
         specs = official_module_specs()
-        assert len(specs) == 24
+        assert len(specs) == 25
         for spec in specs:
             if spec.id != "demo":  # 官方示例模块的 owner 留空（演示模块随 demo 包装配）
                 assert spec.owner, f"{spec.id} 缺少 owner"
@@ -65,6 +65,21 @@ class TestPresetClosure:
             if dep not in resolution.enabled
         ]
         assert missing == [], f"预设 {preset} 存在未满足的模块依赖：{missing}"
+
+    def test_oauth_server_is_optional_and_independent_of_open_platform(self):
+        specs = {spec.id: spec for spec in official_module_specs()}
+        oauth = specs["oauth_server"]
+        assert oauth.level == "optional"
+        assert set(oauth.depends) == {"core_auth", "core_log", "core_open_credential", "core_rbac"}
+        assert "open_platform" not in oauth.depends
+        assert "oauth_server" not in specs["open_platform"].depends
+
+        only_oauth_off = preview_modules(preset="full", enable=(), disable=("oauth_server",))
+        assert only_oauth_off.disabled == frozenset({"oauth_server"})
+        assert "open_platform" in only_oauth_off.enabled
+
+        standard = preview_modules(preset="standard", enable=(), disable=())
+        assert "oauth_server" in standard.disabled
 
     def test_optional_chat_can_be_enabled_under_core(self):
         """核心预设显式开启 chat 必须成立（chat 只依赖内核模块）。"""

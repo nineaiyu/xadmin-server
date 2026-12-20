@@ -28,16 +28,29 @@ import release_pypi_tags as tags  # noqa: E402
 
 PACKAGES = sorted(tags.TAG_PREFIXES)
 NON_KERNEL = sorted(artifacts.PACKAGE_SPECS)
+OFFICIAL_APP_PACKAGES = (
+    "xadmin-demo",
+    "xadmin-chat",
+    "xadmin-dataset",
+    "xadmin-ai",
+    "xadmin-approval",
+    "xadmin-auth-extras",
+    "xadmin-open-platform",
+    "xadmin-integrations",
+    "xadmin-demo-seed",
+)
 EXPECTED_PREFIXES = {
     "xadmin-common": "common-v",
     "xadmin-devtools": "xadmin-devtools-v",
     "xadmin-cli": "xadmin-cli-v",
     "xadmin-io": "xadmin-io-v",
+    **{package: f"{package}-v" for package in OFFICIAL_APP_PACKAGES},
 }
 EXPECTED_REQUIREMENTS = {
     "xadmin-devtools": "xadmin-common>=0.3.0,<1",
     "xadmin-cli": "xadmin-devtools>=1.0.0,<2",
     "xadmin-io": "xadmin-cli>=1.0.0,<2",
+    **{package: "xadmin-common>=0.3.0,<1" for package in OFFICIAL_APP_PACKAGES},
 }
 REQUIRED_SECRETS = (
     "XADMIN_DEVTOOLS_PUBLISH_URL",
@@ -46,6 +59,8 @@ REQUIRED_SECRETS = (
     "XADMIN_CLI_PUBLISH_TOKEN",
     "XADMIN_IO_PUBLISH_URL",
     "XADMIN_IO_PUBLISH_TOKEN",
+    "XADMIN_OFFICIAL_PUBLISH_URL",
+    "XADMIN_OFFICIAL_PUBLISH_TOKEN",
 )
 PUBLISH_ENTRIES = ("publish-kernel.yml", "publish-pypi.yml", "publish-xadmin-cli.yml")
 
@@ -206,6 +221,7 @@ class TestVersionsAndBounds:
             "xadmin-devtools": "xadmin-common",
             "xadmin-cli": "xadmin-devtools",
             "xadmin-io": "xadmin-cli",
+            **{package: "xadmin-common" for package in OFFICIAL_APP_PACKAGES},
         }
         for package, dependency in dependencies.items():
             name, specifiers = artifacts.requirement_parts(artifacts.PACKAGE_SPECS[package].internal_requirement)

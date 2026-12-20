@@ -60,8 +60,8 @@ RUN --mount=type=cache,target=/root/.cache,id=core \
 ENV PATH=/data/py3/bin:$PATH
 
 # 框架内核与官方 app（工作区成员）运行期经 PYTHONPATH 引入：源码在
-# /data/xadmin-server/packages/xadmin-{common,demo,devtools,chat,dataset,ai,approval,auth-extras,open-platform}/（bind mount 场景由 entrypoint.sh 同源兜底）
-ENV PYTHONPATH=/data/xadmin-server/packages/xadmin-common:/data/xadmin-server/packages/xadmin-demo:/data/xadmin-server/packages/xadmin-devtools:/data/xadmin-server/packages/xadmin-cli:/data/xadmin-server/packages/xadmin-chat:/data/xadmin-server/packages/xadmin-dataset:/data/xadmin-server/packages/xadmin-ai:/data/xadmin-server/packages/xadmin-approval:/data/xadmin-server/packages/xadmin-auth-extras:/data/xadmin-server/packages/xadmin-open-platform
+# /data/xadmin-server/packages/xadmin-{common,demo,devtools,chat,dataset,ai,approval,auth-extras,open-platform,integrations,demo-seed}/（bind mount 场景由 entrypoint.sh 同源兜底）
+ENV PYTHONPATH=/data/xadmin-server/packages/xadmin-common:/data/xadmin-server/packages/xadmin-demo:/data/xadmin-server/packages/xadmin-devtools:/data/xadmin-server/packages/xadmin-cli:/data/xadmin-server/packages/xadmin-chat:/data/xadmin-server/packages/xadmin-dataset:/data/xadmin-server/packages/xadmin-ai:/data/xadmin-server/packages/xadmin-approval:/data/xadmin-server/packages/xadmin-auth-extras:/data/xadmin-server/packages/xadmin-open-platform:/data/xadmin-server/packages/xadmin-integrations:/data/xadmin-server/packages/xadmin-demo-seed
 
 WORKDIR /data/xadmin-server/
 

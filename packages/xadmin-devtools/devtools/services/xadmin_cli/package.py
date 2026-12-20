@@ -432,6 +432,12 @@ def run_restore(options: dict[str, Any]) -> CliResult:
     return run_package_restore_command(options)
 
 
+def run_profile(options: dict[str, Any]) -> CliResult:
+    from .package_profile import run_profile_command
+
+    return run_profile_command(options)
+
+
 _HANDLERS: dict[str, Callable[[dict[str, Any]], CliResult]] = {
     "list": run_list,
     "show": run_show,
@@ -451,6 +457,7 @@ _HANDLERS: dict[str, Callable[[dict[str, Any]], CliResult]] = {
     "grant": run_grant,
     "revoke": run_revoke,
     "grants": run_grants,
+    "profile": run_profile,
 }
 
 
