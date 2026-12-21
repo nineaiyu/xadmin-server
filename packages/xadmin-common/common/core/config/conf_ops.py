@@ -74,7 +74,7 @@ class OpsConfMixin(ConfigCacheBase):
 
     @property
     def MONITOR_RETENTION_DAYS(self) -> Any:
-        """主机监控心跳历史保留天数（common.Monitor 30s 一条，默认 30 天）。"""
+        """主机监控心跳历史保留天数（ops_monitor.Monitor 30s 一条，默认 30 天）。"""
         return int(self.get_value("MONITOR_RETENTION_DAYS", get_server_config().MONITOR_RETENTION_DAYS))
 
     @property

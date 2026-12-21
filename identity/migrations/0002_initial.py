@@ -353,55 +353,6 @@ class Migration(migrations.Migration):
             ),
         ),
         migrations.AddField(
-            model_name="ldapuserbinding",
-            name="creator",
-            field=models.ForeignKey(
-                blank=True,
-                null=True,
-                on_delete=django.db.models.deletion.SET_NULL,
-                related_name="+",
-                related_query_name="creator_query",
-                to=settings.AUTH_USER_MODEL,
-                verbose_name="Creator",
-            ),
-        ),
-        migrations.AddField(
-            model_name="ldapuserbinding",
-            name="dept_belong",
-            field=models.ForeignKey(
-                blank=True,
-                null=True,
-                on_delete=django.db.models.deletion.SET_NULL,
-                related_name="+",
-                related_query_name="dept_belong_query",
-                to="identity.deptinfo",
-                verbose_name="Data ownership department",
-            ),
-        ),
-        migrations.AddField(
-            model_name="ldapuserbinding",
-            name="modifier",
-            field=models.ForeignKey(
-                blank=True,
-                null=True,
-                on_delete=django.db.models.deletion.SET_NULL,
-                related_name="+",
-                related_query_name="modifier_query",
-                to=settings.AUTH_USER_MODEL,
-                verbose_name="Modifier",
-            ),
-        ),
-        migrations.AddField(
-            model_name="ldapuserbinding",
-            name="user",
-            field=models.OneToOneField(
-                on_delete=django.db.models.deletion.CASCADE,
-                related_name="ldap_binding",
-                to=settings.AUTH_USER_MODEL,
-                verbose_name="User",
-            ),
-        ),
-        migrations.AddField(
             model_name="loginaccesspolicy",
             name="creator",
             field=models.ForeignKey(

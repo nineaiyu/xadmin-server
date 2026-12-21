@@ -26,6 +26,7 @@ from django.db.models.signals import (
 from django.dispatch import receiver
 
 from common.core.filter import invalidate_data_permission_grants_cache
+from common.core.package.availability import is_package_enabled
 from common.core.permission_version import bump_user_versions
 from common.utils import get_logger
 from identity.models import DeptInfo, DeptManagerAssignment, UserInfo, UserRole
@@ -227,9 +228,10 @@ def resync_ldap_roles_after_restore(sender: Any, instance: Any, created: Any = F
 
     def _sync() -> None:
         try:
-            from identity.ldap.tasks import enqueue_ldap_sync
+            if is_package_enabled("ldap"):
+                from ldap.tasks import enqueue_ldap_sync
 
-            enqueue_ldap_sync()
+                enqueue_ldap_sync()
         except Exception:  # noqa: BLE001 目录同步投递失败不回滚恢复
             logger.warning("enqueue ldap sync after restore failed", exc_info=True)
 

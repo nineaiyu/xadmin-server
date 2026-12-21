@@ -100,7 +100,7 @@ class TestStructureReport:
 class TestTargetSchemaGuards:
     def test_target_schema_carries_sql_type_for_ddl(self):
         # 归一名（double / timestamptz）只服务比较，DDL 必须用原始类型串
-        columns = legacy_schema.target_schema()["system_monitor"]
+        columns = legacy_schema.target_schema()["ops_monitor_monitor"]
         numeric = [item for item in columns.values() if item["sql_type"].startswith("double precision")]
         assert numeric and any(item["type"] == "double" for item in numeric)
 

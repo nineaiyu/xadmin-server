@@ -80,6 +80,7 @@ from devtools.services.xadmin_cli.output import CliResult, emit_cli_result
 from devtools.services.xadmin_cli.package import run_package_command
 from devtools.services.xadmin_cli.package_install import run_package_install_command
 from devtools.services.xadmin_cli.package_profile import add_profile_parser
+from devtools.services.xadmin_cli.plugin_cli import register_plugin_parsers, run_plugin_command
 from devtools.services.xadmin_cli.runtime_cli import register_runtime_parsers, run_runtime_command
 
 _SOURCE_CHOICES = ("xadmin.json", "entry-point")
@@ -103,6 +104,7 @@ class Command(BaseCommand):
         "xadmin module list|show|enable|disable|clear-override, xadmin distro plan|build|verify|export|inspect, "
         "xadmin runtime list|status|health|verify|routes|metrics|enable|disable|reload|rollback|install|upgrade|clear-storage, "
         "xadmin extension list|verify|install|remove|pack|publish, "
+        "xadmin plugin install|list|remove, "
         "xadmin dev <plugin_dir>|init|up|clean"
     )
     requires_system_checks: list[str] = []
@@ -153,6 +155,7 @@ class Command(BaseCommand):
         register_distro_parsers(groups, _add_json_flag)
         register_runtime_parsers(groups, _add_json_flag)
         register_extension_parsers(groups, _add_json_flag)
+        register_plugin_parsers(groups, _add_json_flag)
         register_dev_parser(groups, _add_json_flag)
 
     def _add_list_parser(self, actions: Any) -> None:
@@ -487,6 +490,8 @@ class Command(BaseCommand):
             return run_runtime_command(action, options)
         if group == "extension":
             return run_extension_command(action, options)
+        if group == "plugin":
+            return run_plugin_command(action, options)
         return run_package_command(action, options)
 
     def _run_package_install(self, options: dict[str, Any]) -> None:

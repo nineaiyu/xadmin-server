@@ -2,21 +2,16 @@
 # -*- coding:utf-8 -*-
 """第三方包深度校验与归属查询（只读文件，不访问数据库）。
 
-- 导入边界（``XADM-PKG-501``）：AST 扫描模块级 import，禁止导入宿主内部 app 与
-  ``common.core.*`` 内部路径（公共面只允许 ``xadmin.sdk`` / ``common.plugin_sdk`` /
-  ``common.core.modules``）；函数内的延迟导入不构成导入期耦合，默认豁免，``strict=True``
-  时一并拦截。
-- 种子/权限点对账（``XADM-PKG-502``）：校验种子清单与菜单 JSON 结构、菜单 name
-  唯一性、权限点 path 非空，以及模块声明的菜单在种子或平台菜单中存在。
-- 前端贡献与词条（``XADM-PKG-503``）：声明的前端扩展目录若在包内存在则校验含页面
-  源码；``locales`` 下 zh/en 成对 YAML 做键集合对称校验；后端包级 ``locales/*.json``
-  的 zh/en 键集合对称校验见 ``package_locale_check``；前端源码 / ``frontend/`` 构建产物
-  的导入边界扫描（禁止宿主内部路径，允许 ``@xadmin-io/sdk`` 等外部包）同用 ``503``。
-- 四向对账（``XADM-PKG-504``）：菜单种子（``component`` / ``name``）↔ 权限点
-  （``<action>:<Component>``）↔ 前端扩展 ``pages`` / 页面源码 ↔ 清单
-  ``frontend.extensions`` / ``seeds`` / ``modules[].menus`` 声明，实现见 ``package_locale_check``。
-- 归属查询：按包 id / app label / 模块 id / 权限 / 路由 / 契约名反查所属包与模块（实现见
-  ``package_query``）。
+- 导入边界（``XADM-PKG-501``）：AST 扫描模块级 import，禁止导入宿主内部 app 与 ``common.core.*`` 内部路径
+  （公共面只允许 ``xadmin.sdk`` / ``common.plugin_sdk`` / ``common.core.modules``）；函数内延迟导入默认豁免，``strict=True`` 一并拦截。
+- 种子/权限点对账（``XADM-PKG-502``）：校验种子清单与菜单 JSON 结构、菜单 name 唯一性、权限点 path 非空，
+  以及模块声明的菜单在种子或平台菜单中存在。
+- 前端贡献与词条（``XADM-PKG-503``）：声明的前端扩展目录若在包内存在则校验含页面源码；``locales`` 下 zh/en
+  成对 YAML 做键集合对称校验；后端包级 ``locales/*.json`` 的 zh/en 键集合对称校验见 ``package_locale_check``；
+  前端源码 / ``frontend/`` 构建产物的导入边界扫描（禁止宿主内部路径，允许 ``@xadmin-io/sdk`` 等外部包）同用 ``503``。
+- 四向对账（``XADM-PKG-504``）：菜单种子（``component`` / ``name``）↔ 权限点（``<action>:<Component>``）↔
+  前端扩展 ``pages`` / 页面源码 ↔ 清单 ``frontend.extensions`` / ``seeds`` / ``modules[].menus`` 声明。
+- 归属查询：按包 id / app label / 模块 id / 权限 / 路由 / 契约名反查所属包与模块（实现见 ``package_query``）。
 """
 
 from __future__ import annotations
@@ -391,6 +386,17 @@ def _check_extensions(manifest: PackageManifest, roots: Sequence[Path], problems
             continue
         found.append(candidate)
         _check_extension_code(manifest, candidate, problems)
+    if manifest.frontend.mode == "bundled":
+        for root in roots:
+            candidate = root / "frontend"
+            if (
+                candidate.is_dir()
+                and candidate not in found
+                and not (candidate / "xadmin.extension.json").is_file()
+                and not any(path.is_dir() for path in candidate.rglob("extensions"))
+            ):
+                found.append(candidate)
+                _check_extension_code(manifest, candidate, problems)
     return found
 
 

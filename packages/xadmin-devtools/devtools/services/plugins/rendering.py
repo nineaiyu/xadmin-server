@@ -96,12 +96,14 @@ def _frontend_block(request: ScaffoldRequest, page_dir: Path | None) -> str:
     if page_dir is None:
         return (
             "本次以 `--no-frontend` 生成，没有前端页面。需要时在 "
-            f"`xadmin-client/src/extensions/{names.frontend_dir}/index.vue` 手写最小页面，"
+            f"`frontend/` 下新增页面源码，安装后位于 `xadmin-client/src/extensions/{names.frontend_dir}/`；"
             f'`defineOptions({{ name: "{names.component}" }})` 与菜单种子的 `component` 后缀保持一致。'
         )
     return "\n".join(
         [
-            f"页面在 `xadmin-client/src/extensions/{names.frontend_dir}/`（宿主 `pnpm dev` 即生效）：",
+            f"前端源码随插件包在 `{page_dir.as_posix()}/`，执行 `xadmin plugin install <插件目录> "
+            f"--server-dir . --client-dir ../xadmin-client` 后复制到 `xadmin-client/src/extensions/{names.frontend_dir}/`",
+            "（宿主 `pnpm dev` 即生效）：",
             "",
             f'- `index.vue` 的 `defineOptions({{ name: "{names.component}" }})` 是路由匹配键，也是权限点',
             f'  `<动作>:<组件名>` 的后缀；菜单种子 `component="extensions/{names.frontend_dir}/index"` 与它对齐，',

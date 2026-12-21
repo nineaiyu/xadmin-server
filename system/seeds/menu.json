@@ -1073,29 +1073,6 @@
  },
  {
   "model": "system.menu",
-  "pk": "b2c3d4e5-f6a7-4890-9bcd-ef0123456789",
-  "fields": {
-   "created_time": "2026-09-09T00:00:00Z",
-   "updated_time": "2026-09-09T00:00:00Z",
-   "description": null,
-   "creator": 1,
-   "modifier": 1,
-   "dept_belong": null,
-   "deleted_at": null,
-   "parent": "f1a2b3c4-d5e6-4789-8abc-def012345678",
-   "menu_type": 2,
-   "name": "list:SystemMonitor",
-   "rank": 1,
-   "path": "api/system/monitor/overview$",
-   "component": null,
-   "is_active": true,
-   "meta": "c3d4e5f6-a7b8-4901-abcd-ef012345678a",
-   "method": "GET",
-   "model": []
-  }
- },
- {
-  "model": "system.menu",
   "pk": "b43940ae-3fa2-4bc8-8aac-de057df544b7",
   "fields": {
    "created_time": "2024-06-07T12:31:00.400Z",
@@ -1137,29 +1114,6 @@
    "is_active": true,
    "meta": "5cc85860-41bd-40f5-bb09-db1aaae0887a",
    "method": "POST",
-   "model": []
-  }
- },
- {
-  "model": "system.menu",
-  "pk": "b8c9d0e1-f2a3-4e56-f012-3456789abcde",
-  "fields": {
-   "created_time": "2026-09-09T00:00:00Z",
-   "updated_time": "2026-09-09T00:00:00Z",
-   "description": null,
-   "creator": 1,
-   "modifier": 1,
-   "dept_belong": null,
-   "deleted_at": null,
-   "parent": "f1a2b3c4-d5e6-4789-8abc-def012345678",
-   "menu_type": 2,
-   "name": "celeryInfo:SystemMonitor",
-   "rank": 1,
-   "path": "api/system/monitor/celery$",
-   "component": null,
-   "is_active": true,
-   "meta": "c9d0e1f2-a3b4-4f67-0123-456789abcdef",
-   "method": "GET",
    "model": []
   }
  },
@@ -1234,52 +1188,6 @@
    "component": "",
    "is_active": true,
    "meta": "565bc20b-86e6-4151-8127-964ed984aeac",
-   "method": "GET",
-   "model": []
-  }
- },
- {
-  "model": "system.menu",
-  "pk": "d0e1f2a3-b4c5-4068-1234-56789abcdef0",
-  "fields": {
-   "created_time": "2026-09-09T00:00:00Z",
-   "updated_time": "2026-09-09T00:00:00Z",
-   "description": null,
-   "creator": 1,
-   "modifier": 1,
-   "dept_belong": null,
-   "deleted_at": null,
-   "parent": "f1a2b3c4-d5e6-4789-8abc-def012345678",
-   "menu_type": 2,
-   "name": "slowList:SystemMonitor",
-   "rank": 1,
-   "path": "api/system/monitor/slow$",
-   "component": null,
-   "is_active": true,
-   "meta": "e1f2a3b4-c5d6-4179-2345-6789abcdef01",
-   "method": "GET",
-   "model": []
-  }
- },
- {
-  "model": "system.menu",
-  "pk": "d4e5f6a7-b8c9-4a12-bcde-f0123456789b",
-  "fields": {
-   "created_time": "2026-09-09T00:00:00Z",
-   "updated_time": "2026-09-09T00:00:00Z",
-   "description": null,
-   "creator": 1,
-   "modifier": 1,
-   "dept_belong": null,
-   "deleted_at": null,
-   "parent": "f1a2b3c4-d5e6-4789-8abc-def012345678",
-   "menu_type": 2,
-   "name": "services:SystemMonitor",
-   "rank": 1,
-   "path": "api/system/monitor/services$",
-   "component": null,
-   "is_active": true,
-   "meta": "e5f6a7b8-c9d0-4b23-cdef-0123456789ac",
    "method": "GET",
    "model": []
   }
@@ -1552,29 +1460,6 @@
  },
  {
   "model": "system.menu",
-  "pk": "f1a2b3c4-d5e6-4789-8abc-def012345678",
-  "fields": {
-   "created_time": "2026-09-09T00:00:00Z",
-   "updated_time": "2026-09-09T00:00:00Z",
-   "description": null,
-   "creator": 1,
-   "modifier": 1,
-   "dept_belong": null,
-   "deleted_at": null,
-   "parent": "c3a1e303-5f03-4c03-9d03-000000000303",
-   "menu_type": 1,
-   "name": "SystemMonitor",
-   "rank": 2,
-   "path": "/system/monitor/index",
-   "component": "system/monitor/index",
-   "is_active": true,
-   "meta": "a9b8c7d6-e5f4-4321-8765-fedcba987654",
-   "method": null,
-   "model": []
-  }
- },
- {
-  "model": "system.menu",
   "pk": "f242d7f1-0956-4def-ad07-3f825f9aa215",
   "fields": {
    "created_time": "2024-01-22T09:31:59.634Z",
@@ -1650,29 +1535,6 @@
  },
  {
   "model": "system.menu",
-  "pk": "f6a7b8c9-d0e1-4c34-def0-123456789abd",
-  "fields": {
-   "created_time": "2026-09-09T00:00:00Z",
-   "updated_time": "2026-09-09T00:00:00Z",
-   "description": null,
-   "creator": 1,
-   "modifier": 1,
-   "dept_belong": null,
-   "deleted_at": null,
-   "parent": "f1a2b3c4-d5e6-4789-8abc-def012345678",
-   "menu_type": 2,
-   "name": "redisInfo:SystemMonitor",
-   "rank": 1,
-   "path": "api/system/monitor/redis-info$",
-   "component": null,
-   "is_active": true,
-   "meta": "a7b8c9d0-e1f2-4d45-ef01-23456789abce",
-   "method": "GET",
-   "model": []
-  }
- },
- {
-  "model": "system.menu",
   "pk": "f7bee55a-bd44-4829-9747-139799d840e7",
   "fields": {
    "created_time": "2024-01-22T09:31:56.904Z",
@@ -1713,29 +1575,6 @@
    "component": null,
    "is_active": true,
    "meta": "5a0187ae-6605-5688-b1e8-f58b405f4d19",
-   "method": "GET",
-   "model": []
-  }
- },
- {
-  "model": "system.menu",
-  "pk": "5026fba5-fe0c-41ce-8a00-f601be09dbee",
-  "fields": {
-   "created_time": "2026-09-14T13:49:28.668Z",
-   "updated_time": "2026-09-14T13:49:28.668Z",
-   "description": null,
-   "creator": 1,
-   "modifier": 1,
-   "dept_belong": null,
-   "deleted_at": null,
-   "parent": "f1a2b3c4-d5e6-4789-8abc-def012345678",
-   "menu_type": 2,
-   "name": "taskHealth:SystemMonitor",
-   "rank": 10000,
-   "path": "api/system/monitor/task-health$",
-   "component": null,
-   "is_active": true,
-   "meta": "1a7a9e9d-6b58-4d31-adac-072e2a4a5696",
    "method": "GET",
    "model": []
   }
@@ -2429,121 +2268,6 @@
    "is_active": true,
    "meta": "bf215331-dd7b-4fdd-bd47-4e59be713ade",
    "method": "POST",
-   "model": []
-  }
- },
- {
-  "model": "system.menu",
-  "pk": "f8e7d6c5-b4a3-4c21-8d0e-1a2b3c4d5e01",
-  "fields": {
-   "created_time": "2026-09-19T00:00:00Z",
-   "updated_time": "2026-09-19T00:00:00Z",
-   "description": null,
-   "creator": 1,
-   "modifier": 1,
-   "dept_belong": null,
-   "deleted_at": null,
-   "parent": "f1a2b3c4-d5e6-4789-8abc-def012345678",
-   "menu_type": 2,
-   "name": "history:SystemMonitor",
-   "rank": 10001,
-   "path": "api/system/monitor/history$",
-   "component": null,
-   "is_active": true,
-   "meta": "f8e7d6c5-b4a3-4c21-8d0e-1a2b3c4d5e02",
-   "method": "GET",
-   "model": []
-  }
- },
- {
-  "model": "system.menu",
-  "pk": "f8e7d6c5-b4a3-4c22-8d0e-1a2b3c4d5e03",
-  "fields": {
-   "created_time": "2026-09-19T00:00:00Z",
-   "updated_time": "2026-09-19T00:00:00Z",
-   "description": null,
-   "creator": 1,
-   "modifier": 1,
-   "dept_belong": null,
-   "deleted_at": null,
-   "parent": "f1a2b3c4-d5e6-4789-8abc-def012345678",
-   "menu_type": 2,
-   "name": "thresholds:SystemMonitor",
-   "rank": 10002,
-   "path": "api/system/monitor/thresholds$",
-   "component": null,
-   "is_active": true,
-   "meta": "f8e7d6c5-b4a3-4c22-8d0e-1a2b3c4d5e04",
-   "method": "GET",
-   "model": []
-  }
- },
- {
-  "model": "system.menu",
-  "pk": "f8e7d6c5-b4a3-4c23-8d0e-1a2b3c4d5e05",
-  "fields": {
-   "created_time": "2026-09-19T00:00:00Z",
-   "updated_time": "2026-09-19T00:00:00Z",
-   "description": null,
-   "creator": 1,
-   "modifier": 1,
-   "dept_belong": null,
-   "deleted_at": null,
-   "parent": "f1a2b3c4-d5e6-4789-8abc-def012345678",
-   "menu_type": 2,
-   "name": "updateThresholds:SystemMonitor",
-   "rank": 10003,
-   "path": "api/system/monitor/thresholds$",
-   "component": null,
-   "is_active": true,
-   "meta": "f8e7d6c5-b4a3-4c23-8d0e-1a2b3c4d5e06",
-   "method": "PUT",
-   "model": []
-  }
- },
- {
-  "model": "system.menu",
-  "pk": "f8e7d6c5-b4a3-4c24-8d0e-1a2b3c4d5e07",
-  "fields": {
-   "created_time": "2026-09-19T00:00:00Z",
-   "updated_time": "2026-09-19T00:00:00Z",
-   "description": null,
-   "creator": 1,
-   "modifier": 1,
-   "dept_belong": null,
-   "deleted_at": null,
-   "parent": "f1a2b3c4-d5e6-4789-8abc-def012345678",
-   "menu_type": 2,
-   "name": "events:SystemMonitor",
-   "rank": 10004,
-   "path": "api/system/monitor/events$",
-   "component": null,
-   "is_active": true,
-   "meta": "f8e7d6c5-b4a3-4c24-8d0e-1a2b3c4d5e08",
-   "method": "GET",
-   "model": []
-  }
- },
- {
-  "model": "system.menu",
-  "pk": "f8e7d6c5-b4a3-4c25-8d0e-1a2b3c4d5e09",
-  "fields": {
-   "created_time": "2026-09-19T00:00:00Z",
-   "updated_time": "2026-09-19T00:00:00Z",
-   "description": null,
-   "creator": 1,
-   "modifier": 1,
-   "dept_belong": null,
-   "deleted_at": null,
-   "parent": "f1a2b3c4-d5e6-4789-8abc-def012345678",
-   "menu_type": 2,
-   "name": "export:SystemMonitor",
-   "rank": 10005,
-   "path": "api/system/monitor/export$",
-   "component": null,
-   "is_active": true,
-   "meta": "f8e7d6c5-b4a3-4c25-8d0e-1a2b3c4d5e0a",
-   "method": "GET",
    "model": []
   }
  },

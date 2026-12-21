@@ -32,7 +32,7 @@ LEGACY_MODEL_LABELS = (
     "dataset.screen",
     "dataset.report",
     # 脱敏 / 审批 / 表单采集内置示例：实例类模型（审批单 / 节点任务 / 请求）禁止入册
-    "audit.datamaskrule",
+    "datamask.datamaskrule",
     "identity.loginaccesspolicy",
     "approval.approvalflow",
     "approval.approvalflownode",

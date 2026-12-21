@@ -1,0 +1,82 @@
+[
+ {
+  "model": "system.fieldpermission",
+  "pk": "9be1b2f6-405c-4978-8bca-093f566b8d3c-c2e28638-5b7f-4bd8-9a2a-19b103c1c4ad",
+  "fields": {
+   "description": null,
+   "creator": 1,
+   "modifier": 1,
+   "dept_belong": null,
+   "role": "9be1b2f6-405c-4978-8bca-093f566b8d3c",
+   "menu": "c2e28638-5b7f-4bd8-9a2a-19b103c1c4ad",
+   "field": [
+    "ddf655c7-792f-4a19-bc83-11ddac39d782",
+    "8dbfa7ff-dfa1-4387-bfec-eaf24d5dbc49",
+    "a1c9ca83-2f0e-44a0-bb0e-ddf8ad4d5eef",
+    "807d2367-40c3-4e3f-8c9a-f57cb9361ff4",
+    "35e08201-f93b-4f27-bca1-acb6eaad931a",
+    "9f69c217-8497-41e7-871d-682b82a701e0",
+    "f797b498-35cb-41ef-bae2-bb21a9e8abe5",
+    "9840f175-8ad0-4d3b-9b66-18b95695123a",
+    "47018372-8325-43b5-ad7e-4adcd219741d",
+    "f516a224-07ab-4114-8c78-8dfe50b91ddb",
+    "3664bfa5-8b18-44c7-9220-393e7d50822f",
+    "c416428b-3f2f-403e-8f16-757c5cd113fa",
+    "a6f40690-8404-4ea7-a231-71021494fae2",
+    "4c74e771-c9a3-4b17-9080-303c859da272",
+    "b55e8669-b491-49a7-992a-50911ac37605",
+    "d60e6dac-aebe-49af-8647-94edab81058d",
+    "9ebb3f48-1e73-4bcd-8d66-d3ea5c8a6676",
+    "261b8e2f-ad99-4d09-84f9-bfdbdfa9ff11",
+    "97a0a533-a0e0-43e8-96f0-7aabcab34b39",
+    "e9a98b6d-57e5-4a7e-a447-a87d31e69807",
+    "9db6397a-b0be-4871-80af-e3520b92c67a",
+    "8e7632cb-f4a8-42a5-aa58-5a26d83a918b",
+    "e79b4f9a-be14-4b30-b81d-105c7e35b80c",
+    "2b90f6c8-5292-4004-9005-3fe8f1c1b998",
+    "65f92651-4105-4727-a2ee-44bbe0512d40",
+    "97117860-e8dc-4d34-964f-6bd86d5a7a8b"
+   ]
+  }
+ },
+ {
+  "model": "system.fieldpermission",
+  "pk": "9be1b2f6-405c-4978-8bca-093f566b8d3c-c7ac9768-5d40-4951-a719-cb6a13b1b513",
+  "fields": {
+   "description": null,
+   "creator": 1,
+   "modifier": 1,
+   "dept_belong": null,
+   "role": "9be1b2f6-405c-4978-8bca-093f566b8d3c",
+   "menu": "c7ac9768-5d40-4951-a719-cb6a13b1b513",
+   "field": [
+    "ddf655c7-792f-4a19-bc83-11ddac39d782",
+    "8dbfa7ff-dfa1-4387-bfec-eaf24d5dbc49",
+    "a1c9ca83-2f0e-44a0-bb0e-ddf8ad4d5eef",
+    "807d2367-40c3-4e3f-8c9a-f57cb9361ff4",
+    "35e08201-f93b-4f27-bca1-acb6eaad931a",
+    "9f69c217-8497-41e7-871d-682b82a701e0",
+    "f797b498-35cb-41ef-bae2-bb21a9e8abe5",
+    "9840f175-8ad0-4d3b-9b66-18b95695123a",
+    "47018372-8325-43b5-ad7e-4adcd219741d",
+    "f516a224-07ab-4114-8c78-8dfe50b91ddb",
+    "3664bfa5-8b18-44c7-9220-393e7d50822f",
+    "c416428b-3f2f-403e-8f16-757c5cd113fa",
+    "a6f40690-8404-4ea7-a231-71021494fae2",
+    "4c74e771-c9a3-4b17-9080-303c859da272",
+    "b55e8669-b491-49a7-992a-50911ac37605",
+    "d60e6dac-aebe-49af-8647-94edab81058d",
+    "9ebb3f48-1e73-4bcd-8d66-d3ea5c8a6676",
+    "261b8e2f-ad99-4d09-84f9-bfdbdfa9ff11",
+    "97a0a533-a0e0-43e8-96f0-7aabcab34b39",
+    "e9a98b6d-57e5-4a7e-a447-a87d31e69807",
+    "9db6397a-b0be-4871-80af-e3520b92c67a",
+    "8e7632cb-f4a8-42a5-aa58-5a26d83a918b",
+    "e79b4f9a-be14-4b30-b81d-105c7e35b80c",
+    "2b90f6c8-5292-4004-9005-3fe8f1c1b998",
+    "65f92651-4105-4727-a2ee-44bbe0512d40",
+    "97117860-e8dc-4d34-964f-6bd86d5a7a8b"
+   ]
+  }
+ }
+]

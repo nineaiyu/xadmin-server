@@ -1,0 +1,71 @@
+{
+  "schemaVersion": 2,
+  "id": "datamask",
+  "name": "数据脱敏",
+  "version": "1.0.0",
+  "kind": "official",
+  "description": "字段级数据脱敏规则管理",
+  "host": ">=6.0,<7",
+  "sdk": {
+    "backend": ">=2,<3",
+    "frontend": "^1"
+  },
+  "requires": [],
+  "contracts": {
+    "provides": [
+      {
+        "name": "get_mask_rules",
+        "version": "1"
+      }
+    ],
+    "requires": []
+  },
+  "modules": [
+    {
+      "id": "datamask",
+      "name": "数据脱敏",
+      "level": "standard",
+      "depends": [
+        "core_log",
+        "core_rbac"
+      ],
+      "menus": [
+        "SystemDataMaskRule"
+      ],
+      "permissions": [],
+      "routes": [
+        "^/api/audit/mask-rules"
+      ],
+      "ws": [],
+      "note": "",
+      "owner": "datamask",
+      "impactTables": [
+        "datamask_datamaskrule",
+        "datamask_datamaskrule_roles"
+      ]
+    }
+  ],
+  "backend": {
+    "apps": [
+      "datamask"
+    ],
+    "appConfigs": [
+      "datamask.apps.DatamaskConfig"
+    ],
+    "assembly": "optional",
+    "order": 170
+  },
+  "frontend": {
+    "mode": "bundled",
+    "i18n": "",
+    "contributions": "",
+    "extensions": "datamask"
+  },
+  "seeds": [
+    "seeds"
+  ],
+  "data": {
+    "retention": "keep-on-disable",
+    "purge": "explicit"
+  }
+}

@@ -76,7 +76,7 @@ PRE_SPLIT_TABLES: tuple[tuple[str, str], ...] = (
     ("system_uploadfile", "file_uploadfile"),
     ("system_operationlog", "audit_operationlog"),
     ("system_userloginlog", "audit_userloginlog"),
-    ("common_monitor", "system_monitor"),
+    ("common_monitor", "ops_monitor_monitor"),
 )
 
 # 认领后的判定：consistent（无需动作）/ reconcilable（可认领）/ unsupported（未知链路，人工介入）

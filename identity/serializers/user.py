@@ -22,7 +22,6 @@ from common.core.ws.presence import get_online_users_layers
 from common.fields.utils import input_wrapper
 from common.utils import get_logger
 from identity.models import DeptInfo, UserInfo, UserRole
-from identity.models.ldap import LdapUserBinding
 from identity.utils import user_invite
 from settings.contracts import (
     LoginBlockUtil,
@@ -79,7 +78,9 @@ def record_create_password_decrypt_failure(request: Any, username: Any) -> None:
 
 def ensure_local_password_changeable(user: Any) -> None:
     """LDAP 绑定用户拒绝本地改密/重置：密码由目录服务器管理。"""
-    if LdapUserBinding.objects.filter(user=user).exists():
+    from identity.utils.ldap_binding import user_has_ldap_binding
+
+    if user_has_ldap_binding(user):
         raise ValidationError(_("Password is managed by the LDAP directory and cannot be changed locally"))
 
 

@@ -30,6 +30,9 @@ OFFICIAL_APP_PACKAGES = {
     "xadmin-integrations": "integrations",
     "xadmin-demo-seed": "demo_seed",
     "xadmin-market": "plugin_market",
+    "xadmin-ldap": "ldap",
+    "xadmin-ops": "ops_monitor",
+    "xadmin-datamask": "datamask",
 }
 
 

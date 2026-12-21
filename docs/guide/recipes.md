@@ -134,8 +134,8 @@
 
 **场景**：仪表盘、画布、聊天式页面等非标准 CRUD 形态。
 
-1. 前端：`src/views/<模块>/<页面>/index.vue`（`defineOptions({ name: "XxxYyy" })`）；
-2. 后端菜单：菜单管理新增**菜单类型**记录——`name` = 组件名、`component` = `src/views` 下相对路径（如 `crm/dashboard/index`）、`path` = 路由路径、`meta` 标题/图标；或写入种子（R20 的 `--update-seed` 口径）；
+1. 前端：宿主内建页面放 `src/views/<模块>/<页面>/index.vue`（源码插件页面放 `src/extensions/<ext>/<inner>.vue` 或 `/index.vue`），组件内 `defineOptions({ name: "XxxYyy" })`；
+2. 后端菜单：菜单管理新增**菜单类型**记录——`name` = 组件名、`path` = 路由路径、`meta` 标题/图标、`component` 与前端落位对应：`src/views` 页面写相对路径（如 `crm/dashboard/index`），源码插件扩展写 `extensions/<ext>/<inner>`（前端 URL 比较时忽略 `extensions/<ext>/` 前缀）；或写入种子（R20 的 `--update-seed` 口径）；
 3. 若页面调接口：按 R2 登记权限点，前端 `usePageAuth` / `hasAuth` 控制按钮；
 4. 词条：`locales/zh-CN.yaml` + `en.yaml` 成对补；
 5. 验证：侧栏进入 → 刷新保持 → 非超管授权后可用。

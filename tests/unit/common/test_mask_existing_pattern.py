@@ -11,9 +11,10 @@ import pytest
 from django.core.cache import cache
 from django.test import RequestFactory
 
-from audit.models import DataMaskRule
-from audit.utils.mask import get_mask_rules, mask_operation_changes
+from audit.utils.mask import mask_operation_changes
 from common.core.mask import apply_output_mask
+from datamask.mask_rules import get_mask_rules
+from datamask.models import DataMaskRule
 from identity.models import UserInfo
 
 pytestmark = pytest.mark.django_db

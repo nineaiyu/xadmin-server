@@ -97,7 +97,7 @@ class TestKernelReexports:
         """监控 / 任务日志消费者直接继承内核 WS 基类与内核动作枚举。"""
         import dataset.ws_dashboard as ws_dashboard
         import dataset.ws_screen as ws_screen
-        import system.ws_monitor as ws_monitor
+        import ops_monitor.ws as ws_monitor
         import task.ws as task_ws
         from common.core.ws import base as kernel_base
         from common.core.ws import protocol as kernel_protocol
@@ -147,7 +147,7 @@ class TestMessageDisabled:
         import asyncio
 
         from common.core.ws.base import AsyncJsonWebsocket
-        from system.ws_monitor import MonitorNotify
+        from ops_monitor.ws import MonitorNotify
 
         class FakeConsumer:
             def __init__(self):

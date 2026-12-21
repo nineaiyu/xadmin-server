@@ -207,9 +207,7 @@ def test_with_demo_model_generates_crud_and_permission_points(workspace):
     assert "class PluginNote(DbAuditModel):" in (package / "models.py").read_text(encoding="utf-8")
     assert (package / "migrations" / "0001_initial.py").is_file()
     assert "PluginNoteViewSet" in (package / "views.py").read_text(encoding="utf-8")
-    assert "/api/my_plugin/note" in (client / "src" / "extensions" / "my-plugin" / "utils" / "api.ts").read_text(
-        encoding="utf-8"
-    )
+    assert "/api/my_plugin/note" in (package_root / "frontend" / "utils" / "api.ts").read_text(encoding="utf-8")
 
     menus = _load_json(package / "seeds" / "menu.json")
     assert [item["fields"]["name"] for item in menus] == [
@@ -236,6 +234,7 @@ def test_no_frontend_skips_page_and_locales(workspace):
     _create(workspace, "--no-frontend")
 
     assert not (client / "src" / "extensions" / "my-plugin").exists()
+    assert not (package_root / "frontend").exists()
     manifest = _load_json(package_root / "my_plugin" / "xadmin.json")
     assert manifest["frontend"]["extensions"] == ""
     assert "--no-frontend" in (package_root / "README.md").read_text(encoding="utf-8")
@@ -244,7 +243,8 @@ def test_no_frontend_skips_page_and_locales(workspace):
 def test_frontend_page_and_locales_symmetric(workspace):
     package_root, client = workspace
     _create(workspace, "--with-demo-model")
-    page_dir = client / "src" / "extensions" / "my-plugin"
+    page_dir = package_root / "frontend"
+    assert not (client / "src" / "extensions" / "my-plugin").exists()
 
     index_vue = (page_dir / "index.vue").read_text(encoding="utf-8")
     assert 'name: "MyPlugin"' in index_vue
@@ -278,8 +278,9 @@ def test_frontend_page_and_locales_symmetric(workspace):
     }
 
 
-def test_missing_frontend_root_degrades_to_backend_only(tmp_path):
+def test_fullstack_frontend_is_package_local_without_client_root(tmp_path):
     package_root = tmp_path / "plugins" / "my-plugin"
+    absent_client = tmp_path / "absent-client"
     out, err = io.StringIO(), io.StringIO()
     call_command(
         "xadmin",
@@ -289,18 +290,20 @@ def test_missing_frontend_root_degrades_to_backend_only(tmp_path):
         "--path",
         str(package_root),
         "--frontend-root",
-        str(tmp_path / "absent-client"),
+        str(absent_client),
         stdout=out,
         stderr=err,
     )
-    assert "未找到前端仓库根" in out.getvalue()
+    assert "未找到前端仓库根" not in out.getvalue()
     assert (package_root / "pyproject.toml").is_file()
+    assert (package_root / "frontend" / "index.vue").is_file()
+    assert not absent_client.exists()
     manifest = _load_json(package_root / "my_plugin" / "xadmin.json")
-    assert manifest["frontend"]["extensions"] == ""
+    assert manifest["frontend"]["extensions"] == "my-plugin"
     assert not (package_root / "my_plugin" / "plugin.json").exists()
 
 
-def test_missing_frontend_root_json_keeps_stdout_pure(tmp_path):
+def test_fullstack_missing_frontend_root_json_keeps_stdout_pure(tmp_path):
     package_root = tmp_path / "plugins" / "my-plugin"
     code, stdout, stderr = _run(
         "package",
@@ -315,8 +318,9 @@ def test_missing_frontend_root_json_keeps_stdout_pure(tmp_path):
     assert code == 0
     payload = json.loads(stdout)
     assert payload["ok"] is True
-    assert payload["manifest"]["frontend"]["extensions"] == ""
-    assert "未找到前端仓库根" in stderr
+    assert payload["manifest"]["frontend"]["extensions"] == "my-plugin"
+    assert stderr == ""
+    assert (package_root / "frontend" / "index.vue").is_file()
 
 
 def test_existing_target_rejected_until_force(workspace):
@@ -537,11 +541,12 @@ def test_template_fullstack_generates_frontend_runtime_and_demo_model(workspace)
     package_root, client = workspace
     _create(workspace, "--template", "fullstack", "--with-demo-model")
     package = package_root / "my_plugin"
-    page_dir = client / "src" / "extensions" / "my-plugin"
+    page_dir = package_root / "frontend"
 
     assert (page_dir / "index.vue").is_file()
     assert (page_dir / "locales" / "zh-CN.yaml").is_file()
     assert (page_dir / "locales" / "en.yaml").is_file()
+    assert not (client / "src" / "extensions" / "my-plugin").exists()
     assert (package / "plugin.py").is_file()
     assert (package / "migrations" / "0001_initial.py").is_file()
     manifest = _load_json(package / "xadmin.json")
@@ -558,7 +563,7 @@ def test_template_fullstack_generates_frontend_runtime_and_demo_model(workspace)
     _assert_ruff_clean(package_root)
 
 
-def test_template_fullstack_missing_frontend_degrades_with_warning(tmp_path):
+def test_template_fullstack_keeps_package_local_frontend_when_client_root_absent(tmp_path):
     package_root = tmp_path / "plugins" / "my-plugin"
     code, stdout, stderr = _run(
         "package",
@@ -575,9 +580,10 @@ def test_template_fullstack_missing_frontend_degrades_with_warning(tmp_path):
     assert code == 0, stderr
     payload = json.loads(stdout)
     assert payload["ok"] is True
-    assert payload["manifest"]["frontend"]["extensions"] == ""
+    assert payload["manifest"]["frontend"]["extensions"] == "my-plugin"
     assert payload["manifest"]["sandbox"] == DEFAULT_SANDBOX
-    assert "未找到前端仓库根" in stderr
+    assert stderr == ""
+    assert (package_root / "frontend" / "index.vue").is_file()
     assert (package_root / "my_plugin" / "plugin.py").is_file()
 
 

@@ -11,7 +11,7 @@
 
 | 模板目录 | 对应命令 | 信任模型 | 启用命令 | 是否需要重启 | 后端产物 | 前端产物 |
 | --- | --- | --- | --- | --- | --- | --- |
-| [`fullstack/`](./fullstack) | `xadmin package create my-plugin --template fullstack --with-demo-model` | 宿主源码 Django app + runtime 插件（两者，二选一） | 路线 A：`package install`；路线 B：`package build` + `runtime install --enable` | A 需重启；B 热加载 | `xadmin.json`（含 `modules` 声明）、`apps.py`/`config.py`、`plugin.py` 运行时入口、示例 CRUD（models/serializers/views/urls/migration）、`seeds/`、冒烟测试 | `src/extensions/<dir>/index.vue` + `utils/api.ts` + `utils/hook.tsx` + `locales/` |
+| [`fullstack/`](./fullstack) | `xadmin package create my-plugin --template fullstack --with-demo-model` | 宿主源码 Django app + runtime 插件（两者，二选一） | 路线 A：`xadmin plugin install <插件目录> --server-dir . --client-dir ../xadmin-client`（或 `package install`）；路线 B：`package build` + `runtime install --enable` | A 需重启；B 热加载 | `xadmin.json`（含 `modules` 声明）、`apps.py`/`config.py`、`plugin.py` 运行时入口、示例 CRUD（models/serializers/views/urls/migration）、`seeds/`、冒烟测试 | 包根 `frontend/`：`index.vue` + `utils/api.ts` + `utils/hook.tsx` + `locales/`（安装后复制到客户端 `src/extensions/<dir>/`） |
 | [`backend/`](./backend) | `xadmin package create my-plugin --template backend` | 宿主源码 Django app（另含 `plugin.py` 运行时入口） | `python manage.py xadmin package install <插件目录>` | 需要重启 | `xadmin.json`（含 `modules` 声明）、`plugin.py`、`apps.py`/`config.py`、空模型源码骨架、`seeds/`、冒烟测试 | 无 |
 | [`adapter/`](./adapter) | `xadmin package create my-plugin --template adapter` | 宿主源码 Django app（`apps.py::ready()` 登记，不走运行时） | `python manage.py xadmin package install <插件目录>` | 需要重启 | `xadmin.json`、`adapter.py`（自定义扩展点定义与贡献示例）、`apps.py`、冒烟测试 | 无 |
 | [`widget/`](./widget) | `xadmin package create my-plugin --template widget` | 前端扩展（bundled，随宿主前端构建；附最小清单包） | `cd xadmin-client && pnpm dev`（或 `pnpm build`） | 重新构建宿主前端 | 最小清单包（无 Django app，用于 validate / build / install） | `src/extensions/<dir>/index.ts` + `Widget.vue` + `style.css` + `locales/` + README |
@@ -23,19 +23,21 @@
 ### 目录结构约定
 
 - 每个模板的后端分发包根目录即模板目录（含 `pyproject.toml`、`README.md` 与包目录 `plugin_template_*/*`）。
-- 含前端的模板（`fullstack` / `widget`）额外附带一份前端源码镜像，位于：
-  `frontend/xadmin-client/src/extensions/<dir>/`。
-  真实接入时把该目录复制到宿主客户端 `xadmin-client/src/extensions/<dir>/`（或在生成时直接把
-  `--frontend-root ../xadmin-client` 指向真实前端仓），或在模板目录直接执行 `pnpm dev` 预览前先完成复制。
+- `fullstack` 的前端源码直接位于包根 `frontend/`（`index.vue` / `utils/` / `locales/`），随源码插件包分发；
+  执行 `python manage.py xadmin plugin install <插件目录> --server-dir . --client-dir ../xadmin-client`
+  后复制到宿主客户端 `xadmin-client/src/extensions/<dir>/`。
+- `widget` 为宿主前端 bundled 扩展模板，仍需要前端仓根（见下方说明）。
+- `fullstack-runtime` 的独立前端源码在包根 `frontend/`（`xadmin.extension.json` / `entry.ts` / `style.css` /
+  `locales/`），由 `xadmin-ext` 构建后随 `.xadminpkg` 安装。
 
 ## 二、用内置脚手架重新生成
 
 在 `xadmin-server` 目录执行（推荐用 `--dry-run --json` 先行查看产物）：
 
 ```bash
-# 1) 全栈（后端 CRUD + 前端扩展页；--with-demo-model 带示例模型与菜单/权限种子）
+# 1) 全栈（后端 CRUD + 包内前端源码；--with-demo-model 带示例模型与菜单/权限种子）
 python manage.py xadmin package create my-notes --template fullstack --with-demo-model \
-  --frontend-root ../xadmin-client --path plugins/my-notes --json
+  --path plugins/my-notes --json
 
 # 2) 仅后端运行时入口
 python manage.py xadmin package create my-notes --template backend --path plugins/my-notes --json

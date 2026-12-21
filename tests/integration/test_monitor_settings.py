@@ -15,8 +15,8 @@ from django.core import mail
 from django.test import override_settings
 
 from notifications.models import SystemMsgSubscription
+from ops_monitor.models import Monitor
 from settings.models import Setting
-from system.models import Monitor
 
 pytestmark = pytest.mark.django_db
 
@@ -197,7 +197,7 @@ class TestThresholdReconcile:
         """面板健康总览（web 进程消费路径）同样经对账读到新阈值。"""
         import django.conf
 
-        from system.services.monitor.metrics import collect_health_summary
+        from ops_monitor.services.monitor.metrics import collect_health_summary
 
         self._persist_without_broadcast("SECURITY_MONITOR_DISK_USED_MAX", 90)
         django.conf.settings.SECURITY_MONITOR_DISK_USED_MAX = 80

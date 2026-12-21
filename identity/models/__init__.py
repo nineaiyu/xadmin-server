@@ -3,7 +3,6 @@
 """identity 域模型：用户 / 角色 / 部门 / 岗位 / 认证安全 / 会话 / 令牌。"""
 
 from .department import *
-from .ldap import *
 from .oauth import *
 from .password import *
 from .post import *

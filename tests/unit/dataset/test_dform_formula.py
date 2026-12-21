@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """动态表单公式字段：解析/求值（纯函数）与 schema/提交校验集成。
 
-公式语义与前端镜像（src/views/form/my/utils/formula.ts）同口径——
+公式语义与前端镜像（src/extensions/dataset/form/utils/formula.ts）同口径——
 本文件的求值向量是双端共享口径的服务端侧锚点（前端单测使用同一组用例）。
 """
 

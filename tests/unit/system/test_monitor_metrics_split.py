@@ -1,11 +1,11 @@
 # -*- coding: utf-8 -*-
 """监控指标模块拆分后的边界守护（采集器 / 健康评分分文件，门面仍在 metrics）。
 
-``system.services.monitor.metrics`` 是 HTTP 视图与 WS 消费者共用的导入面：拆分后它必须
+``ops_monitor.services.monitor.metrics`` 是 HTTP 视图与 WS 消费者共用的导入面：拆分后它必须
 继续暴露同名函数对象（含阈值常量），否则监控两路会各自持有一份实现或口径漂移。
 """
 
-from system.services.monitor import metrics, metrics_collect, metrics_health
+from ops_monitor.services.monitor import metrics, metrics_collect, metrics_health
 
 COLLECTORS = (
     "collect_live_metrics",
@@ -52,8 +52,8 @@ class TestImportPaths:
     def test_consumers_resolve_through_metrics_facade(self):
         """视图与 WS 消费者只经 ``metrics`` 取函数，门面缺项会直接把它们打断。"""
 
-        from system import ws_monitor
-        from system.views.platform import monitor as monitor_views
+        from ops_monitor import views as monitor_views
+        from ops_monitor import ws as ws_monitor
 
         for module in (ws_monitor, monitor_views):
             assert module.metrics is metrics

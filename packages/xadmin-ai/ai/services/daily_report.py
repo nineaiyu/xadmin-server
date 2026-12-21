@@ -59,9 +59,30 @@ def _safe(label: str, fn: Any, default: Any) -> Any:
         return default
 
 
+def _monitor_event_collectors() -> tuple[Any, Any, Any]:
+    """监控事件查询函数（ops_monitor 包被裁剪/摘除时按 0 兜底）。"""
+    try:
+        from ops_monitor import contracts as monitor_contracts
+
+        return (
+            monitor_contracts.alert_counts,
+            monitor_contracts.collect_error_events,
+            monitor_contracts.collect_task_events,
+        )
+    except Exception:  # noqa: BLE001 可选包缺失/未装配不得拖垮日报
+
+        def empty_counts() -> dict[str, Any]:
+            return {}
+
+        def empty_events(*args: Any, **kwargs: Any) -> dict[str, Any]:
+            return {"total": 0}
+
+        return empty_counts, empty_events, empty_events
+
+
 def collect_metrics() -> dict[str, Any]:
     """结构化指标聚合（全部只读计数；字段名即前端日报卡展示键）。"""
-    from system.contracts import alert_counts, collect_error_events, collect_task_events
+    alert_counts, collect_error_events, collect_task_events = _monitor_event_collectors()
 
     def approval_pending() -> int:
         from approval.models.approval_request import ApprovalRequest

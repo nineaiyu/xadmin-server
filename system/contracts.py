@@ -36,10 +36,7 @@ __all__ = [
     "TagFilterMixin",  # noqa: F822
     "TaggedObjectSerializerMixin",  # noqa: F822
     "TaggedPrefetchMixin",  # noqa: F822
-    "alert_counts",  # noqa: F822
     "build_route_index",  # noqa: F822
-    "collect_error_events",  # noqa: F822
-    "collect_task_events",  # noqa: F822
     "fill_field_permissions",  # noqa: F822
     "get_dict_items",  # noqa: F822
     "issue_system_config_secret",  # noqa: F822
@@ -70,9 +67,6 @@ _LAZY_EXPORTS = {
     "TagFilterBackend": "system.services.tag_filters",
     "TagFilterMixin": "system.services.tag_filters",
     "TaggedPrefetchMixin": "system.services.tag_filters",
-    "alert_counts": "system.services.monitor.events",
-    "collect_error_events": "system.services.monitor.events",
-    "collect_task_events": "system.services.monitor.events",
     "build_route_index": "system.services.permission_sync",
     "fill_field_permissions": "system.services.permission_sync",
     "get_dict_items": "system.services",
@@ -105,9 +99,6 @@ if TYPE_CHECKING:
     from system.services.modelset import PostPreviewAction as PostPreviewAction  # noqa: F401
     from system.services.modelset import RolePreviewAction as RolePreviewAction  # noqa: F401
     from system.services.module_impact import module_impact as module_impact  # noqa: F401
-    from system.services.monitor.events import alert_counts as alert_counts  # noqa: F401
-    from system.services.monitor.events import collect_error_events as collect_error_events  # noqa: F401
-    from system.services.monitor.events import collect_task_events as collect_task_events  # noqa: F401
     from system.services.permission_sync import build_route_index as build_route_index  # noqa: F401
     from system.services.permission_sync import fill_field_permissions as fill_field_permissions  # noqa: F401
     from system.services.seeding import read_model_rows as read_model_rows  # noqa: F401

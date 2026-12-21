@@ -191,6 +191,8 @@ class ServerPerformanceCheckUtil:
         """
         from common import contracts
 
+        if contracts.disabled_provider_package("MonitorAlert") is not None:
+            return
         now = timezone.now()
         for state in self.item_states:
             value = state["value"]
@@ -269,6 +271,8 @@ class ServerPerformanceCheckUtil:
         """最近三次数据的平均值（Monitor 住 system 运维域，经契约缝消费）"""
         from common import contracts
 
+        if contracts.disabled_provider_package("Monitor") is not None:
+            return {key: 0 for key in ("cpu_load", "cpu_percent", "memory_used", "disk_used")}
         return contracts.Monitor.objects.order_by("-created_time")[0:num].aggregate(
             cpu_load=Round(Avg("cpu_load"), 2),
             cpu_percent=Round(Avg("cpu_percent"), 2),

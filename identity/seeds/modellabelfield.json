@@ -121,21 +121,6 @@
  },
  {
   "model": "system.modellabelfield",
-  "pk": "08ab02d5-33be-47e4-94ce-763211319f79",
-  "fields": {
-   "created_time": "2026-09-14T00:45:25.424Z",
-   "description": null,
-   "creator": 1,
-   "modifier": 1,
-   "dept_belong": null,
-   "field_type": 1,
-   "parent": null,
-   "name": "identity.ldapuserbinding",
-   "label": "LDAP 绑定"
-  }
- },
- {
-  "model": "system.modellabelfield",
   "pk": "0947c078-3d91-4e2b-8aa7-162805174210",
   "fields": {
    "created_time": "2026-09-14T00:45:25.556Z",
@@ -451,21 +436,6 @@
  },
  {
   "model": "system.modellabelfield",
-  "pk": "180f868a-eb11-412a-a5b9-c0f5b0b99b66",
-  "fields": {
-   "created_time": "2026-09-14T00:45:25.430Z",
-   "description": null,
-   "creator": 1,
-   "modifier": 1,
-   "dept_belong": null,
-   "field_type": 1,
-   "parent": "08ab02d5-33be-47e4-94ce-763211319f79",
-   "name": "user",
-   "label": "用户"
-  }
- },
- {
-  "model": "system.modellabelfield",
   "pk": "191c005e-ee6c-4262-825d-27c88ef23970",
   "fields": {
    "created_time": "2024-01-22T09:54:40.318Z",
@@ -520,21 +490,6 @@
    "dept_belong": null,
    "field_type": 1,
    "parent": "59277c20-acf9-46a1-a15f-6506ab561a3a",
-   "name": "description",
-   "label": "描述"
-  }
- },
- {
-  "model": "system.modellabelfield",
-  "pk": "19d5647d-dd5e-47c9-beb2-fb33c4efdf10",
-  "fields": {
-   "created_time": "2026-09-14T00:45:25.427Z",
-   "description": null,
-   "creator": 1,
-   "modifier": 1,
-   "dept_belong": null,
-   "field_type": 1,
-   "parent": "08ab02d5-33be-47e4-94ce-763211319f79",
    "name": "description",
    "label": "描述"
   }
@@ -1591,21 +1546,6 @@
  },
  {
   "model": "system.modellabelfield",
-  "pk": "433c0f12-5033-4088-be0f-330506737fa3",
-  "fields": {
-   "created_time": "2026-09-14T00:45:25.426Z",
-   "description": null,
-   "creator": 1,
-   "modifier": 1,
-   "dept_belong": null,
-   "field_type": 1,
-   "parent": "08ab02d5-33be-47e4-94ce-763211319f79",
-   "name": "updated_time",
-   "label": "更新时间"
-  }
- },
- {
-  "model": "system.modellabelfield",
   "pk": "439a3546-00ca-4203-90e9-54ac3c7e3950",
   "fields": {
    "created_time": "2024-01-22T09:56:44.501Z",
@@ -1630,21 +1570,6 @@
    "dept_belong": null,
    "field_type": 1,
    "parent": "4ce233dd-6ac0-4f14-8c19-c3fbf5d9d12e",
-   "name": "dept_belong",
-   "label": "数据归属部门"
-  }
- },
- {
-  "model": "system.modellabelfield",
-  "pk": "44f87a76-1c7f-4b78-87a3-6e01ab72e36a",
-  "fields": {
-   "created_time": "2026-09-14T00:45:25.429Z",
-   "description": null,
-   "creator": 1,
-   "modifier": 1,
-   "dept_belong": null,
-   "field_type": 1,
-   "parent": "08ab02d5-33be-47e4-94ce-763211319f79",
    "name": "dept_belong",
    "label": "数据归属部门"
   }
@@ -1812,21 +1737,6 @@
    "parent": "12c414a0-2dda-468d-b540-6175e843effb",
    "name": "creator",
    "label": "创建人"
-  }
- },
- {
-  "model": "system.modellabelfield",
-  "pk": "4b9d6798-1242-40b1-8b95-76c3f00b7ebf",
-  "fields": {
-   "created_time": "2026-09-14T00:45:25.431Z",
-   "description": null,
-   "creator": 1,
-   "modifier": 1,
-   "dept_belong": null,
-   "field_type": 1,
-   "parent": "08ab02d5-33be-47e4-94ce-763211319f79",
-   "name": "dn",
-   "label": "辨别名（DN）"
   }
  },
  {
@@ -2037,21 +1947,6 @@
    "parent": "0e59abba-0206-42ce-b538-570c8714d6d9",
    "name": "updated_time",
    "label": "更新时间"
-  }
- },
- {
-  "model": "system.modellabelfield",
-  "pk": "54a108b8-fde5-4c36-b661-7e256e7628c9",
-  "fields": {
-   "created_time": "2026-09-14T00:45:25.425Z",
-   "description": null,
-   "creator": 1,
-   "modifier": 1,
-   "dept_belong": null,
-   "field_type": 1,
-   "parent": "08ab02d5-33be-47e4-94ce-763211319f79",
-   "name": "created_time",
-   "label": "创建时间"
   }
  },
  {
@@ -2341,21 +2236,6 @@
  },
  {
   "model": "system.modellabelfield",
-  "pk": "5fde8251-cf8a-4017-be5f-eca4a20b809e",
-  "fields": {
-   "created_time": "2026-09-14T00:45:25.428Z",
-   "description": null,
-   "creator": 1,
-   "modifier": 1,
-   "dept_belong": null,
-   "field_type": 1,
-   "parent": "08ab02d5-33be-47e4-94ce-763211319f79",
-   "name": "creator",
-   "label": "创建人"
-  }
- },
- {
-  "model": "system.modellabelfield",
   "pk": "606b1bcd-c4f1-4cbd-91ab-011f4a36a7f8",
   "fields": {
    "created_time": "2026-09-24T02:10:00.922Z",
@@ -2382,21 +2262,6 @@
    "parent": "dd759e5b-31ec-452b-82cf-6466c64630a2",
    "name": "detail",
    "label": "详情"
-  }
- },
- {
-  "model": "system.modellabelfield",
-  "pk": "61567369-2d77-4db9-b52c-d863cc66a4db",
-  "fields": {
-   "created_time": "2026-09-14T00:45:25.428Z",
-   "description": null,
-   "creator": 1,
-   "modifier": 1,
-   "dept_belong": null,
-   "field_type": 1,
-   "parent": "08ab02d5-33be-47e4-94ce-763211319f79",
-   "name": "modifier",
-   "label": "修改人"
   }
  },
  {
@@ -3211,21 +3076,6 @@
  },
  {
   "model": "system.modellabelfield",
-  "pk": "80f2fc0b-36e7-42bf-af46-b7af419f1653",
-  "fields": {
-   "created_time": "2026-09-14T00:45:25.432Z",
-   "description": null,
-   "creator": 1,
-   "modifier": 1,
-   "dept_belong": null,
-   "field_type": 1,
-   "parent": "08ab02d5-33be-47e4-94ce-763211319f79",
-   "name": "synced_at",
-   "label": "最近同步时间"
-  }
- },
- {
-  "model": "system.modellabelfield",
   "pk": "82298701-bdd5-414f-a8f2-7f4f6d9df64f",
   "fields": {
    "created_time": "2026-09-14T00:45:25.557Z",
@@ -3327,21 +3177,6 @@
    "parent": "14071ee3-6725-4fcc-962d-ad7898efa284",
    "name": "posts",
    "label": "Posts"
-  }
- },
- {
-  "model": "system.modellabelfield",
-  "pk": "87c12d46-85b4-4818-a73a-12cc865ebedb",
-  "fields": {
-   "created_time": "2026-09-14T00:45:25.425Z",
-   "description": null,
-   "creator": 1,
-   "modifier": 1,
-   "dept_belong": null,
-   "field_type": 1,
-   "parent": "08ab02d5-33be-47e4-94ce-763211319f79",
-   "name": "id",
-   "label": "ID"
   }
  },
  {

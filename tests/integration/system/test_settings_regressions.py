@@ -13,11 +13,11 @@ from rest_framework.test import APIRequestFactory
 
 from identity.models import LoginAccessPolicy, UserRole
 from identity.serializers.security import LoginAccessPolicySerializer
+from ldap.serializers import LdapSettingSerializer
 from notifications.models import MessageTemplate
 from notifications.notifications import SYSTEM_MESSAGE_REGISTRY
 from settings.serializers.basic import BasicSettingSerializer
 from settings.serializers.email import EmailSettingSerializer
-from settings.serializers.ldap import LdapSettingSerializer
 from settings.serializers.setting import SettingSerializer
 from settings.serializers.sms import AlibabaSMSSettingSerializer
 from settings.utils.security import LoginIpBlockUtil

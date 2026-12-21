@@ -1,0 +1,44 @@
+{
+  "version": 1,
+  "app": "datamask",
+  "depends": [
+    "audit"
+  ],
+  "url_prefixes": [
+    "api/audit/mask-rules"
+  ],
+  "config_keys": [],
+  "files": [
+    {
+      "name": "menumeta.json",
+      "model": "system.menumeta",
+      "kind": "contract",
+      "order": 10
+    },
+    {
+      "name": "menu.json",
+      "model": "system.menu",
+      "kind": "contract",
+      "order": 20
+    },
+    {
+      "name": "fieldpermission.json",
+      "model": "system.fieldpermission",
+      "kind": "contract",
+      "order": 50
+    },
+    {
+      "name": "modellabelfield.json",
+      "model": "system.modellabelfield",
+      "kind": "generated",
+      "order": 60
+    },
+    {
+      "name": "datamaskrule.json",
+      "model": "datamask.datamaskrule",
+      "kind": "contract",
+      "order": 70
+    }
+  ],
+  "grants": "grants.json"
+}

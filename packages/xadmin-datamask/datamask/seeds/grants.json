@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "roles": {
+    "admin": [
+      "SystemDataMaskRule",
+      "batchDestroy:SystemDataMaskRule",
+      "create:SystemDataMaskRule",
+      "destroy:SystemDataMaskRule",
+      "exportAsync:SystemDataMaskRule",
+      "exportData:SystemDataMaskRule",
+      "importAsync:SystemDataMaskRule",
+      "importData:SystemDataMaskRule",
+      "importHeaders:SystemDataMaskRule",
+      "importValidate:SystemDataMaskRule",
+      "list:SystemDataMaskRule",
+      "partialUpdate:SystemDataMaskRule",
+      "preview:SystemDataMaskRule",
+      "retrieve:SystemDataMaskRule",
+      "update:SystemDataMaskRule"
+    ]
+  }
+}

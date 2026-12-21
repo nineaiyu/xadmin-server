@@ -12,8 +12,8 @@ from django.utils import timezone
 from rest_framework.test import APIRequestFactory, force_authenticate
 
 from audit.models.log import OperationLog
-from system.models import Monitor, MonitorAlert
-from system.views.platform.monitor import MonitorViewSet
+from ops_monitor.models import Monitor, MonitorAlert
+from ops_monitor.views import MonitorViewSet
 from task.models.task import TaskExecution
 
 pytestmark = pytest.mark.django_db
@@ -246,7 +246,7 @@ class TestHistoryDbAggregation:
         end = base + datetime.timedelta(seconds=3600)
         picked = ["cpu_percent", "cpu_load", "memory_used", "disk_used", "net_sent_rate", "net_recv_rate"]
 
-        from system.services.monitor.history import collect_history
+        from ops_monitor.services.monitor.history import collect_history
 
         result = collect_history(start=start, end=end, interval="5m", metrics=",".join(picked), compare=False)
 
@@ -264,7 +264,7 @@ class TestHistoryDbAggregation:
         moment = _slot(20, 60)
         seed_monitor([(moment, {"net_sent_mb": 100.0, "net_recv_mb": 200.0})])
         start = moment - datetime.timedelta(minutes=5)
-        from system.services.monitor.history import collect_history
+        from ops_monitor.services.monitor.history import collect_history
 
         result = collect_history(start=start, end=moment, interval="1m", compare=False)
         assert len(result["points"]) == 1
@@ -281,7 +281,7 @@ class TestHistoryDbAggregation:
 class TestMonitorResilience:
     def test_far_future_window_iso_does_not_overflow(self):
         """9999-12-31T23:59:59Z 在 +08:00 本地化会越界：监控查询不得 500。"""
-        from system.services.monitor.history import _iso
+        from ops_monitor.services.monitor.history import _iso
 
         moment = datetime.datetime(9999, 12, 31, 23, 59, 59, tzinfo=datetime.UTC)
         with timezone.override("Asia/Shanghai"):
@@ -289,8 +289,8 @@ class TestMonitorResilience:
 
     def test_celery_broker_failure_returns_error_payload(self, monkeypatch):
         """broker 不可达时 celery 采集必须降级为 error 载荷，不能把面板打成 500。"""
+        from ops_monitor.services.monitor.metrics import collect_celery_status
         from server import celery as celery_server
-        from system.services.monitor.metrics import collect_celery_status
 
         class _BrokenInspect:
             def stats(self):
@@ -308,7 +308,7 @@ class TestMonitorResilience:
 
 class TestHealthSummary:
     def test_critical_resource_and_degraded_celery(self):
-        from system.services.monitor import metrics
+        from ops_monitor.services.monitor import metrics
 
         health = metrics.collect_health_summary(
             live={"cpu_percent": 100, "cpu_load": 0.1, "memory_used": 10, "disk_used": 10},
@@ -328,7 +328,7 @@ class TestHealthSummary:
         assert health["score"] < 100
 
     def test_all_healthy_scores_full(self):
-        from system.services.monitor import metrics
+        from ops_monitor.services.monitor import metrics
 
         health = metrics.collect_health_summary(
             live={"cpu_percent": 10, "cpu_load": 0.5, "memory_used": 20, "disk_used": 30},
@@ -343,7 +343,7 @@ class TestHealthSummary:
         assert health["score"] == 100
 
     def test_skipped_celery_not_counted(self):
-        from system.services.monitor import metrics
+        from ops_monitor.services.monitor import metrics
 
         health = metrics.collect_health_summary(
             live={"cpu_percent": 10, "cpu_load": 0.5, "memory_used": 20, "disk_used": 30},
@@ -542,7 +542,7 @@ class TestEvents:
 
 class TestExport:
     def test_history_csv_and_xlsx(self, superuser):
-        from system.services.monitor.history import metric_label
+        from ops_monitor.services.monitor.history import metric_label
 
         seed_monitor([(timezone.now(), {"cpu_percent": 42.0})])
         resp = invoke("export", user=superuser, query="kind=history&type=csv&range=1h&metrics=cpu_percent")
@@ -570,7 +570,7 @@ class TestExport:
         assert str(MonitorAlert.Item.DISK_USED.label) in content
 
     def test_alerts_export_streams_all_rows_across_chunks(self, superuser, monkeypatch):
-        from system.services.monitor import events as monitor_events
+        from ops_monitor.services.monitor import events as monitor_events
 
         monkeypatch.setattr(monitor_events, "EXPORT_CHUNK_SIZE", 2)
         now = timezone.now()

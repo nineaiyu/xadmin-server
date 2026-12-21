@@ -12,7 +12,7 @@
 import pytest
 
 from common.core.fields import LabeledChoiceField
-from settings.serializers.ldap import LdapSettingSerializer
+from ldap.serializers import LdapSettingSerializer
 
 LABELED_CHOICES = {
     "LDAP_AUTH_PRIORITY": {"local_first", "ldap_first"},

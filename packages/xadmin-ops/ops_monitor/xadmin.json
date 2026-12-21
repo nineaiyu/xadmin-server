@@ -1,0 +1,85 @@
+{
+  "schemaVersion": 2,
+  "id": "ops_monitor",
+  "name": "运维监控（主机监控/定时任务/Flower）",
+  "version": "1.0.0",
+  "kind": "official",
+  "description": "运维监控（主机监控 / 定时任务 / Flower）",
+  "host": ">=6.0,<7",
+  "sdk": {
+    "backend": ">=2,<3",
+    "frontend": "^1"
+  },
+  "requires": [],
+  "contracts": {
+    "provides": [
+      {
+        "name": "Monitor",
+        "version": "1"
+      },
+      {
+        "name": "MonitorAlert",
+        "version": "1"
+      },
+      {
+        "name": "MonitorSerializer",
+        "version": "1"
+      }
+    ],
+    "requires": []
+  },
+  "modules": [
+    {
+      "id": "ops",
+      "name": "运维监控（主机监控/定时任务/Flower）",
+      "level": "standard",
+      "depends": [
+        "core_config",
+        "core_log",
+        "task_center"
+      ],
+      "menus": [
+        "SystemMonitor",
+        "celery"
+      ],
+      "permissions": [],
+      "routes": [
+        "^/api/system/monitor",
+        "^/api/flower/"
+      ],
+      "ws": [
+        "^/ws/system/monitor/"
+      ],
+      "note": "关闭后主机心跳采集与资源告警周期任务一并停止",
+      "owner": "ops_monitor",
+      "impactTables": [
+        "ops_monitor_monitor",
+        "ops_monitor_monitoralert"
+      ]
+    }
+  ],
+  "backend": {
+    "apps": [
+      "ops_monitor"
+    ],
+    "settingsSchema": "settings.schema.json",
+    "appConfigs": [
+      "ops_monitor.apps.OpsConfig"
+    ],
+    "assembly": "optional",
+    "order": 160
+  },
+  "frontend": {
+    "mode": "bundled",
+    "i18n": "",
+    "contributions": "",
+    "extensions": "ops_monitor"
+  },
+  "seeds": [
+    "seeds"
+  ],
+  "data": {
+    "retention": "keep-on-disable",
+    "purge": "explicit"
+  }
+}

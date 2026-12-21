@@ -97,11 +97,11 @@ class TestRenameMapping:
 
     def test_historical_model_identity_is_used_when_not_explicit(self):
         old = {"common_monitor": {}}
-        new = {"system_monitor": {}}
+        new = {"ops_monitor_monitor": {}}
         renamed, blockers, kept = legacy_schema._map_renamed(
             old, new, {"common_monitor": {"app": "common", "model": "Monitor"}}
         )
-        assert renamed == {"common_monitor": "system_monitor"}
+        assert renamed == {"common_monitor": "ops_monitor_monitor"}
         assert blockers == []
 
     def test_ambiguous_model_reports_blocker(self):
@@ -237,7 +237,7 @@ class TestShippedRegistryIsSelfSufficient:
             ("system_uploadfile", "file_uploadfile"),
             ("system_operationlog", "audit_operationlog"),
             ("system_userloginlog", "audit_userloginlog"),
-            ("common_monitor", "system_monitor"),  # Monitor 从 common 域搬到 system 域
+            ("common_monitor", "ops_monitor_monitor"),  # Monitor 从 common 域搬到 ops_monitor 包
         ):
             assert registry.get(legacy) == current, f"登记表缺 {legacy} → {current}"
 

@@ -38,15 +38,6 @@
       ],
       "note": "关闭后 REST、页面与 ws/chat 通道同步拦截",
       "owner": "message",
-      "frontend": {
-        "views": [
-          "chat/**"
-        ],
-        "api": [
-          "chat/index.ts"
-        ],
-        "i18n": []
-      },
       "impactTables": [
         "chat"
       ]
@@ -67,7 +58,7 @@
     "mode": "bundled",
     "i18n": "",
     "contributions": "",
-    "extensions": ""
+    "extensions": "message"
   },
   "seeds": [
     "seeds"

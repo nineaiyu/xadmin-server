@@ -15,9 +15,10 @@ import json
 import pytest
 from django.test import RequestFactory
 
-from audit.models import DataMaskRule, OperationLog
+from audit.models import OperationLog
 from audit.serializers.log import OperationLogSerializer
 from audit.utils.mask import apply_mask
+from datamask.models import DataMaskRule
 from identity.models import UserRole
 from server.utils import set_current_request
 from system.models import SystemConfig

@@ -4,7 +4,7 @@
   "name": "审计",
   "version": "1.0.0",
   "kind": "official",
-  "description": "操作日志、登录日志与数据脱敏",
+  "description": "操作日志与登录日志",
   "host": ">=6.0,<7",
   "sdk": {
     "backend": ">=2,<3",
@@ -23,10 +23,6 @@
       },
       {
         "name": "apply_mask",
-        "version": "1"
-      },
-      {
-        "name": "get_mask_rules",
         "version": "1"
       },
       {
@@ -64,36 +60,6 @@
       "ws": [],
       "note": "",
       "owner": "audit"
-    },
-    {
-      "id": "datamask",
-      "name": "数据脱敏",
-      "level": "standard",
-      "depends": [
-        "core_log",
-        "core_rbac"
-      ],
-      "menus": [
-        "SystemDataMaskRule"
-      ],
-      "permissions": [],
-      "routes": [
-        "^/api/audit/mask-rules"
-      ],
-      "ws": [],
-      "note": "",
-      "owner": "audit",
-      "frontend": {
-        "views": [
-          "system/mask/**"
-        ],
-        "api": [
-          "system/mask.ts"
-        ],
-        "i18n": [
-          "mask"
-        ]
-      }
     }
   ],
   "backend": {

@@ -167,7 +167,7 @@ class TestDefaultTrustResolver:
         assert resolver.resolve(_manifest("demo", kind="official", root=official_dir)) is TrustLevel.UNVERIFIED
 
     def test_official_allowlist_does_not_contain_third_party_candidates(self):
-        assert len(OFFICIAL_PACKAGE_IDS) == 19
+        assert len(OFFICIAL_PACKAGE_IDS) == 22
         assert "thirdparty_notes" not in OFFICIAL_PACKAGE_IDS
 
     def test_env_var_appends_official_ids(self, tmp_path, monkeypatch):

@@ -6,12 +6,12 @@
 # date : 6/6/2023
 from rest_framework.routers import SimpleRouter
 
+from common.core.package.availability import is_package_enabled
 from common.core.routers import NoDetailRouter
 from settings.views.basic import BasicSettingViewSet
 from settings.views.block_ip import SecurityBlockIpViewSet
 from settings.views.captcha_insight import SecurityCaptchaLogViewSet, SecurityCaptchaStatsViewSet
 from settings.views.email import EmailServerSettingViewSet
-from settings.views.ldap import LdapServerSettingViewSet
 from settings.views.notify_im import ImNotifySettingViewSet
 from settings.views.notify_webhook import WebhookNotifySettingViewSet
 from settings.views.oauth import OAuthProviderSettingViewSet
@@ -42,7 +42,11 @@ no_detail_router = NoDetailRouter(False)
 
 # 设置相关
 no_detail_router.register("email", EmailServerSettingViewSet, basename="email-server")
-no_detail_router.register("ldap", LdapServerSettingViewSet, basename="ldap-server")
+# LDAP 设置路由随 ldap 官方包装配；包被 PACKAGE_DISABLE 摘除时不挂载（其余设置路由不变）
+if is_package_enabled("ldap"):
+    from ldap.urls import register_settings
+
+    register_settings(no_detail_router)
 no_detail_router.register("notify/im", ImNotifySettingViewSet, basename="notify-im")
 no_detail_router.register("notify/webhook", WebhookNotifySettingViewSet, basename="notify-webhook")
 no_detail_router.register("scim", ScimSettingViewSet, basename="scim-setting")

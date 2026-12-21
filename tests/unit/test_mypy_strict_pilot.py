@@ -58,6 +58,9 @@ PROMOTED_APPS = [
     "identity",
     "open_platform",
     "plugin_market",
+    "ldap",
+    "ops_monitor",
+    "datamask",
 ]
 
 

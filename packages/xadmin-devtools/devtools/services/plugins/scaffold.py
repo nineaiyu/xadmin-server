@@ -104,11 +104,11 @@ def resolve_frontend_root(flag: str = "") -> Path | None:
 
 
 def frontend_page_dir(request: ScaffoldRequest) -> Path | None:
-    """前端扩展页目录（宿主前端仓 ``<client>/src/extensions/<插件 id>``；独立前端为包内 ``frontend/``）。"""
+    """前端扩展页目录：``fullstack``/默认模板为包内 ``frontend/``（随源码插件分发，安装后复制到 client）；``widget`` 直接写宿主前端仓 ``<client>/src/extensions/<插件 id>``。"""
 
     if not request.with_frontend:
         return None
-    if request.template == "fullstack-runtime":
+    if request.template in ("", "fullstack", "fullstack-runtime"):
         return request.package_root / "frontend"
     if request.frontend_root is None:
         return None

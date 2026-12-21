@@ -1,0 +1,359 @@
+[
+ {
+  "model": "system.menu",
+  "pk": "e0738d8a-a999-41a7-88e6-6a62af4cc71f",
+  "fields": {
+   "created_time": "2026-09-09T00:00:00Z",
+   "updated_time": "2026-09-09T00:00:00Z",
+   "description": null,
+   "creator": 1,
+   "modifier": 1,
+   "dept_belong": null,
+   "deleted_at": null,
+   "parent": "c3a1e303-5f03-4c03-9d03-000000000303",
+   "menu_type": 1,
+   "name": "SystemDataMaskRule",
+   "rank": 4,
+   "path": "/system/mask/index",
+   "component": "extensions/datamask/system/mask/index",
+   "is_active": true,
+   "meta": "c9a6570e-e0b4-480d-936a-5e9b6c980ca5",
+   "method": null,
+   "model": []
+  }
+ },
+ {
+  "model": "system.menu",
+  "pk": "c7ac9768-5d40-4951-a719-cb6a13b1b513",
+  "fields": {
+   "created_time": "2026-09-09T00:00:00Z",
+   "updated_time": "2026-09-09T00:00:00Z",
+   "description": null,
+   "creator": 1,
+   "modifier": 1,
+   "dept_belong": null,
+   "deleted_at": null,
+   "parent": "e0738d8a-a999-41a7-88e6-6a62af4cc71f",
+   "menu_type": 2,
+   "name": "list:SystemDataMaskRule",
+   "rank": 1,
+   "path": "api/audit/mask-rules$",
+   "component": null,
+   "is_active": true,
+   "meta": "7f3e574b-e824-48a6-abaa-e6a8638e8a65",
+   "method": "GET",
+   "model": [
+    "e1f8c367-eab2-414d-ae1c-2437b64d4483",
+    "11ad085f-8749-4098-be4c-9ca685fd21b7"
+   ]
+  }
+ },
+ {
+  "model": "system.menu",
+  "pk": "503c621f-5ed9-41f8-ad52-ee74b7892dce",
+  "fields": {
+   "created_time": "2026-09-09T00:00:00Z",
+   "updated_time": "2026-09-09T00:00:00Z",
+   "description": null,
+   "creator": 1,
+   "modifier": 1,
+   "dept_belong": null,
+   "deleted_at": null,
+   "parent": "e0738d8a-a999-41a7-88e6-6a62af4cc71f",
+   "menu_type": 2,
+   "name": "create:SystemDataMaskRule",
+   "rank": 2,
+   "path": "api/audit/mask-rules$",
+   "component": null,
+   "is_active": true,
+   "meta": "74c914f9-e4de-4385-becf-621593f79610",
+   "method": "POST",
+   "model": [
+    "e1f8c367-eab2-414d-ae1c-2437b64d4483",
+    "11ad085f-8749-4098-be4c-9ca685fd21b7"
+   ]
+  }
+ },
+ {
+  "model": "system.menu",
+  "pk": "c2e28638-5b7f-4bd8-9a2a-19b103c1c4ad",
+  "fields": {
+   "created_time": "2026-09-09T00:00:00Z",
+   "updated_time": "2026-09-09T00:00:00Z",
+   "description": null,
+   "creator": 1,
+   "modifier": 1,
+   "dept_belong": null,
+   "deleted_at": null,
+   "parent": "e0738d8a-a999-41a7-88e6-6a62af4cc71f",
+   "menu_type": 2,
+   "name": "retrieve:SystemDataMaskRule",
+   "rank": 3,
+   "path": "api/audit/mask-rules/(?P<pk>[^/.]+)$",
+   "component": null,
+   "is_active": true,
+   "meta": "6db75c61-300b-4628-b952-d7ee8b22bdd8",
+   "method": "GET",
+   "model": [
+    "e1f8c367-eab2-414d-ae1c-2437b64d4483",
+    "11ad085f-8749-4098-be4c-9ca685fd21b7"
+   ]
+  }
+ },
+ {
+  "model": "system.menu",
+  "pk": "e3d93bfa-efe1-40b4-a1e8-a348076037c8",
+  "fields": {
+   "created_time": "2026-09-09T00:00:00Z",
+   "updated_time": "2026-09-09T00:00:00Z",
+   "description": null,
+   "creator": 1,
+   "modifier": 1,
+   "dept_belong": null,
+   "deleted_at": null,
+   "parent": "e0738d8a-a999-41a7-88e6-6a62af4cc71f",
+   "menu_type": 2,
+   "name": "update:SystemDataMaskRule",
+   "rank": 4,
+   "path": "api/audit/mask-rules/(?P<pk>[^/.]+)$",
+   "component": null,
+   "is_active": true,
+   "meta": "cacbaaf5-0200-4df1-87ca-8f61abac469b",
+   "method": "PUT",
+   "model": []
+  }
+ },
+ {
+  "model": "system.menu",
+  "pk": "1dc58c31-3e86-4a56-a89e-300c94950630",
+  "fields": {
+   "created_time": "2026-09-09T00:00:00Z",
+   "updated_time": "2026-09-09T00:00:00Z",
+   "description": null,
+   "creator": 1,
+   "modifier": 1,
+   "dept_belong": null,
+   "deleted_at": null,
+   "parent": "e0738d8a-a999-41a7-88e6-6a62af4cc71f",
+   "menu_type": 2,
+   "name": "partialUpdate:SystemDataMaskRule",
+   "rank": 5,
+   "path": "api/audit/mask-rules/(?P<pk>[^/.]+)$",
+   "component": null,
+   "is_active": true,
+   "meta": "482a1ed2-9fe5-46fe-9885-df8924a9698a",
+   "method": "PATCH",
+   "model": [
+    "e1f8c367-eab2-414d-ae1c-2437b64d4483",
+    "11ad085f-8749-4098-be4c-9ca685fd21b7"
+   ]
+  }
+ },
+ {
+  "model": "system.menu",
+  "pk": "700f138b-a65a-4b0c-be73-40b2634c7671",
+  "fields": {
+   "created_time": "2026-09-09T00:00:00Z",
+   "updated_time": "2026-09-09T00:00:00Z",
+   "description": null,
+   "creator": 1,
+   "modifier": 1,
+   "dept_belong": null,
+   "deleted_at": null,
+   "parent": "e0738d8a-a999-41a7-88e6-6a62af4cc71f",
+   "menu_type": 2,
+   "name": "destroy:SystemDataMaskRule",
+   "rank": 6,
+   "path": "api/audit/mask-rules/(?P<pk>[^/.]+)$",
+   "component": null,
+   "is_active": true,
+   "meta": "1f868e0b-9a47-499d-b125-54c77ad4a4d9",
+   "method": "DELETE",
+   "model": []
+  }
+ },
+ {
+  "model": "system.menu",
+  "pk": "df3a661c-dcc4-462d-94e8-9da2feb87bc8",
+  "fields": {
+   "created_time": "2026-09-09T00:00:00Z",
+   "updated_time": "2026-09-14T14:11:41.469Z",
+   "description": null,
+   "creator": 1,
+   "modifier": 1,
+   "dept_belong": null,
+   "deleted_at": null,
+   "parent": "e0738d8a-a999-41a7-88e6-6a62af4cc71f",
+   "menu_type": 2,
+   "name": "batchDestroy:SystemDataMaskRule",
+   "rank": 7,
+   "path": "api/audit/mask-rules/batch-destroy$",
+   "component": null,
+   "is_active": true,
+   "meta": "3bc3a56c-2669-4bbb-aeab-b01e704c85a1",
+   "method": "POST",
+   "model": []
+  }
+ },
+ {
+  "model": "system.menu",
+  "pk": "495e542d-74bf-4fd2-bff9-7a394c07eb13",
+  "fields": {
+   "created_time": "2026-09-09T00:00:00Z",
+   "updated_time": "2026-09-09T00:00:00Z",
+   "description": null,
+   "creator": 1,
+   "modifier": 1,
+   "dept_belong": null,
+   "deleted_at": null,
+   "parent": "e0738d8a-a999-41a7-88e6-6a62af4cc71f",
+   "menu_type": 2,
+   "name": "exportData:SystemDataMaskRule",
+   "rank": 8,
+   "path": "api/audit/mask-rules/export-data$",
+   "component": null,
+   "is_active": true,
+   "meta": "a5c59c69-17ae-4139-81ad-c397bc269c69",
+   "method": "GET",
+   "model": []
+  }
+ },
+ {
+  "model": "system.menu",
+  "pk": "5d62b950-7cf7-48be-b60f-e1911c40b911",
+  "fields": {
+   "created_time": "2026-09-09T00:00:00Z",
+   "updated_time": "2026-09-09T00:00:00Z",
+   "description": null,
+   "creator": 1,
+   "modifier": 1,
+   "dept_belong": null,
+   "deleted_at": null,
+   "parent": "e0738d8a-a999-41a7-88e6-6a62af4cc71f",
+   "menu_type": 2,
+   "name": "importData:SystemDataMaskRule",
+   "rank": 9,
+   "path": "api/audit/mask-rules/import-data$",
+   "component": null,
+   "is_active": true,
+   "meta": "523c76c4-cf60-481e-ae83-1c05cc7e1758",
+   "method": "POST",
+   "model": []
+  }
+ },
+ {
+  "model": "system.menu",
+  "pk": "a735cdbf-bdbb-4fa8-8fb5-af18bcec8192",
+  "fields": {
+   "created_time": "2026-09-09T00:00:00Z",
+   "updated_time": "2026-09-09T00:00:00Z",
+   "description": null,
+   "creator": 1,
+   "modifier": 1,
+   "dept_belong": null,
+   "deleted_at": null,
+   "parent": "e0738d8a-a999-41a7-88e6-6a62af4cc71f",
+   "menu_type": 2,
+   "name": "preview:SystemDataMaskRule",
+   "rank": 10,
+   "path": "api/audit/mask-rules/preview$",
+   "component": null,
+   "is_active": true,
+   "meta": "839d4249-91d3-4c8d-80b4-b4064e9ad120",
+   "method": "POST",
+   "model": []
+  }
+ },
+ {
+  "model": "system.menu",
+  "pk": "196663ed-3973-42dc-9b9b-84a397f052e1",
+  "fields": {
+   "created_time": "2026-09-14T13:49:28.571Z",
+   "updated_time": "2026-09-14T13:49:28.571Z",
+   "description": null,
+   "creator": 1,
+   "modifier": 1,
+   "dept_belong": null,
+   "deleted_at": null,
+   "parent": "e0738d8a-a999-41a7-88e6-6a62af4cc71f",
+   "menu_type": 2,
+   "name": "importValidate:SystemDataMaskRule",
+   "rank": 10004,
+   "path": "api/audit/mask-rules/import-validate$",
+   "component": null,
+   "is_active": true,
+   "meta": "30eff2b0-49c9-4691-82ac-615c89ca30e3",
+   "method": "POST",
+   "model": []
+  }
+ },
+ {
+  "model": "system.menu",
+  "pk": "b7a2ab46-f1eb-43f5-bd64-5cecc30bedae",
+  "fields": {
+   "created_time": "2026-09-14T13:49:28.569Z",
+   "updated_time": "2026-09-14T13:49:28.569Z",
+   "description": null,
+   "creator": 1,
+   "modifier": 1,
+   "dept_belong": null,
+   "deleted_at": null,
+   "parent": "e0738d8a-a999-41a7-88e6-6a62af4cc71f",
+   "menu_type": 2,
+   "name": "importHeaders:SystemDataMaskRule",
+   "rank": 10003,
+   "path": "api/audit/mask-rules/import-headers$",
+   "component": null,
+   "is_active": true,
+   "meta": "62dba736-13e5-433a-8c97-16584a1cda1f",
+   "method": "POST",
+   "model": []
+  }
+ },
+ {
+  "model": "system.menu",
+  "pk": "11b28ec1-264c-4c56-ad3f-5115aed5530f",
+  "fields": {
+   "created_time": "2026-09-14T13:49:28.567Z",
+   "updated_time": "2026-09-14T13:49:28.567Z",
+   "description": null,
+   "creator": 1,
+   "modifier": 1,
+   "dept_belong": null,
+   "deleted_at": null,
+   "parent": "e0738d8a-a999-41a7-88e6-6a62af4cc71f",
+   "menu_type": 2,
+   "name": "importAsync:SystemDataMaskRule",
+   "rank": 10002,
+   "path": "api/audit/mask-rules/import-async$",
+   "component": null,
+   "is_active": true,
+   "meta": "0b7efabc-49de-4b20-8dc0-ba4a9207dd42",
+   "method": "POST",
+   "model": []
+  }
+ },
+ {
+  "model": "system.menu",
+  "pk": "deb2c70e-c654-4e5a-b45e-ec4483ef6337",
+  "fields": {
+   "created_time": "2026-09-14T13:49:28.565Z",
+   "updated_time": "2026-09-14T13:49:28.565Z",
+   "description": null,
+   "creator": 1,
+   "modifier": 1,
+   "dept_belong": null,
+   "deleted_at": null,
+   "parent": "e0738d8a-a999-41a7-88e6-6a62af4cc71f",
+   "menu_type": 2,
+   "name": "exportAsync:SystemDataMaskRule",
+   "rank": 10001,
+   "path": "api/audit/mask-rules/export-async$",
+   "component": null,
+   "is_active": true,
+   "meta": "cca3dbcb-6c00-41c6-9d58-dfc7f2236db0",
+   "method": "POST",
+   "model": []
+  }
+ }
+]

@@ -50,7 +50,7 @@ class MessageAction(StrEnum):
     CHAT_UNREAD = "chat_unread"  # 未读红点推送（下行，ws/chat/）
     CHAT_ROOM = "chat_room"  # 群资料变更通知（成员/名称；下行，ws/chat/，客户端重拉会话列表）
     TASK_LOG = "task_log"  # 任务执行日志增量推送（task/ws.py）
-    MONITOR = "monitor"  # 监控面板指标推送（system/ws_monitor.py）
+    MONITOR = "monitor"  # 监控面板指标推送（ops_monitor/ws.py）
     SCREEN_COMMAND = "screen_command"  # 大屏远程控制指令（dataset/ws_screen.py，下行单向）
     SCREEN_DATA = "screen_data"  # 大屏服务端聚合数据推送（dataset/ws_screen.py，下行单向）
     SCREEN_PAGE_STATE = "screen_page_state"  # 大屏展示端当前页上报（dataset/ws_screen.py，上行单向）
@@ -289,7 +289,7 @@ class DashboardDataPayload(TypedDict, total=False):
 
 
 class MonitorPushPayload(TypedDict, total=False):
-    """监控指标推送帧（system/ws_monitor.py）。
+    """监控指标推送帧（ops_monitor/ws.py）。
 
     section=live：主机实时快照（高频，psutil 直读）；
     section=panel：服务健康 / Redis / Celery / 慢请求 / 趋势（低频重采集）。

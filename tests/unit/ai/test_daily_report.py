@@ -31,17 +31,19 @@ def _clean_usage():
 
 @pytest.fixture()
 def fake_events(monkeypatch: pytest.MonkeyPatch) -> None:
-    from system.services.monitor import events
+    from ops_monitor import contracts as monitor_contracts
 
-    monkeypatch.setattr(events, "alert_counts", lambda: {"firing": 2, "total_24h": 3, "resolved_24h": 1}, raising=True)
     monkeypatch.setattr(
-        events,
+        monitor_contracts, "alert_counts", lambda: {"firing": 2, "total_24h": 3, "resolved_24h": 1}, raising=True
+    )
+    monkeypatch.setattr(
+        monitor_contracts,
         "collect_error_events",
         lambda **kwargs: {"total": 5, "results": [], "truncated": False},
         raising=True,
     )
     monkeypatch.setattr(
-        events,
+        monitor_contracts,
         "collect_task_events",
         lambda **kwargs: {"total": 1, "results": [], "truncated": False},
         raising=True,
@@ -65,14 +67,14 @@ class TestCollectMetrics:
         }
 
     def test_single_metric_failure_falls_back_to_zero(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        from system.services.monitor import events
+        from ops_monitor import contracts as monitor_contracts
 
         def boom(**kwargs: Any) -> Any:
             raise RuntimeError("module cropped")
 
-        monkeypatch.setattr(events, "alert_counts", boom, raising=True)
-        monkeypatch.setattr(events, "collect_error_events", lambda **kw: {"total": 0}, raising=True)
-        monkeypatch.setattr(events, "collect_task_events", lambda **kw: {"total": 0}, raising=True)
+        monkeypatch.setattr(monitor_contracts, "alert_counts", boom, raising=True)
+        monkeypatch.setattr(monitor_contracts, "collect_error_events", lambda **kw: {"total": 0}, raising=True)
+        monkeypatch.setattr(monitor_contracts, "collect_task_events", lambda **kw: {"total": 0}, raising=True)
         metrics = daily_report.collect_metrics()
         assert metrics["monitor_firing"] == 0
 

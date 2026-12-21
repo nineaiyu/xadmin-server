@@ -14,7 +14,8 @@ from django.test.utils import CaptureQueriesContext
 from dataset.models.dataset import Dataset
 from dataset.utils.dataset import execute_dataset
 from identity.models import UserInfo
-from system.models import ModelLabelField, Monitor
+from ops_monitor.models import Monitor
+from system.models import ModelLabelField
 
 pytestmark = pytest.mark.django_db
 
@@ -102,7 +103,7 @@ def test_declared_dataset_ordering_wins_over_pk_fallback(dataset, superuser):
 def test_pk_fallback_when_neither_dataset_nor_model_declares_ordering(superuser, db):
     """数据集与绑定模型（monitor 无默认排序）都未声明排序时按主键稳定取行。"""
     root, _ = ModelLabelField.objects.get_or_create(
-        name="system.monitor", defaults={"field_type": ModelLabelField.FieldChoices.DATA, "label": "监控"}
+        name="ops_monitor.monitor", defaults={"field_type": ModelLabelField.FieldChoices.DATA, "label": "监控"}
     )
     for name in ("cpu_load", "memory_used"):
         ModelLabelField.objects.get_or_create(
@@ -110,7 +111,7 @@ def test_pk_fallback_when_neither_dataset_nor_model_declares_ordering(superuser,
         )
     dataset = Dataset.objects.create(
         name=f"监控数据集-{superuser.pk}",
-        bound_model="system.monitor",
+        bound_model="ops_monitor.monitor",
         columns=["cpu_load", "memory_used"],
         row_limit=1000,
         visibility="shared",

@@ -351,12 +351,12 @@ def test_settings_json_lists_official_schema_packages():
     payload = json.loads(stdout)
     assert code == 0
     assert payload["ok"] is True
-    assert payload["count"] == 8
+    assert payload["count"] == 9
     assert payload["problems"] == []
     assert payload["diagnostics"]["ok"] is True
     assert payload["diagnostics"]["conflicts"] == []
     ids = {item["package_id"] for item in payload["packages"]}
-    assert ids == {"audit", "file", "identity", "settings", "system", "task", "approval", "message"}
+    assert ids == {"audit", "file", "identity", "settings", "system", "task", "approval", "message", "ops_monitor"}
     file_item = next(item for item in payload["packages"] if item["package_id"] == "file")
     assert file_item["settings_schema"]["count"] == 22
 

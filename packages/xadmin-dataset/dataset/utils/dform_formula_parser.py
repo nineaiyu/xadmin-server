@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 """动态表单公式字段：表达式词法与语法（递归下降解析，自 dform_formula 拆分，行为不变）。
 
-语法 v1（前端镜像 ``src/views/form/my/utils/formula.ts``，结构一一对应）::
+语法 v1（前端镜像 ``src/extensions/dataset/form/utils/formula.ts``，结构一一对应）::
 
     expr    := term (('+' | '-') term)*
     term    := unary (('*' | '/') unary)*

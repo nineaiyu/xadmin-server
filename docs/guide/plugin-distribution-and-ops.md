@@ -143,11 +143,11 @@
   - Devtools：`XADMIN_DEVTOOLS_PUBLISH_URL` / `XADMIN_DEVTOOLS_PUBLISH_TOKEN`
   - CLI：`XADMIN_CLI_PUBLISH_URL` / `XADMIN_CLI_PUBLISH_TOKEN`
   - IO：`XADMIN_IO_PUBLISH_URL` / `XADMIN_IO_PUBLISH_TOKEN`
-  - 官方 app 10 包：`XADMIN_OFFICIAL_PUBLISH_URL` / `XADMIN_OFFICIAL_PUBLISH_TOKEN`
+  - 官方 app 13 包：`XADMIN_OFFICIAL_PUBLISH_URL` / `XADMIN_OFFICIAL_PUBLISH_TOKEN`
 
-  官方 app 10 包（`xadmin-demo` / `xadmin-chat` / `xadmin-dataset` / `xadmin-ai` / `xadmin-approval` /
+  官方 app 13 包（`xadmin-demo` / `xadmin-chat` / `xadmin-dataset` / `xadmin-ai` / `xadmin-approval` /
   `xadmin-auth-extras` / `xadmin-open-platform` / `xadmin-integrations` / `xadmin-demo-seed` /
-  `xadmin-market`）与 3 个
+  `xadmin-market` / `xadmin-ldap` / `xadmin-ops` / `xadmin-datamask`）与 3 个
   工具包的本地 `check` / `build` dry-run 已就绪；真实上传仍需配置上述 GitHub secrets 并以各包专属
   tag 触发授权，当前 PyPI 四包为本机 `uv auth` 凭据发布（首次经 CI 发布即该路径首次验证，见 §七之二）。
 - **已发布镜像的插件框架能力**：本机实测阿里云 `xadmin-server:5.1.0` / `5.1.1` 镜像构建于 2026-12-12，早于插件

@@ -102,7 +102,7 @@ class TestLabelMapFromTag:
             ("system.deptinfo", "identity.deptinfo"),
             ("system.userrole", "identity.userrole"),
             ("system.uploadfile", "file.uploadfile"),
-            ("common.monitor", "system.monitor"),
+            ("common.monitor", "ops_monitor.monitor"),
         ):
             assert moves[old] == new
 

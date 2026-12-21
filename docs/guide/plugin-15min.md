@@ -21,7 +21,7 @@
 | Python / 依赖 | Python 3.14 + `uv`（唯一依赖入口） | `uv --version` |
 | Node / pnpm | Node ≥ 26、pnpm ≥ 11（前端仓 `engines` 硬约束） | `node -v && pnpm -v` |
 | Docker | Docker Desktop 或 docker compose v2（开发栈 nginx :8896） | `docker compose version` |
-| 前端仓 | 与后端**同工作区**（同级 `xadmin-client`）；否则设 `XADMIN_CLIENT_DIR` 或 `--frontend-root` | `ls ../xadmin-client/package.json` |
+| 前端仓 | `fullstack` 前端源码随包根 `frontend/`（安装时复制到 `xadmin-client/src/extensions/`）；`widget` 需与后端同工作区或设 `XADMIN_CLIENT_DIR` / `--frontend-root` | `ls ../xadmin-client/package.json` |
 
 **不需要**：改宿主 `server/urls.py`、在 `src/views/` 建页面、改宿主 `loadjson/`；不注册契约也能跑。
 
@@ -53,11 +53,11 @@ python manage.py xadmin package create my-notes --with-demo-model
 
 | 常用参数 | 作用 |
 | --- | --- |
-| `--template <名称>` | 可选 `fullstack` / `fullstack-runtime` / `backend` / `adapter` / `widget`（缺省默认骨架）；`fullstack` / `widget` 在宿主前端仓 `src/extensions/` 生成页面，**需要前端仓根**；`fullstack-runtime` 在包根生成独立 `frontend/` 源码 + 运行时后端，**不需要前端仓**，配合 `xadmin-ext` + `package build --frontend-dir` + `runtime install` → `package grant` → `runtime enable` 走免状态宿主路线 |
+| `--template <名称>` | 可选 `fullstack` / `fullstack-runtime` / `backend` / `adapter` / `widget`（缺省默认骨架）；`fullstack` 前端源码随包根 `frontend/`（无需前端仓根，安装时复制到客户端）；`widget` 在宿主前端仓 `src/extensions/` 生成页面，**需要前端仓根**；`fullstack-runtime` 在包根生成独立 `frontend/` 源码 + 运行时后端，**不需要前端仓**，配合 `xadmin-ext` + `package build --frontend-dir` + `runtime install` → `package grant` → `runtime enable` 走免状态宿主路线 |
 | `--with-demo-model` | 生成 `PluginNote` 示例模型 + 全套 CRUD + `0001_initial` 迁移 + 5 个标准动作权限点（首次推荐，跑通后改成自己的模型） |
 | `--no-frontend` | 只生成后端包（无前端仓 / 后端先行）；与 `fullstack-runtime` 同用报 `XADM-PKG-001` |
 | `--path` | 后端包输出根（默认 `<宿主工程>/plugins/<前端目录>`） |
-| `--frontend-root` | 前端仓根（`--frontend-root` > `XADMIN_CLIENT_DIR` > 同级 `xadmin-client`） |
+| `--frontend-root` | 前端仓根（仅 `widget` 使用：`--frontend-root` > `XADMIN_CLIENT_DIR` > 同级 `xadmin-client`） |
 | `--host` | 写进 `xadmin.json` 的宿主区间（默认按当前宿主推导 `>=主.次,<下一主版本`，不可用回落 `>=6.0,<7`） |
 | `--trusted-inprocess` | 生成 inprocess 契约模板（默认 subprocess；等价 `XADMIN_PACKAGE_TRUSTED_INPROCESS=1`）；仅声明，严格模式仍须管理员逐包 `xadmin package inprocess-opt-in <id>` |
 | `--dry-run` / `--force` | 只打印文件清单 / 覆盖同名文件 |
@@ -419,7 +419,7 @@ docker restart xadmin-server xadmin-celery-worker xadmin-celery-heavy xadmin-cel
 ### 1. 前置检查
 
 - Docker Desktop（macOS）须把 `$HOME` 纳入文件共享（默认已含；`/tmp` 实际为 `/private/tmp`，挂载源以脚本 `pwd -P` 解析为准）。
-- 前端页仍落在宿主 `xadmin-client/src/extensions/<前端目录>/`（动态路由只扫宿主 `src/`），仓外仅指**后端插件包目录**；暂不需要前端页可给 `xadmin package create` 加 `--no-frontend`。
+- `fullstack` 前端源码在插件包根 `frontend/`，推荐 `xadmin plugin install <插件目录> --server-dir . --client-dir ../xadmin-client` 一并复制到宿主 `xadmin-client/src/extensions/<前端目录>/`；`widget` 直接落宿主前端仓；暂不需要前端页可给 `xadmin package create` 加 `--no-frontend`。
 - 插件目录不得是 `xadmin-server` 的仓库子目录（否则按仓内插件处理）。
 
 ### 2. 生成仓外插件骨架

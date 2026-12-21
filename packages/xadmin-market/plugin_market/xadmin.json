@@ -39,19 +39,6 @@
       "ws": [],
       "note": "插件市场：多源插件目录、在线安装/升级、更新检测与评价（依赖运行时插件宿主）",
       "owner": "plugin_market",
-      "frontend": {
-        "views": [
-          "system/plugin-market/**"
-        ],
-        "api": [
-          "system/pluginMarket.ts",
-          "system/pluginMarketTypes.ts",
-          "system/pluginMarketAdapter.ts"
-        ],
-        "i18n": [
-          "pluginMarket"
-        ]
-      },
       "impactTables": [
         "plugin_market_source",
         "plugin_market_entry",
@@ -73,7 +60,7 @@
     "mode": "bundled",
     "i18n": "",
     "contributions": "",
-    "extensions": ""
+    "extensions": "plugin_market"
   },
   "seeds": [
     "seeds"

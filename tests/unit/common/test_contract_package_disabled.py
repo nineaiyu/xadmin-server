@@ -380,6 +380,24 @@ class TestIntegrationsContracts:
         assert len(provided) == 14
 
 
+class TestMonitorAndMaskFallbacks:
+    def test_disabled_monitor_contracts_fail_loud_without_touching_package(self, import_spy):
+        spy = import_spy("ops_monitor")
+        with override_settings(PACKAGE_DISABLE=["ops_monitor"]):
+            monitor = contracts.Monitor
+            with pytest.raises(PackageDisabledError, match="Monitor.*ops_monitor"):
+                _ = monitor.objects
+            with pytest.raises(PackageDisabledError, match="MonitorSerializer.*ops_monitor"):
+                contracts.MonitorSerializer(data={})
+        assert spy.attempts == []
+
+    def test_disabled_datamask_returns_empty_mask_rules(self, import_spy):
+        spy = import_spy("datamask")
+        with override_settings(PACKAGE_DISABLE=["datamask"]):
+            assert contracts.get_mask_rules("identity.userinfo") == []
+        assert spy.attempts == []
+
+
 # ---------------------------------------------------------------- 兜底与完整性守护
 
 
@@ -435,6 +453,10 @@ class TestEmptyImplementationTableGuard:
             *INTEGRATIONS_CLIENTS,
             *KERNEL_VERIFY_CODE_EXCEPTIONS,
             "SMS_BACKENDS",
+            "Monitor",
+            "MonitorAlert",
+            "MonitorSerializer",
+            "get_mask_rules",
         }
 
     def test_every_entry_documents_why_its_form_is_safe(self):

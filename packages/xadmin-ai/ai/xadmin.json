@@ -44,22 +44,6 @@
       "ws": [],
       "note": "聊天室内的 AI 助手属于 chat 模块，不受本开关影响",
       "owner": "ai",
-      "frontend": {
-        "views": [
-          "integration/ai/**",
-          "integration/knowledge/**"
-        ],
-        "api": [
-          "ai/knowledge.ts",
-          "ai/mcp.ts",
-          "ai/types.ts"
-        ],
-        "i18n": [
-          "aiConfig",
-          "aiKnowledge",
-          "mcp"
-        ]
-      },
       "impactTables": [
         "ai",
         "knowledge"
@@ -80,7 +64,7 @@
     "mode": "bundled",
     "i18n": "",
     "contributions": "",
-    "extensions": ""
+    "extensions": "ai"
   },
   "seeds": [
     "seeds"

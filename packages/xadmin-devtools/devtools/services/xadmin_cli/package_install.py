@@ -2,24 +2,14 @@
 # -*- coding:utf-8 -*-
 """``xadmin package install``：校验 → 安装 → 注册 → 迁移 → 种子 → 自检。
 
-1. **校验**：读 v2 ``xadmin.json``（``common.core.package``）并做宿主 / SDK 兼容校验；
-   错误逐条打印并非零退出。
-2. **安装**：``uv pip install -e <包根>``（无 uv 时退回 ``<python> -m pip``）；``--no-install`` 跳过。
-3. **注册**：把清单的 ``backend.apps`` 幂等写入宿主 ``config.yml`` 的 ``XADMIN_APPS``；
-   ``--no-enable`` 跳过。
-4. **迁移**：逐个 app 执行 ``migrate <app>``。
-5. **种子**：``load_init_json`` 入库后跑 ``sync_menu_permissions --dry-run`` 报缺口。
-6. **自检**：``doctor --plugin <id>``。
-7. **收尾**：打印重启命令与回滚指引。
-
+流程：校验 v2 ``xadmin.json``（宿主 / SDK 兼容）→ ``uv pip install -e``（缺 uv 退回 pip）→
+写 ``XADMIN_APPS``（``--no-enable`` 跳过）→ 逐个 app ``migrate`` → ``load_init_json`` +
+权限缺口扫描 → ``doctor --plugin`` → 重启提示与回滚指引。
 ``--dry-run`` 只打印计划：不写 config、不装包、不迁移、不写库。
 """
 
 import io
 import json
-import shutil
-import subprocess
-import sys
 from pathlib import Path
 from typing import Any
 
@@ -61,24 +51,10 @@ from .package_install_rerun import (
     self_command,
     write_child_output,
 )
+from .package_install_runtime import app_has_no_migrations, install_command
+from .package_install_runtime import run_install as _run_install
 
 OUTPUT_TAIL = 20
-
-
-def install_command(root: Path) -> list[str]:
-    """可编辑安装命令（uv 优先；无 uv 退回当前解释器的 pip）。"""
-
-    uv = shutil.which("uv")
-    if uv:
-        return [uv, "pip", "install", "-e", str(root)]
-    return [sys.executable, "-m", "pip", "install", "-e", str(root)]
-
-
-def _run_install(cmd: list[str]) -> tuple[int, str]:
-    """执行安装命令，返回 (退出码, 合并输出)。"""
-
-    result = subprocess.run(cmd, capture_output=True, text=True, check=False, cwd=None)
-    return result.returncode, f"{result.stdout}\n{result.stderr}"
 
 
 def permission_gap_count() -> int:
@@ -123,6 +99,13 @@ class PackageInstallRunner:
         if self.json_mode:
             self._emit_json(manifest)
         return 1 if self.failed else 0
+
+    def _call_command(self, name: str, *args: Any, **kwargs: Any) -> Any:
+        """统一管理命令输出路由：JSON 模式下人类可读日志改走 stderr，保持 stdout 单一 JSON。"""
+        stream = self.stderr if self.json_mode else self.stdout
+        kwargs.setdefault("stdout", stream)
+        kwargs.setdefault("stderr", stream)
+        return call_command(name, *args, **kwargs)
 
     def _run_steps(self, manifest: PackageManifest, manifest_path: Path) -> bool:
         """执行各步骤；非 dry-run 时外层持有控制面单写者锁，忙时转 409 结构化错误。"""
@@ -310,14 +293,26 @@ class PackageInstallRunner:
         if self.options["dry_run"]:
             self._record("migrate", "preview", f"将执行：python manage.py migrate {' / '.join(apps)}")
             return
+        migrated: list[str] = []
+        skipped: list[str] = []
         for app in apps:
+            if app_has_no_migrations(app):
+                skipped.append(app)
+                continue
             try:
-                call_command("migrate", app, interactive=False)
+                self._call_command("migrate", app, interactive=False)
             except CommandError as exc:
                 raise CommandError(
                     f"迁移失败（{app}）：{exc}\n  下一步：python manage.py migrate {app} 后按报错修复迁移文件"
                 ) from exc
-        self._record("migrate", "done", f"已迁移：{', '.join(apps)}")
+            migrated.append(app)
+        if migrated:
+            detail = f"已迁移：{', '.join(migrated)}"
+            if skipped:
+                detail += f"（无自有迁移跳过：{', '.join(skipped)}）"
+            self._record("migrate", "done", detail)
+        else:
+            self._record("migrate", "skipped", f"无自有迁移，已跳过：{', '.join(skipped)}")
 
     def _seed_step(self) -> None:
         if self.options["skip_seeds"]:
@@ -329,7 +324,7 @@ class PackageInstallRunner:
             )
             return
         try:
-            call_command("load_init_json")
+            self._call_command("load_init_json")
         except CommandError as exc:
             raise CommandError(
                 f"种子装载失败：{exc}\n  下一步：python manage.py load_init_json --check 查看 0 error 的结构问题"
@@ -359,7 +354,7 @@ class PackageInstallRunner:
             self._record("selfcheck", "preview", f"将执行：python manage.py doctor --plugin {manifest.id}")
             return
         try:
-            call_command("doctor", "--plugin", manifest.id)
+            self._call_command("doctor", "--plugin", manifest.id)
         except TypeError as exc:
             self._record(
                 "selfcheck",

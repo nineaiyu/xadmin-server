@@ -10,7 +10,7 @@
 import pytest
 
 from common.drf.metadata import SimpleMetadataWithFilters
-from settings.serializers.ldap import LdapSettingSerializer
+from ldap.serializers import LdapSettingSerializer
 
 pytestmark = pytest.mark.django_db
 

@@ -4,9 +4,7 @@
 
 - apply_mask 为纯函数，单测主战场；
 - get_mask_rules(model_label) 返回按 sort 升序的活动规则（roles 展开为 pk 列表），
-  缓存由 DataMaskRule 的 post_save/post_delete/m2m_changed 信号失效（signal_handler.py）；
-  custom 规则的存量脏 pattern（非法 / 灾难性回溯 / 空）在加载时降级为分段掩码
-  （fail-closed，见 _degraded_output_rule）——输出侧不再原值放行。
+  规则加载/缓存失效归 datamask 包（``datamask.mask_rules``），经 ``common.contracts.get_mask_rules`` 消费。
 """
 
 import json
@@ -15,16 +13,11 @@ import re
 import threading
 from typing import Any
 
-from django.apps import apps
-from django.core.cache import cache
-
 from common.core.response import API_SUCCESS_CODE
 from common.utils import get_logger
 
 logger = get_logger(__name__)
 
-MASK_CACHE_PREFIX = "data_mask_"
-MASK_CACHE_TIMEOUT = 300
 #: 自定义正则长度上限（预览会先截断样例；超长表达式本身也意味着高风险回溯）
 MAX_CUSTOM_PATTERN_LENGTH = 200
 #: 预览自定义正则的子进程超时（秒）：灾难性回溯不能占住业务 worker
@@ -215,7 +208,9 @@ def mask_operation_changes(value: Any, model_label: Any, request: Any, user: Any
         return value
     if not isinstance(data, dict):
         return value
-    rules = get_mask_rules(str(model_label))
+    from common import contracts
+
+    rules = contracts.get_mask_rules(str(model_label))
     if not rules:
         return value
     role_pks = mask_role_pks(request, user)
@@ -233,54 +228,6 @@ def mask_operation_changes(value: Any, model_label: Any, request: Any, user: Any
             "new": apply_mask(diff.get("new"), rule),
         }
     return json.dumps(masked, ensure_ascii=False, default=str)
-
-
-def _degraded_output_rule(item: dict[str, Any]) -> dict[str, Any]:
-    """输出侧 fail-closed：存量非法 / 空 pattern 的 custom 规则降级为分段掩码。
-
-    存量脏配置（保存期校验上线前落库的非法正则、疑似灾难性回溯形态、空 pattern）
-    若按 ``apply_mask`` 的兼容口径原值返回，等于把该字段原文输出给无更新权限的
-    查看者（泄露路径）。规则加载层统一降级——所有输出消费方（序列化器主链路 /
-    关联 attrs / 数据集直出 / 操作日志 changes）都经 :func:`get_mask_rules` 取规则，
-    降级后掩码动作与 phone / name 等内置类型同走分段掩码（保留 keep_head /
-    keep_tail / mask_char）。管理页预览按表单提交的原 pattern 独立判定与提示，
-    不经过本加载层；``apply_mask`` 纯函数对直接调用保持既有兼容口径不变。
-    """
-    if item["mask_type"] != "custom":
-        return item
-    if item["pattern"] and custom_pattern_error(item["pattern"]) is None:
-        return item
-    logger.warning("unsafe mask pattern degraded to segment mask: %r", item["pattern"])
-    return {**item, "mask_type": "name"}
-
-
-def get_mask_rules(model_label: str) -> list[dict[str, Any]]:
-    """取某模型的活动脱敏规则（按 sort 升序），5 分钟缓存。
-
-    custom 规则的存量脏 pattern（非法 / 灾难性回溯 / 空）在加载时降级为分段掩码
-    （fail-closed，见 :func:`_degraded_output_rule`），缓存内即降级后的形态。
-    """
-    data_mask_model = apps.get_model("audit", "DataMaskRule")
-
-    def _load() -> list[dict[str, Any]]:
-        queryset = data_mask_model.objects.filter(model=model_label, is_active=True).order_by("sort", "created_time")
-        return [
-            _degraded_output_rule(
-                {
-                    "field": rule.field,
-                    "mask_type": rule.mask_type,
-                    "keep_head": rule.keep_head,
-                    "keep_tail": rule.keep_tail,
-                    "mask_char": rule.mask_char,
-                    "pattern": rule.pattern,
-                    "roles": [pk for pk in rule.roles.values_list("pk", flat=True)],
-                }
-            )
-            for rule in queryset
-        ]
-
-    rules: list[dict[str, Any]] = cache.get_or_set(f"{MASK_CACHE_PREFIX}{model_label}", _load, MASK_CACHE_TIMEOUT)
-    return rules
 
 
 def record_original_channel_access(request: Any, user: Any, model_label: str | None = None) -> None:
@@ -321,14 +268,3 @@ def record_original_channel_access(request: Any, user: Any, model_label: str | N
         )
     except Exception:  # noqa: BLE001 审计失败不影响读请求
         logger.warning("write mask original channel audit failed", exc_info=True)
-
-
-def invalid_mask_cache(model_label: str | None = None) -> None:
-    """失效脱敏缓存；model_label 缺省时清全部（规则批量变更场景）。"""
-    if model_label:
-        cache.delete(f"{MASK_CACHE_PREFIX}{model_label}")
-        return
-    data_mask_model = apps.get_model("audit", "DataMaskRule")
-    models_list = list(data_mask_model.objects.values_list("model", flat=True))
-    if models_list:
-        cache.delete_many([f"{MASK_CACHE_PREFIX}{item}" for item in models_list])

@@ -97,7 +97,7 @@ def test_new_exports_present_for_cross_app_closure():
             "send_test_callback",
             "validate_authorize_request",
         },
-        "settings": {"BaseSettingViewSet", "LoginBlockUtil", "MFABlockUtils", "record_password_hash"},
+        "settings": {"BaseSettingViewSet", "LoginBlockUtil", "MFABlockUtils", "Setting", "record_password_hash"},
         "system": {"Menu", "TaggedObjectSerializerMixin", "fill_field_permissions", "get_dict_items"},
         "task": {
             "emit_webhook_event",
@@ -138,6 +138,23 @@ def test_legacy_open_platform_shims_removed():
     for module in legacy_modules:
         with pytest.raises(ModuleNotFoundError):
             import_module(module)
+
+
+def test_split_source_packages_consume_core_models_via_contracts():
+    """新拆出的源码插件包只能经核心契约面消费核心模型，不直接依赖核心 models 模块。"""
+    core_apps = ("identity", "system", "audit", "settings", "file", "task", "notifications")
+    packages = ("xadmin-ldap", "xadmin-ops", "xadmin-datamask")
+    offenders: list[str] = []
+    for package in packages:
+        root = REPO_ROOT / "packages" / package
+        for path in sorted(root.rglob("*.py")):
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+            for node in ast.walk(tree):
+                if not isinstance(node, ast.ImportFrom) or node.level or not node.module:
+                    continue
+                if any(node.module.startswith(f"{app}.models") for app in core_apps):
+                    offenders.append(f"{path.relative_to(REPO_ROOT).as_posix()}:{node.lineno} {node.module}")
+    assert offenders == []
 
 
 def test_repo_has_no_cross_app_service_import_at_any_level():

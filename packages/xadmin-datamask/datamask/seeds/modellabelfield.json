@@ -1,0 +1,497 @@
+[
+ {
+  "model": "system.modellabelfield",
+  "pk": "039ed3e8-6c87-4c37-b2ed-fc63580878db",
+  "fields": {
+   "created_time": "2026-09-14T00:45:25.473Z",
+   "description": null,
+   "creator": 1,
+   "modifier": 1,
+   "dept_belong": null,
+   "field_type": 1,
+   "parent": "f940c070-36ed-4b7d-905a-17ae55d369d2",
+   "name": "mask_char",
+   "label": "脱敏字符"
+  }
+ },
+ {
+  "model": "system.modellabelfield",
+  "pk": "0469fc51-efe3-4340-b419-c73c3426ec74",
+  "fields": {
+   "created_time": "2026-09-14T00:45:25.472Z",
+   "description": null,
+   "creator": 1,
+   "modifier": 1,
+   "dept_belong": null,
+   "field_type": 1,
+   "parent": "f940c070-36ed-4b7d-905a-17ae55d369d2",
+   "name": "mask_type",
+   "label": "脱敏类型"
+  }
+ },
+ {
+  "model": "system.modellabelfield",
+  "pk": "084e9a2a-47ef-49f7-a45d-71efeaa260de",
+  "fields": {
+   "created_time": "2026-09-14T00:45:25.472Z",
+   "description": null,
+   "creator": 1,
+   "modifier": 1,
+   "dept_belong": null,
+   "field_type": 1,
+   "parent": "f940c070-36ed-4b7d-905a-17ae55d369d2",
+   "name": "keep_head",
+   "label": "保留头部"
+  }
+ },
+ {
+  "model": "system.modellabelfield",
+  "pk": "115bb768-b147-4d93-b9aa-2dcfbe3f4f0d",
+  "fields": {
+   "created_time": "2026-09-14T00:45:25.474Z",
+   "description": null,
+   "creator": 1,
+   "modifier": 1,
+   "dept_belong": null,
+   "field_type": 1,
+   "parent": "f940c070-36ed-4b7d-905a-17ae55d369d2",
+   "name": "pattern",
+   "label": "自定义表达式"
+  }
+ },
+ {
+  "model": "system.modellabelfield",
+  "pk": "281d23dc-6475-4409-82c9-daa741a783bb",
+  "fields": {
+   "created_time": "2026-09-14T00:45:25.475Z",
+   "description": null,
+   "creator": 1,
+   "modifier": 1,
+   "dept_belong": null,
+   "field_type": 1,
+   "parent": "f940c070-36ed-4b7d-905a-17ae55d369d2",
+   "name": "roles",
+   "label": "角色"
+  }
+ },
+ {
+  "model": "system.modellabelfield",
+  "pk": "35e08201-f93b-4f27-bca1-acb6eaad931a",
+  "fields": {
+   "created_time": "2026-09-14T00:45:25.979Z",
+   "description": null,
+   "creator": 1,
+   "modifier": 1,
+   "dept_belong": null,
+   "field_type": 0,
+   "parent": "e1f8c367-eab2-414d-ae1c-2437b64d4483",
+   "name": "creator",
+   "label": "创建人"
+  }
+ },
+ {
+  "model": "system.modellabelfield",
+  "pk": "3664bfa5-8b18-44c7-9220-393e7d50822f",
+  "fields": {
+   "created_time": "2026-09-14T00:45:25.975Z",
+   "description": null,
+   "creator": 1,
+   "modifier": 1,
+   "dept_belong": null,
+   "field_type": 0,
+   "parent": "e1f8c367-eab2-414d-ae1c-2437b64d4483",
+   "name": "keep_tail",
+   "label": "保留尾部"
+  }
+ },
+ {
+  "model": "system.modellabelfield",
+  "pk": "3d3b7a90-93a4-43bc-9caf-3c7d4a87174a",
+  "fields": {
+   "created_time": "2026-09-14T00:45:25.470Z",
+   "description": null,
+   "creator": 1,
+   "modifier": 1,
+   "dept_belong": null,
+   "field_type": 1,
+   "parent": "f940c070-36ed-4b7d-905a-17ae55d369d2",
+   "name": "dept_belong",
+   "label": "数据归属部门"
+  }
+ },
+ {
+  "model": "system.modellabelfield",
+  "pk": "41137c71-423e-4f78-9576-3cb1a24f6808",
+  "fields": {
+   "created_time": "2026-09-14T00:45:25.468Z",
+   "description": null,
+   "creator": 1,
+   "modifier": 1,
+   "dept_belong": null,
+   "field_type": 1,
+   "parent": "f940c070-36ed-4b7d-905a-17ae55d369d2",
+   "name": "description",
+   "label": "描述"
+  }
+ },
+ {
+  "model": "system.modellabelfield",
+  "pk": "47018372-8325-43b5-ad7e-4adcd219741d",
+  "fields": {
+   "created_time": "2026-09-14T00:45:25.977Z",
+   "description": null,
+   "creator": 1,
+   "modifier": 1,
+   "dept_belong": null,
+   "field_type": 0,
+   "parent": "e1f8c367-eab2-414d-ae1c-2437b64d4483",
+   "name": "roles",
+   "label": "角色"
+  }
+ },
+ {
+  "model": "system.modellabelfield",
+  "pk": "4c74e771-c9a3-4b17-9080-303c859da272",
+  "fields": {
+   "created_time": "2026-09-14T00:45:25.974Z",
+   "description": null,
+   "creator": 1,
+   "modifier": 1,
+   "dept_belong": null,
+   "field_type": 0,
+   "parent": "e1f8c367-eab2-414d-ae1c-2437b64d4483",
+   "name": "mask_type",
+   "label": "脱敏类型"
+  }
+ },
+ {
+  "model": "system.modellabelfield",
+  "pk": "6944b21d-4197-43f7-aa09-6b945ac46b89",
+  "fields": {
+   "created_time": "2026-09-14T00:45:25.469Z",
+   "description": null,
+   "creator": 1,
+   "modifier": 1,
+   "dept_belong": null,
+   "field_type": 1,
+   "parent": "f940c070-36ed-4b7d-905a-17ae55d369d2",
+   "name": "creator",
+   "label": "创建人"
+  }
+ },
+ {
+  "model": "system.modellabelfield",
+  "pk": "6ef6db04-e62b-4b32-bdac-d9696cdfd302",
+  "fields": {
+   "created_time": "2026-09-14T00:45:25.466Z",
+   "description": null,
+   "creator": 1,
+   "modifier": 1,
+   "dept_belong": null,
+   "field_type": 1,
+   "parent": "f940c070-36ed-4b7d-905a-17ae55d369d2",
+   "name": "id",
+   "label": "主键ID"
+  }
+ },
+ {
+  "model": "system.modellabelfield",
+  "pk": "77e6718e-eae9-4e9c-a2ca-a3eca1ace694",
+  "fields": {
+   "created_time": "2026-09-14T00:45:25.467Z",
+   "description": null,
+   "creator": 1,
+   "modifier": 1,
+   "dept_belong": null,
+   "field_type": 1,
+   "parent": "f940c070-36ed-4b7d-905a-17ae55d369d2",
+   "name": "updated_time",
+   "label": "更新时间"
+  }
+ },
+ {
+  "model": "system.modellabelfield",
+  "pk": "807d2367-40c3-4e3f-8c9a-f57cb9361ff4",
+  "fields": {
+   "created_time": "2026-09-14T00:45:25.979Z",
+   "description": null,
+   "creator": 1,
+   "modifier": 1,
+   "dept_belong": null,
+   "field_type": 0,
+   "parent": "e1f8c367-eab2-414d-ae1c-2437b64d4483",
+   "name": "description",
+   "label": "描述"
+  }
+ },
+ {
+  "model": "system.modellabelfield",
+  "pk": "84856519-09cb-436b-91c7-cf20d1c2f1ed",
+  "fields": {
+   "created_time": "2026-09-14T00:45:25.469Z",
+   "description": null,
+   "creator": 1,
+   "modifier": 1,
+   "dept_belong": null,
+   "field_type": 1,
+   "parent": "f940c070-36ed-4b7d-905a-17ae55d369d2",
+   "name": "modifier",
+   "label": "修改人"
+  }
+ },
+ {
+  "model": "system.modellabelfield",
+  "pk": "9840f175-8ad0-4d3b-9b66-18b95695123a",
+  "fields": {
+   "created_time": "2026-09-14T00:45:25.977Z",
+   "description": null,
+   "creator": 1,
+   "modifier": 1,
+   "dept_belong": null,
+   "field_type": 0,
+   "parent": "e1f8c367-eab2-414d-ae1c-2437b64d4483",
+   "name": "pattern",
+   "label": "自定义表达式"
+  }
+ },
+ {
+  "model": "system.modellabelfield",
+  "pk": "9ac00b00-d9a9-4211-985b-9a7f1984b2a6",
+  "fields": {
+   "created_time": "2026-09-14T00:45:25.471Z",
+   "description": null,
+   "creator": 1,
+   "modifier": 1,
+   "dept_belong": null,
+   "field_type": 1,
+   "parent": "f940c070-36ed-4b7d-905a-17ae55d369d2",
+   "name": "field",
+   "label": "字段"
+  }
+ },
+ {
+  "model": "system.modellabelfield",
+  "pk": "9f69c217-8497-41e7-871d-682b82a701e0",
+  "fields": {
+   "created_time": "2026-09-14T00:45:25.978Z",
+   "description": null,
+   "creator": 1,
+   "modifier": 1,
+   "dept_belong": null,
+   "field_type": 0,
+   "parent": "e1f8c367-eab2-414d-ae1c-2437b64d4483",
+   "name": "is_active",
+   "label": "激活状态"
+  }
+ },
+ {
+  "model": "system.modellabelfield",
+  "pk": "a1c9ca83-2f0e-44a0-bb0e-ddf8ad4d5eef",
+  "fields": {
+   "created_time": "2026-09-14T00:45:25.980Z",
+   "description": null,
+   "creator": 1,
+   "modifier": 1,
+   "dept_belong": null,
+   "field_type": 0,
+   "parent": "e1f8c367-eab2-414d-ae1c-2437b64d4483",
+   "name": "updated_time",
+   "label": "更新时间"
+  }
+ },
+ {
+  "model": "system.modellabelfield",
+  "pk": "a6f40690-8404-4ea7-a231-71021494fae2",
+  "fields": {
+   "created_time": "2026-09-14T00:45:25.974Z",
+   "description": null,
+   "creator": 1,
+   "modifier": 1,
+   "dept_belong": null,
+   "field_type": 0,
+   "parent": "e1f8c367-eab2-414d-ae1c-2437b64d4483",
+   "name": "field",
+   "label": "字段"
+  }
+ },
+ {
+  "model": "system.modellabelfield",
+  "pk": "a9ebd3be-1d4b-4c82-98bf-2e870550f187",
+  "fields": {
+   "created_time": "2026-09-14T00:45:25.470Z",
+   "description": null,
+   "creator": 1,
+   "modifier": 1,
+   "dept_belong": null,
+   "field_type": 1,
+   "parent": "f940c070-36ed-4b7d-905a-17ae55d369d2",
+   "name": "model",
+   "label": "模型"
+  }
+ },
+ {
+  "model": "system.modellabelfield",
+  "pk": "b55e8669-b491-49a7-992a-50911ac37605",
+  "fields": {
+   "created_time": "2026-09-14T00:45:25.973Z",
+   "description": null,
+   "creator": 1,
+   "modifier": 1,
+   "dept_belong": null,
+   "field_type": 0,
+   "parent": "e1f8c367-eab2-414d-ae1c-2437b64d4483",
+   "name": "model",
+   "label": "模型"
+  }
+ },
+ {
+  "model": "system.modellabelfield",
+  "pk": "b95cfa89-4ad7-48d7-8b6b-d06493df2d37",
+  "fields": {
+   "created_time": "2026-09-14T00:45:25.467Z",
+   "description": null,
+   "creator": 1,
+   "modifier": 1,
+   "dept_belong": null,
+   "field_type": 1,
+   "parent": "f940c070-36ed-4b7d-905a-17ae55d369d2",
+   "name": "created_time",
+   "label": "创建时间"
+  }
+ },
+ {
+  "model": "system.modellabelfield",
+  "pk": "c416428b-3f2f-403e-8f16-757c5cd113fa",
+  "fields": {
+   "created_time": "2026-09-14T00:45:25.975Z",
+   "description": null,
+   "creator": 1,
+   "modifier": 1,
+   "dept_belong": null,
+   "field_type": 0,
+   "parent": "e1f8c367-eab2-414d-ae1c-2437b64d4483",
+   "name": "keep_head",
+   "label": "保留头部"
+  }
+ },
+ {
+  "model": "system.modellabelfield",
+  "pk": "d60e6dac-aebe-49af-8647-94edab81058d",
+  "fields": {
+   "created_time": "2026-09-14T00:45:25.973Z",
+   "description": null,
+   "creator": 1,
+   "modifier": 1,
+   "dept_belong": null,
+   "field_type": 0,
+   "parent": "e1f8c367-eab2-414d-ae1c-2437b64d4483",
+   "name": "pk",
+   "label": "主键ID"
+  }
+ },
+ {
+  "model": "system.modellabelfield",
+  "pk": "e1f8c367-eab2-414d-ae1c-2437b64d4483",
+  "fields": {
+   "created_time": "2026-09-14T00:45:25.972Z",
+   "description": null,
+   "creator": 1,
+   "modifier": 1,
+   "dept_belong": null,
+   "field_type": 0,
+   "parent": null,
+   "name": "datamask.datamaskrule",
+   "label": "数据脱敏规则"
+  }
+ },
+ {
+  "model": "system.modellabelfield",
+  "pk": "f2aa924d-c957-4bee-9630-eb30cab2eb1c",
+  "fields": {
+   "created_time": "2026-09-14T00:45:25.473Z",
+   "description": null,
+   "creator": 1,
+   "modifier": 1,
+   "dept_belong": null,
+   "field_type": 1,
+   "parent": "f940c070-36ed-4b7d-905a-17ae55d369d2",
+   "name": "keep_tail",
+   "label": "保留尾部"
+  }
+ },
+ {
+  "model": "system.modellabelfield",
+  "pk": "f516a224-07ab-4114-8c78-8dfe50b91ddb",
+  "fields": {
+   "created_time": "2026-09-14T00:45:25.976Z",
+   "description": null,
+   "creator": 1,
+   "modifier": 1,
+   "dept_belong": null,
+   "field_type": 0,
+   "parent": "e1f8c367-eab2-414d-ae1c-2437b64d4483",
+   "name": "mask_char",
+   "label": "脱敏字符"
+  }
+ },
+ {
+  "model": "system.modellabelfield",
+  "pk": "f544176f-21c0-4632-be20-1bf6f27ccd2a",
+  "fields": {
+   "created_time": "2026-09-14T00:45:25.474Z",
+   "description": null,
+   "creator": 1,
+   "modifier": 1,
+   "dept_belong": null,
+   "field_type": 1,
+   "parent": "f940c070-36ed-4b7d-905a-17ae55d369d2",
+   "name": "is_active",
+   "label": "激活状态"
+  }
+ },
+ {
+  "model": "system.modellabelfield",
+  "pk": "f797b498-35cb-41ef-bae2-bb21a9e8abe5",
+  "fields": {
+   "created_time": "2026-09-14T00:45:25.978Z",
+   "description": null,
+   "creator": 1,
+   "modifier": 1,
+   "dept_belong": null,
+   "field_type": 0,
+   "parent": "e1f8c367-eab2-414d-ae1c-2437b64d4483",
+   "name": "sort",
+   "label": "排序"
+  }
+ },
+ {
+  "model": "system.modellabelfield",
+  "pk": "f940c070-36ed-4b7d-905a-17ae55d369d2",
+  "fields": {
+   "created_time": "2026-09-14T00:45:25.466Z",
+   "description": null,
+   "creator": 1,
+   "modifier": 1,
+   "dept_belong": null,
+   "field_type": 1,
+   "parent": null,
+   "name": "datamask.datamaskrule",
+   "label": "数据脱敏规则"
+  }
+ },
+ {
+  "model": "system.modellabelfield",
+  "pk": "fdddc21a-cc26-4a89-98e5-4ae867db9089",
+  "fields": {
+   "created_time": "2026-09-14T00:45:25.475Z",
+   "description": null,
+   "creator": 1,
+   "modifier": 1,
+   "dept_belong": null,
+   "field_type": 1,
+   "parent": "f940c070-36ed-4b7d-905a-17ae55d369d2",
+   "name": "sort",
+   "label": "排序"
+  }
+ }
+]

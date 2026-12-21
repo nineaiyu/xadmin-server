@@ -5,7 +5,8 @@
 覆盖 ``xadmin-devtools`` / ``xadmin-cli`` / ``xadmin-io`` 与官方 app 分发包
 （``xadmin-demo`` / ``xadmin-chat`` / ``xadmin-dataset`` / ``xadmin-ai`` /
 ``xadmin-approval`` / ``xadmin-auth-extras`` / ``xadmin-open-platform`` /
-``xadmin-integrations`` / ``xadmin-demo-seed`` / ``xadmin-market``）：
+``xadmin-integrations`` / ``xadmin-demo-seed`` / ``xadmin-market`` /
+``xadmin-ldap`` / ``xadmin-ops`` / ``xadmin-datamask``）：
 - pyproject 静态版本必须与包内版本事实源一致；
 - 内部依赖必须带上下界，并与 wheel/sdist 中声明的区间一致；
 - 只接受当前版本的 wheel/sdist，拒绝旧版本、错包或混入非本包内容的产物。
@@ -218,6 +219,36 @@ PACKAGE_SPECS = {
             "plugin_market/apps.py",
             "plugin_market/xadmin.json",
             "plugin_market/models.py",
+        ),
+    ),
+    "xadmin-ldap": _official_app(
+        "xadmin-ldap",
+        "ldap",
+        (
+            "ldap/__init__.py",
+            "ldap/apps.py",
+            "ldap/xadmin.json",
+            "ldap/auth.py",
+        ),
+    ),
+    "xadmin-ops": _official_app(
+        "xadmin-ops",
+        "ops_monitor",
+        (
+            "ops_monitor/__init__.py",
+            "ops_monitor/apps.py",
+            "ops_monitor/xadmin.json",
+            "ops_monitor/views.py",
+        ),
+    ),
+    "xadmin-datamask": _official_app(
+        "xadmin-datamask",
+        "datamask",
+        (
+            "datamask/__init__.py",
+            "datamask/apps.py",
+            "datamask/xadmin.json",
+            "datamask/views.py",
         ),
     ),
 }

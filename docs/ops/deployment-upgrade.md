@@ -63,6 +63,15 @@
 > 幂等可重跑；**安装器升级流程已自动调用**），随后重启容器——权限点未灌库时非超管角色不会出现新入口（接口 403），
 > 文案未编译时中文界面回退英文。仅需补权限点时可改用 `sync_menu_permissions`（二者按版本说明择一）。
 
+> **2026-12-21（官方可选功能前端迁入源码扩展）升级注意**：`ai` / `approval` / `message` / `dataset` /
+> `open_platform` / `plugin_market` / `ldap` / `ops_monitor` / `datamask` 的前端页面已从
+> `xadmin-client/src/views/...` 迁到 `xadmin-client/src/extensions/<ext>/...`（`ops_monitor` 模块 id 仍为 `ops`，
+> `ldap` 设置页覆盖 `SettingLdap`），对应包内种子 `seeds/menu.json` 的页面 `component` 同步改为
+> `extensions/<ext>/<inner>`。这些包现已是**源码插件包**形态（最小核心用户通过 `xadmin plugin install`
+> 按需安装，扩展目录不随 `VITE_MODULE_*` 裁剪）：升级后必须重建/部署新版 `xadmin-client`（或重启 dev 服务），
+> 并执行 `python manage.py post_upgrade`（至少 `python manage.py load_init_json`）把存量库 `system.menu.component`
+> 按主键幂等覆盖为新路径、失效路由缓存，否则旧库菜单仍指向已迁走的旧组件路径会 404/空白。无需删库，也无需手工改菜单。
+
 > **2026-09-27 升级注意**：① 媒体文件不再有匿名直链（`/media/` 经应用鉴权，见 §3.2），
 > 前端需重新构建部署；② 菜单种子删除了已失效的「任务中心」菜单（`SystemTaskCenter`，
 > 指向不存在的视图）——`load_init_json` 不删除既有数据，存量库如需清理请手工删除该菜单行

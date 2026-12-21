@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """WebSocket consumer 单测（任务日志推送 + 监控面板推送）。
 
-覆盖目标：把 `task/ws.py` 与 `system/ws_monitor.py`(49%) 的权限判定与
+覆盖目标：把 `task/ws.py` 与 `ops_monitor/ws.py`(49%) 的权限判定与
 推送分支纳入回归——两处都是**敏感数据出口**（任务日志含导出参数、监控面板含服务凭据），
 权限判定出错即信息泄漏，必须有测试锁住。
 
@@ -255,33 +255,33 @@ class TestNextPushInterval:
 
 class TestMonitorPermission:
     def test_superuser_allowed(self, superuser):
-        from system.ws_monitor import _has_monitor_permission
+        from ops_monitor.ws import _has_monitor_permission
 
         assert run(_has_monitor_permission(superuser)) is True
 
     def test_menu_granted_allowed(self, normal_user, role, menu_factory):
-        from system.ws_monitor import _has_monitor_permission
+        from ops_monitor.ws import _has_monitor_permission
 
         menu = menu_factory("monitor-overview", path=MONITOR_PERMISSION_PATH, method="GET")
         role.menu.add(menu)
         assert run(_has_monitor_permission(normal_user)) is True
 
     def test_without_menu_denied(self, normal_user):
-        from system.ws_monitor import _has_monitor_permission
+        from ops_monitor.ws import _has_monitor_permission
 
         assert run(_has_monitor_permission(normal_user)) is False
 
     def test_anonymous_denied(self):
         from django.contrib.auth.models import AnonymousUser
 
-        from system.ws_monitor import _has_monitor_permission
+        from ops_monitor.ws import _has_monitor_permission
 
         assert run(_has_monitor_permission(AnonymousUser())) is False
         assert run(_has_monitor_permission(None)) is False
 
     def test_permission_lookup_failure_fail_closed(self, normal_user, monkeypatch):
         """权限读取异常：fail-closed（不因异常放行监控数据）。"""
-        from system.ws_monitor import _has_monitor_permission
+        from ops_monitor.ws import _has_monitor_permission
 
         def boom(*args, **kwargs):
             raise RuntimeError("permission backend down")
@@ -291,7 +291,7 @@ class TestMonitorPermission:
 
     def test_collect_panel_sections(self, superuser):
         """panel 采集与 HTTP 监控接口共用函数（口径一致性）。"""
-        from system.ws_monitor import _collect_panel
+        from ops_monitor.ws import _collect_panel
 
         payload = run(_collect_panel())
         assert payload["section"] == "panel"
@@ -304,7 +304,7 @@ class TestMonitorNotify:
 
     @staticmethod
     def _consumer(user):
-        from system.ws_monitor import MonitorNotify
+        from ops_monitor.ws import MonitorNotify
 
         class Fake:
             disconnected = False
@@ -333,7 +333,7 @@ class TestMonitorNotify:
         return Fake()
 
     def test_anonymous_rejected(self):
-        from system.ws_monitor import MonitorNotify
+        from ops_monitor.ws import MonitorNotify
 
         consumer = self._consumer(None)
         run(MonitorNotify.connect(consumer))
@@ -342,7 +342,7 @@ class TestMonitorNotify:
 
     def test_unauthorized_rejected(self, normal_user):
         """无 SystemMonitor 菜单权限：4403（监控数据属敏感信息）。"""
-        from system.ws_monitor import MonitorNotify
+        from ops_monitor.ws import MonitorNotify
 
         consumer = self._consumer(normal_user)
         run(MonitorNotify.connect(consumer))
@@ -350,9 +350,9 @@ class TestMonitorNotify:
         assert consumer.accepted is True
 
     def test_authorized_accepts(self, superuser, monkeypatch):
-        from system.ws_monitor import MonitorNotify
+        from ops_monitor.ws import MonitorNotify
 
-        monkeypatch.setattr("system.ws_monitor.LIVE_PUSH_INTERVAL", 0)
+        monkeypatch.setattr("ops_monitor.ws.LIVE_PUSH_INTERVAL", 0)
         consumer = self._consumer(superuser)
         run(MonitorNotify.connect(consumer))
         assert consumer.closed is None
@@ -360,7 +360,7 @@ class TestMonitorNotify:
 
     def test_push_loop_sends_live_then_panel(self, superuser, monkeypatch):
         """首 tick 同时推 live 与 panel（连接建立即有一帧兜底）。"""
-        monkeypatch.setattr("system.ws_monitor.LIVE_PUSH_INTERVAL", 0)
+        monkeypatch.setattr("ops_monitor.ws.LIVE_PUSH_INTERVAL", 0)
         consumer = self._consumer(superuser)
         consumer.disconnected = False
 
@@ -380,7 +380,7 @@ class TestMonitorNotify:
         assert "panel" in sections
 
     def test_ping_is_noop(self):
-        from system.ws_monitor import MonitorNotify
+        from ops_monitor.ws import MonitorNotify
 
         consumer = self._consumer(None)
         assert run(MonitorNotify.ping(consumer, {})) is None

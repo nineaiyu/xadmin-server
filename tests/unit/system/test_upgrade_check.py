@@ -104,7 +104,7 @@ class TestEvaluate:
         assert evaluate(report) == ("schema-drift", 1)
 
     def test_schema_drift_beats_reconcilable(self):
-        report = _report(legacy_orphan=["system.0002_monitor_monitoralert"], missing_tables=["system_monitor"])
+        report = _report(legacy_orphan=["system.0002_monitor_monitoralert"], missing_tables=["ops_monitor_monitor"])
         assert evaluate(report) == ("schema-drift", 1)
 
     def test_empty_database_is_needs_migrate_not_drift(self):

@@ -1,11 +1,11 @@
 #!/usr/bin/env python
 # -*- coding:utf-8 -*-
-"""平台域的 AI 动作声明（系统配置 / 字典 / 菜单与权限 / 运维监控 / 首页统计）。
+"""平台域的 AI 动作声明（系统配置 / 字典 / 菜单与权限 / 首页统计）。
 
 - 声明式动作复用既有业务接口（零 AI 专用业务代码）；
 - ``dashboard.overview`` 是一次调用聚合六个首页统计端点的内置动作，避免模型连发
   细粒度查询；端点清单与聚合逻辑属于平台域，就近维护；
-- 监控动作标注 ``modules=("ops",)``：停用运维模块后不再出现在目录、也不可执行。
+- 运维监控动作已随 ops_monitor 包迁往 ``ops_monitor.ai_declarations``。
 """
 
 import json
@@ -50,8 +50,6 @@ if is_package_enabled("ai"):
         "today_operate_total": _("Today's operations"),
         "user_active": _("Active users"),
     }
-
-    MONITOR_PATH = "/api/system/monitor"
 
     def _validate_dashboard(user: Any, params: Any) -> Any:
         """无参数动作：原样通过。"""
@@ -216,70 +214,6 @@ if is_package_enabled("ai"):
             path="/api/system/permission",
             params={},
         ),
-        # ---- 运维监控（只读；随 ops 模块裁剪） ----
-        "monitor.overview": api_action(
-            key="monitor.overview",
-            label=_("Show system monitor overview"),
-            description=_("Host metrics, trends and health status from the system monitor"),
-            method="GET",
-            path=f"{MONITOR_PATH}/overview",
-            params={},
-            modules=("ops",),
-        ),
-        "monitor.services": api_action(
-            key="monitor.services",
-            label=_("Check service health"),
-            description=_("Health of DB / Redis / Celery services from the system monitor"),
-            method="GET",
-            path=f"{MONITOR_PATH}/services",
-            params={},
-            modules=("ops",),
-        ),
-        "monitor.celery": api_action(
-            key="monitor.celery",
-            label=_("Show Celery workers and queues"),
-            description=_("Celery worker status and queue backlog from the system monitor"),
-            method="GET",
-            path=f"{MONITOR_PATH}/celery",
-            params={},
-            modules=("ops",),
-        ),
-        "monitor.task_health": api_action(
-            key="monitor.task_health",
-            label=_("Show task health"),
-            description=_("Background task execution health (success rate, failures) from the system monitor"),
-            method="GET",
-            path=f"{MONITOR_PATH}/task-health",
-            params={},
-            modules=("ops",),
-        ),
-        "monitor.slow": api_action(
-            key="monitor.slow",
-            label=_("Show slow requests"),
-            description=_("Top slow HTTP requests from the system monitor"),
-            method="GET",
-            path=f"{MONITOR_PATH}/slow",
-            params={},
-            modules=("ops",),
-        ),
-        "monitor.events": api_action(
-            key="monitor.events",
-            label=_("Show monitor alerts and failed requests"),
-            description=_("Recent monitor alerts, abnormal requests and failed tasks from the system monitor"),
-            method="GET",
-            path=f"{MONITOR_PATH}/events",
-            params={},
-            modules=("ops",),
-        ),
-        "monitor.thresholds": api_action(
-            key="monitor.thresholds",
-            label=_("Show alert thresholds"),
-            description=_("Current monitor alert thresholds (read-only; use the monitor page to change)"),
-            method="GET",
-            path=f"{MONITOR_PATH}/thresholds",
-            params={},
-            modules=("ops",),
-        ),
         # ---- 配置目录 / 字段权限 / 模块清单 / 权限巡检（只读） ----
         "config.registered_keys": api_action(
             key="config.registered_keys",
@@ -322,32 +256,6 @@ if is_package_enabled("ai"):
             method="GET",
             path="/api/system/menu/permission-audit",
             params={},
-        ),
-        "monitor.history": api_action(
-            key="monitor.history",
-            label=_("Show monitor history"),
-            description=_(
-                "Resource metric history with range and aggregation interval; compare with the previous window"
-            ),
-            method="GET",
-            path=f"{MONITOR_PATH}/history",
-            params={
-                "range": {
-                    "type": "enum",
-                    "values": ["1h", "6h", "24h", "7d", "30d"],
-                    "default": "24h",
-                    "in": IN_QUERY,
-                    "description": "Time range, default 24h",
-                },
-                "interval": {
-                    "type": "enum",
-                    "values": ["auto", "1m", "5m", "15m", "1h", "1d"],
-                    "default": "auto",
-                    "in": IN_QUERY,
-                    "description": "Aggregation interval, default auto",
-                },
-            },
-            modules=("ops",),
         ),
         # ---- 首页统计聚合（内置动作：一次调用合并六个端点） ----
         "dashboard.overview": ActionSpec(

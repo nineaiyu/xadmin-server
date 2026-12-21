@@ -105,11 +105,12 @@ Django app 插件包 + v2 统一包清单（`xadmin.json`，schemaVersion 2）�
 $trust_table
 ## 一、安装与启用
 
-在宿主工程 `xadmin-server` 目录执行（清单校验 → 可编辑安装 → 写 `XADMIN_APPS` →
-迁移 → 灌种子 → `doctor --plugin` 自检）：
+在宿主工程 `xadmin-server` 目录执行（`xadmin plugin install` 会复制后端到 `plugins/<id>/`、
+前端 `frontend/` 到 `xadmin-client/src/extensions/<dir>/`，再安装依赖 / 注册 / 迁移 / 种子 / 自检）：
 
 ```bash
-python manage.py xadmin package install <插件目录>
+python manage.py xadmin plugin install <插件目录> --server-dir . --client-dir ../xadmin-client
+# 仅后端：python manage.py xadmin package install <插件目录>
 $migrate_step
 ```
 

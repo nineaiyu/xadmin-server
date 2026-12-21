@@ -1,0 +1,37 @@
+# xadmin-datamask —— 数据脱敏（datamask）独立分发包
+#
+# 定位：把字段级数据脱敏规则管理（规则 API / 前端页面 / 种子）以「uv 工作区成员」
+# 形态作为独立分发包维护；导入名 = app label = 清单 id = datamask。
+# 模型 DataMaskRule、脱敏引擎与契约仍由核心 audit 保留（表/迁移不变）。
+# 版本静态声明，与 datamask/xadmin.json 的 version 对齐。
+#
+# 依赖策略：只声明本包直接 import 的第三方库（实际锁定版本由 uv.lock 决定）；
+# 根项目以 workspace + editable 消费。
+[project]
+name = "xadmin-datamask"
+version = "1.0.0"
+description = "xadmin 数据脱敏 app（字段级脱敏规则管理）"
+requires-python = ">=3.14"
+dependencies = [
+    # 内部依赖下界对齐当前 common 版本（0.3.0），上界锁定到下一主版本
+    "xadmin-common>=0.3.0,<1",
+    "django>=6.0,<7",
+    "djangorestframework>=3.18,<4",
+    "drf-spectacular>=0.30,<1",
+    "django-filter>=26,<27",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+# wheel 只收 datamask 包本体（含 seeds/、xadmin.json 等数据文件）
+[tool.hatch.build.targets.wheel]
+packages = ["datamask"]
+
+# sdist 只收包本体与包级元数据
+[tool.hatch.build.targets.sdist]
+include = [
+    "/datamask",
+    "/pyproject.toml",
+]

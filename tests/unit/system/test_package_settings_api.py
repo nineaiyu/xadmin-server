@@ -58,8 +58,9 @@ class TestPackageSchemasEndpoint:
 
         packages = _packages(admin_client.get(SCHEMAS_URL))
 
-        assert {"system", "file", "identity"} <= set(packages)
+        assert {"system", "file", "identity", "ops_monitor"} <= set(packages)
         system = packages["system"]
+        ops_monitor = packages["ops_monitor"]
         assert system["id"] == "system"
         assert system["path"] == "settings.schema.json"
         assert system["version"]
@@ -72,8 +73,8 @@ class TestPackageSchemasEndpoint:
         assert csp["secret"] is False
         assert csp["requires_restart"] is False
         assert csp["value"] == "enforce"
-        assert _entry(system, "MONITOR_RETENTION_DAYS")["value"] == 30
-        token = _entry(system, "BACKUP_ALERT_TOKEN")
+        assert _entry(ops_monitor, "MONITOR_RETENTION_DAYS")["value"] == 30
+        token = _entry(ops_monitor, "BACKUP_ALERT_TOKEN")
         assert token["secret"] is True
         assert token["value"] == MASK
         assert "plain-token-123" not in json.dumps(admin_client.get(SCHEMAS_URL).data, default=str)
@@ -146,7 +147,7 @@ class TestPackageSettingsEndpoint:
     def test_saves_secret_encrypted_and_returns_mask(self, admin_client):
         resp = admin_client.post(
             SETTINGS_URL,
-            {"package_id": "system", "key": "BACKUP_ALERT_TOKEN", "value": "plain-token-123"},
+            {"package_id": "ops_monitor", "key": "BACKUP_ALERT_TOKEN", "value": "plain-token-123"},
             format="json",
         )
 
@@ -166,7 +167,7 @@ class TestPackageSettingsEndpoint:
 
         resp = admin_client.post(
             SETTINGS_URL,
-            {"package_id": "system", "key": "BACKUP_ALERT_TOKEN", "value": MASK},
+            {"package_id": "ops_monitor", "key": "BACKUP_ALERT_TOKEN", "value": MASK},
             format="json",
         )
 
@@ -229,7 +230,7 @@ class TestPackageSettingsEndpoint:
     def test_invalid_type_or_enum_returns_code_1001(self, admin_client, key, value):
         resp = admin_client.post(
             SETTINGS_URL,
-            {"package_id": "system", "key": key, "value": value},
+            {"package_id": "ops_monitor" if key == "MONITOR_RETENTION_DAYS" else "system", "key": key, "value": value},
             format="json",
         )
 

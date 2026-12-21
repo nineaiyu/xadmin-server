@@ -13,7 +13,10 @@ __all__ = [
     "LoginLogSerializer",  # noqa: F822
     "OperationLog",  # noqa: F822
     "UserLoginLog",  # noqa: F822
+    "apply_mask",  # noqa: F822
+    "apply_masks_with_timeout",  # noqa: F822
     "auto_clean_operation_log",  # noqa: F822
+    "custom_pattern_error",  # noqa: F822
     "record",  # noqa: F822
 ]
 
@@ -22,7 +25,10 @@ _LAZY_EXPORTS = {
     "LoginLogSerializer": "audit.services",
     "OperationLog": "audit.services",
     "UserLoginLog": "audit.services",
+    "apply_mask": "audit.services",
+    "apply_masks_with_timeout": "audit.services",
     "auto_clean_operation_log": "audit.services",
+    "custom_pattern_error": "audit.services",
     "record": "audit.services",
 }
 
@@ -32,7 +38,10 @@ if TYPE_CHECKING:
     from audit.services import LoginLogSerializer as LoginLogSerializer  # noqa: F401
     from audit.services import OperationLog as OperationLog  # noqa: F401
     from audit.services import UserLoginLog as UserLoginLog  # noqa: F401
+    from audit.services import apply_mask as apply_mask  # noqa: F401
+    from audit.services import apply_masks_with_timeout as apply_masks_with_timeout  # noqa: F401
     from audit.services import auto_clean_operation_log as auto_clean_operation_log  # noqa: F401
+    from audit.services import custom_pattern_error as custom_pattern_error  # noqa: F401
     from audit.services import record as record  # noqa: F401
 
 

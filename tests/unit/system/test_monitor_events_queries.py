@@ -13,12 +13,12 @@ from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from rest_framework.test import APIRequestFactory, force_authenticate
 
-from system.models import MonitorAlert
-from system.views.platform.monitor import MonitorViewSet
+from ops_monitor.models import MonitorAlert
+from ops_monitor.views import MonitorViewSet
 
 pytestmark = pytest.mark.django_db
 
-ALERT_SQL = 'FROM "system_monitoralert"'
+ALERT_SQL = 'FROM "ops_monitor_monitoralert"'
 
 
 def invoke_events(user):
@@ -49,7 +49,7 @@ def alerts():
 class TestAlertCountsQueries:
     def test_three_metrics_in_one_aggregate(self):
         """三个角标指标由一条条件聚合产出（当页总数另有一条，属必要查询）。"""
-        from system.services.monitor.events import alert_counts
+        from ops_monitor.services.monitor.events import alert_counts
 
         with CaptureQueriesContext(connection) as ctx:
             counts = alert_counts()

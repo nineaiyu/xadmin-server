@@ -16,8 +16,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from identity.models.ldap import LdapUserBinding
 from identity.views.auth import reset as reset_view
+from ldap.models import LdapUserBinding
 from tests.unit.common.test_aes_cipher_v2 import _encrypt_v2
 
 RESET_URL = "/api/identity/auth/reset"

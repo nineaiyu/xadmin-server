@@ -78,9 +78,20 @@ def test_official_id_whitelist_matches_runtime_assembly():
 def test_real_repo_manifests_load_and_optional_set(mini_repo):
     script = load_script()
     entries = script.load_official_packages(REPO_ROOT)
-    assert len(entries) == 19
+    assert len(entries) == 22
     optional = {pid for pid, entry in entries.items() if entry.assembly == script.ASSEMBLY_OPTIONAL}
-    assert optional == {"ai", "approval", "dataset", "integrations", "message", "open_platform", "plugin_market"}
+    assert optional == {
+        "ai",
+        "approval",
+        "dataset",
+        "integrations",
+        "message",
+        "open_platform",
+        "plugin_market",
+        "ldap",
+        "ops_monitor",
+        "datamask",
+    }
 
 
 def test_normalize_disable_splits_and_dedupes():
@@ -174,6 +185,9 @@ def test_profile_resolves_from_server_single_source():
         "ai",
         "approval",
         "plugin_market",
+        "ldap",
+        "ops_monitor",
+        "datamask",
     }
 
 

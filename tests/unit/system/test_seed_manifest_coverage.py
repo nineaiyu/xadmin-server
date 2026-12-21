@@ -48,7 +48,7 @@ def test_builtin_app_ships_valid_seed_manifest(label):
 
 
 def test_installed_xadmin_apps_all_expose_seed_manifest():
-    assert len(OFFICIAL_APP_LABELS) == 19
+    assert len(OFFICIAL_APP_LABELS) == 22
     installed = [config.label for config in django_apps.get_app_configs() if config.label in OFFICIAL_APP_LABELS]
     discovered = discover()
     missing = [label for label in installed if label not in discovered.manifests]

@@ -34,7 +34,6 @@ __all__ = [
     "Post",  # noqa: F822
     "UserSession",  # noqa: F822
     "UserOAuthBinding",  # noqa: F822
-    "LdapUserBinding",  # noqa: F822
     "PasswordHistory",  # noqa: F822
     "AccountRisk",  # noqa: F822
     "LoginAccessPolicy",  # noqa: F822
@@ -82,7 +81,6 @@ _LAZY_EXPORTS = {
     "Post": "identity.models",
     "UserSession": "identity.models",
     "UserOAuthBinding": "identity.models",
-    "LdapUserBinding": "identity.models",
     "PasswordHistory": "identity.models",
     "AccountRisk": "identity.models",
     "LoginAccessPolicy": "identity.models",

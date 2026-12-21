@@ -21,12 +21,18 @@ v2 统一包清单（`xadmin.json`）+ 可选运行时入口 `plugin.py`（`on_l
 
 ### 路线 A：宿主源码 Django app（模型 / 迁移 / 种子 / 菜单权限点）
 
+含包内 `frontend/` 源码时推荐一条命令安装（后端复制到 `plugins/<id>/`、前端复制到
+`xadmin-client/src/extensions/<dir>/`，随后自动安装依赖 / 注册 / 迁移 / 种子 / 自检）：
+
 ```bash
 # 1. 清单校验与本地调试（宿主工程 xadmin-server 根目录执行）
 python manage.py xadmin package validate <插件目录> --deep --json
 python manage.py xadmin dev <插件目录> --once --json
 
-# 2. 一条命令落库：校验 → 可编辑安装 → 写 XADMIN_APPS → migrate → load_init_json + 权限缺口扫描 → doctor
+# 2. 一条命令安装到 server/client（--restart 可选自动重启开发栈）
+python manage.py xadmin plugin install <插件目录> --server-dir . --client-dir ../xadmin-client
+
+# 仅后端落库 / 不安装前端时也可直接：
 python manage.py xadmin package install <插件目录>
 
 # 3. 重启进程（装配 / 路由 / 模块声明在启动期读取）

@@ -35,52 +35,6 @@ class Migration(migrations.Migration):
     operations = [
         migrations.RunPython(_ensure_trgm_extension, migrations.RunPython.noop),
         migrations.AddField(
-            model_name="datamaskrule",
-            name="creator",
-            field=models.ForeignKey(
-                blank=True,
-                null=True,
-                on_delete=django.db.models.deletion.SET_NULL,
-                related_name="+",
-                related_query_name="creator_query",
-                to=settings.AUTH_USER_MODEL,
-                verbose_name="Creator",
-            ),
-        ),
-        migrations.AddField(
-            model_name="datamaskrule",
-            name="dept_belong",
-            field=models.ForeignKey(
-                blank=True,
-                null=True,
-                on_delete=django.db.models.deletion.SET_NULL,
-                related_name="+",
-                related_query_name="dept_belong_query",
-                to="identity.deptinfo",
-                verbose_name="Data ownership department",
-            ),
-        ),
-        migrations.AddField(
-            model_name="datamaskrule",
-            name="modifier",
-            field=models.ForeignKey(
-                blank=True,
-                null=True,
-                on_delete=django.db.models.deletion.SET_NULL,
-                related_name="+",
-                related_query_name="modifier_query",
-                to=settings.AUTH_USER_MODEL,
-                verbose_name="Modifier",
-            ),
-        ),
-        migrations.AddField(
-            model_name="datamaskrule",
-            name="roles",
-            field=models.ManyToManyField(
-                blank=True, help_text="Empty = all non-superuser", to="identity.userrole", verbose_name="Roles"
-            ),
-        ),
-        migrations.AddField(
             model_name="operationlog",
             name="creator",
             field=models.ForeignKey(
@@ -157,10 +111,6 @@ class Migration(migrations.Migration):
                 to=settings.AUTH_USER_MODEL,
                 verbose_name="Modifier",
             ),
-        ),
-        migrations.AddIndex(
-            model_name="datamaskrule",
-            index=models.Index(fields=["model", "field"], name="idx_datamask_model_field"),
         ),
         migrations.AddIndex(
             model_name="operationlog",

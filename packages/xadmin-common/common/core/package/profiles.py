@@ -9,7 +9,7 @@ profile 映射与解析的唯一事实源在 :mod:`common.core.package.availabil
 - ``validate_package_profile``：按官方清单复用 ``assemble_installed_apps`` 的装配期名单校验。
 
 profile 名：``full``（默认 / 留空）、``standard``（禁用 ``open_platform``、``integrations``）、
-``minimal``（禁用全部 7 个 ``backend.assembly=optional`` 官方包）。
+``minimal``（禁用全部 10 个 ``backend.assembly=optional`` 官方包）。
 """
 
 from __future__ import annotations

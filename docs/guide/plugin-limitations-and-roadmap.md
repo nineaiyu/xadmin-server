@@ -56,7 +56,7 @@
 
 ### 1.7 配置 Schema：覆盖范围与命名约束
 
-- 8 个声明 `config_keys` 的官方包提供 `settings.schema.json`（68 键），配 `xadmin package validate` / `show` / `settings [<id>] [--json]` 与 `system.contracts.read_package_setting` / `save_package_setting`；前端「插件配置」抽屉按 Schema 渲染，经 `GET /api/system/config/system/package-schemas` 与 `POST /api/system/config/system/package-settings` 读写（写需显式授权或父级 create 权限）。其余 10 个官方包走既有 `Setting` / `SysConfig`（见 [kernel-package.md](../architecture/kernel-package.md) §五）。
+- 9 个声明 `config_keys` 的官方包提供 `settings.schema.json`（68 键），配 `xadmin package validate` / `show` / `settings [<id>] [--json]` 与 `system.contracts.read_package_setting` / `save_package_setting`；前端「插件配置」抽屉按 Schema 渲染，经 `GET /api/system/config/system/package-schemas` 与 `POST /api/system/config/system/package-settings` 读写（写需显式授权或父级 create 权限）。其余 13 个官方包走既有 `Setting` / `SysConfig`（见 [kernel-package.md](../architecture/kernel-package.md) §五）。
 - 存量扁平配置键（如 `FILE_UPLOAD_SIZE`）不重命名 / 不迁移；新增键按 `<package>.<module>.<key>` 点分命名，落存量键用 `configKey` 别名。
 - 新点分敏感键须登记 `SENSITIVE_SETTING_KEYS` 才走加密 / 掩码；`requiresRestart` 当前全为 `false`（经 `SysConfig` 缓存与存储委托指纹动态生效）。
 

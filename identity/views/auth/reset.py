@@ -18,7 +18,6 @@ from common.core.throttle import ResetPasswordThrottle
 from common.swagger.utils import get_default_response_schema
 from common.utils.verify_code import TokenTempCache
 from identity.models import UserInfo
-from identity.models.ldap import LdapUserBinding
 from identity.utils.auth import decrypt_submitted, request_payload, verify_sms_email_code
 from settings.contracts import (
     ResetBlockUtil,
@@ -72,7 +71,9 @@ class ResetPasswordAPIView(GenericAPIView):
         if instance is None:
             # 与发码阶段「不暴露账号是否存在」同口径：统一按验证码失效处理
             return ApiResponse(code=1002, detail=_("The verification code has expired, please request a new one"))
-        if LdapUserBinding.objects.filter(user=instance).exists():
+        from identity.utils.ldap_binding import user_has_ldap_binding
+
+        if user_has_ldap_binding(instance):
             # LDAP 绑定用户密码由目录管理，本地重置入口直接拒绝
             return ApiResponse(
                 code=1002, detail=_("Password is managed by the LDAP directory and cannot be changed locally")

@@ -71,9 +71,9 @@
 | `codegen_fields.py` | `devtools/services/codegen/fields.py` | 代码生成器字段计划（开发工具域） |
 | `codegen_gui.py` | `devtools/services/codegen/gui.py` | 代码生成器 GUI 适配（开发工具域） |
 | `monitor_events.py` | `system/services/monitor/events.py` | 监控事件查询（监控域服务层） |
-| `monitor_export.py` | `system/services/monitor/export.py` | 监控报表编码（监控域服务层） |
-| `monitor_history.py` | `system/services/monitor/history.py` | 监控趋势聚合（监控域服务层） |
-| `monitor_metrics.py` | `system/services/monitor/metrics.py` | 监控指标采集（监控域服务层） |
+| `monitor_export.py` | `ops_monitor/services/monitor/export.py` | 监控报表编码（运维监控 ops_monitor 包服务层） |
+| `monitor_history.py` | `ops_monitor/services/monitor/history.py` | 监控趋势聚合（运维监控 ops_monitor 包服务层） |
+| `monitor_metrics.py` | `ops_monitor/services/monitor/metrics.py` | 监控指标采集（运维监控 ops_monitor 包服务层） |
 | `legacy_align.py` | `ops/legacy/align.py` | 旧版本结构对齐（运维升级域） |
 | `legacy_app_refs.py` | `ops/legacy/app_refs.py` | 旧版本 app 引用改写（运维升级域） |
 | `legacy_importer.py` | `ops/legacy/importer.py` | 旧版本数据导入（运维升级域） |

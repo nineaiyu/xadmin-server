@@ -34,9 +34,22 @@ from-import 用法与拆分前完全一致，解析发生在消费方 import 期
 属性访问式消费点（credentials / gate）调用期解析，注册后即时生效。
 """
 
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Mapping
 from types import MappingProxyType
 from typing import Any, Protocol
+
+from .contracts_fallbacks import (
+    PackageDisabledError as PackageDisabledError,
+)
+from .contracts_fallbacks import (
+    _constant,
+    _ContractAbsentError,
+    _disabled_client,
+    _disabled_model,
+    _identity_service_contract,
+    _NoSmsBackends,
+    _UnregisteredEmptyImplementation,
+)
 
 #: 契约名 → (提供方模块, 原因)。新增契约：此处登记 + 门禁 CONTRACT_SEAMS
 #: 同步 + tests/unit/common/test_contracts.py 往返守护自动覆盖。
@@ -56,9 +69,9 @@ _CONTRACT_PROVIDERS: dict[str, tuple[str, str]] = {
     "ModelLabelField": ("system.services", "模型字段注册模型（数据权限常量 / 生成器）"),
     "ModeTypeAbstract": ("system.services", "数据权限模式常量（数据权限编译器）"),
     # --- system.services：运维监控域契约（心跳采集 / 告警通知 / 保留期清理） ---
-    "Monitor": ("system.services", "服务器心跳模型（common 采集线程写心跳历史）"),
-    "MonitorAlert": ("system.services", "资源告警模型（阈值检查的状态跃迁流水）"),
-    "MonitorSerializer": ("system.services", "心跳序列化器（采集线程写库前的校验面）"),
+    "Monitor": ("ops_monitor.contracts", "服务器心跳模型（common 采集线程写心跳历史）"),
+    "MonitorAlert": ("ops_monitor.contracts", "资源告警模型（阈值检查的状态跃迁流水）"),
+    "MonitorSerializer": ("ops_monitor.contracts", "心跳序列化器（采集线程写库前的校验面）"),
     # --- system.services：契约委托函数（services 侧已惰性委托，import 零模型加载） ---
     "emit_webhook_event": ("open_platform.contracts", "出站 Webhook 事件投递（告警发布共用，实现归属开放平台包）"),
     "get_active_superuser_queryset": ("identity.services", "告警收件人解析（在用超管 queryset）"),
@@ -70,7 +83,7 @@ _CONTRACT_PROVIDERS: dict[str, tuple[str, str]] = {
     "enforce_application_grant": ("identity.services", "应用凭证权限点校验"),
     "resolve_request_menu_pk": ("identity.services", "按请求路径解析应用凭证菜单"),
     "apply_mask": ("audit.services", "字段掩码：单值脱敏（序列化器应用）"),
-    "get_mask_rules": ("audit.services", "字段掩码：规则加载"),
+    "get_mask_rules": ("datamask.contracts", "字段掩码：规则加载（规则模型归属 datamask 包）"),
     "record_original_channel_access": ("audit.services", "字段掩码：原文通道访问审计"),
     "ensure_impact_confirmed": ("audit.services", "删除影响面确认校验（modelset 基座）"),
     "impact_for_many": ("audit.services", "批量影响面预览（modelset 基座）"),
@@ -234,98 +247,6 @@ class SystemConfigContract(Protocol):
     objects: Any  # .filter(key__in=...) → .values_list("key", "value")
 
 
-class PackageDisabledError(RuntimeError):
-    """被摘除包的能力被真实调用（提供方包在 ``PACKAGE_DISABLE`` 中，空实现无法直通）。
-
-    仅「实例化 / 调用即抛」的客户端替身与表外兜底占位对象会抛出，消息含契约名与被摘包
-    id；它不是任何被替换异常契约的子类，消费方既有的 ``except`` 分支吞不掉它。
-    """
-
-
-class _ContractAbsentError(Exception):
-    """被摘包异常契约的替身：内核任何路径都不抛出它，消费方的 ``except`` 恒不命中。
-
-    仅用于异常类由被摘包定义的契约名；内核自己定义、仅经被摘包再导出的异常不能用（内核
-    照常抛出，替身会让既有 ``except`` 失配）。
-    """
-
-
-class _PackageDisabledClient:
-    """被摘包的客户端 / 工厂契约替身：实例化或调用即抛，不触碰被摘包代码。"""
-
-    _disabled_package: str
-
-    def __init__(self, *args: Any, **kwargs: Any) -> None:
-        raise PackageDisabledError(_disabled_message(type(self).__name__, self._disabled_package))
-
-
-class _UnregisteredEmptyImplementation:
-    """空实现表未登记时的兜底占位：取属性 / 调用 / 求布尔即抛，其余运算按类型报 TypeError。
-
-    守护用例保证提供方根包不是内核包的契约名都已登记；走到这里说明有包被摘除却没有
-    定义空实现——必须显式失败，不能静默成 None。
-    """
-
-    def __init__(self, contract: str, package: str) -> None:
-        self._contract = contract
-        self._package = package
-
-    def _fail(self) -> PackageDisabledError:
-        return PackageDisabledError(
-            _disabled_message(self._contract, self._package)
-            + "，且未在 common/contracts.py 的 _PACKAGE_DISABLED_PROVIDERS 登记空实现"
-        )
-
-    def __getattr__(self, name: str) -> Any:
-        raise self._fail()
-
-    def __call__(self, *args: Any, **kwargs: Any) -> Any:
-        raise self._fail()
-
-    def __bool__(self) -> bool:
-        raise self._fail()
-
-
-class _NoSmsBackends:
-    """短信供应商枚举的空实现：与真实 ``BACKENDS``（Django ``TextChoices``）同读面、零成员。
-
-    消费面（settings 的短信序列化器与视图）只读 ``choices``，序列化器另以 ``BACKENDS.ALIBABA``
-    作字段缺省值：供应商为空 → 后端列表为空、任何 category 都报未知供应商，「供应商不可用」类逻辑自然降级。
-    """
-
-    @property
-    def choices(self) -> list[tuple[str, str]]:
-        return []
-
-    @property
-    def values(self) -> list[str]:
-        return []
-
-    def __contains__(self, item: object) -> bool:
-        return False
-
-    def __iter__(self) -> Iterator[str]:
-        return iter(())
-
-    def __len__(self) -> int:
-        return 0
-
-    def __getattr__(self, name: str) -> Any:
-        # 枚举成员恒为大写标识符：成员访问 = 该供应商不可用，返回 None 而不抛——抛
-        # AttributeError 会在 URLConf 装配期（序列化器模块 import）拖垮启动；其余未知
-        # 属性照常 AttributeError，不掩盖拼写错误
-        if name.isupper():
-            return None
-        raise AttributeError(f"{type(self).__name__!r} object has no attribute {name!r}")
-
-
-def _disabled_message(contract: str, package: str) -> str:
-    return (
-        f"契约 {contract} 的提供方包 {package} 已被 PACKAGE_DISABLE 摘除，能力不可用"
-        "（contract provider package is disabled）"
-    )
-
-
 def _webhook_event_noop(name: str, package: str) -> Callable[..., None]:
     """出站 Webhook 投递的空实现：no-op 返回 None，debug 日志带被摘包名。
 
@@ -356,6 +277,15 @@ def _approval_passthrough(name: str, package: str) -> Callable[..., None]:
     return process_approval
 
 
+def _empty_mask_rules(name: str, package: str) -> Any:
+    """字段脱敏规则加载的空实现：datamask 包摘除即无脱敏规则（返回空列表）。"""
+
+    def get_mask_rules(model_label: str) -> list[dict[str, Any]]:
+        return []
+
+    return get_mask_rules
+
+
 def _empty_action_specs(name: str, package: str) -> Mapping[str, Any]:
     """AI 动作声明注册表的空实现：空映射（不是空元组）——唯一消费方
     ``common/swagger/ai_meta.py`` 以 ``API_ACTION_SPECS.values()`` 迭代（类型面
@@ -376,31 +306,6 @@ def _kernel_verify_code_exception(name: str, package: str) -> type[Exception]:
 
     exception_class: type[Exception] = getattr(import_module("common.utils.verify_code"), name)
     return exception_class
-
-
-def _disabled_client(name: str, package: str) -> type[Any]:
-    """生成以契约名命名的客户端 / 工厂替身类（日志与回显能直接定位契约名）。"""
-    return type(
-        name,
-        (_PackageDisabledClient,),
-        {
-            "__module__": __name__,
-            "__doc__": f"契约 {name} 的空实现：提供方包 {package} 已被摘除，实例化或调用即抛 PackageDisabledError。",
-            "_disabled_package": package,
-        },
-    )
-
-
-def _constant(value: Any) -> Callable[[str, str], Any]:
-    """空实现与被摘包 id 无关时用的常量构造器（保持表的构造器签名统一）。"""
-    return lambda name, package: value
-
-
-def _identity_service_contract(name: str, package: str) -> Any:
-    """应用授权/配额告警的摘包回落：与 enforce_application_grant 同侧，仍走身份域实现（不触碰被摘包）。"""
-    from importlib import import_module
-
-    return getattr(import_module("identity.services"), name)
 
 
 #: 提供方根包被摘除时的空实现表：契约名 → 构造器（入参为契约名与被摘包 id）。提供方根包
@@ -426,6 +331,10 @@ _PACKAGE_DISABLED_PROVIDERS: dict[str, Callable[[str, str], Any]] = {
     "FeishuClient": _disabled_client,  # 同上（飞书）
     "WeComClient": _disabled_client,  # 同上（企业微信）
     "SMS_BACKENDS": _constant(_NoSmsBackends()),  # 真实形态是 TextChoices：零成员同读面，不可用逻辑自然降级
+    "Monitor": _disabled_model,  # 访问即抛；内核 heartbeat/清理/告警先判定摘除，不触达模型
+    "MonitorAlert": _disabled_model,  # 同上（告警流水；内核按摘除守卫跳过）
+    "MonitorSerializer": _disabled_client,  # 实例化即抛；心跳线程启动前按摘除守卫跳过
+    "get_mask_rules": _empty_mask_rules,  # 无规则 = 不脱敏（datamask 包摘除语义），返回空列表
 }
 
 

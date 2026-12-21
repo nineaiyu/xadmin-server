@@ -15,7 +15,7 @@
    "name": "PluginMarket",
    "rank": 3,
    "path": "/system/plugin-market/index",
-   "component": "system/plugin-market/index",
+   "component": "extensions/plugin_market/index",
    "is_active": true,
    "meta": "27ce36aa-9d9a-4a7c-bd70-9a4337a60d64",
    "method": "",

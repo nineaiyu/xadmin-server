@@ -3,7 +3,7 @@
 
 from types import SimpleNamespace
 
-from identity.ldap import client
+from ldap import client
 
 
 class _FakeConnection:

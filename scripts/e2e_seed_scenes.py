@@ -131,7 +131,7 @@ def seed_monitor_scene():
 
     from django.utils import timezone
 
-    from system.models import Monitor, MonitorAlert
+    from ops_monitor.models import Monitor, MonitorAlert
 
     now = timezone.now()
     boot_time = (now - timezone.timedelta(days=3)).timestamp()

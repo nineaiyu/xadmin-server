@@ -104,40 +104,6 @@
       "owner": "identity"
     },
     {
-      "id": "ldap",
-      "name": "目录同步（LDAP/AD）",
-      "level": "standard",
-      "depends": [
-        "core_auth",
-        "core_config",
-        "core_log",
-        "core_notify",
-        "core_rbac"
-      ],
-      "menus": [
-        "SettingLdap"
-      ],
-      "permissions": [],
-      "routes": [
-        "^/api/settings/ldap"
-      ],
-      "ws": [],
-      "note": "模块控制页面与接口可达；是否真正启用目录同步由 LDAP_AUTH_ENABLED 决定",
-      "owner": "identity",
-      "frontend": {
-        "views": [
-          "settings/ldap/**"
-        ],
-        "api": [],
-        "i18n": [
-          "settingLdap"
-        ]
-      },
-      "impactTables": [
-        "ldap"
-      ]
-    },
-    {
       "id": "scim",
       "name": "SCIM 2.0 目录同步",
       "level": "optional",

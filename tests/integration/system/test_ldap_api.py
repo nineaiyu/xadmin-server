@@ -6,9 +6,9 @@ from django.conf import settings as dj_settings
 from django.utils.translation import gettext_lazy as _
 
 from audit.models import UserLoginLog
-from identity.models import LdapUserBinding
 from identity.serializers.user import ResetPasswordSerializer  # noqa: PLC2701
 from identity.views.auth.login import _login_type_for  # noqa: PLC2701
+from ldap.models import LdapUserBinding
 from settings.models import Setting
 
 pytestmark = pytest.mark.django_db
@@ -98,7 +98,7 @@ class TestConnectionTest:
         payload = dict(PAYLOAD, LDAP_USER_SEARCH_BASE="dc=corp,dc=com")
         from unittest import mock
 
-        with mock.patch("identity.ldap.sync.test_ldap_connection", side_effect=LDAPException("conn refused")):
+        with mock.patch("ldap.sync.test_ldap_connection", side_effect=LDAPException("conn refused")):
             response = auth_client.post(LDAP_BASE, payload, format="json")
         body = response.json()
         assert body["code"] == 1002
@@ -110,7 +110,7 @@ class TestConnectionTest:
         payload = dict(PAYLOAD, LDAP_USER_SEARCH_BASE="dc=corp,dc=com")
         from unittest import mock
 
-        with mock.patch("identity.ldap.sync.test_ldap_connection", side_effect=RuntimeError("boom")):
+        with mock.patch("ldap.sync.test_ldap_connection", side_effect=RuntimeError("boom")):
             response = auth_client.post(LDAP_BASE, payload, format="json")
         body = response.json()
         assert body["code"] == 1002
@@ -118,14 +118,12 @@ class TestConnectionTest:
 
     def test_config_incomplete_keeps_controlled_detail(self, auth_client):
         """配置不完整（平台自持文案）保留可控细节引导补配置，code=1001。"""
-        from identity.ldap.client import LdapConfigError
+        from ldap.client import LdapConfigError
 
         payload = dict(PAYLOAD, LDAP_USER_SEARCH_BASE="dc=corp,dc=com")
         from unittest import mock
 
-        with mock.patch(
-            "identity.ldap.sync.test_ldap_connection", side_effect=LdapConfigError("LDAP search base is empty")
-        ):
+        with mock.patch("ldap.sync.test_ldap_connection", side_effect=LdapConfigError("LDAP search base is empty")):
             response = auth_client.post(LDAP_BASE, payload, format="json")
         body = response.json()
         assert body["code"] == 1001
@@ -135,7 +133,7 @@ class TestConnectionTest:
         from unittest import mock
 
         with mock.patch(
-            "identity.ldap.sync.test_ldap_connection",
+            "ldap.sync.test_ldap_connection",
             return_value={"user_count": 12, "dept_count": 3},
         ):
             response = auth_client.post(LDAP_BASE, PAYLOAD, format="json")
@@ -160,7 +158,7 @@ class TestLoginFlow:
         def raise_down():
             raise LDAPException("connection refused")
 
-        monkeypatch.setattr("identity.ldap.auth.service_connection", raise_down)
+        monkeypatch.setattr("ldap.auth.service_connection", raise_down)
         from django.contrib.auth import authenticate
 
         user = authenticate(username="admin", password="Admin@123456")
@@ -191,7 +189,7 @@ class TestPeriodicTaskRegistered:
         from common.celery.decorator import get_register_period_tasks
 
         names = [next(iter(item)) for item in get_register_period_tasks()]
-        assert "identity.ldap.tasks.sync_ldap_directory_job" in names
+        assert "ldap.tasks.sync_ldap_directory_job" in names
 
 
 class TestSyncStatus:
@@ -202,7 +200,7 @@ class TestSyncStatus:
         assert data["enabled"] is False
         assert data["missing_policy"] == "deactivate"
         assert data["group_role_mapped"] == 0
-        assert data["task"]["name"] == "identity.ldap.tasks.sync_ldap_directory_job"
+        assert data["task"]["name"] == "ldap.tasks.sync_ldap_directory_job"
         assert data["results"] == []
 
     def test_recent_sync_summary_is_parsed(self, auth_client):
@@ -257,7 +255,7 @@ class TestManualSync:
         settings.LDAP_USER_SEARCH_BASE = "dc=corp,dc=com"
         task = mock.Mock(id="task-1", state="PENDING")
         task.result = None
-        with mock.patch("identity.ldap.tasks.enqueue_ldap_sync", return_value=task):
+        with mock.patch("ldap.tasks.enqueue_ldap_sync", return_value=task):
             body = auth_client.post(f"{LDAP_BASE}/sync").json()
         assert body["code"] == 1000
         assert body["data"]["task_id"] == "task-1"
@@ -271,6 +269,6 @@ class TestManualSync:
         settings.LDAP_USER_SEARCH_BASE = "dc=corp,dc=com"
         task = mock.Mock(id="task-2", state="SUCCESS")
         task.result = {"created_users": 2}
-        with mock.patch("identity.ldap.tasks.enqueue_ldap_sync", return_value=task):
+        with mock.patch("ldap.tasks.enqueue_ldap_sync", return_value=task):
             body = auth_client.post(f"{LDAP_BASE}/sync").json()
         assert body["data"]["summary"] == {"created_users": 2}

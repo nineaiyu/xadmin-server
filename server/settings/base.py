@@ -233,7 +233,7 @@ AUTH_USER_MODEL = "identity.UserInfo"
 # LDAP_AUTH_ENABLED / LDAP_AUTH_PRIORITY 动态让位 ModelBackend，
 # 关闭/降级时行为与纯本地账密完全一致
 AUTHENTICATION_BACKENDS = [
-    "identity.ldap.auth.LdapBindBackend",
+    *(["ldap.auth.LdapBindBackend"] if "ldap" not in PACKAGE_DISABLE else []),
     "django.contrib.auth.backends.ModelBackend",
 ]
 

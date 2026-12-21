@@ -2,7 +2,7 @@
 """xadmin.json / settings.schema.json JSON Schema 产物守护。
 
 - 顶层属性与清单 ``_TOP_LEVEL_KEYS`` 双向一致（含可选 ``$schema`` 与发布者元数据）；
-- 用 jsonschema 校验 19 份官方清单、四套插件模板、示例清单与全部 settings.schema.json；
+- 用 jsonschema 校验 22 份官方清单、四套插件模板、示例清单与全部 settings.schema.json；
 - 清单加载 / 校验接受可选 ``$schema`` 字符串 URI，不因 ``$schema`` 报未知字段。
 """
 
@@ -66,7 +66,7 @@ def test_package_schema_validates_official_template_and_example_manifests():
     validator = _validator(PACKAGE_SCHEMA_PATH)
     paths = _manifest_paths()
 
-    assert len(paths) == 25
+    assert len(paths) == 28
     assert len({path.resolve() for path in paths}) == len(paths)
     errors = []
     for path in paths:
@@ -92,7 +92,7 @@ def test_settings_schema_validates_official_settings_files():
     validator = _validator(SETTINGS_SCHEMA_PATH)
     paths = _settings_schema_paths()
 
-    assert len(paths) == 8
+    assert len(paths) == 9
     errors = []
     for path in paths:
         for error in validator.iter_errors(_load_json(path)):

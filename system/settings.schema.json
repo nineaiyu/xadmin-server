@@ -2,18 +2,6 @@
   "version": 1,
   "entries": [
     {
-      "key": "BACKUP_ALERT_TOKEN",
-      "type": "string",
-      "title": "备份告警回调令牌",
-      "description": "备份失败告警回调令牌：db_backup 容器以 X-Backup-Token 上报；空 = 未启用",
-      "default": "",
-      "secret": true,
-      "requiresRestart": false,
-      "env": "BACKUP_ALERT_TOKEN",
-      "module": "ops",
-      "dottedKey": "system.ops.backup_alert_token"
-    },
-    {
       "key": "CSP_MODE",
       "type": "string",
       "title": "CSP 运行期模式",
@@ -55,30 +43,6 @@
       "dottedKey": "system.core_config.module_restart_command"
     },
     {
-      "key": "MONITOR_RETENTION_DAYS",
-      "type": "integer",
-      "title": "主机监控心跳保留天数",
-      "description": "主机监控心跳历史保留天数（30s 一条心跳）",
-      "default": 30,
-      "secret": false,
-      "requiresRestart": false,
-      "env": "MONITOR_RETENTION_DAYS",
-      "module": "ops",
-      "dottedKey": "system.ops.monitor_retention_days"
-    },
-    {
-      "key": "OPS_ALERT_TOKEN",
-      "type": "string",
-      "title": "运维告警回调令牌",
-      "description": "运维告警回调令牌：宿主侧 watcher（容器 OOM 等）以 X-Ops-Token 上报；空 = 未启用",
-      "default": "",
-      "secret": true,
-      "requiresRestart": false,
-      "env": "OPS_ALERT_TOKEN",
-      "module": "ops",
-      "dottedKey": "system.ops.ops_alert_token"
-    },
-    {
       "key": "OUTBOUND_ALLOWED_HOSTS",
       "type": "string",
       "title": "出站请求白名单",
@@ -101,18 +65,6 @@
       "env": "SEARCH_CHOICES_MAX_COUNT",
       "module": "search",
       "dottedKey": "system.search.search_choices_max_count"
-    },
-    {
-      "key": "SLOW_REQUEST_THRESHOLD",
-      "type": "number",
-      "title": "慢请求阈值",
-      "description": "慢请求阈值（秒），超过则记录 warning 日志",
-      "default": 1.0,
-      "secret": false,
-      "requiresRestart": false,
-      "env": "SLOW_REQUEST_THRESHOLD",
-      "module": "ops",
-      "dottedKey": "system.ops.slow_request_threshold"
     }
   ]
 }

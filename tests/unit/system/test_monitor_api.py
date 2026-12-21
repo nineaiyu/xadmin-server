@@ -9,8 +9,8 @@ from django.utils import timezone
 
 from audit.models.log import OperationLog
 from identity.models.user import UserInfo
-from system.models import Monitor
-from system.views.platform.monitor import MonitorViewSet
+from ops_monitor.models import Monitor
+from ops_monitor.views import MonitorViewSet
 
 pytestmark = pytest.mark.django_db
 
@@ -47,7 +47,7 @@ def test_overview_returns_live_latest_and_trend(superuser):
 
 
 def test_services_reports_all_components(superuser):
-    with mock.patch("system.services.monitor.metrics_collect.probe_celery", return_value=(True, 0.01)):
+    with mock.patch("ops_monitor.services.monitor.metrics_collect.probe_celery", return_value=(True, 0.01)):
         response = _call("services", superuser)
     data = response.data["data"]
     assert set(data.keys()) == {"db", "redis", "celery", "status"}
@@ -57,7 +57,7 @@ def test_services_reports_all_components(superuser):
 
 
 def test_redis_info_graceful_when_unavailable(superuser):
-    with mock.patch("system.services.monitor.metrics_collect.get_redis_client", side_effect=RuntimeError("down")):
+    with mock.patch("ops_monitor.services.monitor.metrics_collect.get_redis_client", side_effect=RuntimeError("down")):
         response = _call("redis-info", superuser)
     data = response.data["data"]
     assert data["redis"]["status"] is False

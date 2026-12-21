@@ -130,6 +130,9 @@ PERMISSION_DATA_AUTH_APPS = [
     "dataset",
     "approval",
     "ai",
+    "ldap",
+    "ops_monitor",
+    "datamask",
 ]
 if any(item == "demo" or item.startswith("demo.") for item in INSTALLED_APPS):
     PERMISSION_DATA_AUTH_APPS.append("demo")

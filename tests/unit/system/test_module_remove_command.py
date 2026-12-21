@@ -89,8 +89,8 @@ class TestModuleRemoveFrontendScan:
 
     def test_lists_frontend_files_and_locale_keys(self, frontend_src):
         output = run_module_remove("remove", "chat")
-        assert "src/views/chat/index.vue" in output
-        assert "src/api/chat/index.ts" in output
+        assert "src/extensions/message/chat/index.vue" in output
+        assert "src/extensions/message/api/chat/index.ts" in output
         assert "menus.chat" in output
 
     def test_single_repo_checkout_degrades_gracefully(self, scratch_project):

@@ -36,7 +36,7 @@ def _report() -> LoadReport:
     return LoadReport(
         notes=[
             SeedNote("跳过 approval.approvalflow(a)：code=demo 已被库内对象占用（pk=b）", NOTE_CONFLICT),
-            SeedNote("audit.datamaskrule(c)：roles 移除 1 个已跳过主键", NOTE_PRUNE),
+            SeedNote("datamask.datamaskrule(c)：roles 移除 1 个已跳过主键", NOTE_PRUNE),
             SeedNote("identity.userrole(d)：剥离多对多字段 menu（改由声明式授权应用）", NOTE_STRIP),
         ],
         trimmed=True,
@@ -71,7 +71,7 @@ class TestNoteReporting:
         text = _run_command(monkeypatch, _report())
 
         assert "[种子冲突] 跳过 approval.approvalflow(a)" in text
-        assert "[种子冲突] audit.datamaskrule(c)：roles 移除 1 个已跳过主键" in text
+        assert "[种子冲突] datamask.datamaskrule(c)：roles 移除 1 个已跳过主键" in text
         # 只统计整行跳过；引用修剪单独计数，不被算成「跳过」
         assert "[种子冲突] 共跳过 1 行、修剪 1 处引用" in text
         assert "共跳过 3" not in text

@@ -81,17 +81,17 @@ class ModeTypeAbstractContract(Protocol):
 
 
 class MonitorContract(_ModelClassContract, Protocol):
-    """Monitor 模型类契约（system.models.Monitor）：心跳采集与 logout 清理。"""
+    """Monitor 模型类契约（ops_monitor.models.Monitor）：心跳采集与 logout 清理。"""
 
 
 class MonitorAlertContract(_ModelClassContract, Protocol):
-    """MonitorAlert 模型类契约（system.models.MonitorAlert）：含 Status.FIRING/RESOLVED。"""
+    """MonitorAlert 模型类契约（ops_monitor.models.MonitorAlert）：含 Status.FIRING/RESOLVED。"""
 
     Status: Any
 
 
 class MonitorSerializerContract(Protocol):
-    """MonitorSerializer 契约（system.serializers.monitor.MonitorSerializer）：心跳数据校验。"""
+    """MonitorSerializer 契约（ops_monitor.serializers.MonitorSerializer）：心跳数据校验。"""
 
     def __init__(self, *args: Any, **kwargs: Any) -> None: ...
 
@@ -220,7 +220,7 @@ class ApplyMaskContract(Protocol):
 
 
 class GetMaskRulesContract(Protocol):
-    """字段掩码规则加载（audit.utils.mask.get_mask_rules）。"""
+    """字段掩码规则加载（datamask.mask_rules.get_mask_rules）。"""
 
     def __call__(self, model_label: str) -> list[dict[str, Any]]: ...
 

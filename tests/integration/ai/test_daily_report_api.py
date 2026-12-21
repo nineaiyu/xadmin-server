@@ -22,11 +22,11 @@ def _clear_report_cache():
 
 @pytest.fixture()
 def fake_events(monkeypatch: pytest.MonkeyPatch) -> None:
-    from system.services.monitor import events
+    from ops_monitor import contracts as monitor_contracts
 
-    monkeypatch.setattr(events, "alert_counts", lambda: {"firing": 1}, raising=True)
-    monkeypatch.setattr(events, "collect_error_events", lambda **kw: {"total": 0}, raising=True)
-    monkeypatch.setattr(events, "collect_task_events", lambda **kw: {"total": 0}, raising=True)
+    monkeypatch.setattr(monitor_contracts, "alert_counts", lambda: {"firing": 1}, raising=True)
+    monkeypatch.setattr(monitor_contracts, "collect_error_events", lambda **kw: {"total": 0}, raising=True)
+    monkeypatch.setattr(monitor_contracts, "collect_task_events", lambda **kw: {"total": 0}, raising=True)
 
 
 class TestDailyReportEndpoint:

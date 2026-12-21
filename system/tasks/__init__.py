@@ -39,8 +39,6 @@ from task.contracts import (
 
 logger = get_logger(__name__)
 
-# LDAP 同步周期任务：celery autodiscover 只导入 <app>.tasks，
-# 子包任务必须在此显式引入才会注册到 django_celery_beat
 # 出站 Webhook 周期任务随 open_platform 装配；包被 PACKAGE_DISABLE 摘除时不导入
 # （任务不注册，遗留周期任务由既有 clean_celery_periodic_tasks 清理）
 if is_package_enabled("open_platform"):
@@ -53,7 +51,11 @@ if is_package_enabled("open_platform"):
 # （任务不注册，遗留周期任务由既有 clean_celery_periodic_tasks 清理）
 if is_package_enabled("dataset"):
     from dataset.analysis_tasks import dispatch_scheduled_reports as _dispatch_scheduled_reports  # noqa: F401,E402
-from identity.ldap.tasks import sync_ldap_directory_job as _sync_ldap_directory_job  # noqa: F401,E402
+
+# LDAP 同步周期任务随 ldap 装配；celery autodiscover 只导入 <app>.tasks，
+# 子包任务必须在此显式引入才会注册到 django_celery_beat
+if is_package_enabled("ldap"):
+    from ldap.tasks import sync_ldap_directory_job as _sync_ldap_directory_job  # noqa: F401,E402
 
 
 @shared_task  # type: ignore[untyped-decorator]  # 第三方装饰器（celery / django / DRF）无类型存根：函数自身标注完整，此处不因装饰器降级

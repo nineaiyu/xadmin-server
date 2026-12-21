@@ -26,6 +26,9 @@
 | `xadmin-integrations` | `packages/xadmin-integrations` | `integrations` | `integrations/xadmin.json` | `xadmin-integrations-v` |
 | `xadmin-demo-seed` | `packages/xadmin-demo-seed` | `demo_seed` | `demo_seed/xadmin.json` | `xadmin-demo-seed-v` |
 | `xadmin-market` | `packages/xadmin-market` | `plugin_market` | `plugin_market/xadmin.json` | `xadmin-market-v` |
+| `xadmin-ldap` | `packages/xadmin-ldap` | `ldap` | `ldap/xadmin.json` | `xadmin-ldap-v` |
+| `xadmin-ops` | `packages/xadmin-ops` | `ops_monitor` | `ops_monitor/xadmin.json` | `xadmin-ops-v` |
+| `xadmin-datamask` | `packages/xadmin-datamask` | `datamask` | `datamask/xadmin.json` | `xadmin-datamask-v` |
 
 所有官方 app 包声明 `xadmin-common>=0.3.0,<1`（与 `xadmin-devtools` 同口径），实际解析版本由
 `uv.lock` 决定；`xadmin.json` 同时声明 `host` / `sdk` / `requires` / 契约主版本兼容面。包版本与平台
@@ -64,7 +67,7 @@ python scripts/release_pypi_package.py build --package xadmin-auth-extras --out-
 ### 2. 真实上传（仅在用户明确授权后）
 
 - 触发入口：`xadmin-server/.github/workflows/publish-pypi.yml`，`workflow_dispatch` 选择
-  `package`（上述 10 个官方包与 devtools / cli / io），`dry_run=false`，**workflow ref 必须是对应
+  `package`（上述 13 个官方包与 devtools / cli / io），`dry_run=false`，**workflow ref 必须是对应
   专属 tag**。不要用平台 `v*` tag，也不要为同一包重复触发多条 workflow。
 - 凭据：官方 app 包读取仓库 secrets `XADMIN_OFFICIAL_PUBLISH_URL` /
   `XADMIN_OFFICIAL_PUBLISH_TOKEN`（workflow 映射到脚本统一环境变量
@@ -122,6 +125,32 @@ stage-build 执行）：
 - 官方包独立前端资产以 **`.xadminpkg` 的 `frontend/` 目录**（或后续 runtime 扩展）为通道；
   不新增平行前端包格式。签名与信任根沿用 ADR-107 的统一归档签名策略。
 
+### 4. 官方源码插件归档批量构建
+
+开发期源码插件（`xadmin plugin install`）的官方归档统一由
+`scripts/build_official_plugin_sources.py` 批量构建（单包仍可用 `scripts/build_plugin_source.py`）：
+
+```bash
+cd xadmin-server
+python scripts/build_official_plugin_sources.py \
+  --output-dir /tmp/xadmin-official-plugin-sources \
+  --client-dir ../xadmin-client --format zip --force --json
+```
+
+- 可选包集合唯一来源：`common/core/package/availability.py::PACKAGE_PROFILES["minimal"]`
+  （10 个 `backend.assembly="optional"` 官方包 id）与 `scripts/release_pypi_artifacts.py::PACKAGE_SPECS`
+  （分发名 / 成员目录），不另存硬编码清单；缺清单 / 缺发布规格 / 清单校验失败均清晰报错。
+- 输出布局：`<output-dir>/index.json` + `<output-dir>/<dist>/<dist>-src.<zip|tar.gz>` 与同名
+  `.sha256` 旁路文件；`index.json` 记录每个包的 `package_id` / `version` / `dist` / `app` /
+  `frontend`（`included` / `extensions` / `source`）/ `sha256` / `path` / `sha256_file` / `format` /
+  构建信息（`file_count` / `archive_bytes` / `host_version` / `sdk_version`），无时间戳，可重复。
+- 归档沿用 `build_plugin_source.py` 的确定性 zip/tar.gz 约定；`integrations` 声明无前端扩展，
+  正常输出 `frontend.included=false`；声明了 `frontend.extensions` 但 client 对应目录缺失即 fail-fast。
+- 输出目录非空需 `--force`，拒绝仓库根 / 其父目录 / 文件路径；先写临时 staging，全部成功后再替换，
+  任一包失败不留下半成品并保留原输出目录。
+- CI / 手动构建入口：`xadmin-server/.github/workflows/build-official-plugin-sources.yml`
+  （`workflow_dispatch`，可选 `format=zip/tar.gz`，仅上传 Actions artifact；不创建 Release / tag）。
+
 ## 四、升级与回滚
 
 ### 1. wheel 升级（在线 / 镜像部署）
@@ -168,10 +197,12 @@ cd xadmin-server
 uv lock --check
 python scripts/release_pypi_package.py check --package xadmin-ai
 python scripts/release_pypi_package.py check --package xadmin-auth-extras
-uv run pytest tests/unit/scripts/test_release_pypi_package.py tests/unit/scripts/test_official_package_release.py -q
+python scripts/build_official_plugin_sources.py --output-dir /tmp/xadmin-official-plugin-sources --client-dir ../xadmin-client --force --json
+uv run pytest tests/unit/scripts/test_release_pypi_package.py tests/unit/scripts/test_official_package_release.py tests/unit/scripts/test_build_official_plugin_sources.py -q
 python scripts/verify_pypi_publish.py --package xadmin-ai --version <version> --index-url <index>
 python scripts/check_release_channels.py
 ```
 
 相关文档与门禁：`docs/ops/release-channels.md`（通道矩阵）、`docs/ci-gates.md`（门禁索引）、
-`tests/unit/scripts/test_release_pypi_package.py`、`tests/unit/scripts/test_official_package_release.py`。
+`tests/unit/scripts/test_release_pypi_package.py`、`tests/unit/scripts/test_official_package_release.py`、
+`tests/unit/scripts/test_build_official_plugin_sources.py`。

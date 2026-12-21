@@ -11,7 +11,7 @@ from django.utils import timezone
 
 from common.core.config import SysConfig
 from common.tasks import auto_clean_monitor_logs
-from system.models import Monitor
+from ops_monitor.models import Monitor
 
 pytestmark = pytest.mark.django_db
 

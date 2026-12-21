@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""官方包清单（19 个内置 app 的 xadmin.json）与清单驱动装配守护。"""
+"""官方包清单（22 个内置 app 的 xadmin.json）与清单驱动装配守护。"""
 
 import json
 from pathlib import Path
@@ -91,13 +91,13 @@ class TestOfficialManifests:
         assert payload["version"] == "1.0.0"
 
     def test_official_allowlist_matches_all_shipped_official_packages(self):
-        assert len(OFFICIAL_PACKAGE_IDS) == 19
+        assert len(OFFICIAL_PACKAGE_IDS) == 22
         assert {package.id for package in load_official_packages(REPO_ROOT)} == set(OFFICIAL_PACKAGE_IDS)
 
-    def test_loads_19_official_packages_without_problems(self):
+    def test_loads_22_official_packages_without_problems(self):
         packages = load_official_packages(REPO_ROOT)
 
-        assert len(packages) == 19
+        assert len(packages) == 22
         assert {package.id for package in packages} == set(OFFICIAL_LABELS)
         total_modules = 0
         for package in packages:
@@ -112,7 +112,18 @@ class TestOfficialManifests:
             assert package.frontend.mode == "bundled"
             assert package.frontend.i18n == ""
             assert package.frontend.contributions == ""
-            assert package.frontend.extensions == ""
+            expected_ext = {
+                "ai": "ai",
+                "approval": "approval",
+                "datamask": "datamask",
+                "dataset": "dataset",
+                "ldap": "ldap",
+                "message": "message",
+                "open_platform": "open_platform",
+                "ops_monitor": "ops_monitor",
+                "plugin_market": "plugin_market",
+            }.get(package.id, "")
+            assert package.frontend.extensions == expected_ext
             total_modules += len(package.modules)
         assert total_modules == 26
         empty = {package.id for package in packages if not package.modules}
@@ -124,7 +135,7 @@ class TestOfficialManifests:
         payloads = [json.loads((package.root / "xadmin.json").read_text(encoding="utf-8")) for package in packages]
         assert all("package" not in (payload.get("frontend") or {}) for payload in payloads)
         package_names = [package.frontend.package for package in packages]
-        assert package_names == [""] * 19
+        assert package_names == [""] * 22
         namespaces: list[str] = []
         claimed_modules = set()
         for package in packages:
@@ -134,25 +145,54 @@ class TestOfficialManifests:
                     claimed_modules.add(module.id)
                 namespaces.extend(claims.i18n)
         assert claimed_modules == {
-            "ai",
-            "analysis",
-            "approval",
-            "approval_flow",
-            "chat",
-            "datamask",
             "demo",
             "devtools",
-            "dform",
-            "ldap",
-            "oauth_server",
-            "open_platform",
-            "plugin_market",
-            "ops",
             "task_center",
-            "webhook",
         }
-        assert len(namespaces) == 26
+        assert len(namespaces) == 7
         assert len(namespaces) == len(set(namespaces))
+
+    def test_official_extension_packages_menu_components_match_extension_dir(self):
+        client_root = REPO_ROOT.parent / "xadmin-client"
+        client_exists = client_root.is_dir()
+        checked = 0
+        for package in load_official_packages(REPO_ROOT):
+            extension = package.frontend.extensions.strip()
+            if not extension:
+                continue
+            seed_file = package.root / "seeds" / "menu.json"
+            assert seed_file.is_file(), package.id
+            rows = json.loads(seed_file.read_text(encoding="utf-8"))
+            pages = [
+                row["fields"]
+                for row in rows
+                if row.get("model") == "system.menu"
+                and row.get("fields", {}).get("menu_type") == 1
+                and row.get("fields", {}).get("component")
+            ]
+            assert pages, package.id
+            prefix = f"extensions/{extension}/"
+            for fields in pages:
+                component = str(fields["component"])
+                assert component.startswith(prefix), (package.id, fields.get("name"), component)
+                checked += 1
+                if not client_exists:
+                    continue
+                remainder = component[len(prefix) :]
+                base = client_root / "src" / "extensions" / extension / remainder
+                candidates = (
+                    base,
+                    base.with_suffix(".vue"),
+                    base.with_suffix(".tsx"),
+                    base / "index.vue",
+                    base / "index.tsx",
+                )
+                assert any(candidate.is_file() for candidate in candidates), (
+                    package.id,
+                    fields.get("name"),
+                    component,
+                )
+        assert checked >= 1
 
     def test_official_claims_match_client_module_manifest_when_present(self):
         client_manifest = REPO_ROOT.parent / "xadmin-client" / "src" / "modules" / "manifest.json"
@@ -185,12 +225,16 @@ class TestOfficialManifests:
 
     def test_backend_metadata_assembly_rules(self):
         packages = {package.id: package for package in load_official_packages(REPO_ROOT)}
-        assert len(packages) == 19
+        assert len(packages) == 22
         core_configs = []
         non_core = {}
+        app_config_names = {
+            "ops_monitor": "ops_monitor.apps.OpsConfig",
+        }
         for package_id, package in packages.items():
             assert package.backend.apps == (package.id,), package_id
-            assert package.backend.app_configs == (f"{package.id}.apps.{_class_name(package.id)}Config",), package_id
+            expected_config = app_config_names.get(package_id, f"{package.id}.apps.{_class_name(package.id)}Config")
+            assert package.backend.app_configs == (expected_config,), package_id
             if package.backend.assembly == ASSEMBLY_CORE:
                 core_configs.append((package.backend.order, package.id, package.backend.app_configs[0]))
             else:
@@ -204,6 +248,9 @@ class TestOfficialManifests:
             "message": ASSEMBLY_OPTIONAL,
             "open_platform": ASSEMBLY_OPTIONAL,
             "plugin_market": ASSEMBLY_OPTIONAL,
+            "ldap": ASSEMBLY_OPTIONAL,
+            "ops_monitor": ASSEMBLY_OPTIONAL,
+            "datamask": ASSEMBLY_OPTIONAL,
             "demo": ASSEMBLY_XADMIN_APPS,
             "demo_seed": ASSEMBLY_DEMO_SEED,
         }

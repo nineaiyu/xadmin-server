@@ -149,13 +149,13 @@ class TestFilterConflictingRows:
                     "fields": {"code": role_code, "name": "种子角色", "menu": []},
                 }
             ],
-            "audit.datamaskrule": [
-                {"model": "audit.datamaskrule", "pk": "rule-1", "fields": {"name": "规则", "roles": [role_pk]}}
+            "datamask.datamaskrule": [
+                {"model": "datamask.datamaskrule", "pk": "rule-1", "fields": {"name": "规则", "roles": [role_pk]}}
             ],
         }
         filtered, notes = filter_conflicting_rows(rows)
         assert filtered["identity.userrole"] == []
-        assert filtered["audit.datamaskrule"][0]["fields"]["roles"] == []
+        assert filtered["datamask.datamaskrule"][0]["fields"]["roles"] == []
         assert any("datamaskrule" in note for note in notes)
         # 引用修剪（保留行内移除被跳过主键）与整行跳过是不同类别：
         # 两者都必须可见，但修剪不计入「跳过行数」

@@ -35,7 +35,7 @@ from system.services.seeding import build_plan, discover, read_model_rows
 
 #: 文件 stem → 模型 label（种子按应用分层后，读取一律走聚合入口）
 SEED_MODELS = {
-    "datamaskrule": "audit.datamaskrule",
+    "datamaskrule": "datamask.datamaskrule",
     "approvalflow": "approval.approvalflow",
     "approvalflownode": "approval.approvalflownode",
     "approvalflowversion": "approval.approvalflowversion",

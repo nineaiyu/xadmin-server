@@ -11,7 +11,7 @@ pytestmark = pytest.mark.django_db
 
 def test_monitor_ws_permission_matrix(normal_user, superuser):
     """超管放行；匿名拒绝；普通用户无 SystemMonitor 菜单权限时 fail-closed。"""
-    from system.ws_monitor import _has_monitor_permission
+    from ops_monitor.ws import _has_monitor_permission
 
     assert async_to_sync(_has_monitor_permission)(superuser) is True
     assert async_to_sync(_has_monitor_permission)(None) is False
@@ -20,7 +20,7 @@ def test_monitor_ws_permission_matrix(normal_user, superuser):
 
 def test_monitor_ws_permission_granted_via_menu(normal_user):
     """普通用户持有 SystemMonitor 的 list 权限菜单（GET overview）即可订阅，与 HTTP 同口径。"""
-    from system.ws_monitor import MONITOR_PERMISSION_KEY, _has_monitor_permission
+    from ops_monitor.ws import MONITOR_PERMISSION_KEY, _has_monitor_permission
 
     with mock.patch(
         "common.core.permission.get_user_permission",
@@ -30,10 +30,10 @@ def test_monitor_ws_permission_granted_via_menu(normal_user):
 
 
 def test_collect_panel_payload_shape():
-    from system.ws_monitor import _collect_panel
+    from ops_monitor.ws import _collect_panel
 
     # 测试环境无 celery worker：与 HTTP 测试同款，patch 掉 celery 探测
-    with mock.patch("system.services.monitor.metrics_collect.probe_celery", return_value=(True, 0.01)):
+    with mock.patch("ops_monitor.services.monitor.metrics_collect.probe_celery", return_value=(True, 0.01)):
         panel = async_to_sync(_collect_panel)()
     assert panel["section"] == "panel"
     assert panel["services"]["status"] is True
@@ -45,7 +45,7 @@ def test_collect_panel_payload_shape():
 
 
 def test_collect_live_metrics_shape():
-    from system.services.monitor.metrics import collect_live_metrics
+    from ops_monitor.services.monitor.metrics import collect_live_metrics
 
     live = collect_live_metrics()
     assert live is not None

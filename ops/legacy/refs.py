@@ -27,7 +27,7 @@ from typing import Any
 STORED_REF_TARGETS: tuple[dict[str, Any], ...] = (
     {"table": "system_modellabelfield", "column": "name", "mode": "label"},
     {"table": "system_datapermission", "column": "rules", "mode": "label_json", "keys": ("table",)},
-    {"table": "audit_datamaskrule", "column": "model", "mode": "label"},
+    {"table": "datamask_datamaskrule", "column": "model", "mode": "label"},
     {"table": "task_importtemplate", "column": "model", "mode": "label"},
 )
 

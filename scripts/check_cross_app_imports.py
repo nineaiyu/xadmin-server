@@ -128,6 +128,8 @@ CONTRACT_SEAMS = {
         "settings.services": "框架层业务消费唯一显式契约出口：Setting 启动自检 + 文档站登录锁定",
         "file.services": "框架层业务消费唯一显式契约出口：回收站物理清除的文件 DELETE 审计",
         "integrations.contracts": "框架层业务消费唯一显式契约出口：外部服务适配器 SPI（AI / 短信 / IM SDK 同源再导出）",
+        "ops_monitor.contracts": "框架层业务消费唯一显式契约出口：运维监控心跳模型/序列化器与告警事件查询",
+        "datamask.contracts": "框架层业务消费唯一显式契约出口：字段脱敏规则加载（规则模型归属 datamask 包）",
     },
 }
 

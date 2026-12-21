@@ -1,0 +1,145 @@
+[
+ {
+  "model": "system.menu",
+  "pk": "27f49261-6173-506d-a820-f543b1c5302b",
+  "fields": {
+   "created_time": "2026-09-12T12:00:00.000Z",
+   "updated_time": "2026-09-12T12:00:00.000Z",
+   "description": null,
+   "creator": 1,
+   "modifier": 1,
+   "dept_belong": null,
+   "parent": "c3a1e306-5f06-4c06-9d06-000000000306",
+   "menu_type": 1,
+   "name": "SettingLdap",
+   "rank": 5,
+   "path": "/settings/ldap",
+   "component": "extensions/ldap/settings/ldap/index",
+   "is_active": true,
+   "meta": "f29c5d6b-a626-5030-b5a8-6c043cd6f989",
+   "method": "",
+   "model": []
+  }
+ },
+ {
+  "model": "system.menu",
+  "pk": "109ef89f-fe47-5835-a9a1-8c545233d85e",
+  "fields": {
+   "created_time": "2026-09-12T12:00:00Z",
+   "updated_time": "2026-09-12T12:00:00Z",
+   "description": null,
+   "creator": 1,
+   "modifier": 1,
+   "dept_belong": null,
+   "deleted_at": null,
+   "parent": "27f49261-6173-506d-a820-f543b1c5302b",
+   "menu_type": 2,
+   "name": "retrieve:LdapServerSetting",
+   "rank": 1,
+   "path": "api/settings/ldap$",
+   "component": null,
+   "is_active": true,
+   "meta": "111165b1-c019-5bef-a140-f47aa3994efb",
+   "method": "GET",
+   "model": [
+    "23a586ba-6c71-4664-b1c0-edf41e6a3f52"
+   ]
+  }
+ },
+ {
+  "model": "system.menu",
+  "pk": "089355f2-6feb-5cf4-bb71-726c85247d95",
+  "fields": {
+   "created_time": "2026-09-12T12:00:00Z",
+   "updated_time": "2026-09-12T12:00:00Z",
+   "description": null,
+   "creator": 1,
+   "modifier": 1,
+   "dept_belong": null,
+   "deleted_at": null,
+   "parent": "27f49261-6173-506d-a820-f543b1c5302b",
+   "menu_type": 2,
+   "name": "partialUpdate:LdapServerSetting",
+   "rank": 2,
+   "path": "api/settings/ldap$",
+   "component": null,
+   "is_active": true,
+   "meta": "b63debdf-8937-5231-885e-c88bc5d8b406",
+   "method": "PATCH",
+   "model": [
+    "23a586ba-6c71-4664-b1c0-edf41e6a3f52"
+   ]
+  }
+ },
+ {
+  "model": "system.menu",
+  "pk": "e6606c90-048c-5170-a40b-e013b718ba09",
+  "fields": {
+   "created_time": "2026-09-12T12:00:00Z",
+   "updated_time": "2026-09-12T12:00:00Z",
+   "description": null,
+   "creator": 1,
+   "modifier": 1,
+   "dept_belong": null,
+   "deleted_at": null,
+   "parent": "27f49261-6173-506d-a820-f543b1c5302b",
+   "menu_type": 2,
+   "name": "create:LdapServerSetting",
+   "rank": 3,
+   "path": "api/settings/ldap$",
+   "component": null,
+   "is_active": true,
+   "meta": "b59c58af-5a8b-5645-8ca1-223c1103183a",
+   "method": "POST",
+   "model": [
+    "23a586ba-6c71-4664-b1c0-edf41e6a3f52"
+   ]
+  }
+ },
+ {
+  "model": "system.menu",
+  "pk": "0681505d-5ca9-4984-9e23-d5efa58fcbee",
+  "fields": {
+   "created_time": "2026-12-13T00:00:00Z",
+   "updated_time": "2026-12-13T00:00:00Z",
+   "description": null,
+   "creator": 1,
+   "modifier": 1,
+   "dept_belong": null,
+   "deleted_at": null,
+   "parent": "27f49261-6173-506d-a820-f543b1c5302b",
+   "menu_type": 2,
+   "name": "syncStatus:LdapServerSetting",
+   "rank": 4,
+   "path": "api/settings/ldap/sync-status$",
+   "component": null,
+   "is_active": true,
+   "meta": "94f987bd-60d2-43d5-8e0c-ad7102a31be5",
+   "method": "GET",
+   "model": []
+  }
+ },
+ {
+  "model": "system.menu",
+  "pk": "0c7fdd0e-2edb-4453-9de2-9a9e497813d3",
+  "fields": {
+   "created_time": "2026-12-13T00:00:00Z",
+   "updated_time": "2026-12-13T00:00:00Z",
+   "description": null,
+   "creator": 1,
+   "modifier": 1,
+   "dept_belong": null,
+   "deleted_at": null,
+   "parent": "27f49261-6173-506d-a820-f543b1c5302b",
+   "menu_type": 2,
+   "name": "sync:LdapServerSetting",
+   "rank": 5,
+   "path": "api/settings/ldap/sync$",
+   "component": null,
+   "is_active": true,
+   "meta": "8aefd334-56ec-4f6b-bdfe-5335df79b59b",
+   "method": "POST",
+   "model": []
+  }
+ }
+]

@@ -10,15 +10,11 @@
     "api/xadmin/extensions-admin"
   ],
   "config_keys": [
-    "BACKUP_ALERT_TOKEN",
     "CSP_MODE",
     "CSP_REPORT_URI",
     "MODULE_RESTART_COMMAND",
-    "MONITOR_RETENTION_DAYS",
-    "OPS_ALERT_TOKEN",
     "OUTBOUND_ALLOWED_HOSTS",
-    "SEARCH_CHOICES_MAX_COUNT",
-    "SLOW_REQUEST_THRESHOLD"
+    "SEARCH_CHOICES_MAX_COUNT"
   ],
   "files": [
     {

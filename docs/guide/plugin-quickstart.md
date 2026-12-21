@@ -8,7 +8,7 @@
 | 宿主版本 | 6.0.0（事实源 `server/const.py` 的 `VERSION`）；清单 `host` 默认按当前宿主推导 `>=主.次,<下一主版本`（不可用回落 `>=6.0,<7`） | `uv run python manage.py xadmin package validate <插件目录> --json` |
 | Python / uv | Python 3.14 + `uv` | `uv --version` |
 | Node / pnpm（仅前端产物） | Node ≥ 26、pnpm ≥ 11 | `node -v && pnpm -v` |
-| 前端仓 | `--template fullstack` / `widget` 需同级 `xadmin-client`（否则 `--frontend-root` 或 `XADMIN_CLIENT_DIR`）；`--template fullstack-runtime` 自带独立前端源码，**不需要** | `ls ../xadmin-client/package.json` |
+| 前端仓 | `fullstack` 前端源码随包根 `frontend/`（安装时复制到客户端 `src/extensions/<dir>/`，无需前端仓根）；`widget` 仍需同级 `xadmin-client`；`fullstack-runtime` 自带独立前端源码，**不需要** | `ls ../xadmin-client/package.json` |
 | 前端扩展构建 | `@xadmin-io/cli` 的 `xadmin-ext`（`npm i -g @xadmin-io/cli`；`xadmin-client/` 内 `pnpm build:runtime-extension`；宿主根无该 bin，npmjs latest 1.0.2） | `xadmin-ext --help` |
 
 命令默认在 `xadmin-server/` 执行，用 `uv run python manage.py xadmin ...` 或 console script `xadmin ...`（`xadmin-cli` 唯一声明，与 `manage.py xadmin` 同源）。**文件类命令零宿主可用**：未设 `DJANGO_SETTINGS_MODULE` 且无 `server.settings` 时回退 `xadmin_cli.minimal_settings`（`package create/validate/build/verify`、`dev init`、`dev <dir> --once` 等）；依赖宿主模型 / DB 的命令与 `dev up` 无宿主 `manage.py` 走最小运行时。`xadmin package create` 把 `my-notes` / `my_notes` 归一为包 id `my_notes`、组件 `MyNotes`、前端目录 `my-notes`，缺省输出 `plugins/my-notes`。
@@ -31,7 +31,7 @@ uv run python manage.py xadmin package create my-notes --template adapter
 uv run python manage.py xadmin package create my-notes --template widget
 ```
 
-产物：分发包根 `plugins/my-notes/`（`pyproject.toml` 含 `[project.entry-points."xadmin.packages"] my_notes = "my_notes:package_manifest"`、`README.md`）；包目录 `my_notes/`（`xadmin.json`、`plugin.py`、`apps.py` / `config.py` / `models.py` / `serializers.py` / `views.py` / `urls.py`、`migrations/0001_initial.py`、`seeds/{manifest,menu,menumeta}.json`、`tests/test_plugin_smoke.py`）；前端页 `../xadmin-client/src/extensions/my-notes/`（`index.vue` / `utils/{api.ts,hook.tsx}` / `locales/{zh-CN,en}.yaml`）；`plugin.py` 默认 subprocess（`import xadmin_host` + `on_load/on_enable/on_disable/on_unload`），`--trusted-inprocess` 为 `register(ctx)`。
+产物：分发包根 `plugins/my-notes/`（`pyproject.toml` 含 `[project.entry-points."xadmin.packages"] my_notes = "my_notes:package_manifest"`、`README.md`）；包目录 `my_notes/`（`xadmin.json`、`plugin.py`、`apps.py` / `config.py` / `models.py` / `serializers.py` / `views.py` / `urls.py`、`migrations/0001_initial.py`、`seeds/{manifest,menu,menumeta}.json`、`tests/test_plugin_smoke.py`）；前端源码 `frontend/`（`index.vue` / `utils/{api.ts,hook.tsx}` / `locales/{zh-CN,en}.yaml`，随源码插件包分发，安装后复制到 `xadmin-client/src/extensions/my-notes/`）；`plugin.py` 默认 subprocess（`import xadmin_host` + `on_load/on_enable/on_disable/on_unload`），`--trusted-inprocess` 为 `register(ctx)`。
 
 **`fullstack-runtime` 主路径**（免宿主前端仓）：包根 `frontend/`（`xadmin.extension.json` / `entry.ts` / `style.css` / `locales/{zh-CN,en}.json`）+ `xadmin.json` / `plugin.py`（默认 `backend.apps=()`、`runtime.capabilities=["menus","extensions","frontend"]`、`sandbox.mode="subprocess"`）。`on_enable` 经 `xadmin_host.register_menu` 登记菜单；`core.menu.provider` 为敏感点，第三方生产注册菜单需 `XADMIN_ENABLED_SENSITIVE_EXTENSION_POINTS=core.menu.provider`；`--trusted-inprocess` / `XADMIN_PACKAGE_TRUSTED_INPROCESS=1` 仅生成期声明，严格模式仍须逐包 `xadmin package inprocess-opt-in <id>`。
 
@@ -73,6 +73,10 @@ uv run python manage.py xadmin dev plugins/my-notes --interval 1
 **路线 A：装进 Django 应用（完整插件 / CRUD / 菜单 / 权限点 / 迁移）**
 
 ```bash
+# 推荐：xadmin plugin install 复制后端/前端、更新配置并落库
+uv run python manage.py xadmin plugin install plugins/my-notes \
+  --server-dir . --client-dir ../xadmin-client
+# 或分开执行（仅后端）
 # ① 预演（只打印计划：不写 config / 不装包 / 不迁移 / 不写库）
 uv run python manage.py xadmin package install plugins/my-notes --dry-run
 # ② 正式执行：校验 → 可编辑安装 → 写 XADMIN_APPS → migrate → load_init_json + 权限缺口扫描 → doctor
@@ -128,14 +132,14 @@ uv run pytest plugins/my-notes/my_notes/tests -q
 
 | 模板 | 信任模型 / 产出 | 清单默认声明 | 前端仓根 | 推荐场景 |
 | --- | --- | --- | --- | --- |
-| `fullstack` | 宿主源码 Django app + runtime 插件（二选一）：v2 骨架 + `plugin.py` + 种子 + 冒烟；有前端仓根生成 `src/extensions/<dir>/`；`--with-demo-model` 追加模型 / CRUD / 迁移 / 权限点 | `sandbox.mode="subprocess"`、`permissions=["extension.register","event.subscribe"]`（`--trusted-inprocess` 另含 `service.register`）、`modules` 1 个、`seeds=("seeds",)` | 可选（缺则仅后端并告警） | 完整插件 |
+| `fullstack` | 宿主源码 Django app + runtime 插件（二选一）：v2 骨架 + `plugin.py` + 种子 + 冒烟；前端源码随包根 `frontend/`（安装后复制到客户端 `src/extensions/`）；`--with-demo-model` 追加模型 / CRUD / 迁移 / 权限点 | `sandbox.mode="subprocess"`、`permissions=["extension.register","event.subscribe"]`（`--trusted-inprocess` 另含 `service.register`）、`modules` 1 个、`seeds=("seeds",)` | 不需要（前端随包） | 完整插件 |
 | `fullstack-runtime` | runtime 插件（`--with-demo-model` 另含 Django app）：包根独立 `frontend/`（`xadmin.extension.json` / `entry.ts` / `style.css` / `locales/` / `README.md`，`entry.ts` 用 `vue` + `@xadmin-io/sdk`，贡献 `pages["extensions/<dir>/index"]`）+ `plugin.py`（默认 `subprocess`：`import xadmin_host` + `on_load/on_enable/on_disable/on_unload`）+ 冒烟；`--with-demo-model` 追加模型 / CRUD / 迁移 / 权限点 | `sandbox.mode="subprocess"`、`backend.apps=()`（纯 runtime 热加载，`requiresRestart=false`）、`frontend.mode="runtime"`、`permissions=["extension.register"]`、`runtime.capabilities=["menus","extensions","frontend"]`；`--with-demo-model` 时 `backend.apps=(id,)`；`--trusted-inprocess`（等价 `XADMIN_PACKAGE_TRUSTED_INPROCESS=1`）生成 `inprocess` | **不需要**（`--no-frontend` 同用报 `XADM-PKG-001`） | 独立前端 + 运行时后端一体包 |
 | `backend` | 宿主源码 Django app（另含 `plugin.py`）：同 `fullstack` 后端 + `plugin.py` | 同 `fullstack`（`frontend.extensions=""`） | 强制不生成 | 纯后端 API / 运行时扩展 |
 | `adapter` | 宿主源码 Django app（`apps.py::ready()` 定义示例扩展点并登记贡献，不走运行时）：`pyproject.toml` / `README.md` / `xadmin.json` / `apps.py` / `adapter.py` / 冒烟 | `backend.apps=(id,)`、无 `modules` / `seeds`；不声明 `permissions` / `sandbox` | 不需要 | 轻量扩展点适配（无路由 / 模型） |
 | `widget` | 前端扩展（bundled，随宿主前端构建；附最小清单包）：无 Django app + `src/extensions/<dir>/`：`index.ts`（`defineExtension` + `registerExtension` 贡献 `shellSlots: navbar-actions`）、`Widget.vue`、`style.css`、`locales`、`README.md` | `frontend.extensions=<dir>`、`sdk.frontend="^1"`、`permissions=["extension.register"]`、`sandbox` 默认声明 | **必须**（缺根或 `--no-frontend` 报 `XADM-PKG-001`） | 只加前端贡献 |
 | 省略 `--template` | 宿主源码 Django app：既有 v2 骨架（无 `plugin.py`） | 无 `permissions`；`sandbox` 省略 | 可选 | 兼容既有 15 分钟主路径 |
 
-通用参数：`--with-demo-model`、`--no-frontend`、`--path <输出根>`、`--frontend-root <根>`、`--host <版本区间>`（省略按当前宿主推导）、`--trusted-inprocess`（等价 `XADMIN_PACKAGE_TRUSTED_INPROCESS=1`）、`--force`、`--dry-run`、`--json`。`package create` 提示默认模块级别 `optional`（`standard` / `core` 预设默认关闭，需 `xadmin module enable <id>` 后重启生效）。
+通用参数：`--with-demo-model`、`--no-frontend`、`--path <输出根>`、`--frontend-root <根>`（仅 `widget` 需要）、`--host <版本区间>`（省略按当前宿主推导）、`--trusted-inprocess`（等价 `XADMIN_PACKAGE_TRUSTED_INPROCESS=1`）、`--force`、`--dry-run`、`--json`。`package create` 提示默认模块级别 `optional`（`standard` / `core` 预设默认关闭，需 `xadmin module enable <id>` 后重启生效）。
 
 ## 三、最小权限与沙箱声明
 

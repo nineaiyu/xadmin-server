@@ -7,9 +7,9 @@ from datetime import timedelta
 import pytest
 from django.utils import timezone
 
-from system.models import MonitorAlert
-from system.services.monitor import events
-from system.services.monitor.export import render_streaming_export
+from ops_monitor.models import MonitorAlert
+from ops_monitor.services.monitor import events
+from ops_monitor.services.monitor.export import render_streaming_export
 
 pytestmark = pytest.mark.django_db
 

@@ -69,17 +69,16 @@ DELETED_SYMBOLS = (
     "provide_capability",
     "CAPABILITY_REGISTER",
 )
-#: 旧命令引用（所有活跃文本扫描）
+#: 旧命令引用（所有活跃文本扫描；限定命令调用语境，避免误伤新的 xadmin_cli 服务模块名）
 OLD_COMMAND_PATTERNS = (
-    re.compile(r"\bplugin_create\b"),
-    re.compile(r"\bplugin_install\b"),
-    re.compile(r"\bplugin_list\b"),
+    re.compile(r"manage\.py\s+(?:plugin_create|plugin_install|plugin_list)\b"),
+    re.compile(r"""call_command\(\s*["']plugin_(?:create|install|list)["']"""),
     re.compile(r"manage\.py\s+modules\b"),
     re.compile(r"""call_command\(\s*["']modules["']"""),
 )
 #: 活跃文档额外禁止的旧清单 / 旧入口点引用
 OLD_DOC_PATTERNS = (
-    re.compile(r"\bplugin\.json\b"),
+    re.compile(r"(?<![\w.-])plugin\.json\b"),
     re.compile(r"xadmin\.plugins"),
     re.compile(r"\bmodules\.py\b"),
     re.compile(r"\b(?:register|register_builtin|unregister|get|list|reset)_capabilit(?:y|ies)\b"),

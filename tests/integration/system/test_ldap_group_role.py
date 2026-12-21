@@ -4,8 +4,8 @@
 import pytest
 from django.test import override_settings
 
-from identity.ldap.sync import _group_matches, _sync_roles, get_group_role_map
 from identity.models import UserInfo, UserRole
+from ldap.sync import _group_matches, _sync_roles, get_group_role_map
 
 pytestmark = pytest.mark.django_db
 
@@ -55,7 +55,7 @@ class TestSyncRoles:
 
     def test_group_attr_normalized_entry_still_maps(self, user, ops_role):
         """entry_to_attrs 归一后属性名是小写：配置 memberOf 仍须命中（否则映射角色被撤销）。"""
-        from identity.ldap.client import entry_to_attrs
+        from ldap.client import entry_to_attrs
 
         attrs = entry_to_attrs({"attributes": {"memberOf": ["CN=OPS,OU=Groups,DC=example,DC=com"]}})
         summary = {"roles_added": 0, "roles_removed": 0}

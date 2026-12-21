@@ -1,0 +1,68 @@
+{
+  "schemaVersion": 2,
+  "id": "ldap",
+  "name": "目录同步（LDAP/AD）",
+  "version": "1.0.0",
+  "kind": "official",
+  "description": "LDAP/AD 目录同步（目录 bind 认证接入、组织与用户同步、组角色映射）",
+  "host": ">=6.0,<7",
+  "sdk": {
+    "backend": ">=2,<3",
+    "frontend": "^1"
+  },
+  "requires": [],
+  "contracts": {
+    "provides": [],
+    "requires": []
+  },
+  "modules": [
+    {
+      "id": "ldap",
+      "name": "目录同步（LDAP/AD）",
+      "level": "standard",
+      "depends": [
+        "core_auth",
+        "core_config",
+        "core_log",
+        "core_notify",
+        "core_rbac"
+      ],
+      "menus": [
+        "SettingLdap"
+      ],
+      "permissions": [],
+      "routes": [
+        "^/api/settings/ldap"
+      ],
+      "ws": [],
+      "note": "模块控制页面与接口可达；是否真正启用目录同步由 LDAP_AUTH_ENABLED 决定",
+      "owner": "ldap",
+      "impactTables": [
+        "ldap_ldapuserbinding"
+      ]
+    }
+  ],
+  "backend": {
+    "apps": [
+      "ldap"
+    ],
+    "appConfigs": [
+      "ldap.apps.LdapConfig"
+    ],
+    "assembly": "optional",
+    "order": 155
+  },
+  "frontend": {
+    "mode": "bundled",
+    "i18n": "",
+    "contributions": "",
+    "extensions": "ldap"
+  },
+  "seeds": [
+    "seeds"
+  ],
+  "data": {
+    "retention": "keep-on-disable",
+    "purge": "explicit"
+  }
+}

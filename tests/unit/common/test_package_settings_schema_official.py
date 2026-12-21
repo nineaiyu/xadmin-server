@@ -32,7 +32,9 @@ PACKAGES_WITHOUT_CONFIG_KEYS = {
     "demo": "seeds/manifest.json 未声明 config_keys",
     "demo_seed": "seeds/manifest.json 未声明 config_keys",
     "devtools": "seeds/manifest.json 未声明 config_keys",
+    "datamask": "seeds/manifest.json 未声明 config_keys",
     "integrations": "seeds/manifest.json 未声明 config_keys",
+    "ldap": "seeds/manifest.json 未声明 config_keys",
     "mfa": "seeds/manifest.json 未声明 config_keys",
     "notifications": "seeds/manifest.json 未声明 config_keys",
     "open_platform": "seeds/manifest.json 未声明 config_keys",
@@ -67,7 +69,7 @@ class TestOfficialPackageSettingsSchemas:
         without_keys = set(packages) - with_keys
 
         assert without_keys == set(PACKAGES_WITHOUT_CONFIG_KEYS)
-        assert len(with_keys) == 8
+        assert len(with_keys) == 9
         for package_id in sorted(with_keys):
             package = packages[package_id]
             assert package.backend.settings_schema == "settings.schema.json", package_id
@@ -120,7 +122,7 @@ class TestOfficialPackageSettingsSchemas:
 
         assert diagnostics["ok"] is True
         assert diagnostics["conflicts"] == []
-        assert len(diagnostics["packages"]) == 8
+        assert len(diagnostics["packages"]) == 9
         assert len(diagnostics["mappings"]) == 68
         assert all(item["key"].count(".") == 2 for item in diagnostics["mappings"])
         assert all(item["configKey"] == item["storageKey"] for item in diagnostics["mappings"])

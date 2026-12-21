@@ -11,9 +11,10 @@ from unittest import mock
 import pytest
 
 from audit.models import OperationLog
-from identity.ldap import sync as ldap_sync
-from identity.ldap import sync_dir
-from identity.models import DeptInfo, LdapUserBinding, UserInfo
+from identity.models import DeptInfo, UserInfo
+from ldap import sync as ldap_sync
+from ldap import sync_dir
+from ldap.models import LdapUserBinding
 
 pytestmark = pytest.mark.django_db
 
@@ -447,7 +448,7 @@ class TestRestoreResync:
         user.save(update_fields=["deleted_at"])
 
         calls: list[int] = []
-        monkeypatch.setattr("identity.ldap.tasks.enqueue_ldap_sync", lambda: calls.append(1))
+        monkeypatch.setattr("ldap.tasks.enqueue_ldap_sync", lambda: calls.append(1))
 
         with django_capture_on_commit_callbacks(execute=True):
             self._restore(user)
@@ -464,7 +465,7 @@ class TestRestoreResync:
         user.save(update_fields=["deleted_at"])
 
         calls: list[int] = []
-        monkeypatch.setattr("identity.ldap.tasks.enqueue_ldap_sync", lambda: calls.append(1))
+        monkeypatch.setattr("ldap.tasks.enqueue_ldap_sync", lambda: calls.append(1))
 
         with django_capture_on_commit_callbacks(execute=True):
             self._restore(user)
@@ -473,7 +474,7 @@ class TestRestoreResync:
     def test_normal_edit_does_not_enqueue(self, sync_on, django_capture_on_commit_callbacks, monkeypatch):
         user = UserInfo.objects.create_user(username="restored-edit", password="x")
         calls: list[int] = []
-        monkeypatch.setattr("identity.ldap.tasks.enqueue_ldap_sync", lambda: calls.append(1))
+        monkeypatch.setattr("ldap.tasks.enqueue_ldap_sync", lambda: calls.append(1))
 
         user.nickname = "新昵称"
         with django_capture_on_commit_callbacks(execute=True):

@@ -47,22 +47,6 @@
       ],
       "note": "关闭后定时报表周期任务与 ws/screen、ws/dashboard 推送通道一并停止",
       "owner": "dataset",
-      "frontend": {
-        "views": [
-          "analysis/**",
-          "dashboard/**"
-        ],
-        "api": [
-          "dataset/analysis.ts",
-          "dataset/datasets.ts"
-        ],
-        "i18n": [
-          "dashboard",
-          "dataDataset",
-          "dataScreen",
-          "dataReport"
-        ]
-      },
       "impactTables": [
         "dataset",
         "dashboard",
@@ -94,15 +78,6 @@
       "ws": [],
       "note": "",
       "owner": "dataset",
-      "frontend": {
-        "views": [
-          "form/**"
-        ],
-        "api": [
-          "dataset/dform.ts"
-        ],
-        "i18n": []
-      },
       "impactTables": [
         "form"
       ]
@@ -122,7 +97,7 @@
     "mode": "bundled",
     "i18n": "",
     "contributions": "",
-    "extensions": ""
+    "extensions": "dataset"
   },
   "seeds": [
     "seeds"

@@ -295,19 +295,19 @@ save_package_setting(schema, "FILE_STORAGE_BACKEND", "s3")  # 按 Schema 校验�
 `minimum`/`maximum`（integer/number）、`minLength`/`maxLength`/`pattern`（string），解析期校验声明与默认值、
 运行期保存/读取同口径校验；存量扁平键用 `dottedKey` 声明规范点分名（任一名读写同一存储键，写一处）。
 
-**官方包全量覆盖**：8 个声明了 `config_keys` 的官方包均已提供 `settings.schema.json`（**合计 68 键**），并在
+**官方包全量覆盖**：9 个声明了 `config_keys` 的官方包均已提供 `settings.schema.json`（**合计 68 键**），并在
 `xadmin.json` 的 `backend.settingsSchema` 声明——`file`（22 键，`core_file`）、`identity`
 （11 键，`core_auth` / `core_open_credential` / `scim`）、`approval`（10 键，`approval` /
-`approval_flow`）、`system`（9 键，`core_config` / `ops` / `search`）、`task`（7 键，
-`task_center`）、`audit`（4 键，`core_log`）、`message`（3 键，`chat`）、`settings`（2 键，
-包未声明模块故 `module` 留空）。默认值与 `Config.defaults`（`WEB_SITE_CONFIG` 取
+`approval_flow`）、`system`（5 键，`core_config` / `search`）、`ops_monitor`（4 键，`ops`）、
+`task`（7 键，`task_center`）、`audit`（4 键，`core_log`）、`message`（3 键，`chat`）、
+`settings`（2 键，包未声明模块故 `module` 留空）。默认值与 `Config.defaults`（`WEB_SITE_CONFIG` 取
 `settings/seeds/systemconfig.json` 种子默认对象）一致，`secret` 与 `SENSITIVE_SETTING_KEYS`
 严格一致，所有键均经 `SysConfig` 缓存 / 存储委托指纹动态生效故 `requiresRestart: false`，
 `env` 为同名环境变量兜底（`WEB_SITE_CONFIG` 无 `SysConfig` property，不设 `env`）。
-其余 10 个官方包（`ai` / `captcha` / `dataset` / `demo` / `demo_seed` / `devtools` /
-`integrations` / `mfa` / `notifications` / `open_platform`）在 `seeds/manifest.json` 未声明
-`config_keys`，不提供 Schema；其配置仍走既有 `Setting` / `SysConfig` 机制（豁免清单见守护
-测试 `tests/unit/common/test_package_settings_schema_official.py`）。
+其余 13 个官方包（`ai` / `captcha` / `datamask` / `dataset` / `demo` / `demo_seed` / `devtools` /
+`integrations` / `ldap` / `mfa` / `notifications` / `open_platform` / `plugin_market`）在
+`seeds/manifest.json` 未声明 `config_keys`，不提供 Schema；其配置仍走既有 `Setting` / `SysConfig`
+机制（豁免清单见守护测试 `tests/unit/common/test_package_settings_schema_official.py`）。
 
 **键命名与存量兼容**：存量配置键（如 `FILE_UPLOAD_SIZE`）不重命名、不迁移数据库行，Schema
 直接以原键映射；新增配置键按 `<package>.<module>.<key>` 点分命名，落地到既有存储键时用
@@ -325,13 +325,20 @@ save_package_setting(schema, "FILE_STORAGE_BACKEND", "s3")  # 按 Schema 校验�
 
 - **包级 `frontend`**：`package` 可选（npm 包名声明，当前无消费方，官方包均省略）、
   `mode`（`bundled`）、`i18n`（兼容单命名空间第三方包，官方多模块包留空）、`contributions`
-  与 `extensions`（内置包均为空，保留字段供后续独立贡献清单/扩展包使用）。
+  与 `extensions`。已迁移源码插件的官方包（`ai` / `approval` / `message` / `dataset` /
+  `open_platform` / `plugin_market` / `ldap` / `ops_monitor` / `datamask`）声明 `extensions=<ext>`，
+  前端主副本位于 `xadmin-client/src/extensions/<ext>/`，菜单种子 `component` 使用
+  `extensions/<ext>/<inner>` 且由深检/对账强制与声明一致；其余官方包 `extensions` 为空。
+  剩余宿主模块归属仅 `demo` / `devtools` / `task_center`（`i18n` 命名空间 7 个）。`ldap` /
+  `ops_monitor` / `datamask` 的模型、迁移与种子也已全部归源码插件包；核心只保留
+  `identity` 绑定判定 helper、`audit` 脱敏纯函数与契约消费面（ADR-113）。
 - **模块级 `modules[].labelKey` / `impactTables`**（可选）：模块名词条键缺省 `modules.<id>.label`；影响面表名特征缺省回退内置清单。
 - **模块级 `modules[].frontend`**（可选，缺省为空）：`views` / `api` 为相对宿主 `src/views` /
   `src/api` 的归属 glob 数组，`i18n` 为该模块独占的顶层词条命名空间数组（对应
   `src/modules/<id>/locales/*.yaml`）。字段解析/校验在 `common/core/package/frontend.py`：
   非法 glob 报 `XADM-PKG-105`，非法或重复命名空间报 `XADM-PKG-103`；序列化仅在非空时输出
-  `frontend` 键，未声明时保持旧清单往返兼容。
+  `frontend` 键，未声明时保持旧清单往返兼容。已迁移源码插件的官方模块不再声明 `frontend`，
+  仅剩宿主内建/标准模块保留该声明供前端构建期裁剪。
 - **派生方式**：`xadmin-client` 执行 `pnpm sync:module-manifest`（内部调用
   `scripts/check-module-manifest.mjs --write`）读取服务端官方清单，生成
   `src/modules/manifest.json`（`modules` 按 id 排序，`ownership.views/api/i18n` 取各模块
@@ -342,5 +349,8 @@ save_package_setting(schema, "FILE_STORAGE_BACKEND", "s3")  # 按 Schema 校验�
   增加前端包名与加载模式行；`xadmin package validate --json` 校验全部官方包（0 问题）。
 - 守护测试：后端 `tests/unit/common/test_package_manifest.py` / `test_package_official.py`
   （含与前端清单的跨仓一致性断言，缺兄弟仓跳过），前端 `build/moduleManifestGate.spec.ts`。
-- 说明：前端模块清单单源只覆盖模块声明与源码归属/i18n 命名空间归属；宿主共享菜单、路由与
-  权限点仍以后端菜单种子为真源，二者边界不变。
+- 说明：前端模块清单单源覆盖模块声明与剩余宿主页面/API/词条归属；已迁移源码插件的官方功能
+  由包级 `frontend.extensions` 描述并对账到 `src/extensions/<ext>/`，宿主共享菜单、路由与
+  权限点仍以后端菜单种子为真源，二者边界不变。后端深检 `XADM-PKG-504` 会校验声明了
+  `frontend.extensions` 的包，其页面菜单 `component` 必须落在 `extensions/<ext>/` 下且命中
+  对应扩展文件（迁移说明见 [minimal-source-and-source-plugins.md](../guide/minimal-source-and-source-plugins.md)）。

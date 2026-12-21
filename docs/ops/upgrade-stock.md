@@ -46,10 +46,14 @@
 
 ### 2.1 5.0.0 ~ 5.1.1 存量库 → 下一版本（原地升级）
 
+> **6.0.0 大版本说明（ADR-113）**：`ldap` / `ops_monitor` / `datamask` 的模型与表已归源码插件包
+> （`ldap_ldapuserbinding` / `ops_monitor_monitor*` / `datamask_datamaskrule`），6.0 不兼容旧表名 /
+> 旧数据；5.x 存量库请按全新安装处理。下方 5.1.x 原地对齐段落为 6.0.0 之前的历史口径，仅作追溯。
+>
 > **6.0.0 迁移基线重建后的 5.1.x 库（`v5.1.0` / `v5.1.1`）**：游离记录同样来自当前链内的 app
 > （如 `devtools` 待应用、`ai.0003` / `approval.0003` / `identity` 增量等不再存在的旧名），
 > `upgrade_check` 判 **`legacy-inplace-capable`**，走同一个 `legacy_align` 原地对齐链路补齐 6.0.0
-> 新增结构（`devtools` 控制面 9 张表、`identity_ldapuserbinding.disabled_by_sync/deleted_by_sync`、
+> 新增结构（`devtools` 控制面 9 张表、`ldap_ldapuserbinding.disabled_by_sync/deleted_by_sync`、
 > `file_uploadfile.content_hash` 等，规模以预演报告为准）并重写账本。`v5.1.1` 结构样本库实测：
 > 预演可对齐（补列 3 / 新建 11 / 阻断 0）→ `legacy_align --apply` → 复检 `upgrade_check=up-to-date`。
 

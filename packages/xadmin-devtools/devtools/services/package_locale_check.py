@@ -216,21 +216,23 @@ def _iter_import_specs(source: str) -> list[tuple[str, int]]:
     return [(spec, line) for (line, spec), _pos in sorted(found.items(), key=lambda item: item[1])]
 
 
-def _forbidden_specifier(spec: str, *, file: Path, allowed_root: Path) -> str | None:
-    """判断前端导入说明符是否越界；允许外部包（vue / element-plus / @xadmin-io/sdk 等）。"""
+def _forbidden_specifier(spec: str, *, file: Path, allowed_root: Path, allow_host: bool = False) -> str | None:
+    """判断前端导入说明符是否越界；``allow_host`` 时允许宿主内部路径（官方 bundled 源码插件）。"""
 
-    if spec.startswith("@/"):
-        if spec == "@/sdk" or spec.startswith("@/sdk/"):
-            return None
-        return "宿主内部路径 @/（仅允许 @/sdk/）"
-    if spec.startswith("@build/"):
-        return "宿主构建期别名 @build/"
     if spec.startswith("."):
         resolved = (file.parent / spec).resolve()
         base = allowed_root.resolve()
         if resolved != base and base not in resolved.parents:
             return f"相对路径越界（{spec} 逃出扩展目录）"
         return None
+    if allow_host:
+        return None
+    if spec.startswith("@/"):
+        if spec == "@/sdk" or spec.startswith("@/sdk/"):
+            return None
+        return "宿主内部路径 @/（仅允许 @/sdk/）"
+    if spec.startswith("@build/"):
+        return "宿主构建期别名 @build/"
     cleaned = spec.split("?", 1)[0].split("#", 1)[0]
     head = cleaned.split("/", 1)[0].split(".", 1)[0]
     if head in _HOST_MODULE_ROOTS:
@@ -242,6 +244,7 @@ def check_frontend_boundaries(manifest: PackageManifest) -> list[Problem]:
     """扫描前端扩展源码与 ``frontend/`` 构建产物的导入边界（问题码 503）。"""
 
     problems: list[Problem] = []
+    allow_host = manifest.kind == "official" and manifest.frontend.mode == "bundled"
     for scan_root in _frontend_scan_roots(manifest):
         for path in sorted(scan_root.rglob("*")):
             if not path.is_file() or path.suffix.lower() not in _FRONTEND_SOURCE_SUFFIXES:
@@ -254,7 +257,7 @@ def check_frontend_boundaries(manifest: PackageManifest) -> list[Problem]:
                 continue
             allowed_root = _extension_allowed_root(path, scan_root)
             for spec, line in _iter_import_specs(source):
-                reason = _forbidden_specifier(spec, file=path, allowed_root=allowed_root)
+                reason = _forbidden_specifier(spec, file=path, allowed_root=allowed_root, allow_host=allow_host)
                 if reason is None:
                     continue
                 message = f"前端导入边界违规：{reason}（第 {line} 行）"
@@ -334,8 +337,18 @@ def _extension_entry_source(path: Path, data: dict[str, Any]) -> str:
     return "\n".join(chunks)
 
 
+def _record_extension_sources(found: dict[str, set[str]], name: str, directory: Path) -> None:
+    """登记扩展目录内源码文件的 stem 与相对无后缀路径（支持单页 index.vue 与嵌套页面）。"""
+
+    keys = found.setdefault(name, set())
+    for path in directory.rglob("*"):
+        if path.is_file() and path.suffix.lower() in _FRONTEND_SOURCE_SUFFIXES:
+            keys.add(path.stem)
+            keys.add(path.relative_to(directory).with_suffix("").as_posix())
+
+
 def _bundled_extension_dirs(manifest: PackageManifest) -> dict[str, set[str]]:
-    """包内 bundled 前端扩展目录：目录名 → 源码文件 stem 集合（含宿主前端仓扩展目录）。"""
+    """包内 bundled 前端扩展目录：目录名 → 源码文件 stem / 相对路径集合（含宿主前端仓扩展目录）。"""
 
     found: dict[str, set[str]] = {}
     for root in _frontend_roots(manifest):
@@ -350,15 +363,14 @@ def _bundled_extension_dirs(manifest: PackageManifest) -> dict[str, set[str]]:
             for child in sorted(extensions_dir.iterdir()):
                 if not child.is_dir() or child.name.startswith("."):
                     continue
-                stems = found.setdefault(child.name, set())
-                for path in child.rglob("*"):
-                    if path.is_file() and path.suffix.lower() in _FRONTEND_SOURCE_SUFFIXES:
-                        stems.add(path.stem)
+                _record_extension_sources(found, child.name, child)
+        if manifest.frontend.mode == "bundled" and frontend.is_dir():
+            has_nested = any(path.is_dir() for path in frontend.rglob("extensions"))
+            if not has_nested and not (frontend / "xadmin.extension.json").is_file():
+                name = manifest.frontend.extensions.strip() or frontend.name
+                _record_extension_sources(found, name, frontend)
     for host_dir in host_extension_dirs(manifest.frontend.extensions):
-        stems = found.setdefault(host_dir.name, set())
-        for path in host_dir.rglob("*"):
-            if path.is_file() and path.suffix.lower() in _FRONTEND_SOURCE_SUFFIXES:
-                stems.add(path.stem)
+        _record_extension_sources(found, host_dir.name, host_dir)
     return found
 
 
@@ -424,6 +436,12 @@ def _check_menu_frontend(
     has_frontend = bool(runtime or bundled)
     for name, component, path in facts["components"]:
         if not component.startswith("extensions/"):
+            if declared:
+                message = (
+                    f"菜单 {name} 的 component {component} 未使用清单声明的扩展前缀 "
+                    f"extensions/{declared}/（源码插件页面应位于对应前端扩展目录）"
+                )
+                problems.append(_code_problem(RECONCILE_CODE, message, manifest, path))
             continue
         parts = component.split("/")
         if len(parts) < 2 or not parts[1]:
@@ -442,8 +460,9 @@ def _check_menu_frontend(
             continue
         if ext_dir in bundled:
             remainder = parts[2:]
-            if remainder and remainder[0] not in bundled[ext_dir]:
-                message = f"菜单 {name} 的 component {component} 在扩展目录 {ext_dir} 中缺少页面文件 {remainder[0]}.*"
+            relative = "/".join(remainder)
+            if remainder and relative not in bundled[ext_dir] and remainder[-1] not in bundled[ext_dir]:
+                message = f"菜单 {name} 的 component {component} 在扩展目录 {ext_dir} 中缺少页面文件 {relative}.*"
                 problems.append(_code_problem(RECONCILE_CODE, message, manifest, path))
             continue
         message = f"菜单 {name} 的 component {component} 找不到对应的前端扩展 {ext_dir}"

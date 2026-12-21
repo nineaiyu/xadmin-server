@@ -472,6 +472,47 @@ def test_reconciliation_clean_fullstack_runtime_layout_passes(tmp_path):
     assert check_package_deep(loaded, platform_menus=set()) == []
 
 
+def test_reconciliation_reports_menu_component_outside_declared_extension(tmp_path):
+    manifest = {
+        **BASE_MANIFEST,
+        "seeds": ["seeds"],
+        "modules": [{"id": "acme_deep", "menus": ["AcmeDeep"]}],
+        "frontend": {"mode": "bundled", "extensions": "deep-ext"},
+    }
+    files = {
+        "seeds/menu.json": [
+            {
+                "model": "system.menu",
+                "pk": "menu-1",
+                "fields": {
+                    "menu_type": 1,
+                    "name": "AcmeDeep",
+                    "path": "/acme-deep/index",
+                    "component": "system/legacy/index",
+                },
+            },
+            {
+                "model": "system.menu",
+                "pk": "perm-1",
+                "fields": {
+                    "menu_type": 2,
+                    "name": "list:AcmeDeep",
+                    "path": "api/acme_deep/note$",
+                    "method": "GET",
+                    "parent": "menu-1",
+                },
+            },
+        ],
+        "frontend/index.vue": "<template><div /></template>\n",
+    }
+    root = _make_package(tmp_path, manifest=manifest, files=files)
+    problems = check_reconciliation(_load_manifest(root))
+    messages = " ".join(problem.message for problem in problems)
+    assert any(problem.code == RECONCILE_CODE for problem in problems)
+    assert "未使用清单声明的扩展前缀 extensions/deep-ext/" in messages
+    assert "system/legacy/index" in messages
+
+
 def test_reconciliation_reports_menu_pages_permission_and_manifest_mismatch(tmp_path):
     manifest = {
         **BASE_MANIFEST,

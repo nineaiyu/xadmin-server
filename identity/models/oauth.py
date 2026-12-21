@@ -54,6 +54,6 @@ class UserOAuthBinding(DbAuditModel):
             queryset = queryset.exclude(pk=exclude_pk)
         if user.has_usable_password() or queryset.exists():
             return True
-        from identity.models.ldap import LdapUserBinding
+        from identity.utils.ldap_binding import user_has_ldap_binding
 
-        return bool(LdapUserBinding.objects.filter(user=user).exists())
+        return user_has_ldap_binding(user)

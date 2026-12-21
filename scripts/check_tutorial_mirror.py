@@ -101,6 +101,11 @@ TOOL_PARAMS = {
     "--isolated-db",
     "--container",
     "--policy",
+    # xadmin plugin 子命令参数由 services/xadmin_cli/plugin_cli.py 注册（不在 management/commands 扫描面）
+    "--server-dir",
+    "--client-dir",
+    "--ref",
+    "--restart",
     # @xadmin-io/sdk 发布脚本参数（scripts/publish-sdk.mjs，非 Django 命令）
     "--publish",
     "--registry",

@@ -99,6 +99,41 @@ def test_dry_run_json_is_machine_readable(package_dir, patched):
     assert "[xadmin package install]" in stderr
 
 
+def test_json_mode_routes_call_command_output_to_stderr(package_dir, config_file, monkeypatch):
+    monkeypatch.setattr(install_module, "find_config", lambda: config_file)
+    monkeypatch.setattr(install_module, "missing_installed_apps", lambda apps: [])
+
+    def noisy_call_command(name, *args, **kwargs):
+        stream = kwargs["stdout"]
+        stream.write(f"human output: {name}\n")
+
+    monkeypatch.setattr(install_module, "call_command", noisy_call_command)
+    code, stdout, stderr = _run("package", "install", str(package_dir), "--no-install", "--json")
+
+    assert code == 0
+    payload = json.loads(stdout)
+    assert payload["ok"] is True
+    assert "human output: migrate" in stderr
+    assert "human output: migrate" not in stdout
+
+
+def test_app_without_migrations_is_skipped(tmp_path, monkeypatch):
+    from django.apps import apps as django_apps
+
+    from devtools.services.xadmin_cli.package_install_runtime import app_has_no_migrations
+
+    class _FakeAppConfig:
+        path = str(tmp_path)
+
+    monkeypatch.setitem(django_apps.app_configs, "probe_no_migrations", _FakeAppConfig())
+    assert app_has_no_migrations("probe_no_migrations") is True
+    (tmp_path / "migrations").mkdir()
+    (tmp_path / "migrations" / "__init__.py").write_text("", encoding="utf-8")
+    assert app_has_no_migrations("probe_no_migrations") is True
+    (tmp_path / "migrations" / "0001_initial.py").write_text("", encoding="utf-8")
+    assert app_has_no_migrations("probe_no_migrations") is False
+
+
 def test_unreadable_manifest_reports_101(package_dir):
     (package_dir / "xadmin.json").write_text("{not json", encoding="utf-8")
     code, _stdout, stderr = _run("package", "install", str(package_dir))

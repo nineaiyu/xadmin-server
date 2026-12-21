@@ -145,6 +145,9 @@ def auto_clean_monitor_logs() -> Any:
     from common import contracts
     from common.core.config import SysConfig
 
+    if contracts.disabled_provider_package("Monitor") is not None:
+        logger.info("ops_monitor package disabled; skip monitor cleanup")
+        return 0
     Monitor, MonitorAlert = contracts.Monitor, contracts.MonitorAlert
     retention_days = SysConfig.MONITOR_RETENTION_DAYS
     if retention_days <= 0:

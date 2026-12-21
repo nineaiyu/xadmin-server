@@ -46,10 +46,14 @@ TABLE_HINTS = (
     "global_search",
     "search",
     "scim",
-    "ldap",
+    "ldap_ldapuserbinding",
     "plugin_market_source",
     "plugin_market_entry",
     "plugin_market_review",
+    "ops_monitor_monitor",
+    "ops_monitor_monitoralert",
+    "datamask_datamaskrule",
+    "datamask_datamaskrule_roles",
 )
 
 

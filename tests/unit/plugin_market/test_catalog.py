@@ -341,7 +341,7 @@ class TestCatalogQuery:
         assert exc.value.code == "XADM-PKG-441"
 
     def test_builtin_projection_and_mixed_origin(self, dataset):
-        builtin = list_catalog(origin="builtin")
+        builtin = list_catalog(origin="builtin", page_size=100)
         assert builtin["total"] > 0
         assert builtin["total"] == len(builtin["items"])
         ids = {item["id"] for item in builtin["items"]}

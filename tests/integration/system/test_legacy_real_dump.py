@@ -51,7 +51,7 @@ RENAMES = {
     "system_uploadfile": "file_uploadfile",
     "system_operationlog": "audit_operationlog",
     "system_userloginlog": "audit_userloginlog",
-    "common_monitor": "system_monitor",
+    "common_monitor": "ops_monitor_monitor",
     "system_userrole_menu": "identity_userrole_menu",
     "system_userinfo_roles": "identity_userinfo_roles",
     "system_deptinfo_roles": "identity_deptinfo_roles",
@@ -69,7 +69,7 @@ LABEL_MOVES = {
     "system.uploadfile": "file.uploadfile",
     "system.operationlog": "audit.operationlog",
     "system.userloginlog": "audit.userloginlog",
-    "common.monitor": "system.monitor",
+    "common.monitor": "ops_monitor.monitor",
 }
 
 FINGERPRINTS = {

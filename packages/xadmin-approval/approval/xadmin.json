@@ -45,21 +45,6 @@
       "ws": [],
       "note": "关闭后 APPROVAL_REQUIRED_PATHS 拦截整体失效（无审批单可落）",
       "owner": "approval",
-      "frontend": {
-        "views": [
-          "approval/index.vue",
-          "approval/rule/**",
-          "approval/components/**",
-          "approval/utils/**"
-        ],
-        "api": [
-          "approval/approvalRule.ts"
-        ],
-        "i18n": [
-          "approval",
-          "approvalRule"
-        ]
-      },
       "impactTables": [
         "approval"
       ]
@@ -91,24 +76,6 @@
       "ws": [],
       "note": "",
       "owner": "approval",
-      "frontend": {
-        "views": [
-          "approval/flow/**",
-          "approval/instance/**",
-          "approval/delegation/**",
-          "approval/leave/**"
-        ],
-        "api": [
-          "approval/approvalDelegation.ts",
-          "approval/leave.ts"
-        ],
-        "i18n": [
-          "approvalDiscussion",
-          "systemApprovalFlow",
-          "systemApprovalDelegation",
-          "leaveApply"
-        ]
-      },
       "impactTables": [
         "leave"
       ]
@@ -129,7 +96,7 @@
     "mode": "bundled",
     "i18n": "",
     "contributions": "",
-    "extensions": ""
+    "extensions": "approval"
   },
   "seeds": [
     "seeds"

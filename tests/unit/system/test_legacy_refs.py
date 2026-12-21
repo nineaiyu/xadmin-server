@@ -124,6 +124,6 @@ class TestStoredRefRegistry:
         assert {
             "system_modellabelfield.name",
             "system_datapermission.rules",
-            "audit_datamaskrule.model",
+            "datamask_datamaskrule.model",
             "task_importtemplate.model",
         } <= keys

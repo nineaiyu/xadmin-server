@@ -49,6 +49,9 @@ class BaseTerminal:
             return "127.0.0.1"
 
     def start_heartbeat_thread(self) -> None:
+        if contracts.disabled_provider_package("MonitorSerializer") is not None:
+            logger.info("ops_monitor package disabled; skip heartbeat thread")
+            return
         print(f"- Start heartbeat thread => ({self.name})")
         t = threading.Thread(target=self.start_heartbeat, daemon=True)
         t.start()

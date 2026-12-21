@@ -53,7 +53,7 @@ class TestEvaluateLedger:
         assert evaluate_ledger(_ledger(unknown_orphan=["legacy_app.0001_initial"])) == "unsupported"
 
     def test_schema_drift_blocks_reconcile(self):
-        ledger = _ledger(legacy_orphan=["system.0002_monitor_monitoralert"], missing_tables=["system_monitor"])
+        ledger = _ledger(legacy_orphan=["system.0002_monitor_monitoralert"], missing_tables=["ops_monitor_monitor"])
         assert evaluate_ledger(ledger) == "unsupported"
 
     def test_pre_split_database_is_unsupported(self):

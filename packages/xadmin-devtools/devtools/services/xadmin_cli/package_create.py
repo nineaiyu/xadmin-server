@@ -97,7 +97,7 @@ def _failure(
 
 
 def _resolve_template_frontend(options: dict[str, Any], template: str) -> tuple[Path | None, bool, str | None]:
-    """按模板解析前端仓根与告警：backend/adapter 强制无前端；widget 缺失即报错。"""
+    """按模板解析前端仓根与告警：backend/adapter 强制无前端；widget 缺失即报错；fullstack 前端随包内 ``frontend/``。"""
 
     if template in ("backend", "adapter"):
         return None, False, None
@@ -114,10 +114,8 @@ def _resolve_template_frontend(options: dict[str, Any], template: str) -> tuple[
         return root, True, None
     if options.get("no_frontend"):
         return None, False, None
-    root = resolve_frontend_root(str(options.get("frontend_root") or ""))
-    if root is None:
-        return None, False, WARNING_MISSING_FRONTEND
-    return root, True, None
+    # 默认 / fullstack：前端源码随插件包内 `frontend/` 分发，不再要求或写入宿主前端仓根。
+    return None, True, None
 
 
 def _build_request(options: dict[str, Any], names: PluginNames) -> tuple[ScaffoldRequest, str | None]:
@@ -210,14 +208,18 @@ def _next_steps_lines(request: ScaffoldRequest) -> list[str]:
         return lines
     lines = [
         "下一步：",
-        f"  1. 落库：python manage.py xadmin package install {request.package_root}"
+        f"  1. 安装到项目（推荐）：python manage.py xadmin plugin install {request.package_root} "
+        "--server-dir . --client-dir ../xadmin-client",
+        "     （后端复制到 plugins/、前端 frontend/ 复制到 client/src/extensions/，"
+        "安装依赖 → 注册 → migrate → load_init_json + 权限缺口扫描 → doctor）",
+        f"  2. 仅后端落库：python manage.py xadmin package install {request.package_root}"
         "（校验 → 可编辑安装 → 写 XADMIN_APPS → migrate → load_init_json + 权限缺口扫描 → doctor）",
-        "  2. 首次安装：app 写入 XADMIN_APPS 后若当前进程尚未装配，命令会自动子进程续跑；"
+        "  3. 首次安装：app 写入 XADMIN_APPS 后若当前进程尚未装配，命令会自动子进程续跑；"
         "若输出 pending-restart，请重启进程后重跑同一条命令。",
-        "  3. 重启进程（若安装未自动完成重启）：docker restart xadmin-server xadmin-celery-worker xadmin-celery-heavy",
+        "  4. 重启进程（若安装未自动完成重启）：docker restart xadmin-server xadmin-celery-worker xadmin-celery-heavy",
     ]
     if request.with_frontend:
-        lines.append("  4. 前端联调：cd xadmin-client && pnpm dev")
+        lines.append("  5. 前端联调：cd xadmin-client && pnpm dev")
     if request.template in ("backend", "fullstack"):
         lines.append(
             f"  另（runtime 通道）：python manage.py xadmin dev {request.package_root} --once --json；"

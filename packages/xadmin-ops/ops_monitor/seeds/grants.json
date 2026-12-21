@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "roles": {
+    "admin": [
+      "SystemMonitor",
+      "celeryInfo:SystemMonitor",
+      "events:SystemMonitor",
+      "export:SystemMonitor",
+      "history:SystemMonitor",
+      "list:SystemMonitor",
+      "redisInfo:SystemMonitor",
+      "services:SystemMonitor",
+      "slowList:SystemMonitor",
+      "taskHealth:SystemMonitor",
+      "thresholds:SystemMonitor",
+      "updateThresholds:SystemMonitor"
+    ]
+  }
+}

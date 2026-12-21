@@ -60,6 +60,9 @@ WORKSPACE_MEMBERS = {
     "xadmin-integrations": "packages/xadmin-integrations",
     "xadmin-demo-seed": "packages/xadmin-demo-seed",
     "xadmin-market": "packages/xadmin-market",
+    "xadmin-ldap": "packages/xadmin-ldap",
+    "xadmin-ops": "packages/xadmin-ops",
+    "xadmin-datamask": "packages/xadmin-datamask",
 }
 #: 不随宿主根项目安装的工作区成员（分发元包等）：仍守护锁 / 元数据 / 依赖，但不进根 dependencies。
 ROOT_INSTALL_EXEMPT_MEMBERS = {
@@ -86,6 +89,9 @@ EXPECTED_WHEEL_PACKAGES = {
     "xadmin-integrations": ["integrations"],
     "xadmin-demo-seed": ["demo_seed"],
     "xadmin-market": ["plugin_market"],
+    "xadmin-ldap": ["ldap"],
+    "xadmin-ops": ["ops_monitor"],
+    "xadmin-datamask": ["datamask"],
 }
 
 

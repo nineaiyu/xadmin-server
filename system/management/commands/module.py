@@ -285,6 +285,8 @@ class Command(BaseCommand):
 
         前端组件按「菜单 component 子串」解析（与 src/router/utils.ts 的匹配口径一致），
         因此在 client 仓库里搜含该子串的文件即可列出待删页面与其 api 兄弟文件。
+        扩展组件 ``extensions/<ext>/<inner>`` 同时按去掉扩展前缀的 ``<inner>`` 子串匹配，
+        以命中 ``src/extensions/<ext>/<inner>`` 页面与其 api 兄弟文件。
 
         词条清单只依赖种子（menu/menumeta），单仓检出（无前端兄弟仓）时照常给出；
         文件清单需要前端目录树，缺失时为空（不报错）。
@@ -310,7 +312,12 @@ class Command(BaseCommand):
                 continue
             fields = row["fields"]
             if fields.get("component"):
-                components.add(str(fields["component"]))
+                component = str(fields["component"])
+                components.add(component)
+                # 扩展组件 extensions/<ext>/<inner>：前缀对匹配透明，按 <inner> 命中扩展目录
+                parts = component.split("/", 2)
+                if parts[0] == "extensions" and len(parts) == 3 and parts[2]:
+                    components.add(parts[2])
             title = str(metas.get(fields.get("meta"), {}).get("title") or "")
             if title and title.isascii() and "." in title and " " not in title:
                 locale_keys.add(title)

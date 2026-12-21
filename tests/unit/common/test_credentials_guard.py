@@ -30,12 +30,16 @@ pytestmark = pytest.mark.django_db
 
 SERVER_ROOT = pathlib.Path(__file__).resolve().parents[3]
 SERIALIZER_DIR = SERVER_ROOT / "settings" / "serializers"
+SERIALIZER_FILES = (
+    *sorted(SERIALIZER_DIR.glob("*.py")),
+    SERVER_ROOT / "packages" / "xadmin-ldap" / "ldap" / "serializers.py",
+)
 
 
 def _write_only_keys() -> dict:
-    """AST 扫描 settings/serializers/*.py：字段名 → 声明 write_only=True 的键。"""
+    """AST 扫描配置序列化器：字段名 → 声明 write_only=True 的键。"""
     keys = {}
-    for path in SERIALIZER_DIR.glob("*.py"):
+    for path in SERIALIZER_FILES:
         tree = ast.parse(path.read_text(encoding="utf-8"))
         for node in ast.walk(tree):
             if not (isinstance(node, ast.Assign) and isinstance(node.value, ast.Call)):

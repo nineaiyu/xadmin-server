@@ -189,24 +189,6 @@ class Migration(migrations.Migration):
             },
         ),
         migrations.CreateModel(
-            name="LdapUserBinding",
-            fields=[
-                ("id", models.BigAutoField(auto_created=True, primary_key=True, serialize=False, verbose_name="ID")),
-                ("created_time", models.DateTimeField(auto_now_add=True, null=True, verbose_name="Created time")),
-                ("updated_time", models.DateTimeField(auto_now=True, null=True, verbose_name="Updated time")),
-                ("description", models.CharField(blank=True, max_length=256, null=True, verbose_name="Description")),
-                ("dn", models.CharField(db_index=True, max_length=512, unique=True, verbose_name="Distinguished name")),
-                ("synced_at", models.DateTimeField(blank=True, null=True, verbose_name="Last synced at")),
-                ("disabled_by_sync", models.BooleanField(default=False, verbose_name="Disabled by sync")),
-                ("deleted_by_sync", models.BooleanField(default=False, verbose_name="Deleted by sync")),
-            ],
-            options={
-                "verbose_name": "LDAP binding",
-                "verbose_name_plural": "LDAP bindings",
-                "ordering": ["-created_time"],
-            },
-        ),
-        migrations.CreateModel(
             name="LoginAccessPolicy",
             fields=[
                 ("created_time", models.DateTimeField(auto_now_add=True, null=True, verbose_name="Created time")),

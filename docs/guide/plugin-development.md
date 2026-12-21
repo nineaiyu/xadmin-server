@@ -307,7 +307,7 @@ class YourAnonymousAPIView(GenericAPIView):
 
 ### 4.3 配置 Schema（settings.schema.json）
 
-插件用宿主 `SystemConfig`/`SysConfig` 配置键时，可在清单 `backend.settingsSchema` 声明包根 `settings.schema.json`（`version: 1`，`entries` 描述 `key`/`type`/`default`/`enum`/`secret`/`requiresRestart`/`env`/`module`/`configKey`），`xadmin package validate` 安装 / 升级前校验声明项与种子 `config_keys`（或内核 settings 契约）一致；`xadmin package show <id> --json` 与 `xadmin package settings [<id>] [--json]` 透出 Schema 摘要与键映射诊断。运行期 `common.core.package.get_package_setting(schema, key)`（或 `system.contracts.read_package_setting`）读 typed 值、`system.contracts.save_package_setting` 按 Schema 校验写入，复用 `SysConfig` 缓存与敏感键加密 / 掩码；存量键不重命名、不迁移，新增键按 `<package>.<module>.<key>` 命名（`configKey` 可别名存量键）。8 个声明 `config_keys` 的官方包已全量覆盖（68 键），约束见 [内核包文档 §五](../architecture/kernel-package.md)。
+插件用宿主 `SystemConfig`/`SysConfig` 配置键时，可在清单 `backend.settingsSchema` 声明包根 `settings.schema.json`（`version: 1`，`entries` 描述 `key`/`type`/`default`/`enum`/`secret`/`requiresRestart`/`env`/`module`/`configKey`），`xadmin package validate` 安装 / 升级前校验声明项与种子 `config_keys`（或内核 settings 契约）一致；`xadmin package show <id> --json` 与 `xadmin package settings [<id>] [--json]` 透出 Schema 摘要与键映射诊断。运行期 `common.core.package.get_package_setting(schema, key)`（或 `system.contracts.read_package_setting`）读 typed 值、`system.contracts.save_package_setting` 按 Schema 校验写入，复用 `SysConfig` 缓存与敏感键加密 / 掩码；存量键不重命名、不迁移，新增键按 `<package>.<module>.<key>` 命名（`configKey` 可别名存量键）。9 个声明 `config_keys` 的官方包已全量覆盖（68 键），约束见 [内核包文档 §五](../architecture/kernel-package.md)。
 
 ## 五、功能模块声明与发行预设
 

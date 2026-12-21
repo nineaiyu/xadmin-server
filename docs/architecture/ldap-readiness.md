@@ -1,6 +1,6 @@
 # LDAP / AD 真实目录联调准备方案
 
-> 背景：LDAP bind 认证与目录同步已实现（`identity/ldap/`；管理页 `settings/views/ldap.py`；
+> 背景：LDAP bind 认证与目录同步已实现（`packages/xadmin-ldap/ldap/`；管理页 `packages/xadmin-ldap/ldap/views.py`；
 > 周期任务 `sync_ldap_directory_job`，每小时 :17 由 `LDAP_SYNC_ENABLED` 控制启停）。
 > 本方案列出接入真实 LDAP/AD 前的准备清单与验收口径——**联调本身需外部目录环境与
 > 只读服务账号，另行排期**（P3 联调清单化，触发条件登记于 docs/plans/触发制任务清单-长期.md）。
@@ -62,7 +62,7 @@
    （不写库、不改运行时配置；失败是 1002 可读文案，SDK 细节只进服务端日志）；
 3. **开登录**（可选）：`LDAP_AUTH_ENABLED` + `LDAP_AUTH_PRIORITY`（`local_first` 推荐）；
    目录不可达时本地账密照常可用；
-4. **开同步**：`LDAP_SYNC_ENABLED` 打开后，周期任务 `identity.ldap.tasks.sync_ldap_directory_job`
+4. **开同步**：`LDAP_SYNC_ENABLED` 打开后，周期任务 `ldap.tasks.sync_ldap_directory_job`
    按整点 :17 执行；缺失成员策略由 `LDAP_SYNC_MISSING_POLICY` 决定；
 5. **看同步状态**：第二个页签「同步状态」（权限位 `syncStatus:LdapServerSetting`）回显
    开关 / 调度状态（是否已注册进 beat、上次执行时间、累计次数）与最近 10 轮摘要
@@ -72,4 +72,4 @@
    结果刷新后出现在同步状态表里（eager 环境随响应直接带回摘要）。
 
 > 权限点：`retrieve` / `partialUpdate` / `create`（连接测试）/ `syncStatus` / `sync`，
-> 种子见 `settings/seeds/menu.json`（父菜单 `SettingLdap`），管理员角色授权见该应用 `grants.json`。
+> 种子见 `packages/xadmin-ldap/ldap/seeds/menu.json`（父菜单 `SettingLdap`），管理员角色授权见该应用 `grants.json`。

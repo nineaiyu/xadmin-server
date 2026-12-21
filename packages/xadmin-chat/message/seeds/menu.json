@@ -15,7 +15,7 @@
    "name": "Chat",
    "rank": 244,
    "path": "/chat/index",
-   "component": "chat/index",
+   "component": "extensions/message/chat/index",
    "is_active": true,
    "meta": "d95d4ae2-749c-4bc1-8c19-f5a1d04642f5",
    "method": null,

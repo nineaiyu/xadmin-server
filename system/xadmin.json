@@ -42,18 +42,6 @@
         "version": "1"
       },
       {
-        "name": "Monitor",
-        "version": "1"
-      },
-      {
-        "name": "MonitorAlert",
-        "version": "1"
-      },
-      {
-        "name": "MonitorSerializer",
-        "version": "1"
-      },
-      {
         "name": "sync_model_field",
         "version": "1"
       },
@@ -78,41 +66,6 @@
       "ws": [],
       "note": "",
       "owner": "system"
-    },
-    {
-      "id": "ops",
-      "name": "运维监控（主机监控/定时任务/Flower）",
-      "level": "standard",
-      "depends": [
-        "core_config",
-        "core_log",
-        "task_center"
-      ],
-      "menus": [
-        "SystemMonitor",
-        "celery"
-      ],
-      "permissions": [],
-      "routes": [
-        "^/api/system/monitor",
-        "^/api/flower/"
-      ],
-      "ws": [
-        "^/ws/system/monitor/"
-      ],
-      "note": "关闭后主机心跳采集与资源告警周期任务一并停止",
-      "owner": "system",
-      "frontend": {
-        "views": [
-          "system/monitor/**"
-        ],
-        "api": [
-          "system/monitor.ts"
-        ],
-        "i18n": [
-          "systemMonitor"
-        ]
-      }
     },
     {
       "id": "search",

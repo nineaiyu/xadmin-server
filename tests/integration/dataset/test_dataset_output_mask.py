@@ -7,7 +7,7 @@ import pytest
 from django.core.exceptions import ValidationError
 from openpyxl import load_workbook
 
-from audit.models import DataMaskRule
+from datamask.models import DataMaskRule
 from dataset.dashboard_data import build_dashboard_data_payload
 from dataset.models.dataset import Dashboard, Dataset, Report, Screen
 from dataset.screen_data import build_screen_data_payload

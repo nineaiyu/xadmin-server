@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "roles": {
+    "admin": [
+      "SettingLdap",
+      "create:LdapServerSetting",
+      "partialUpdate:LdapServerSetting",
+      "retrieve:LdapServerSetting",
+      "sync:LdapServerSetting",
+      "syncStatus:LdapServerSetting"
+    ]
+  }
+}

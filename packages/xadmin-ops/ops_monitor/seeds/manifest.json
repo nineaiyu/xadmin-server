@@ -1,0 +1,39 @@
+{
+  "version": 1,
+  "app": "ops_monitor",
+  "depends": [
+    "system",
+    "task"
+  ],
+  "url_prefixes": [
+    "api/system/monitor"
+  ],
+  "config_keys": [
+    "BACKUP_ALERT_TOKEN",
+    "MONITOR_RETENTION_DAYS",
+    "OPS_ALERT_TOKEN",
+    "SLOW_REQUEST_THRESHOLD"
+  ],
+  "dict_codes": [],
+  "files": [
+    {
+      "name": "menumeta.json",
+      "model": "system.menumeta",
+      "kind": "contract",
+      "order": 10
+    },
+    {
+      "name": "menu.json",
+      "model": "system.menu",
+      "kind": "contract",
+      "order": 20
+    },
+    {
+      "name": "fieldpermission.json",
+      "model": "system.fieldpermission",
+      "kind": "contract",
+      "order": 50
+    }
+  ],
+  "grants": "grants.json"
+}

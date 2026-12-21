@@ -2,34 +2,19 @@
   "version": 1,
   "roles": {
     "admin": [
-      "SystemDataMaskRule",
       "SystemOperationLog",
       "SystemUserLoginLog",
-      "batchDestroy:SystemDataMaskRule",
       "changeHistory:SystemDept",
       "changeHistory:SystemUser",
-      "create:SystemDataMaskRule",
-      "destroy:SystemDataMaskRule",
-      "exportAsync:SystemDataMaskRule",
       "exportAsync:SystemOperationLog",
       "exportAsync:SystemUserLoginLog",
-      "exportData:SystemDataMaskRule",
       "exportData:SystemOperationLog",
       "exportData:SystemUserLoginLog",
-      "importAsync:SystemDataMaskRule",
-      "importData:SystemDataMaskRule",
-      "importHeaders:SystemDataMaskRule",
-      "importValidate:SystemDataMaskRule",
-      "list:SystemDataMaskRule",
       "list:SystemOperationLog",
       "list:SystemUserLoginLog",
       "list:UserLoginLog",
       "logout:SystemUserLoginLog",
-      "partialUpdate:SystemDataMaskRule",
-      "preview:SystemDataMaskRule",
-      "retrieve:SystemDataMaskRule",
-      "retrieve:SystemOperationLog",
-      "update:SystemDataMaskRule"
+      "retrieve:SystemOperationLog"
     ],
     "default": [
       "list:UserLoginLog"

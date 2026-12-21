@@ -188,5 +188,5 @@ const addOrEditOptions = shallowRef<RePlusPageProps["addOrEditOptions"]>({
 | 时间字段提交空串被后端拒绝 | `time` 渲染器提交 `HH:mm:ss`；清空值需在 `beforeSubmit` 归一为 `null` |
 | 表单里想展示只读统计值 | 用 6.2 注入扩展字段（`valueType: "text"` + `renderField` 渲染 tag），随主记录提交但后端忽略只读字段 |
 | 页面只写了跨字段规则，别的必填项不再拦截 | 框架已按字段合并规则（`handle-dialog.ts::mergeFormProps`）；页面 `formProps.rules` 只需声明自己关心的字段，同名覆盖、其余保留 |
-| 复用「就地编辑」的子组件（增删行 / 改行对象）后值不回写 | 字段渲染器拿到的是转换副本，子组件的就地变更父表单看不到；包一层适配组件 `deep watch` 回写服务端载荷并在挂载时归一（见 `xadmin-client/src/views/approval/rule/components/RuleLevelsField.vue`） |
+| 复用「就地编辑」的子组件（增删行 / 改行对象）后值不回写 | 字段渲染器拿到的是转换副本，子组件的就地变更父表单看不到；包一层适配组件 `deep watch` 回写服务端载荷并在挂载时归一（见 `xadmin-client/src/extensions/approval/approval/rule/components/RuleLevelsField.vue`） |
 | LabeledChoiceField 打开即报必填 / 下拉空白 | 显式声明的 `LabeledChoiceField` 默认 `required=True`（模型有默认值时按模型语义改 `required=False`）；元数据默认值是标量而接口回读是 `{value,label}`，新建态在 `row` 解析器里补 `{ value }` |

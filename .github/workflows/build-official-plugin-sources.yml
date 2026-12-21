@@ -1,0 +1,85 @@
+name: Build official plugin sources
+
+# 批量构建全部可选官方源码插件归档（10 个），供人工下载与开发期 `xadmin plugin install` 使用。
+# 本 workflow 只上传 Actions artifact，不创建 Release、不打 tag、不上传 PyPI；
+# 包集合复用 PACKAGE_PROFILES["minimal"] 与 scripts/release_pypi_artifacts.py::PACKAGE_SPECS。
+# 本地等价命令：python scripts/build_official_plugin_sources.py --output-dir <dir> --force --json
+on:
+  workflow_dispatch:
+    inputs:
+      format:
+        description: "归档格式"
+        type: choice
+        options:
+          - zip
+          - tar.gz
+        default: zip
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build official plugin sources
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout server
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+
+      - name: Install dependencies
+        run: uv sync --locked --no-install-package mysqlclient
+
+      - name: Checkout client
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: nineaiyu/xadmin-client
+          ref: dev
+          path: xadmin-client
+
+      - name: Build all optional official source plugin archives
+        run: |
+          uv run --no-sync python scripts/build_official_plugin_sources.py \
+            --output-dir dist/official-plugin-sources \
+            --format "${{ inputs.format }}" \
+            --client-dir xadmin-client \
+            --force --json | tee dist/official-plugin-sources.json
+
+      - name: Verify index and checksums
+        # 复核 10 个归档、sha256 旁路与索引一致，防构建脚本回归
+        run: |
+          uv run --no-sync python - <<'PY'
+          import hashlib
+          import json
+          from pathlib import Path
+
+          root = Path("dist/official-plugin-sources")
+          index = json.loads((root / "index.json").read_text(encoding="utf-8"))
+          assert index["count"] == 10, index["count"]
+          assert len(index["packages"]) == 10
+          for entry in index["packages"]:
+              archive = root / entry["path"]
+              assert hashlib.sha256(archive.read_bytes()).hexdigest() == entry["sha256"], entry["dist"]
+              sidecar = root / entry["sha256_file"]
+              assert sidecar.read_text(encoding="utf-8").split()[0] == entry["sha256"], entry["dist"]
+          print(f"verified {index['count']} archives, format={index['format']}")
+          PY
+
+      - name: Upload official source plugin archives
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: official-plugin-sources-${{ inputs.format }}
+          path: |
+            dist/official-plugin-sources/
+            dist/official-plugin-sources.json
+          if-no-files-found: error
+          retention-days: 14

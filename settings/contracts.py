@@ -20,6 +20,10 @@ __all__ = [
     "RegisterBlockUtil",  # noqa: F822
     "ResetBlockUtil",  # noqa: F822
     "SendVerifyCodeBlockUtil",  # noqa: F822
+    "Setting",  # noqa: F822
+    "SettingSaveContractMixin",  # noqa: F822
+    "build_setting_effective",  # noqa: F822
+    "build_test_values",  # noqa: F822
     "check_history_password",  # noqa: F822
     "check_leak_password",  # noqa: F822
     "check_password_rules",  # noqa: F822
@@ -41,6 +45,10 @@ _LAZY_EXPORTS = {
     "RegisterBlockUtil": "settings.services",
     "ResetBlockUtil": "settings.services",
     "SendVerifyCodeBlockUtil": "settings.services",
+    "Setting": "settings.models",
+    "SettingSaveContractMixin": "settings.serializers.contract",
+    "build_setting_effective": "settings.services",
+    "build_test_values": "settings.utils.test_connection",
     "check_history_password": "settings.services",
     "check_leak_password": "settings.services",
     "check_password_rules": "settings.services",
@@ -54,7 +62,9 @@ _LAZY_EXPORTS = {
 
 if TYPE_CHECKING:
     # 静态类型面显式声明（运行期仍走 PEP 562 惰性解析，避免跨 app 循环导入）
+    from settings.models import Setting as Setting  # noqa: F401
     from settings.serializers.ai import AiAssistantSettingSerializer as AiAssistantSettingSerializer  # noqa: F401
+    from settings.serializers.contract import SettingSaveContractMixin as SettingSaveContractMixin  # noqa: F401
     from settings.services import PASSWORD_EXPIRED_MESSAGE as PASSWORD_EXPIRED_MESSAGE  # noqa: F401
     from settings.services import LoginBlockUtil as LoginBlockUtil  # noqa: F401
     from settings.services import LoginIpBlockUtil as LoginIpBlockUtil  # noqa: F401
@@ -62,6 +72,7 @@ if TYPE_CHECKING:
     from settings.services import RegisterBlockUtil as RegisterBlockUtil  # noqa: F401
     from settings.services import ResetBlockUtil as ResetBlockUtil  # noqa: F401
     from settings.services import SendVerifyCodeBlockUtil as SendVerifyCodeBlockUtil  # noqa: F401
+    from settings.services import build_setting_effective as build_setting_effective  # noqa: F401
     from settings.services import check_history_password as check_history_password  # noqa: F401
     from settings.services import check_leak_password as check_leak_password  # noqa: F401
     from settings.services import check_password_rules as check_password_rules  # noqa: F401
@@ -70,6 +81,7 @@ if TYPE_CHECKING:
     from settings.services import is_password_expired as is_password_expired  # noqa: F401
     from settings.services import record_password_hash as record_password_hash  # noqa: F401
     from settings.services import sms_service_ready as sms_service_ready  # noqa: F401
+    from settings.utils.test_connection import build_test_values as build_test_values  # noqa: F401
     from settings.views.settings import BaseSettingViewSet as BaseSettingViewSet  # noqa: F401
 
 

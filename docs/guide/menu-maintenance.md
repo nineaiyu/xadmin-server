@@ -9,8 +9,12 @@
 ## 1. 基本口径
 
 - 菜单种子（平台层 `loadjson/menu.json` + 各应用 `seeds/menu.json`）是唯一权威：`path` = 前端路由 URL，
-  `component` = `src/views/` 下组件相对路径。二者**默认相等**（URL=目录），
+  `component` = 页面组件相对路径——宿主页面在 `src/views/` 下，源码插件 / 已迁移官方扩展页面在
+  `src/extensions/<ext>/` 下且种子写 `extensions/<ext>/<inner>`。二者**默认相等**（URL=目录），
   不相等属历史显式映射，必须登记于本文第 3 节例外清单，禁止未登记就改。
+- 扩展组件 `extensions/<ext>/<inner>` 与 URL 比较时忽略 `extensions/<ext>/` 前缀（归一为 `<inner>`
+  后按默认口径比较）；对账门禁 `xadmin-client/scripts/check-menu-permissions.mjs` 同时按原始 key
+  与去扩展前缀后的 key 查例外表。
 - 种子经 `load_init_json`（loaddata 按 pk 覆盖）落库；线上库菜单行已按既有
   `path` 落库并被角色授权引用，**改种子的 path 不会自动迁移线上数据**，
   旧 URL 上的书签/收藏/历史/外部链接会全部断链。
@@ -48,18 +52,18 @@
 
 | 菜单 | URL (path) | 组件 (component) | URL=目录 |
 |---|---|---|---|
-| DataDashboard | `/analysis/dashboard/index` | `dashboard/index` | ✗ |
-| DataDataset | `/analysis/dataset/index` | `dashboard/dataset/index` | ✗ |
-| DataReport | `/analysis/report/index` | `analysis/report/index` | ✓ |
-| DataScreen | `/analysis/screen/index` | `analysis/screen/index` | ✓ |
+| DataDashboard | `/analysis/dashboard/index` | `extensions/dataset/dashboard/index` | ✗ |
+| DataDataset | `/analysis/dataset/index` | `extensions/dataset/dashboard/dataset/index` | ✗ |
+| DataReport | `/analysis/report/index` | `extensions/dataset/analysis/report/index` | ✓ |
+| DataScreen | `/analysis/screen/index` | `extensions/dataset/analysis/screen/index` | ✓ |
 
 不修齐的理由：
 
 1. 线上库菜单行已按 `/analysis/dataset/index` 落库并被角色绑定；改 URL 需要数据
    迁移配合，否则升级即断链（"统一 URL=目录"不是改一行种子那么简单）。
-2. 改组件目录（`views/dashboard/dataset/` → `views/analysis/dataset/`）对用户
-   零收益，却要动 import 面、e2e 与种子三处，回归面大于收益。
-3. 仪表盘页 `views/dashboard/index.vue` 的"数据集"跳转
+2. 改组件目录（`src/extensions/dataset/dashboard/dataset/` → `src/extensions/dataset/analysis/dataset/`）
+   对用户零收益，却要动 import 面、e2e 与种子三处，回归面大于收益。
+3. 仪表盘页 `src/extensions/dataset/dashboard/index.vue` 的"数据集"跳转
    （`goDatasetPage`）依赖该 URL，两处已加护栏注释。
 
 **约束**：任何人想"统一口径"前，必须先在本文更新决策并按第 3 节流程做迁移
@@ -70,16 +74,19 @@
 | 菜单 name | URL | 组件 | 登记来源 |
 |---|---|---|---|
 | UserInfo | `/user/info/index` | `account/index` | 历史口径：个人中心 URL 与组件目录独立演化 |
-| DataDashboard | `/analysis/dashboard/index` | `dashboard/index` | 历史口径（与 DataDataset 同源，见 §2） |
-| DataDataset | `/analysis/dataset/index` | `dashboard/dataset/index` | menu.json 该行 description 有同文护栏（见 §2） |
-| FormDesigner | `/form-collection/designer/index` | `form/designer/index` | 历史口径：表单域 URL 前缀 `/form-collection`，组件在 `form/` 下 |
-| FormMySubmission | `/form-collection/my/index` | `form/my/index` | 历史口径：同 FormDesigner |
-| FormData | `/form-collection/data/index` | `form/data/index` | 历史口径：同 FormDesigner |
-| AiMcpServers | `/integration/ai/mcp` | `integration/ai/mcp/index` | 历史口径：URL 不带 `/index` 后缀 |
+| DataDashboard | `/analysis/dashboard/index` | `extensions/dataset/dashboard/index` | 历史口径（与 DataDataset 同源，见 §2） |
+| DataDataset | `/analysis/dataset/index` | `extensions/dataset/dashboard/dataset/index` | menu.json 该行 description 有同文护栏（见 §2） |
+| FormDesigner | `/form-collection/designer/index` | `extensions/dataset/form/designer/index` | 历史口径：表单域 URL 前缀 `/form-collection`，组件在 `form/` 下 |
+| FormMySubmission | `/form-collection/my/index` | `extensions/dataset/form/my/index` | 历史口径：同 FormDesigner |
+| FormData | `/form-collection/data/index` | `extensions/dataset/form/data/index` | 历史口径：同 FormDesigner |
+| AiMcpServers | `/integration/ai/mcp` | `extensions/ai/integration/ai/mcp/index` | 历史口径：URL 不带 `/index` 后缀 |
+| PluginMarket | `/system/plugin-market/index` | `extensions/plugin_market/index` | 源码插件前端统一落 `xadmin-client/src/extensions/<ext>/`（URL 保持历史路径） |
+| SettingLdap | `/settings/ldap` | `extensions/ldap/settings/ldap/index` | 源码插件前端统一落 `xadmin-client/src/extensions/ldap/`，URL 与目录不等（URL 不带 index 后缀；组件实际在 settings 子路径下且带扩展前缀，对账门禁归一化后等价放行） |
 
 ## 4. 新增页面规范
 
-- 新页面：URL 与 `src/views/` 目录保持一致（参照 DataReport/DataScreen）；
+- 新页面：URL 与 `src/views/` 目录保持一致；源码插件 / 已迁移官方扩展页面与
+  `src/extensions/<ext>/<inner>` 的 `<inner>` 保持一致（扩展前缀比较时透明，参照 DataReport/DataScreen）；
 - 需要偏离时：先在本文第 3 节登记例外与理由，再改种子；
 - 菜单 description 字段（≤256 字符）可用于在该行种子上留下护栏说明。
 - **新增应用 / 首次落菜单时要接通授权声明**：该应用 `seeds/manifest.json` 必须声明

@@ -2,8 +2,7 @@
 # -*- coding:utf-8 -*-
 from django.contrib import admin
 
-from audit.models import DataMaskRule, OperationLog, UserLoginLog
+from audit.models import OperationLog, UserLoginLog
 
-admin.site.register(DataMaskRule)
 admin.site.register(OperationLog)
 admin.site.register(UserLoginLog)

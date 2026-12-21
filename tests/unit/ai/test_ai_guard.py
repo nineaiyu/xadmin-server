@@ -34,7 +34,7 @@ def _clear_guard_caches():
 
 
 def _make_phone_rule():
-    from audit.models.mask import DataMaskRule
+    from datamask.models import DataMaskRule
 
     return DataMaskRule.objects.create(model="identity.userinfo", field="phone", mask_type="phone")
 

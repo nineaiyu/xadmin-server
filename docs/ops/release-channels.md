@@ -44,10 +44,20 @@
 | PyPI `xadmin-integrations` | `packages/xadmin-integrations/integrations/xadmin.json` 的 `version` = `packages/xadmin-integrations/pyproject.toml` 的 `project.version` | `xadmin-integrations-vX.Y.Z` | `xadmin-server/.github/workflows/publish-pypi.yml`（`package=xadmin-integrations`） | 同上（官方 app 包统一 secrets `XADMIN_OFFICIAL_PUBLISH_*`） | 官方包线；要求 `xadmin-common>=0.3.0,<1` |
 | PyPI `xadmin-demo-seed` | `packages/xadmin-demo-seed/demo_seed/xadmin.json` 的 `version` = `packages/xadmin-demo-seed/pyproject.toml` 的 `project.version` | `xadmin-demo-seed-vX.Y.Z` | `xadmin-server/.github/workflows/publish-pypi.yml`（`package=xadmin-demo-seed`） | 同上（官方 app 包统一 secrets `XADMIN_OFFICIAL_PUBLISH_*`） | 官方包线；要求 `xadmin-common>=0.3.0,<1` |
 | PyPI `xadmin-market` | `packages/xadmin-market/plugin_market/xadmin.json` 的 `version` = `packages/xadmin-market/pyproject.toml` 的 `project.version` | `xadmin-market-vX.Y.Z` | `xadmin-server/.github/workflows/publish-pypi.yml`（`package=xadmin-market`） | 同上（官方 app 包统一 secrets `XADMIN_OFFICIAL_PUBLISH_*`） | 官方包线；要求 `xadmin-common>=0.3.0,<1` |
+| PyPI `xadmin-ldap` | `packages/xadmin-ldap/ldap/xadmin.json` 的 `version` = `packages/xadmin-ldap/pyproject.toml` 的 `project.version` | `xadmin-ldap-vX.Y.Z` | `xadmin-server/.github/workflows/publish-pypi.yml`（`package=xadmin-ldap`） | 同上（官方 app 包统一 secrets `XADMIN_OFFICIAL_PUBLISH_*`） | 官方包线；要求 `xadmin-common>=0.3.0,<1` |
+| PyPI `xadmin-ops` | `packages/xadmin-ops/ops_monitor/xadmin.json` 的 `version` = `packages/xadmin-ops/pyproject.toml` 的 `project.version` | `xadmin-ops-vX.Y.Z` | `xadmin-server/.github/workflows/publish-pypi.yml`（`package=xadmin-ops`） | 同上（官方 app 包统一 secrets `XADMIN_OFFICIAL_PUBLISH_*`） | 官方包线；要求 `xadmin-common>=0.3.0,<1` |
+| PyPI `xadmin-datamask` | `packages/xadmin-datamask/datamask/xadmin.json` 的 `version` = `packages/xadmin-datamask/pyproject.toml` 的 `project.version` | `xadmin-datamask-vX.Y.Z` | `xadmin-server/.github/workflows/publish-pypi.yml`（`package=xadmin-datamask`） | 同上（官方 app 包统一 secrets `XADMIN_OFFICIAL_PUBLISH_*`） | 官方包线；要求 `xadmin-common>=0.3.0,<1` |
 | npm `@xadmin-io/sdk` | `xadmin-client/packages/xadmin-sdk/package.json` 的 `version` | `npm-sdk-vX.Y.Z` | `xadmin-client/.github/workflows/publish-sdk.yml`（`workflow_dispatch`，dry-run 默认） | npm registry `@xadmin-io/sdk@X.Y.Z`（public，provenance） | npm 独立线；不依赖 CLI，不随平台 tag |
 | npm `@xadmin-io/cli` | `xadmin-client/packages/xadmin-cli/package.json` 的 `version` | `npm-cli-vX.Y.Z` | `xadmin-client/.github/workflows/publish-cli.yml`（同上） | npm registry `@xadmin-io/cli@X.Y.Z`（public，bin `xadmin-ext`） | 与 SDK 独立；不依赖平台版本 |
 
 > 平台 server/client 的 `vX.Y.Z` 必须同版本；web/docs/installer 使用同一个平台版本。**包级版本与平台版本互不绑定**，包级 tag 也绝不复用平台 `v*`。
+>
+> 官方源码插件归档（开发期 `xadmin plugin install` 使用，不属于 PyPI / npm 分发）由
+> `xadmin-server/.github/workflows/build-official-plugin-sources.yml`（`workflow_dispatch`，仅上传
+> Actions artifact，不创建 Release / tag、不上传包）调用 `scripts/build_official_plugin_sources.py`
+> 批量构建全部 10 个可选官方包；包集合复用 `PACKAGE_PROFILES["minimal"]` 与
+> `release_pypi_artifacts.py::PACKAGE_SPECS`，输出 `index.json` 与每包 `.sha256`；详见
+> [official-package-release.md](official-package-release.md) §三。
 
 ### 新增分发目的地：自建 PyPI / npm 仓库
 
@@ -55,7 +65,7 @@
 
 | 目的地 | 承载通道 | 与现有通道的关系 | 凭据 / 配置（只列名称） |
 |---|---|---|---|
-| 自建 PyPI 兼容索引（devpi 等 + 反向代理） | 上表全部 PyPI 通道（`xadmin-common` 与 13 个独立分发包） | 切换/追加 repository secrets 的 `*_PUBLISH_URL` 指向自建索引；公网通道保留，双发拆独立 mirror job（后置，同一产物不重构建） | 沿用 5 组 `*_PUBLISH_URL` / `*_PUBLISH_TOKEN`；Basic Auth 源共用可选 secrets `XADMIN_PYPI_PUBLISH_USERNAME` / `XADMIN_PYPI_PUBLISH_PASSWORD`（映射为脚本环境 `UV_PUBLISH_USERNAME` / `UV_PUBLISH_PASSWORD`）；可选 `XADMIN_PYPI_CHECK_URL`（幂等检查地址）、`XADMIN_PYPI_INDEX_URL`（发布后核验索引）；发布后核验由 workflow `verify-publish` 步骤 / `scripts/verify_pypi_publish.py` 执行 |
+| 自建 PyPI 兼容索引（devpi 等 + 反向代理） | 上表全部 PyPI 通道（`xadmin-common` 与 16 个独立分发包） | 切换/追加 repository secrets 的 `*_PUBLISH_URL` 指向自建索引；公网通道保留，双发拆独立 mirror job（后置，同一产物不重构建） | 沿用 5 组 `*_PUBLISH_URL` / `*_PUBLISH_TOKEN`；Basic Auth 源共用可选 secrets `XADMIN_PYPI_PUBLISH_USERNAME` / `XADMIN_PYPI_PUBLISH_PASSWORD`（映射为脚本环境 `UV_PUBLISH_USERNAME` / `UV_PUBLISH_PASSWORD`）；可选 `XADMIN_PYPI_CHECK_URL`（幂等检查地址）、`XADMIN_PYPI_INDEX_URL`（发布后核验索引）；发布后核验由 workflow `verify-publish` 步骤 / `scripts/verify_pypi_publish.py` 执行 |
 | 自建 npm registry（Verdaccio 等 + 反向代理） | 上表 npm `@xadmin-io/sdk`、`@xadmin-io/cli` | 仅切换 registry 地址；公网 npmjs 保留，`--provenance` 仅公网开启，自建源按能力显式关闭并记录 | `XADMIN_NPM_REGISTRY_URL` / `XADMIN_NPM_PUBLISH_TOKEN`（client 侧发布 workflow 使用，写权限仅限 `@xadmin-io` scope） |
 
 - 读取侧凭据（只读 token / IP 白名单）与管理员凭据不进 CI，按 [self-hosted-registry.md](self-hosted-registry.md) §七 治理；凭据值只存在 GitHub secrets / 私有配置，不写入仓库、日志与文档。
@@ -64,7 +74,7 @@
 ## 三、tag / 版本与触发规则
 
 1. **平台线**：`vX.Y.Z` 是唯一平台 tag；打在各自默认分支（server/client 为 `dev`，installer/web/docs 为 `main`）且指向含本次修复提交。只推用户授权的 tag/分支。
-2. **PyPI 线**：前缀固定映射 `common-v` / `xadmin-devtools-v` / `xadmin-cli-v` / `xadmin-io-v` 与官方 app 包 `<dist>-v`（`xadmin-demo-v` / `xadmin-chat-v` / `xadmin-dataset-v` / `xadmin-ai-v` / `xadmin-approval-v` / `xadmin-auth-extras-v` / `xadmin-open-platform-v` / `xadmin-integrations-v` / `xadmin-demo-seed-v` / `xadmin-market-v`）；`release_pypi_tags.py` / `release_pypi_package.py` 是映射与 tag 门禁事实源。真实上传要求 `GITHUB_REF_TYPE=tag` 且 `GITHUB_REF_NAME=<prefix><version>`；普通分支只能 dry-run。
+2. **PyPI 线**：前缀固定映射 `common-v` / `xadmin-devtools-v` / `xadmin-cli-v` / `xadmin-io-v` 与官方 app 包 `<dist>-v`（`xadmin-demo-v` / `xadmin-chat-v` / `xadmin-dataset-v` / `xadmin-ai-v` / `xadmin-approval-v` / `xadmin-auth-extras-v` / `xadmin-open-platform-v` / `xadmin-integrations-v` / `xadmin-demo-seed-v` / `xadmin-market-v` / `xadmin-ldap-v` / `xadmin-ops-v` / `xadmin-datamask-v`）；`release_pypi_tags.py` / `release_pypi_package.py` 是映射与 tag 门禁事实源。真实上传要求 `GITHUB_REF_TYPE=tag` 且 `GITHUB_REF_NAME=<prefix><version>`；普通分支只能 dry-run。
 3. **npm 线**：`publish-policy.mjs` 的 `RELEASE_TAG_PREFIX_BY_PACKAGE` 是前缀事实源（sdk → `npm-sdk-v`，cli → `npm-cli-v`）；`verify-release-tag.mjs --tag-prefix` 校验包名匹配、tag==`<prefix><version>`、HEAD 被该 tag 指向。`vX.Y.Z`、裸版本、另一包的 tag 都会被拒绝。
 4. **package workflows 只做 `workflow_dispatch`（及 cli 薄包装的 `workflow_call`）**，不会因 push tag 自动上传：真实发布必须由用户明确授权后，**把专属 tag 作为 workflow ref 触发、`dry_run=false`**；不新增可自由填 tag 的 input。
 5. **稳定顺序**：
@@ -81,7 +91,7 @@
 |---|---|---|
 | PyPI common | GitHub secrets `KERNEL_PUBLISH_URL`、`KERNEL_PUBLISH_TOKEN`；workflow 内映射 `XADMIN_COMMON_PUBLISH_URL`、`UV_PUBLISH_TOKEN` | 索引地址可指向 pypi.org 或私有 PyPI 兼容源；缺失时真实发布 fail-fast |
 | PyPI devtools/cli/io | secrets `XADMIN_DEVTOOLS_PUBLISH_URL` / `_TOKEN`、`XADMIN_CLI_PUBLISH_URL` / `_TOKEN`、`XADMIN_IO_PUBLISH_URL` / `_TOKEN` | 每个包独立；脚本凭据环境 `XADMIN_PYPI_PUBLISH_URL`、`UV_PUBLISH_TOKEN` |
-| PyPI 官方 app 包（demo/chat/dataset/ai/approval/auth-extras/open-platform/integrations/demo-seed/market） | secrets `XADMIN_OFFICIAL_PUBLISH_URL` / `XADMIN_OFFICIAL_PUBLISH_TOKEN` | 官方 app 包共用一组凭据；脚本凭据环境同为 `XADMIN_PYPI_PUBLISH_URL`、`UV_PUBLISH_TOKEN`；缺失时真实发布 fail-fast，dry-run 不需要 |
+| PyPI 官方 app 包（demo/chat/dataset/ai/approval/auth-extras/open-platform/integrations/demo-seed/market/ldap/ops/datamask） | secrets `XADMIN_OFFICIAL_PUBLISH_URL` / `XADMIN_OFFICIAL_PUBLISH_TOKEN` | 官方 app 包共用一组凭据；脚本凭据环境同为 `XADMIN_PYPI_PUBLISH_URL`、`UV_PUBLISH_TOKEN`；缺失时真实发布 fail-fast，dry-run 不需要 |
 | npm sdk/cli | GitHub environment `npm-release`（审批）与 secret `NPM_TOKEN`（workflow 内 `NODE_AUTH_TOKEN`）；`id-token: write` OIDC | 公网 npmjs：`--provenance` 必须开启，不本地直发绕过 |
 | 自建 PyPI 索引（作为 PyPI 通道目的地） | 沿用上表 5 组 PyPI secrets，将 `*_PUBLISH_URL` 指向自建索引；`XADMIN_*_PUBLISH_TOKEN` / `KERNEL_PUBLISH_TOKEN` 为发布写 token；Basic Auth 源用可选共用 secrets `XADMIN_PYPI_PUBLISH_USERNAME` / `XADMIN_PYPI_PUBLISH_PASSWORD`（workflow 映射为脚本环境 `UV_PUBLISH_USERNAME` / `UV_PUBLISH_PASSWORD`）；可选 repository secrets `XADMIN_PYPI_CHECK_URL`（`--check-url` 幂等检查索引）、`XADMIN_PYPI_INDEX_URL`（发布后核验索引） | 写权限仅限发布包范围；读取侧只读 token 不进 CI |
 | 自建 npm registry（作为 npm 通道目的地） | secrets `XADMIN_NPM_REGISTRY_URL` / `XADMIN_NPM_PUBLISH_TOKEN`（client 侧发布 workflow 使用） | 写权限仅限 `@xadmin-io` scope；自建源显式关闭 provenance 并记录，不默认关闭公网 provenance |

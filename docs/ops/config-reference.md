@@ -85,7 +85,7 @@
 - **映射（单一事实源 `packages/xadmin-common/common/core/package/profiles.py`）**：
   - `full`（默认 / 留空）：不禁用任何官方包；
   - `standard`：禁用 `open_platform`、`integrations`（保留 `message` / `dataset` / `ai` / `approval`）；
-  - `minimal`：禁用全部 7 个可摘包 `open_platform`、`integrations`、`message`、`dataset`、`ai`、`approval`、`plugin_market`
+  - `minimal`：禁用全部 10 个可摘包 `open_platform`、`integrations`、`message`、`dataset`、`ai`、`approval`、`plugin_market`、`ldap`、`ops_monitor`、`datamask`
     （`dataset` 依赖 `approval`，同摘合法）。
 - **合并与生效**：settings 导入期把 profile 展开为禁用清单，与显式 `PACKAGE_DISABLE` 取并集（profile 在前、显式追加、去重保序）；
   `PACKAGE_PROFILE` 留空时行为与未配置该键完全一致；未知 profile 在 settings 导入期抛 `ImproperlyConfigured` 拒绝启动。

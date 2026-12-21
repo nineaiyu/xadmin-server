@@ -1,0 +1,40 @@
+# xadmin-ops —— 运维监控（ops_monitor）独立分发包
+#
+# 定位：把官方 app ops_monitor（模块 id=ops）以「uv 工作区成员」形态作为独立分发包维护；
+# 导入名 = app label = 清单 id = ops_monitor（包目录名 = 导入名，分发名 xadmin-ops）。
+# 版本静态声明，与 ops_monitor/xadmin.json 的 version 对齐。
+#
+# 依赖策略：只声明本 app 直接 import 的第三方库（实际锁定版本由 uv.lock 决定）；
+# 根项目以 workspace + editable 消费。
+[project]
+name = "xadmin-ops"
+version = "1.0.0"
+description = "xadmin 运维监控 app（主机监控 / 定时任务 / Flower）"
+requires-python = ">=3.14"
+dependencies = [
+    # 内部依赖下界对齐当前 common 版本（0.3.0），上界锁定到下一主版本
+    "xadmin-common>=0.3.0,<1",
+    "django>=6.0,<7",
+    "djangorestframework>=3.18,<4",
+    "drf-spectacular>=0.30,<1",
+    "celery>=5.6,<6",
+    "channels>=4,<5",
+    "psutil>=7,<8",
+    "redis>=8,<9",
+    "openpyxl>=3.1,<4",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+# wheel 只收 ops_monitor 包本体（含 seeds/、xadmin.json 等数据文件）
+[tool.hatch.build.targets.wheel]
+packages = ["ops_monitor"]
+
+# sdist 只收包本体与包级元数据
+[tool.hatch.build.targets.sdist]
+include = [
+    "/ops_monitor",
+    "/pyproject.toml",
+]

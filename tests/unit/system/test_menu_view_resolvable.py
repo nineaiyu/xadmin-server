@@ -6,7 +6,8 @@
 `system/task/index` 视图已不存在，属死配置）。
 
 判定与前端 `resolveComponentKey` 同源：精确候选（.vue/.tsx/index.vue/index.tsx）
-优先，再退回包含匹配；仅校验 menu_type=1（菜单）且 component 非外链的条目。
+优先，extensions/views 前缀互换再试，再退回包含匹配；仅校验 menu_type=1（菜单）
+且 component 非外链的条目。`extensions/<ext>/<inner>` 页面来自 `src/extensions/`。
 单仓检出（无 xadmin-client）时自动跳过，与 CSP 策略同步守护同口径。
 """
 
@@ -17,24 +18,42 @@ from django.conf import settings
 
 from system.services.seeding import read_model_rows
 
-CLIENT_VIEWS = Path(settings.PROJECT_DIR).parent / "xadmin-client" / "src" / "views"
+CLIENT_SRC = Path(settings.PROJECT_DIR).parent / "xadmin-client" / "src"
+CLIENT_VIEWS = CLIENT_SRC / "views"
+CLIENT_EXTENSIONS = CLIENT_SRC / "extensions"
 
 
 def _view_keys() -> set:
-    return {
-        f"/src/views/{path.relative_to(CLIENT_VIEWS).as_posix()}"
-        for path in CLIENT_VIEWS.rglob("*")
-        if path.is_file() and path.suffix in (".vue", ".tsx") and "node_modules" not in path.parts
-    }
+    keys: set[str] = set()
+    for root, prefix in ((CLIENT_VIEWS, "/src/views"), (CLIENT_EXTENSIONS, "/src/extensions")):
+        if not root.is_dir():
+            continue
+        for path in root.rglob("*"):
+            if path.is_file() and path.suffix in (".vue", ".tsx") and "node_modules" not in path.parts:
+                keys.add(f"{prefix}/{path.relative_to(root).as_posix()}")
+    return keys
 
 
 def _resolvable(component: str, keys: set) -> bool:
-    base = f"/src/views/{component.lstrip('/')}"
-    for candidate in (base, f"{base}.vue", f"{base}.tsx", f"{base}/index.vue", f"{base}/index.tsx"):
-        if candidate in keys:
-            return True
+    normalized = component.replace("@/", "").lstrip("/")
+    base = (
+        component
+        if component.startswith("/src/")
+        else f"/src/{normalized}"
+        if normalized.startswith("extensions/")
+        else f"/src/views/{normalized}"
+    )
+    alternative = (
+        f"/src/views/{normalized[len('extensions/') :]}"
+        if normalized.startswith("extensions/")
+        else f"/src/extensions/{normalized}"
+    )
+    for prefix in (base, alternative):
+        for candidate in (prefix, f"{prefix}.vue", f"{prefix}.tsx", f"{prefix}/index.vue", f"{prefix}/index.tsx"):
+            if candidate in keys:
+                return True
     # 前端宽松兜底：路径片段包含匹配（兼容 component 与目录结构非严格前缀的既有写法）
-    return any(component in key for key in keys)
+    return any(normalized in key for key in keys)
 
 
 @pytest.mark.skipif(not CLIENT_VIEWS.is_dir(), reason="单仓检出（缺少 xadmin-client 视图目录）")

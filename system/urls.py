@@ -7,6 +7,7 @@
 from django.urls import URLPattern, path, re_path
 from rest_framework.routers import SimpleRouter
 
+from common.core.package.availability import is_package_enabled
 from common.core.routers import NoDetailRouter
 from system.views.admin.codegen import SystemCodeGenViewSet
 from system.views.admin.codegen_plan import CodegenPlanViewSet
@@ -19,7 +20,6 @@ from system.views.admin.permission import DataPermissionViewSet
 from system.views.admin.saved_view import SavedListViewSet
 from system.views.platform.dashboard import DashboardViewSet
 from system.views.platform.modules import SystemModuleViewSet
-from system.views.platform.monitor import MonitorViewSet
 from system.views.platform.tag import TagViewSet
 from system.views.search.global_search import GlobalSearchAPIView
 from system.views.search.menu import SearchMenuViewSet
@@ -64,7 +64,11 @@ router.register("config/user", UserPersonalConfigViewSet, basename="userconfig")
 
 # 面板信息
 router.register("dashboard", DashboardViewSet, basename="dashboard")
-router.register("monitor", MonitorViewSet, basename="monitor")
+# 运维监控（ops_monitor 包负责路由注册；被 PACKAGE_DISABLE 摘除时不挂载，path/basename 不变）
+if is_package_enabled("ops_monitor"):
+    from ops_monitor.urls import register_system
+
+    register_system(router)
 
 # 仅数据搜索
 router.register("search/menu", SearchMenuViewSet, basename="SearchMenu")
@@ -76,7 +80,7 @@ router.register("tags", TagViewSet, basename="tag")
 
 # identity / file / audit / task 四域路由已按 app 边界迁出（server/urls.py 独立前缀
 # ^api/identity/ ^api/file ^api/audit/ ^api/task/）——本文件只保留 system 内核域
-# （菜单/权限/字典/字段/配置/凭据/监控/标签/代码生成/全局搜索）。
+# （菜单/权限/字典/字段/配置/凭据/标签/代码生成/全局搜索；运维监控由 ops_monitor 包条件注册）。
 urlpatterns = no_auth_url + auth_url + router_url + router.urls + no_detail_router.urls
 # 全局搜索：独立 GET 接口，权限码 retrieve:SystemGlobalSearch（种子登记）
 urlpatterns += [path("global-search", GlobalSearchAPIView.as_view())]

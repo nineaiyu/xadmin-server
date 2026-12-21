@@ -6,11 +6,12 @@ from unittest.mock import patch
 import pytest
 from django.test import RequestFactory, override_settings
 
-from audit.models import DataMaskRule
-from audit.serializers.mask import DataMaskRuleSerializer
-from audit.utils.mask import apply_mask, get_mask_rules, invalid_mask_cache
-from audit.views.admin.mask import PREVIEW_MAX_VALUE_LENGTH, PREVIEW_MAX_VALUES
+from audit.utils.mask import apply_mask
 from common.core.mask import apply_output_mask
+from datamask.mask_rules import get_mask_rules, invalid_mask_cache
+from datamask.models import DataMaskRule
+from datamask.serializers import DataMaskRuleSerializer
+from datamask.views import PREVIEW_MAX_VALUE_LENGTH, PREVIEW_MAX_VALUES
 from identity.models import UserInfo
 from identity.serializers.userinfo import UserInfoSerializer
 from server.utils import set_current_request

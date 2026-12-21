@@ -87,7 +87,7 @@ addDrawer({ title, size: "55%", props: { pk: row.pk }, contentRenderer: () => h(
 | 何时用哪个 | 表单/确认弹窗 → ReDialog；复杂详情/长表单/侧栏编辑 → ReDrawer；一句确认 → `ElMessageBox`（危险操作用 `el-button--danger` + `.catch` 兜底） |
 | 权威源 | `src/components/ReDialog/{index.ts,type.ts,size.ts}`、`src/components/ReDrawer/` |
 
-- 项目内已收敛模式（新弹窗照抄）：`addDialog({...}) + components/XxxForm.vue（reactive 表单 + getPayload() 校验）`，范例 `views/integration/knowledge/`、`views/integration/api-app/`。
+- 项目内已收敛模式（新弹窗照抄）：`addDialog({...}) + components/XxxForm.vue（reactive 表单 + getPayload() 校验）`，范例 `src/extensions/ai/integration/knowledge/`、`src/extensions/open_platform/integration/api-app/`。
 
 **声明式弹层判定**（模板里直接写 `<el-dialog>` / `<el-drawer>`）：
 
