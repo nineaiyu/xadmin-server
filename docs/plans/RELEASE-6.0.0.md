@@ -60,6 +60,7 @@
 | 工作区一致性 | `python3 xadmin-server/scripts/workspace_health.py --tier fast` | ✅ 通过（fast 档降级跳过重门禁） |
 | 自建仓库实机验证 | test 机 `ops/registry/`（devpi + Verdaccio + Caddy） | ✅ 上传 `xadmin-common 0.3.0` / `@xadmin-io/sdk 1.0.1` 并干净环境安装；匿名写 401、非白名单来源 403、非 `@xadmin-io` scope 403；备份/恢复演练通过并已清理 |
 | 目标机安装/升级/镜像 | 5.1.1 → 6.0.0 原地升级、6.0.0 干净安装、生产镜像构建 | 未执行（正式发布前目标机门禁；需用户授权后在目标机执行） |
+| CI（推送后） | server `Unit Tests`（run `50742757269`）/ `Lint Code`（run `50742757279`）on dev `d523c7e8`；client `Lint Code`（run `50741388952`）/ `E2E Tests`（run `50741388987`）on dev `d5849913a` | ✅ 全部 success（server `Unit Tests` 首次尝试跑到 100% 后进程 abort，workflow 自动重试第 2 次 `12813 passed, 61 skipped in 553.58s`） |
 
 ## 五、发布步骤（待授权，未执行）
 
