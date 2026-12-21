@@ -306,7 +306,7 @@ def test_backfill_materializes_latest_event_state():
     RuntimeInprocessOptIn.objects.all().delete()
     reset_inprocess_opt_in_cache()
 
-    migration = importlib.import_module("devtools.migrations.0011_runtime_inprocess_opt_in")
+    migration = importlib.import_module("devtools.migrations.0001_initial")
     migration.backfill_runtime_inprocess_opt_in(django_apps, None)
 
     rows = {row.package_id: row for row in RuntimeInprocessOptIn.objects.all()}

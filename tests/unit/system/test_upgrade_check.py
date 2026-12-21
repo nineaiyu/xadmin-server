@@ -10,7 +10,8 @@ from unittest import mock
 
 import pytest
 from django.core.management import call_command
-from django.db import connection
+from django.db import connection, models
+from django.db import migrations as django_migrations
 from django.db.migrations.loader import MigrationLoader
 from django.db.migrations.recorder import MigrationRecorder
 
@@ -280,17 +281,29 @@ class TestAgainstRealDatabase:
     def test_pending_alter_field_explains_column_drift(self):
         """待应用迁移（AlterField 扩列）会改写的列不算漂移：那是 migrate 的正常增量。
 
-        典型场景：上一版本建出的库（`mfa.0002` 尚未应用，code_hash 仍是 varchar(64)）升级到
-        含该迁移的版本——判定必须是 needs-migrate（可继续），不能被列长度差拦下。
+        6.0.0 基线迁移按当前模型生成，不再保留历史的 ``AlterField`` 增量；这里用合成待应用迁移
+        （按模型当前定义重写 ``identity_userinfo.otp_secret_key``）验证判定路径：无待应用迁移时
+        旧长度仍报漂移，有待应用 AlterField 时归入 needs-migrate（可继续）。
         """
-        MigrationRecorder(connection).migration_qs.filter(
-            app="mfa", name="0002_alter_mfarecoverycode_code_hash"
-        ).delete()
-        with connection.cursor() as cursor:
-            cursor.execute("alter table mfa_mfarecoverycode alter column code_hash type varchar(64)")
-        report = collect_report(connection)
-        assert "mfa.0002_alter_mfarecoverycode_code_hash" in report["migrations"]["pending"]
-        assert report["schema"]["column_drift"] == []
+        _shorten()
+        assert collect_column_drift(connection) == [_DRIFT]
+        pending = ["identity.0099_pending_otp_widen"]
+        fake_migration = django_migrations.Migration("0099_pending_otp_widen", "identity")
+        fake_migration.operations = [
+            django_migrations.AlterField(
+                model_name="userinfo",
+                name="otp_secret_key",
+                field=models.CharField(blank=True, default="", max_length=256),
+            )
+        ]
+
+        class _FakeLoader:
+            def __init__(self, *args, **kwargs):
+                self.disk_migrations = {("identity", "0099_pending_otp_widen"): fake_migration}
+
+        with mock.patch("django.db.migrations.loader.MigrationLoader", _FakeLoader):
+            assert collect_column_drift(connection, pending=pending) == []
+        report = _report(pending=pending, column_drift=[])
         assert evaluate(report) == ("needs-migrate", 0)
 
     def test_varchar_column_of_unbounded_type_is_drift(self):

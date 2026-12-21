@@ -100,7 +100,7 @@
 
 - `common/core/plugin/storage.py` 提供按 `(package_id, collection, key)` 隔离的 JSON 记录存储与幂等种子。`context.storage` 暴露 `PluginStorage`（`get` / `list` / `set` / `delete` / `clear` / `seed`，读 `data.read` / 写 `data.write`，缺权限 `XADM-PKG-410`；`collection` ≤128、`key` ≤255、`data` dict 且可 JSON 序列化）。
 - 清单 `runtime.seeds`：`{collection, file, keyField?="key", overwrite?=false}`（`file` 为包内安全相对路径；未知键 / 非法值报 `XADM-PKG-102`）；`load_declared_seeds()` 在 `load` / `enable` / 热更新 / 回滚回调前按声明顺序灌入（宿主受信操作，不要求 `data.write`；缺文件 / 坏 JSON 使加载失败；重复 enable 幂等）。
-- 后端：`StorageBackend` ABC + 默认 `InMemoryStorageBackend`；`get_storage_backend()` / `register_storage_backend()` / `reset_storage_backend()`；`clear_package` / `count_package`。Django ORM 后端 `DjangoPluginStorageBackend` 基于 `RuntimePluginRecord`（表 `devtools_runtime_plugin_record`，迁移 `devtools/migrations/0002_runtimepluginrecord.py`），`DevtoolsConfig.ready()` 幂等注册且先于 `maybe_start_runtime_watch()` 的首次 `sync()`；未显式注入 `backend=` 的 `PluginStorage` 每次解析进程级默认后端。
+- 后端：`StorageBackend` ABC + 默认 `InMemoryStorageBackend`；`get_storage_backend()` / `register_storage_backend()` / `reset_storage_backend()`；`clear_package` / `count_package`。Django ORM 后端 `DjangoPluginStorageBackend` 基于 `RuntimePluginRecord`（表 `devtools_runtime_plugin_record`，`packages/xadmin-devtools/devtools/migrations/0001_initial.py`），`DevtoolsConfig.ready()` 幂等注册且先于 `maybe_start_runtime_watch()` 的首次 `sync()`；未显式注入 `backend=` 的 `PluginStorage` 每次解析进程级默认后端。
 - 清理：`context.cleanup()` 与卸载默认不清数据；显式 `storage.clear(collection)` 或 `xadmin runtime clear-storage <id> [--collection <c>] [--confirm <id>] [--dry-run] [--json]`（缺确认 `XADM-PKG-407`，目录不存在也可清；审计 `clear-storage`）。**边界**：Django 模型 / 迁移仍走 installed 形态。
 
 ### 1.13 runtime 插件回滚与历史版本

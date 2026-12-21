@@ -27,10 +27,15 @@
   详见 [docs/guide/plugin-development.md](docs/guide/plugin-development.md) 与 ADR-104 / ADR-105 的状态变更说明。
 - **大版本兼容基线**：官方包 / 示例 / 模板的 `host` 约束升级为 `>=6.0,<7`；第三方插件需按
   6.0 宿主版本区间更新 `xadmin.json`（`xadmin package check --host 6.0.0` 可预检）。
-- **新增迁移**：`devtools` 新增控制面迁移（`0001_initial` ~ `0011_runtime_inprocess_opt_in`，含
-  `0003_package_control_plane` / `0004_package_artifact` / `0005_domain_event_outbox`），
-  `identity` 新增 `0003`~`0006`、`system` 新增 `0003_fieldpermission_readonly_field`、`file` 新增
-  `0004_uploadfile_content_hash`，升级需执行 `migrate`；种子变更后执行 `python manage.py post_upgrade`。
+- **BREAKING：迁移基线重建（每 app 收口为单一初始基线）**：除 `common` 空基线外，全部业务 app 的
+  46 个历史迁移文件归档重建为 22 个文件——8 个 app 单一 `0001_initial`，7 个存在跨 app 循环依赖的
+  app 由 Django 拆为 `0001_initial` + `0002_initial`（`audit` / `file` / `identity` / `ai` / `approval` /
+  `dataset` / `demo`）；表结构与收口前全链 `pg_dump --schema-only` 归一化比对一致（仅表内列顺序按模型字段序），
+  6.0 新增的 `devtools` 控制面表、权限/字段只读与文件哈希等结构全部并入新基线。**5.x（含 5.0.x /
+  5.1.x）存量库不要直接 `migrate`**：先跑 `python manage.py upgrade_check`，判 `legacy-inplace-capable`
+  时按 `legacy_align` 原地对齐（预演 → `--apply` → 复检 `upgrade_check` → `migrate` → `post_upgrade`），
+  无法对齐的库按 [docs/ops/upgrade-stock.md](docs/ops/upgrade-stock.md) 清库重建 + 回灌；
+  全新空库直接 `migrate` 后执行 `python manage.py post_upgrade`（种子有变更）。
 - **信任与授权默认收紧**：`XADMIN_PLUGIN_STRICT_SECURITY` 下未托管包空授权 fail-closed（`XADM-PKG-410`），
   标准顺序为 `runtime install` → `package grant` → `runtime enable`；生产默认 `signed-only`。
 - **包级裁剪与独立分发**：新增 `PACKAGE_DISABLE` / `PACKAGE_PROFILE`（`full` / `standard` / `minimal`）

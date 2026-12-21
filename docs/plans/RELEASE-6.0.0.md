@@ -34,9 +34,15 @@
 - **BREAKING：capability 兼容层已移除**，通知渠道 / AI 动作 / 审批渲染器统一由标准扩展点承载；
   插件 SDK 代次升至 2（`sdk.backend: ">=2,<3"`，24 份清单同步）；官方包 / 示例 / 模板
   `host` 约束为 `>=6.0,<7`。
-- **迁移与种子**：`devtools` 新增 `0001_initial` ~ `0011_runtime_inprocess_opt_in`；`identity`
-  新增 `0003`~`0006`；`system` 新增 `0003_fieldpermission_readonly_field`；`file` 新增
-  `0004_uploadfile_content_hash`。升级需执行 `migrate`，种子变更后执行 `python manage.py post_upgrade`。
+- **迁移基线重建（6.0.0 大版本收口）**：除 `common` 空基线外，全部业务 app 的 46 个历史迁移文件
+  归档重建为 22 个文件（8 个 app 单一 `0001_initial`；`audit` / `file` / `identity` / `ai` /
+  `approval` / `dataset` / `demo` 7 个跨 app 循环依赖 app 由 Django 拆为 `0001_initial` + `0002_initial`），表结构与收口前
+  全链 `pg_dump --schema-only` 归一化比对一致（仅表内列顺序按模型字段序）；6.0 新增结构
+  （`devtools` 控制面表、权限/字段只读、文件哈希、用户角色规则等）全部并入新基线。**5.x 存量库
+  不要直接 `migrate`**：先 `python manage.py upgrade_check`，判 `legacy-inplace-capable` 走
+  `legacy_align` 原地对齐（预演 → `--apply` → 复检 → `migrate` → `post_upgrade`）；无法对齐的按
+  [upgrade-stock.md](../ops/upgrade-stock.md) 清库重建 + 回灌；全新空库直接 `migrate` 后执行
+  `python manage.py post_upgrade`（种子变更）。
 - **官方包与模块**：18 个官方包迁入 `packages/xadmin-*` 并支持独立版本发布（不受平台 tag 影响）；
   新增 `oauth_server` 模块（模块总数 25，默认启用）；`PACKAGE_DISABLE` / `PACKAGE_PROFILE`
   默认 `full` 行为不变；`captcha` / `mfa` 保留内核常驻。
@@ -59,6 +65,7 @@
 | 文档门禁 | `check_doc_index` / `check_doc_paths` / `check_doc_size` / `check_doc_facts` / `check_agent_guides` / `check_ai_skills` | ✅ 全部通过（DEV-TASKS 归档后 38 KB 预算内；6 份指南 / 11 个 skill 合规） |
 | 工作区一致性 | `python3 xadmin-server/scripts/workspace_health.py --tier fast` | ✅ 通过（fast 档降级跳过重门禁） |
 | 自建仓库实机验证 | test 机 `ops/registry/`（devpi + Verdaccio + Caddy） | ✅ 上传 `xadmin-common 0.3.0` / `@xadmin-io/sdk 1.0.1` 并干净环境安装；匿名写 401、非白名单来源 403、非 `@xadmin-io` scope 403；备份/恢复演练通过并已清理 |
+| 迁移基线重建验证 | 临时库全链/新基线两次 `migrate` 的 `pg_dump --schema-only` 归一化比对（忽略表内列序）；`makemigrations --check --dry-run`；v5.1.1 结构样本库 `upgrade_check` → `legacy_align --apply` → 复检 | ✅ 归一化差异 0 行；`No changes detected`；5.1.1 样本库判 `legacy-inplace-capable`（补列 3 / 新建 11 / 阻断 0）→ `legacy_align --apply` 后复检 `up-to-date`（已应用 88 / 待应用 0 / 缺失 0 / 漂移 0） |
 | 目标机安装/升级/镜像 | 5.1.1 → 6.0.0 原地升级、6.0.0 干净安装、生产镜像构建 | 未执行（正式发布前目标机门禁；需用户授权后在目标机执行） |
 | CI（推送后） | server `Unit Tests`（run `50742757269`）/ `Lint Code`（run `50742757279`）on dev `d523c7e8`；client `Lint Code`（run `50741388952`）/ `E2E Tests`（run `50741388987`）on dev `d5849913a` | ✅ 全部 success（server `Unit Tests` 首次尝试跑到 100% 后进程 abort，workflow 自动重试第 2 次 `12813 passed, 61 skipped in 553.58s`） |
 
@@ -73,7 +80,7 @@
 4. `v6.0.0`（`xadmin-docs`，main）：多架构构建推送。
 5. `v6.0.0`（`xadmin-installer`，main）：生成 `xadmin-installer-v6.0.0.tar.gz` + `.md5`，
    `sync-image-mirror` 同步阿里云（server / web 必需、docs 可选）。
-6. 目标机验证：5.1.1 → 6.0.0 原地升级（`upgrade_check` + `migrate` + `post_upgrade`）与干净安装。
+6. 目标机验证：5.1.1 → 6.0.0 原地升级（`upgrade_check` → 判 `legacy-inplace-capable` 走 `legacy_align` 预演/`--apply` → `migrate` → `post_upgrade`）与干净安装。
 
 > 只有用户明确指示时才打 tag / 动 main。tag 顺序即正确性：web 依赖 client 镜像，
 > installer 镜像同步依赖 server / web 已产出；同步失败用

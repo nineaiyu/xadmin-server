@@ -1,6 +1,6 @@
 # 自建 PyPI / npm 仓库方案与建设指南
 
-> 状态：**Phase 0 决策已记录（2026-12-21 实施批次）**——§十二 给出 §十一 十项开放决策的推荐默认值并标注待业务最终确认项；本批次已落地 xadmin-server 侧 PyPI 自建索引发布兼容（URL/token 或 Basic Auth、check-url 覆盖）、发布后干净 venv 核验步骤与脚本、npm 侧自建 registry 支持（policy/workflow/provenance 策略/发布后核验）、`ops/registry/` 参考部署与实机验证（上传/干净环境安装/备份恢复演练）、发布通道矩阵/门禁登记。
+> 状态：**方案选型已确认（2026-12-21 业务决策）**——默认**托管优先**：公网/开源分发直发 PyPI + npmjs；需要私有读取时优先复用企业已有制品库或支持 PyPI + npm 的托管服务；**`ops/registry/` 自建栈保留为内网/离线（air-gapped）交付与数据主权硬需求时的备选方案**，当前不部署生产自建实例。§十二 记录 Phase 0 十项默认值与本次选型回写。
 > 关联文档：[release-channels.md](release-channels.md)（发布通道唯一矩阵）、[official-package-release.md](official-package-release.md)（官方 app 包发布）、[kernel-release.md](kernel-release.md)（内核包发布）、[plugin-distribution-and-ops.md](../guide/plugin-distribution-and-ops.md)（插件分发与 `.xadminpkg` 运维）、[plugin-api-reference-frontend.md](../guide/plugin-api-reference-frontend.md)（`@xadmin-io/sdk`）、[plugin-api-reference-cli.md](../guide/plugin-api-reference-cli.md)（`@xadmin-io/cli` / `xadmin-ext`）。
 
 ## 一、目标与非目标
@@ -345,18 +345,23 @@ pip install --index-url https://pypi.example.com/simple \
 
 | 编号 | 议题 | Phase 0 推荐默认值（本批次采用） | 是否需业务最终确认 | 落地状态 |
 |---|---|---|---|---|
-| 1 | 域名与品牌 | 先用占位变量 `pypi.<domain>` / `npm.<domain>`，**不写死真实域名**；索引/registry 地址一律经 GitHub secrets 或环境变量注入，内网/公网地址可按环境切换 | **待确认**（正式域名、证书归属与内/公网划分） | 文档与脚本均使用环境变量，无硬编码域名 |
-| 2 | 产品选型 | **devpi + Verdaccio + 单机 Docker Compose**（反向代理 Caddy/Nginx + 持久卷 + 备份脚本）；若公司已有 Nexus/Artifactory 可替换制品库实现，但保持 PyPI 兼容上传/索引接口不变 | **待确认**（是否已有企业制品库、HA/容量/SLA；部署批次实机验证） | 部署参考由 `ops/registry/` 批次维护；发布脚本按通用 PyPI 兼容接口实现 |
-| 3 | 读取权限 | 默认**私有只读 token**；公网匿名读取暂不开放（后续可按客户/网络策略放开或加 IP 白名单） | **待确认**（客户读取方式、公网匿名策略、下载审计/配额） | 发布后核验支持 token / Basic Auth / 匿名读取环境；只读凭据不进 CI |
-| 4 | 发布策略 | CI 默认以 repository secrets 的 `*_PUBLISH_URL` 指向自建源；**公网通道保留不变**；如需双发（公网 + 自建）拆独立 mirror job（可后置），复用同一构建产物、不重复构建 | 默认已采用；**双发开关/主次顺序待确认** | `publish-pypi.yml` / `publish-kernel.yml` 通过环境变量指向任意 PyPI 兼容索引；未改现有公网 secrets |
-| 5 | npm provenance | 公网 npmjs 保持 `--provenance` 开启；**自建源显式关闭 provenance 并在发布记录中标注**（不得默认全局关闭） | **待确认**（自建源是否支持 OIDC provenance 及合规记录口径） | client 侧同批约定；server 侧门禁登记凭据名称 |
+| 1 | 域名与品牌 | 先用占位变量 `pypi.<domain>` / `npm.<domain>`，**不写死真实域名**；索引/registry 地址一律经 GitHub secrets 或环境变量注入，内网/公网地址可按环境切换 | **已随选型收敛**（默认托管：无需自建域名/证书；启用自建备选时再确认正式域名、证书归属与内/公网划分） | 文档与脚本均使用环境变量，无硬编码域名 |
+| 2 | 产品选型 | **默认托管优先，自建备选**：公网/开源分发直发 PyPI + npmjs；需要私有读取优先复用企业已有制品库或支持 PyPI + npm 的托管服务（注意 GitHub Packages 目前无原生 PyPI 源）；**仅当内网/离线（air-gapped）或数据主权为硬需求时使用 `ops/registry/` 自建栈**（devpi + Verdaccio + 单机 Docker Compose，或私有化部署的 Artifactory/Nexus） | **已确认（2026-12-21 业务决策）**；托管服务具体选型/配额/HA/SLA 在采购落地时确认 | `ops/registry/` 保留为参考部署与离线备选（已实机验证）；发布脚本按通用 PyPI 兼容 + npm 接口实现，切换托管仅改 URL/secrets |
+| 3 | 读取权限 | 默认**私有只读 token**；公网匿名读取暂不开放（后续可按客户/网络策略放开或加 IP 白名单） | **待托管/自建落地时确认**（客户读取方式、公网匿名策略、下载审计/配额） | 发布后核验支持 token / Basic Auth / 匿名读取环境；只读凭据不进 CI |
+| 4 | 发布策略 | 公网通道保留不变（PyPI + npmjs 作为开源分发/上游）；需要私有源时分发目的地按环境变量指向企业制品库或托管服务；如需双发（公网 + 私有源）拆独立 mirror job（可后置），复用同一构建产物、不重复构建 | **默认已采用；双发开关/主次顺序待托管落地时确认** | `publish-pypi.yml` / `publish-kernel.yml` 通过环境变量指向任意 PyPI 兼容索引；未改现有公网 secrets |
+| 5 | npm provenance | 公网 npmjs 保持 `--provenance` 开启；**自建源显式关闭 provenance 并在发布记录中标注**（不得默认全局关闭）；托管源是否支持 OIDC provenance 在选型时逐项确认 | **待托管选型时确认**（合规记录口径） | client 侧同批约定；server 侧门禁登记凭据名称 |
 | 6 | Meta 包 | **暂不提供** `xadmin-full` 类聚合 Python 分发包，仅在索引/文档推荐组合安装命令 | **待确认**（后续是否需要一键安装） | 未新增分发名/tag 前缀，13 个 PyPI 分发清单不变 |
-| 7 | 离线策略 | **索引级导出为主**（devpi/制品库导出导入）；包级用 `pip download` + `npm pack` 生成 wheel/sdist/tarball 与 `SHA256SUMS`/SRI 清单，air-gapped 介质按此流转 | **待确认**（客户介质格式、更新频率与校验流程） | 沿用 §4.4/§5.3 方案；验收清单待实机演练 |
-| 8 | 凭据管理 | 沿用 GitHub repository secrets；PyPI 使用现有 5 组 `*_PUBLISH_URL` / `*_PUBLISH_TOKEN`（Basic Auth 源用可选共用 secrets `XADMIN_PYPI_PUBLISH_USERNAME` + `XADMIN_PYPI_PUBLISH_PASSWORD`，workflow 映射为 `UV_PUBLISH_USERNAME` + `UV_PUBLISH_PASSWORD`）；新增 npm 凭据名固定为 **`XADMIN_NPM_REGISTRY_URL` / `XADMIN_NPM_PUBLISH_TOKEN`**；轮换责任人待定 | **待确认**（责任人、轮换周期、是否迁组织级 secret/vault） | 名称已写入矩阵与门禁；脚本/测试断言凭据不落 argv 与日志 |
-| 9 | 运维归属 | 单机 Docker Compose 部署 + 备份脚本 + **季度备份恢复演练**；监控告警接入现有可观测体系 | **待确认**（服务 owner、告警接收方、SLA/RPO/RTO、故障通知口径） | 部署参考与运维 Runbook 由部署批次在 `ops/registry/` 维护 |
-| 10 | 与现有通道的关系 | 自建仓库是**新增分发目的地**，不改变版本事实源、专属 tag、发布顺序与 dry-run 口径；[release-channels.md](release-channels.md) 保持唯一矩阵，公网通道保留为开源分发/上游 | 已采用（如业务坚持调整唯一性定义再回写矩阵） | 矩阵新增「新增分发目的地」章节与凭据行，`check_release_channels.py` 增加登记校验 |
+| 7 | 离线策略 | **索引级导出为主**（devpi/制品库导出导入）；包级用 `pip download` + `npm pack` 生成 wheel/sdist/tarball 与 `SHA256SUMS`/SRI 清单，air-gapped 介质按此流转；启用自建备选时按此执行 | **待自建备选启用时确认**（客户介质格式、更新频率与校验流程） | 沿用 §4.4/§5.3 方案；验收清单待实机演练 |
+| 8 | 凭据管理 | 沿用 GitHub repository secrets；PyPI 使用现有 5 组 `*_PUBLISH_URL` / `*_PUBLISH_TOKEN`（Basic Auth 源用可选共用 secrets `XADMIN_PYPI_PUBLISH_USERNAME` + `XADMIN_PYPI_PUBLISH_PASSWORD`，workflow 映射为 `UV_PUBLISH_USERNAME` + `UV_PUBLISH_PASSWORD`）；新增 npm 凭据名固定为 **`XADMIN_NPM_REGISTRY_URL` / `XADMIN_NPM_PUBLISH_TOKEN`**；轮换责任人待定 | **待托管落地时确认**（责任人、轮换周期、是否迁组织级 secret/vault） | 名称已写入矩阵与门禁；脚本/测试断言凭据不落 argv 与日志 |
+| 9 | 运维归属 | 默认托管服务由厂商运维（SLA 按采购约定）；`ops/registry/` 自建备选才需要单机 Docker Compose 部署 + 备份脚本 + **季度备份恢复演练** + 监控告警 | **已随选型收敛**（托管：选型时确认 SLA/支持渠道；自建备选启用时再确认 owner/RPO/RTO） | 部署参考与运维 Runbook 由部署批次在 `ops/registry/` 维护 |
+| 10 | 与现有通道的关系 | 自建/托管仓库都是**新增分发目的地**，不改变版本事实源、专属 tag、发布顺序与 dry-run 口径；[release-channels.md](release-channels.md) 保持唯一矩阵，公网通道保留为开源分发/上游 | 已采用（如业务坚持调整唯一性定义再回写矩阵） | 矩阵新增「新增分发目的地」章节与凭据行，`check_release_channels.py` 增加登记校验 |
 
-**待业务最终确认清单**：1（域名/证书）、2（选型/HA/SLA）、3（读取权限）、4（双发策略）、5（npm provenance 合规口径）、6（Meta 包）、7（离线介质流程）、8（凭据归属/轮换）、9（运维 owner/SLA/RPO/RTO）。未确认期间按上表默认值执行，**不切换现有公网发布 secrets、不开启公网匿名读取、不提供 Meta 包**。
+**2026-12-21 方案选型回写（业务决策）**：
+
+- **默认推荐并采纳托管优先**：① 只面向公网/开源用户 → 直发 PyPI + npmjs（零运维、生态标准、npm 保留 provenance）；② 需要私有读取且公司已有制品库 → 复用已有 Nexus/Artifactory/云厂商制品库；③ 需要私有但不想运维 → 选支持 PyPI + npm 的托管服务（避开不支持 PyPI 的 GitHub Packages）；④ 仅当核心客户为内网/air-gapped 或要求数据完全自主时，才启用 `ops/registry/` 自建栈（或私有化部署 Artifactory/Nexus）。
+- **当前执行姿态**：不自建生产实例、不新增服务器/域名/证书、不切换现有公网 secrets；`ops/registry/` 与自建链路（`verify-publish`、`verify-published-package.mjs`、Basic Auth/`XADMIN_NPM_PUBLISH_TOKEN` 支持）保留为离线备选，方案切换只需改 URL 与 secrets，无需改代码。
+- **待确认清单（收敛后）**：6（Meta 包是否需要）、7（自建备选启用时的离线介质流程）；3/4/5/8（读取权限、双发开关、provenance 合规口径、凭据归属与轮换）在托管服务选型落地时确认；1/2/9（域名/证书、托管选型/配额/SLA、运维归属）随托管落地或自建启用分别确认。
+- **依据**：托管对象仅 13 个 PyPI 包 + 2 个 npm 包且发布频率低；迁移/发布链路已按通用接口实现；自建单机的证书、备份恢复、升级、安全补丁与单点故障是长期隐性成本，当前域名归属与运维 owner 均未确定。
 
 ---
 

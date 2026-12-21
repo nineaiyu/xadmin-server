@@ -41,8 +41,6 @@ ALLOWLIST = {
     "packages/xadmin-auth-extras/captcha/backends/image.py",
     "packages/xadmin-auth-extras/captcha/rendering.py",
     "packages/xadmin-auth-extras/captcha/migrations/0001_initial.py",
-    "packages/xadmin-auth-extras/captcha/migrations/0004_delete_captchastore.py",
-    "settings/migrations/0002_captcha_unified_settings.py",
     "tests",
 }
 
