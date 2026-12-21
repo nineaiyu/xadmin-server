@@ -204,11 +204,7 @@ def _tar_header_error(label: str, bundle_path: Path, exc: BaseException) -> str:
     """归一化 tar 元数据头超限/畸形报错（Python 3.14.10+ 会在读取 PAX 头时提前抛
     EOFHeaderError "end of file header"，旧版则触发流式读取上限）。"""
     detail = str(exc)
-    if (
-        isinstance(exc, tarfile.EOFHeaderError)
-        or "end of file header" in detail
-        or "tar 单次读取大小超过上限" in detail
-    ):
+    if type(exc).__name__ == "EOFHeaderError" or "end of file header" in detail or "tar 单次读取大小超过上限" in detail:
         return f"{label} tar 元数据头非法或超过大小上限：{detail}"
     return f"无法读取{label} {bundle_path}：{detail}"
 
