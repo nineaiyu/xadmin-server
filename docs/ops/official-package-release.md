@@ -72,8 +72,11 @@ python scripts/release_pypi_package.py build --package xadmin-auth-extras --out-
   dry-run 不需要凭据。
 - 发布顺序：`xadmin-common` 先于依赖它的官方包；同一 index 可安装后再推进后续包。
   每个包发布前已由 `check` 校验版本双事实源与依赖区间，产物生成 CycloneDX SBOM 与 GitHub
-  构建溯源（attestation），真实发布后创建 `prerelease` 的 `<dist>-v<version>` Release
-  （不进入 `releases/latest`）。
+  构建溯源（attestation），真实发布后由 `verify-publish` 在全新临时 venv 从同一索引安装并
+  校验版本 / 入口，再创建 `prerelease` 的 `<dist>-v<version>` Release（不进入 `releases/latest`）。
+  `XADMIN_PYPI_PUBLISH_URL` 可指向公网或自建 PyPI 兼容索引（Basic Auth 源用
+  `UV_PUBLISH_USERNAME` + `UV_PUBLISH_PASSWORD`，可选 `XADMIN_PYPI_CHECK_URL`）；
+  自建仓库口径见 [self-hosted-registry.md](self-hosted-registry.md)。
 
 ### 3. 兼容与问题码
 
@@ -165,6 +168,7 @@ uv lock --check
 python scripts/release_pypi_package.py check --package xadmin-ai
 python scripts/release_pypi_package.py check --package xadmin-auth-extras
 uv run pytest tests/unit/scripts/test_release_pypi_package.py tests/unit/scripts/test_official_package_release.py -q
+python scripts/verify_pypi_publish.py --package xadmin-ai --version <version> --index-url <index>
 python scripts/check_release_channels.py
 ```
 

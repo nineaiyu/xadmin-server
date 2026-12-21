@@ -8,7 +8,36 @@
 > 逐条细节以 [docs/adr/](docs/adr/README.md) 的决策记录为准。前端变更见
 > [xadmin-client](https://github.com/nineaiyu/xadmin-client)。
 
-## [Unreleased]
+## [6.0.0] - 2026-12-18
+
+6.0 为**大版本**：插件体系与模块化架构全量落地（统一清单、运行时框架、扩展点、权限与信任、
+统一归档分发、独立 CLI 与 SDK、开发者文档与工具链），并收口 OS 级隔离、多宿主兼容矩阵、
+官方包级摘除/独立版本化分发与自建仓库发布链路。
+
+### 升级注意
+
+- **BREAKING：v1 `plugin.json` 不再被发现**：6.0 只发现 v2 `xadmin.json`（`schemaVersion: 2`），
+  仅含 `plugin.json` 的存量第三方插件升级后不会加载（启动自检与注册表发现会输出
+  `XADM-PKG-LEGACY-V1` 告警，带迁移命令，不再静默忽略）。迁移步骤：
+  1. `python manage.py xadmin package migrate-plugin /path/to/plugin.json --output /path/to/xadmin.json`
+     （不传 `--output` 仅预览；默认不改写源 `plugin.json`）；
+  2. `python manage.py xadmin package validate /path/to/xadmin.json` 校验产物（`--deep` 可加做导入边界与种子检查）；
+  3. 用新清单重启 / 重新 `runtime install` 使插件重新进入注册表。
+  存量无清单内置 app 与 `{app}/modules.py` 的 legacy 适配同样已移除，内置包统一以 `xadmin.json` 装配；
+  详见 [docs/guide/plugin-development.md](docs/guide/plugin-development.md) 与 ADR-104 / ADR-105 的状态变更说明。
+- **大版本兼容基线**：官方包 / 示例 / 模板的 `host` 约束升级为 `>=6.0,<7`；第三方插件需按
+  6.0 宿主版本区间更新 `xadmin.json`（`xadmin package check --host 6.0.0` 可预检）。
+- **新增迁移**：`devtools` 新增控制面迁移（`0001_initial` ~ `0011_runtime_inprocess_opt_in`，含
+  `0003_package_control_plane` / `0004_package_artifact` / `0005_domain_event_outbox`），
+  `identity` 新增 `0003`~`0006`、`system` 新增 `0003_fieldpermission_readonly_field`、`file` 新增
+  `0004_uploadfile_content_hash`，升级需执行 `migrate`；种子变更后执行 `python manage.py post_upgrade`。
+- **信任与授权默认收紧**：`XADMIN_PLUGIN_STRICT_SECURITY` 下未托管包空授权 fail-closed（`XADM-PKG-410`），
+  标准顺序为 `runtime install` → `package grant` → `runtime enable`；生产默认 `signed-only`。
+- **包级裁剪与独立分发**：新增 `PACKAGE_DISABLE` / `PACKAGE_PROFILE`（`full` / `standard` / `minimal`）
+  与 6 个可摘官方包（`open_platform` / `integrations` / `message` / `dataset` / `ai` / `approval`，
+  后两者须同摘；默认 `full` 装配不变）；新增 `oauth_server` 模块（模块总数 25，`open_platform`
+  包内 optional）。全部 18 个官方包迁入 `packages/xadmin-*` 工作区成员并支持独立版本发布，
+  导入名 / `app_label` / 表 / URL / 权限码 / 任务名不变；详见 ADR-110 / ADR-111。
 
 ### 新增
 
@@ -32,31 +61,32 @@
   （`Dockerfile` / `docker-compose.yml` / `build.sh` / `build-image.yml`）与 CI 摘包构建步骤透传；模块管理页消费
   `package_disabled`（「所属包已摘除」标识、开关锁定、草稿/预设切换/保存载荷排除被摘模块）；`xadmin module list --json`
   DTO 补 `package_disabled`；包级摘除下被摘包种子未装载导致的空目录随菜单裁剪隐藏。
-
-## [6.0.0] - 2026-12-18
-
-6.0 为**大版本**：插件体系与模块化架构全量落地（统一清单、运行时框架、扩展点、权限与信任、
-统一归档分发、独立 CLI 与 SDK、开发者文档与工具链），并收口 OS 级隔离与多宿主兼容矩阵。
-
-### 升级注意
-
-- **BREAKING：v1 `plugin.json` 不再被发现**：6.0 只发现 v2 `xadmin.json`（`schemaVersion: 2`），
-  仅含 `plugin.json` 的存量第三方插件升级后不会加载（启动自检与注册表发现会输出
-  `XADM-PKG-LEGACY-V1` 告警，带迁移命令，不再静默忽略）。迁移步骤：
-  1. `python manage.py xadmin package migrate-plugin /path/to/plugin.json --output /path/to/xadmin.json`
-     （不传 `--output` 仅预览；默认不改写源 `plugin.json`）；
-  2. `python manage.py xadmin package validate /path/to/xadmin.json` 校验产物（`--deep` 可加做导入边界与种子检查）；
-  3. 用新清单重启 / 重新 `runtime install` 使插件重新进入注册表。
-  存量无清单内置 app 与 `{app}/modules.py` 的 legacy 适配同样已移除，内置包统一以 `xadmin.json` 装配；
-  详见 [docs/guide/plugin-development.md](docs/guide/plugin-development.md) 与 ADR-104 / ADR-105 的状态变更说明。
-- **大版本兼容基线**：官方包 / 示例 / 模板的 `host` 约束升级为 `>=6.0,<7`；第三方插件需按
-  6.0 宿主版本区间更新 `xadmin.json`（`xadmin package check --host 6.0.0` 可预检）。
-- **新增迁移**：`devtools` 新增控制面迁移（`0003_package_control_plane` / `0004_package_artifact` /
-  `0005_domain_event_outbox`），升级需执行 `migrate`；种子变更后执行 `python manage.py post_upgrade`。
-- **信任与授权默认收紧**：`XADMIN_PLUGIN_STRICT_SECURITY` 下未托管包空授权 fail-closed（`XADM-PKG-410`），
-  标准顺序为 `runtime install` → `package grant` → `runtime enable`；生产默认 `signed-only`。
-
-### 新增
+- **官方包独立版本化与发布链路（ADR-111）**：18 个官方包为 uv workspace 成员（`xadmin-integrations` /
+  `xadmin-demo-seed` 迁入 `packages/`），独立 SemVer 与专属 tag `<dist>-vX.Y.Z`；`xadmin package profile`
+  与镜像/Distro 硬剥离脚本 `scripts/strip_disabled_packages.py`、`xadmin distro --package-disable`、
+  摘包态 E2E 与生产镜像验证脚本；自建 PyPI/npm 仓库方案与参考部署（`docs/ops/self-hosted-registry.md`、
+  `ops/registry/`）及发布后干净环境核验（`verify-publish` / `verify-published-package.mjs`）。
+- **统一包清单 `xadmin.json`（schemaVersion 2）**：官方包 / 第三方包 / 前端 runtime 扩展统一清单与
+  注册表校验（`XADM-PKG-1xx/2xx`），`xadmin package validate --deep` 覆盖导入边界、种子权限点、
+  词条与前端贡献。
+- **扩展点唯一化与运行时契约（SDK 2）**：移除 capability 兼容层，通知渠道 / AI 动作 / 审批渲染器统一
+  由标准扩展点承载；`HostState` / `RuntimeHostContract` / `LifecycleState` 显式契约与 snake_case 内部 RPC 键。
+- **插件运行时框架**：生命周期状态机、DI / 沙箱 / 快照 / 权限上下文、持久 worker、资源限制与
+  `bwrap` 最小只读绑定隔离（`auto` / `off` / `XADMIN_PLUGIN_WORKER_WRAPPER`）、`PluginContext`
+  与 `Host API` 统一 `require_permission`、敏感扩展点 host opt-in。
+- **扩展点体系**：9 个标准扩展点与贡献级执行策略（超时 / 并发 / 熔断 / 慢调用告警），
+  运行时路由注册表（`/api/xadmin-ext/<package_id>/` 前缀强制 + 默认登录鉴权 + `runtime.publicRoutes`）。
+- **权限与信任**：权限声明与授权分离（`PackagePermissionGrant`）、授权账本审计、严格模式
+  fail-closed、`.xadminpkg` 校验和 + Ed25519 签名 + SBOM + 本地完整性复核、多节点制品分发与
+  版本强收敛、领域事件 outbox / DLQ。
+- **权限内核与数据/字段权限**：声明式权限码双轨、角色数据权限与字段只读分级、权限预览/试算与
+  数据权限绑定角色列；权限版本号失效 / 权限束缓存 / 编译复用与字段权限下查。
+- **统一归档与生命周期托管**：`runtime install / upgrade / enable / disable / reload / rollback /
+  remove / verify / clear-storage`，CLI 与 HTTP 同源；`xadmin runtime routes` / `metrics`
+  （Prometheus 聚合）与 `distro plan|build|verify|export|inspect` 离线介质。
+- **独立分发与开发者工具**：`xadmin-cli` 入口包（文件类命令零宿主可用）、`@xadmin-io/cli`（`xadmin-ext`）、
+  `@xadmin-io/sdk` 自包含 bundle 与类型、三条发布流水线（`dry_run` 默认 true）、`dev up` 最小运行时、
+  插件文档 12 篇与文档站开发者门户。
 
 - **统一包清单 `xadmin.json`（schemaVersion 2）**：官方包 / 第三方包 / 前端 runtime 扩展统一清单与
   注册表校验（`XADM-PKG-1xx/2xx`），`xadmin package validate --deep` 覆盖导入边界、种子权限点、

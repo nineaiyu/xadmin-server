@@ -179,10 +179,59 @@ class TestReleaseScript:
         assert module.publish(tmp_path, url=None, index=None, upload=False) == 1
         assert "未提供发布地址" in capsys.readouterr().out
 
+    def test_publish_uses_check_url_override_from_env(self, tmp_path, monkeypatch):
+        module = _load_release_script()
+        version = module.read_source_version()
+        (tmp_path / f"xadmin_common-{version}-py3-none-any.whl").write_bytes(b"")
+        (tmp_path / f"xadmin_common-{version}.tar.gz").write_bytes(b"")
+        commands: list[list[str]] = []
+        monkeypatch.setattr(module, "_run", lambda cmd: commands.append(list(cmd)))
+        check_url = "https://pypi.example.com/root/pypi/+simple/"
+        monkeypatch.setenv(module.ENV_CHECK_URL, check_url)
+        assert module.publish(tmp_path, url="https://pypi.example.com/root/pypi/", index=None, upload=False) == 0
+        command = commands[-1]
+        assert command[command.index("--check-url") + 1] == check_url
+
+    def test_verify_publish_delegates_to_shared_verifier(self, tmp_path, monkeypatch):
+        module = _load_release_script()
+        calls: list[tuple[str, str, str | None]] = []
+
+        def _fake_verify(package, version, *, index_url=None, **kwargs):
+            calls.append((package, version, index_url))
+            return 0
+
+        monkeypatch.setattr(module, "verify_package", _fake_verify)
+        assert module.verify_publish(None) == 0
+        assert calls[-1] == (module.DIST_NAME, module.read_source_version(), None)
+        assert module.verify_publish("https://pypi.example.com/simple/") == 0
+        assert calls[-1] == (module.DIST_NAME, module.read_source_version(), "https://pypi.example.com/simple/")
+
+    def test_publish_workflow_verifies_only_real_publish(self):
+        text = PUBLISH_WORKFLOW.read_text(encoding="utf-8")
+        verify_start = text.index("name: Verify published package")
+        verify_end = text.index("name: Create kernel release")
+        verify_step = text[verify_start:verify_end]
+        assert "if: ${{ !inputs.dry_run }}" in verify_step
+        assert "scripts/release_kernel.py verify-publish" in verify_step
+        assert "secrets.KERNEL_PUBLISH_URL" in verify_step and "secrets.KERNEL_PUBLISH_TOKEN" in verify_step
+        assert "secrets.XADMIN_PYPI_INDEX_URL" in verify_step
+        assert (
+            "secrets.XADMIN_PYPI_PUBLISH_USERNAME" in verify_step
+            and "secrets.XADMIN_PYPI_PUBLISH_PASSWORD" in verify_step
+        )
+        assert text.index("name: Upload to private index") < verify_start
+
     def test_release_doc_documents_env_vars(self):
         module = _load_release_script()
         text = RELEASE_DOC.read_text(encoding="utf-8")
-        for name in (module.ENV_PUBLISH_URL, module.ENV_PUBLISH_INDEX, "UV_PUBLISH_TOKEN"):
+        for name in (
+            module.ENV_PUBLISH_URL,
+            module.ENV_PUBLISH_INDEX,
+            module.ENV_CHECK_URL,
+            "UV_PUBLISH_TOKEN",
+            "UV_PUBLISH_USERNAME",
+            "UV_PUBLISH_PASSWORD",
+        ):
             assert name in text, f"发布文档未登记环境变量 {name}"
 
 

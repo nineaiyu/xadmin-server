@@ -10,7 +10,10 @@
 - ``build``：``uv build --package xadmin-common`` 出 wheel + sdist，并校验 wheel 内容
   （包本体 + ``templates/`` + ``migrations/`` 数据文件 + 元数据版本）与打印 sha256；
 - ``publish``：上传私有源。**默认 dry-run**（只做校验与打印，不上传），加 ``--upload`` 才真上传；
-  发布地址取 ``--url`` / ``--index`` 或环境变量（见下面命令示例），凭据经 uv 既有环境变量传递。
+  发布地址取 ``--url`` / ``--index`` 或环境变量（见下面命令示例），凭据经 uv 既有环境变量传递
+  （``UV_PUBLISH_TOKEN`` 或 Basic Auth ``UV_PUBLISH_USERNAME`` + ``UV_PUBLISH_PASSWORD``）；
+  ``--check-url`` / ``XADMIN_COMMON_CHECK_URL``（回退 ``XADMIN_PYPI_CHECK_URL``）可覆盖幂等检查地址；
+- ``verify-publish``：在全新临时 venv 从目标 PyPI 兼容索引安装当前版本并核验版本/导入。
 
 用法::
 
@@ -18,6 +21,7 @@
     python scripts/release_kernel.py build [--out-dir dist]
     python scripts/release_kernel.py publish --url https://pypi.example.com/legacy/ [--upload]
     python scripts/release_kernel.py publish --index corp [--upload]      # uv 配置里的 index 名
+    python scripts/release_kernel.py verify-publish [--index-url https://pypi.example.com/simple/]
 """
 
 from __future__ import annotations
@@ -32,6 +36,12 @@ import sys
 import tomllib
 import zipfile
 from pathlib import Path
+
+_SCRIPTS_DIR = str(Path(__file__).resolve().parent)
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
+
+from verify_pypi_publish import verify_package  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 MEMBER_DIR = REPO_ROOT / "packages" / "xadmin-common"
@@ -48,6 +58,8 @@ PACKAGE_NAME = "common"
 #: 发布地址相关环境变量（uv 原生变量之外的项目口径）
 ENV_PUBLISH_URL = "XADMIN_COMMON_PUBLISH_URL"
 ENV_PUBLISH_INDEX = "XADMIN_COMMON_INDEX"
+ENV_CHECK_URL = "XADMIN_COMMON_CHECK_URL"
+ENV_FALLBACK_CHECK_URL = "XADMIN_PYPI_CHECK_URL"
 
 _VERSION_RE = re.compile(r'^__version__\s*=\s*"([^"]+)"', re.MULTILINE)
 _RELEASE_RE = re.compile(r"^##\s+\[(\d+\.\d+\.\d+)\]\s+-\s+(\d{4}-\d{2}-\d{2})\s*$", re.MULTILINE)
@@ -202,7 +214,7 @@ def build(out_dir: Path) -> int:
     return 0
 
 
-def publish(out_dir: Path, url: str | None, index: str | None, upload: bool) -> int:
+def publish(out_dir: Path, url: str | None, index: str | None, upload: bool, check_url: str | None = None) -> int:
     """按配置上传（默认 dry-run）。"""
     version = read_source_version()
     wheels = sorted(out_dir.glob(f"{DIST_FILE_NAME}-{version}-*.whl"))
@@ -216,9 +228,10 @@ def publish(out_dir: Path, url: str | None, index: str | None, upload: bool) -> 
             f"（渠道形态与凭据口径见 docs/ops/kernel-release.md §一）"
         )
         return 1
+    resolved_check = check_url or os.environ.get(ENV_CHECK_URL) or os.environ.get(ENV_FALLBACK_CHECK_URL)
     cmd = ["uv", "publish", *[str(item) for item in (*wheels, *sdists)]]
     if url:
-        cmd += ["--publish-url", url, "--check-url", url]
+        cmd += ["--publish-url", url, "--check-url", resolved_check or url]
     if index:
         cmd += ["--index", index]
     if not upload:
@@ -229,6 +242,11 @@ def publish(out_dir: Path, url: str | None, index: str | None, upload: bool) -> 
     else:
         print(f"\n已上传 {DIST_NAME} {version}；宿主升级口径见 docs/ops/kernel-release.md §四")
     return 0
+
+
+def verify_publish(index_url: str | None) -> int:
+    """发布后核验：干净临时 venv 安装当前版本并断言版本 / 导入。"""
+    return verify_package(DIST_NAME, read_source_version(), index_url=index_url)
 
 
 def dist_hint(out_dir: Path, version: str) -> str:
@@ -250,7 +268,15 @@ def main(argv: list[str] | None = None) -> int:
     publish_parser.add_argument(
         "--index", default=os.environ.get(ENV_PUBLISH_INDEX) or None, help="uv 配置中的 index 名"
     )
+    publish_parser.add_argument(
+        "--check-url",
+        default=os.environ.get(ENV_CHECK_URL) or os.environ.get(ENV_FALLBACK_CHECK_URL) or None,
+        help="幂等检查索引地址（默认同 --url）",
+    )
     publish_parser.add_argument("--upload", action="store_true", help="真上传（默认只做 dry-run）")
+
+    verify_parser = sub.add_parser("verify-publish", help="发布后干净 venv 安装核验")
+    verify_parser.add_argument("--index-url", help="目标 simple 索引（默认取发布地址环境变量并换算）")
 
     args = parser.parse_args(argv)
     if args.command in {"build", "publish"} and shutil.which("uv") is None:
@@ -260,7 +286,9 @@ def main(argv: list[str] | None = None) -> int:
         return check()
     if args.command == "build":
         return build(Path(args.out_dir))
-    return publish(Path(args.out_dir), args.url, args.index, args.upload)
+    if args.command == "verify-publish":
+        return verify_publish(args.index_url)
+    return publish(Path(args.out_dir), args.url, args.index, args.upload, args.check_url)
 
 
 if __name__ == "__main__":

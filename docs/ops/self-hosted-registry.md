@@ -1,6 +1,6 @@
 # 自建 PyPI / npm 仓库方案与建设指南
 
-> 状态：**方案设计稿（2026-12-21）**——本文只定义目标、方案与后续实施步骤，不包含代码、workflow 或部署变更；落地前需先完成 §十一 的开放决策。
+> 状态：**Phase 0 决策已记录（2026-12-21 实施批次）**——§十二 给出 §十一 十项开放决策的推荐默认值并标注待业务最终确认项；本批次已落地 xadmin-server 侧 PyPI 自建索引发布兼容（URL/token 或 Basic Auth、check-url 覆盖）、发布后干净 venv 核验步骤与脚本、npm 侧自建 registry 支持（policy/workflow/provenance 策略/发布后核验）、`ops/registry/` 参考部署与实机验证（上传/干净环境安装/备份恢复演练）、发布通道矩阵/门禁登记。
 > 关联文档：[release-channels.md](release-channels.md)（发布通道唯一矩阵）、[official-package-release.md](official-package-release.md)（官方 app 包发布）、[kernel-release.md](kernel-release.md)（内核包发布）、[plugin-distribution-and-ops.md](../guide/plugin-distribution-and-ops.md)（插件分发与 `.xadminpkg` 运维）、[plugin-api-reference-frontend.md](../guide/plugin-api-reference-frontend.md)（`@xadmin-io/sdk`）、[plugin-api-reference-cli.md](../guide/plugin-api-reference-cli.md)（`@xadmin-io/cli` / `xadmin-ext`）。
 
 ## 一、目标与非目标
@@ -20,7 +20,7 @@
 
 - **不托管平台 Docker 镜像与离线安装器**：平台本体仍走 `xadmin-server` / `xadmin-client` / `xadmin-web` / `xadmin-docs` 镜像与 `xadmin-installer` 发布通道（见 [release-channels.md](release-channels.md)）。
 - **不把平台 server 打成单个 Python wheel**：`xadmin-server` 是 Django 项目仓库；自建 PyPI 托管的是框架内核包、工具包、CLI/SDK 与官方 app 分发包（见 §二）。
-- **不在本文实施代码/workflow/部署改造**：具体改造清单与验收步骤见 §六～§十，属于后续独立开发批次。
+- **不在本文交付生产基础设施**：发布脚本/workflow/矩阵门禁与参考部署（`ops/registry/`）已随 2026-12-21 批次落地并在 test 机实机验证（§六、§十二）；正式域名/TLS/高可用/监控运维仍按 §八 由团队建设，验收口径见 §九～§十。
 - **不消除 D-3 的包 id / 分发名双轨**：`package.id` 是 Django `app_label` 与运行期身份，分发名是 PyPI/wheel 发布身份；映射以 `scripts/release_pypi_artifacts.py::PACKAGE_SPECS` 与 `scripts/release_pypi_tags.py::TAG_PREFIXES` 为唯一事实源。
 - **不替代第三方依赖维护**：公共依赖通过上游代理或受控 extra-index 获取；不承诺承担第三方包的安全更新。
 
@@ -146,7 +146,7 @@
   - `xadmin-common` → `xadmin-devtools` → `xadmin-cli` → `xadmin-io`；
   - 官方 app 包在 `xadmin-common` 就绪后按 `xadmin.json` 的 `requires` 拓扑发布（如 `xadmin-demo-seed` 依赖 `demo`/`approval`/`ai`/`dataset`/`message`/`open_platform`）；
   - 每步在目标 index 可安装后再推进下游。
-- 现有 workflow `publish-pypi.yml` 的 secrets 映射到脚本环境变量 `XADMIN_PYPI_PUBLISH_URL` / `UV_PUBLISH_TOKEN`，本身即为可配置 PyPI 兼容索引设计；指向自建源时只需切换对应 5 组 secrets 的 URL/token（见 §六）。
+- 现有 workflow `publish-pypi.yml` 的 secrets 映射到脚本环境变量 `XADMIN_PYPI_PUBLISH_URL` / `UV_PUBLISH_TOKEN`，本身即为可配置 PyPI 兼容索引设计；指向自建源时只需切换对应 5 组 secrets 的 URL/token（见 §六）。脚本层与 workflow 已兼容 Basic Auth 源：可选共用 repository secrets `XADMIN_PYPI_PUBLISH_USERNAME` / `XADMIN_PYPI_PUBLISH_PASSWORD`（映射为脚本环境 `UV_PUBLISH_USERNAME` + `UV_PUBLISH_PASSWORD`，替代 token，凭据仍经环境变量传递）；`XADMIN_PYPI_CHECK_URL` 可覆盖幂等检查地址（默认同发布地址，自建源 simple 地址不同时设置）；真实发布后 workflow 自动执行 `verify-publish` 在干净临时 venv 从同一索引安装并核验版本/入口。
 
 ### 4.3 用户侧配置（示例）
 
@@ -193,11 +193,11 @@ pip install --index-url https://pypi.example.com/simple \
 - 若 registry 允许公开读取，可仅配置 scope 路由；若私有只读，需要只读 token；
 - 上游依赖（如 `vue` / TypeScript 生态）通过 registry 的 uplink 代理到 `https://registry.npmjs.org/`，或允许客户端同时配置公共 registry（需评估依赖混淆与 scope 隔离）。
 
-### 5.2 发布与 CI 改造点（后续开发，不在本文实施）
+### 5.2 发布与 CI 改造点（2026-12-21 批次约定）
 
-当前仓库 `xadmin-client/.github/workflows/publish-sdk.yml` / `publish-cli.yml` 固定 `https://registry.npmjs.org/` 并要求 `--provenance`（GitHub OIDC 溯源，见 [release-channels.md](release-channels.md)）。接入自建 registry 需要：
+当前仓库 `xadmin-client/.github/workflows/publish-sdk.yml` / `publish-cli.yml` 固定 `https://registry.npmjs.org/` 并要求 `--provenance`（GitHub OIDC 溯源，见 [release-channels.md](release-channels.md)）。接入自建 registry 的约定（client 侧同批实施，凭据名称已定稿）：
 
-1. **registry 可配置**：新增/复用 workflow 输入或 secrets（建议命名 `XADMIN_NPM_REGISTRY_URL`、`XADMIN_NPM_PUBLISH_TOKEN`，最终以实施时文档为准），默认仍为 npmjs；
+1. **registry 可配置**：凭据名固定为 `XADMIN_NPM_REGISTRY_URL` / `XADMIN_NPM_PUBLISH_TOKEN`（GitHub secrets，只写名称不写值），未设置时默认仍为 npmjs；
 2. **provenance 策略**：公网 npmjs 保持 `--provenance` 开启；自建 registry 若不支持 OIDC provenance，允许按 registry 显式关闭并在发布记录中标注（不得默认关闭）；
 3. **门禁更新**：同步修改 `xadmin-client/scripts/publish-policy.mjs`（registry 白名单/专属 tag 校验）与相关测试；
 4. **tag 门禁不变**：`npm-sdk-vX.Y.Z` / `npm-cli-vX.Y.Z` 专属 tag；版本不可覆盖；SDK 与 CLI 独立版本线、互不依赖；
@@ -211,23 +211,24 @@ pip install --index-url https://pypi.example.com/simple \
 
 ## 六、CI 发布与现有通道改造清单
 
-> 以下为后续开发任务清单；本轮仅文档设计，不修改 workflow / 脚本 / secrets。
+> 以下清单对应 2026-12-21 实施批次：xadmin-server 侧 PyPI 发布脚本/workflow 发布后核验、npm 侧 registry/policy/workflow（client）、`ops/registry/` 参考部署与实机验证、发布通道矩阵与门禁登记均已落地（本批次不改动真实 secrets 值）。
 
 ### 6.1 现有可复用能力
 
 | 通道 | 现状 | 指向自建源所需改动 |
 |---|---|---|
-| PyPI 内核/工具/官方 app 包 | `scripts/release_pypi_package.py` 支持 `check` / `meta` / `check-tag` / `build` / `publish`（默认 dry-run），通过 `XADMIN_PYPI_PUBLISH_URL` / `UV_PUBLISH_TOKEN` 发布；`publish-pypi.yml` 已有 5 组 secrets（`KERNEL_*` / `XADMIN_DEVTOOLS_*` / `XADMIN_CLI_*` / `XADMIN_IO_*` / `XADMIN_OFFICIAL_PUBLISH_*`）；`release_kernel.py` 负责 `xadmin-common` | 切换 secrets 的 `*_PUBLISH_URL` 指向自建 index、配置对应 token；新增/调整发布后验证步骤与文档；如需要双发（公网 + 自建）拆独立 mirror job，避免同 job 双重发布不可回滚 |
-| PyPI dry-run/构建 | 13 个分发本地 `check` / `build` 已可执行（见 `plugin-distribution-and-ops.md` 与 `official-package-release.md`） | 每次改动 registry 配置后复跑 13 分发 `check` + `build`，并在干净环境从自建 index 安装 |
-| npm SDK/CLI | `publish-sdk.yml` / `publish-cli.yml` 固定 npmjs + provenance + tag 策略 | 按 §5.2 增加 registry/token 配置与 provenance 开关、policy 校验与测试；发布后干净环境验证 |
-| 发布通道矩阵与门禁 | `scripts/check_release_channels.py` 校验 workflow/文档登记；`release-channels.md` 是唯一矩阵 | 自建仓库作为新增分发目的地必须登记矩阵、skill、门禁测试与 `docs/README.md`；若新增 workflow/secret 按新增通道强制清单执行 |
+| PyPI 内核/工具/官方 app 包 | `scripts/release_pypi_package.py` 支持 `check` / `meta` / `check-tag` / `build` / `publish` / `verify-publish`（默认 dry-run），通过 `XADMIN_PYPI_PUBLISH_URL` / `UV_PUBLISH_TOKEN`（或 Basic Auth 共用 secrets `XADMIN_PYPI_PUBLISH_USERNAME` + `XADMIN_PYPI_PUBLISH_PASSWORD` → 脚本环境 `UV_PUBLISH_USERNAME` + `UV_PUBLISH_PASSWORD`）发布，`XADMIN_PYPI_CHECK_URL` 可覆盖幂等检查地址；`publish-pypi.yml` 已有 5 组 secrets（`KERNEL_*` / `XADMIN_DEVTOOLS_*` / `XADMIN_CLI_*` / `XADMIN_IO_*` / `XADMIN_OFFICIAL_PUBLISH_*`）+ 可选 `XADMIN_PYPI_CHECK_URL` / `XADMIN_PYPI_INDEX_URL`；`release_kernel.py` 负责 `xadmin-common`（同样支持 `verify-publish` 与 `XADMIN_COMMON_CHECK_URL`） | **已落地**：切换 secrets 的 `*_PUBLISH_URL` 指向自建 index、配置对应 token 即可；workflow 真实发布路径已内置 `verify-publish` 干净 venv 核验（仅 `!dry_run`）；如需要双发（公网 + 自建）拆独立 mirror job（后置），避免同 job 双重发布不可回滚 |
+| PyPI dry-run/构建 | 13 个分发本地 `check` / `build` 已可执行（见 `plugin-distribution-and-ops.md` 与 `official-package-release.md`） | 每次改动 registry 配置后复跑 13 分发 `check` + `build`，并在干净环境从自建 index 安装（可复用 `scripts/verify_pypi_publish.py`） |
+| npm SDK/CLI | `publish-sdk.yml` / `publish-cli.yml` 支持 secrets `XADMIN_NPM_REGISTRY_URL` / `XADMIN_NPM_PUBLISH_TOKEN`（默认空=保持 npmjs + `--provenance` 必开）；自建源 `--allow-private-registry --no-provenance` 并在摘要标注 provenance 关闭；`scripts/verify-published-package.mjs` 发布后干净目录/独立 cache 核验版本与 `dist.integrity` | **已落地**：registry 仅来自仓库 secret 非自由输入，policy 校验仅 https；`build/__tests__/publishHardening.spec.ts` / `sdkPublish*.spec.ts` / `verifyPublishedPackage.spec.ts` 守护 |
+| 发布通道矩阵与门禁 | `scripts/check_release_channels.py` 校验 workflow/文档登记；`release-channels.md` 是唯一矩阵 | **已落地**：自建 PyPI/npm 仓库作为新增分发目的地已登记矩阵与凭据名称；门禁新增校验方案文档、目的地与 npm 凭据名登记；`docs/README.md` / `docs/ci-gates.md` 已同步 |
 
 ### 6.2 凭据与权限（只列名称，不放值）
 
 | 凭据 | 用途 | 建议权限 |
 |---|---|---|
-| 现有 5 组 PyPI `*_PUBLISH_URL` / `*_PUBLISH_TOKEN` | CI 发布对应分发包 | 写权限仅限发布对应包范围；按组隔离、可轮换 |
-| 建议新增 `XADMIN_NPM_REGISTRY_URL` / `XADMIN_NPM_PUBLISH_TOKEN`（名称待定） | CI 发布 `@xadmin-io/*` | 写权限仅限 `@xadmin-io` scope，`publish-policy` 校验 registry |
+| 现有 5 组 PyPI `*_PUBLISH_URL` / `*_PUBLISH_TOKEN` | CI 发布对应分发包（可指向公网或自建 PyPI 兼容索引） | 写权限仅限发布对应包范围；按组隔离、可轮换；可选 Basic Auth 共用 secrets `XADMIN_PYPI_PUBLISH_USERNAME` / `XADMIN_PYPI_PUBLISH_PASSWORD`（workflow 映射为脚本环境 `UV_PUBLISH_USERNAME` / `UV_PUBLISH_PASSWORD`，不经 argv/日志） |
+| `XADMIN_NPM_REGISTRY_URL` / `XADMIN_NPM_PUBLISH_TOKEN`（已约定名称） | CI 发布 `@xadmin-io/*` 到自建 npm registry | 写权限仅限 `@xadmin-io` scope，`publish-policy` 校验 registry；未设置时保持 npmjs |
+| 可选配置（非凭据值）`XADMIN_PYPI_CHECK_URL` / `XADMIN_PYPI_INDEX_URL` | 覆盖 `uv publish --check-url` 与发布后核验索引（workflow 已映射同名 repository secrets） | 自建源 simple 地址与上传端点不同时设置；只存 GitHub secrets / 环境变量 |
 | 用户/客户只读凭据 | 私有读取 | 只读、可撤销、不共享管理员账号 |
 | 管理员/应急凭据 | 索引管理、yank、备份恢复 | 独立账号 + 强认证（SSO/2FA），操作留审计，不放入 CI |
 
@@ -239,7 +240,7 @@ pip install --index-url https://pypi.example.com/simple \
 1. **构建**：按版本事实源与专属 tag 校验版本 → 构建 wheel/sdist 或 npm tarball → 生成校验和 / SBOM（与现有流程一致）；
 2. **静态预检**：`check` / `check-tag` / `check-config`（PyPI）与 `publish-policy`（npm）；真实发布前必须跑一次 dry-run；
 3. **上传**：使用发布 token 上传到自建 registry；上传后立即读取索引确认版本、元数据、hash 可见；
-4. **干净环境验证**：临时 venv（`pip install --index-url ...` / `uv add`）与临时 npm cache / 空目录（`pnpm add` / `npm view`），断言安装版本、依赖解析、入口命令、hash；
+4. **干净环境验证**：临时 venv（`pip install --index-url ...` / `uv add`）与临时 npm cache / 空目录（`pnpm add` / `npm view`），断言安装版本、依赖解析、入口命令、hash；PyPI 侧已实现为 `scripts/verify_pypi_publish.py`（workflow `verify-publish` 步骤，凭据经权限 600 临时 netrc 传递）；
 5. **记录与回滚**：流水线日志保留发布结果；失败不推进下游包；版本不可变，必要时按 §八 yank/回退指引处理；
 6. **同步策略**：若同时维护公网 PyPI/npm 与自建仓库，明确主发顺序与镜像方式（推荐：先发公网并通过同一产物镜像到自建源，或先自建源验证后发公网；两者不得重新构建不同产物）。
 
@@ -284,17 +285,17 @@ pip install --index-url https://pypi.example.com/simple \
 - 若客户网络仅允许内网，提供内网镜像地址与离线介质两种分发方式；
 - 是否对公网开放读取需结合商业/支持策略在 §十一 决策。
 
-## 九、分阶段实施计划（待立项）
+## 九、分阶段实施计划（2026-12-21 批次已启动）
 
 | 阶段 | 内容 | 交付 / 验收 | 回滚 |
 |---|---|---|---|
-| **Phase 0 决策冻结** | 确认 §十一 开放项（域名、产品、读写权限、是否双发、是否做 meta 包、SLA/RPO/RTO）；如需结构性变更先补 ADR | 决策记录 + 本文更新状态；无代码改动 | 不适用 |
+| **Phase 0 决策冻结** | 确认 §十一 开放项（域名、产品、读写权限、是否双发、是否做 meta 包、SLA/RPO/RTO）；如需结构性变更先补 ADR | 决策记录见 §十二 + 本文状态更新（本批次采用推荐默认值，待业务确认项已标注） | 不适用 |
 | **Phase 1 基础设施** | 部署 devpi/Verdaccio（或 Nexus/Artifactory）+ 反向代理 TLS + 持久卷 + 备份 + 监控；配置读写账号/token | 服务健康；HTTPS/鉴权/匿名写入拒绝验证；备份恢复演练 | 拆除/下线新服务，不改现有通道 |
 | **Phase 2 试点发布** | 选 `xadmin-common` + `xadmin-io` + `@xadmin-io/sdk` 试点（使用已有 dry-run/构建产物）；上传到自建源；干净环境安装验证 | 3 个试点包可 `pip`/`uv`/`pnpm` 安装；版本/hash/入口验证通过；yank/回退演练 | 删除试点上传（按 registry 能力安全操作，不覆盖版本）；不影响公网通道 |
 | **Phase 3 全量接入** | 13 个 PyPI 分发按顺序发布 + npm SDK/CLI；按 §六 改造 workflow/policy/secrets（需独立开发与测试）；发布后干净环境矩阵验证；离线导出/导入演练 | 全量包可从自建源安装；CI dry-run 与真实发布前检查通过；新增通道登记 [release-channels.md](release-channels.md) 与门禁；离线演练通过 | 切回公网源/既有 secrets；保留自建源只读备份；版本不回滚覆盖，按 yank/新版本处理 |
 | **Phase 4 稳定运营** | 监控告警、备份演练、token 轮换、容量评估、事件响应、客户接入文档与支持流程 | 运维手册/on-call 流程；季度备份恢复演练记录；安全复核通过 | 按事件响应流程处理 |
 
-> 注意：Phase 3 的 workflow / policy / 发布脚本 / 文档矩阵改动属于 **独立开发批次**，实施前需按项目纪律补测试、更新 `check_release_channels.py` 与 `docs/ci-gates.md`（如有新门禁），并重新跑发布通道全量门禁。本文不预设这些改动已经存在。
+> 注意：2026-12-21 实施批次已落地 xadmin-server 侧 PyPI 发布脚本（自建索引凭据/check-url 兼容 + Basic Auth 可选 secrets）+ workflow 发布后核验步骤 + `verify_pypi_publish.py` + 单测、客户端 npm registry/policy/workflow 与发布后核验、`ops/registry/` 参考部署、发布通道矩阵与 `check_release_channels.py`/`docs/ci-gates.md`/`docs/README.md` 登记。`ops/registry/` 已在 test 机（Ubuntu 24.04）实机验证：上传 `xadmin-common` 0.3.0 与 `@xadmin-io/sdk` 1.0.1、干净环境安装与哈希一致、匿名写 401 / 非白名单来源 403 / 非 `@xadmin-io` scope 403、备份恢复演练通过并清理；未验证项（正式域名/TLS、devpi 上游依赖端到端解析、离线导出导入、CI secrets 切换）不视为已通过。
 
 ## 十、验收清单（落地时逐项勾选）
 
@@ -324,6 +325,8 @@ pip install --index-url https://pypi.example.com/simple \
 
 ## 十一、开放决策（实施前需确认）
 
+> 每项推荐默认值与待业务最终确认标记见 §十二；未确认前按 §十二 默认值实施，不切换现有公网 secrets。
+
 1. **域名与品牌**：`pypi.<domain>` / `npm.<domain>` 的正式域名与证书归属；是否区分内网/公网地址。
 2. **产品选型**：devpi + Verdaccio 自建，还是公司已有 Nexus/Artifactory；HA/容量/SLA 需求。
 3. **读取权限**：公开匿名读取、客户 token、IP 白名单或混合；是否需要按客户做下载审计/配额。
@@ -335,6 +338,25 @@ pip install --index-url https://pypi.example.com/simple \
 9. **运维归属**：服务 owner、监控告警接收方、备份演练周期、故障分级与客户通知口径。
 10. **与现有通道的关系**：是否调整 `release-channels.md` 的唯一性定义（新增自建仓库目的地后，原公网通道保留为上游/开源分发还是并存）。
 
+## 十二、Phase 0 决策记录（2026-12-21 实施批次）
+
+> 说明：以下为 §十一 十项开放决策的**推荐默认值**，本批次按默认值落地脚本/门禁/文档；「待确认」表示业务最终拍板并可能需要回写域名、secrets 或运维 Runbook，未确认前不切换现有公网发布通道。
+
+| 编号 | 议题 | Phase 0 推荐默认值（本批次采用） | 是否需业务最终确认 | 落地状态 |
+|---|---|---|---|---|
+| 1 | 域名与品牌 | 先用占位变量 `pypi.<domain>` / `npm.<domain>`，**不写死真实域名**；索引/registry 地址一律经 GitHub secrets 或环境变量注入，内网/公网地址可按环境切换 | **待确认**（正式域名、证书归属与内/公网划分） | 文档与脚本均使用环境变量，无硬编码域名 |
+| 2 | 产品选型 | **devpi + Verdaccio + 单机 Docker Compose**（反向代理 Caddy/Nginx + 持久卷 + 备份脚本）；若公司已有 Nexus/Artifactory 可替换制品库实现，但保持 PyPI 兼容上传/索引接口不变 | **待确认**（是否已有企业制品库、HA/容量/SLA；部署批次实机验证） | 部署参考由 `ops/registry/` 批次维护；发布脚本按通用 PyPI 兼容接口实现 |
+| 3 | 读取权限 | 默认**私有只读 token**；公网匿名读取暂不开放（后续可按客户/网络策略放开或加 IP 白名单） | **待确认**（客户读取方式、公网匿名策略、下载审计/配额） | 发布后核验支持 token / Basic Auth / 匿名读取环境；只读凭据不进 CI |
+| 4 | 发布策略 | CI 默认以 repository secrets 的 `*_PUBLISH_URL` 指向自建源；**公网通道保留不变**；如需双发（公网 + 自建）拆独立 mirror job（可后置），复用同一构建产物、不重复构建 | 默认已采用；**双发开关/主次顺序待确认** | `publish-pypi.yml` / `publish-kernel.yml` 通过环境变量指向任意 PyPI 兼容索引；未改现有公网 secrets |
+| 5 | npm provenance | 公网 npmjs 保持 `--provenance` 开启；**自建源显式关闭 provenance 并在发布记录中标注**（不得默认全局关闭） | **待确认**（自建源是否支持 OIDC provenance 及合规记录口径） | client 侧同批约定；server 侧门禁登记凭据名称 |
+| 6 | Meta 包 | **暂不提供** `xadmin-full` 类聚合 Python 分发包，仅在索引/文档推荐组合安装命令 | **待确认**（后续是否需要一键安装） | 未新增分发名/tag 前缀，13 个 PyPI 分发清单不变 |
+| 7 | 离线策略 | **索引级导出为主**（devpi/制品库导出导入）；包级用 `pip download` + `npm pack` 生成 wheel/sdist/tarball 与 `SHA256SUMS`/SRI 清单，air-gapped 介质按此流转 | **待确认**（客户介质格式、更新频率与校验流程） | 沿用 §4.4/§5.3 方案；验收清单待实机演练 |
+| 8 | 凭据管理 | 沿用 GitHub repository secrets；PyPI 使用现有 5 组 `*_PUBLISH_URL` / `*_PUBLISH_TOKEN`（Basic Auth 源用可选共用 secrets `XADMIN_PYPI_PUBLISH_USERNAME` + `XADMIN_PYPI_PUBLISH_PASSWORD`，workflow 映射为 `UV_PUBLISH_USERNAME` + `UV_PUBLISH_PASSWORD`）；新增 npm 凭据名固定为 **`XADMIN_NPM_REGISTRY_URL` / `XADMIN_NPM_PUBLISH_TOKEN`**；轮换责任人待定 | **待确认**（责任人、轮换周期、是否迁组织级 secret/vault） | 名称已写入矩阵与门禁；脚本/测试断言凭据不落 argv 与日志 |
+| 9 | 运维归属 | 单机 Docker Compose 部署 + 备份脚本 + **季度备份恢复演练**；监控告警接入现有可观测体系 | **待确认**（服务 owner、告警接收方、SLA/RPO/RTO、故障通知口径） | 部署参考与运维 Runbook 由部署批次在 `ops/registry/` 维护 |
+| 10 | 与现有通道的关系 | 自建仓库是**新增分发目的地**，不改变版本事实源、专属 tag、发布顺序与 dry-run 口径；[release-channels.md](release-channels.md) 保持唯一矩阵，公网通道保留为开源分发/上游 | 已采用（如业务坚持调整唯一性定义再回写矩阵） | 矩阵新增「新增分发目的地」章节与凭据行，`check_release_channels.py` 增加登记校验 |
+
+**待业务最终确认清单**：1（域名/证书）、2（选型/HA/SLA）、3（读取权限）、4（双发策略）、5（npm provenance 合规口径）、6（Meta 包）、7（离线介质流程）、8（凭据归属/轮换）、9（运维 owner/SLA/RPO/RTO）。未确认期间按上表默认值执行，**不切换现有公网发布 secrets、不开启公网匿名读取、不提供 Meta 包**。
+
 ---
 
-> 维护约定：本文为方案设计稿，落地实施时按阶段回写实际选型、域名、secrets 名称、验收证据与运维 Runbook；涉及新增发布通道时同步 [release-channels.md](release-channels.md)、五个仓库的相关指南与 `check_release_channels.py` 门禁。
+> 维护约定：本文为方案与 Phase 0 决策记录，落地实施时按阶段回写实际选型、域名、secrets 名称、验收证据与运维 Runbook；涉及新增发布通道时同步 [release-channels.md](release-channels.md)、五个仓库的相关指南与 `check_release_channels.py` 门禁。

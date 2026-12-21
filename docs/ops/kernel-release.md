@@ -22,6 +22,8 @@
 | `XADMIN_COMMON_PUBLISH_URL`（或 `publish --url`） | 上传端点（legacy API，如 `https://pypi.example.com/legacy/`） |
 | `XADMIN_COMMON_INDEX`（或 `publish --index`） | uv 配置里登记的 index 名（`[[tool.uv.index]]` → `publish-url`） |
 | `UV_PUBLISH_TOKEN` | 上传凭据（Basic Auth 形态用 `UV_PUBLISH_USERNAME` / `UV_PUBLISH_PASSWORD`） |
+| `XADMIN_COMMON_CHECK_URL`（或 `XADMIN_PYPI_CHECK_URL` / `--check-url`） | `uv publish --check-url` 幂等检查地址（默认同上传端点；自建源 simple 地址不同时覆盖） |
+| `XADMIN_PYPI_INDEX_URL`（或发布地址换算） | 发布后 `verify-publish` 干净 venv 核验使用的索引地址 |
 
 **宿主（外部 / 二开项目）接入**：在宿主 `pyproject.toml` 登记索引来源（下例；pip 侧等价写法
 是 `--extra-index-url`）：
@@ -77,6 +79,8 @@ git tag common-v0.2.0 && git push origin common-v0.2.0
 XADMIN_COMMON_PUBLISH_URL=https://pypi.example.com/legacy/ \
   UV_PUBLISH_TOKEN=****** python scripts/release_kernel.py publish --upload
 # 7. 私服核对：simple 索引出现 xadmin-common 新版本；宿主侧按 §四 升级
+#    CI 真实发布已内置 verify-publish 干净 venv 核验；本地可复跑：
+python scripts/release_kernel.py verify-publish
 ```
 
 **发布前本地演练**（不上传、不依赖 CI；用于真发布前确认产物面与 SBOM 前提）：

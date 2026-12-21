@@ -19,7 +19,9 @@
 开放平台协议实现（API 应用 / OAuth 授权码 / 凭证签发 / 出站 Webhook）归属
 `packages/xadmin-open-platform/open_platform`；SCIM 与第三方登录仍属 `identity`
 （`settings/views/scim.py`、`settings/views/oauth.py`，见 §2/§3）。模型保留在
-`identity`/`task`，跨域消费统一经 `open_platform.contracts`。
+`identity`/`task`，跨域消费统一经 `open_platform.contracts`；内核契约
+`apply_grant_fields` / `apply_grant_row_scope` / `publish_api_quota_warning` 的提供方路径
+也归 `open_platform.contracts`（实现由 `identity.contracts` 同源再导出）。
 
 ## 2. SCIM 页签
 

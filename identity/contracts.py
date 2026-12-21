@@ -30,6 +30,8 @@ __all__ = [
     "UserInfo",  # noqa: F822
     "UserRole",  # noqa: F822
     "action_of_code",  # noqa: F822
+    "apply_grant_fields",  # noqa: F822
+    "apply_grant_row_scope",  # noqa: F822
     "build_login_capabilities",  # noqa: F822
     "clean_expired_sessions",  # noqa: F822
     "clean_ip_allowlist",  # noqa: F822
@@ -55,6 +57,7 @@ __all__ = [
     "mask_providers",  # noqa: F822
     "notify_expiring_accounts",  # noqa: F822
     "probe_authorize_endpoint",  # noqa: F822
+    "publish_api_quota_warning",  # noqa: F822
     "register_user_session",  # noqa: F822
     "resolve_role",
     "resolve_user",
@@ -84,6 +87,9 @@ _LAZY_EXPORTS = {
     "UserInfo": "identity.models",
     "UserRole": "identity.models",
     "action_of_code": "identity.utils.api_grant_catalog",
+    "apply_grant_fields": "identity.services",
+    "apply_grant_row_scope": "identity.services",
+    "publish_api_quota_warning": "identity.services",
     "build_login_capabilities": "identity.services.auth_capabilities",
     "clean_ip_allowlist": "identity.utils.ip_allowlist",
     "clean_scope_entries": "identity.serializers.token",
@@ -138,11 +144,14 @@ if TYPE_CHECKING:
     from identity.models.token import OAuthRefreshToken as OAuthRefreshToken  # noqa: F401
     from identity.models.token import PersonalAccessToken as PersonalAccessToken  # noqa: F401
     from identity.serializers.token import clean_scope_entries as clean_scope_entries  # noqa: F401
+    from identity.services import apply_grant_fields as apply_grant_fields  # noqa: F401
+    from identity.services import apply_grant_row_scope as apply_grant_row_scope  # noqa: F401
     from identity.services import get_active_superuser_queryset as get_active_superuser_queryset  # noqa: F401
     from identity.services import get_active_user_pk_by_username as get_active_user_pk_by_username  # noqa: F401
     from identity.services import get_superusers as get_superusers  # noqa: F401
     from identity.services import get_users_by_perms as get_users_by_perms  # noqa: F401
     from identity.services import get_users_by_pks as get_users_by_pks  # noqa: F401
+    from identity.services import publish_api_quota_warning as publish_api_quota_warning  # noqa: F401
     from identity.services import register_user_session as register_user_session  # noqa: F401
     from identity.services import serialize_user_info as serialize_user_info  # noqa: F401
     from identity.services import websocket_session_logout as websocket_session_logout  # noqa: F401

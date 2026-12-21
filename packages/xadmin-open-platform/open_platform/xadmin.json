@@ -16,6 +16,18 @@
       {
         "name": "emit_webhook_event",
         "version": "1"
+      },
+      {
+        "name": "publish_api_quota_warning",
+        "version": "1"
+      },
+      {
+        "name": "apply_grant_fields",
+        "version": "1"
+      },
+      {
+        "name": "apply_grant_row_scope",
+        "version": "1"
       }
     ],
     "requires": []

@@ -217,6 +217,27 @@ class TestWebhookEvent:
         assert spy.attempts == []
 
 
+class TestOpenPlatformIdentityDelegates:
+    def test_grant_hooks_keep_identity_fallback_when_package_removed(self, import_spy):
+        """摘包时字段/行级收敛仍走身份域实现，避免模型/动作级仍拦截而字段/行级放行的权限降级。"""
+        import identity.services as identity_services
+
+        spy = import_spy("open_platform")
+        with override_settings(PACKAGE_DISABLE=["open_platform"]):
+            assert contracts.apply_grant_fields is identity_services.apply_grant_fields
+            assert contracts.apply_grant_row_scope is identity_services.apply_grant_row_scope
+        assert spy.attempts == []
+
+    def test_quota_warning_keeps_identity_fallback_when_package_removed(self, import_spy):
+        """配额告警由内核认证链触发，摘包不丢站内信告警且不导入被摘包。"""
+        import identity.services as identity_services
+
+        spy = import_spy("open_platform")
+        with override_settings(PACKAGE_DISABLE=["open_platform"]):
+            assert contracts.publish_api_quota_warning is identity_services.publish_api_quota_warning
+        assert spy.attempts == []
+
+
 class TestApprovalPassthrough:
     def test_approval_required_view_runs_directly(self, monkeypatch, import_spy):
         """摘除 approval = 不再有审批拦截：命中清单的敏感操作直接执行，不建单、不校验令牌。"""
@@ -405,6 +426,9 @@ class TestEmptyImplementationTableGuard:
     def test_registered_forms_match_current_inventory(self):
         assert set(contracts._PACKAGE_DISABLED_PROVIDERS) == {
             "emit_webhook_event",
+            "publish_api_quota_warning",
+            "apply_grant_fields",
+            "apply_grant_row_scope",
             "process_approval",
             "API_ACTION_SPECS",
             *INTEGRATIONS_EXCEPTIONS,

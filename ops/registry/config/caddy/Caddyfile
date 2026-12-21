@@ -1,0 +1,199 @@
+# Caddy 反向代理配置：pypi.<domain> -> devpi:3141，npm.<domain> -> verdaccio:4873
+# 变量均由 docker-compose.yml 通过 environment 注入（域名/端口/来源 CIDR 均参数化）。
+# 鉴权边界：
+#   - 读取（GET/HEAD）默认公开，可按内网/防火墙策略再收紧；
+#   - 写接口（POST/PUT/PATCH/DELETE）仅允许 WRITE_ALLOWED_CIDRS 来源（默认只允许回环），
+#     且后端 devpi/verdaccio 仍强制账号/Token 鉴权（禁止匿名上传）；
+#   - devpi 管理/状态端点（/+status、/+api、/+login、/+admin*）同样限制来源；
+#   - 上传体积由 MAX_UPLOAD_SIZE 限制。
+
+{
+	admin off
+	auto_https off
+}
+
+# ---------------------------------------------------------------------------
+# PyPI（devpi）
+# ---------------------------------------------------------------------------
+http://{$PYPI_DOMAIN}:{$PROXY_HTTP_PORT} {
+	log {
+		output stdout
+		format console
+	}
+	header {
+		-Server
+		X-Content-Type-Options "nosniff"
+	}
+	request_body {
+		max_size {$MAX_UPLOAD_SIZE}
+	}
+
+	@write {
+		method POST PUT DELETE PATCH
+	}
+	@write_allowed {
+		method POST PUT DELETE PATCH
+		remote_ip {$WRITE_ALLOWED_CIDRS}
+	}
+	@admin_path {
+		path /+status /+api* /+login /+logout /+admin*
+	}
+	@admin_allowed {
+		path /+status /+api* /+login /+logout /+admin*
+		remote_ip {$WRITE_ALLOWED_CIDRS}
+	}
+
+	handle /healthz {
+		respond "ok" 200
+	}
+	handle @admin_allowed {
+		reverse_proxy devpi:3141 {
+			header_up X-outside-url http://{$PYPI_DOMAIN}:{$PROXY_HTTP_PORT}
+		}
+	}
+	handle @admin_path {
+		respond "admin/status access denied: source not in WRITE_ALLOWED_CIDRS" 403
+	}
+	handle @write_allowed {
+		reverse_proxy devpi:3141 {
+			header_up X-outside-url http://{$PYPI_DOMAIN}:{$PROXY_HTTP_PORT}
+		}
+	}
+	handle @write {
+		respond "write access denied: source not in WRITE_ALLOWED_CIDRS" 403
+	}
+	handle {
+		reverse_proxy devpi:3141 {
+			header_up X-outside-url http://{$PYPI_DOMAIN}:{$PROXY_HTTP_PORT}
+		}
+	}
+}
+
+https://{$PYPI_DOMAIN}:{$PROXY_HTTPS_PORT} {
+	tls /etc/caddy/certs/tls.crt /etc/caddy/certs/tls.key
+	log {
+		output stdout
+		format console
+	}
+	header {
+		-Server
+		X-Content-Type-Options "nosniff"
+	}
+	request_body {
+		max_size {$MAX_UPLOAD_SIZE}
+	}
+
+	@write {
+		method POST PUT DELETE PATCH
+	}
+	@write_allowed {
+		method POST PUT DELETE PATCH
+		remote_ip {$WRITE_ALLOWED_CIDRS}
+	}
+	@admin_path {
+		path /+status /+api* /+login /+logout /+admin*
+	}
+	@admin_allowed {
+		path /+status /+api* /+login /+logout /+admin*
+		remote_ip {$WRITE_ALLOWED_CIDRS}
+	}
+
+	handle /healthz {
+		respond "ok" 200
+	}
+	handle @admin_allowed {
+		reverse_proxy devpi:3141 {
+			header_up X-outside-url https://{$PYPI_DOMAIN}:{$PROXY_HTTPS_PORT}
+		}
+	}
+	handle @admin_path {
+		respond "admin/status access denied: source not in WRITE_ALLOWED_CIDRS" 403
+	}
+	handle @write_allowed {
+		reverse_proxy devpi:3141 {
+			header_up X-outside-url https://{$PYPI_DOMAIN}:{$PROXY_HTTPS_PORT}
+		}
+	}
+	handle @write {
+		respond "write access denied: source not in WRITE_ALLOWED_CIDRS" 403
+	}
+	handle {
+		reverse_proxy devpi:3141 {
+			header_up X-outside-url https://{$PYPI_DOMAIN}:{$PROXY_HTTPS_PORT}
+		}
+	}
+}
+
+# ---------------------------------------------------------------------------
+# npm（Verdaccio）
+# ---------------------------------------------------------------------------
+http://{$NPM_DOMAIN}:{$PROXY_HTTP_PORT} {
+	log {
+		output stdout
+		format console
+	}
+	header {
+		-Server
+		X-Content-Type-Options "nosniff"
+	}
+	request_body {
+		max_size {$MAX_UPLOAD_SIZE}
+	}
+
+	@write {
+		method POST PUT DELETE PATCH
+	}
+	@write_allowed {
+		method POST PUT DELETE PATCH
+		remote_ip {$WRITE_ALLOWED_CIDRS}
+	}
+
+	handle /healthz {
+		respond "ok" 200
+	}
+	handle @write_allowed {
+		reverse_proxy verdaccio:4873
+	}
+	handle @write {
+		respond "write access denied: source not in WRITE_ALLOWED_CIDRS" 403
+	}
+	handle {
+		reverse_proxy verdaccio:4873
+	}
+}
+
+https://{$NPM_DOMAIN}:{$PROXY_HTTPS_PORT} {
+	tls /etc/caddy/certs/tls.crt /etc/caddy/certs/tls.key
+	log {
+		output stdout
+		format console
+	}
+	header {
+		-Server
+		X-Content-Type-Options "nosniff"
+	}
+	request_body {
+		max_size {$MAX_UPLOAD_SIZE}
+	}
+
+	@write {
+		method POST PUT DELETE PATCH
+	}
+	@write_allowed {
+		method POST PUT DELETE PATCH
+		remote_ip {$WRITE_ALLOWED_CIDRS}
+	}
+
+	handle /healthz {
+		respond "ok" 200
+	}
+	handle @write_allowed {
+		reverse_proxy verdaccio:4873
+	}
+	handle @write {
+		respond "write access denied: source not in WRITE_ALLOWED_CIDRS" 403
+	}
+	handle {
+		reverse_proxy verdaccio:4873
+	}
+}

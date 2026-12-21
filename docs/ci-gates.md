@@ -37,7 +37,7 @@
 | `lint.yml` | Doc index gate | 文档索引覆盖（防孤儿文档：`docs/` 内容型文档必须登记索引）；若存在 `plans/archive/`：逐篇登记 plans/README，且不得出现在 docs/README 主索引（当前归档区已清空，规则保留） | `scripts/check_doc_index.py` | `python scripts/check_doc_index.py` |
 | `lint.yml` | Doc paths gate | 组件手册（主册 + `handbook-backend/frontend` 分册）/ 活跃文档引用的代码路径必须可达 | `scripts/check_doc_paths.py` | `python scripts/check_doc_paths.py` |
 | `lint.yml` | AI skills gate | 通用 AI 编程技能规范源（`xadmin-server/.agents/skills/`）：核心 skill 集合、单行 frontmatter 与触发/边界说明、README 目录与相对链接、随附文件与跨 skill 引用、工具专属措辞与绝对用户路径、工作区根只读镜像漂移与归属清单；单仓检出跳过镜像校验，`--sync` 仅重建带清单的镜像 | `scripts/check_ai_skills.py` + 守护测试 `tests/unit/scripts/test_check_ai_skills.py` | `python scripts/check_ai_skills.py`（镜像漂移时 `python scripts/check_ai_skills.py --sync`） |
-| `lint.yml` | Release channels gate | 发布通道防遗漏（唯一矩阵 `docs/ops/release-channels.md`）：发布型 workflow 必须登记、矩阵引用必须存在、PyPI / npm tag 前缀从实现源码读取并逐项对账、发布 skill 与五仓「发布通道事实卡」必须存在且链接矩阵；单仓检出跳过缺失兄弟仓，五仓工作区全量校验 | `scripts/check_release_channels.py` + 守护测试 `tests/unit/scripts/test_release_channels.py` | `python scripts/check_release_channels.py` |
+| `lint.yml` | Release channels gate | 发布通道防遗漏（唯一矩阵 `docs/ops/release-channels.md`）：发布型 workflow 必须登记、矩阵引用必须存在、PyPI / npm tag 前缀从实现源码读取并逐项对账、发布 skill 与五仓「发布通道事实卡」必须存在且链接矩阵、自建 PyPI/npm 仓库目的地与凭据名称（`XADMIN_NPM_REGISTRY_URL` / `XADMIN_NPM_PUBLISH_TOKEN`）及方案文档必须登记；单仓检出跳过缺失兄弟仓，五仓工作区全量校验 | `scripts/check_release_channels.py` + 守护测试 `tests/unit/scripts/test_release_channels.py` | `python scripts/check_release_channels.py` |
 | `lint.yml` | AGENTS guide gate | 常驻 AI 指南体量与路由：根入口 ≤100 行 / 8 KiB、每仓 ≤80 行 / 8 KiB、六份合计 ≤40 KiB；根入口须路由所有 skill、相对链接可达且不逃出工作区；五仓须有「发布通道事实卡」并链接 playbook / skills README / ci-gates / release-channels（单仓检出跳过缺失兄弟仓） | `scripts/check_agent_guides.py` + 守护测试 `tests/unit/scripts/test_check_agent_guides.py` | `python scripts/check_agent_guides.py` |
 | `lint.yml` | Tutorial mirror gate | 教程中的 manage.py 命令 / CLI 参数 / demo 路径与代码一致 | `scripts/check_tutorial_mirror.py` | `python scripts/check_tutorial_mirror.py` |
 | `lint.yml` | ADR status gate | ADR 生命周期：状态行归一且取值落闭集 / supersede 链（目标存在·无环·双向一致）/ 触发制项登记 / `adr/README.md` 状态列锁步 | `scripts/check_adr_status.py` | `python scripts/check_adr_status.py` |
@@ -60,6 +60,7 @@
 | 配置转发表驱动守护 | `server/settings/setting.py` 的 `FORWARD_KEYS` 声明式转发：CONFIG 新增键必须落在「转发清单 ∪ 装配模块直接引用 ∪ 豁免登记」三处之一，新键漏接线即红 | `tests/unit/server/test_settings_forwarding.py` |
 | 审批回写注册制 | 业务 app 以 `APPROVAL_BIZ_SYNCERS` 声明回写同步器、注册表声明优先内置兜底——新增审批回写零核心文件改动，注册表可解析即绿 | `tests/unit/approval/test_biz_sync.py` |
 | 门禁脚本自测 | 上述门禁脚本自身的违例识别 / allowlist / 方向规则 / 契约缝漂移（CI 裁判也要被裁判） | `tests/unit/scripts/test_gate_scripts.py` |
+| 发布后核验与自建源兼容 | 发布脚本在 PyPI 兼容索引（公网 / 自建）下的凭据/索引解析、发布后干净 venv 核验命令装配、凭据不进 argv/日志、workflow 核验步骤接线与 tag 门禁不放宽 | `tests/unit/scripts/test_verify_pypi_publish.py` · `tests/unit/scripts/test_release_pypi_package.py` · `tests/unit/test_kernel_release.py` | `uv run pytest tests/unit/scripts/test_verify_pypi_publish.py tests/unit/scripts/test_release_pypi_package.py tests/unit/test_kernel_release.py -q` |
 | 摘包启动探针 | 官方可摘包被 `PACKAGE_DISABLE` 摘除后宿主仍可启动：子进程探针 `tests/package_trim_probe.py` 逐阶段验证 settings → django.setup → 路由 / asgi → 模块与包校验 → 契约入口点 → check → 迁移漂移；不摘包（baseline）与逐包摘除 / 全部摘除按官方清单里的 optional 包参数化，非法名单（摘除非 optional 包）必须在 settings 导入期 fail-fast | `tests/unit/common/test_package_trim_boot.py` |
 | 认证 Cookie 单一读取入口 | 全仓非测试代码的 `parse_cookie` / `HTTP_COOKIE` 直读只允许出现在 `common/core/auth/authentication.py:read_auth_cookie`（HttpOnly 双模式下解析口径不得分叉；绕开入口即红） | `tests/unit/common/test_auth_cookie_entry.py` |
 | 敏感配置键注册表全量渲染守护 | `SENSITIVE_SETTING_KEYS` 每个键按参数化过「非敏感键写 `{{ KEY }}` 只能渲染出掩码」——新增敏感键无需改测试即自动纳入（SEC-M2 根因收口） | `tests/unit/common/test_config_render_value.py::TestSensitiveRegistryFullCoverage` |
@@ -79,10 +80,11 @@
 | `perf.yml` | k6 性能基线对比（CI 断崖档） | workflow_dispatch / schedule |
 | `e2e-perf.yml`（xadmin-client） | 前端体验基线 linux-ci 档：`e2e/perf.e2e.ts` 采集 TTFB/FCP/LCP/CLS，同环境基线存在时按断崖档比对（TTFB ×3 / LCP ×2.5 / CLS +0.05，cap 固定上限），指标落 `perf-metrics` artifact；`mode=update` 只录制基线 artifact（由人工确认提交，CI 不改仓库文件） | schedule（每日 UTC 21:00）+ workflow_dispatch（红不阻断 PR） |
 | `build-base-image.yml` / `build-image.yml` | 镜像构建（多架构推送 + 镜像构建溯源 attestation + SBOM 随 Release 分发） | push / release |
-| `publish-kernel.yml` | 内核分发包发布：SBOM + 构建溯源 + 私有源上传 + Release（`prerelease`；dry-run 默认） | workflow_dispatch |
+| `publish-kernel.yml` | 内核分发包发布：SBOM + 构建溯源 + 私有源上传 + 发布后干净 venv 核验（`verify-publish`）+ Release（`prerelease`；dry-run 默认） | workflow_dispatch |
+| `publish-pypi.yml` | PyPI 独立分发包统一发布：版本 / 专属 tag 门禁 + 构建验包 + SBOM / 构建溯源 + 上传到 PyPI 兼容索引（公网或自建）+ 发布后干净 venv 核验 + Release（`prerelease`；dry-run 默认） | workflow_dispatch / workflow_call |
 | `plugin-compat-matrix.yml` | 多宿主版本静态兼容矩阵（`check_plugin_compat_matrix.py --host-versions`）：按多个宿主版本分别校验官方包 / 示例 / 模板清单与前端扩展清单的 `host` / `sdk` 区间；真实制品级矩阵待制品环境（`host_versions` 输入预留占位） | schedule（每日 UTC 18:00）+ workflow_dispatch |
 | `publish-sdk.yml` / `publish-cli.yml`（xadmin-client） | 前端分发包发布：`@xadmin-io/sdk` 与 `@xadmin-io/cli`（npm；默认 `dry_run=true`，真实发布需 `NPM_TOKEN` / `NODE_AUTH_TOKEN` 与包名归属） | workflow_dispatch |
-| `publish-xadmin-cli.yml` | 独立 CLI 分发入口包 `xadmin-cli` 发布：版本一致性校验 + `uv build` + wheel 内容校验 + CycloneDX SBOM（默认 `dry_run=true`；真实上传需 `XADMIN_CLI_PUBLISH_URL` / `XADMIN_CLI_PUBLISH_TOKEN`） | workflow_dispatch |
+| `publish-xadmin-cli.yml` | 独立 CLI 分发入口包 `xadmin-cli` 发布：经 `publish-pypi.yml` 执行版本一致性校验 + `uv build` + wheel 内容校验 + CycloneDX SBOM + 发布后干净 venv 核验（默认 `dry_run=true`；真实上传需 `XADMIN_CLI_PUBLISH_URL` / `XADMIN_CLI_PUBLISH_TOKEN`） | workflow_dispatch |
 | `renovate.yml` | 依赖升级 PR | schedule |
 
 ## 新增门禁的登记约定

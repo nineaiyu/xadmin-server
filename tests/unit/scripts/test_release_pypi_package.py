@@ -95,7 +95,15 @@ def _uses_action(text: str, action: str, major: str) -> bool:
 
 
 def _clear_release_env(monkeypatch):
-    for name in (tags.ENV_REF_TYPE, tags.ENV_REF_NAME, release.ENV_PUBLISH_URL, release.ENV_PUBLISH_TOKEN):
+    for name in (
+        tags.ENV_REF_TYPE,
+        tags.ENV_REF_NAME,
+        release.ENV_PUBLISH_URL,
+        release.ENV_PUBLISH_TOKEN,
+        release.ENV_PUBLISH_USERNAME,
+        release.ENV_PUBLISH_PASSWORD,
+        release.ENV_CHECK_URL,
+    ):
         monkeypatch.delenv(name, raising=False)
 
 
@@ -312,7 +320,8 @@ class TestWorkflowWiring:
         validate = _step(text, "Validate publish configuration")
         assert "if: ${{ !inputs.dry_run }}" in validate
         assert 'test -n "$XADMIN_PYPI_PUBLISH_URL"' in validate
-        assert 'test -n "$UV_PUBLISH_TOKEN"' in validate
+        assert 'if [ -z "$UV_PUBLISH_TOKEN" ]' in validate
+        assert "secrets.XADMIN_PYPI_PUBLISH_USERNAME" in validate and "secrets.XADMIN_PYPI_PUBLISH_PASSWORD" in validate
         assert "::error::缺少" in validate
         assert 'check-config --package "$PACKAGE" --upload' in validate
         upload = _step(text, "Upload to private index")
@@ -349,6 +358,28 @@ class TestWorkflowWiring:
         assert "缺少 KERNEL_PUBLISH_URL secret" in text
         assert "inputs.dry_run && '' || '--upload'" in text
         assert "common-v${{ steps.version.outputs.version }}" in text
+
+    def test_pypi_workflow_verifies_published_package_only_on_real_publish(self):
+        text = (WORKFLOWS / "publish-pypi.yml").read_text(encoding="utf-8")
+        verify = _step(text, "Verify published package")
+        assert "if: ${{ !inputs.dry_run }}" in verify
+        assert 'scripts/release_pypi_package.py verify-publish --package "$PACKAGE"' in verify
+        assert "XADMIN_PYPI_PUBLISH_URL" in verify and "UV_PUBLISH_TOKEN" in verify
+        assert "secrets.XADMIN_PYPI_INDEX_URL" in verify
+        assert "secrets.XADMIN_PYPI_PUBLISH_USERNAME" in verify and "secrets.XADMIN_PYPI_PUBLISH_PASSWORD" in verify
+        assert text.index("name: Upload to private index") < text.index("name: Verify published package")
+        assert text.index("name: Verify published package") < text.index("name: Create package release")
+
+    def test_kernel_workflow_verifies_published_package_only_on_real_publish(self):
+        text = (WORKFLOWS / "publish-kernel.yml").read_text(encoding="utf-8")
+        verify = _step(text, "Verify published package")
+        assert "if: ${{ !inputs.dry_run }}" in verify
+        assert "scripts/release_kernel.py verify-publish" in verify
+        assert "secrets.KERNEL_PUBLISH_URL" in verify and "secrets.KERNEL_PUBLISH_TOKEN" in verify
+        assert "secrets.XADMIN_PYPI_INDEX_URL" in verify
+        assert "secrets.XADMIN_PYPI_PUBLISH_USERNAME" in verify and "secrets.XADMIN_PYPI_PUBLISH_PASSWORD" in verify
+        assert text.index("name: Upload to private index") < text.index("name: Verify published package")
+        assert text.index("name: Verify published package") < text.index("name: Create kernel release")
 
 
 class TestPackageScriptBehavior:
@@ -467,6 +498,55 @@ class TestPackageScriptBehavior:
         assert "--check-url" in command and url in command
         assert "已上传" in capsys.readouterr().out
 
+    def test_upload_accepts_basic_auth_and_custom_check_url(self, tmp_path, monkeypatch, capsys):
+        _clear_release_env(monkeypatch)
+        spec = artifacts.PACKAGE_SPECS["xadmin-cli"]
+        version = artifacts.read_source_version("xadmin-cli")[0]
+        _fake_artifacts(tmp_path, spec, version=version)
+        url = "https://pypi.example.com/root/pypi/"
+        check_url = "https://pypi.example.com/root/pypi/+simple/"
+        monkeypatch.setenv(tags.ENV_REF_TYPE, "tag")
+        monkeypatch.setenv(tags.ENV_REF_NAME, f"xadmin-cli-v{version}")
+        monkeypatch.setenv(release.ENV_PUBLISH_URL, url)
+        monkeypatch.setenv(release.ENV_PUBLISH_USERNAME, "ci-user")
+        monkeypatch.setenv(release.ENV_PUBLISH_PASSWORD, "ci-pass")
+        monkeypatch.setenv(release.ENV_CHECK_URL, check_url)
+        calls: list[list[str]] = []
+        monkeypatch.setattr(release, "_run", lambda command: calls.append(command))
+        assert release.check_config("xadmin-cli", upload=True) == 0
+        config_out = capsys.readouterr().out
+        assert "basic-auth" in config_out
+        assert "ci-user" not in config_out and "ci-pass" not in config_out
+        assert release.publish_package("xadmin-cli", tmp_path, None, dry_run=False) == 0
+        command = calls[0]
+        assert command[command.index("--publish-url") + 1] == url
+        assert command[command.index("--check-url") + 1] == check_url
+        assert "ci-pass" not in " ".join(command), "Basic Auth 口令不得进入命令行参数"
+        assert "ci-pass" not in capsys.readouterr().out
+
+    def test_check_config_rejects_partial_basic_auth(self, monkeypatch, capsys):
+        _clear_release_env(monkeypatch)
+        monkeypatch.setenv(release.ENV_PUBLISH_URL, "https://pypi.example.com/root/pypi/")
+        monkeypatch.setenv(release.ENV_PUBLISH_USERNAME, "ci-user")
+        assert release.check_config("xadmin-io", upload=True) == 1
+        out = capsys.readouterr().out
+        assert "XADMIN_IO_PUBLISH_TOKEN" in out and release.ENV_PUBLISH_PASSWORD in out
+
+    def test_verify_publish_command_delegates_to_verify_script(self, monkeypatch, capsys):
+        calls: list[tuple[str, str, str | None]] = []
+
+        def _fake_verify(package, version, *, index_url=None, **kwargs):
+            calls.append((package, version, index_url))
+            return 0
+
+        monkeypatch.setattr(release, "verify_package", _fake_verify)
+        version = artifacts.read_source_version("xadmin-io")[0]
+        assert release.main(["verify-publish", "--package", "xadmin-io"]) == 0
+        assert calls[-1] == ("xadmin-io", version, None)
+        assert release.main(["verify-publish", "--package", "xadmin-io", "--index-url", "https://x/simple/"]) == 0
+        assert calls[-1] == ("xadmin-io", version, "https://x/simple/")
+        assert capsys.readouterr().out == ""
+
     def test_publish_rejects_tag_prefix_override_even_in_dry_run(self, tmp_path, monkeypatch, capsys):
         _clear_release_env(monkeypatch)
         spec = artifacts.PACKAGE_SPECS["xadmin-io"]
@@ -565,6 +645,7 @@ class TestPackageScriptBehavior:
         monkeypatch.setenv(release.ENV_PUBLISH_URL, "https://upload.invalid/legacy/")
         monkeypatch.setenv(release.ENV_PUBLISH_TOKEN, "test-token")
         assert release.check_config("xadmin-cli", upload=True) == 0
+        assert "test-token" not in capsys.readouterr().out
 
     def test_cli_parser_defaults_to_dry_run_and_supports_explicit_flags(self):
         parser = release.build_parser()

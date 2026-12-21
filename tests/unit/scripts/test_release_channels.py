@@ -106,7 +106,15 @@ def _make_workspace(tmp_path: Path, repos: tuple[str, ...] | None = None) -> Pat
                 _workflow(repo, "docs-build"),
             )
     doc_lines += ["", "## skills", ""] + [f"- `{name}`" for name in SKILLS]
+    doc_lines += [
+        "",
+        "## 自建仓库",
+        "",
+        "自建 PyPI / npm 仓库见 [self-hosted-registry.md](self-hosted-registry.md)："
+        "凭据 `XADMIN_NPM_REGISTRY_URL` / `XADMIN_NPM_PUBLISH_TOKEN`。",
+    ]
     _write(workspace / "xadmin-server/docs/ops/release-channels.md", "\n".join(doc_lines) + "\n")
+    _write(workspace / "xadmin-server/docs/ops/self-hosted-registry.md", "# 自建仓库\n")
     _write(
         workspace / "xadmin-server/scripts/release_pypi_tags.py",
         "TAG_PREFIXES = {\n"
@@ -313,3 +321,31 @@ def test_release_skill_must_link_matrix(tmp_path, capsys):
     out = capsys.readouterr().out
     assert "xadmin-npm-release" in out
     assert "链接矩阵" in out
+
+
+def test_self_hosted_registry_doc_is_required(tmp_path, capsys):
+    workspace = _make_workspace(tmp_path)
+    (workspace / "xadmin-server/docs/ops/self-hosted-registry.md").unlink()
+    assert _run(workspace / "xadmin-server") == 1
+    assert "self-hosted-registry.md" in capsys.readouterr().out
+
+
+def test_self_hosted_npm_credentials_must_be_documented(tmp_path, capsys):
+    workspace = _make_workspace(tmp_path)
+    doc = workspace / "xadmin-server/docs/ops/release-channels.md"
+    _write(doc, doc.read_text(encoding="utf-8").replace("XADMIN_NPM_PUBLISH_TOKEN", "REMOVED"))
+    assert _run(workspace / "xadmin-server") == 1
+    out = capsys.readouterr().out
+    assert "XADMIN_NPM_PUBLISH_TOKEN" in out and "未登记自建 npm 凭据名称" in out
+
+
+def test_self_hosted_registry_must_be_linked_and_registered(tmp_path, capsys):
+    workspace = _make_workspace(tmp_path)
+    doc = workspace / "xadmin-server/docs/ops/release-channels.md"
+    text = doc.read_text(encoding="utf-8")
+    _write(doc, text.replace("[self-hosted-registry.md](self-hosted-registry.md)", "（未链接）"))
+    assert _run(workspace / "xadmin-server") == 1
+    assert "未链接自建仓库方案文档" in capsys.readouterr().out
+    _write(doc, text.replace("自建", "其他"))
+    assert _run(workspace / "xadmin-server") == 1
+    assert "未登记「自建 PyPI / npm 仓库」分发目的地" in capsys.readouterr().out

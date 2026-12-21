@@ -5,8 +5,10 @@
 跨 app 消费开放平台能力统一经此导入：应用凭据签发与校验、OAuth 协议引擎、
 令牌签发与 Webhook 投递/事件目录。实现落在 ``open_platform.services`` 与
 ``open_platform.webhook_tasks``（``new_token_secret`` / ``PAT_TOKEN_PREFIX`` 归属
-内核 :mod:`common.core.auth`）；本模块只做 PEP 562 惰性同源再导出
-（对象 ``is`` 恒等，不复制实现，顶层零业务 import）。
+内核 :mod:`common.core.auth`）；内核契约 ``apply_grant_fields`` /
+``apply_grant_row_scope`` / ``publish_api_quota_warning`` 的实现归属身份域
+（经 :mod:`identity.contracts` 再导出，提供方契约面归本模块，保持单向依赖与对象
+``is`` 恒等）。本模块只做 PEP 562 惰性同源再导出（不复制实现，顶层零业务 import）。
 """
 
 from typing import TYPE_CHECKING, Any
@@ -32,6 +34,8 @@ __all__ = [
     "application_token_expires_at",  # noqa: F822
     "application_token_expiry",  # noqa: F822
     "application_usage_stats",  # noqa: F822
+    "apply_grant_fields",  # noqa: F822
+    "apply_grant_row_scope",  # noqa: F822
     "build_callback_secret",  # noqa: F822
     "build_client_credentials",  # noqa: F822
     "build_payload",  # noqa: F822
@@ -54,6 +58,7 @@ __all__ = [
     "new_token_secret",  # noqa: F822
     "outbound_allowed_hosts",  # noqa: F822
     "peek_authorize_code",  # noqa: F822
+    "publish_api_quota_warning",  # noqa: F822
     "resolve_requested_scopes",  # noqa: F822
     "revoke_application_tokens",  # noqa: F822
     "revoke_granted_token",  # noqa: F822
@@ -126,11 +131,18 @@ _LAZY_EXPORTS = {
     "validate_url": "open_platform.services.webhook",
     "SWEEP_BATCH_LIMIT": "open_platform.webhook_tasks",
     "dispatch_deliver_webhook": "open_platform.webhook_tasks",
+    # 内核契约缝（提供方契约面归开放平台包；实现仍留身份域，经 identity.contracts 同源再导出）
+    "apply_grant_fields": "identity.contracts",
+    "apply_grant_row_scope": "identity.contracts",
+    "publish_api_quota_warning": "identity.contracts",
 }
 
 
 if TYPE_CHECKING:
     from common.core.auth import new_token_secret as new_token_secret
+    from identity.contracts import apply_grant_fields as apply_grant_fields
+    from identity.contracts import apply_grant_row_scope as apply_grant_row_scope
+    from identity.contracts import publish_api_quota_warning as publish_api_quota_warning
     from open_platform.services.open_oauth import (
         AUTH_CODE_TTL_SECONDS as AUTH_CODE_TTL_SECONDS,
     )

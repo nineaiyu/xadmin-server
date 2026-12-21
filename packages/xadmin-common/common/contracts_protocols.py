@@ -172,7 +172,7 @@ class GetActiveSuperuserQuerysetContract(Protocol):
 
 
 class PublishApiQuotaWarningContract(Protocol):
-    """API 配额告警（identity.services.publish_api_quota_warning）。"""
+    """API 配额告警（open_platform.contracts.publish_api_quota_warning）。"""
 
     def __call__(self, info: Any) -> None: ...
 
@@ -184,13 +184,13 @@ class MaybeAlertSensitiveOperationContract(Protocol):
 
 
 class ApplyGrantFieldsContract(Protocol):
-    """应用凭证字段授权（identity.services.apply_grant_fields）。"""
+    """应用凭证字段授权（open_platform.contracts.apply_grant_fields）。"""
 
     def __call__(self, request: Any, model_label: Any, allowed: Any) -> Any: ...
 
 
 class ApplyGrantRowScopeContract(Protocol):
-    """应用凭证行级授权（identity.services.apply_grant_row_scope）。"""
+    """应用凭证行级授权（open_platform.contracts.apply_grant_row_scope）。"""
 
     def __call__(self, request: Any, queryset: Any) -> Any: ...
 

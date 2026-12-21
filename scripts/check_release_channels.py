@@ -7,7 +7,7 @@ installer / docs 交付物、PyPI 与 npm 独立包、基础镜像与镜像同�
 本脚本从 workflow 文件名和发布动作标记识别发布型 workflow，解析
 ``release-channels.md`` 通道总表（包 / tag 前缀 / workflow 文件 / 发布 skill / 仓目录），
 核对 workflow 在对应仓目录真实存在、tag 前缀与源码常量一致、发布 skill 存在且链接矩阵，
-避免新增或改名通道后只改实现、不改矩阵。
+并校验自建 PyPI / npm 仓库目的地与凭据名称已登记，避免新增或改名通道后只改实现、不改矩阵。
 
 用法::
 
@@ -23,6 +23,7 @@ from __future__ import annotations
 import argparse
 import re
 from pathlib import Path
+from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 WORKSPACE_REPOS = (
@@ -64,6 +65,8 @@ STRING_PAIR_RE = re.compile(r"""(?P<key>["'](?:[^"']+)["'])\s*:\s*(?P<value>["']
 MATRIX_PACKAGE_CELL_RE = re.compile(r"^(?P<kind>PyPI|npm)\s+`(?P<package>[^`]+)`$")
 MATRIX_TAG_PREFIX_RE = re.compile(r"`(?P<prefix>[A-Za-z0-9@._/-]+-v)X\.Y\.Z`")
 CHANNEL_SKILL_BY_KIND = {"PyPI": "xadmin-pypi-release", "npm": "xadmin-npm-release"}
+SELF_HOSTED_REGISTRY_DOC = "self-hosted-registry.md"
+SELF_HOSTED_NPM_CREDENTIALS = ("XADMIN_NPM_REGISTRY_URL", "XADMIN_NPM_PUBLISH_TOKEN")
 
 
 def _read(path: Path) -> str:
@@ -130,10 +133,10 @@ def check_workflow_inventory(workspace: Path, repos: list[str], doc_text: str, e
             errors.append(f"release-channels.md 引用了不存在的 workflow：{path}")
 
 
-def parse_matrix_rows(doc_text: str) -> list[dict[str, object]]:
+def parse_matrix_rows(doc_text: str) -> list[dict[str, Any]]:
     """解析通道总表的 PyPI / npm 行：包名、tag 前缀、workflow 文件、发布 skill 与仓目录。"""
 
-    rows: list[dict[str, object]] = []
+    rows: list[dict[str, Any]] = []
     for line in doc_text.splitlines():
         stripped = line.strip()
         if not stripped.startswith("|"):
@@ -247,6 +250,20 @@ def check_agent_cards(workspace: Path, repos: list[str], errors: list[str]) -> N
         errors.append("工作区根 AGENTS.md 未链接 release-channels.md")
 
 
+def check_self_hosted_registry(root: Path, doc_text: str, errors: list[str]) -> None:
+    """自建 PyPI / npm 仓库作为新增分发目的地必须在矩阵与文档中登记。"""
+    registry_doc = root / "docs/ops" / SELF_HOSTED_REGISTRY_DOC
+    if not registry_doc.is_file():
+        errors.append(f"缺少自建 PyPI/npm 仓库方案文档：docs/ops/{SELF_HOSTED_REGISTRY_DOC}")
+    if SELF_HOSTED_REGISTRY_DOC not in doc_text:
+        errors.append(f"release-channels.md 未链接自建仓库方案文档 {SELF_HOSTED_REGISTRY_DOC}")
+    if "自建" not in doc_text:
+        errors.append("release-channels.md 未登记「自建 PyPI / npm 仓库」分发目的地")
+    for name in SELF_HOSTED_NPM_CREDENTIALS:
+        if name not in doc_text:
+            errors.append(f"release-channels.md 未登记自建 npm 凭据名称：{name}")
+
+
 def check_registration(root: Path, errors: list[str]) -> None:
     expected = (
         ("docs/README.md", "ops/release-channels.md", "文档索引"),
@@ -275,6 +292,7 @@ def check(root: Path) -> list[str]:
     check_matrix_rows(workspace, root, repos, doc_text, errors)
     check_tag_prefixes(workspace, repos, errors)
     check_release_skills(root, doc_text, errors)
+    check_self_hosted_registry(root, doc_text, errors)
     check_agent_cards(workspace, repos, errors)
     check_registration(root, errors)
     return errors

@@ -20,7 +20,9 @@
 `packages/xadmin-open-platform/open_platform`（无模型 app，模型仍留 `identity`/`task`）；
 跨域调用统一经 `open_platform.contracts`（如 `emit_webhook_event`、`issue_access_token`），
 `task.contracts` / `task.services` 保留兼容再导出；旧 `identity.services.{open_platform,open_oauth,token_issue}`
-与 `task.utils.webhook` shim 已移除。
+与 `task.utils.webhook` shim 已移除。内核契约 `apply_grant_fields` / `apply_grant_row_scope` /
+`publish_api_quota_warning` 的提供方路径同样归属 `open_platform.contracts`（实现仍留身份域，经
+`identity.contracts` 同源再导出，`identity.services` 保留薄委托兼容）。
 
 ## 2. 快速开始（client-credentials）
 

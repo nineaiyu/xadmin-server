@@ -2,46 +2,36 @@
 # -*- coding: utf-8 -*-
 """common（框架层）→ 业务 app 的唯一显式契约出口。
 
-方向规则：common 内禁止直接 import 业务 app 的 services / models，业务能力
-统一经本模块消费。契约接口 = 「声明式白名单 + Protocol 消费面」，全部写在
-框架层（common）一侧：
-
-1. ``_CONTRACT_PROVIDERS``：契约名 → (提供方模块, 原因)。清单即接口声明——
-   名字之外的能力对 common 不可达（``__getattr__`` 直接 AttributeError）；
+方向规则：common 内禁止直接 import 业务 app 的 services / models，业务能力统一经本模块消费。
+契约接口 =「声明式白名单 + Protocol 消费面」，全部写在框架层（common）一侧：
+1. ``_CONTRACT_PROVIDERS``：契约名 → (提供方模块, 原因)。清单即接口声明——名字之外的能力对
+   common 不可达（``__getattr__`` 直接 AttributeError）；
 2. ``__all__`` 由白名单派生（单一事实源，不漂移）；
-3. ``SystemConfigContract`` / ``MenuContract``：两处属性访问式消费面（凭据
-   巡检 / 模块裁剪）的 Protocol——「common 需要业务 app 提供什么」以接口
-   形式显式落档，供守护测试与二开提供方对照实现。
+3. ``SystemConfigContract`` / ``MenuContract``：两处属性访问式消费面（凭据巡检 / 模块裁剪）的
+   Protocol——「common 需要业务 app 提供什么」以接口形式显式落档，供守护测试与二开提供方对照实现。
 
-解析机制与 ``system.services`` 的惰性导出同构（PEP 562 ``__getattr__`` +
-模块 globals 缓存）：from-import 用法与拆分前完全一致，解析发生在消费方
-import 期（或调用期，对属性访问式消费点），模型加载时机不前移不后移；
-解析异常不在此吞掉，迁移期降级语义仍由调用方既有 except 分支承担。
+解析机制与 ``system.services`` 的惰性导出同构（PEP 562 ``__getattr__`` + 模块 globals 缓存）：
+from-import 用法与拆分前完全一致，解析发生在消费方 import 期（或调用期，对属性访问式消费点），
+模型加载时机不前移不后移；解析异常不在此吞掉，迁移期降级语义仍由调用方既有 except 分支承担。
 
-解析序 = 注入覆盖 → 提供方包被摘除则空实现 → 白名单默认 → 未声明名
-AttributeError。官方包可经 ``PACKAGE_DISABLE`` 摘除——只是不装配，代码仍在盘上、
-模块仍可 import；契约缝若照旧导入提供方模块，被摘包代码就会在内核消费点照常执行
-（「摘了还在跑」），或在模型未注册时拖垮启动。故按提供方模块的根包判定（名单读取
-口唯一：``common/core/package/availability.py``），命中即解析为显式空实现。边界：
+解析序 = 注入覆盖 → 提供方包被摘除则空实现 → 白名单默认 → 未声明名 AttributeError。官方包可经
+``PACKAGE_DISABLE`` 摘除——只是不装配，代码仍在盘上、模块仍可 import；契约缝若照旧导入提供方模块，
+被摘包代码就会在内核消费点照常执行（「摘了还在跑」），或在模型未注册时拖垮启动。故按提供方根包判定
+（名单读取口唯一：``common/core/package/availability.py``），命中即解析为显式空实现。边界：
+- 空实现在 ``_PACKAGE_DISABLED_PROVIDERS`` **逐名显式登记**（形态与安全依据见各条注释），提供方根包
+  不是内核包的契约名必须登记（守护用例锁定完整性）；表外名字兜底为「访问即抛
+  ``PackageDisabledError``」的占位对象，不静默；
+- 注入覆盖先于摘除判定：二开显式注入的提供方不受摘除影响；空实现与默认值一样缓存进模块 globals，
+  register / unregister / invalidate 对它的清理语义不变；
+- 依赖校验同口径（``core/package/contracts.py`` 的 ``resolve_contracts``）：被摘包不参与提供，
+  其核心契约只余空实现，不满足任何 ``contracts.requires``。
 
-- 空实现在 ``_PACKAGE_DISABLED_PROVIDERS`` **逐名显式登记**（形态与安全依据见各条
-  注释），提供方根包不是内核包的契约名必须登记（守护用例锁定完整性）；表外名字
-  兜底为「访问即抛 ``PackageDisabledError``」的占位对象，不静默；
-- 注入覆盖先于摘除判定：二开显式注入的提供方不受摘除影响；空实现与默认值一样
-  缓存进模块 globals，register / unregister / invalidate 对它的清理语义不变；
-- 依赖校验同口径（``core/package/contracts.py`` 的 ``resolve_contracts``）：被摘包
-  不参与提供，其核心契约只余空实现，不满足任何 ``contracts.requires``。
+门禁（``scripts/check_cross_app_imports.py``）保证：common 内除本模块外出现任何业务 app 模块级 import 即违例；本模块缝在 CONTRACT_SEAMS 登记（双向漂移校验）。
 
-门禁（``scripts/check_cross_app_imports.py``）保证：common 内除本模块外
-出现任何业务 app 模块级 import 即违例；本模块的缝在 CONTRACT_SEAMS 登记
-（双向漂移校验）。
-
-注入制：二开生态经 ``register_contract`` 在
-``AppConfig.ready()`` 注册实现，或经 entry points（group 见
-``ENTRY_POINT_GROUP``）由 ``common/apps.py`` 装配。白名单外名字不可注入
-（缝面不因注入扩大），重复注册 fail-fast。from-import 消费点在消费方模块
-import 期绑定对象——注入须先于其 import；属性访问式消费点（credentials /
-gate）调用期解析，注册后即时生效。
+注入制：二开生态经 ``register_contract`` 在 ``AppConfig.ready()`` 注册实现，或经 entry points（group
+见 ``ENTRY_POINT_GROUP``）由 ``common/apps.py`` 装配。白名单外名字不可注入（缝面不因注入扩大），
+重复注册 fail-fast。from-import 消费点在消费方模块 import 期绑定对象——注入须先于其 import；
+属性访问式消费点（credentials / gate）调用期解析，注册后即时生效。
 """
 
 from collections.abc import Callable, Iterator, Mapping
@@ -72,10 +62,10 @@ _CONTRACT_PROVIDERS: dict[str, tuple[str, str]] = {
     # --- system.services：契约委托函数（services 侧已惰性委托，import 零模型加载） ---
     "emit_webhook_event": ("open_platform.contracts", "出站 Webhook 事件投递（告警发布共用，实现归属开放平台包）"),
     "get_active_superuser_queryset": ("identity.services", "告警收件人解析（在用超管 queryset）"),
-    "publish_api_quota_warning": ("identity.services", "API 配额告警（系统消息 + Webhook）"),
+    "publish_api_quota_warning": ("open_platform.contracts", "API 配额告警（提供方归属开放平台包）"),
     "maybe_alert_sensitive_operation": ("audit.services", "敏感操作告警分流（审计中间件）"),
-    "apply_grant_fields": ("identity.services", "应用凭证字段授权（序列化器可见字段收敛）"),
-    "apply_grant_row_scope": ("identity.services", "应用凭证行级授权（queryset 收敛）"),
+    "apply_grant_fields": ("open_platform.contracts", "应用凭证字段授权（提供方归属开放平台包）"),
+    "apply_grant_row_scope": ("open_platform.contracts", "应用凭证行级授权（提供方归属开放平台包）"),
     "application_of_request": ("identity.services", "请求关联的应用凭证解析"),
     "enforce_application_grant": ("identity.services", "应用凭证权限点校验"),
     "resolve_request_menu_pk": ("identity.services", "按请求路径解析应用凭证菜单"),
@@ -406,10 +396,20 @@ def _constant(value: Any) -> Callable[[str, str], Any]:
     return lambda name, package: value
 
 
+def _identity_service_contract(name: str, package: str) -> Any:
+    """应用授权/配额告警的摘包回落：与 enforce_application_grant 同侧，仍走身份域实现（不触碰被摘包）。"""
+    from importlib import import_module
+
+    return getattr(import_module("identity.services"), name)
+
+
 #: 提供方根包被摘除时的空实现表：契约名 → 构造器（入参为契约名与被摘包 id）。提供方根包
 #: 不是内核包的契约名必须在此逐名登记并注明该形态为何安全（守护用例见 test_contract_package_disabled）。
 _PACKAGE_DISABLED_PROVIDERS: dict[str, Callable[[str, str], Any]] = {
     "emit_webhook_event": _webhook_event_noop,  # 投递全程吞异常、返回值无人消费：丢弃 = 没有订阅
+    "publish_api_quota_warning": _identity_service_contract,  # 配额告警实现与认证链同侧：摘包不丢告警
+    "apply_grant_fields": _identity_service_contract,  # 与 enforce_application_grant 同侧：摘包仍保留字段收敛
+    "apply_grant_row_scope": _identity_service_contract,  # 同上（行级收敛保持 fail-closed）
     "process_approval": _approval_passthrough,  # ApprovalRequired 以「返回 None = 放行」为协议：直通即无审批
     "API_ACTION_SPECS": _empty_action_specs,  # 消费方调 .values()：空映射 → OpenAPI 零 x-ai-action 且不抛
     "AiSdkError": _constant(_ContractAbsentError),  # 异常只在 integrations SDK 内抛出：替身内核永不抛

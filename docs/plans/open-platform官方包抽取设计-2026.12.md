@@ -330,10 +330,9 @@ common.contracts（提供方路径阶段 0~1 不动）──> identity.services 
 - 阶段 1/2 追加：`uv run pytest -n auto`、`check_file_length.py`、`check_function_length.py`、`check_broad_exceptions.py`、`check_cache_keys.py --strict`、`check_task_acks.py`、`check_menu_titles.py`、`check_i18n_catalog.py`、`check_ledger_ids.py`、迁移/种子/模块/包校验与容器冒烟。
 - 本次文档门禁：`check_doc_index.py`、`check_doc_paths.py`、`check_doc_size.py`、`check_doc_facts.py`、`check_docs_site_nav.py`。
 
-## 10. 阶段 3 执行状态（2026-12-17）
+## 10. 阶段 3 执行状态（2026-12-17/21）
 
-- 清理 shim：`identity/services/{open_platform,open_oauth,token_issue}.py`、`task/utils/webhook.py` 移入 `_delete/20261217-open-platform-phase3/`；调用方改从 `open_platform.contracts` 导入；`task.contracts`/`task.services` 保留兼容（`is` 恒等）。
-- 契约切换：`common/contracts._CONTRACT_PROVIDERS["emit_webhook_event"]` 切至 `open_platform.contracts` 并同步 `CONTRACT_SEAMS`；`open_platform/xadmin.json` provides 登记 `emit_webhook_event@1`，`task/xadmin.json` provides 清空；`apply_grant_*`/`publish_api_quota_warning` 仍留 `identity`。
-- `oauth_server` 按 §5.5 方案 A 单独立项（当时不新增模块，23 不变）；旧 shim 路径已清。
-- 2026-12-20：§5.5 方案 A 已落地 `oauth_server`（optional，模块数 25）
-- 验证：定向 pytest、`xadmin package validate`（18/0）、`module list`（23）、`makemigrations --check`、`load_init_json --check`、ruff/mypy/check_*。
+- 12-17：旧 shim 移入 `_delete/20261217-open-platform-phase3/`，调用方改从 `open_platform.contracts`；`emit_webhook_event` 切至 `open_platform.contracts`（`task/xadmin.json` provides 清空）。
+- 12-20：`oauth_server` 落地（optional，模块 25）。
+- 12-21：`apply_grant_fields`/`apply_grant_row_scope`/`publish_api_quota_warning` 提供方由 `identity.services` 切至 `open_platform.contracts`（同步白名单/Protocol/`CONTRACT_SEAMS`/两份 `xadmin.json`/契约测试）；实现按 §4.4 留身份域（经 `identity.contracts` 惰性同源再导出、`identity.services` 薄委托、无双向边）；摘包表登记身份域回落（与 `enforce_application_grant` 同口径、告警不丢）；`api_grant`/`pat_scope` 未迁。
+- 验证：定向 pytest、`package validate`（18/0）、`module list`（25）、`makemigrations --check`、`load_init_json --check`、ruff/mypy/check_*。

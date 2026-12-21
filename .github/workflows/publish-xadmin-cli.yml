@@ -1,7 +1,8 @@
 name: Publish xadmin-cli
 
 # xadmin-cli 独立入口保留为薄包装：实际版本校验、tag 门禁、构建/产物校验、SBOM、构建溯源、
-# 上传与 Release 统一走 publish-pypi.yml（package 固定 xadmin-cli），避免复制多份相似 YAML。
+# 上传、发布后干净 venv 核验与 Release 统一走 publish-pypi.yml（package 固定 xadmin-cli），
+# 避免复制多份相似 YAML。
 # 真实发布必须从专属 tag xadmin-cli-vX.Y.Z 触发；默认 dry_run=true，任意分支可演练。
 # 凭据：XADMIN_CLI_PUBLISH_URL / XADMIN_CLI_PUBLISH_TOKEN；缺失时真实发布 fail-fast。
 on:

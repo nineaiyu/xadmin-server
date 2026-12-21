@@ -1,0 +1,114 @@
+name: ${COMPOSE_PROJECT_NAME:-xadmin-registry}
+
+services:
+  devpi:
+    build:
+      context: ./devpi
+      args:
+        PYTHON_IMAGE: ${PYTHON_IMAGE:-python:3.12-slim}
+        DEVPI_SERVER_VERSION: ${DEVPI_SERVER_VERSION:-6.22.0}
+        DEVPI_CLIENT_VERSION: ${DEVPI_CLIENT_VERSION:-7.4.0}
+        PIP_INDEX_URL: ${PIP_INDEX_URL:-https://pypi.org/simple}
+    restart: unless-stopped
+    environment:
+      DEVPI_ROOT_PASSWORD: ${DEVPI_ROOT_PASSWORD:-}
+      DEVPI_PUBLISH_USER: ${DEVPI_PUBLISH_USER:-xadmin-publisher}
+      DEVPI_PUBLISH_PASSWORD: ${DEVPI_PUBLISH_PASSWORD:-}
+      DEVPI_PUBLISH_EMAIL: ${DEVPI_PUBLISH_EMAIL:-publisher@example.invalid}
+      DEVPI_INDEX: ${DEVPI_INDEX:-xadmin}
+      DEVPI_REQUEST_TIMEOUT: ${DEVPI_REQUEST_TIMEOUT:-60}
+      DEVPI_PYPI_MIRROR_URL: ${DEVPI_PYPI_MIRROR_URL:-https://pypi.org/simple/}
+    volumes:
+      - devpi-data:/data
+    ports:
+      - "${DEVPI_BIND_ADDR:-127.0.0.1}:${DEVPI_PORT:-3141}:3141"
+    expose:
+      - "3141"
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import sys,urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:3141/+status', timeout=3).status == 200 else 1)",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+  verdaccio:
+    image: verdaccio/verdaccio:6.11.5
+    restart: unless-stopped
+    environment:
+      VERDACCIO_PROTOCOL: http
+      VERDACCIO_ADDRESS: 0.0.0.0
+      VERDACCIO_PORT: "4873"
+    volumes:
+      - ./config/verdaccio:/verdaccio/conf:ro
+      - verdaccio-data:/verdaccio/storage
+    ports:
+      - "${VERDACCIO_BIND_ADDR:-127.0.0.1}:${VERDACCIO_PORT:-4873}:4873"
+    expose:
+      - "4873"
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "require('http').get('http://127.0.0.1:4873/-/ping',r=>process.exit(r.statusCode===200?0:1)).on('error',()=>process.exit(1))",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 15s
+
+  proxy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      devpi:
+        condition: service_healthy
+      verdaccio:
+        condition: service_healthy
+    environment:
+      PYPI_DOMAIN: ${PYPI_DOMAIN:-pypi.registry.localhost}
+      NPM_DOMAIN: ${NPM_DOMAIN:-npm.registry.localhost}
+      PROXY_HTTP_PORT: ${PROXY_HTTP_PORT:-8080}
+      PROXY_HTTPS_PORT: ${PROXY_HTTPS_PORT:-8443}
+      WRITE_ALLOWED_CIDRS: ${WRITE_ALLOWED_CIDRS:-127.0.0.1/32 ::1/128}
+      MAX_UPLOAD_SIZE: ${MAX_UPLOAD_SIZE:-128MB}
+    ports:
+      - "${PROXY_BIND_ADDR:-0.0.0.0}:${PROXY_HTTP_PORT:-8080}:${PROXY_HTTP_PORT:-8080}"
+      - "${PROXY_BIND_ADDR:-0.0.0.0}:${PROXY_HTTPS_PORT:-8443}:${PROXY_HTTPS_PORT:-8443}"
+    volumes:
+      - ./config/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ${TLS_CERT_DIR:-./config/certs}:/etc/caddy/certs:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "curl -fsS -H \"Host: ${PYPI_DOMAIN:-pypi.registry.localhost}:${PROXY_HTTP_PORT:-8080}\" \"http://127.0.0.1:${PROXY_HTTP_PORT:-8080}/healthz\" >/dev/null",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 10s
+
+  # 仅用于备份/恢复脚本的一次性工具容器（不随 up -d 启动）。
+  tools:
+    image: alpine:3.20
+    profiles: ["tools"]
+    volumes:
+      - .:/workspace
+      - devpi-data:/volumes/devpi-data
+      - verdaccio-data:/volumes/verdaccio-data
+
+volumes:
+  devpi-data:
+  verdaccio-data:
+  caddy-data:
+  caddy-config:

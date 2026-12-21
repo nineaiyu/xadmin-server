@@ -1,0 +1,67 @@
+# Verdaccio 6 配置（xadmin 自建 npm registry 参考）
+# 凭据：/verdaccio/storage/htpasswd（由 scripts/init.sh 通过 ensure-user.mjs 写入 bcrypt hash）
+# 安全口径：
+#   - 仅 @xadmin-io/* 允许发布，且发布账号固定为 xadmin-publisher（须与 .env 的 VERDACCIO_PUBLISH_USER 一致）
+#   - 其它 scope 只读并代理公共 npm，禁止发布/删除（降低依赖混淆风险）
+#   - 禁止匿名发布：publish 只列用户名，unpublish 为空表示禁止覆盖/物理下架
+storage: /verdaccio/storage
+
+plugins: /verdaccio/plugins
+
+web:
+  title: xadmin registry
+  enabled: false
+
+auth:
+  htpasswd:
+    file: /verdaccio/storage/htpasswd
+    # 关闭自助注册，仅允许 init.sh 管理的发布账号
+    max_users: -1
+    algorithm: bcrypt
+    rounds: 10
+
+uplinks:
+  npmjs:
+    url: https://registry.npmjs.org/
+    timeout: 30s
+    maxage: 5m
+    max_fails: 2
+    fail_timeout: 5m
+    cache: true
+
+packages:
+  '@xadmin-io/*':
+    access: $all
+    publish: xadmin-publisher
+    unpublish: []
+  '@*/*':
+    access: $all
+    publish: []
+    unpublish: []
+    proxy: npmjs
+  '**':
+    access: $all
+    publish: []
+    unpublish: []
+    proxy: npmjs
+
+publish:
+  allow_offline: false
+  check_owners: false
+
+security:
+  api:
+    jwt:
+      sign:
+        expiresIn: 30d
+
+middlewares:
+  audit:
+    enabled: true
+
+max_body_size: 128mb
+
+log:
+  type: stdout
+  format: pretty
+  level: info

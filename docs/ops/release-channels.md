@@ -48,6 +48,18 @@
 
 > 平台 server/client 的 `vX.Y.Z` 必须同版本；web/docs/installer 使用同一个平台版本。**包级版本与平台版本互不绑定**，包级 tag 也绝不复用平台 `v*`。
 
+### 新增分发目的地：自建 PyPI / npm 仓库
+
+自建仓库是上表 PyPI / npm 通道的**新增分发目的地**，不新增包、版本线或 tag 前缀（版本事实源、专属 tag、发布顺序与 dry-run 口径全部不变），方案与 Phase 0 决策见 [self-hosted-registry.md](self-hosted-registry.md)：
+
+| 目的地 | 承载通道 | 与现有通道的关系 | 凭据 / 配置（只列名称） |
+|---|---|---|---|
+| 自建 PyPI 兼容索引（devpi 等 + 反向代理） | 上表全部 PyPI 通道（`xadmin-common` 与 12 个独立分发包） | 切换/追加 repository secrets 的 `*_PUBLISH_URL` 指向自建索引；公网通道保留，双发拆独立 mirror job（后置，同一产物不重构建） | 沿用 5 组 `*_PUBLISH_URL` / `*_PUBLISH_TOKEN`；Basic Auth 源共用可选 secrets `XADMIN_PYPI_PUBLISH_USERNAME` / `XADMIN_PYPI_PUBLISH_PASSWORD`（映射为脚本环境 `UV_PUBLISH_USERNAME` / `UV_PUBLISH_PASSWORD`）；可选 `XADMIN_PYPI_CHECK_URL`（幂等检查地址）、`XADMIN_PYPI_INDEX_URL`（发布后核验索引）；发布后核验由 workflow `verify-publish` 步骤 / `scripts/verify_pypi_publish.py` 执行 |
+| 自建 npm registry（Verdaccio 等 + 反向代理） | 上表 npm `@xadmin-io/sdk`、`@xadmin-io/cli` | 仅切换 registry 地址；公网 npmjs 保留，`--provenance` 仅公网开启，自建源按能力显式关闭并记录 | `XADMIN_NPM_REGISTRY_URL` / `XADMIN_NPM_PUBLISH_TOKEN`（client 侧发布 workflow 使用，写权限仅限 `@xadmin-io` scope） |
+
+- 读取侧凭据（只读 token / IP 白名单）与管理员凭据不进 CI，按 [self-hosted-registry.md](self-hosted-registry.md) §七 治理；凭据值只存在 GitHub secrets / 私有配置，不写入仓库、日志与文档。
+- 自建仓库的域名、读取策略、选型与双发策略默认值及待业务确认项见 [self-hosted-registry.md](self-hosted-registry.md) §十二。
+
 ## 三、tag / 版本与触发规则
 
 1. **平台线**：`vX.Y.Z` 是唯一平台 tag；打在各自默认分支（server/client 为 `dev`，installer/web/docs 为 `main`）且指向含本次修复提交。只推用户授权的 tag/分支。
@@ -69,7 +81,9 @@
 | PyPI common | GitHub secrets `KERNEL_PUBLISH_URL`、`KERNEL_PUBLISH_TOKEN`；workflow 内映射 `XADMIN_COMMON_PUBLISH_URL`、`UV_PUBLISH_TOKEN` | 索引地址可指向 pypi.org 或私有 PyPI 兼容源；缺失时真实发布 fail-fast |
 | PyPI devtools/cli/io | secrets `XADMIN_DEVTOOLS_PUBLISH_URL` / `_TOKEN`、`XADMIN_CLI_PUBLISH_URL` / `_TOKEN`、`XADMIN_IO_PUBLISH_URL` / `_TOKEN` | 每个包独立；脚本凭据环境 `XADMIN_PYPI_PUBLISH_URL`、`UV_PUBLISH_TOKEN` |
 | PyPI 官方 app 包（demo/chat/dataset/ai/approval/auth-extras/open-platform/integrations/demo-seed） | secrets `XADMIN_OFFICIAL_PUBLISH_URL` / `XADMIN_OFFICIAL_PUBLISH_TOKEN` | 官方 app 包共用一组凭据；脚本凭据环境同为 `XADMIN_PYPI_PUBLISH_URL`、`UV_PUBLISH_TOKEN`；缺失时真实发布 fail-fast，dry-run 不需要 |
-| npm sdk/cli | GitHub environment `npm-release`（审批）与 secret `NPM_TOKEN`（workflow 内 `NODE_AUTH_TOKEN`）；`id-token: write` OIDC | `--provenance` 必须开启，不本地直发绕过 |
+| npm sdk/cli | GitHub environment `npm-release`（审批）与 secret `NPM_TOKEN`（workflow 内 `NODE_AUTH_TOKEN`）；`id-token: write` OIDC | 公网 npmjs：`--provenance` 必须开启，不本地直发绕过 |
+| 自建 PyPI 索引（作为 PyPI 通道目的地） | 沿用上表 5 组 PyPI secrets，将 `*_PUBLISH_URL` 指向自建索引；`XADMIN_*_PUBLISH_TOKEN` / `KERNEL_PUBLISH_TOKEN` 为发布写 token；Basic Auth 源用可选共用 secrets `XADMIN_PYPI_PUBLISH_USERNAME` / `XADMIN_PYPI_PUBLISH_PASSWORD`（workflow 映射为脚本环境 `UV_PUBLISH_USERNAME` / `UV_PUBLISH_PASSWORD`）；可选 repository secrets `XADMIN_PYPI_CHECK_URL`（`--check-url` 幂等检查索引）、`XADMIN_PYPI_INDEX_URL`（发布后核验索引） | 写权限仅限发布包范围；读取侧只读 token 不进 CI |
+| 自建 npm registry（作为 npm 通道目的地） | secrets `XADMIN_NPM_REGISTRY_URL` / `XADMIN_NPM_PUBLISH_TOKEN`（client 侧发布 workflow 使用） | 写权限仅限 `@xadmin-io` scope；自建源显式关闭 provenance 并记录，不默认关闭公网 provenance |
 | 基础镜像 server/client | GitHub secrets `DOCKERHUB_USERNAME` / `DOCKERHUB_TOKEN` | workflow 构建并推送 `*-base` 镜像，随后自动提交 Dockerfile 的 `FROM` 回写 |
 | installer 镜像同步 | secrets `ALIYUN_REGISTRY_USER` / `ALIYUN_REGISTRY_PASSWORD`（installer sync workflows） | 只配置 secrets，不写入任何仓库文件 |
 | 平台镜像/Release | 各仓 GitHub Actions 默认 `GITHUB_TOKEN` 与既有登录 secrets | `provenance: false` 保阿里云兼容；GitHub attestation 不受影响 |
@@ -88,8 +102,8 @@ python3 xadmin-server/scripts/workspace_health.py --tier fast
 ```
 
 - 各通道细分门禁与证据：平台 → `xadmin-release`；PyPI → `xadmin-pypi-release`；npm → `xadmin-npm-release`；installer → `xadmin-installer-release`。
-- 各包 workflow 的 dry-run/验包单测见 `xadmin-server/tests/unit/scripts/test_release_pypi_package.py`、`xadmin-client/build/__tests__/publishHardening.spec.ts` 等；真实发布/干净安装证据由对应 skill 要求。
-- 发布后不得只凭 CI 绿宣称完成：每个通道必须查验 registry/index 目标版本，并在离开工作区的干净环境安装（PyPI venv / npm 临时目录 / Linux 目标机 / 镜像拉取）。
+- 各包 workflow 的 dry-run/验包单测见 `xadmin-server/tests/unit/scripts/test_release_pypi_package.py`、`tests/unit/scripts/test_verify_pypi_publish.py`、`xadmin-client/build/__tests__/publishHardening.spec.ts` 等；真实发布/干净安装证据由对应 skill 要求。
+- 发布后不得只凭 CI 绿宣称完成：每个通道必须查验 registry/index 目标版本，并在离开工作区的干净环境安装（PyPI venv / npm 临时目录 / Linux 目标机 / 镜像拉取）。PyPI workflow 的真实发布路径已内置 `verify-publish` 干净 venv 核验步骤；本地可复用 `python scripts/verify_pypi_publish.py --package <包名>`。
 
 ## 六、新增或改名发布通道的强制清单
 
@@ -105,6 +119,7 @@ python3 xadmin-server/scripts/workspace_health.py --tier fast
 
 - `docs/ops/kernel-release.md`：`xadmin-common` 的版本、changelog、SBOM/溯源与宿主升级边界。
 - `docs/ops/official-package-release.md`：官方 app 分发包的独立版本、wheel 发布 / 前端裁剪 / 升级与回滚 / 许可。
+- `docs/ops/self-hosted-registry.md`：自建 PyPI / npm 仓库方案、Phase 0 决策记录、安全治理与分阶段实施。
 - `docs/ci-gates.md`：全部门禁索引与 CI 归属（含 `AI skills gate` / 发布门禁）。
 - `../guide/plugin-distribution-and-ops.md`：插件分发与用户侧运维说明（不代替本矩阵）。
 - 五仓 `AGENTS.md`：工作区根与各仓「发布通道事实卡」；平台总控 `xadmin-release` 与三个通道 skill 在 `.agents/skills/`。

@@ -78,6 +78,20 @@ class TestContractWhitelist:
         assert open_platform_contracts.emit_webhook_event is implementation
         assert task_contracts.emit_webhook_event is implementation
 
+    def test_api_grant_and_quota_warning_providers_switched_to_open_platform(self):
+        """应用授权钩子与配额告警提供方归属开放平台契约面，common/open_platform/identity 同源。"""
+        import open_platform.contracts as open_platform_contracts
+
+        import identity.contracts as identity_contracts
+        import identity.services as identity_services
+
+        for name in ("apply_grant_fields", "apply_grant_row_scope", "publish_api_quota_warning"):
+            implementation = getattr(identity_services, name)
+            assert contracts._CONTRACT_PROVIDERS[name][0] == "open_platform.contracts", name
+            assert getattr(contracts, name) is implementation, name
+            assert getattr(open_platform_contracts, name) is implementation, name
+            assert getattr(identity_contracts, name) is implementation, name
+
     def test_provider_modules_registered_as_contract_seams(self):
         """白名单声明的提供方模块必须全部在门禁 CONTRACT_SEAMS 登记（双向漂移）。"""
         import importlib.util
