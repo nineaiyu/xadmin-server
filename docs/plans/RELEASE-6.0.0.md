@@ -1,9 +1,10 @@
 # xadmin 6.0.0 发布清单（发版台账）
 
-> 状态行：**2026-12-21 收口准备完成**——6.0.0 代码与验证已在
+> 状态行：**2026-12-21 收口完成（dev）**——6.0.0 代码与验证已在
 > `feature/plugin_architecture_20261216`（server / client / docs）与 `dev`（installer / web）
-> 完成并按要求合并推送至 **dev**；按用户指令 **未动 main、未打 `v6.0.0` tag、未执行任何发布动作**，
-> 正式发版待用户授权后按 §五 执行。
+> 完成并合并推送至 **dev**（server `4d85bc75` 起、client `d5849913a`、installer `410f054`、
+> web `54f426f`、docs feature `c493008`；含基座镜像 workflow 的 Dockerfile 回写提交）；按用户指令
+> **未动 main、未打 `v6.0.0` tag、未执行任何发布动作**，正式发版待用户授权后按 §五 执行。
 > 本版为**大版本**：插件体系与模块化架构全量落地（统一清单、运行时框架、扩展点、权限与信任、
 > 官方包级摘除与独立版本化分发、统一归档与独立 CLI/SDK、自建 PyPI/npm 仓库发布链路），
 > 并收口权限内核与数据/字段权限分级。
@@ -53,7 +54,7 @@
 | 前端静态 | `pnpm typecheck` / `pnpm lint:eslint:check` / `pnpm lint:prettier:check` / `pnpm lint:stylelint:check` | ✅ 通过（typecheck 无错误；lint 三类检查通过） |
 | 前端单测 | `pnpm test:run` | ✅ 792 文件 / 5599 用例通过 |
 | 前端构建 | `VITE_PACKAGE_DISABLE=open_platform pnpm build` | ✅ exit 0（版本文件 6.0.0） |
-| 前端全量 E2E | `pnpm test:e2e:parallel`（双浏览器全量 matrix，fresh） | ✅ 918 passed / 76 skipped / 1 failed / 1 flaky（996 例，4 分片 17.5~22.9m）：唯一失败为 `captcha-risk` light 用例的 axe 瞬态 color-contrast（登录隐私提示入场淡入期采样），已改为公共扫描件动画终态复扫并双浏览器隔离复跑 6 passed；webkit 同用例重试通过（flaky 根因同） |
+| 前端全量 E2E | `pnpm test:e2e:parallel`（双浏览器全量 matrix，fresh） | ✅ 修复后重跑 919 passed / 76 skipped / 0 failed / 1 flaky（996 例，4 分片 exit 0，17.1~21.8m；flaky=notice-crud 首次负载抖动重试通过，README 已登记的并发已知项）；首轮唯一失败 `captcha-risk` light（axe 入场淡入期瞬态 color-contrast）已修复为公共扫描件终态复扫并双浏览器隔离复跑 6 passed |
 | 摘包态 E2E | `pnpm test:e2e:trim` | ✅ 5 passed（29.5s，exit 0） |
 | 文档门禁 | `check_doc_index` / `check_doc_paths` / `check_doc_size` / `check_doc_facts` / `check_agent_guides` / `check_ai_skills` | ✅ 全部通过（DEV-TASKS 归档后 38 KB 预算内；6 份指南 / 11 个 skill 合规） |
 | 工作区一致性 | `python3 xadmin-server/scripts/workspace_health.py --tier fast` | ✅ 通过（fast 档降级跳过重门禁） |
@@ -80,12 +81,27 @@
 ## 六、已知边界与遗留
 
 - **main / tag / 发布未执行**：按用户指令只合并推送到 `dev`；正式发布窗口另行确认。
-- **PM-84（PyPI CI 真发布）仍阻塞**：仓库 secrets 仅 `KERNEL_PUBLISH_*` 与 `XADMIN_CLI_PUBLISH_*`
-  就绪，`XADMIN_DEVTOOLS_*` / `XADMIN_IO_*` / `XADMIN_OFFICIAL_PUBLISH_*` 缺失；本次只做
-  workflow dry-run 验证，不做真实上传。
+- **PM-84（PyPI CI 真发布）部分验证、真实发布仍阻塞**：仓库 secrets 仅 `KERNEL_PUBLISH_*`
+  与 `XADMIN_CLI_PUBLISH_*` 就绪，`XADMIN_DEVTOOLS_*` / `XADMIN_IO_*` / `XADMIN_OFFICIAL_PUBLISH_*`
+  缺失（真实上传不做）；`publish-kernel.yml` dry-run dispatch 通过（run `50739052245`），
+  并修复 dry-run 判定恒真（`inputs.dry_run && '' || '--upload'`）与空 `UV_PUBLISH_*` 凭据冲突；
+  `publish-pypi.yml` / `publish-xadmin-cli.yml` / `publish-sdk.yml` / `publish-cli.yml` 因
+  workflow 文件尚未进入默认分支 main（本轮不动 main），`workflow_dispatch` API 返回 404 无法触发，
+  其脚本 check/build/publish dry-run 与 workflow 接线单测已通过，待发版窗口合入 main 后验证。
 - **自建仓库未覆盖真实域名/TLS/公网**：参考部署用 `*.localhost` 自签 CA 实机验证；devpi
   第三方依赖端到端解析在测试机因外网索引超时未完成（仅 `--no-deps` 验证包本体安装）。
 - **6.0.0 目标机升级与镜像未验证**：见 §四；`bwrap` 在无特权宿主的隔离边界仍按
   `plugin-distribution-and-ops.md` §七之二口径（Ubuntu 24.04 需宿主放开 userns + 容器
   `seccomp/systempaths/apparmor=unconfined`，`PLUGIN_ISOLATION=2`）。
 - **全量 E2E 唯一失败已修复（测试侧）**：`captcha-risk` light 用例在 450ms 延迟入场淡入期间被 axe 采样到半透明文字（瞬态 color-contrast），动画终态对比度达标；测试改用公共 `scanBlockingViolations` 动画终态复扫，双浏览器隔离复跑 6 passed。CI 夜间全量矩阵在合并 `dev` 后继续复核。
+
+## 七、收口验收中发现并修复的问题（2026-12-21）
+
+| 问题 | 根因 | 修复 |
+|------|------|------|
+| CI ruff 报 29 处 I001（本地缓存下不漏报） | 官方包迁入 `packages/` 后 `ruff.toml` 的 `known-first-party` 未补 `demo_seed` / `integrations`，本地缓存掩盖 | 补齐 `known-first-party` 并按 isort 调整 2 个 integrations 模块导入顺序 |
+| CI OpenAPI 契约漂移（4 处 description） | 近期接口 docstring 改动后未按「migrate + load_init_json + dump_openapi」重导出 | 重导出 `docs/schema/openapi.json` 并 `pnpm sync:contract` 同步 client 镜像与类型 |
+| CI 单仓文档门禁 3 处路径失效 | 文档把客户端路径写成 `packages/xadmin-sdk/...`，跨仓引用未带 `xadmin-client/` 前缀 | 统一改为 `xadmin-client/packages/...`（单仓检出自动跳过） |
+| `publish-kernel.yml` dry-run 实际执行 `--upload` 且空凭据冲突 | `inputs.dry_run && '' \|\| '--upload'` 中空串为假恒取后者；Actions 将未配置 secret 置空串，uv 收到 token + 空 username 报冲突；dry-run 带 `--check-url` 查占位域名 DNS 失败 | 表达式改为 `inputs.dry_run == false && '--upload' \|\| ''`；脚本清理空 `UV_PUBLISH_*`；`--check-url` 仅 `--upload` 时附加，补单测并 dispatch 复验成功 |
+| 全量 E2E 首轮 1 例失败（`captcha-risk` light） | 登录隐私提示 450ms 延迟入场淡入期间被 axe 采样到半透明文字（瞬态 color-contrast） | 测试改用公共 `scanBlockingViolations` 动画终态复扫；移除失效 `wait-for-timeout-allowlist.json` 条目；双浏览器隔离复跑 6 passed，全量重跑 exit 0 |
+| 客户端 CI coverage 门禁 6 例超时（`buildSdkBundle` / `sdkPackage`） | 覆盖统计下解析大产物超过默认 5s 超时 | 6 个用例显式 60s 超时（断言不变），定向测试 17 passed |

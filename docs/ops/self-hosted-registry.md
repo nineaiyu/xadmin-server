@@ -212,6 +212,7 @@ pip install --index-url https://pypi.example.com/simple \
 ## 六、CI 发布与现有通道改造清单
 
 > 以下清单对应 2026-12-21 实施批次：xadmin-server 侧 PyPI 发布脚本/workflow 发布后核验、npm 侧 registry/policy/workflow（client）、`ops/registry/` 参考部署与实机验证、发布通道矩阵与门禁登记均已落地（本批次不改动真实 secrets 值）。
+> 触发限制：GitHub `workflow_dispatch` 要求 workflow 文件已存在于默认分支（main）；6.0.0 新增的 `publish-pypi.yml` / `publish-xadmin-cli.yml` / `publish-sdk.yml` / `publish-cli.yml` 在当前 main 上尚不存在，需随发版窗口合入 main 后才能手动触发 dry-run（本地脚本 check/build/publish dry-run 与 workflow 接线单测已覆盖）。
 
 ### 6.1 现有可复用能力
 
