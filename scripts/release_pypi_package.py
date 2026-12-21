@@ -53,9 +53,19 @@ def _print_problems(problems: list[str]) -> None:
         print(f"ERROR: {problem}")
 
 
+def _publish_env() -> dict[str, str]:
+    """清理空的 uv 发布凭据环境变量：GitHub Actions 会把未配置的 secret 置为空串，
+    uv 同时收到 ``UV_PUBLISH_TOKEN`` 与空 ``UV_PUBLISH_USERNAME`` 会报参数冲突。"""
+    env = os.environ.copy()
+    for key in ("UV_PUBLISH_TOKEN", "UV_PUBLISH_USERNAME", "UV_PUBLISH_PASSWORD"):
+        if key in env and not env[key].strip():
+            env.pop(key)
+    return env
+
+
 def _run(command: list[str]) -> None:
     print("+", " ".join(command))
-    result = subprocess.run(command, cwd=REPO_ROOT, check=False)
+    result = subprocess.run(command, cwd=REPO_ROOT, check=False, env=_publish_env())
     if result.returncode != 0:
         raise SystemExit(result.returncode)
 

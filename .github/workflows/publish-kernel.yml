@@ -106,7 +106,7 @@ jobs:
           UV_PUBLISH_USERNAME: ${{ inputs.dry_run && '' || secrets.XADMIN_PYPI_PUBLISH_USERNAME }}
           UV_PUBLISH_PASSWORD: ${{ inputs.dry_run && '' || secrets.XADMIN_PYPI_PUBLISH_PASSWORD }}
           XADMIN_PYPI_CHECK_URL: ${{ secrets.XADMIN_PYPI_CHECK_URL }}
-        run: python scripts/release_kernel.py publish ${{ inputs.dry_run && '' || '--upload' }}
+        run: python scripts/release_kernel.py publish ${{ inputs.dry_run == false && '--upload' || '' }}
 
       - name: Verify published package
         # 真实上传后在全新临时 venv 从同一索引安装 xadmin-common，断言版本与导入可用。

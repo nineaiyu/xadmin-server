@@ -151,9 +151,19 @@ def check() -> int:
     return 0
 
 
+def _publish_env() -> dict[str, str]:
+    """清理空的 uv 发布凭据环境变量：GitHub Actions 会把未配置的 secret 置为空串，
+    uv 同时收到 ``UV_PUBLISH_TOKEN`` 与空 ``UV_PUBLISH_USERNAME`` 会报参数冲突。"""
+    env = os.environ.copy()
+    for key in ("UV_PUBLISH_TOKEN", "UV_PUBLISH_USERNAME", "UV_PUBLISH_PASSWORD"):
+        if key in env and not env[key].strip():
+            env.pop(key)
+    return env
+
+
 def _run(cmd: list[str]) -> None:
     print(f"\n$ {' '.join(cmd)}")
-    result = subprocess.run(cmd, cwd=REPO_ROOT)
+    result = subprocess.run(cmd, cwd=REPO_ROOT, env=_publish_env())
     if result.returncode != 0:
         raise SystemExit(f"命令失败（退出码 {result.returncode}）：{' '.join(cmd)}")
 
@@ -231,7 +241,10 @@ def publish(out_dir: Path, url: str | None, index: str | None, upload: bool, che
     resolved_check = check_url or os.environ.get(ENV_CHECK_URL) or os.environ.get(ENV_FALLBACK_CHECK_URL)
     cmd = ["uv", "publish", *[str(item) for item in (*wheels, *sdists)]]
     if url:
-        cmd += ["--publish-url", url, "--check-url", resolved_check or url]
+        cmd += ["--publish-url", url]
+        # --check-url 会发 HTTP 请求查询已有文件；dry-run 用占位端点时不能带上（否则 DNS 失败）
+        if upload:
+            cmd += ["--check-url", resolved_check or url]
     if index:
         cmd += ["--index", index]
     if not upload:

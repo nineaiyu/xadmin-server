@@ -166,8 +166,10 @@ class TestReleaseScript:
 
         assert module.publish(tmp_path, url="https://pypi.example.com/legacy/", index=None, upload=False) == 0
         assert "--dry-run" in commands[-1]
+        assert "--check-url" not in commands[-1]
         assert module.publish(tmp_path, url="https://pypi.example.com/legacy/", index=None, upload=True) == 0
         assert "--dry-run" not in commands[-1]
+        assert "--check-url" in commands[-1]
 
     def test_publish_without_target_is_refused(self, tmp_path, monkeypatch, capsys):
         module = _load_release_script()
@@ -188,7 +190,7 @@ class TestReleaseScript:
         monkeypatch.setattr(module, "_run", lambda cmd: commands.append(list(cmd)))
         check_url = "https://pypi.example.com/root/pypi/+simple/"
         monkeypatch.setenv(module.ENV_CHECK_URL, check_url)
-        assert module.publish(tmp_path, url="https://pypi.example.com/root/pypi/", index=None, upload=False) == 0
+        assert module.publish(tmp_path, url="https://pypi.example.com/root/pypi/", index=None, upload=True) == 0
         command = commands[-1]
         assert command[command.index("--check-url") + 1] == check_url
 
@@ -342,3 +344,14 @@ class TestSupplyChainWiring:
         assert _uses_action(tagged, "actions/attest-build-provenance", "v2")
         assert not _uses_action(tagged, "actions/attest-build-provenance", "v1")
         assert _uses_action("      - uses: anchore/sbom-action@v0\n", "anchore/sbom-action", "v0")
+
+
+def test_publish_env_drops_empty_credential_vars(monkeypatch):
+    """空 secret（GitHub Actions 未配置）不得让 uv 误判 --username 与 --token 冲突。"""
+    module = _load_release_script()
+    monkeypatch.setenv("UV_PUBLISH_TOKEN", "tok")
+    monkeypatch.setenv("UV_PUBLISH_USERNAME", "")
+    monkeypatch.setenv("UV_PUBLISH_PASSWORD", "   ")
+    env = module._publish_env()
+    assert env["UV_PUBLISH_TOKEN"] == "tok"
+    assert "UV_PUBLISH_USERNAME" not in env and "UV_PUBLISH_PASSWORD" not in env

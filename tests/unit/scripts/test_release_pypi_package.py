@@ -356,7 +356,7 @@ class TestWorkflowWiring:
         assert "if: ${{ !inputs.dry_run }}" in validate
         assert "secrets.KERNEL_PUBLISH_URL" in text and "secrets.KERNEL_PUBLISH_TOKEN" in text
         assert "缺少 KERNEL_PUBLISH_URL secret" in text
-        assert "inputs.dry_run && '' || '--upload'" in text
+        assert "inputs.dry_run == false && '--upload' || ''" in text
         assert "common-v${{ steps.version.outputs.version }}" in text
 
     def test_pypi_workflow_verifies_published_package_only_on_real_publish(self):
@@ -661,3 +661,12 @@ class TestPackageScriptBehavior:
     def test_version_command_prints_source_version(self, capsys):
         assert release.main(["version", "--package", "xadmin-io"]) == 0
         assert capsys.readouterr().out.strip() == artifacts.read_source_version("xadmin-io")[0]
+
+    def test_publish_env_drops_empty_credential_vars(self, monkeypatch):
+        """空 secret（GitHub Actions 未配置）不得让 uv 误判 --username 与 --token 冲突。"""
+        monkeypatch.setenv("UV_PUBLISH_TOKEN", "tok")
+        monkeypatch.setenv("UV_PUBLISH_USERNAME", "")
+        monkeypatch.setenv("UV_PUBLISH_PASSWORD", "   ")
+        env = release._publish_env()
+        assert env["UV_PUBLISH_TOKEN"] == "tok"
+        assert "UV_PUBLISH_USERNAME" not in env and "UV_PUBLISH_PASSWORD" not in env
