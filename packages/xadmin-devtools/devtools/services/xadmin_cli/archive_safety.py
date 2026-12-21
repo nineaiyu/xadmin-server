@@ -200,6 +200,19 @@ def read_zip_bounded(
     return entries, []
 
 
+def _tar_header_error(label: str, bundle_path: Path, exc: BaseException) -> str:
+    """归一化 tar 元数据头超限/畸形报错（Python 3.14.10+ 会在读取 PAX 头时提前抛
+    EOFHeaderError "end of file header"，旧版则触发流式读取上限）。"""
+    detail = str(exc)
+    if (
+        isinstance(exc, tarfile.EOFHeaderError)
+        or "end of file header" in detail
+        or "tar 单次读取大小超过上限" in detail
+    ):
+        return f"{label} tar 元数据头非法或超过大小上限：{detail}"
+    return f"无法读取{label} {bundle_path}：{detail}"
+
+
 def read_tar_gz_bounded(
     bundle_path: Path,
     *,
@@ -222,7 +235,7 @@ def read_tar_gz_bounded(
         archive = tarfile.open(fileobj=cast(Any, stream), mode="r:")
     except (OSError, tarfile.TarError, EOFError, zlib.error, _ArchiveLimitError) as exc:
         stream.close()
-        return None, [f"无法读取{label} {bundle_path}：{exc}"]
+        return None, [_tar_header_error(label, bundle_path, exc)]
     messages: list[str] = []
     entries: dict[str, bytes] = {}
     total = 0
@@ -273,7 +286,7 @@ def read_tar_gz_bounded(
                 total += len(data)
                 entries[name] = data
     except (OSError, tarfile.TarError, EOFError, zlib.error, _ArchiveLimitError) as exc:
-        return None, [f"无法读取{label} {bundle_path}：{exc}"]
+        return None, [_tar_header_error(label, bundle_path, exc)]
     finally:
         stream.close()
     if messages:

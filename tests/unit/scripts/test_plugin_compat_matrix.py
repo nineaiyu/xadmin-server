@@ -130,6 +130,12 @@ def _problems_for(payload: dict, package_id: str) -> list[dict]:
 
 
 class TestRepositoryMatrix:
+    @pytest.fixture(autouse=True)
+    def _require_client_repo(self):
+        clients = (REPO_ROOT.parent / "xadmin-client", REPO_ROOT / "xadmin-client")
+        if not any(item.is_dir() for item in clients):
+            pytest.skip("单仓检出缺少 ../xadmin-client，跳过真实仓库矩阵用例")
+
     def test_real_repo_matrix_passes(self, gate, capsys):
         assert gate.main(["--json"]) == 0
         payload = json.loads(capsys.readouterr().out)

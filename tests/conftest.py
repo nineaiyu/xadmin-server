@@ -25,6 +25,10 @@ def pytest_configure(config):
     import os
     import socket
 
+    # 单测默认关闭 bwrap worker 隔离：Linux（含 CI）若 bwrap 探针可用会启用隔离，
+    # 而 bwrap 不绑定宿主仓根，subprocess 目标函数位于 tests 包内会导入失败；
+    # 隔离行为用例自行显式设置该环境变量覆盖。
+    os.environ.setdefault("XADMIN_PLUGIN_WORKER_ISOLATION", "off")
     if os.environ.get("DJANGO_SETTINGS_MODULE") != "tests.settings_real":
         return
     if os.environ.get("PYTEST_XDIST_WORKER"):

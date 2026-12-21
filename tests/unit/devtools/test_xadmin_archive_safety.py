@@ -387,7 +387,7 @@ def test_tar_rejects_pax_metadata_bomb_and_ratio_bomb(tmp_path):
         metadata, safe_name=distro_bundle._safe_entry_name, label="离线介质"
     )
     assert entries is None
-    assert "tar 单次读取大小超过上限" in messages[0]
+    assert "tar 元数据头非法或超过大小上限" in messages[0]
 
     ratio = _write_tar_gz(tmp_path / "ratio.tar.gz", [("payload.bin", b"\0" * (2 * 1024 * 1024))])
     entries, messages = archive_safety.read_tar_gz_bounded(
@@ -504,4 +504,4 @@ def test_nested_archive_is_opaque_in_outer_verify_and_rejected_when_verified(tmp
     tar_inspected = distro_bundle.inspect_bundle(nested_tar)
     assert tar_inspected.exit_code == 1
     assert {problem["code"] for problem in tar_inspected.payload["problems"]} == {"XADM-PKG-401"}
-    assert "tar 单次读取大小超过上限" in tar_inspected.payload["problems"][0]["message"]
+    assert "tar 元数据头非法或超过大小上限" in tar_inspected.payload["problems"][0]["message"]

@@ -414,6 +414,7 @@ class TestWorkerHardening:
 
     def test_worker_isolation_mode_parsing(self, monkeypatch, caplog):
         mode = lifecycle_worker_env.worker_isolation_mode
+        monkeypatch.delenv(WORKER_ISOLATION_ENV, raising=False)
         assert mode() == "auto"
         for value in ("auto", "1", "true", "yes", "on"):
             monkeypatch.setenv(WORKER_ISOLATION_ENV, value)
