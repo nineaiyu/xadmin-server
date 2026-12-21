@@ -24,6 +24,7 @@ import json
 from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any
 
+from common.utils import get_logger
 from integrations.sdk.ai.chat import (
     AiSdkError as AiSdkError,  # 显式再导出（no_implicit_reexport）：调用方经本模块导入同款异常
 )
@@ -32,8 +33,6 @@ from integrations.sdk.ai.chat import (
     parse_chat_message,
     raise_if_empty_answer,
 )
-
-from common.utils import get_logger
 
 logger = get_logger(__name__)
 
