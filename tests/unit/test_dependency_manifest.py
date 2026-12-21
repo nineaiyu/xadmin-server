@@ -59,6 +59,7 @@ WORKSPACE_MEMBERS = {
     "xadmin-open-platform": "packages/xadmin-open-platform",
     "xadmin-integrations": "packages/xadmin-integrations",
     "xadmin-demo-seed": "packages/xadmin-demo-seed",
+    "xadmin-market": "packages/xadmin-market",
 }
 #: 不随宿主根项目安装的工作区成员（分发元包等）：仍守护锁 / 元数据 / 依赖，但不进根 dependencies。
 ROOT_INSTALL_EXEMPT_MEMBERS = {
@@ -84,6 +85,7 @@ EXPECTED_WHEEL_PACKAGES = {
     "xadmin-open-platform": ["open_platform"],
     "xadmin-integrations": ["integrations"],
     "xadmin-demo-seed": ["demo_seed"],
+    "xadmin-market": ["plugin_market"],
 }
 
 

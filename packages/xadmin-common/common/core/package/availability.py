@@ -24,7 +24,7 @@ from common.settings_contract import kernel_setting
 PACKAGE_PROFILES: dict[str, tuple[str, ...]] = {
     "full": (),
     "standard": ("open_platform", "integrations"),
-    "minimal": ("open_platform", "integrations", "message", "dataset", "ai", "approval"),
+    "minimal": ("open_platform", "integrations", "message", "dataset", "ai", "approval", "plugin_market"),
 }
 #: 默认 profile（``PACKAGE_PROFILE`` 留空等价于 full，不改变既有装配）
 DEFAULT_PACKAGE_PROFILE = "full"

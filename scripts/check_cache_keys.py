@@ -41,6 +41,7 @@ SCAN_DIRS = (
     "packages/xadmin-ai/ai",
     "packages/xadmin-approval/approval",
     "packages/xadmin-open-platform/open_platform",
+    "packages/xadmin-market/plugin_market",
     "packages/xadmin-auth-extras/mfa",
     "packages/xadmin-auth-extras/captcha",
     "system",

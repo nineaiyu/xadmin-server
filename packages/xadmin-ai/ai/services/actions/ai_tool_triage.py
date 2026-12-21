@@ -54,6 +54,11 @@ TRIAGE_RESOURCES = {
     "system/dict": ("exempt", "数据字典为平台配置面（AI 读侧走字典选项下发）"),
     "system/modules": ("exempt", "模块裁剪为运维动作，需人工确认影响面"),
     "system/search": ("exempt", "全局搜索为前端交互内部接口"),
+    "xadmin": (
+        "exempt",
+        "插件管理（运行时插件 / 扩展管理 / 授权）与插件市场（目录 / 插件源 / 安装升级 / 评价审核）"
+        "为管理员运维管理面，不纳入 AI 直调工具面",
+    ),
 }
 
 

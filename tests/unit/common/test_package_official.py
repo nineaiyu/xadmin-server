@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""官方包清单（18 个内置 app 的 xadmin.json）与清单驱动装配守护。"""
+"""官方包清单（19 个内置 app 的 xadmin.json）与清单驱动装配守护。"""
 
 import json
 from pathlib import Path
@@ -91,13 +91,13 @@ class TestOfficialManifests:
         assert payload["version"] == "1.0.0"
 
     def test_official_allowlist_matches_all_shipped_official_packages(self):
-        assert len(OFFICIAL_PACKAGE_IDS) == 18
+        assert len(OFFICIAL_PACKAGE_IDS) == 19
         assert {package.id for package in load_official_packages(REPO_ROOT)} == set(OFFICIAL_PACKAGE_IDS)
 
-    def test_loads_18_official_packages_without_problems(self):
+    def test_loads_19_official_packages_without_problems(self):
         packages = load_official_packages(REPO_ROOT)
 
-        assert len(packages) == 18
+        assert len(packages) == 19
         assert {package.id for package in packages} == set(OFFICIAL_LABELS)
         total_modules = 0
         for package in packages:
@@ -114,7 +114,7 @@ class TestOfficialManifests:
             assert package.frontend.contributions == ""
             assert package.frontend.extensions == ""
             total_modules += len(package.modules)
-        assert total_modules == 25
+        assert total_modules == 26
         empty = {package.id for package in packages if not package.modules}
         assert empty == NO_MODULE_APPS
 
@@ -124,7 +124,7 @@ class TestOfficialManifests:
         payloads = [json.loads((package.root / "xadmin.json").read_text(encoding="utf-8")) for package in packages]
         assert all("package" not in (payload.get("frontend") or {}) for payload in payloads)
         package_names = [package.frontend.package for package in packages]
-        assert package_names == [""] * 18
+        assert package_names == [""] * 19
         namespaces: list[str] = []
         claimed_modules = set()
         for package in packages:
@@ -146,11 +146,12 @@ class TestOfficialManifests:
             "ldap",
             "oauth_server",
             "open_platform",
+            "plugin_market",
             "ops",
             "task_center",
             "webhook",
         }
-        assert len(namespaces) == 25
+        assert len(namespaces) == 26
         assert len(namespaces) == len(set(namespaces))
 
     def test_official_claims_match_client_module_manifest_when_present(self):
@@ -184,7 +185,7 @@ class TestOfficialManifests:
 
     def test_backend_metadata_assembly_rules(self):
         packages = {package.id: package for package in load_official_packages(REPO_ROOT)}
-        assert len(packages) == 18
+        assert len(packages) == 19
         core_configs = []
         non_core = {}
         for package_id, package in packages.items():
@@ -202,6 +203,7 @@ class TestOfficialManifests:
             "integrations": ASSEMBLY_OPTIONAL,
             "message": ASSEMBLY_OPTIONAL,
             "open_platform": ASSEMBLY_OPTIONAL,
+            "plugin_market": ASSEMBLY_OPTIONAL,
             "demo": ASSEMBLY_XADMIN_APPS,
             "demo_seed": ASSEMBLY_DEMO_SEED,
         }
@@ -228,9 +230,11 @@ class TestOfficialManifests:
         expected: dict[str, set[str]] = {}
         for name, (module_path, _reason) in core_contracts._CONTRACT_PROVIDERS.items():
             expected.setdefault(module_path.split(".", 1)[0], set()).add(name)
+        # 包间契约（不经 common 消费）：提供方包清单声明，消费方经 contracts.requires 协商（如插件市场经 devtools 契约调用宿主）
+        package_contracts = {"devtools": {"plugin_runtime_admin"}}
         for package in load_official_packages(REPO_ROOT):
             names = {ref.name for ref in package.contracts.provides}
-            assert names == expected.get(package.id, set()), package.id
+            assert names == expected.get(package.id, set()) | package_contracts.get(package.id, set()), package.id
             assert all(ref.version == "1" for ref in package.contracts.provides)
 
 
@@ -245,7 +249,7 @@ class TestModuleManifestSource:
             )
             expected_ids = [module.id for package in packages for module in package.modules]
             assert [spec.id for spec in specs] == expected_ids
-            assert len(specs) == len(set(expected_ids)) == 25
+            assert len(specs) == len(set(expected_ids)) == 26
             by_id = {spec.id: spec for spec in specs}
             demo = by_id["demo"]
             assert demo.label == "官方示例（图书管理）"
@@ -270,7 +274,7 @@ class TestModuleManifestSource:
         settings.PROJECT_DIR = str(REPO_ROOT)
         reset_module_state()
         try:
-            assert len(official_module_specs()) == 25
+            assert len(official_module_specs()) == 26
         finally:
             reset_module_state()
 
@@ -279,7 +283,7 @@ class TestModuleManifestSource:
         try:
             specs = all_module_specs()
             ids = [spec.id for spec in specs]
-            assert len(ids) == len(set(ids)) == 25
+            assert len(ids) == len(set(ids)) == 26
             assert "demo" in ids
         finally:
             reset_module_state()

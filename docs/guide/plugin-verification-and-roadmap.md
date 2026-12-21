@@ -163,7 +163,7 @@
 安全加固（授权账本 / 安装记录 / 激活单写 / 路由保留前缀与默认鉴权 / 默认沙箱执行器与旁路 / 扩展信任对齐 / `validate --strict` /
 后端词条对称 / `sbom.json` 依赖清单）、本轮新增的统一 `.xadminpkg` 前后端装配、`package adopt` / `migrate-plugin`、独立 `@xadmin-io/cli`、
 `fullstack-runtime` 模板、敏感扩展点 host opt-in、`XADMIN_PLUGIN_WORKER_WRAPPER` 与隔离数据目录、多节点制品分发、领域事件 outbox / 重试 / DLQ 与 `xadmin_outbox` 命令、
-统一包 / 扩展清单兼容矩阵门禁（`scripts/check_plugin_compat_matrix.py`，CI `lint.yml`）、前端构建期裁剪（`xadmin-client/build/modulePrune.ts` 虚拟加载表 + 清单归属过滤 + 构建断言，34 项单测通过）、干净 Linux 安装/升级与签名包矩阵、跨主机多节点与并发出箱、watcher 多进程 / 24h 天级浸泡（86400s PASS，2026-12-20）/ gunicorn ASGI 多 worker、SDK npm 1.0.1 / CLI 1.0.2 干净消费复验（2026-12-19 起，见远程页）已从本表移除。
+统一包 / 扩展清单兼容矩阵门禁（`scripts/check_plugin_compat_matrix.py`，CI `lint.yml`）、前端构建期裁剪（`xadmin-client/build/modulePrune.ts` 虚拟加载表 + 清单归属过滤 + 构建断言，34 项单测通过）、干净 Linux 安装/升级与签名包矩阵、跨主机多节点与并发出箱、watcher 多进程 / 24h 天级浸泡（86400s PASS，2026-12-20）/ gunicorn ASGI 多 worker、SDK npm 1.0.1 / CLI 1.0.2 干净消费复验（2026-12-19 起，见远程页）、插件市场独立官方包落地（[ADR-112](../adr/ADR-112-self-hosted-plugin-market-and-source-protocol.md)，`xadmin-market` / 模块 `plugin_market`；自建 PyPI/npm 仓保持独立基础设施、不做 xadmin 组件）已从本表移除。
 
 | # | 事项 | 类型 | 优先级 | 负责人 | 验收口径 |
 | --- | --- | --- | --- | --- | --- |

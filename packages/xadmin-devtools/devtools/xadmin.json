@@ -12,7 +12,12 @@
   },
   "requires": [],
   "contracts": {
-    "provides": [],
+    "provides": [
+      {
+        "name": "plugin_runtime_admin",
+        "version": "1"
+      }
+    ],
     "requires": []
   },
   "modules": [

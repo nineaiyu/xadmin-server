@@ -61,6 +61,7 @@ OFFICIAL_PACKAGE_IDS: frozenset[str] = frozenset(
         "mfa",
         "notifications",
         "open_platform",
+        "plugin_market",
         "settings",
         "system",
         "task",

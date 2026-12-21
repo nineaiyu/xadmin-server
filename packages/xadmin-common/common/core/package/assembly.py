@@ -2,7 +2,7 @@
 # -*- coding:utf-8 -*-
 """官方包清单扫描与 ``INSTALLED_APPS`` 装配规则（纯函数，不读取 Django settings）。
 
-官方包（18 个内置 app）各自在 ``<app>/xadmin.json`` 声明 ``backend.assembly`` /
+官方包（19 个内置 app）各自在 ``<app>/xadmin.json`` 声明 ``backend.assembly`` /
 ``order`` / ``appConfigs``；本模块把清单按装配语义归并为三段：
 
 - ``core`` / ``optional``：按 ``(order, package id)`` 升序展开 ``appConfigs``；
@@ -53,7 +53,7 @@ AUTO_DEMO_SEED_ENV = "XADMIN_AUTO_DEMO_SEED"
 AUTO_DAPHNE_ENV = "XADMIN_AUTO_DAPHNE"
 #: requires 项的包 id 前缀（「包id」或「包id+版本约束」两种写法，与 validation 层同口径）
 _REQUIRES_ID_PATTERN = re.compile(r"^([a-z][a-z0-9_-]*)")
-#: 官方包 id 白名单（内置 18 个官方包；目录布局仅用于定位，官方身份以 id 白名单为准）
+#: 官方包 id 白名单（内置 19 个官方包；目录布局仅用于定位，官方身份以 id 白名单为准）
 OFFICIAL_PACKAGE_IDS: frozenset[str] = frozenset(
     {
         "ai",
@@ -71,6 +71,7 @@ OFFICIAL_PACKAGE_IDS: frozenset[str] = frozenset(
         "mfa",
         "notifications",
         "open_platform",
+        "plugin_market",
         "settings",
         "system",
         "task",

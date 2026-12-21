@@ -324,7 +324,7 @@ def test_list_human_reports_disabled_modules(module_config):
     assert "预演" in stdout
     assert f"已启用 {non_optional} / {total} 个模块" in stdout
     assert (
-        "停用：ai, analysis, approval_flow, chat, demo, devtools, dform, oauth_server, open_platform, scim, search, webhook"
+        "停用：ai, analysis, approval_flow, chat, demo, devtools, dform, oauth_server, open_platform, plugin_market, scim, search, webhook"
         in stdout
     )
 
@@ -505,10 +505,14 @@ class TestModuleToggle:
 
         module_config(preset="full")
         try:
-            code, stdout, _stderr = _run("module", "disable", "plugin_runtime", "--json")
+            # plugin_market 模块依赖 plugin_runtime：停用宿主需连同依赖方一起停用
+            code, stdout, _stderr = _run("module", "disable", "plugin_market", "plugin_runtime", "--json")
             assert code == 0
             payload = json.loads(stdout)
-            assert payload["changes"] == [{"id": "plugin_runtime", "enabled": False}]
+            assert payload["changes"] == [
+                {"id": "plugin_market", "enabled": False},
+                {"id": "plugin_runtime", "enabled": False},
+            ]
             assert "停用 plugin_runtime 会停用运行时插件宿主" in payload["notice"]
             row = load_override()
             assert row is not None and "plugin_runtime" in row.disable
@@ -517,7 +521,7 @@ class TestModuleToggle:
 
         module_config(preset="full")
         try:
-            code, stdout, _stderr = _run("module", "disable", "plugin_runtime")
+            code, stdout, _stderr = _run("module", "disable", "plugin_market", "plugin_runtime")
             assert code == 0
             assert "停用 plugin_runtime 会停用运行时插件宿主" in stdout
             assert "重启进程后生效" in stdout
@@ -525,7 +529,7 @@ class TestModuleToggle:
             self._cleanup()
 
     def test_list_human_hints_plugin_runtime_disabled(self, module_config):
-        module_config(disable=["plugin_runtime"])
+        module_config(disable=["plugin_market", "plugin_runtime"])
         code, stdout, _stderr = _run("module", "list")
         assert code == 0
         assert "停用 plugin_runtime 会停用运行时插件宿主" in stdout

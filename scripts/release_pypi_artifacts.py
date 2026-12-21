@@ -5,7 +5,7 @@
 覆盖 ``xadmin-devtools`` / ``xadmin-cli`` / ``xadmin-io`` 与官方 app 分发包
 （``xadmin-demo`` / ``xadmin-chat`` / ``xadmin-dataset`` / ``xadmin-ai`` /
 ``xadmin-approval`` / ``xadmin-auth-extras`` / ``xadmin-open-platform`` /
-``xadmin-integrations`` / ``xadmin-demo-seed``）：
+``xadmin-integrations`` / ``xadmin-demo-seed`` / ``xadmin-market``）：
 - pyproject 静态版本必须与包内版本事实源一致；
 - 内部依赖必须带上下界，并与 wheel/sdist 中声明的区间一致；
 - 只接受当前版本的 wheel/sdist，拒绝旧版本、错包或混入非本包内容的产物。
@@ -208,6 +208,16 @@ PACKAGE_SPECS = {
             "demo_seed/apps.py",
             "demo_seed/xadmin.json",
             "demo_seed/management/commands/seed_demo_admin.py",
+        ),
+    ),
+    "xadmin-market": _official_app(
+        "xadmin-market",
+        "plugin_market",
+        (
+            "plugin_market/__init__.py",
+            "plugin_market/apps.py",
+            "plugin_market/xadmin.json",
+            "plugin_market/models.py",
         ),
     ),
 }

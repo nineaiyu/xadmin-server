@@ -26,7 +26,7 @@ FROM python:3.14.11-slim
 # entrypoint.sh 启动时按实际仍含源码的工作区成员动态重建（硬剥离后的成员不加入）。
 ENV LANG=en_US.UTF-8 \
     PATH=/data/py3/bin:$PATH \
-    PYTHONPATH=/data/xadmin-server/packages/xadmin-common:/data/xadmin-server/packages/xadmin-demo:/data/xadmin-server/packages/xadmin-devtools:/data/xadmin-server/packages/xadmin-cli:/data/xadmin-server/packages/xadmin-chat:/data/xadmin-server/packages/xadmin-dataset:/data/xadmin-server/packages/xadmin-ai:/data/xadmin-server/packages/xadmin-approval:/data/xadmin-server/packages/xadmin-auth-extras:/data/xadmin-server/packages/xadmin-open-platform:/data/xadmin-server/packages/xadmin-integrations:/data/xadmin-server/packages/xadmin-demo-seed
+    PYTHONPATH=/data/xadmin-server/packages/xadmin-common:/data/xadmin-server/packages/xadmin-demo:/data/xadmin-server/packages/xadmin-devtools:/data/xadmin-server/packages/xadmin-cli:/data/xadmin-server/packages/xadmin-chat:/data/xadmin-server/packages/xadmin-dataset:/data/xadmin-server/packages/xadmin-ai:/data/xadmin-server/packages/xadmin-approval:/data/xadmin-server/packages/xadmin-auth-extras:/data/xadmin-server/packages/xadmin-open-platform:/data/xadmin-server/packages/xadmin-integrations:/data/xadmin-server/packages/xadmin-demo-seed:/data/xadmin-server/packages/xadmin-market
 
 ARG APT_MIRROR=http://deb.debian.org
 

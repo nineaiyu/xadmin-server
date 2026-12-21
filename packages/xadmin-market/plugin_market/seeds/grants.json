@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "roles": {
+    "admin": [
+      "PluginMarket",
+      "catalog:PluginMarket",
+      "create:PluginMarketSource",
+      "install:PluginMarket",
+      "list:PluginMarketReview",
+      "list:PluginMarketSource",
+      "moderate:PluginMarketReview",
+      "refresh:PluginMarketSource",
+      "remove:PluginMarketSource",
+      "retrieve:PluginMarket",
+      "review:PluginMarket",
+      "test:PluginMarketSource",
+      "update:PluginMarketSource",
+      "upgrade:PluginMarket",
+      "updates:PluginMarket"
+    ]
+  }
+}

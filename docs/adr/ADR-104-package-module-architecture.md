@@ -84,3 +84,7 @@ legacy 适配器（`packages/xadmin-common/common/core/package/legacy.py`）只�
 - 需要引入独立的进程级隔离（微服务 / 伪沙箱）或公共插件市场；
 - 存量身份（表名 / 权限码 / URL / 任务名）因架构调整必须变更；
 - Phase 4 清理后仍需保留第二套模块/插件机制。
+
+> 修订（2026-12-21）：触发条件中的「公共插件市场」指**公共交易市场 / 在线支付**；管理员
+> **自托管**插件市场按 [ADR-112](ADR-112-self-hosted-plugin-market-and-source-protocol.md) 以独立官方包
+> `xadmin-market` 交付（包 / 模块模型沿用本 ADR、经契约缝访问宿主），不引入平行机制，不触发本条。

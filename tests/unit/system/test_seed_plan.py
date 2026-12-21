@@ -379,10 +379,12 @@ class TestValidate:
         # 2026-12 运行时插件路由表只读端点：新增 routes:SystemCodeGen 权限点（菜单 +1、权限点 +1）
         # 2026-12 运行时插件/扩展管理拆出独立 SystemPlugin 页面（权限点仅改名并迁父页面）：菜单 +1、权限点不变
         # 2026-12 DataPermission 字段树补反查列 roles（字段 +1；统计列补入既有白名单不增字段）
-        assert summary.totals["menu"] == 787
+        # 2026-12 插件市场官方包：新增 PluginMarket 页面 + 14 个权限点（菜单 +15、权限点 +14）
+        # 2026-12 运行时插件授权端点：listGrants/updateGrants:SystemPlugin 2 个权限点（菜单 +2、权限点 +2）
+        assert summary.totals["menu"] == 804
         assert summary.totals["field"] == 2218
         assert summary.totals["grant"] == 252
-        assert summary.permission_total == 697
+        assert summary.permission_total == 713
 
 
 class TestRows:

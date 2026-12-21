@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""官方包清单守护：18 个内置 app 的清单元数据与 INSTALLED_APPS 装配快照。"""
+"""官方包清单守护：19 个内置 app 的清单元数据与 INSTALLED_APPS 装配快照。"""
 
 from pathlib import Path
 from types import SimpleNamespace
@@ -46,7 +46,7 @@ EXPECTED_CORE_APP_CONFIGS = (
 )
 
 # 默认核心段 = 常驻包（core）+ 默认装入的可摘包（optional，与 core 同段按 (order, id) 排序）；
-# 默认配置不摘除任何包，所以默认 INSTALLED_APPS 快照仍含 6 个 optional 包
+# 默认配置不摘除任何包，所以默认 INSTALLED_APPS 快照仍含 7 个 optional 包
 EXPECTED_DEFAULT_CORE_APP_CONFIGS = (
     "identity.apps.IdentityConfig",
     "file.apps.FileConfig",
@@ -54,6 +54,7 @@ EXPECTED_DEFAULT_CORE_APP_CONFIGS = (
     "task.apps.TaskConfig",
     "open_platform.apps.OpenPlatformConfig",
     "system.apps.SystemConfig",
+    "plugin_market.apps.PluginMarketConfig",
     "approval.apps.ApprovalConfig",
     "ai.apps.AiConfig",
     "dataset.apps.DatasetConfig",
@@ -100,18 +101,18 @@ def config_stub(monkeypatch):
     return stub
 
 
-def test_official_manifest_files_cover_18_packages():
+def test_official_manifest_files_cover_19_packages():
     manifest_files = official_manifest_files(REPO_ROOT)
-    assert len(manifest_files) == 18
+    assert len(manifest_files) == 19
     assert {path.parent.name for path in manifest_files} == set(OFFICIAL_LABELS)
 
 
-def test_official_manifests_have_18_unique_apps():
-    assert len(OFFICIAL_PACKAGES) == 18
-    assert len({package.id for package in OFFICIAL_PACKAGES}) == 18
-    assert len(OFFICIAL_LABELS) == 18
+def test_official_manifests_have_19_unique_apps():
+    assert len(OFFICIAL_PACKAGES) == 19
+    assert len({package.id for package in OFFICIAL_PACKAGES}) == 19
+    assert len(OFFICIAL_LABELS) == 19
     configs = [config for package in OFFICIAL_PACKAGES for config in package.backend.app_configs]
-    assert len(configs) == len(set(configs)) == 18
+    assert len(configs) == len(set(configs)) == 19
     for package in OFFICIAL_PACKAGES:
         assert package.backend.apps == (package.id,)
         assert package.backend.app_configs == (f"{package.id}.apps.{_class_name(package.id)}Config",)
@@ -132,6 +133,7 @@ def test_core_catalog_matches_assembly_order():
         "integrations": "integrations.apps.IntegrationsConfig",
         "message": "message.apps.MessageConfig",
         "open_platform": "open_platform.apps.OpenPlatformConfig",
+        "plugin_market": "plugin_market.apps.PluginMarketConfig",
         "demo": "demo.apps.DemoConfig",
         "demo_seed": "demo_seed.apps.DemoSeedConfig",
     }
@@ -147,6 +149,7 @@ def test_core_catalog_matches_assembly_order():
         "integrations": ASSEMBLY_OPTIONAL,
         "message": ASSEMBLY_OPTIONAL,
         "open_platform": ASSEMBLY_OPTIONAL,
+        "plugin_market": ASSEMBLY_OPTIONAL,
         "demo": ASSEMBLY_XADMIN_APPS,
         "demo_seed": ASSEMBLY_DEMO_SEED,
     }
@@ -214,13 +217,13 @@ def test_debug_and_debug_dev_enable_demo_seed_and_daphne(config_stub):
 def test_official_package_registry_validates_without_problems():
     records = discover_package_records()
 
-    assert len(records) == len(OFFICIAL_LABELS) == 18
+    assert len(records) == len(OFFICIAL_LABELS) == 19
     assert set(OFFICIAL_LABELS) <= {record.manifest.id for record in records}
     assert {record.source for record in records} == {"xadmin.json"}
     assert validate_package_registry(records) == []
 
 
-def test_xadmin_package_validate_cli_reports_18_packages_ok():
+def test_xadmin_package_validate_cli_reports_19_packages_ok():
     import io
     import json
 
@@ -232,14 +235,14 @@ def test_xadmin_package_validate_cli_reports_18_packages_ok():
     payload = json.loads(out.getvalue())
     assert payload == {
         "ok": True,
-        "checked": 18,
+        "checked": 19,
         "problems": [],
         "deep": False,
         "notice": "注册表模式不支持深度校验；请用 `xadmin package validate <路径> --deep`",
     }
 
 
-def test_xadmin_package_validate_cli_reports_broken_18th_manifest(monkeypatch, tmp_path):
+def test_xadmin_package_validate_cli_reports_broken_19th_manifest(monkeypatch, tmp_path):
     import io
     import json
 
@@ -249,8 +252,8 @@ def test_xadmin_package_validate_cli_reports_broken_18th_manifest(monkeypatch, t
     from devtools.services.xadmin_cli import package as cli_package
 
     records = list(discover_package_records())
-    assert len(records) == 18
-    broken_path = str(tmp_path / "broken_18" / "xadmin.json")
+    assert len(records) == 19
+    broken_path = str(tmp_path / "broken_19" / "xadmin.json")
     discovery_problems = [
         Problem(
             code="XADM-PKG-101",
@@ -261,7 +264,7 @@ def test_xadmin_package_validate_cli_reports_broken_18th_manifest(monkeypatch, t
     monkeypatch.setattr(
         cli_package,
         "discover_package_records",
-        lambda: PackageRecords(records[:17], discovery_problems),
+        lambda: PackageRecords(records[:18], discovery_problems),
     )
     out, err = io.StringIO(), io.StringIO()
     with pytest.raises(SystemExit) as exc_info:
@@ -270,7 +273,7 @@ def test_xadmin_package_validate_cli_reports_broken_18th_manifest(monkeypatch, t
     assert exc_info.value.code == 1
     payload = json.loads(out.getvalue())
     assert payload["ok"] is False
-    assert payload["checked"] == 17
+    assert payload["checked"] == 18
     assert any(problem["code"] == "XADM-PKG-101" and problem["path"] == broken_path for problem in payload["problems"])
 
 

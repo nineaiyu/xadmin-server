@@ -52,3 +52,18 @@
 > 当前映射：998 → 400、999 → 429、40001/40002 → 401、未预期异常 → 500；
 > **验证码发送限流**（`CodeSendOverRate` / `CodeSendTooFrequently`，目标维度发送间隔，文案含剩余秒数）
 > 同样归类 429——业务码随状态码写回，前端 `errorStrategies` 的 429 策略负责提示与去重。
+
+## 三、插件市场问题码（`XADM-PKG-440`~`446`）
+
+> 归属官方包 `xadmin-market`（`plugin_market`），随响应信封 `data.problems[]` 透出；
+> 既有安装 / 验签 / 兼容问题码（`401`/`402`/`403`/`406`/`409`/`410`/`427`/`428` 等）原样透传。
+
+| code          | 含义                                                         | 触发位置 |
+|---------------|------------------------------------------------------------|--------|
+| `XADM-PKG-440` | 插件源不可达 / 超时 / HTTP 错误 / 限流                     | `plugin_market/services/fetcher.py`、`github.py` |
+| `XADM-PKG-441` | 索引格式非法 / 字段越界 / 超出上限                          | `plugin_market/services/index_protocol.py` |
+| `XADM-PKG-442` | 条目或版本不存在 / 与当前宿主或 SDK 不兼容                  | `plugin_market/services/catalog.py`、`installer.py` |
+| `XADM-PKG-443` | 下载归档 sha256 或包内清单 `id`/`version` 与索引不一致      | `plugin_market/services/installer.py` |
+| `XADM-PKG-444` | 下载被拒（大小超限 / 主机不在白名单 / 非法重定向 / 私网拦截） | `plugin_market/services/fetcher.py` |
+| `XADM-PKG-445` | 源配置非法 / 重名 / 官方源不可改删                          | `plugin_market/services/sources.py` |
+| `XADM-PKG-446` | 评价非法（评分越界 / 内容超长 / 无权限）                    | `plugin_market/services/reviews.py` |

@@ -22,7 +22,7 @@
 另有 `extensions/`（扩展资产）与 `loadjson/`（平台种子）；官方 app 已全部迁入 `packages/xadmin-*`
 （`xadmin-ai/ai`、`xadmin-approval/approval`、`xadmin-auth-extras/{mfa,captcha}`、`xadmin-chat/message`、
 `xadmin-dataset/dataset`、`xadmin-demo/demo`、`xadmin-demo-seed/demo_seed`、`xadmin-devtools/devtools`、
-`xadmin-integrations/integrations`、`xadmin-open-platform/open_platform`）；
+`xadmin-integrations/integrations`、`xadmin-open-platform/open_platform`、`xadmin-market/plugin_market`）；
 `packages/xadmin-common/` 是内核包（导入名 `common`），`xadmin-cli` / `xadmin-io` 为分发包；
 `<app>/seeds/` 是应用种子；`ops/` `scripts/` `tests/` `locale/` `docs/` 分别是运维、门禁、测试、译文与文档。
 完整目录职责见 `docs/architecture/handbook-backend.md`。

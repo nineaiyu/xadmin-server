@@ -47,6 +47,9 @@ TABLE_HINTS = (
     "search",
     "scim",
     "ldap",
+    "plugin_market_source",
+    "plugin_market_entry",
+    "plugin_market_review",
 )
 
 

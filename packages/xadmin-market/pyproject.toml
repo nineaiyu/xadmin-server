@@ -1,0 +1,37 @@
+# xadmin-market —— 插件市场（plugin_market）独立分发包
+#
+# 定位：把插件市场能力（多源插件目录 / 在线安装升级 / 更新检测 / 评价）以「uv 工作区成员」
+# 形态作为独立分发包维护；导入名 = app label = 清单 id = plugin_market。
+# 版本静态声明，与 plugin_market/xadmin.json 的 version 对齐。
+#
+# 依赖策略：只声明本包直接 import 的第三方库（实际锁定版本由 uv.lock 决定）；
+# 根项目以 workspace + editable 消费。
+[project]
+name = "xadmin-market"
+version = "1.0.0"
+description = "xadmin 插件市场 app（多源插件目录 / 在线安装升级 / 更新检测 / 评价）"
+requires-python = ">=3.14"
+dependencies = [
+    # 内部依赖下界对齐当前 common 版本（0.3.0），上界锁定到下一主版本
+    "xadmin-common>=0.3.0,<1",
+    "django>=6.0,<7",
+    "djangorestframework>=3.18,<4",
+    "drf-spectacular>=0.30,<1",
+    "celery>=5.6,<6",
+    "requests>=2.34,<3",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+# wheel 只收 plugin_market 包本体（含 xadmin.json / seeds 等数据文件）
+[tool.hatch.build.targets.wheel]
+packages = ["plugin_market"]
+
+# sdist 只收包本体与包级元数据
+[tool.hatch.build.targets.sdist]
+include = [
+    "/plugin_market",
+    "/pyproject.toml",
+]

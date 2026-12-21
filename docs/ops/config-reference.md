@@ -85,7 +85,7 @@
 - **映射（单一事实源 `packages/xadmin-common/common/core/package/profiles.py`）**：
   - `full`（默认 / 留空）：不禁用任何官方包；
   - `standard`：禁用 `open_platform`、`integrations`（保留 `message` / `dataset` / `ai` / `approval`）；
-  - `minimal`：禁用全部 6 个可摘包 `open_platform`、`integrations`、`message`、`dataset`、`ai`、`approval`
+  - `minimal`：禁用全部 7 个可摘包 `open_platform`、`integrations`、`message`、`dataset`、`ai`、`approval`、`plugin_market`
     （`dataset` 依赖 `approval`，同摘合法）。
 - **合并与生效**：settings 导入期把 profile 展开为禁用清单，与显式 `PACKAGE_DISABLE` 取并集（profile 在前、显式追加、去重保序）；
   `PACKAGE_PROFILE` 留空时行为与未配置该键完全一致；未知 profile 在 settings 导入期抛 `ImproperlyConfigured` 拒绝启动。
@@ -105,7 +105,7 @@
   3. 被已装配包的清单 `requires` 依赖时报「被已装配包依赖」，需一并从 `XADMIN_APPS` 摘除依赖方（或关闭 demo-seed 条件装配），或保留被依赖的包；
   4. 同一个包不得同时出现在 `XADMIN_APPS`（二者互斥）。
 - **生效方式**：改后需重启进程；前端需按同组模块重新构建（前端构建期按模块清单裁剪视图与路由）。被摘包的模块不得再经 `MODULE_ENABLE` 或模块管理页显式启用。
-- **现状**：可摘除（`optional`）官方包为 `ai`、`approval`、`dataset`、`integrations`、`message`、`open_platform`；
+- **现状**：可摘除（`optional`）官方包为 `ai`、`approval`、`dataset`、`integrations`、`message`、`open_platform`、`plugin_market`；
   `approval` 被 `dataset` 的 `requires` 依赖，须与 `dataset` 一起摘除；其余为 `core` 常驻 / `xadmin-apps` / `demo-seed` 装配（`captcha` / `mfa` 为内核身份内置，不开放摘除）。
 
 ### 9.6 可观测与调试

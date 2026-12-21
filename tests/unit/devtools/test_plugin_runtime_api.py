@@ -376,7 +376,7 @@ class TestModuleTrim:
         assert "^/api/xadmin/plugins" in spec.routes
         assert "^/api/xadmin/plugins" not in module_index()["devtools"].routes
 
-        module_config(disable=["plugin_runtime"])
+        module_config(disable=["plugin_market", "plugin_runtime"])
         assert match_disabled_module("/api/xadmin/plugins") == "plugin_runtime"
         assert match_disabled_module("/api/xadmin/plugins/health") == "plugin_runtime"
         response = Client().get(BASE)

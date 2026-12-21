@@ -71,6 +71,8 @@
   | `POST /api/xadmin/plugins/<id>/remove` | `remove:SystemPlugin` | 卸载：body 或 query 的 `confirm` 必须与 id 精确一致（否则 409 / `XADM-PKG-407`） |
   | `POST /api/xadmin/plugins/install` | `install:SystemPlugin` | `multipart` 上传 `file`（`.xadminpkg`，默认上限 20 MB），可选 `enable` / `force` |
   | `POST /api/xadmin/plugins/upgrade` | `upgrade:SystemPlugin` | `multipart` 上传 `file`，覆盖落盘并保留启用状态 |
+  | `GET /api/xadmin/plugins/<id>/grants` | `listGrants:SystemPlugin` | 查看包授权账本（已授权 / 可用权限与严格模式说明；复用既有 grant 服务） |
+  | `PUT /api/xadmin/plugins/<id>/grants` | `updateGrants:SystemPlugin` | 整体设置授权（审计 + `bump_permission_generation()` 推进代次；严格模式空授权 fail-closed） |
 
   健康快照 `GET /api/xadmin/plugins/health` 含 `ok`、`counts`、`desired{enabled,generation}`、`actual{active,generation}`、`drift[]`、`observed{applied_generation,desired_generation,generation_in_sync,effective_backend,worker_isolation,inprocess_opt_in[]}`、`plugins[]`、`problems[]`、`manager`。插件条目含 `enabled` / `active` / `desired_enabled` / `observed`（`active`、`generation{applied,desired,in_sync}`、`sandbox_mode`、`effective_backend`、`worker_isolation`、`inprocess_opt_in`、`last_error`）/ `drift`；`drift` 说明 desired 与实际激活的差异及原因，无 manager 状态时 `active=false`（`pending`）。
 
@@ -141,10 +143,11 @@
   - Devtools：`XADMIN_DEVTOOLS_PUBLISH_URL` / `XADMIN_DEVTOOLS_PUBLISH_TOKEN`
   - CLI：`XADMIN_CLI_PUBLISH_URL` / `XADMIN_CLI_PUBLISH_TOKEN`
   - IO：`XADMIN_IO_PUBLISH_URL` / `XADMIN_IO_PUBLISH_TOKEN`
-  - 官方 app 9 包：`XADMIN_OFFICIAL_PUBLISH_URL` / `XADMIN_OFFICIAL_PUBLISH_TOKEN`
+  - 官方 app 10 包：`XADMIN_OFFICIAL_PUBLISH_URL` / `XADMIN_OFFICIAL_PUBLISH_TOKEN`
 
-  官方 app 9 包（`xadmin-demo` / `xadmin-chat` / `xadmin-dataset` / `xadmin-ai` / `xadmin-approval` /
-  `xadmin-auth-extras` / `xadmin-open-platform` / `xadmin-integrations` / `xadmin-demo-seed`）与 3 个
+  官方 app 10 包（`xadmin-demo` / `xadmin-chat` / `xadmin-dataset` / `xadmin-ai` / `xadmin-approval` /
+  `xadmin-auth-extras` / `xadmin-open-platform` / `xadmin-integrations` / `xadmin-demo-seed` /
+  `xadmin-market`）与 3 个
   工具包的本地 `check` / `build` dry-run 已就绪；真实上传仍需配置上述 GitHub secrets 并以各包专属
   tag 触发授权，当前 PyPI 四包为本机 `uv auth` 凭据发布（首次经 CI 发布即该路径首次验证，见 §七之二）。
 - **已发布镜像的插件框架能力**：本机实测阿里云 `xadmin-server:5.1.0` / `5.1.1` 镜像构建于 2026-12-12，早于插件
@@ -274,10 +277,34 @@
   全部由 `v1` 热更新为 `v2` 且 pid 不变；`@xadmin-io/sdk@1.0.1` / `@xadmin-io/cli@1.0.2` npm 干净
   安装、Vite 构建与 TS 类型检查（消费者补 CSS 声明）通过。
 
-## 八、参考
+## 八、插件市场（xadmin-market）
+
+- **定位与归属**：面向管理员的自托管插件市场（目录发现 / 多源 / 在线安装升级 / 更新检测 / 评价审核），决策见 [ADR-112](../adr/ADR-112-self-hosted-plugin-market-and-source-protocol.md)，方案与分期见 [插件市场方案-2026.12.md](../plans/插件市场方案-2026.12.md)。交付为**独立官方包** `xadmin-market`（包 id / app `plugin_market`，`backend.assembly: optional`，包内模块 `plugin_market` 随 `full` 预设默认开启，专属分发 tag `xadmin-market-v`），走 Django app（installed）通道而非 runtime `.xadminpkg` 插件、不放进 `devtools`；`PACKAGE_DISABLE=plugin_market` 可整体摘除，模块停用后市场 API 全部 404、周期刷新跳过（表数据保留）。前端为新菜单页 `PluginMarket`（系统管理目录下，`/system/plugin-market/index`），与现有插件管理页 `SystemPlugin`（已安装 / 扩展管理 / 本机上传）互链；官方内置包只读展示并跳转模块管理，**不纳入在线安装**。**不做公共交易市场 / 在线支付 / 账号体系**。
+- **源类型与索引协议**：`builtin`（官方已装包只读投影，不落表）/ `index`（官方内置静态索引一条 `is_system=true` 只读不可删 + 自定义 URL 索引）/ `github`（仅解析 Release 的 `.xadminpkg` 资产，`draft` 跳过、`prerelease` 默认跳过；摘要必填，来自 asset `digest` / 同名 `.sha256` 旁路资产 / 源配置 `pinned_sha256`，三者皆无则标记不可安装；**不认源码分支或任意仓库直装**）/ 本机上传保留既有 `/api/xadmin/plugins/install` 与 `/api/xadmin/plugins/upgrade`。静态索引 `xadmin-plugin-index.json`（`schemaVersion: 1`）含 `source{id,name}` / `generatedAt` / `plugins[]`（`id` / `name` / `summary` / `description` / `categories` / `tags` / `author` / `license` / `homepage` / `repository` / `icon` / `latest` / `versions[]`），版本含 `version` / `host` / `sdk{backend}` / `publishedAt` / `size` / `sha256` / `signature{algorithm,keyId,value}` / `downloadUrl` / `permissions` / `changelog` / `deprecated`；**索引是不可信元数据**，仅做展示与候选，安装后以归档内 `xadmin.json` 为准并强制比对清单 `id` / `version`。
+- **HTTP 端点概览**（`/api/xadmin/plugin-market/`，无尾斜杠，挂新菜单页 `PluginMarket`，参与模块裁剪前缀 `^/api/xadmin/plugin-market`）：
+
+  | 方法与路径 | 权限码 | 说明 |
+  | --- | --- | --- |
+  | `GET /api/xadmin/plugin-market/catalog` | `catalog:PluginMarket` | 聚合目录：`q` / `source_id` / `category` / `origin`（runtime / builtin / all）/ `installed` / `updatable` / `sort` / 分页；返回 `items` / `total` / `sources` / `refreshing` |
+  | `GET /api/xadmin/plugin-market/plugins/<package_id>` | `retrieve:PluginMarket` | 详情：多源合并、版本与权限清单、兼容性、安装态（`installed_version` / `enabled` / `updatable` / `granted_permissions`）、评价汇总与源问题 |
+  | `GET /api/xadmin/plugin-market/updates` | `updates:PluginMarket` | 已装运行时插件 × 目录最新兼容版本的可更新列表（含变更说明与 `source_id`） |
+  | `POST /api/xadmin/plugin-market/install` / `.../upgrade` | `install:PluginMarket` / `upgrade:PluginMarket` | body `{source_id, package_id, version?, enable?, force?}`：服务端下载 → 校验 → 经契约调用宿主安装 / 升级 |
+  | `GET` / `POST /api/xadmin/plugin-market/sources`；`PATCH` / `DELETE .../sources/<pk>` | `list` / `create` / `update` / `remove:PluginMarketSource` | 源列表与增改删（官方源仅可切 `enabled`，不可改 URL / 类型 / 删除，删除 409 `XADM-PKG-445`） |
+  | `POST /api/xadmin/plugin-market/sources/<pk>/refresh` / `.../test` | `refresh` / `test:PluginMarketSource` | 立即刷新单源（失败保留旧快照写 `last_error`）/ 仅探测解析不落库 |
+  | `POST /api/xadmin/plugin-market/plugins/<package_id>/reviews` | `review:PluginMarket` | 本人评价 upsert（`{rating: 1~5, content: ≤2000}`，每用户每插件一条） |
+  | `GET /api/xadmin/plugin-market/reviews`；`PATCH .../reviews/<pk>` | `list` / `moderate:PluginMarketReview` | 管理端评价列表 / 审核（`{status: "published" / "hidden"}`） |
+
+  以上共 14 个权限点；授权衔接端点 `GET/PUT /api/xadmin/plugins/<id>/grants`（`listGrants:SystemPlugin` / `updateGrants:SystemPlugin`，复用既有 grant 服务与严格模式 fail-closed）。周期任务 `refresh_plugin_market_sources_job`（默认 6h，`XADMIN_PLUGIN_MARKET_REFRESH_SECONDS=0` 关闭自动刷新）。
+- **信任边界与防护**：信任链不变——下载后强制 `sha256` 与索引一致、包内清单 `id` / `version` 一致（`XADM-PKG-443`）、Ed25519 验签（沿用 `trust_store` 与 `XADMIN_PACKAGE_SIGNATURE_POLICY`，生产默认 `signed-only`，未签名仅显式 `allow-unsigned`）、`PackagePermissionGrant` / `PermissionPolicy` 授权（严格模式空授权 fail-closed，空授权 `XADM-PKG-410`）与沙箱，经 `devtools.contracts` 契约缝调用 `RuntimePluginHost`，不绕过既有安装 / 审计链路。SSRF：源 URL 仅 `http(s)`、禁 userinfo；默认拒绝回环 / 私网 / 链路本地 / 元数据地址（需源级 `allow_private_network=true` 显式开启），解析与每次重定向重新校验，下载 URL 主机限源主机 / `allowed_hosts` / 类型白名单（GitHub 固定资产主机，逐跳校验）。上限：索引 ≤2 MiB（`XADMIN_PLUGIN_MARKET_INDEX_MAX_BYTES`）、归档 ≤`XADMIN_PLUGIN_UPLOAD_MAX_BYTES`（默认 20 MiB）、连接 / 读取超时与并发上限，归档内部限制沿用 `verify_archive`；源 Token 走敏感配置加密 / 环境变量引用，API 只回「已配置 / 掩码」，日志不打印 Token 与查询串；所有外发请求由后端代理（不扩张前端 CSP `connect-src`）。
+- **评价与审核**：本地表存储，`pending`（先审后发开启时）/ `published` / `hidden` 三态；默认发布即展示、管理员可隐藏，`XADMIN_PLUGIN_MARKET_REVIEW_PREMODERATE=1` 先审后发（默认关闭，写入 `pending`，审核通过转 `published`）；纯文本渲染（不 v-html、不支持 HTML / Markdown）、长度与评分校验、评价提交按用户限流（30/min）。
+- **问题码**（`XADM-PKG-440~446`）：`440` 源不可达 / 超时 / HTTP 错误 / 限流；`441` 索引格式非法 / 字段越界 / 超上限；`442` 条目或版本不存在 / 宿主或 SDK 不兼容；`443` 下载 sha256 或包内清单 `id`/`version` 与索引不一致；`444` 下载被拒（超限 / 主机不在白名单 / 非法重定向 / 私网拦截）；`445` 源配置非法 / 重名 / 官方源不可改删；`446` 评价非法（评分越界 / 内容超长 / 无权限）；既有 `401` / `402` / `403` / `406` / `409` / `410` / `427` / `428` 原样透传。
+- **自建 PyPI / npm 仓库不在 xadmin 内**：不做成 xadmin 模块或插件、不做管理面，保持独立基础设施（托管优先，`ops/registry/` 自建栈仅内网 / air-gapped 备选），见 [self-hosted-registry.md](../ops/self-hosted-registry.md) §十二。
+
+## 九、参考
 
 - 安全与信任：[plugin-security-and-trust.md](../architecture/plugin-security-and-trust.md)
 - 生命周期与托管流程：[plugin-runtime-lifecycle.md](../architecture/plugin-runtime-lifecycle.md)
+- 插件市场决策：[ADR-112](../adr/ADR-112-self-hosted-plugin-market-and-source-protocol.md)
 - CLI 与 HTTP 端点参考：[plugin-api-reference-cli.md](plugin-api-reference-cli.md)
 - 已知限制与边界：[plugin-limitations-and-roadmap.md](plugin-limitations-and-roadmap.md)
 - 专项验证与复跑命令：[plugin-verification-and-roadmap.md](plugin-verification-and-roadmap.md)

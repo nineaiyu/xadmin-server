@@ -41,6 +41,8 @@ from common.core.plugin.routes import describe_runtime_routes
 from common.core.response import ApiResponse
 from common.swagger.utils import get_default_response_schema
 from devtools.services.plugin_audit import record_plugin_audit
+from devtools.services.plugin_control_plane import get_installation, list_grants
+from devtools.services.plugin_runtime_admin import set_package_grants
 from devtools.services.plugin_runtime_host import RuntimePluginHost, get_runtime_host
 from devtools.services.plugin_runtime_store import problem_dict
 from devtools.services.trust_store import package_signature_policy, trusted_keys
@@ -135,6 +137,33 @@ def _upload_rejection_response(rejected: UploadRejected) -> Response:
     return ApiResponse(code=1001, detail=rejected.detail, data=payload, status=rejected.status)
 
 
+def _grants_payload(package_id: str, grants: list[dict[str, Any]]) -> dict[str, Any]:
+    """授权读写成功载荷（``grants`` 为显式授权记录列表）。"""
+
+    return {"ok": True, "package_id": package_id, "grants": grants, "problems": []}
+
+
+def _grants_failure(package_id: str, problem: Problem) -> dict[str, Any]:
+    return {
+        "ok": False,
+        "package_id": package_id,
+        "grants": [],
+        "error": problem.message,
+        "problems": [problem_dict(problem)],
+    }
+
+
+def _managed_grants_failure(package_id: str) -> dict[str, Any] | None:
+    """校验包标识非空且存在托管安装记录（与 CLI ``grants`` 同口径）。"""
+
+    if not package_id:
+        return _grants_failure(package_id, Problem(code="XADM-PKG-103", message="package_id 不能为空"))
+    if get_installation(package_id) is None:
+        problem = Problem(code="XADM-PKG-301", message=f"未找到托管包安装记录：{package_id}", package=package_id)
+        return _grants_failure(package_id, problem)
+    return None
+
+
 class PluginRuntimeViewSet(viewsets.ViewSet):
     """运行时插件管理
 
@@ -168,6 +197,49 @@ class PluginRuntimeViewSet(viewsets.ViewSet):
         不加载插件、不改状态。
         """
         return ApiResponse(data={"routes": describe_runtime_routes()})
+
+    @extend_schema(responses=get_default_response_schema())
+    @action(methods=["get", "put"], detail=True, url_path="grants")  # type: ignore[untyped-decorator]  # 第三方装饰器（celery / django / DRF）无类型存根：函数自身标注完整，此处不因装饰器降级
+    def grants(self, request: Any, *args: Any, **kwargs: Any) -> Any:
+        """查看插件授权
+
+        返回指定托管包当前的显式权限授权记录；``PUT`` 按请求体 ``permissions`` 全量替换
+        该包授权（``reason`` 可选）：校验权限名列表，未知插件返回 404（``XADM-PKG-301``），
+        权限校验失败返回 400（``XADM-PKG-103``），变更推进权限代次并写插件审计。
+        """
+        package_id = str(kwargs.get("pk") or "").strip()
+        failure = _managed_grants_failure(package_id)
+        if failure is not None:
+            return _operation_response(failure)
+        if request.method.upper() == "PUT":
+            return self._replace_grants(request, package_id)
+        return ApiResponse(data=_grants_payload(package_id, list_grants(package_id)))
+
+    @staticmethod
+    def _replace_grants(request: Any, package_id: str) -> Response:
+        data = request.data if isinstance(request.data, dict) else {}
+        permissions = data.get("permissions")
+        if isinstance(permissions, str):
+            permissions = [permissions]
+        if permissions is None:
+            permissions = []
+        if not isinstance(permissions, list) or any(not isinstance(item, str) for item in permissions):
+            invalid = _grants_failure(package_id, Problem(code="XADM-PKG-103", message="permissions 必须是字符串数组"))
+            return _operation_response(invalid)
+        try:
+            grants = set_package_grants(
+                package_id,
+                permissions,
+                actor=getattr(request, "user", None),
+                reason=str(data.get("reason") or ""),
+            )
+        except ValueError as exc:
+            rejected = _grants_failure(package_id, Problem(code="XADM-PKG-103", message=f"权限校验失败：{exc}"))
+            return _operation_response(rejected)
+        except Exception as exc:  # noqa: BLE001 授权写入异常转结构化失败
+            failed = _grants_failure(package_id, Problem(code="XADM-PKG-424", message=f"授权记录写入失败：{exc}"))
+            return _operation_response(failed)
+        return ApiResponse(data=_grants_payload(package_id, grants))
 
     @extend_schema(responses=get_default_response_schema())
     def retrieve(self, request: Any, *args: Any, **kwargs: Any) -> Any:

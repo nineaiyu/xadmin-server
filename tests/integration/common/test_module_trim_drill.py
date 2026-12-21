@@ -220,7 +220,7 @@ class TestRouteLayer:
     def test_disabled_plugin_runtime_gates_runtime_host_routes(self, module_config, path):
         """plugin_runtime 停用后，插件管理端点与运行时扩展路由入口必须在真实模块网关 404。"""
 
-        module_config(disable=["plugin_runtime"])
+        module_config(disable=["plugin_market", "plugin_runtime"])
         response = Client().get(path)
         assert response.status_code == 404
         assert response.json()["module"] == "plugin_runtime"
@@ -242,7 +242,7 @@ class TestRouteLayer:
 
         from devtools.services import plugin_runtime_startup
 
-        module_config(disable=["plugin_runtime"])
+        module_config(disable=["plugin_market", "plugin_runtime"])
         monkeypatch.setenv("XADMIN_PLUGIN_RUNTIME_DIR", str(tmp_path))
         monkeypatch.setenv("XADMIN_PLUGIN_RUNTIME_WATCH", "1")
         monkeypatch.delenv("XADMIN_PROCESS_ROLE", raising=False)
@@ -257,7 +257,7 @@ class TestRouteLayer:
         plugin_dir = tmp_path / "acme_p"
         plugin_dir.mkdir()
         (plugin_dir / "xadmin.json").write_text("{}", encoding="utf-8")
-        module_config(disable=["plugin_runtime"])
+        module_config(disable=["plugin_market", "plugin_runtime"])
         monkeypatch.setenv("XADMIN_PLUGIN_RUNTIME_DIR", str(tmp_path))
         monkeypatch.setenv("XADMIN_PLUGIN_RUNTIME_WATCH", "1")
         monkeypatch.delenv("XADMIN_PROCESS_ROLE", raising=False)

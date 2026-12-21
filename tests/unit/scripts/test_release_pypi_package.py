@@ -38,6 +38,7 @@ OFFICIAL_APP_PACKAGES = (
     "xadmin-open-platform",
     "xadmin-integrations",
     "xadmin-demo-seed",
+    "xadmin-market",
 )
 EXPECTED_PREFIXES = {
     "xadmin-common": "common-v",

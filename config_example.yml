@@ -235,7 +235,7 @@ CELERY_HEAVY_CONCURRENCY: 4
 # 其模块恒停用——路由 / WS / 菜单 / 权限点随模块裁剪一并隐藏，依赖它的非内核模块级联停用。
 # 约束（违反即拒绝启动，错误信息会列出可摘除的包）：
 #   1) 只能列官方包，且其清单 backend.assembly 必须是 optional
-#      （当前可摘除的官方包：ai、approval、dataset、integrations、message、open_platform；错误信息会列出可摘除的包）
+#      （当前可摘除的官方包：ai、approval、dataset、integrations、message、open_platform、plugin_market；错误信息会列出可摘除的包）
 #   2) 不得与 XADMIN_APPS 同时登记同一个包
 #   3) 被已装配包的清单 requires 依赖时，需一并摘除依赖方（或保留被依赖的包）
 # 改后需重启进程；前端需按同组模块重新构建。详见 docs/ops/config-reference.md §9.5

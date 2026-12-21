@@ -106,7 +106,7 @@ def packages(project_dir):
 
 @pytest.fixture(scope="module")
 def shipped():
-    """真实仓库的 18 个官方包清单（只读）。"""
+    """真实仓库的 19 个官方包清单（只读）。"""
 
     return load_official_packages(REPO_ROOT)
 
@@ -350,9 +350,10 @@ class TestShippedPackagesAnchor:
             "message",
             "dataset",
             "integrations",
+            "plugin_market",
             "open_platform",
         ]
-        assert len(shipped) == 18
+        assert len(shipped) == 19
 
     @pytest.mark.parametrize("xadmin_apps", [[], ["demo"], ["my_ext"]])
     @pytest.mark.parametrize("debug", [False, True])

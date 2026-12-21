@@ -104,6 +104,9 @@ PERMISSION_SHOW_PREFIX = [
     r"api/notifications",
     r"api/flower",
     r"api-docs",
+    # 插件市场（官方包 plugin_market）：权限点由 plugin_market/seeds/menu.json 维护并参与同步审计；
+    # 需同时放行 include 挂载点 ``api/xadmin/``，叶级路由由前缀本身过滤（不放入其它 xadmin 端点）
+    r"api/xadmin/plugin-market|api/xadmin/$",
 ]
 # 数据权限配置：登记在此的 app 模型进入「数据权限」规则选择器的表树
 # （get_app_model_fields 重建 DATA 树）；dataset 的加入用于「表单数据」管理端

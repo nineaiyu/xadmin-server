@@ -23,6 +23,7 @@
 - **不在本文交付生产基础设施**：发布脚本/workflow/矩阵门禁与参考部署（`ops/registry/`）已随 2026-12-21 批次落地并在 test 机实机验证（§六、§十二）；正式域名/TLS/高可用/监控运维仍按 §八 由团队建设，验收口径见 §九～§十。
 - **不消除 D-3 的包 id / 分发名双轨**：`package.id` 是 Django `app_label` 与运行期身份，分发名是 PyPI/wheel 发布身份；映射以 `scripts/release_pypi_artifacts.py::PACKAGE_SPECS` 与 `scripts/release_pypi_tags.py::TAG_PREFIXES` 为唯一事实源。
 - **不替代第三方依赖维护**：公共依赖通过上游代理或受控 extra-index 获取；不承诺承担第三方包的安全更新。
+- **不在 xadmin 内实现 registry 协议或管理模块/插件（2026-12-21 评审确认）**：仓库本体保持独立服务（devpi + Verdaccio / 企业制品库），不在后台新增制品库管理面、不以模块或插件形式承载 registry 协议；xadmin 侧仅维护发布脚本、门禁与文档（评估依据见 [插件市场方案](../plans/插件市场方案-2026.12.md) §2.4）。
 
 ## 二、托管对象与命名映射
 
@@ -362,6 +363,7 @@ pip install --index-url https://pypi.example.com/simple \
 - **当前执行姿态**：不自建生产实例、不新增服务器/域名/证书、不切换现有公网 secrets；`ops/registry/` 与自建链路（`verify-publish`、`verify-published-package.mjs`、Basic Auth/`XADMIN_NPM_PUBLISH_TOKEN` 支持）保留为离线备选，方案切换只需改 URL 与 secrets，无需改代码。
 - **待确认清单（收敛后）**：6（Meta 包是否需要）、7（自建备选启用时的离线介质流程）；3/4/5/8（读取权限、双发开关、provenance 合规口径、凭据归属与轮换）在托管服务选型落地时确认；1/2/9（域名/证书、托管选型/配额/SLA、运维归属）随托管落地或自建启用分别确认。
 - **依据**：托管对象仅 13 个 PyPI 包 + 2 个 npm 包且发布频率低；迁移/发布链路已按通用接口实现；自建单机的证书、备份恢复、升级、安全补丁与单点故障是长期隐性成本，当前域名归属与运维 owner 均未确定。
+- **xadmin 侧形态边界（2026-12-21 评审确认）**：自建 PyPI / npm 仓库**不**做成 xadmin 模块或插件，也**不**新增后台管理面；registry 协议 / 存储 / 流式下载 / 上游代理 / 备份恢复由独立制品库承担（`ops/registry/` 参考栈或企业 Nexus / Artifactory），xadmin 仅保留发布脚本、门禁与文档集成。评估结论与插件市场的关系见 [插件市场方案](../plans/插件市场方案-2026.12.md) §2.4。
 
 ---
 

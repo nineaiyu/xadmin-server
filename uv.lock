@@ -24,6 +24,7 @@ members = [
     "xadmin-devtools",
     "xadmin-integrations",
     "xadmin-io",
+    "xadmin-market",
     "xadmin-open-platform",
     "xadmin-server",
 ]
@@ -3618,6 +3619,29 @@ dependencies = [
 requires-dist = [{ name = "xadmin-cli", editable = "packages/xadmin-cli" }]
 
 [[package]]
+name = "xadmin-market"
+version = "1.0.0"
+source = { editable = "packages/xadmin-market" }
+dependencies = [
+    { name = "celery" },
+    { name = "django" },
+    { name = "djangorestframework" },
+    { name = "drf-spectacular" },
+    { name = "requests" },
+    { name = "xadmin-common" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "celery", specifier = ">=5.6,<6" },
+    { name = "django", specifier = ">=6.0,<7" },
+    { name = "djangorestframework", specifier = ">=3.18,<4" },
+    { name = "drf-spectacular", specifier = ">=0.30,<1" },
+    { name = "requests", specifier = ">=2.34,<3" },
+    { name = "xadmin-common", editable = "packages/xadmin-common" },
+]
+
+[[package]]
 name = "xadmin-open-platform"
 version = "1.0.0"
 source = { editable = "packages/xadmin-open-platform" }
@@ -3715,6 +3739,7 @@ dependencies = [
     { name = "xadmin-demo-seed" },
     { name = "xadmin-devtools" },
     { name = "xadmin-integrations" },
+    { name = "xadmin-market" },
     { name = "xadmin-open-platform" },
 ]
 
@@ -3812,6 +3837,7 @@ requires-dist = [
     { name = "xadmin-demo-seed", editable = "packages/xadmin-demo-seed" },
     { name = "xadmin-devtools", editable = "packages/xadmin-devtools" },
     { name = "xadmin-integrations", editable = "packages/xadmin-integrations" },
+    { name = "xadmin-market", editable = "packages/xadmin-market" },
     { name = "xadmin-open-platform", editable = "packages/xadmin-open-platform" },
 ]
 provides-extras = ["storage"]

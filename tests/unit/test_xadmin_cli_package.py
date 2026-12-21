@@ -48,6 +48,7 @@ HOST_PREFIXES = (
     "devtools/",
     "common/",
     "open_platform/",
+    "plugin_market/",
 )
 
 

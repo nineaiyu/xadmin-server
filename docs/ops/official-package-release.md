@@ -25,6 +25,7 @@
 | `xadmin-open-platform` | `packages/xadmin-open-platform` | `open_platform` | `open_platform/xadmin.json` | `xadmin-open-platform-v` |
 | `xadmin-integrations` | `packages/xadmin-integrations` | `integrations` | `integrations/xadmin.json` | `xadmin-integrations-v` |
 | `xadmin-demo-seed` | `packages/xadmin-demo-seed` | `demo_seed` | `demo_seed/xadmin.json` | `xadmin-demo-seed-v` |
+| `xadmin-market` | `packages/xadmin-market` | `plugin_market` | `plugin_market/xadmin.json` | `xadmin-market-v` |
 
 所有官方 app 包声明 `xadmin-common>=0.3.0,<1`（与 `xadmin-devtools` 同口径），实际解析版本由
 `uv.lock` 决定；`xadmin.json` 同时声明 `host` / `sdk` / `requires` / 契约主版本兼容面。包版本与平台
@@ -63,7 +64,7 @@ python scripts/release_pypi_package.py build --package xadmin-auth-extras --out-
 ### 2. 真实上传（仅在用户明确授权后）
 
 - 触发入口：`xadmin-server/.github/workflows/publish-pypi.yml`，`workflow_dispatch` 选择
-  `package`（上述 9 个官方包与 devtools / cli / io），`dry_run=false`，**workflow ref 必须是对应
+  `package`（上述 10 个官方包与 devtools / cli / io），`dry_run=false`，**workflow ref 必须是对应
   专属 tag**。不要用平台 `v*` tag，也不要为同一包重复触发多条 workflow。
 - 凭据：官方 app 包读取仓库 secrets `XADMIN_OFFICIAL_PUBLISH_URL` /
   `XADMIN_OFFICIAL_PUBLISH_TOKEN`（workflow 映射到脚本统一环境变量

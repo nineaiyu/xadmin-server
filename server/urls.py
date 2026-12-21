@@ -87,6 +87,8 @@ if is_package_enabled("message"):
     urlpatterns.append(re_path("^api/chat/", include("message.urls", namespace="chat")))  # 聊天室
 if is_package_enabled("mfa"):
     urlpatterns.append(re_path("^api/mfa/", include("mfa.urls", namespace="mfa")))
+if is_package_enabled("plugin_market"):
+    urlpatterns.append(re_path("^api/xadmin/", include("plugin_market.urls", namespace="plugin_market")))  # 插件市场
 
 # 静态文件兜底仅开发环境启用：django.views.static.serve 官方标注仅供开发（无缓存头、
 # 无清单校验，且每个请求都走 Python）。生产由 nginx 直接托管构建产物（xadmin-web），

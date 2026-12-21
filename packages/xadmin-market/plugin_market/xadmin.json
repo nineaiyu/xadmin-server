@@ -1,0 +1,85 @@
+{
+  "schemaVersion": 2,
+  "id": "plugin_market",
+  "name": "插件市场",
+  "version": "1.0.0",
+  "kind": "official",
+  "description": "插件市场（多源插件目录 / 在线安装升级 / 更新检测 / 评价审核）",
+  "host": ">=6.0,<7",
+  "sdk": {
+    "backend": ">=2,<3",
+    "frontend": "^1"
+  },
+  "requires": [],
+  "contracts": {
+    "provides": [],
+    "requires": [
+      {
+        "name": "plugin_runtime_admin",
+        "version": "1"
+      }
+    ]
+  },
+  "modules": [
+    {
+      "id": "plugin_market",
+      "name": "插件市场",
+      "level": "optional",
+      "depends": [
+        "core_rbac",
+        "plugin_runtime"
+      ],
+      "menus": [
+        "PluginMarket"
+      ],
+      "permissions": [],
+      "routes": [
+        "^/api/xadmin/plugin-market"
+      ],
+      "ws": [],
+      "note": "插件市场：多源插件目录、在线安装/升级、更新检测与评价（依赖运行时插件宿主）",
+      "owner": "plugin_market",
+      "frontend": {
+        "views": [
+          "system/plugin-market/**"
+        ],
+        "api": [
+          "system/pluginMarket.ts",
+          "system/pluginMarketTypes.ts",
+          "system/pluginMarketAdapter.ts"
+        ],
+        "i18n": [
+          "pluginMarket"
+        ]
+      },
+      "impactTables": [
+        "plugin_market_source",
+        "plugin_market_entry",
+        "plugin_market_review"
+      ]
+    }
+  ],
+  "backend": {
+    "apps": [
+      "plugin_market"
+    ],
+    "appConfigs": [
+      "plugin_market.apps.PluginMarketConfig"
+    ],
+    "assembly": "optional",
+    "order": 55
+  },
+  "frontend": {
+    "mode": "bundled",
+    "i18n": "",
+    "contributions": "",
+    "extensions": ""
+  },
+  "seeds": [
+    "seeds"
+  ],
+  "data": {
+    "retention": "keep-on-disable",
+    "purge": "explicit"
+  }
+}

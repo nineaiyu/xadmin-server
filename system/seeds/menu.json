@@ -3523,6 +3523,52 @@
  },
  {
   "model": "system.menu",
+  "pk": "a1b2c3d4-5e6f-4a7b-8c9d-0e1f2a3b4c51",
+  "fields": {
+   "created_time": "2026-12-21T00:00:00Z",
+   "updated_time": "2026-12-21T00:00:00Z",
+   "description": null,
+   "creator": 1,
+   "modifier": 1,
+   "dept_belong": null,
+   "deleted_at": null,
+   "parent": "e4dd1bc0-0c4f-4d31-b428-694082efcafb",
+   "menu_type": 2,
+   "name": "listGrants:SystemPlugin",
+   "rank": 10113,
+   "path": "api/xadmin/plugins/(?P<pk>[^/.]+)/grants$",
+   "component": null,
+   "is_active": true,
+   "meta": "a1b2c3d4-5e6f-4a7b-8c9d-0e1f2a3b4c53",
+   "method": "GET",
+   "model": []
+  }
+ },
+ {
+  "model": "system.menu",
+  "pk": "a1b2c3d4-5e6f-4a7b-8c9d-0e1f2a3b4c52",
+  "fields": {
+   "created_time": "2026-12-21T00:00:00Z",
+   "updated_time": "2026-12-21T00:00:00Z",
+   "description": null,
+   "creator": 1,
+   "modifier": 1,
+   "dept_belong": null,
+   "deleted_at": null,
+   "parent": "e4dd1bc0-0c4f-4d31-b428-694082efcafb",
+   "menu_type": 2,
+   "name": "updateGrants:SystemPlugin",
+   "rank": 10114,
+   "path": "api/xadmin/plugins/(?P<pk>[^/.]+)/grants$",
+   "component": null,
+   "is_active": true,
+   "meta": "a1b2c3d4-5e6f-4a7b-8c9d-0e1f2a3b4c54",
+   "method": "PUT",
+   "model": []
+  }
+ },
+ {
+  "model": "system.menu",
   "pk": "7bf80f5f-9181-4657-9f33-e390b11d4caf",
   "fields": {
    "created_time": "2026-12-17T00:00:00Z",

@@ -103,6 +103,7 @@
       "list:SystemPlugin",
       "list:Tag",
       "list:UserConfig",
+      "listGrants:SystemPlugin",
       "lookups:SystemModelLabelField",
       "modelFields:SystemCodeGen",
       "models:SystemCodeGen",
@@ -156,6 +157,7 @@
       "sync:SystemModelLabelField",
       "taskHealth:SystemMonitor",
       "thresholds:SystemMonitor",
+      "updateGrants:SystemPlugin",
       "updateThresholds:SystemMonitor",
       "upgrade:SystemPlugin"
     ],

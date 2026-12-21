@@ -68,6 +68,7 @@ def test_profile_list_json_real_host():
         "dataset",
         "ai",
         "approval",
+        "plugin_market",
     ]
     assert all(item["ok"] is True for item in payload["profiles"])
 
@@ -92,8 +93,8 @@ def test_profile_show_json_and_human_output():
     code, stdout, stderr = _run("package", "profile", "show", "minimal")
     assert code == 0, stderr
     assert "[xadmin package profile show] minimal" in stdout
-    assert "PACKAGE_DISABLE=open_platform,integrations,message,dataset,ai,approval" in stdout
-    assert "VITE_PACKAGE_DISABLE=open_platform,integrations,message,dataset,ai,approval" in stdout
+    assert "PACKAGE_DISABLE=open_platform,integrations,message,dataset,ai,approval,plugin_market" in stdout
+    assert "VITE_PACKAGE_DISABLE=open_platform,integrations,message,dataset,ai,approval,plugin_market" in stdout
     assert "校验：通过" in stdout
 
 
@@ -159,7 +160,10 @@ def test_profile_list_manifest_failure_keeps_mapping_and_reports_problem(monkeyp
     assert len(payload["problems"]) == 1
     assert payload["problems"][0]["code"] == "XADM-PKG-101"
     assert payload["problems"][0]["message"] == "未发现官方包清单"
-    assert payload["profiles"][2]["env"]["PACKAGE_DISABLE"] == "open_platform,integrations,message,dataset,ai,approval"
+    assert (
+        payload["profiles"][2]["env"]["PACKAGE_DISABLE"]
+        == "open_platform,integrations,message,dataset,ai,approval,plugin_market"
+    )
     assert all(item["ok"] is False for item in payload["profiles"])
     assert "XADM-PKG-101" in stderr
 

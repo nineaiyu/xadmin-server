@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "app": "plugin_market",
+  "depends": [
+    "system"
+  ],
+  "url_prefixes": [
+    "api/xadmin/plugin-market"
+  ],
+  "config_keys": [],
+  "dict_codes": [],
+  "files": [
+    {
+      "name": "menumeta.json",
+      "model": "system.menumeta",
+      "kind": "contract",
+      "order": 10
+    },
+    {
+      "name": "menu.json",
+      "model": "system.menu",
+      "kind": "contract",
+      "order": 20
+    },
+    {
+      "name": "fieldpermission.json",
+      "model": "system.fieldpermission",
+      "kind": "contract",
+      "order": 50
+    }
+  ],
+  "grants": "grants.json"
+}

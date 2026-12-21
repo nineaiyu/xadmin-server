@@ -57,6 +57,7 @@ PROMOTED_APPS = [
     "system",
     "identity",
     "open_platform",
+    "plugin_market",
 ]
 
 

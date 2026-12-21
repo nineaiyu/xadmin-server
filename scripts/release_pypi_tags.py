@@ -9,7 +9,7 @@
 - ``xadmin-io`` -> ``xadmin-io-vX.Y.Z``
 - 官方 app 包（``xadmin-demo`` / ``xadmin-chat`` / ``xadmin-dataset`` / ``xadmin-ai`` /
   ``xadmin-approval`` / ``xadmin-auth-extras`` / ``xadmin-open-platform`` /
-  ``xadmin-integrations`` / ``xadmin-demo-seed``）-> ``<dist>-vX.Y.Z``
+  ``xadmin-integrations`` / ``xadmin-demo-seed`` / ``xadmin-market``）-> ``<dist>-vX.Y.Z``
 """
 
 from __future__ import annotations
@@ -31,6 +31,7 @@ TAG_PREFIXES = {
     "xadmin-open-platform": "xadmin-open-platform-v",
     "xadmin-integrations": "xadmin-integrations-v",
     "xadmin-demo-seed": "xadmin-demo-seed-v",
+    "xadmin-market": "xadmin-market-v",
 }
 
 ENV_REF_TYPE = "GITHUB_REF_TYPE"

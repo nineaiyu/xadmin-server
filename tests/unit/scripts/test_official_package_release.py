@@ -29,6 +29,7 @@ OFFICIAL_APP_PACKAGES = {
     "xadmin-open-platform": "open_platform",
     "xadmin-integrations": "integrations",
     "xadmin-demo-seed": "demo_seed",
+    "xadmin-market": "plugin_market",
 }
 
 

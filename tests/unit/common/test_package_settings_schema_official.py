@@ -36,6 +36,7 @@ PACKAGES_WITHOUT_CONFIG_KEYS = {
     "mfa": "seeds/manifest.json 未声明 config_keys",
     "notifications": "seeds/manifest.json 未声明 config_keys",
     "open_platform": "seeds/manifest.json 未声明 config_keys",
+    "plugin_market": "seeds/manifest.json 未声明 config_keys",
 }
 
 TYPE_NAMES = {bool: "boolean", int: "integer", float: "number", str: "string", list: "array", dict: "object"}

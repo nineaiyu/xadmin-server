@@ -15,6 +15,11 @@
 安装器与镜像按同一份 Distro 产物构建；同时不做公共插件市场。Phase 3 首批落地
 `xadmin package build/verify` 与 `xadmin distro plan/build/verify` 的确定性文件产物与诊断。
 
+> 修订（2026-12-21）：背景中的「不做公共插件市场」仍指**公共交易市场 / 在线支付 / 账号体系**；
+> 管理员**自托管**插件市场（目录发现 / 多源 / 在线安装升级 / 评价审核）见
+> [ADR-112](ADR-112-self-hosted-plugin-market-and-source-protocol.md)，以独立官方包
+> `xadmin-market`（可选装配）交付；本 ADR 的离线 `.xadminpkg` 归档、签名校验与 Distro 锁口径不变。
+
 ## 二、决策
 
 ### D1 Distro 与 `xadmin.lock`

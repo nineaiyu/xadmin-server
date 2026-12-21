@@ -37,7 +37,7 @@ from server.settings import base as settings_base
 REPO_ROOT = Path(__file__).resolve().parents[3]
 INSTALLER_CONFIG_SH = REPO_ROOT.parent / "xadmin-installer" / "scripts" / "config.sh"
 INSTALLER_CONFIG_EXAMPLE = REPO_ROOT.parent / "xadmin-installer" / "config-example.txt"
-OPTIONAL_IDS = ("open_platform", "integrations", "message", "dataset", "ai", "approval")
+OPTIONAL_IDS = ("open_platform", "integrations", "message", "dataset", "ai", "approval", "plugin_market")
 STANDARD_IDS = ("open_platform", "integrations")
 
 
@@ -100,8 +100,8 @@ class TestProfileMapping:
             "VITE_PACKAGE_DISABLE": "open_platform,integrations",
         }
         assert profile_env("minimal") == {
-            "PACKAGE_DISABLE": "open_platform,integrations,message,dataset,ai,approval",
-            "VITE_PACKAGE_DISABLE": "open_platform,integrations,message,dataset,ai,approval",
+            "PACKAGE_DISABLE": "open_platform,integrations,message,dataset,ai,approval,plugin_market",
+            "VITE_PACKAGE_DISABLE": "open_platform,integrations,message,dataset,ai,approval,plugin_market",
         }
 
 
