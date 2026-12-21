@@ -192,10 +192,10 @@ class PersistentPluginWorker:
             response = self._exchange(
                 {
                     "op": "load",
-                    "moduleFile": str(module_file),
-                    "moduleRoot": str(module_root),
-                    "memoryMb": self._policy.memory_mb,
-                    "cpuSeconds": self._policy.cpu_seconds,
+                    "module_file": str(module_file),
+                    "module_root": str(module_root),
+                    "memory_mb": self._policy.memory_mb,
+                    "cpu_seconds": self._policy.cpu_seconds,
                 },
                 timeout_ms=self._policy.timeout_ms,
             )
@@ -342,7 +342,7 @@ class PersistentPluginWorker:
                         "op": "call",
                         "name": name,
                         "args": list(args or []),
-                        "adaptArity": adapt_arity,
+                        "adapt_arity": adapt_arity,
                     },
                     timeout_ms=self._policy.timeout_ms,
                 )
@@ -363,7 +363,7 @@ class PersistentPluginWorker:
             return SandboxResult(
                 ok=False,
                 error=str(response.get("error") or "插件回调执行失败"),
-                error_type=str(response.get("errorType") or "WorkerCallbackError"),
+                error_type=str(response.get("error_type") or "WorkerCallbackError"),
                 elapsed_ms=elapsed,
                 runner=WORKER_RUNNER,
             )

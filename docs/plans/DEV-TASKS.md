@@ -242,16 +242,16 @@ R57-5（linkage 剔除早有提示）。
 > 同批（WP-X3）：PM-70 余（全资产 URL 带 `?v=<sha256 前16位>`，含 styles / locales）、PM-77 余（校验字节同源 blob URL 执行 + 回退，CSP `script-src` 三层同步放行 `blob:`）、PM-80 余（`src/sdk/plugin/hostBridge.ts` 单点宿主耦合桥接 + 守护）。
 > 同批（WP-X4）：PM-40 余收口（`set_default_plugin_manager`/`reset_default_plugin_manager`，托管单例管理器登记为进程默认；真进程 2 web + 1 CLI 严格档演练发现并修复 `AppConfig.ready()` 阶段就绪判定改用 `apps.models_ready`（7 处服务门禁），验证 PM-58/59/60/55/57；`VITE_MODULE_PRESET=core` 真实构建裁剪通过：7 core 模块启用、17 禁用、codegen 产物 0）。
 
-> 2026-12-20 收口：PM-26 已销项（客户端 CI 同 job 检出 `xadmin-server` 并以 `XADMIN_SERVER_DIR` 执行跨仓核对，本地实跑 18 包 / 24 模块通过）；PM-62 余 / PM-80 余 / PM-41 余已完成（见 §〇 第三轮收口）；PM-44 余 / PM-40 余 / D-3 为接受项。
+> 2026-12-20 收口：PM-26 已销项（客户端 CI 同 job 检出 server 本地实跑 18 包 / 24 模块通过）；PM-62 / 80 / 41 余已完成（§〇 第三轮）；PM-44 余 / D-3 维持设计结论；PM-40 余随 6.0.0 命名清理完成（§七）。
 
 | 项 | 事项 | 待后期开发说明 / 立项触发 |
 |---|---|---|
 | PM-17 | 16 个官方包 `assembly=core` 常驻（仅 demo / demo_seed 可选装配） | **已交付（2026-12-20，ADR-110）**：机制层 + 两波放行 6 个可摘包（`open_platform`、`integrations`、`message`、`dataset`、`ai`、`approval`；`approval` 须与 `dataset` 同摘），详见 §〇 记录；`captcha` / `mfa` 已裁定保留内核常驻（不放行），`devtools` 为 CLI/插件宿主恒常驻；镜像/Distro 级硬剥离、独立版本化/发布、包级 profile 与 `oauth_server` 模块已于 2026-12-20 批次补齐（见 §〇 边界任务收口） |
 | PM-41 余 | **已完成（2026-12-20）**：Ubuntu 24.04 真机复测（`kernel.apparmor_restrict_unprivileged_userns=1` 下默认/最小组合均失败；宿主机放开 userns + 容器 `seccomp=unconfined + systempaths=unconfined + apparmor=unconfined` 实测 7/7，安装器新增 `PLUGIN_ISOLATION=2`） | 已裁定不预置特权 wrapper：`XADMIN_PLUGIN_WORKER_WRAPPER` 仍由外部提供（nsjail/容器等宿主特定隔离）；文档见 `plugin-distribution-and-ops.md` §七之二 |
-| PM-44 余 | 一次性子进程沙箱每调用新起解释器 | 接受项（记录不改）：隔离 / 无状态设计取舍，已文档化（导入锁超时已于 12-20 落地） |
-| PM-40 余 | 命名 camelCase/snake_case 分裂（默认 / 托管管理器已于 12-20 统一） | 接受项（记录不改）：命名口径属兼容面记录项 |
+| PM-44 余 | 一次性子进程沙箱每调用新起解释器 | 维持设计结论（接受项）：隔离 / 无状态取舍已文档化（导入锁超时已于 12-20 落地） |
+| PM-40 余 | 命名 camelCase/snake_case 分裂（默认 / 托管管理器已于 12-20 统一） | **已完成（6.0.0）**：标准点 `metadata.execution` snake_case、`InvalidPluginTransitionError` 仅规范字段 |
 | PM-84 | PyPI CI 真发布路径未实跑（本地四包 check/build dry-run 2026-12-20 通过） | 无凭据不触发布红线；余 CI SBOM/attestation 与真实上传首次经 CI 发布验证（secret 清单已补全） |
-| D-3 | 分发名 `xadmin-<域>` vs 包 id `<域>` 命名双轨 | 接受项（记录不改）：设计取舍 |
+| D-3 | 分发名 `xadmin-<域>` vs 包 id `<域>` 命名双轨 | 维持设计结论（接受项）：双轨已文档化 |
 
 ---
 

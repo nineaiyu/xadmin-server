@@ -104,8 +104,8 @@ class TestOfficialManifests:
             assert package.kind == "official"
             assert package.version == "1.0.0"
             assert package.host == ">=6.0,<7"
-            assert (package.sdk_backend, package.sdk_frontend) == (">=1,<2", "^1")
-            assert validate_package_manifest(package, host_version="6.0.0", sdk_backend_version="1") == []
+            assert (package.sdk_backend, package.sdk_frontend) == (">=2,<3", "^1")
+            assert validate_package_manifest(package, host_version="6.0.0", sdk_backend_version="2") == []
             assert package.backend.apps == (package.id,)
             assert len(package.backend.app_configs) == len(package.backend.apps)
             assert package.frontend.package == ""

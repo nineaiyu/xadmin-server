@@ -44,7 +44,7 @@ SANDBOX_TEMPLATES = frozenset({"backend", "fullstack", "fullstack-runtime", "wid
 
 
 def sdk_backend_range(sdk_version: str = PLUGIN_SDK_VERSION) -> str:
-    """后端 SDK 兼容区间：``>=<当前>,<<下一主版本>``（当前 ``1`` → ``>=1,<2``）。"""
+    """后端 SDK 兼容区间：``>=<当前>,<<下一主版本>``（当前 ``2`` → ``>=2,<3``）。"""
 
     major = sdk_version.split(".", 1)[0]
     if not major.isdigit():

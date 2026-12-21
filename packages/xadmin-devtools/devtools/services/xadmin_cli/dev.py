@@ -33,7 +33,6 @@ import threading
 from pathlib import Path
 from typing import Any
 
-from common.core.capability import list_capabilities
 from common.core.package import (
     PackageManifest,
     PackageManifestError,
@@ -45,7 +44,7 @@ from common.core.package import (
 from common.core.plugin.lifecycle import PluginRuntimeManager, PluginState
 from common.plugin_sdk import PLUGIN_SDK_VERSION
 from common.utils import get_logger
-from devtools.services.plugin_runtime_store import problem_dict, safe_problem, snapshot_files
+from devtools.services.plugin_runtime_store import extension_counts, problem_dict, safe_problem, snapshot_files
 from devtools.services.xadmin_cli import dev_policy
 from devtools.services.xadmin_cli.dev_clean import run_dev_clean
 from devtools.services.xadmin_cli.dev_cli import register_dev_parser
@@ -150,7 +149,6 @@ class DevSession:
         status_dict = status.to_dict() if status is not None else None
         described = self.manager.describe(package_id) if status is not None else {}
         registered = dict(described.get("registered", {}))
-        capabilities = sorted(name for name, record in list_capabilities().items() if record.package == package_id)
         entries = problems or []
         extensions = self._plugin_extensions()
         return {
@@ -168,7 +166,7 @@ class DevSession:
             "registered": registered,
             "services": {"count": int(registered.get("services", 0))},
             "extensions": extensions,
-            "capabilities": capabilities,
+            "extension_counts": extension_counts(extensions),
             "health": self.manager.health(),
             "problems": [problem_dict(item) for item in entries],
         }
@@ -188,7 +186,7 @@ class DevSession:
             "registered": {},
             "services": {"count": 0},
             "extensions": [],
-            "capabilities": [],
+            "extension_counts": {},
             "health": self.manager.health(),
             "problems": [problem_dict(item) for item in self.problems],
         }
@@ -273,7 +271,9 @@ def _human_lines(payload: dict[str, Any], event: str = "") -> list[str]:
     lines.append(f"  扩展贡献：{len(extensions)} 个")
     for item in extensions:
         lines.append(f"    - {item.get('point_id')} / {item.get('contribution_id')}（优先级 {item.get('priority')}）")
-    lines.append(f"  能力：{', '.join(payload.get('capabilities') or []) or '（无）'}")
+    counts = payload.get("extension_counts") or {}
+    summary = ", ".join(f"{point_id}={count}" for point_id, count in counts.items()) or "（无）"
+    lines.append(f"  扩展点统计：{summary}")
     warnings = payload.get("strict_warnings") or []
     if warnings:
         lines.append("  严格策略差异（告警）：")

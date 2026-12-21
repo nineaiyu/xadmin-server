@@ -461,6 +461,8 @@ class ExtensionPointRegistry(RevisionMixin):
         from common.core.plugin import standard_points
 
         standard_points.register_standard_points(self)
+        if globals().get("_DEFAULT_REGISTRY") is self:
+            standard_points.install_standard_point_builtins()
 
     def reset(self) -> None:
         self.reset_to_builtins()

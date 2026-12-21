@@ -9,9 +9,9 @@ import time
 
 import pytest
 
-from common.core.capability import get_capability, get_capability_record
 from common.core.events import list_event_handlers
 from common.core.package import load_package_manifest
+from common.core.plugin.extension_points import get_extension_registry
 from common.core.plugin.lifecycle import PluginState, get_plugin_manager
 from common.core.plugin.permissions import PermissionPolicy
 from devtools.services import plugin_runtime_startup
@@ -23,6 +23,7 @@ from devtools.services.plugin_runtime_host import (
 )
 from devtools.services.plugin_runtime_store import read_state, snapshot_files, state_file, write_state
 from tests.unit.devtools._plugin_runtime_helpers import (
+    PROBE_POINT,
     build_plugin_archive,
     clean_runtime_globals,  # noqa: F401 自动清理插件进程级单例
     events_for,
@@ -32,6 +33,11 @@ from tests.unit.devtools._plugin_runtime_helpers import (
 )
 
 CAPABILITY = "acme.runtime.value"
+
+
+def _probe_provider():
+    contribution = get_extension_registry().get(PROBE_POINT, CAPABILITY)
+    return None if contribution is None else contribution.provider
 
 
 def _wait_until(predicate, timeout: float = 3.0, interval: float = 0.02):
@@ -166,8 +172,8 @@ class TestStateAndLifecycle:
         assert enabled["plugin"]["enabled"] is True
         assert read_state(tmp_path)["enabled"] == ["acme_p"]
         assert "register" in events_for("acme_p") and "on_enable" in events_for("acme_p")
-        assert get_capability(CAPABILITY)() == "v1"
-        assert get_capability_record(CAPABILITY).package == "acme_p"
+        assert _probe_provider()() == "v1"
+        assert get_extension_registry().get(PROBE_POINT, CAPABILITY).package == "acme_p"
         assert len(list_event_handlers("core.plugin.lifecycle")) == 1
         report = host.manager.extension_registry.call("core.search.provider", "hi")
         assert report.results == ([{"value": "v1:hi"}],)
@@ -176,14 +182,16 @@ class TestStateAndLifecycle:
         assert status["ok"] is True
         assert status["enabled"] is True
         assert status["service_count"] >= 1
-        assert status["extensions"][0]["contribution_id"] == "acme_p.search"
+        extension_ids = {item["contribution_id"] for item in status["extensions"]}
+        assert {"acme_p.search", CAPABILITY} <= extension_ids
+        assert status["extension_counts"] == {"core.data.export_formatter": 1, "core.search.provider": 1}
         assert status["state"] == "enabled"
 
         disabled = host.disable("acme_p")
         assert disabled["ok"] is True
         assert disabled["plugin"]["enabled"] is False
         assert read_state(tmp_path)["enabled"] == []
-        assert get_capability(CAPABILITY) is None
+        assert _probe_provider() is None
         assert list_event_handlers("core.plugin.lifecycle") == ()
         assert host.manager.get("acme_p").state is PluginState.DISCOVERED
         assert "on_disable" in events_for("acme_p") and "on_unload" in events_for("acme_p")
@@ -253,11 +261,11 @@ class TestStateAndLifecycle:
         )
         host = RuntimePluginHost(
             tmp_path,
-            policy=PermissionPolicy(trusted_permissions=("service.register", "capability.register")),
+            policy=PermissionPolicy(trusted_permissions=("service.register", "extension.register")),
         )
         result = host.enable("acme_p")
         assert result["ok"] is True
-        assert get_capability(CAPABILITY)() == "v1"
+        assert _probe_provider()() == "v1"
 
 
 class TestRuntimeDeclarationPayload:

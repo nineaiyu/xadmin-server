@@ -9,7 +9,6 @@ from typing import Any
 
 import pytest
 
-from common.core.capability import get_capability, reset_capabilities
 from common.core.events import reset_event_handlers
 from common.core.plugin.container import reset_container
 from common.core.plugin.extension_points import reset_extension_points
@@ -21,6 +20,7 @@ from tests.unit.common.plugin._runtime_plugin_fixtures import (
     DEFAULT_CAPABILITY,
     DEFAULT_PERMISSIONS,
     lifecycle_source,
+    probe_provider,
     reset_recorded,
     write_plugin,
 )
@@ -48,7 +48,7 @@ def _serial_source() -> str:
         "\n"
         "def register(ctx):\n"
         "    record_event(ctx.package_id, 'register')\n"
-        "    ctx.provide_capability(CAPABILITY, lambda: VALUE, replace=True)\n"
+        "    ctx.register_extension('core.data.export_formatter', CAPABILITY, lambda *args, **kwargs: VALUE, replace=True)\n"
         "\n"
         "def on_enable(ctx):\n"
         "    time.sleep(0.01)\n"
@@ -72,7 +72,6 @@ def _clean_globals():
     reset_container()
     reset_extension_points()
     reset_event_handlers()
-    reset_capabilities()
     reset_permission_audit_hooks()
     reset_sandbox_manager()
     reset_plugin_manager()
@@ -82,7 +81,6 @@ def _clean_globals():
     reset_container()
     reset_extension_points()
     reset_event_handlers()
-    reset_capabilities()
     reset_permission_audit_hooks()
     reset_sandbox_manager()
     reset_plugin_manager()
@@ -165,7 +163,7 @@ def test_concurrent_enable_disable_same_plugin_serialized(tmp_path):
     assert status is not None
     assert status.state is PluginState.ENABLED
     assert status.last_error == ""
-    assert get_capability(DEFAULT_CAPABILITY)() == "v1"
+    assert probe_provider()() == "v1"
     assert manager._plugin_locks == {}  # noqa: SLF001
 
 

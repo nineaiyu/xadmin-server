@@ -13,7 +13,7 @@
 | --- | --- | --- | --- | --- | --- | --- |
 | [`fullstack/`](./fullstack) | `xadmin package create my-plugin --template fullstack --with-demo-model` | 宿主源码 Django app + runtime 插件（两者，二选一） | 路线 A：`package install`；路线 B：`package build` + `runtime install --enable` | A 需重启；B 热加载 | `xadmin.json`（含 `modules` 声明）、`apps.py`/`config.py`、`plugin.py` 运行时入口、示例 CRUD（models/serializers/views/urls/migration）、`seeds/`、冒烟测试 | `src/extensions/<dir>/index.vue` + `utils/api.ts` + `utils/hook.tsx` + `locales/` |
 | [`backend/`](./backend) | `xadmin package create my-plugin --template backend` | 宿主源码 Django app（另含 `plugin.py` 运行时入口） | `python manage.py xadmin package install <插件目录>` | 需要重启 | `xadmin.json`（含 `modules` 声明）、`plugin.py`、`apps.py`/`config.py`、空模型源码骨架、`seeds/`、冒烟测试 | 无 |
-| [`adapter/`](./adapter) | `xadmin package create my-plugin --template adapter` | 宿主源码 Django app（`apps.py::ready()` 登记，不走运行时） | `python manage.py xadmin package install <插件目录>` | 需要重启 | `xadmin.json`、`adapter.py`（`register_capability` 示例）、`apps.py`、冒烟测试 | 无 |
+| [`adapter/`](./adapter) | `xadmin package create my-plugin --template adapter` | 宿主源码 Django app（`apps.py::ready()` 登记，不走运行时） | `python manage.py xadmin package install <插件目录>` | 需要重启 | `xadmin.json`、`adapter.py`（自定义扩展点定义与贡献示例）、`apps.py`、冒烟测试 | 无 |
 | [`widget/`](./widget) | `xadmin package create my-plugin --template widget` | 前端扩展（bundled，随宿主前端构建；附最小清单包） | `cd xadmin-client && pnpm dev`（或 `pnpm build`） | 重新构建宿主前端 | 最小清单包（无 Django app，用于 validate / build / install） | `src/extensions/<dir>/index.ts` + `Widget.vue` + `style.css` + `locales/` + README |
 
 `permissions` / `sandbox` 只约束 runtime `plugin.py` 通道；宿主源码 Django app 以宿主 app 全权限运行。

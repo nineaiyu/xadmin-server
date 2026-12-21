@@ -25,7 +25,7 @@ import hashlib
 import os
 import tempfile
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from common.core.package import (
     PackageManifest,
@@ -48,6 +48,7 @@ from devtools.services.plugin_runtime_control import (
     control_plane_problem,
 )
 from devtools.services.plugin_runtime_history import history_dir
+from devtools.services.plugin_runtime_host_contract import RuntimeHostContract
 from devtools.services.plugin_runtime_integrity_cache import invalidate_integrity_cache
 from devtools.services.plugin_runtime_store import (
     BACKEND_DB,
@@ -56,30 +57,11 @@ from devtools.services.plugin_runtime_store import (
     write_state_for,
 )
 
-if TYPE_CHECKING:
-    from common.core.plugin.lifecycle import PluginRuntimeManager
-
 logger = get_logger(__name__)
 
 
-class RuntimeArtifactsMixin:
-    """制品自动拉取与卸载清理 mixin（依赖宿主已初始化根目录 / 锁 / 状态后端）。"""
-
-    _lock: Any
-    _root: Path
-    _manager: PluginRuntimeManager
-    _manifests: dict[str, PackageManifest]
-    _sync_problems: list[Problem]
-    _order: tuple[str, ...]
-    state_backend: str
-
-    if TYPE_CHECKING:
-
-        def sync(self, *, actor: Any = None) -> dict[str, Any]: ...
-
-        def _discover_locked(self) -> list[PackageManifest]: ...
-
-        def _list_plugins_locked(self) -> list[dict[str, Any]]: ...
+class RuntimeArtifactsMixin(RuntimeHostContract):
+    """制品自动拉取与卸载清理（共享宿主显式状态与组合契约）。"""
 
     # ------------------------------------------------------------ 制品自动拉取
 
@@ -87,10 +69,10 @@ class RuntimeArtifactsMixin:
         """扫描本节点运行时根，返回本地已有有效清单的插件 ``id → 清单`` 映射。"""
 
         manifests: dict[str, PackageManifest] = {}
-        if not self._root.is_dir():
+        if not self.state.root.is_dir():
             return manifests
         try:
-            entries = sorted(self._root.iterdir(), key=lambda item: item.name)
+            entries = sorted(self.state.root.iterdir(), key=lambda item: item.name)
         except OSError:
             return manifests
         for entry in entries:
@@ -116,7 +98,7 @@ class RuntimeArtifactsMixin:
         关闭 ``XADMIN_PLUGIN_ARTIFACT_SYNC_VERSION`` 时仅补齐缺失插件，保持旧行为。
         """
 
-        if self.state_backend != BACKEND_DB:
+        if self.state.state_backend != BACKEND_DB:
             return []
         try:
             from devtools.models import PackageInstallation
@@ -157,8 +139,8 @@ class RuntimeArtifactsMixin:
     def _write_temp_archive_locked(self, blob: bytes) -> Path:
         """把制品字节写入运行时根下隐藏临时归档（点号前缀，避免被发现 / 快照误判）。"""
 
-        self._root.mkdir(parents=True, exist_ok=True)
-        fd, name = tempfile.mkstemp(prefix=".artifact-", suffix=".xadminpkg", dir=str(self._root))
+        self.state.root.mkdir(parents=True, exist_ok=True)
+        fd, name = tempfile.mkstemp(prefix=".artifact-", suffix=".xadminpkg", dir=str(self.state.root))
         path = Path(name)
         try:
             with os.fdopen(fd, "wb") as handle:
@@ -204,7 +186,7 @@ class RuntimeArtifactsMixin:
             temp_path = self._write_temp_archive_locked(blob)
             result = install_archive_files(
                 temp_path,
-                self._root,
+                self.state.root,
                 overwrite=overwrite,
                 policy="allow-unsigned",
                 record_installation=False,
@@ -241,16 +223,16 @@ class RuntimeArtifactsMixin:
     def _ensure_remote_artifacts_locked(self) -> None:
         """按控制面安装记录补齐本节点缺失 / 版本落后的归档插件（异常隔离，不阻断同步）。
 
-        回滚等主动换版本的同步期间会临时挂起制品拉取（``_artifact_sync_suspended``），
+        回滚等主动换版本的同步期间会临时挂起制品拉取（``state.artifact_sync_suspended``），
         避免控制面旧记录把刚恢复的历史版本再次覆盖回去。
         """
 
-        if getattr(self, "_artifact_sync_suspended", False):
+        if self.state.artifact_sync_suspended:
             return
         for package_id, sha256, overwrite in self._pending_remote_artifacts_locked():
             problem = self._pull_remote_artifact_locked(package_id, sha256, overwrite=overwrite)
             if problem is not None:
-                self._sync_problems.append(problem)
+                self.state.sync_problems.append(problem)
 
     # ------------------------------------------------------------ 卸载清理
 
@@ -263,12 +245,12 @@ class RuntimeArtifactsMixin:
             "plugin": None,
             "error": problem.message,
             "problems": [problem_dict(problem)],
-            "order": list(self._order),
+            "order": list(self.state.order),
             "plugins": self._list_plugins_locked(),
         }
 
     def _remove_local_plugin_locked(self, package_id: str) -> Problem | None:
-        target_dir = self._root / package_id
+        target_dir = self.state.root / package_id
         try:
             if target_dir.is_dir() and not target_dir.is_symlink():
                 cleanup_dir(target_dir)
@@ -281,21 +263,21 @@ class RuntimeArtifactsMixin:
                 package=package_id,
                 path=str(target_dir),
             )
-        history = history_dir(self._root, package_id)
+        history = history_dir(self.state.root, package_id)
         if history.exists():
             cleanup_dir(history)
         invalidate_integrity_cache(package_id)
         return None
 
     def _remove_archive_state_locked(self, package_id: str) -> Problem | None:
-        enabled = read_state_for(self._root, self.state_backend)["enabled"]
+        enabled = read_state_for(self.state.root, self.state.state_backend)["enabled"]
         if package_id not in enabled:
             return None
         try:
             write_state_for(
-                self._root,
+                self.state.root,
                 [item for item in enabled if item != package_id],
-                self.state_backend,
+                self.state.state_backend,
             )
         except Exception as exc:  # noqa: BLE001 状态写入失败转结构化问题
             return Problem(code="XADM-PKG-409", message=f"写入控制面状态失败：{exc}", package=package_id)
@@ -303,8 +285,8 @@ class RuntimeArtifactsMixin:
 
     def _remove_archive_locked(self, package_id: str) -> dict[str, Any]:
         self._discover_locked()
-        target_dir = self._root / package_id
-        known = package_id in self._manifests or self._manager.get(package_id) is not None
+        target_dir = self.state.root / package_id
+        known = package_id in self.state.manifests or self.state.manager.get(package_id) is not None
         if not known and not target_dir.exists():
             return self._remove_archive_failure(
                 package_id,
@@ -327,7 +309,7 @@ class RuntimeArtifactsMixin:
             "plugin": None,
             "error": "",
             "problems": payload.get("problems", []),
-            "order": list(self._order),
+            "order": list(self.state.order),
             "plugins": payload.get("plugins", []),
             "removed": payload.get("removed", []),
         }
@@ -336,7 +318,7 @@ class RuntimeArtifactsMixin:
         """卸载归档安装的运行时插件：删除本地目录 / 历史、启用意图、安装记录与制品。"""
 
         package_text = str(package_id or "").strip()
-        with self._lock:
+        with self.state.lock:
             if not package_text:
                 problem = Problem(code="XADM-PKG-102", message="package id 不能为空")
                 return self._remove_archive_failure(package_text, problem)
@@ -349,7 +331,7 @@ class RuntimeArtifactsMixin:
     def _cleanup_removed_plugin_artifacts_locked(self, package_id: str) -> None:
         """宿主移除缺失目录后清理制品：仅安装记录路径归属本节点时删除，避免多节点误删。"""
 
-        if self.state_backend != BACKEND_DB:
+        if self.state.state_backend != BACKEND_DB:
             return
         try:
             from devtools.models import PackageInstallation
@@ -357,7 +339,7 @@ class RuntimeArtifactsMixin:
             row = PackageInstallation.objects.filter(package_id=package_id).first()
             if row is None:
                 return
-            root_prefix = str(self._root).rstrip("/") + "/"
+            root_prefix = str(self.state.root).rstrip("/") + "/"
             if not str(row.path or "").startswith(root_prefix):
                 return
             delete_package_artifacts(package_id, str(row.artifact_sha256 or "").strip() or None)

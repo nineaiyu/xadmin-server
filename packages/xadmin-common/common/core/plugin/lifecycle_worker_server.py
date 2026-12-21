@@ -7,8 +7,8 @@
 模块与模块级状态（跨回调状态保留），``call`` 仅限生命周期回调白名单，``invoke`` 调用入口
 模块导出的任意顶层可调用函数；单请求异常转为失败响应而不终止 worker。
 
-``load`` 时尽力施加 POSIX 资源限制（``memoryMb`` -> ``RLIMIT_AS``，0 表示不设；持久 worker
-不施加累计 ``RLIMIT_CPU``，单次调用由宿主墙钟超时约束），把工作目录切到 ``moduleRoot`` 并把
+``load`` 时尽力施加 POSIX 资源限制（``memory_mb`` -> ``RLIMIT_AS``，0 表示不设；持久 worker
+不施加累计 ``RLIMIT_CPU``，单次调用由宿主墙钟超时约束），把工作目录切到 ``module_root`` 并把
 入口目录 / 插件根追加到 worker 自身导入搜索路径（不遮蔽标准库）；同时向
 ``sys.modules["xadmin_host"]`` 注入轻量宿主代理模块（仅依赖标准库），插件经它调用宿主能力
 （权限校验与注册均在宿主进程完成）。标准输出被重定向到 stderr 避免污染协议通道；插件禁止
@@ -74,7 +74,7 @@ def apply_limits(memory_mb: int, cpu_seconds: int = 0) -> None:
     """尽力施加 worker 进程资源硬限制（0 表示不设；``resource`` 不可用时静默跳过）.
 
     持久 worker 是长驻进程，**不施加**累计 ``RLIMIT_CPU``（累计 CPU 配额会随时间杀死长驻
-    worker，单次调用改由宿主墙钟超时约束）；仅 ``memoryMb > 0`` 时施加 ``RLIMIT_AS``。
+    worker，单次调用改由宿主墙钟超时约束）；仅 ``memory_mb > 0`` 时施加 ``RLIMIT_AS``。
     ``cpu_seconds`` 参数保留兼容但忽略。
     """
 
@@ -194,12 +194,12 @@ def _load_module(request: dict[str, Any]) -> dict[str, Any]:
 
     global _MODULE
     sys.dont_write_bytecode = True
-    memory_mb = _non_negative_int(request.get("memoryMb"), "memoryMb")
-    cpu_seconds = _non_negative_int(request.get("cpuSeconds"), "cpuSeconds")
+    memory_mb = _non_negative_int(request.get("memory_mb"), "memory_mb")
+    cpu_seconds = _non_negative_int(request.get("cpu_seconds"), "cpu_seconds")
     apply_limits(memory_mb, cpu_seconds)
-    module_file = _optional_text(request, "moduleFile") or "plugin.py"
-    module_source = _optional_text(request, "moduleSource")
-    module_root = _optional_text(request, "moduleRoot")
+    module_file = _optional_text(request, "module_file") or "plugin.py"
+    module_source = _optional_text(request, "module_source")
+    module_root = _optional_text(request, "module_root")
     root = Path(module_root) if module_root else None
     path = Path(module_file)
     if not path.is_absolute() and root is not None and not path.exists():
@@ -270,7 +270,7 @@ def _call_callback(request: dict[str, Any]) -> Any:
     if not isinstance(raw_args, list):
         raise ValueError("请求字段 args 必须是 JSON 数组")
     args = list(raw_args)
-    if request.get("adaptArity"):
+    if request.get("adapt_arity"):
         args = _adapt_arguments(function, args)
     return function(*args)
 
@@ -324,7 +324,7 @@ def _error_response(request_id: Any, exc: BaseException) -> dict[str, Any]:
         "id": request_id,
         "ok": False,
         "error": f"{type(exc).__name__}: {exc}",
-        "errorType": type(exc).__name__,
+        "error_type": type(exc).__name__,
     }
 
 

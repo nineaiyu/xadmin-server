@@ -51,13 +51,6 @@ SOURCES = {
     "DynamicPageNumber": "common.core.pagination",
     "shared_permissions": "common.core.permission_meta",
     "ApprovalRequired": "common.core.approval",
-    "CapabilityRecord": "common.core.capability",
-    "capability": "common.core.capability",
-    "get_capability": "common.core.capability",
-    "get_capability_record": "common.core.capability",
-    "list_capabilities": "common.core.capability",
-    "register_capability": "common.core.capability",
-    "unregister_capability": "common.core.capability",
     "DomainEvent": "common.core.events",
     "EventHandlerRegistration": "common.core.events",
     "emit_event": "common.core.events",
@@ -165,7 +158,6 @@ _FRAMEWORK_SOURCES: dict[str, tuple[str, ...]] = {
         "EXTENSION_REGISTER",
         "EVENT_SUBSCRIBE",
         "EVENT_PUBLISH",
-        "CAPABILITY_REGISTER",
         "SERVICE_REGISTER",
         "ROUTE_REGISTER",
         "SETTINGS_READ",
@@ -232,10 +224,9 @@ for _module_path, _names in _FRAMEWORK_SOURCES.items():
     for _name in _names:
         SOURCES[_name] = _module_path
 
-#: 9 个进程级重置钩子：生产 SDK 面不再导出，正式位置是 xadmin.testing；
+#: 8 个进程级重置钩子：生产 SDK 面不再导出，正式位置是 xadmin.testing；
 #: xadmin.sdk 保留同名兼容导出（调用发 DeprecationWarning）。
 RESET_SOURCES = {
-    "reset_capabilities": "common.core.capability",
     "reset_container": "common.core.plugin.container",
     "reset_event_handlers": "common.core.events",
     "reset_extension_points": "common.core.plugin.extension_points",
@@ -277,7 +268,7 @@ class TestPluginSdkStableSurface:
 
     def test_module_levels_and_version_values(self):
         assert (plugin_sdk.CORE, plugin_sdk.STANDARD, plugin_sdk.OPTIONAL) == ("core", "standard", "optional")
-        assert plugin_sdk.PLUGIN_SDK_VERSION == "1"
+        assert plugin_sdk.PLUGIN_SDK_VERSION == "2"
 
     def test_undeclared_name_unreachable(self):
         with pytest.raises(AttributeError):

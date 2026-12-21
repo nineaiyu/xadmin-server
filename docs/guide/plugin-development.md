@@ -9,7 +9,7 @@
 | --- | --- | --- | --- |
 | 契约注入 · entry point | `pyproject.toml` 的 `[project.entry-points."xadmin.contracts"]` | `common.ready()`（全部 app ready 之后、URLConf 之前） | 装包即生效的通用覆盖；宿主零接线 |
 | 契约注入 · `AppConfig.ready()` | 插件 `apps.py` | 该 app ready 时（早于 `common.ready()`） | 需要在注入前读宿主配置 / 精确控制时序 |
-| 应用级扩展点 | `config.py`/`routing.py`/`tasks.py`/`xadmin.json` 的 `modules`/`migrations/` | 随 app 装配链 | 路由、WS 通道、周期任务、模块声明（`modules.py` 仅兼容）、自有表 |
+| 应用级扩展点 | `config.py`/`routing.py`/`tasks.py`/`xadmin.json` 的 `modules`/`migrations/` | 随 app 装配链 | 路由、WS 通道、周期任务、模块声明（清单 `modules`）、自有表 |
 
 两条注入路径**按契约二选一**：双路径注入会被 `register_contract` 以 `ValueError: contract ... already has an injected provider` 在启动期拒绝。
 
@@ -38,7 +38,7 @@ python manage.py load_init_json
 
 ### 标准模板与 3 步上手路径（`xadmin package create --template`）
 
-脚手架按 `--template` 生成 `fullstack`/`fullstack-runtime`/`backend`/`adapter`/`widget`（省略为既有 v2 默认骨架，不含 `plugin.py` 与 `permissions`/`sandbox` 声明）；产物、默认权限与 `sandbox` 声明、3 步上手与验收见 [plugin-quickstart.md](plugin-quickstart.md) 与 [CLI 与 HTTP 管理端点参考](plugin-api-reference-cli.md)。信任模型对照（模板 → 信任模型 → 启用命令 → 是否重启）见 `xadmin package create --help` 与各模板 README 首段：清单 `permissions`/`sandbox` 只约束 runtime `plugin.py`，宿主源码 Django app 以全权限运行。要点：`fullstack`/`backend` 带 `plugin.py`（`fullstack` 有前端页，`backend` 无前端），`fullstack-runtime` 在包根生成独立 `frontend/` + 运行时后端（**不需宿主前端仓**，`xadmin-ext` 构建 → `package build --frontend-dir` → `runtime install/grant/enable`），`adapter` 提供 `adapter.py`（`register_adapter()` + `register_capability`，宿主源码 Django app，不声明 `permissions`/`sandbox`），`widget` 仅前端扩展且**必须提供前端仓根**。存量 Django app / v1 清单用 `xadmin package adopt <app|目录>`/`xadmin package migrate-plugin <v1 清单|目录>` 生成 v2 草案；移除用 `xadmin package remove <id> --confirm <id>`（不依赖插件可导入，保留数据）。
+脚手架按 `--template` 生成 `fullstack`/`fullstack-runtime`/`backend`/`adapter`/`widget`（省略为既有 v2 默认骨架，不含 `plugin.py` 与 `permissions`/`sandbox` 声明）；产物、默认权限与 `sandbox` 声明、3 步上手与验收见 [plugin-quickstart.md](plugin-quickstart.md) 与 [CLI 与 HTTP 管理端点参考](plugin-api-reference-cli.md)。信任模型对照（模板 → 信任模型 → 启用命令 → 是否重启）见 `xadmin package create --help` 与各模板 README 首段：清单 `permissions`/`sandbox` 只约束 runtime `plugin.py`，宿主源码 Django app 以全权限运行。要点：`fullstack`/`backend` 带 `plugin.py`（`fullstack` 有前端页，`backend` 无前端），`fullstack-runtime` 在包根生成独立 `frontend/` + 运行时后端（**不需宿主前端仓**，`xadmin-ext` 构建 → `package build --frontend-dir` → `runtime install/grant/enable`），`adapter` 提供 `adapter.py`（`register_adapter()` 定义示例扩展点并登记贡献，宿主源码 Django app，不声明 `permissions`/`sandbox`），`widget` 仅前端扩展且**必须提供前端仓根**。存量 Django app / v1 清单用 `xadmin package adopt <app|目录>`/`xadmin package migrate-plugin <v1 清单|目录>` 生成 v2 草案；移除用 `xadmin package remove <id> --confirm <id>`（不依赖插件可导入，保留数据）。
 
 ### 统一 CLI 独立入口（`xadmin`）
 
@@ -81,7 +81,7 @@ python manage.py load_init_json
 - 旧路径 `common.plugin_sdk` 仍可用；新代码建议用 `xadmin.sdk`：
 
 ```python
-from xadmin.sdk import BaseModelSet, BaseModelSerializer, DbAuditModel, capability
+from xadmin.sdk import BaseModelSet, BaseModelSerializer, DbAuditModel, get_extension_hub
 ```
 
 ### 二开测试辅助 `xadmin.testing`
@@ -92,8 +92,8 @@ from xadmin.sdk import BaseModelSet, BaseModelSerializer, DbAuditModel, capabili
 ```python
 from xadmin.testing import assert_package_manifest, assert_package_registry
 
-assert_package_manifest("my_notes/xadmin.json", host_version="6.0.0", sdk_backend_version="1")
-assert_package_registry(["my_notes/xadmin.json"], host_version="6.0.0", sdk_backend_version="1")
+assert_package_manifest("my_notes/xadmin.json", host_version="6.0.0", sdk_backend_version="2")
+assert_package_registry(["my_notes/xadmin.json"], host_version="6.0.0", sdk_backend_version="2")
 ```
 
 | 助手 | 行为 |
@@ -116,8 +116,8 @@ assert_package_registry(["my_notes/xadmin.json"], host_version="6.0.0", sdk_back
 
 - **入口与隔离导入**：`plugin.py` 查找序 显式 `module` → `<root>/plugin.py` → `<root>/<package-id>/plugin.py` → `<root>/<backend.apps[0]>/plugin.py`（均无则声明式）；可选导出 `register(ctx)`/`on_load`/`on_enable`/`on_disable`/`on_unload`/`on_activate(ctx)`/`on_deactivate(ctx)`/`handle_hook(event, payload)`；`on_activate`/`on_deactivate` 为托管宿主旁路回调（失败隔离不改状态；`claim_activation_state` 单写），`register`/`on_enable`/`on_disable` 进程本地幂等快速。入口私有命名空间 `compile + exec`（不写 `.pyc`、不改全局 `sys.path`/`sys.meta_path`、同名顶层模块隔离），`importlib.import_module` 仍走宿主导入。
 - **路由 / 菜单 / 存储 / i18n**：`ctx.register_route(pattern, handler, methods=...)`（`route.register`；须以 `^/api/xadmin-ext/<package_id>/` 开头否则 `RuntimeRouteError`；匿名须 `runtime.publicRoutes`）、`ctx.register_menu({...})`/`ctx.register_menu_provider(provider)`（`extension.register`）、`ctx.translate(key)`、`ctx.storage`（`package_id` 隔离，`cleanup()` / 卸载不清数据，显式 `clear` 或 `xadmin runtime clear-storage`）；`runtime.seeds` 在加载 / 启用 / 热更新回调前幂等灌入；`subprocess` 经 `xadmin_host.register_menu`/`register_route` 注册。词条在包根 `locales/<lang>.json`（仅 JSON，不支持 YAML / `.po`，独立于宿主 gettext）。**严格模式**：`XADMIN_PLUGIN_STRICT_SECURITY` 默认开启（pytest / `DEBUG`/`DEBUG_DEV` 关闭），未托管插件按空授权 fail-closed，需 `xadmin package grant <id> <permissions...>`；第三方须 `subprocess` + 实测隔离（`bwrap`/`wrapper`）；`inprocess` 须 `xadmin package inprocess-opt-in <id>`。**敏感扩展点**：`core.auth.policy`/`core.http.interceptor`/`core.menu.provider` 声明 `metadata.security.host_opt_in=True`，第三方注册须宿主开启 `XADMIN_ENABLED_SENSITIVE_EXTENSION_POINTS`（`builtin`/`dev_mode=True` 免开关），否则 `XADM-PKG-410`；`define_extension_point` 不可定义 / 覆盖标准点或带 `execution`/`security`/`host_owned` 元数据的宿主保留点（`XADM-PKG-411`/`XADM-PKG-412`，`reason` `host_point_protected`/`reserved_metadata`）。
-- **标准点（9 个全部 `stable`）**：`core.lifecycle.hook`、`core.search.provider`、`core.menu.provider`、`core.approval.biz_renderer`、`core.http.interceptor`（request / response）、`core.auth.policy`（任一 `False`/`"deny"` 即拒含超管）、`core.data.export_formatter`（xlsx/csv 不变）、`core.ai.action`（`action_specs` 实时叠加，key 冲突 fail-fast）、`core.notification.channel`（`ChannelSpec` 合并 + `PluginBackend` 动态解析）；`remove_point(...)` 清点声明 / 别名 / 适配器；`ExtensionHub`/`get_extension_hub()` 统一调用 / 注册与能力查询；契约见 [plugin-api-reference.md §三](plugin-api-reference.md)。
-- **快照 / subprocess / 托管 / watcher**：热重载先暂存旧版快照（单文件 2 MB / 1000 个 / 总 16 MB），失败物化快照回滚（`subprocess` 启动旧快照 worker）。`sandbox.mode="subprocess"` 仅 AST 预检、永不导入宿主，只调 `on_load`/`on_enable`/`on_disable`/`on_unload`/`on_activate`/`on_deactivate`/`handle_hook`、不调 `register(ctx)`、无 `PluginContext`，可返回 `extensions`/`capabilities`/`events` 代理；持久 worker 复用状态、超时 POSIX 进程组 `SIGKILL`；最小环境 + `_HostImportBlocker` + 隔离数据目录（`XADMIN_PLUGIN_DATA_DIR_ROOT`/`.plugin-data/<package_id>`）；`XADMIN_PLUGIN_WORKER_ISOLATION` 默认 `auto`（bwrap 只读绑定 + 断网），`XADMIN_PLUGIN_WORKER_WRAPPER` 优先；`memoryMb`/`cpuSeconds` 为 0 默认 256 MB / 300 秒。托管：`root` > `XADMIN_PLUGIN_RUNTIME_DIR` > `<PROJECT_DIR>/plugins_runtime`；状态后端 `file`/`db`/`auto`（`control_plane_lock`，忙 `XADM-PKG-409`）；仅 `web` 角色 `sync()` + 轮询（1 秒 ±10%，`XADMIN_PLUGIN_RUNTIME_WATCH=0/false/no/off` 关闭）；完整性复核 strict 失败 `unavailable` 阻断；权限撤销重载失败 fail-closed；生命周期 / 启停 / 重载 / 安装写 `OperationLog`；归档验签 `trust_store` + `XADMIN_PACKAGE_SIGNATURE_POLICY`（生产 `signed-only`），`--frontend-dir` 随 `runtime install/upgrade` 联动安装（失败回滚后端）；浸泡脚本 `python scripts/plugin_runtime_watch_soak.py`。
+- **标准点（9 个全部 `stable`）**：`core.lifecycle.hook`、`core.search.provider`、`core.menu.provider`、`core.approval.biz_renderer`、`core.http.interceptor`（request / response）、`core.auth.policy`（任一 `False`/`"deny"` 即拒含超管）、`core.data.export_formatter`（xlsx/csv 不变）、`core.ai.action`（`action_specs` 实时叠加，key 冲突 fail-fast）、`core.notification.channel`（`ChannelSpec` 合并 + `PluginBackend` 动态解析）；`remove_point(...)` 清点声明 / 别名 / 适配器；`ExtensionHub`/`get_extension_hub()` 统一调用 / 注册与 `describe`；契约见 [plugin-api-reference.md §三](plugin-api-reference.md)。
+- **快照 / subprocess / 托管 / watcher**：热重载先暂存旧版快照（单文件 2 MB / 1000 个 / 总 16 MB），失败物化快照回滚（`subprocess` 启动旧快照 worker）。`sandbox.mode="subprocess"` 仅 AST 预检、永不导入宿主，只调 `on_load`/`on_enable`/`on_disable`/`on_unload`/`on_activate`/`on_deactivate`/`handle_hook`、不调 `register(ctx)`、无 `PluginContext`，可返回 `extensions`/`events` 代理；持久 worker 复用状态、超时 POSIX 进程组 `SIGKILL`；最小环境 + `_HostImportBlocker` + 隔离数据目录（`XADMIN_PLUGIN_DATA_DIR_ROOT`/`.plugin-data/<package_id>`）；`XADMIN_PLUGIN_WORKER_ISOLATION` 默认 `auto`（bwrap 只读绑定 + 断网），`XADMIN_PLUGIN_WORKER_WRAPPER` 优先；`memoryMb`/`cpuSeconds` 为 0 不设限（持久 worker 仅 `memoryMb > 0` 施加 `RLIMIT_AS`，不施加累计 `RLIMIT_CPU`）。托管：`root` > `XADMIN_PLUGIN_RUNTIME_DIR` > `<PROJECT_DIR>/plugins_runtime`；状态后端 `file`/`db`/`auto`（`control_plane_lock`，忙 `XADM-PKG-409`）；仅 `web` 角色 `sync()` + 轮询（1 秒 ±10%，`XADMIN_PLUGIN_RUNTIME_WATCH=0/false/no/off` 关闭）；完整性复核 strict 失败 `unavailable` 阻断；权限撤销重载失败 fail-closed；生命周期 / 启停 / 重载 / 安装写 `OperationLog`；归档验签 `trust_store` + `XADMIN_PACKAGE_SIGNATURE_POLICY`（生产 `signed-only`），`--frontend-dir` 随 `runtime install/upgrade` 联动安装（失败回滚后端）；浸泡脚本 `python scripts/plugin_runtime_watch_soak.py`。
 - **前端 runtime 扩展**：`reloadRuntimeExtension` 失败保留旧版、同 id 串行；卸载 / 重置 / 外部 `options.signal` 取消返回 `{ok:false, code:"XADM-EXT-009", cancelled:true}` 且无副作用；词条默认单阶段 5000ms 超时，失败保留旧词条。`pages` 键匹配 `^[a-z0-9][a-z0-9_./:-]*$` 且不含 `..`，值为组件或异步 loader；动态路由未命中静态页挂载动态宿主组件，热重载切新页、卸载回退。宿主接入默认开启（`VITE_RUNTIME_EXTENSIONS` 仅 `"0"`/`"false"` 关闭），`hostVersion` 取 `__XADMIN_HOST_VERSION__`；索引失败按 `retryDelaysMs`（默认 `[1000,2000,4000]`）有界重试，`getRuntimeExtensionsInitState()`/`retryRuntimeExtensionsInit()` 暴露诊断与手动重试；全量见 [前端 SDK API 参考](plugin-api-reference-frontend.md)。
 
 **客观限制**：完整边界见 [plugin-limitations-and-roadmap.md §一](plugin-limitations-and-roadmap.md)，验证结论与待办见 [plugin-verification-and-roadmap.md](plugin-verification-and-roadmap.md)。
@@ -214,7 +214,7 @@ def register(ctx):
 | `config.py::URLPATTERNS` | 路由前缀声明 | `server/urls.py` → `common/core/url_inventory.py::auto_register_app_url`（同时并入 `PERMISSION_SHOW_PREFIX`/`PERMISSION_DATA_AUTH_APPS`） |
 | `routing.py::urlpatterns` | WS 通道 | `server/asgi.py` → `collect_app_ws_urls`（按 INSTALLED_APPS 收集） |
 | `tasks.py` | 周期任务声明 | `{app}.tasks` 被 celery autodiscover；`@register_as_period_task(module=...)` 声明归属模块 |
-| `xadmin.json` 的 `modules`（legacy `modules.py::MODULES` 兼容） | 功能模块声明 | `common/core/modules/registry.py::discovered_modules` |
+| `xadmin.json` 的 `modules`（唯一声明源） | 功能模块声明 | `common/core/modules/registry.py::discovered_modules` |
 | `ai_declarations.py::AI_ACTIONS` | AI 动作声明（白名单，随应用安装自动发现） | `ai/services/actions/ai_registry.py::action_specs`（工具目录 / MCP / function calling 同源） |
 | `migrations/` | 自有数据面 | `manage.py migrate <app>`（与宿主迁移链解耦） |
 
@@ -327,7 +327,7 @@ class YourAnonymousAPIView(GenericAPIView):
   ]
 }
 ```
-`menus` 为菜单根 name（含后代与权限点）；`routes` 未写按 `config.py::URLPATTERNS` 推导；`ws` 显式声明否则无 WS 裁剪层；`depends` 未开启时启动期 fail-fast。`{app}/modules.py::MODULES` 仅兼容读取（首次发现告警一次 DEPRECATION），新声明写 `xadmin.json`。
+`menus` 为菜单根 name（含后代与权限点）；`routes` 未写按 `config.py::URLPATTERNS` 推导；`ws` 显式声明否则无 WS 裁剪层；`depends` 未开启时启动期 fail-fast。模块声明唯一来源是 `{app}/xadmin.json` 的 `modules`（旧 Python 声明文件不再读取）。
 
 ### 5.1 发行预设语义
 
@@ -379,12 +379,12 @@ python manage.py xadmin runtime health --json
 | --- | --- | --- |
 | 启动即 `ValueError: contract ... already has an injected provider` | 同一契约被 entry point 与 `ready()` 双路径注入 | 按契约二选一 |
 | 契约覆盖「没生效」 | `from common.contracts import xxx` import 期已绑定默认实现 | 注入早于该 import（两条装配点天然满足），或属性访问式消费 |
-| 停用模块后接口仍可访问 | `xadmin.json` 的 `modules`（或 `modules.py`）未声明，或 `routes` 前缀漂移（有告警） | 补声明 / 让前缀由 `URLPATTERNS` 推导 |
+| 停用模块后接口仍可访问 | `xadmin.json` 的 `modules` 未声明，或 `routes` 前缀漂移（有告警） | 补声明 / 让前缀由 `URLPATTERNS` 推导 |
 | WS 通道停用后仍可连 | 未声明 `ws_routes` | 补声明并重启 |
 | 模型报 `isn't in an application in INSTALLED_APPS` | 插件没进 `XADMIN_APPS`（只装包不注册）或漏 `apps.py` | 补 `XADMIN_APPS` 并重启 |
 | 迁移报依赖缺失 | 迁移引用宿主 app 中间状态迁移 | 依赖写到宿主**已发布**迁移，或改用抽象基类字段 |
 | 周期任务停用后仍在跑 | 装饰器漏写 `module=` | 补 `module="<id>"` 并重启 beat |
-| 子进程模式插件回调里调 `register` 无效 / 缺少 `PluginContext` | `subprocess` 不调用 `register` 且不提供 `PluginContext` | 改用 `inprocess`，或由 `on_load`/`on_enable` 返回 `{"extensions":[...],"capabilities":[...],"events":[...]}` 声明式代理（JSON 可序列化）；运行期可 `import xadmin_host` 调 `emit_event`/`register_extension`/`provide_capability`/`register_menu`/`register_route`/`get_config`（受清单权限校验） |
+| 子进程模式插件回调里调 `register` 无效 / 缺少 `PluginContext` | `subprocess` 不调用 `register` 且不提供 `PluginContext` | 改用 `inprocess`，或由 `on_load`/`on_enable` 返回 `{"extensions":[...],"events":[...]}` 声明式代理（JSON 可序列化）；运行期可 `import xadmin_host` 调 `emit_event`/`register_extension`/`register_menu`/`register_route`/`get_config`（受清单权限校验） |
 | 插件路由注册报 `RuntimeRouteError` / 请求 401 或 403 | 未用保留前缀 `^/api/xadmin-ext/<package_id>/`；未登录 401；无 `metadata.permission`（403，超管放行）；匿名未在清单 `runtime.publicRoutes` 声明 | 改用保留前缀；带登录态 / 令牌；补权限点或清单声明 |
 | 生产环境插件报 `XADM-PKG-410` 或加载被 `execution_denial` 拒绝 | 严格模式：未托管包按空授权 fail-closed；第三方须 subprocess + 实测隔离，`inprocess` 须管理员 `package inprocess-opt-in` | `runtime install` 归档托管并 `package grant <id> <permissions...>` 后再 `runtime enable`（`grant`/`revoke` 热重载收敛）；不受信代码用 `subprocess` 或宿主显式信任；仅调试设 `XADMIN_PLUGIN_STRICT_SECURITY=0` |
 | 官方包非超管仍 403 | 清单 `kind="official"` 不授予 `*`，需宿主判 `builtin`（仅 `OFFICIAL_PACKAGE_IDS` 白名单，目录布局不算） | 补清单 `permissions`，或配 `XADMIN_OFFICIAL_PACKAGES` / 纳入官方白名单 |

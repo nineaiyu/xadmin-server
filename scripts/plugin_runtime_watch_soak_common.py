@@ -91,7 +91,7 @@ def write_manifest(plugin_dir: Path) -> None:
         "name": "Soak Plugin",
         "version": "1.0.0",
         "kind": "third-party",
-        "permissions": ["service.register", "extension.register", "event.subscribe", "capability.register"],
+        "permissions": ["service.register", "extension.register", "event.subscribe"],
     }
     (plugin_dir / "xadmin.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
 

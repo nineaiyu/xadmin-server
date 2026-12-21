@@ -21,7 +21,7 @@ VALID_MANIFEST = {
     "version": "0.1.0",
     "kind": "third-party",
     "host": ">=6.0,<7",
-    "sdk": {"backend": ">=1,<2"},
+    "sdk": {"backend": ">=2,<3"},
     "backend": {"apps": ["my_package"]},
     "modules": [{"id": "my_package"}],
 }

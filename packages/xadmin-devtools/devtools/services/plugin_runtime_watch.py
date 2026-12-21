@@ -20,9 +20,12 @@ import threading
 import time
 from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
+from common.core.package import PackageManifest
 from common.utils import get_logger
+from devtools.services.plugin_runtime_host_contract import RuntimeHostContract
+from devtools.services.plugin_runtime_host_state import HostState, WatchState
 from devtools.services.plugin_runtime_store import (
     BACKEND_DB,
     diff_snapshots,
@@ -40,10 +43,7 @@ from devtools.services.plugin_runtime_store import (
 from devtools.services.plugin_runtime_store import (
     WATCH_JITTER_ENV as WATCH_JITTER_ENV,
 )
-
-if TYPE_CHECKING:
-    from common.core.package import PackageManifest, Problem
-    from common.core.plugin.lifecycle import PluginRuntimeManager
+from devtools.services.plugin_runtime_watch_state import LegacyWatchState
 
 logger = get_logger(__name__)
 
@@ -211,38 +211,22 @@ class RuntimeWatcher:
         return self._thread.is_alive()
 
 
-class RuntimeWatchMixin:
-    """文件变化检测与轮询线程管理（宿主 mixin）。"""
+class RuntimeWatchMixin(RuntimeHostContract):
+    """文件变化检测与轮询线程管理（共享宿主显式状态与组合契约）。"""
 
-    _lock: Any
-    _root: Path
-    _manager: PluginRuntimeManager
-    _manifests: dict[str, PackageManifest]
-    _sync_problems: list[Any]
-    _snapshot: dict[str, Any] | None
-    _watcher: RuntimeWatcher | None
-    _watch_stats: dict[str, Any]
-    state_backend: str
-    _applied_generation: int
-    _applied_permission_generation: int
-    _control_readable: bool | None
-
-    if TYPE_CHECKING:
-
-        def sync(self, *, actor: Any = None) -> dict[str, Any]: ...
-
-        def _sync_payload_locked(self, removed: list[str]) -> dict[str, Any]: ...
-
-        def _reload_integrity_problems_locked(self, package_id: str) -> list[Problem]: ...
+    def _watch_state(self) -> WatchState:
+        state = getattr(self, "state", None)
+        return state if isinstance(state, HostState) else LegacyWatchState(self)
 
     # ------------------------------------------------------------ 运行统计
 
     def watch_stats(self) -> dict[str, Any]:
         """watcher 运行统计快照（含存活状态与线程数；线程安全、JSON 友好）。"""
 
-        with self._lock:
-            data = dict(self._watch_stats)
-            watcher = self._watcher
+        state = self._watch_state()
+        with state.lock:
+            data = dict(state.watch_stats)
+            watcher = state.watcher
             if watcher is not None:
                 data["driver"] = watcher.driver
                 data["watch_events"] = watcher.watch_events
@@ -253,8 +237,9 @@ class RuntimeWatchMixin:
     def reset_watch_stats(self) -> None:
         """清零统计计数与时间戳；watcher 运行中时保留运行态并把 ``started_at`` 记为当前时刻。"""
 
-        with self._lock:
-            watcher = self._watcher
+        state = self._watch_state()
+        with state.lock:
+            watcher = state.watcher
             alive = watcher is not None and watcher.is_alive()
             stats = new_watch_stats()
             if alive and watcher is not None:
@@ -264,20 +249,22 @@ class RuntimeWatchMixin:
                 stats["started_at"] = utc_now()
                 stats["driver"] = watcher.driver
                 watcher.reset_watch_events()
-            self._watch_stats = stats
+            state.watch_stats = stats
 
     def _record_watch_failure(self, message: str) -> None:
-        with self._lock:
-            self._watch_stats["failures"] = int(self._watch_stats["failures"]) + 1
-            self._watch_stats["last_error"] = message
+        state = self._watch_state()
+        with state.lock:
+            state.watch_stats["failures"] = int(state.watch_stats["failures"]) + 1
+            state.watch_stats["last_error"] = message
 
     def _poll_once(self) -> None:
         """轮询线程单次回调：记录 polls / last_poll_at，异常计入 failures 后原样抛出。"""
 
-        with self._lock:
-            self._watch_stats["polls"] = int(self._watch_stats["polls"]) + 1
-            self._watch_stats["last_poll_at"] = utc_now()
-        watcher = self._watcher
+        state = self._watch_state()
+        with state.lock:
+            state.watch_stats["polls"] = int(state.watch_stats["polls"]) + 1
+            state.watch_stats["last_poll_at"] = utc_now()
+        watcher = state.watcher
         idle_tick = watcher is not None and watcher.driver == "watchdog" and not watcher.last_tick_event
         if not idle_tick:
             try:
@@ -298,7 +285,7 @@ class RuntimeWatchMixin:
             logger.warning("领域事件出箱自动分派失败（已忽略）", exc_info=True)
 
     def _dir_to_id(self, dirname: str, manifests: dict[str, PackageManifest]) -> str:
-        root = getattr(self, "_root", None)
+        root = self._watch_state().root
         for manifest in manifests.values():
             manifest_root = Path(manifest.root).resolve()
             if root is not None:
@@ -319,10 +306,11 @@ class RuntimeWatchMixin:
     def scan_changes(self) -> dict[str, Any]:
         """比较当前文件快照与上次基线；首次调用只建立基线（不触发重载）。"""
 
-        with self._lock:
-            current = snapshot_root(self._root)
-            if self._snapshot is None:
-                self._snapshot = current
+        state = self._watch_state()
+        with state.lock:
+            current = snapshot_root(state.root)
+            if state.snapshot is None:
+                state.snapshot = current
                 return {
                     "changed": False,
                     "added": [],
@@ -331,20 +319,21 @@ class RuntimeWatchMixin:
                     "state_changed": False,
                     "changed_ids": [],
                 }
-            diff = diff_snapshots(self._snapshot, current)
-            diff["changed_ids"] = self._map_dirs(diff["added"] + diff["modified"], self._manifests)
+            diff = diff_snapshots(state.snapshot, current)
+            diff["changed_ids"] = self._map_dirs(diff["added"] + diff["modified"], state.manifests)
             return diff
 
     def _control_plane_readable_locked(self) -> bool:
         """控制面是否可读（DB 后端恒为真；文件后端探测一次并缓存，数据库不可达时不读控制面）."""
 
-        if self.state_backend == BACKEND_DB:
+        state = self._watch_state()
+        if state.state_backend == BACKEND_DB:
             return True
-        if self._control_readable is None:
+        if state.control_readable is None:
             from devtools.services.plugin_runtime_control import _db_unavailable_reason
 
-            self._control_readable = not _db_unavailable_reason()
-        return self._control_readable
+            state.control_readable = not _db_unavailable_reason()
+        return bool(state.control_readable)
 
     def _control_generations_locked(self) -> tuple[int, int] | None:
         """读取控制面 ``(全局代次, 权限代次)``；不可读 / 抖动时返回 ``None``（本轮按无变化处理）。"""
@@ -366,50 +355,52 @@ class RuntimeWatchMixin:
         if current is None:
             return False
         generation, permission_generation = current
-        if self.state_backend == BACKEND_DB and generation != self._applied_generation:
+        state = self._watch_state()
+        if state.state_backend == BACKEND_DB and generation != state.applied_generation:
             return True
-        return permission_generation != self._applied_permission_generation
+        return permission_generation != state.applied_permission_generation
 
     def reload_changed(self) -> dict[str, Any]:
         """检测变化并同步 / 热重载变更插件（DB 后端按控制面全局代次与权限代次收敛，文件后端按权限代次）."""
 
-        with self._lock:
-            current = snapshot_root(self._root)
-            if self._snapshot is None:
-                self._snapshot = current
+        state = self._watch_state()
+        with state.lock:
+            current = snapshot_root(state.root)
+            if state.snapshot is None:
+                state.snapshot = current
                 return self._changed_payload(False, [], [], [], {})
-            diff = diff_snapshots(self._snapshot, current)
+            diff = diff_snapshots(state.snapshot, current)
             generation_changed = self._generation_changed_locked()
             if not diff["changed"] and not generation_changed:
-                self._snapshot = current
+                state.snapshot = current
                 return self._changed_payload(False, [], [], [], {})
-            old_manifests = dict(self._manifests)
+            old_manifests = dict(state.manifests)
             removed_ids = self._map_dirs(diff["removed"], old_manifests)
-            existing_before = set(self._manager.status_map())
+            existing_before = set(state.manager.status_map())
             before_status: dict[str, tuple[str, str, str]] = {}
             for package_id in self._map_dirs(diff["added"] + diff["modified"], old_manifests):
-                status = self._manager.get(package_id) if package_id in existing_before else None
+                status = state.manager.get(package_id) if package_id in existing_before else None
                 if status is not None:
                     before_status[package_id] = status_signature(status)
             summary = self.sync()
-            self._snapshot = current
-            changed_ids = self._map_dirs(diff["added"] + diff["modified"], self._manifests)
+            state.snapshot = current
+            changed_ids = self._map_dirs(diff["added"] + diff["modified"], state.manifests)
             sync_reloaded = set(summary.get("reloaded") or [])
             reloaded: list[str] = []
             for package_id in changed_ids:
                 if package_id in sync_reloaded:
                     continue
-                if package_id not in existing_before or self._manager.get(package_id) is None:
+                if package_id not in existing_before or state.manager.get(package_id) is None:
                     continue
-                if before_status.get(package_id) != status_signature(self._manager.get(package_id)):
+                if before_status.get(package_id) != status_signature(state.manager.get(package_id)):
                     continue
                 if self._reload_integrity_problems_locked(package_id):
                     continue
                 try:
-                    self._manager.reload(package_id)
+                    state.manager.reload(package_id)
                     reloaded.append(package_id)
                 except Exception as exc:  # noqa: BLE001 单个插件热重载失败隔离，继续其余插件
-                    self._sync_problems.append(safe_problem(package_id, exc))
+                    state.sync_problems.append(safe_problem(package_id, exc))
                     self._record_watch_failure(f"reload {package_id}: {exc}")
                     logger.warning("运行时插件热重载失败（已隔离）：package=%s error=%s", package_id, str(exc))
             payload = self._changed_payload(
@@ -425,9 +416,9 @@ class RuntimeWatchMixin:
                 },
                 removed=summary.get("removed", []),
             )
-            self._watch_stats["changes"] = int(self._watch_stats["changes"]) + 1
-            self._watch_stats["last_change_at"] = utc_now()
-            self._watch_stats["reloads"] = int(self._watch_stats["reloads"]) + len(reloaded)
+            state.watch_stats["changes"] = int(state.watch_stats["changes"]) + 1
+            state.watch_stats["last_change_at"] = utc_now()
+            state.watch_stats["reloads"] = int(state.watch_stats["reloads"]) + len(reloaded)
             return payload
 
     def _changed_payload(
@@ -459,22 +450,23 @@ class RuntimeWatchMixin:
         ``XADMIN_PLUGIN_RUNTIME_WATCH_JITTER``（默认 ±10%，0 关闭）。
         """
 
-        with self._lock:
+        state = self._watch_state()
+        with state.lock:
             if interval <= 0:
                 raise ValueError(f"watcher interval 必须为正数，得到 {interval!r}")
             resolved_jitter = resolve_jitter_ratio(jitter_ratio)
-            if self._snapshot is None:
-                self._snapshot = snapshot_root(self._root)
-            if self._watcher is not None and self._watcher.is_alive():
+            if state.snapshot is None:
+                state.snapshot = snapshot_root(state.root)
+            if state.watcher is not None and state.watcher.is_alive():
                 return False
-            watcher = RuntimeWatcher(self._poll_once, interval=interval, jitter_ratio=resolved_jitter, root=self._root)
+            watcher = RuntimeWatcher(self._poll_once, interval=interval, jitter_ratio=resolved_jitter, root=state.root)
             stats = new_watch_stats()
             stats["interval"] = float(interval)
             stats["fallback_interval"] = watcher.fallback_interval
             stats["jitter_ratio"] = resolved_jitter
             stats["started_at"] = utc_now()
-            self._watch_stats = stats
-            self._watcher = watcher
+            state.watch_stats = stats
+            state.watcher = watcher
             watcher.start()
             stats["driver"] = watcher.driver
             return True
@@ -482,18 +474,19 @@ class RuntimeWatchMixin:
     def stop_watcher(self, timeout: float = 2.0) -> bool:
         """停止后台轮询线程并 join（未运行时返回 ``False``）。"""
 
-        with self._lock:
-            watcher = self._watcher
-            self._watcher = None
+        state = self._watch_state()
+        with state.lock:
+            watcher = state.watcher
+            state.watcher = None
             if watcher is not None:
-                self._watch_stats["stopped_at"] = utc_now()
-                self._watch_stats["driver"] = watcher.driver
-                self._watch_stats["watch_events"] = watcher.watch_events
+                state.watch_stats["stopped_at"] = utc_now()
+                state.watch_stats["driver"] = watcher.driver
+                state.watch_stats["watch_events"] = watcher.watch_events
         if watcher is None:
             return False
         watcher.stop(timeout=timeout)
         return True
 
     def is_watching(self) -> bool:
-        watcher = self._watcher
+        watcher = self._watch_state().watcher
         return watcher is not None and watcher.is_alive()

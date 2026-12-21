@@ -7,7 +7,7 @@
   "description": "多因子认证与 OTP 恢复码",
   "host": ">=6.0,<7",
   "sdk": {
-    "backend": ">=1,<2",
+    "backend": ">=2,<3",
     "frontend": "^1"
   },
   "requires": [],

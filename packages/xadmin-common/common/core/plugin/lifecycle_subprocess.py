@@ -14,18 +14,18 @@
   ``permissions`` / ``mode`` / ``path`` / ``metadata`` / ``manifest`` 摘要），
   无参函数按签名适配；``handle_hook(event, payload)`` 接收事件名与生命周期载荷；
 - 声明式注册：``on_load`` / ``on_enable`` 可返回
-  ``{"extensions": [...], "capabilities": [...], "events": [...]}`` 声明，宿主解析后经
-  :class:`PluginContext` 注册**代理**（扩展点贡献 / 能力 / 事件订阅），权限不足按生命周期
+  ``{"extensions": [...], "events": [...]}`` 声明，宿主解析后经
+  :class:`PluginContext` 注册**代理**（扩展点贡献 / 事件订阅），权限不足按生命周期
   失败处理；代理被调用时经持久 worker 的 ``invoke`` JSON-RPC 执行入口模块导出的同名顶层
   函数，每次调用受清单 ``sandbox.timeoutMs`` 约束，参数与返回值必须 JSON 可序列化
   （不可序列化值按 ``default=str`` 处理）；事件订阅代理把领域事件转为
   ``{"name", "payload", "version", "source"}`` 字典传给插件 handler，投递失败由事件总线隔离；
 - 运行期宿主 API：worker 注入 ``xadmin_host`` 代理模块，插件可在回调中同步调用宿主
-  （``emit_event`` / ``register_extension`` / ``provide_capability`` / ``get_config``），
+  （``emit_event`` / ``register_extension`` / ``register_menu`` / ``register_route`` / ``get_config``），
   宿主经 :mod:`lifecycle_host_api` 在自身进程校验权限并执行（注册随 ``context.cleanup()``
   自动撤销）；同一 worker 宿主回调执行期间禁止重入调用；
 - ``register(ctx)`` 仍为进程内模式专属（子进程模式不调用它，也没有可直接操作的
-  ``ctx`` 对象）；需要注册扩展点 / 能力 / 事件订阅的子进程插件改用上述声明返回；
+  ``ctx`` 对象）；需要注册扩展点 / 事件订阅的子进程插件改用上述声明返回；
 - 回调抛错或超时返回失败结果，由生命周期管理器清理并置 ``failed`` 或回滚旧版本。
 """
 
@@ -39,7 +39,6 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
-from common.core.capability import get_capability_record
 from common.core.events import DomainEvent, list_event_handlers, unregister_event_handler
 from common.core.plugin.context import sandbox_policy_from_manifest
 from common.core.plugin.lifecycle_declarations import parse_contribution_declarations as parse_contribution_declarations
@@ -73,7 +72,7 @@ SUBPROCESS_CALLBACKS = (
     "on_deactivate",
     "handle_hook",
 )
-#: 返回值可携带声明式注册（扩展点贡献 / 能力 / 事件订阅）的子进程回调
+#: 返回值可携带声明式注册（扩展点贡献 / 事件订阅）的子进程回调
 DECLARATION_CALLBACKS = ("on_load", "on_enable")
 
 
@@ -422,19 +421,16 @@ def apply_declaration_payload(
 ) -> dict[str, int]:
     """解析子进程回调返回的声明并注册宿主代理（``on_load`` 覆盖缓存，``on_enable`` 合并）。"""
     package_id = record.descriptor.package_id
-    extensions, capabilities, events = parse_contribution_declarations(package_id, payload)
+    extensions, events = parse_contribution_declarations(package_id, payload)
     previous_extensions = dict(record.declared_extensions)
-    previous_capabilities = dict(record.declared_capabilities)
     previous_events = dict(record.declared_events)
     if stage == "on_load":
         record.declared_extensions = dict(extensions)
-        record.declared_capabilities = dict(capabilities)
         record.declared_events = dict(events)
     else:
         record.declared_extensions.update(extensions)
-        record.declared_capabilities.update(capabilities)
         record.declared_events.update(events)
-    counts = {"extensions": 0, "capabilities": 0, "events": 0}
+    counts = {"extensions": 0, "events": 0}
     if stage == "on_load" and record.status.state is PluginState.DISABLED:
         return counts
     for key, item in record.declared_extensions.items():
@@ -454,21 +450,6 @@ def apply_declaration_payload(
             replace=replace,
         )
         counts["extensions"] += 1
-    for name, item in record.declared_capabilities.items():
-        previous = get_capability_record(name)
-        if previous is not None and name not in capabilities:
-            continue
-        if previous is not None and previous_capabilities.get(name) == item:
-            continue
-        replace = item["replace"] or (previous is not None and previous.package == package_id)
-        context.provide_capability(
-            name,
-            _worker_function_proxy(record, item["provider"], kind="能力"),
-            version=item["version"],
-            replace=replace,
-            metadata=item["metadata"],
-        )
-        counts["capabilities"] += 1
     for event_name, item in record.declared_events.items():
         active = _active_event_proxy(package_id, event_name)
         if active is not None and event_name not in events:

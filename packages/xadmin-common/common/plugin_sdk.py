@@ -9,13 +9,14 @@
 
 稳定性契约：
 
-1. **稳定面，新增不删**：新能力以「新增导出名」的方式进入本模块；
-   确需废弃时先在文档与本模块 docstring 标注废弃原因，保留**至少两个小版本**
-   的过渡期（期间行为与对象身份不变），之后才移除；
+1. **代次内稳定面，新增不删**：当前代次内新能力以「新增导出名」的方式进入本模块；
+   确需废弃时先在文档与本模块 docstring 标注废弃原因，常规废弃保留至少两个小版本
+   过渡期；**6.0.0（SDK 代次 2）** 因能力注册表整体移除而对旧单提供方能力注册 API
+   做了大版本破坏性移除，统一由标准扩展点 / 契约承载（大版本不保留旧别名）；
 2. **只做再导出，不复制实现**：每个名字都是 ``from ... import name as name``，
    与源对象 ``is`` 同一（打补丁 / 注入 / 类型判定都不会因门面而错位）；
-3. ``PLUGIN_SDK_VERSION`` 是这一面的代次：只有破坏性变更（改名 / 语义变化 /
-   移除）才递增，常规新增能力不递增。
+3. ``PLUGIN_SDK_VERSION`` 是这一面的代次：破坏性变更（改名 / 语义变化 / 移除）递增，
+   当前为 ``2``；常规新增能力不递增。
 
 业务域能力（身份域 / 通知域 / 审批域的少量符号）走 PEP 562 惰性解析：框架层
 ``common`` 只能经 ``common/contracts.py`` 消费业务 app（跨 app import 门禁），
@@ -29,13 +30,6 @@ from common.contracts import default_contract_provider as default_contract_provi
 from common.contracts import register_contract as register_contract
 from common.contracts import unregister_contract as unregister_contract
 from common.core.approval import ApprovalRequired as ApprovalRequired
-from common.core.capability import CapabilityRecord as CapabilityRecord
-from common.core.capability import capability as capability
-from common.core.capability import get_capability as get_capability
-from common.core.capability import get_capability_record as get_capability_record
-from common.core.capability import list_capabilities as list_capabilities
-from common.core.capability import register_capability as register_capability
-from common.core.capability import unregister_capability as unregister_capability
 from common.core.events import DomainEvent as DomainEvent
 from common.core.events import EventHandlerRegistration as EventHandlerRegistration
 from common.core.events import emit_event as emit_event
@@ -114,7 +108,6 @@ from common.core.plugin.lifecycle import PluginValidationError as PluginValidati
 from common.core.plugin.lifecycle import can_transition as can_transition
 from common.core.plugin.lifecycle import ensure_transition as ensure_transition
 from common.core.plugin.lifecycle import get_plugin_manager as get_plugin_manager
-from common.core.plugin.permissions import CAPABILITY_REGISTER as CAPABILITY_REGISTER
 from common.core.plugin.permissions import DATA_READ as DATA_READ
 from common.core.plugin.permissions import DATA_WRITE as DATA_WRITE
 from common.core.plugin.permissions import EVENT_PUBLISH as EVENT_PUBLISH
@@ -181,7 +174,7 @@ from common.core.plugin.storage import register_storage_backend as register_stor
 from common.utils import get_logger as get_logger
 
 #: 插件 SDK 稳定面的代次（破坏性变更才递增；常规新增能力不递增）。
-PLUGIN_SDK_VERSION = "1"
+PLUGIN_SDK_VERSION = "2"
 
 #: 惰性导出表：名字 → 提供方模块。业务域符号不在此模块级 import，
 #: 保持框架层「业务消费统一经 contracts 缝」的方向约束；首次访问后缓存进模块 globals。
@@ -210,7 +203,6 @@ __all__ = [
     "APPROVAL_BIZ_RENDERER_POINT",
     "AUTH_POLICY_POINT",
     "CORE",
-    "CAPABILITY_REGISTER",
     "DATA_READ",
     "DATA_WRITE",
     "EVENT_PUBLISH",
@@ -253,7 +245,6 @@ __all__ = [
     "TRUST_LEVELS",
     "WILDCARD",
     "ApprovalRequired",
-    "CapabilityRecord",
     "CircularDependencyError",
     "ContractEntry",
     "ContractProvider",
@@ -317,15 +308,12 @@ __all__ = [
     "SubprocessSandbox",
     "CircuitBreaker",
     "can_transition",
-    "capability",
     "create_plugin_context",
     "current_security_context",
     "default_contract_provider",
     "describe_standard_points",
     "emit_event",
     "ensure_transition",
-    "get_capability",
-    "get_capability_record",
     "get_container",
     "get_extension_hub",
     "get_extension_registry",
@@ -335,7 +323,6 @@ __all__ = [
     "get_sandbox_manager",
     "get_storage_backend",
     "is_valid_permission_name",
-    "list_capabilities",
     "list_event_handlers",
     "load_order",
     "load_package_locales",
@@ -343,7 +330,6 @@ __all__ = [
     "permission_guard",
     "permission_matches",
     "register_as_period_task",
-    "register_capability",
     "register_contract",
     "register_event_handler",
     "register_permission_audit_hook",
@@ -356,7 +342,6 @@ __all__ = [
     "security_scope",
     "shared_permissions",
     "translate_package_message",
-    "unregister_capability",
     "unregister_contract",
     "unregister_event_handler",
     "unregister_permission_audit_hook",

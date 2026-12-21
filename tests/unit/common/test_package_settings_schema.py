@@ -287,7 +287,7 @@ class TestFilePilotSettingsSchema:
 
     def test_manifest_declares_schema_and_validates(self, manifest):
         assert manifest.backend.settings_schema == "settings.schema.json"
-        assert validate_package_manifest(manifest, host_version="6.0.0", sdk_backend_version="1") == []
+        assert validate_package_manifest(manifest, host_version="6.0.0", sdk_backend_version="2") == []
 
     def test_entries_cover_declared_config_keys(self, manifest):
         schema = load_package_settings_schema(manifest)

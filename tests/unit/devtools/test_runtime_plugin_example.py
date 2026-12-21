@@ -52,7 +52,7 @@ def test_example_manifest_passes_validation_and_declares_security_fields():
     assert manifest.kind == "third-party"
     assert manifest.version == "0.1.0"
     assert manifest.host == ">=6.0,<7"
-    assert manifest.sdk_backend == ">=1,<2"
+    assert manifest.sdk_backend == ">=2,<3"
     assert set(manifest.permissions) == {"service.register", "extension.register", "event.subscribe"}
     assert manifest.sandbox.mode == "inprocess"
     assert manifest.sandbox.timeout_ms == 5000

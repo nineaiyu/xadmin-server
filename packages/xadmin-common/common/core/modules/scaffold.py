@@ -9,8 +9,8 @@
 
 默认写入 ``{app}/xadmin.json`` 的 ``modules`` 字段（schemaVersion 2 第三方清单）：
 清单不存在时生成最小合法清单；已存在时只合并 ``modules`` 字段，保留原清单字段与已有模块
-（同名模块由 ``force`` 决定覆盖或报错）。``{app}/modules.py`` 的 ``MODULES`` 仅由
-:func:`render_modules_source` 兼容旧调用方，发现侧已标记弃用（迁移目标为 ``xadmin.json``）。
+（同名模块由 ``force`` 决定覆盖或报错）。模块声明唯一来源是清单，旧 ``{app}/modules.py``
+不再生成也不被读取。
 
 生成物是普通仓库声明：写入后随 app 安装自动纳入模块清单
 （``python manage.py xadmin module list``），等级决定各发行预设下是否默认开启。
@@ -34,29 +34,6 @@ _MODULE_ENTRY_KEYS = ("id", "name", "level", "routes", "menus", "permissions", "
 
 class ModuleManifestError(ValueError):
     """应用清单（``xadmin.json``）读取 / 结构 / 同名冲突错误。"""
-
-
-_TEMPLATE = '''#!/usr/bin/env python
-# -*- coding:utf-8 -*-
-"""{app_title} 的功能模块声明。
-
-随 app 安装自动纳入模块清单（`python manage.py xadmin module list`）；等级决定各发行预设下
-是否默认开启：core（不可裁）/ standard（默认开）/ optional（按需开）。
-
-路由前缀未写 `routes` 时按本 app 的 `config.py::URLPATTERNS` 自动推导
-（单一事实源，见 common/core/modules/routes.py）；显式声明可覆盖。
-"""
-
-from common.core.modules import ModuleSpec
-
-MODULES = (
-    ModuleSpec(
-        id="{module_id}",
-        label="{label}",
-        level="{level}",
-{extra}    ),
-)
-'''
 
 
 def module_id_conflict(module_id: str) -> bool:
@@ -169,40 +146,3 @@ def merge_module_into_payload(
 def dump_manifest_json(payload: Mapping[str, Any]) -> str:
     """清单数据 → ``xadmin.json`` 文本（2 空格缩进 + 末尾换行，与仓内清单一致）。"""
     return json.dumps(dict(payload), ensure_ascii=False, indent=2) + "\n"
-
-
-def _render_tuple(items: Any) -> str:
-    """元组字面量（双引号，与 ruff format 的 quote-style=double 对齐，生成物即过 format）。"""
-    body = ", ".join(json.dumps(str(item), ensure_ascii=False) for item in items)
-    return f"({body},)" if len(tuple(items)) == 1 else f"({body})"
-
-
-def render_modules_source(
-    *,
-    app_title: str,
-    module_id: str,
-    label: str,
-    level: str,
-    menus: tuple[Any, ...] = (),
-    routes: tuple[Any, ...] = (),
-    permissions: tuple[Any, ...] = (),
-) -> str:
-    """渲染 legacy ``{app}/modules.py`` 源码（兼容旧调用方；新声明请写 ``xadmin.json``）。
-
-    口径与 ``generate_module`` 历史产物一致：仅声明非空项，生成物需一次通过
-    ``ruff check`` + ``ruff format --check``。
-    """
-    extra_lines = []
-    if menus:
-        extra_lines.append(f"        menus={_render_tuple(menus)},")
-    if routes:
-        extra_lines.append(f"        routes={_render_tuple(routes)},")
-    if permissions:
-        extra_lines.append(f"        permissions={_render_tuple(permissions)},")
-    return _TEMPLATE.format(
-        app_title=app_title,
-        module_id=module_id,
-        label=label,
-        level=level,
-        extra="\n".join(extra_lines) + "\n" if extra_lines else "",
-    )

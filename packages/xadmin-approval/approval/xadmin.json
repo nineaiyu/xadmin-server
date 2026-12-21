@@ -7,7 +7,7 @@
   "description": "审批流引擎（定义/版本/实例/节点任务/委托/规则）",
   "host": ">=6.0,<7",
   "sdk": {
-    "backend": ">=1,<2",
+    "backend": ">=2,<3",
     "frontend": "^1"
   },
   "requires": [],

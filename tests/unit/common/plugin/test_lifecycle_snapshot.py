@@ -6,7 +6,6 @@ import tempfile
 
 import pytest
 
-from common.core.capability import get_capability, reset_capabilities
 from common.core.events import reset_event_handlers
 from common.core.plugin.container import reset_container
 from common.core.plugin.extension_points import reset_extension_points
@@ -28,6 +27,7 @@ from common.core.plugin.sandbox import reset_sandbox_manager
 from tests.unit.common.plugin._runtime_plugin_fixtures import (
     DEFAULT_CAPABILITY,
     DEFAULT_PERMISSIONS,
+    probe_provider,
     write_manifest,
     write_plugin,
     write_plugin_source,
@@ -47,7 +47,6 @@ def _clean_globals():
     reset_container()
     reset_extension_points()
     reset_event_handlers()
-    reset_capabilities()
     reset_permission_audit_hooks()
     reset_sandbox_manager()
     reset_plugin_manager()
@@ -56,7 +55,6 @@ def _clean_globals():
     reset_container()
     reset_extension_points()
     reset_event_handlers()
-    reset_capabilities()
     reset_permission_audit_hooks()
     reset_sandbox_manager()
     reset_plugin_manager()
@@ -128,7 +126,7 @@ def _helper_plugin_source(import_line: str, *, raise_in: str = "") -> str:
         f"CAPABILITY = {DEFAULT_CAPABILITY!r}\n\n\n"
         "def register(ctx):\n"
         f"{body}"
-        "    ctx.provide_capability(CAPABILITY, lambda: VALUE, replace=True)\n"
+        "    ctx.register_extension('core.data.export_formatter', CAPABILITY, lambda *args, **kwargs: VALUE, replace=True)\n"
     )
 
 
@@ -169,7 +167,7 @@ def test_reload_rollback_uses_snapshot_helpers_when_disk_helper_damaged(tmp_path
     manager = PluginRuntimeManager()
     manager.register(root)
     manager.enable(package_id)
-    assert get_capability(DEFAULT_CAPABILITY)() == "v1"
+    assert probe_provider()() == "v1"
 
     # 新版本不依赖 helper（保证暂存成功），回调失败触发回滚；同时把磁盘 helper 改坏或删除
     write_plugin_source(
@@ -186,7 +184,7 @@ def test_reload_rollback_uses_snapshot_helpers_when_disk_helper_damaged(tmp_path
     status = manager.get(package_id)
     assert status.state is PluginState.ENABLED
     assert "new boom" in status.last_error
-    assert get_capability(DEFAULT_CAPABILITY)() == "v1"
+    assert probe_provider()() == "v1"
     assert status.module_name in sys.modules
     runtime_names = [name for name in sys.modules if name.startswith("_xadmin_runtime_plugin_snap_helper_")]
     assert runtime_names
@@ -197,7 +195,7 @@ def test_reload_rollback_uses_snapshot_helpers_when_disk_helper_damaged(tmp_path
     write_plugin_source(root, _helper_plugin_source(import_line), rel="plugin.py")
     reloaded = manager.reload(package_id)
     assert reloaded.state is PluginState.ENABLED
-    assert get_capability(DEFAULT_CAPABILITY)() == "v2"
+    assert probe_provider()() == "v2"
     assert reloaded.last_error == ""
 
 
@@ -211,7 +209,7 @@ def test_helper_update_rolls_back_old_helper_behavior_then_recovers(tmp_path):
     manager = PluginRuntimeManager()
     manager.register(root)
     manager.enable(package_id)
-    assert get_capability(DEFAULT_CAPABILITY)() == "v1"
+    assert probe_provider()() == "v1"
 
     # 磁盘 helper 升到 v2 且新入口回调失败：回滚必须恢复旧 helper 逻辑（v1）
     helper.write_text("VALUE = 'v2'\n", encoding="utf-8")
@@ -220,13 +218,13 @@ def test_helper_update_rolls_back_old_helper_behavior_then_recovers(tmp_path):
         manager.reload(package_id)
     status = manager.get(package_id)
     assert status.state is PluginState.ENABLED
-    assert get_capability(DEFAULT_CAPABILITY)() == "v1"
+    assert probe_provider()() == "v1"
 
     # 修复入口后切到 v2（使用磁盘新 helper）
     write_plugin_source(root, _helper_plugin_source("from .helper import VALUE"), rel="plugin.py")
     reloaded = manager.reload(package_id)
     assert reloaded.state is PluginState.ENABLED
-    assert get_capability(DEFAULT_CAPABILITY)() == "v2"
+    assert probe_provider()() == "v2"
 
 
 def test_snapshot_temp_dirs_are_replaced_and_cleaned(tmp_path, monkeypatch):
@@ -251,7 +249,7 @@ def test_snapshot_temp_dirs_are_replaced_and_cleaned(tmp_path, monkeypatch):
         dirs = [item for item in snapshot_root.iterdir() if item.is_dir()]
         assert len(dirs) == 1
         assert dirs[0].name.startswith(SNAPSHOT_DIR_PREFIX)
-        assert get_capability(DEFAULT_CAPABILITY)() == "v1"
+        assert probe_provider()() == "v1"
 
     write_plugin_source(root, _helper_plugin_source("from .helper import VALUE"), rel="plugin.py")
     assert manager.reload(package_id).state is PluginState.ENABLED

@@ -7,13 +7,6 @@ from pathlib import Path
 
 import pytest
 
-from common.core.capability import (
-    get_capability,
-    get_capability_record,
-    register_capability,
-    reset_capabilities,
-    unregister_capability,
-)
 from common.core.events import (
     DomainEvent,
     dispatch_event,
@@ -34,7 +27,6 @@ from common.core.plugin.extension_points import (
     reset_extension_points,
 )
 from common.core.plugin.permissions import (
-    CAPABILITY_REGISTER,
     EVENT_PUBLISH,
     EVENT_SUBSCRIBE,
     EXTENSION_REGISTER,
@@ -59,14 +51,12 @@ def _clean_global_state():
     reset_container()
     reset_extension_points()
     reset_event_handlers()
-    reset_capabilities()
     reset_permission_audit_hooks()
     reset_sandbox_manager()
     yield
     reset_container()
     reset_extension_points()
     reset_event_handlers()
-    reset_capabilities()
     reset_permission_audit_hooks()
     reset_sandbox_manager()
 
@@ -95,7 +85,6 @@ ALL_PERMISSIONS = (
     EXTENSION_REGISTER,
     EVENT_SUBSCRIBE,
     EVENT_PUBLISH,
-    CAPABILITY_REGISTER,
     SANDBOX_SPAWN,
 )
 
@@ -169,7 +158,6 @@ class TestPermissionEnforcement:
             lambda: context.register_extension(LIFECYCLE_HOOK_POINT, "acme.bad", lambda payload: None),
             lambda: context.define_extension_point("acme.ctx.point"),
             lambda: context.on_event("acme.ctx.event", lambda event: None),
-            lambda: context.provide_capability("acme.ctx.cap", lambda: 1),
             lambda: context.emit_event("acme.ctx.event", {"value": 1}),
             lambda: context.register_lifecycle_hook(lambda payload: None),
             lambda: context.execute_remote(f"{TARGET_MODULE}:echo", {"a": 1}),
@@ -186,7 +174,6 @@ class TestPermissionEnforcement:
             EXTENSION_REGISTER,
             EXTENSION_REGISTER,
             EVENT_SUBSCRIBE,
-            CAPABILITY_REGISTER,
             EVENT_PUBLISH,
             EXTENSION_REGISTER,
             SANDBOX_SPAWN,
@@ -195,7 +182,6 @@ class TestPermissionEnforcement:
         assert get_extension_registry().list_contributions(LIFECYCLE_HOOK_POINT) == []
         assert get_extension_registry().get("acme.ctx.point") is None
         assert list_event_handlers("acme.ctx.event") == ()
-        assert get_capability("acme.ctx.cap") is None
 
     def test_nested_security_scope_is_restored_after_success_and_failure(self):
         outer = PluginSecurityContext(package_id="outer", permissions=frozenset({"data.read"}))
@@ -248,13 +234,6 @@ class TestRegistrationAndCleanup:
         assert event.source == "acme_crm"
         assert event.version == "1"
 
-        provider = lambda: "capability"  # noqa: E731
-        assert context.provide_capability("acme.ctx.cap", provider) is provider
-        record = get_capability_record("acme.ctx.cap")
-        assert record is not None
-        assert record.provider is provider
-        assert record.package == "acme_crm"
-
         hook_payloads = []
         hook_id = context.register_lifecycle_hook(lambda payload: hook_payloads.append(payload), priority=1)
         second_id = context.register_lifecycle_hook(lambda payload: hook_payloads.append(payload))
@@ -271,7 +250,6 @@ class TestRegistrationAndCleanup:
             "extensions": 1,
             "extension_points": 1,
             "events": 1,
-            "capabilities": 1,
             "lifecycle_hooks": 2,
             "routes": 0,
         }
@@ -282,8 +260,6 @@ class TestRegistrationAndCleanup:
         assert context.extensions.get("acme.ctx.hook") is None
         assert context.extensions.get("acme.ctx.hook", "acme.ctx.contrib") is None
         assert list_event_handlers("acme.ctx.event") == ()
-        assert get_capability("acme.ctx.cap") is None
-        assert get_capability_record("acme.ctx.cap") is None
         assert all(item.package != "acme_crm" for item in context.extensions.list_contributions(LIFECYCLE_HOOK_POINT))
         assert context.cleanup() == []
 
@@ -305,12 +281,16 @@ class TestRegistrationAndCleanup:
         assert context.resolve_service("plus_one") == 3
 
     def test_with_statement_cleans_up(self):
-        context = create_plugin_context(_manifest(permissions=(CAPABILITY_REGISTER,)))
+        context = create_plugin_context(_manifest(permissions=(EXTENSION_REGISTER,)))
         with context as entered:
             assert entered is context
-            context.provide_capability("acme.ctx.ctxcap", lambda: 1)
-            assert get_capability("acme.ctx.ctxcap") is not None
-        assert get_capability("acme.ctx.ctxcap") is None
+            context.register_extension(
+                LIFECYCLE_HOOK_POINT,
+                "acme.ctx.ctxcap",
+                lambda *args, **kwargs: None,
+            )
+            assert get_extension_registry().get(LIFECYCLE_HOOK_POINT, "acme.ctx.ctxcap") is not None
+        assert get_extension_registry().get(LIFECYCLE_HOOK_POINT, "acme.ctx.ctxcap") is None
 
     def test_cleanup_is_idempotent_when_externally_unregistered(self):
         registry = get_extension_registry()
@@ -320,11 +300,9 @@ class TestRegistrationAndCleanup:
         context.provide_service("svc", lambda: 1)
         context.register_extension("acme.ctx.custom", "acme.ctx.cid", lambda: "x")
         context.on_event("acme.ctx.event", handler)
-        context.provide_capability("acme.ctx.cap", lambda: 1)
 
         registry.unregister("acme.ctx.custom", "acme.ctx.cid")
         unregister_event_handler("acme.ctx.event", handler)
-        unregister_capability("acme.ctx.cap")
         context.container.clear()
 
         assert context.cleanup() == []
@@ -332,33 +310,6 @@ class TestRegistrationAndCleanup:
         assert registry.get("acme.ctx.custom", "acme.ctx.cid") is None
         assert registry.get("acme.ctx.custom") is not None
         registry.reset_point("acme.ctx.custom")
-
-    def test_replaced_capability_is_restored_on_cleanup(self):
-        base = lambda: "base"  # noqa: E731
-        register_capability("acme.ctx.cap", base, version="2", package="host_pkg", metadata={"origin": "host"})
-        context = create_plugin_context(_manifest(permissions=(CAPABILITY_REGISTER,)))
-        replacement = lambda: "plugin"  # noqa: E731
-        context.provide_capability("acme.ctx.cap", replacement, replace=True)
-        assert get_capability("acme.ctx.cap") is replacement
-        assert context.cleanup() == []
-        restored = get_capability_record("acme.ctx.cap")
-        assert restored is not None
-        assert restored.provider is base
-        assert restored.version == "2"
-        assert restored.package == "host_pkg"
-        assert restored.metadata == {"origin": "host"}
-        context.cleanup()
-        assert get_capability("acme.ctx.cap") is base
-
-    def test_duplicate_capability_without_replace_keeps_existing(self):
-        base = lambda: "base"  # noqa: E731
-        register_capability("acme.ctx.cap", base)
-        context = create_plugin_context(_manifest(permissions=(CAPABILITY_REGISTER,)))
-        with pytest.raises(ValueError, match="already registered"):
-            context.provide_capability("acme.ctx.cap", lambda: "other")
-        assert get_capability("acme.ctx.cap") is base
-        assert context.cleanup() == []
-        assert get_capability("acme.ctx.cap") is base
 
     def test_defining_point_restores_previous_definition(self):
         registry = get_extension_registry()

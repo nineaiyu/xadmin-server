@@ -84,7 +84,7 @@ token/userid 缓存按凭据摘要隔离（改密换 key）。SDK 收口 `integr
 
 `register_channel` / `register_channel_spec` 支持内置 `BACKEND` 枚举 code 与符合
 `PLUGIN_CHANNEL_CODE_RE`（`^[a-z][a-z0-9_]*$`）的非枚举自定义 code（不扩 `BACKEND` 枚举，冲突 /
-重复 fail-fast，非法 code 抛 `ValueError`）；自定义渠道经 `notifications.channel.<code>` 能力登记，
+重复 fail-fast，非法 code 抛 `ValueError`）；自定义渠道以宿主托管贡献（`xadmin.host.notifications.channel.runtime.<code>`）登记到标准扩展点 `core.notification.channel`，
 `resolve_backend` / `all_backend_codes` / `html_message_backends` / 报表渠道清单均纳入。
 **运行期 provider**：`register_channel(spec, provider=...)` 或 `register_channel_provider(code, provider)`
 （仅非内置且已登记渠道，重复 / 非法 fail-fast；`reset_channel_specs()` 同步清理）提供

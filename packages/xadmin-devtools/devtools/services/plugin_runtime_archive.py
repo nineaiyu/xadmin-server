@@ -16,7 +16,7 @@ import tempfile
 from collections.abc import Mapping
 from contextlib import ExitStack
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from common.core.package import Problem
 from common.core.plugin.lifecycle import PluginState
@@ -34,6 +34,7 @@ from devtools.services.plugin_runtime_control import (
     control_plane_lock,
     control_plane_problem,
 )
+from devtools.services.plugin_runtime_host_contract import RuntimeHostContract
 from devtools.services.plugin_runtime_lease import archive_install_file_lock
 from devtools.services.plugin_runtime_store import problem_dict, read_state_for, safe_problem, write_state_for
 
@@ -77,9 +78,6 @@ from .plugin_runtime_frontend_install import (
     install_archive_frontend,
     prepare_archive_frontend,
 )
-
-if TYPE_CHECKING:
-    from common.core.plugin.lifecycle import PluginRuntimeManager
 
 logger = get_logger(__name__)
 
@@ -281,24 +279,8 @@ def install_archive_files(
                 _cleanup_dir(frontend.temp_dir)
 
 
-class RuntimeArchiveMixin:
-    """归档安装 / 升级（宿主 mixin：落盘到运行时根并保留启用状态、触发同步 / 重载）。"""
-
-    _lock: Any
-    _root: Path
-    _manager: PluginRuntimeManager
-    _sync_problems: list[Problem]
-    _order: tuple[str, ...]
-    state_backend: str
-
-    if TYPE_CHECKING:
-        _force_integrity_promote: set[str]
-        _activation_checked: dict[str, int]
-        _activated_ids: set[str]
-
-        def sync(self, *, actor: Any = None) -> dict[str, Any]: ...
-
-        def _list_plugins_locked(self) -> list[dict[str, Any]]: ...
+class RuntimeArchiveMixin(RuntimeHostContract):
+    """归档安装 / 升级（共享宿主显式状态：落盘到运行时根并保留启用状态、触发同步 / 重载）。"""
 
     def _archive_payload_locked(
         self,
@@ -334,7 +316,7 @@ class RuntimeArchiveMixin:
             "plugin": plugin,
             "error": error or plugin_error or (problem.message if problem is not None else ""),
             "problems": problems,
-            "order": list(self._order),
+            "order": list(self.state.order),
             "plugins": plugins,
         }
 
@@ -346,13 +328,13 @@ class RuntimeArchiveMixin:
         new_version: str,
         actor: Any = None,
     ) -> Problem | None:
-        status = self._manager.get(package_id)
+        status = self.state.manager.get(package_id)
         if status is None or previous_status is None or previous_version != new_version:
             return None
         if status.state is not PluginState.ENABLED:
             return None
         try:
-            self._manager.reload(package_id, **with_actor(actor))
+            self.state.manager.reload(package_id, **with_actor(actor))
         except Exception as exc:  # noqa: BLE001 替换源码后重载失败转问题记录
             return safe_problem(package_id, exc)
         return None
@@ -373,7 +355,7 @@ class RuntimeArchiveMixin:
         action = "upgrade" if upgrade else "install"
         result = install_archive_files(
             archive_path,
-            self._root,
+            self.state.root,
             key_path=key_path,
             overwrite=overwrite,
             trusted_keys=trusted_keys,
@@ -391,12 +373,12 @@ class RuntimeArchiveMixin:
             _record_archive_audit(action, result, payload, actor=actor)
             return payload
         package_id = result.package_id
-        previous_status = self._manager.get(package_id)
+        previous_status = self.state.manager.get(package_id)
         previous_version = result.previous_version or (previous_status.version if previous_status is not None else "")
-        previous_enabled = read_state_for(self._root, self.state_backend)["enabled"]
+        previous_enabled = read_state_for(self.state.root, self.state.state_backend)["enabled"]
         if enable and package_id not in previous_enabled:
             try:
-                write_state_for(self._root, [*previous_enabled, package_id], self.state_backend)
+                write_state_for(self.state.root, [*previous_enabled, package_id], self.state.state_backend)
             except Exception as exc:  # noqa: BLE001 状态写入失败统一转 XADM-PKG-409
                 problem = Problem(code="XADM-PKG-409", message=f"写入状态失败：{exc}", package=package_id)
                 payload = self._archive_payload_locked(action, result, problem=problem, ok=False)
@@ -405,13 +387,13 @@ class RuntimeArchiveMixin:
         version_changed = bool(previous_version) and result.version != previous_version
         if version_changed and (upgrade or overwrite):
             bump_control_generation(package_id)
-            self._activation_checked.pop(package_id, None)
-            self._activated_ids.discard(package_id)
-        self._force_integrity_promote.add(package_id)
+            self.state.activation_checked.pop(package_id, None)
+            self.state.activated_ids.discard(package_id)
+        self.state.force_integrity_promote.add(package_id)
         try:
             payload = self.sync(actor=actor)
         finally:
-            self._force_integrity_promote.discard(package_id)
+            self.state.force_integrity_promote.discard(package_id)
         reload_error = self._refresh_after_replace_locked(
             package_id, previous_status, previous_version, result.version, actor=actor
         )
@@ -419,7 +401,7 @@ class RuntimeArchiveMixin:
         failed = reload_error is not None or plugin is None or bool(plugin["error"])
         if failed and enable and package_id not in previous_enabled:
             try:
-                write_state_for(self._root, previous_enabled, self.state_backend)
+                write_state_for(self.state.root, previous_enabled, self.state.state_backend)
             except Exception:  # noqa: BLE001 回滚状态失败仅忽略
                 pass
             try:
@@ -427,7 +409,7 @@ class RuntimeArchiveMixin:
             except Exception:  # noqa: BLE001 回滚后的状态对账失败仅记录
                 pass
         if reload_error is not None:
-            self._sync_problems.append(reload_error)
+            self.state.sync_problems.append(reload_error)
             if plugin is not None:
                 plugin["error"] = "; ".join(filter(None, [plugin["error"], reload_error.message]))
         payload = self._archive_payload_locked(
@@ -454,7 +436,7 @@ class RuntimeArchiveMixin:
     ) -> dict[str, Any]:
         """校验并安装 ``.xadminpkg`` 到 ``<root>/<package_id>/``；``enable=True`` 时同时启用。"""
 
-        with self._lock:
+        with self.state.lock:
             key = Path(key_path) if key_path else None
             return self._install_archive_locked(
                 Path(archive_path),
@@ -481,7 +463,7 @@ class RuntimeArchiveMixin:
     ) -> dict[str, Any]:
         """升级归档：覆盖落盘并保留原启用状态，触发管理器热更新 / 重载。"""
 
-        with self._lock:
+        with self.state.lock:
             key = Path(key_path) if key_path else None
             return self._install_archive_locked(
                 Path(archive_path),

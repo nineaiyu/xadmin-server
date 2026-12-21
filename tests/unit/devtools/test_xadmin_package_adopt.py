@@ -147,7 +147,7 @@ def test_adopt_preview_builds_manifest_without_writing(tmp_path):
     assert manifest["version"] == "1.0.0"
     assert manifest["kind"] == "third-party"
     assert manifest["host"] == _expected_host()
-    assert manifest["sdk"] == {"backend": ">=1,<2", "frontend": "^1"}
+    assert manifest["sdk"] == {"backend": ">=2,<3", "frontend": "^1"}
     assert manifest["backend"]["apps"] == ["my_demo"]
     assert manifest["seeds"] == ["seeds"]
     assert manifest["frontend"]["extensions"] == ""
@@ -372,7 +372,7 @@ def test_migrate_plugin_maps_v1_fields_and_keeps_source(tmp_path):
     assert manifest["description"] == "v1 示例插件"
     assert manifest["kind"] == "third-party"
     assert manifest["host"] == _expected_host()
-    assert manifest["sdk"] == {"backend": ">=1,<2", "frontend": "^1"}
+    assert manifest["sdk"] == {"backend": ">=2,<3", "frontend": "^1"}
     assert manifest["backend"] == {
         "apps": ["acme_demo"],
         "settingsSchema": "",
@@ -450,7 +450,7 @@ def test_migrate_plugin_supports_list_contracts_and_string_frontend(tmp_path):
         "name": "Widget Demo",
         "version": "1.0.0",
         "host": _expected_host(),
-        "sdk": ">=1,<2",
+        "sdk": ">=2,<3",
         "backend": {"apps": ["widget_demo"], "settingsSchema": ""},
         "frontend": "widget-demo",
         "contracts": ["Menu"],
@@ -469,7 +469,7 @@ def test_migrate_plugin_supports_list_contracts_and_string_frontend(tmp_path):
         "provides": [{"name": "Menu", "version": "1"}],
         "requires": [],
     }
-    assert manifest["sdk"] == {"backend": ">=1,<2", "frontend": "^1"}
+    assert manifest["sdk"] == {"backend": ">=2,<3", "frontend": "^1"}
     assert manifest["host"] == _expected_host()
     assert payload["diff"]["contracts"] == "contracts.provides"
     assert payload["diff"]["backend"] == "backend"

@@ -2,11 +2,11 @@
 # -*- coding:utf-8 -*-
 """统一扩展门面（ExtensionHub）.
 
-业务消费点与插件注册面统一经本门面访问扩展点注册表与能力注册表：
+业务消费点与插件注册面统一经本门面访问扩展点注册表：
 
 - 扩展点调用（``call`` / ``call_first`` / ``chain``）统一透传 ``context`` 与 ``executor``
   （沙箱执行器），异常隔离语义与注册表一致；
-- 注册 / 卸载、能力登记 / 查询收敛到同一入口，便于测试注入自定义注册表；
+- 注册 / 卸载与扩展点调用收敛到同一入口，便于测试注入自定义注册表；
 - ``get_extension_hub()`` 提供线程安全的进程级单例（懒创建，导入期不加载业务模型）。
 """
 
@@ -15,8 +15,6 @@ import threading
 from collections.abc import Callable, Mapping
 from typing import Any
 
-from common.core.capability import get_capability as _get_capability
-from common.core.capability import register_capability as _register_capability
 from common.core.plugin.extension_point_models import _accepts_context
 from common.core.plugin.extension_points import (
     ExtensionCallReport,
@@ -34,9 +32,9 @@ logger = get_logger(__name__)
 _SANDBOX_KEY_PREFIX = "extension."
 #: 慢调用告警阈值（毫秒）
 _SLOW_CALL_WARN_MS = 1000.0
-#: ``metadata["execution"]`` 中不参与沙箱策略构造的键（小写）
-_EXECUTION_NON_POLICY_KEYS = frozenset({"executor", "breakerscope", "fallback"})
-#: ``metadata["execution"]`` 策略键归一（小写 → ``SandboxPolicy.from_mapping`` 可识别键）
+#: ``metadata["execution"]`` 中不参与沙箱策略构造的键（标准点输出 snake_case；兼容 camel 输入）
+_EXECUTION_NON_POLICY_KEYS = frozenset({"executor", "breakerscope", "breaker_scope", "fallback"})
+#: ``metadata["execution"]`` 策略键归一（小写 camel/snake 输入 → ``SandboxPolicy.from_mapping`` 可识别键）
 _EXECUTION_POLICY_KEYS = {
     "mode": "mode",
     "timeoutms": "timeoutMs",
@@ -89,7 +87,7 @@ def is_point_disabled(point_id: Any) -> bool:
 
 
 class ExtensionHub:
-    """扩展点与能力的统一调用门面（默认绑定进程级扩展点注册表）。"""
+    """扩展点的统一调用门面（默认绑定进程级扩展点注册表）。"""
 
     def __init__(self, registry: ExtensionPointRegistry | None = None, sandbox_manager: Any = _UNSET) -> None:
         self._registry = registry if registry is not None else get_extension_registry()
@@ -314,30 +312,6 @@ class ExtensionHub:
         if removed:
             self._discard_execution_state(point_id, contribution_id)
         return removed
-
-    def provide_capability(
-        self,
-        name: str,
-        provider: Any,
-        *,
-        version: str = "1",
-        package: str = "",
-        replace: bool = False,
-        metadata: Mapping[str, Any] | None = None,
-    ) -> Any:
-        """登记统一能力（转调 ``common.core.capability``），返回 ``provider``。"""
-        return _register_capability(
-            name,
-            provider,
-            version=version,
-            package=package,
-            replace=replace,
-            metadata=metadata,
-        )
-
-    def get_capability(self, name: str, default: Any = None) -> Any:
-        """按名取统一能力提供方；未登记返回 ``default``。"""
-        return _get_capability(name, default=default)
 
     def describe(self, point_id: Any = None) -> dict[str, Any]:
         """扩展点描述（不传 ``point_id`` 时返回全部点的摘要）。"""

@@ -33,10 +33,11 @@
   `sandbox.mode="inprocess"`），不授予执行信任，运行时仍须上述管理员授权。
 - **启动安全摘要**：`security_posture_summary()` 返回 `strict` / `strict_reason` / `signature_policy` /
   `worker_isolation`（实测 `effective`）/ `isolation {configured,effective,available}` / `inprocess_opt_in`
-  （管理员已授权包 id 列表）（`plugin_trust_policy.py`）；`worker_isolation_status()` 通过 `bwrap_available()`
-  实测：`shutil.which("bwrap")` 命中后再以与 worker 相同的挂载参数 + `/bin/true` 探测（5s 超时，按 bwrap 路径
-  缓存）；`configured` 取 `wrapper|auto|bwrap|off`，`effective` 取 `wrapper|bwrap|none`，有二进制但
-  userns / 挂载 `/proc` 被拒时 `available=false`、`effective=none`。
+  （管理员已授权包 id 列表）（`plugin_trust_policy.py`）；`worker_isolation_status()` 实测 bwrap 与 wrapper：
+  `shutil.which("bwrap")` 命中后以与 worker 相同挂载参数 + `/bin/true` 探测（5s 超时，按 bwrap 路径缓存）；
+  配置的 `XADMIN_PLUGIN_WORKER_WRAPPER` 同样拼 argv 跑 `/bin/true` 实测，失败回退并记 `probed=false` / `probe_error`；
+  `configured` 取 `wrapper|auto|bwrap|off`，`effective` 取 `wrapper|bwrap|none`，二进制存在但 userns / 挂载 `/proc`
+  被拒时 `available=false`、`effective=none`。
   启动日志在严格模式关闭且非 pytest 时输出告警，提示生产环境设置 `XADMIN_PLUGIN_STRICT_SECURITY=1` 并关闭 `DEBUG`。
 - **启动期清单严格开关（勿与严格安全模式混淆）**：`XADMIN_PLUGIN_STRICT=1`（`true` / `yes` / `on`）
   只作用于启动期清单自检 `validate_installed_packages()`：存在坏清单或校验问题时抛
@@ -99,10 +100,11 @@
 
 ## 三、Worker 隔离（`sandbox.mode="subprocess"`）
 
-实现位于 `lifecycle_worker_env.py`；持久 worker 与一次性 `SubprocessSandbox` 共用同一最小环境、`_HostImportBlocker`
-与 wrapper / bwrap 选择，`inprocess` 不是安全沙箱。**宿主导入边界（动态收集）**：不再只靠静态 16 个顶层名单——
-父进程从 Django app registry 收集已装宿主 app 的顶层模块名与目录（跳过 venv / site-packages 内第三方已装应用，避免误伤
-`tests`），补充 `common` 包目录与当前 Django 配置目录（跳过 tests 配置档；仅传模块名 / 目录，不读不传任何配置值或密钥）。
+实现位于 `lifecycle_worker_env.py`；持久 worker 与一次性 `SubprocessSandbox` 共用同一最小环境、`host_import_boundary.py`
+与 wrapper / bwrap 选择，`inprocess` 不是安全沙箱。**宿主导入边界单一来源**：`ALWAYS_BLOCKED_MODULES`（`common` / `server`
+2 项按名拦截）+ `HOST_APP_MODULES`（17 个宿主 app 顶层名按 `PathFinder` 来源路径判定，site-packages 同名第三方库放行）；
+Django app registry 动态发现的额外宿主 app 顶层名与目录叠加（跳过 venv / site-packages 与 tests 配置，仅传名 / 目录，
+不读不传配置值或密钥）。
 
 - **环境白名单**：只透传 `PATH` / `LANG` / `LC_ALL` / `LC_CTYPE` / `TZ` / `TMPDIR`，固定
   `PYTHONIOENCODING` / `PYTHONDONTWRITEBYTECODE` / `PYTHONUNBUFFERED`，不继承宿主 `os.environ` 与 `PYTHONPATH`。
@@ -141,9 +143,9 @@
   传给一次性 worker，写入在 `extra_env` 之后防覆盖，worker 执行目标前从 `os.environ` 移除。
   `_HostImportBlocker` 同时拦截静态 + 动态顶层名，并用 `importlib.machinery.PathFinder.find_spec` 探测来源路径：
   origin / 包目录落在被禁宿主根（排除插件 `module_root`、Python 运行时 / venv / site-packages）即抛 `ImportError`；
-  `tests.*` 测试目标、stdlib、venv 第三方库、插件自带模块保持可用。`SubprocessSandbox.execute(..., trusted_host_imports=False)`
-  提供显式受信开关（经请求字段 `trustedHostImports` 让 worker 跳过拦截；默认关闭，`PluginContext.execute_remote`
-  不暴露）。无 Django / 未就绪的独立脚本仅使用静态名单 + `common` 根；本质仍是 Python 导入拦截（恶意目标可篡改
+  `tests.*` 测试目标、stdlib、venv 第三方库、插件自带模块保持可用。无受信导入逃生口（`trusted_host_imports` /
+  `trustedHostImports` 已删除，`PluginContext.execute_remote` 不暴露）；无 Django / 未就绪的独立脚本仅用 `ALWAYS_BLOCKED_MODULES`
+  + `common` 根；本质仍是 Python 导入拦截（恶意目标可篡改
   `sys.meta_path` 绕过，OS 边界仍依赖 bwrap / 容器），且仅拦截 import、不阻止进程读文件系统（文件系统限制靠 bwrap）。
   清单 `sandbox` 六项数值有上限（`timeoutMs ≤ 300000`、`maxConcurrency ≤ 64`、`circuitBreakerThreshold ≤ 100`、
   `resetMs ≤ 3600000`、`memoryMb ≤ 4096`、`cpuSeconds ≤ 3600`，超界 `XADM-PKG-102`），`InProcessSandbox`
@@ -153,8 +155,8 @@
   仍受超时与异常归一化约束；`_ConcurrencyGate` 只淘汰 `active == 0` 的空闲桶（在途不误驱逐）；
   `SubprocessSandbox.discard(key_or_prefix, prefix=None)` 与 `SandboxManager.discard` 统一判定一次精确 / 前缀语义
   （避免共享熔断器二次清理误删前缀兄弟键）。
-- **其余边界**：`rlimit`（`memoryMb` → `RLIMIT_AS`、`cpuSeconds` → `RLIMIT_CPU`）为 POSIX best-effort，
-  默认 256 MB / 300 秒；无 seccomp；bwrap 需要系统安装 `bwrap` 且允许 user namespace / 特权；
+- **其余边界**：`rlimit` 为 POSIX best-effort——持久 worker 仅 `memoryMb > 0` 施加 `RLIMIT_AS`，**不施加累计 `RLIMIT_CPU`**；
+  一次性 `SubprocessSandbox` 按 `memoryMb` / `cpuSeconds` 施加 `RLIMIT_AS` / `RLIMIT_CPU`；`0` 不设限。无 seccomp；bwrap 需要系统安装 `bwrap` 且允许 user namespace / 特权；
   不信任代码生产环境仍建议容器隔离。完整挂载细节与实测边界见
   [plugin-limitations-and-roadmap.md](../guide/plugin-limitations-and-roadmap.md) §1.2 / §1.14。
 
@@ -247,8 +249,8 @@
   `RuntimeRouteError`。
 - **异常不穿透**：扩展点 `call` / `call_first` / `chain` 对 `BaseException`（含 `SystemExit`）按原有
   `error_policy` 隔离并记录 `ExtensionFailure`；生命周期回调中的 `BaseException` 由沙箱归一化。
-- **按点声明**：9 个标准点全部在 `standard_points.py` 的 `metadata.execution` 声明
-  `executor` / `timeoutMs` / `maxConcurrency` / `circuitBreaker` / `breakerScope="contribution"`：
+- **按点声明**：9 个标准点全部在 `standard_points.py` 的 `metadata.execution` 声明 snake_case 策略
+  `executor` / `timeout_ms` / `max_concurrency` / `circuit_breaker_threshold` / `breaker_scope="contribution"`（Hub 兼容 camel 输入）：
   - `core.lifecycle.hook` 5000ms / 4 并发；`core.auth.policy` 1000ms / 8；`core.search.provider` 800ms / 4；
     `core.data.export_formatter` 60000ms / 2；`core.notification.channel` 10000ms / 4；
     `core.ai.action` 30000ms / 4；`core.approval.biz_renderer` 3000ms / 4；`core.menu.provider` 3000ms / 4；

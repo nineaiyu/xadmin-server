@@ -14,8 +14,8 @@
 清单不存在则生成最小合法清单；已存在则只合并 ``modules``，保留原清单字段与已有模块
 （同名模块条目需 ``--force`` 覆盖）。随 app 安装自动纳入
 ``python manage.py xadmin module list`` 清单与 config.yml 裁剪体系，无需改动本项目源码。
-只写目标 app 自己的文件，不修改 core 的任何代码。``{app}/modules.py`` 仅作 legacy
-兼容读取（首次发现会告警一次），本命令不再生成。
+只写目标 app 自己的文件，不修改 core 的任何代码。模块声明唯一来源是
+``{app}/xadmin.json`` 的 ``modules``（旧 ``{app}/modules.py`` 不再读取）。
 
 ``--with-seeds`` 一并生成种子四件套骨架（manifest/menu/menumeta/空字段容器）
 与 ``ai_declarations.py`` 骨架；``--sync`` 串联既有命令闭环：
@@ -48,7 +48,7 @@ from system.services.module_scaffold import render_seed_skeleton
 
 
 class Command(BaseCommand):
-    # argparse 的 help 必须是 str（惰性翻译对象会抛 TypeError，详见 modules.py 注释）
+    # argparse 的 help 必须是 str（惰性翻译对象会抛 TypeError，详见 common/core/modules 包注释）
     help = "Scaffold a functional module declaration for an installed app"
 
     def add_arguments(self, parser: Any) -> None:
@@ -126,14 +126,6 @@ class Command(BaseCommand):
         else:
             action_text = "追加模块声明" if action == "added" else "覆盖模块声明"
             self.stdout.write(f"已更新：{rel_target}（{action_text}）")
-        legacy_path = os.path.join(app_config.path, "modules.py")
-        if os.path.exists(legacy_path):
-            self.stdout.write(
-                self.style.WARNING(
-                    f"注意：{app_label} 仍存在 legacy modules.py——xadmin.json 优先于 modules.py，"
-                    "请把其中的模块声明迁入 xadmin.json 并删除 modules.py"
-                )
-            )
         if unknown_menus:
             self.stdout.write(
                 self.style.WARNING(

@@ -6,20 +6,12 @@ from __future__ import annotations
 import pytest
 
 import common.contracts as core_contracts
-from common.core.capability import register_capability, reset_capabilities, unregister_capability
 from common.core.package import PackageManifest
 from common.core.plugin.context import create_plugin_context
 from common.core.plugin.extension_points import ExtensionPointError, ExtensionPointRegistry
 from common.core.plugin.route_prefix import RuntimeRouteError, RuntimeRouteTypeError
 from common.core.plugin.routes import RuntimeRouteRegistry
 from common.core.plugin.standard_points import LIFECYCLE_HOOK_POINT
-
-
-@pytest.fixture(autouse=True)
-def _cleanup():
-    reset_capabilities()
-    yield
-    reset_capabilities()
 
 
 def _manifest(package_id="acme_err", *, permissions=()):
@@ -105,24 +97,7 @@ class TestRouteErrorCodes:
         assert metadata_info.value.code == "XADM-PKG-416"
 
 
-class TestCapabilityAndContractMessages:
-    def test_capability_duplicate_message_is_bilingual(self):
-        name = "unit.err.cap"
-        register_capability(name, object())
-        try:
-            with pytest.raises(ValueError, match="already registered") as exc_info:
-                register_capability(name, object())
-        finally:
-            unregister_capability(name)
-        message = str(exc_info.value)
-        assert "已注册" in message and "already registered" in message
-
-    def test_capability_invalid_name_message_is_chinese_with_english_keyword(self):
-        with pytest.raises(ValueError, match="invalid") as exc_info:
-            register_capability("BadName", object())
-        message = str(exc_info.value)
-        assert "不合法" in message and "invalid" in message
-
+class TestContractMessages:
     def test_contract_whitelist_error_message_is_bilingual(self):
         with pytest.raises(ValueError, match="is not declared") as exc_info:
             core_contracts.register_contract("acme.not_declared", object())

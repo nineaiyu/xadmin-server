@@ -14,7 +14,6 @@ from pathlib import Path
 
 import pytest
 
-from common.core.capability import reset_capabilities
 from common.core.events import reset_event_handlers
 from common.core.package import PackageManifest, RuntimeDeclaration, RuntimeSeedDeclaration
 from common.core.plugin.container import reset_container
@@ -56,7 +55,6 @@ def _clean_globals():
         reset_container()
         reset_extension_points()
         reset_event_handlers()
-        reset_capabilities()
         reset_permission_audit_hooks()
         reset_sandbox_manager()
         reset_plugin_manager()

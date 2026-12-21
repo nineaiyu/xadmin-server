@@ -16,7 +16,6 @@ from django.http import HttpResponse
 from django.test import RequestFactory
 from rest_framework.test import force_authenticate
 
-from common.core.capability import reset_capabilities
 from common.core.events import reset_event_handlers
 from common.core.package import PackageManifest, RuntimeDeclaration, SandboxDeclaration
 from common.core.plugin import lifecycle_worker_server
@@ -77,7 +76,6 @@ def _clean_globals():
     reset_container()
     reset_extension_points()
     reset_event_handlers()
-    reset_capabilities()
     reset_permission_audit_hooks()
     reset_sandbox_manager()
     reset_runtime_routes()
@@ -90,7 +88,6 @@ def _clean_globals():
     reset_container()
     reset_extension_points()
     reset_event_handlers()
-    reset_capabilities()
     reset_permission_audit_hooks()
     reset_sandbox_manager()
     reset_runtime_routes()
@@ -277,7 +274,7 @@ def test_host_handler_register_menu_permission_denied():
     handler = build_host_call_handler(record, context)
     response = _host_call(handler, "register_menu", menus=_menu_node())
     assert response["ok"] is False
-    assert response["errorType"] == "PluginPermissionError"
+    assert response["error_type"] == "PluginPermissionError"
     assert "XADM-PKG-410" in response["error"]
     assert "extension.register" in response["error"]
     assert get_extension_hub().call(MENU_PROVIDER_POINT, SimpleNamespace(username="alice")).results == ()
@@ -302,7 +299,7 @@ def test_host_handler_register_menu_invalid_params(params):
     handler = build_host_call_handler(record, context)
     response = build_host_call_response(handler, {"id": 1, "method": "register_menu", "params": params})
     assert response["ok"] is False
-    assert response["errorType"] in {"ValueError", "RuntimeRouteError"}
+    assert response["error_type"] in {"ValueError", "RuntimeRouteError"}
     assert context.registered["extensions"] == 0
 
 
@@ -362,7 +359,7 @@ def test_host_handler_register_route_rejects_non_reserved_prefix():
     handler = build_host_call_handler(record, context)
     response = _host_call(handler, "register_route", pattern=r"^/api/acme/x$", handler="x_view")
     assert response["ok"] is False
-    assert response["errorType"] == "RuntimeRouteError"
+    assert response["error_type"] == "RuntimeRouteError"
     assert "宿主保留前缀" in response["error"]
     assert get_runtime_route_registry().has_routes() is False
 
@@ -372,7 +369,7 @@ def test_host_handler_register_route_permission_denied():
     handler = build_host_call_handler(record, context)
     response = _host_call(handler, "register_route", pattern=r"^/api/acme/x$", handler="x_view")
     assert response["ok"] is False
-    assert response["errorType"] == "PluginPermissionError"
+    assert response["error_type"] == "PluginPermissionError"
     assert "XADM-PKG-410" in response["error"]
     assert "route.register" in response["error"]
     assert get_runtime_route_registry().has_routes() is False
@@ -399,7 +396,7 @@ def test_host_handler_register_route_invalid_params(params):
     handler = build_host_call_handler(record, context)
     response = build_host_call_response(handler, {"id": 1, "method": "register_route", "params": params})
     assert response["ok"] is False
-    assert response["errorType"] in {"ValueError", "RuntimeRouteError", "RuntimeRouteTypeError"}
+    assert response["error_type"] in {"ValueError", "RuntimeRouteError", "RuntimeRouteTypeError"}
     assert get_runtime_route_registry().has_routes() is False
 
 

@@ -7,9 +7,9 @@ from __future__ import annotations
 import os
 from collections.abc import Callable
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
-from common.core.package import PackageManifest, Problem
+from common.core.package import Problem
 from common.utils import get_logger
 from devtools.services.plugin_artifact_store import find_package_artifact_sha
 from devtools.services.plugin_audit import record_plugin_audit
@@ -23,6 +23,7 @@ from devtools.services.plugin_runtime_control import (
     reset_activation,
 )
 from devtools.services.plugin_runtime_history import archive_target, latest_history, prune_history
+from devtools.services.plugin_runtime_host_contract import RuntimeHostContract
 from devtools.services.plugin_runtime_store import (
     BACKEND_DB,
     problem_dict,
@@ -34,39 +35,11 @@ from devtools.services.plugin_runtime_store import (
     write_state,
 )
 
-if TYPE_CHECKING:
-    from common.core.plugin.lifecycle import PluginRuntimeManager
-
-
 logger = get_logger(__name__)
 
 
-class RuntimeOpsMixin:
-    """启用 / 禁用 / 重载 / 回滚（依赖宿主同步与查询方法）。"""
-
-    _lock: Any
-    _root: Path
-    _manager: PluginRuntimeManager
-    _manifests: dict[str, PackageManifest]
-    _order: tuple[str, ...]
-    state_backend: str
-
-    if TYPE_CHECKING:
-
-        def _discover_locked(self) -> list[PackageManifest]: ...
-
-        def sync(self, *, actor: Any = None) -> dict[str, Any]: ...
-
-        def _list_plugins_locked(self) -> list[dict[str, Any]]: ...
-
-        def _plugin_entry_locked(self, package_id: str, enabled_ids: set[str]) -> dict[str, Any]: ...
-
-        def _blocking_problems(self, package_id: str) -> list[Problem]: ...
-
-        def _reload_integrity_problems_locked(self, package_id: str) -> list[Problem]: ...
-
-        @property
-        def order(self) -> tuple[str, ...]: ...
+class RuntimeOpsMixin(RuntimeHostContract):
+    """启用 / 禁用 / 重载 / 回滚（共享宿主显式状态与组合契约）。"""
 
     def _missing_result_locked(self, package_id: str, action: str) -> dict[str, Any]:
         problem = Problem(code="XADM-PKG-301", message=f"未找到运行时插件：{package_id}", package=package_id)
@@ -77,7 +50,7 @@ class RuntimeOpsMixin:
             "plugin": None,
             "error": problem.message,
             "problems": [problem_dict(problem)],
-            "order": list(self._order),
+            "order": list(self.state.order),
             "plugins": self._list_plugins_locked(),
         }
 
@@ -90,7 +63,7 @@ class RuntimeOpsMixin:
             "plugin": self._plugin_entry_locked(plugin_id, set(self._safe_enabled_locked())),
             "error": problem.message,
             "problems": [problem_dict(problem)],
-            "order": list(self._order),
+            "order": list(self.state.order),
             "plugins": self._list_plugins_locked(),
         }
 
@@ -110,7 +83,7 @@ class RuntimeOpsMixin:
         if current is None:
             return
         self._discover_locked()
-        manifest = self._manifests.get(plugin_id)
+        manifest = self.state.manifests.get(plugin_id)
         version = str(manifest.version or "").strip() if manifest is not None else ""
         if not version:
             return
@@ -154,7 +127,7 @@ class RuntimeOpsMixin:
 
         version = str((plugin or {}).get("version") or "").strip()
         if not version:
-            manifest = self._manifests.get(plugin_id)
+            manifest = self.state.manifests.get(plugin_id)
             version = str(manifest.version or "").strip() if manifest is not None else ""
         if not version:
             return
@@ -172,10 +145,14 @@ class RuntimeOpsMixin:
 
     def _rollback_locked(self, plugin_id: str, *, actor: Any = None) -> dict[str, Any]:
         self._discover_locked()
-        target_dir = self._root / plugin_id
-        if plugin_id not in self._manifests and self._manager.get(plugin_id) is None and not target_dir.exists():
+        target_dir = self.state.root / plugin_id
+        if (
+            plugin_id not in self.state.manifests
+            and self.state.manager.get(plugin_id) is None
+            and not target_dir.exists()
+        ):
             return self._missing_result_locked(plugin_id, "rollback")
-        history = latest_history(self._root, plugin_id)
+        history = latest_history(self.state.root, plugin_id)
         if history is None:
             problem = Problem(code="XADM-PKG-409", message=f"没有可回滚的历史版本：{plugin_id}", package=plugin_id)
             return self._rollback_problem_locked(plugin_id, problem)
@@ -184,12 +161,12 @@ class RuntimeOpsMixin:
                 code="XADM-PKG-409", message=f"目标路径不是目录：{target_dir}", package=plugin_id, path=str(target_dir)
             )
             return self._rollback_problem_locked(plugin_id, problem)
-        manifest = self._manifests.get(plugin_id)
+        manifest = self.state.manifests.get(plugin_id)
         current_version = manifest.version if manifest is not None else ""
         previous_installation = get_installation(plugin_id)
         archived: Path | None = None
         try:
-            archived = archive_target(self._root, target_dir, plugin_id, current_version)
+            archived = archive_target(self.state.root, target_dir, plugin_id, current_version)
             os.replace(history, target_dir)
         except OSError as exc:
             if archived is not None and archived.exists() and not target_dir.exists():
@@ -205,12 +182,12 @@ class RuntimeOpsMixin:
             )
             return self._rollback_problem_locked(plugin_id, problem)
         self._prepare_installation_for_rollback_locked(plugin_id)
-        previous_suspended = getattr(self, "_artifact_sync_suspended", False)
-        self._artifact_sync_suspended = True
+        previous_suspended = self.state.artifact_sync_suspended
+        self.state.artifact_sync_suspended = True
         try:
             payload = self.sync(actor=actor)
         except Exception as exc:  # noqa: BLE001 同步异常按回滚失败处理并尝试恢复原版本
-            self._artifact_sync_suspended = previous_suspended
+            self.state.artifact_sync_suspended = previous_suspended
             self._restore_after_failed_rollback(target_dir, history, archived, plugin_id, previous_installation)
             problem = Problem(
                 code="XADM-PKG-409",
@@ -218,7 +195,7 @@ class RuntimeOpsMixin:
                 package=plugin_id,
             )
             return self._rollback_problem_locked(plugin_id, problem)
-        self._artifact_sync_suspended = previous_suspended
+        self.state.artifact_sync_suspended = previous_suspended
         plugin = next((item for item in payload["plugins"] if item["id"] == plugin_id), None)
         if plugin is None or plugin["error"]:
             self._restore_after_failed_rollback(target_dir, history, archived, plugin_id, previous_installation)
@@ -231,14 +208,14 @@ class RuntimeOpsMixin:
                 package=plugin_id,
             )
             return self._rollback_problem_locked(plugin_id, problem)
-        prune_history(self._root, plugin_id)
+        prune_history(self.state.root, plugin_id)
         self._sync_installation_after_rollback_locked(plugin_id, plugin)
         return self._operation_result_locked("rollback", plugin_id, payload)
 
     def rollback(self, plugin_id: str, *, actor: Any = None) -> dict[str, Any]:
         """回滚插件到上一历史版本：保留启用状态，同步失败换回原版本并返回结构化失败。"""
 
-        with self._lock:
+        with self.state.lock:
             try:
                 with control_plane_lock(owner=f"rollback:{plugin_id}"):
                     result = self._rollback_locked(plugin_id, actor=actor)
@@ -254,7 +231,7 @@ class RuntimeOpsMixin:
         exc: BaseException,
         previous: list[str],
     ) -> dict[str, Any]:
-        prefix = "写入控制面状态失败" if self.state_backend == BACKEND_DB else "写入状态文件失败"
+        prefix = "写入控制面状态失败" if self.state.state_backend == BACKEND_DB else "写入状态文件失败"
         problem = Problem(code="XADM-PKG-409", message=f"{prefix}：{exc}", package=package_id)
         return {
             "ok": False,
@@ -263,7 +240,7 @@ class RuntimeOpsMixin:
             "plugin": self._plugin_entry_locked(package_id, set(previous)),
             "error": problem.message,
             "problems": [problem_dict(problem)],
-            "order": list(self._order),
+            "order": list(self.state.order),
             "plugins": self._list_plugins_locked(),
         }
 
@@ -288,7 +265,7 @@ class RuntimeOpsMixin:
             "plugin": self._plugin_entry_locked(plugin_id, set(self._read_enabled_locked())),
             "error": problems[0].message,
             "problems": [problem_dict(item) for item in problems],
-            "order": list(self._order),
+            "order": list(self.state.order),
             "plugins": self._list_plugins_locked(),
         }
 
@@ -304,14 +281,14 @@ class RuntimeOpsMixin:
             "plugin": self._plugin_entry_locked(package_id, set(self._safe_enabled_locked())),
             "error": problem.message,
             "problems": [problem_dict(problem)],
-            "order": list(self._order),
+            "order": list(self.state.order),
             "plugins": self._list_plugins_locked(),
         }
 
     def _read_enabled_locked(self) -> list[str]:
         """按状态后端读取启用意图列表。"""
 
-        return list(read_state_for(self._root, self.state_backend)["enabled"])
+        return list(read_state_for(self.state.root, self.state.state_backend)["enabled"])
 
     def _safe_enabled_locked(self) -> list[str]:
         try:
@@ -323,13 +300,13 @@ class RuntimeOpsMixin:
         """持久化启用意图（DB 走原子读改写 + 代次；文件走状态锁），返回写入前的启用列表。"""
 
         previous: list[str]
-        if self.state_backend == BACKEND_DB:
+        if self.state.state_backend == BACKEND_DB:
             previous = self._read_enabled_locked()
-            update_state_for(self._root, mutate, BACKEND_DB)
+            update_state_for(self.state.root, mutate, BACKEND_DB)
             return previous
-        with state_lock(self._root):
-            previous = list(read_state(self._root)["enabled"])
-            write_state(self._root, mutate(list(previous)))
+        with state_lock(self.state.root):
+            previous = list(read_state(self.state.root)["enabled"])
+            write_state(self.state.root, mutate(list(previous)))
             return previous
 
     def _rollback_state_locked(self, package_id: str, previous: list[str]) -> None:
@@ -342,14 +319,14 @@ class RuntimeOpsMixin:
             return current
 
         try:
-            if self.state_backend == BACKEND_DB:
-                update_state_for(self._root, _merge, BACKEND_DB)
+            if self.state.state_backend == BACKEND_DB:
+                update_state_for(self.state.root, _merge, BACKEND_DB)
             else:
-                with state_lock(self._root):
-                    current = read_state(self._root)["enabled"]
+                with state_lock(self.state.root):
+                    current = read_state(self.state.root)["enabled"]
                     merged = _merge(current)
                     if merged != current:
-                        write_state(self._root, merged)
+                        write_state(self.state.root, merged)
         except Exception:  # noqa: BLE001 回滚状态失败仅记录，不影响上层结果
             logger.exception("回滚运行时插件状态失败：%s", package_id)
         try:
@@ -371,7 +348,7 @@ class RuntimeOpsMixin:
 
     def _enable_locked(self, plugin_id: str, *, actor: Any = None) -> dict[str, Any]:
         self._discover_locked()
-        if plugin_id not in self._manifests:
+        if plugin_id not in self.state.manifests:
             return self._missing_result_locked(plugin_id, "enable")
         blocking = self._blocking_problems(plugin_id)
         if blocking:
@@ -382,7 +359,7 @@ class RuntimeOpsMixin:
                 "plugin": self._plugin_entry_locked(plugin_id, set(self._read_enabled_locked())),
                 "error": "; ".join(f"[{item.code}] {item.message}" for item in blocking),
                 "problems": [problem_dict(item) for item in blocking],
-                "order": list(self._order),
+                "order": list(self.state.order),
                 "plugins": self._list_plugins_locked(),
             }
         previous = self._safe_enabled_locked()
@@ -408,7 +385,7 @@ class RuntimeOpsMixin:
     def enable(self, plugin_id: str, *, actor: Any = None) -> dict[str, Any]:
         """启用插件：校验存在与依赖 → 持久化启用意图 → 同步加载（失败回滚状态文件）。"""
 
-        with self._lock:
+        with self.state.lock:
             try:
                 with control_plane_lock(owner=f"enable:{plugin_id}"):
                     result = self._enable_locked(plugin_id, actor=actor)
@@ -419,7 +396,7 @@ class RuntimeOpsMixin:
 
     def _disable_locked(self, plugin_id: str, *, actor: Any = None) -> dict[str, Any]:
         self._discover_locked()
-        if plugin_id not in self._manifests and self._manager.get(plugin_id) is None:
+        if plugin_id not in self.state.manifests and self.state.manager.get(plugin_id) is None:
             return self._missing_result_locked(plugin_id, "disable")
         previous = self._safe_enabled_locked()
         try:
@@ -435,7 +412,7 @@ class RuntimeOpsMixin:
             result["error"] = result["error"] or "禁用未生效"
         elif result["error"]:
             result["ok"] = False
-        if result["ok"] and self.state_backend == BACKEND_DB:
+        if result["ok"] and self.state.state_backend == BACKEND_DB:
             try:
                 reset_activation(plugin_id)
             except Exception as exc:  # noqa: BLE001 清理激活标记失败仅告警
@@ -445,7 +422,7 @@ class RuntimeOpsMixin:
     def disable(self, plugin_id: str, *, actor: Any = None) -> dict[str, Any]:
         """禁用插件：持久化移除启用意图并停用 / 卸载（失败回滚状态文件）。"""
 
-        with self._lock:
+        with self.state.lock:
             try:
                 with control_plane_lock(owner=f"disable:{plugin_id}"):
                     result = self._disable_locked(plugin_id, actor=actor)
@@ -456,18 +433,18 @@ class RuntimeOpsMixin:
 
     def _reload_locked(self, plugin_id: str, *, actor: Any = None) -> dict[str, Any]:
         self._discover_locked()
-        if plugin_id not in self._manifests and self._manager.get(plugin_id) is None:
+        if plugin_id not in self.state.manifests and self.state.manager.get(plugin_id) is None:
             return self._missing_result_locked(plugin_id, "reload")
-        if self._manager.get(plugin_id) is None:
+        if self.state.manager.get(plugin_id) is None:
             self.sync(actor=actor)
-        if self._manager.get(plugin_id) is None:
+        if self.state.manager.get(plugin_id) is None:
             return self._missing_result_locked(plugin_id, "reload")
         integrity_problems = self._reload_integrity_problems_locked(plugin_id)
         if integrity_problems:
             return self._reload_problem_result_locked(plugin_id, integrity_problems)
-        self._clear_activation_retry_state(plugin_id)  # type: ignore[attr-defined]
+        self._clear_activation_retry_state(plugin_id)
         try:
-            status = self._manager.reload(plugin_id, **with_actor(actor))
+            status = self.state.manager.reload(plugin_id, **with_actor(actor))
         except Exception as exc:  # noqa: BLE001 重载失败转结构化结果（旧状态由管理器回滚）
             problem = safe_problem(plugin_id, exc)
             return self._reload_problem_result_locked(plugin_id, [problem])
@@ -482,14 +459,14 @@ class RuntimeOpsMixin:
             "version": status.version,
             "error": plugin["error"],
             "problems": [],
-            "order": list(self._order),
+            "order": list(self.state.order),
             "plugins": self._list_plugins_locked(),
         }
 
     def reload(self, plugin_id: str, *, actor: Any = None) -> dict[str, Any]:
         """热重载插件（未注册时先按磁盘清单同步注册，未启用则仅校验 / 刷新描述符）。"""
 
-        with self._lock:
+        with self.state.lock:
             try:
                 with control_plane_lock(owner=f"reload:{plugin_id}"):
                     result = self._reload_locked(plugin_id, actor=actor)

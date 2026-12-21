@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""subprocess 模式声明式注册测试：回调返回声明经宿主代理注册扩展点 / 能力 / 事件并走 worker RPC。"""
+"""subprocess 模式声明式注册测试：回调返回声明经宿主代理注册扩展点 / 事件并走 worker RPC。"""
 
 from __future__ import annotations
 
@@ -8,7 +8,6 @@ from pathlib import Path
 
 import pytest
 
-from common.core.capability import get_capability, get_capability_record, reset_capabilities
 from common.core.events import (
     emit_event,
     list_event_handlers,
@@ -34,7 +33,6 @@ from common.core.plugin.sandbox import reset_sandbox_manager
 from tests.unit.common.plugin._runtime_plugin_fixtures import write_manifest, write_plugin_source
 
 SEARCH_POINT = "core.search.provider"
-CAPABILITY_NAME = "notification.channel.acme"
 DEMO_EVENT = "acme.demo"
 
 _MANAGERS: list[PluginRuntimeManager] = []
@@ -58,7 +56,6 @@ def _clean_globals():
     reset_container()
     reset_extension_points()
     reset_event_handlers()
-    reset_capabilities()
     reset_permission_audit_hooks()
     reset_sandbox_manager()
     reset_plugin_manager()
@@ -67,7 +64,6 @@ def _clean_globals():
     reset_container()
     reset_extension_points()
     reset_event_handlers()
-    reset_capabilities()
     reset_permission_audit_hooks()
     reset_sandbox_manager()
     reset_plugin_manager()
@@ -119,24 +115,6 @@ def search(query, limit=3):
     return {"query": query, "limit": limit, "length": len(query)}
 """
 
-_CAPABILITY_SOURCE = """
-def on_enable(ctx):
-    return {
-        "capabilities": [
-            {
-                "name": "notification.channel.acme",
-                "provider": "notify",
-                "version": "1",
-                "metadata": {"code": "acme"},
-            }
-        ]
-    }
-
-
-def notify(notice, target="default"):
-    return {"notice": notice, "target": target}
-"""
-
 
 def test_subprocess_extension_declaration_registers_proxy_and_revokes_on_disable(tmp_path):
     package_id = "sub_contrib_ext"
@@ -181,37 +159,6 @@ def test_subprocess_extension_declaration_registers_proxy_and_revokes_on_disable
     _assert_no_worker_process()
 
 
-def test_subprocess_capability_declaration_registers_proxy_and_revokes_on_disable(tmp_path):
-    package_id = "sub_contrib_cap"
-    root = _write_plugin(
-        tmp_path / "pkg",
-        package_id,
-        permissions=("capability.register",),
-        source=_CAPABILITY_SOURCE,
-    )
-    manager = _manager()
-    manager.register(root)
-    assert manager.enable(package_id).state is PluginState.ENABLED
-
-    record = get_capability_record(CAPABILITY_NAME)
-    assert record is not None
-    assert record.package == package_id
-    assert record.version == "1"
-    assert record.metadata == {"code": "acme"}
-
-    provider = get_capability(CAPABILITY_NAME)
-    assert callable(provider)
-    payload = {"id": 1, "tags": ["a", None, True]}
-    assert provider(payload) == {"notice": payload, "target": "default"}
-    assert provider(notice="ping", target="ops") == {"notice": "ping", "target": "ops"}
-
-    assert manager.disable(package_id).state is PluginState.DISABLED
-    assert get_capability(CAPABILITY_NAME) is None
-    assert get_capability_record(CAPABILITY_NAME) is None
-    manager.unload(package_id)
-    _assert_no_worker_process()
-
-
 def test_subprocess_declaration_requires_permission_and_leaves_no_contributions(tmp_path):
     package_id = "sub_contrib_denied"
     root = _write_plugin(tmp_path / "pkg", package_id, permissions=(), source=_SEARCH_SOURCE)
@@ -223,17 +170,6 @@ def test_subprocess_declaration_requires_permission_and_leaves_no_contributions(
     status = manager.get(package_id)
     assert status is not None and status.state is PluginState.FAILED
     assert manager.extension_registry.list_contributions(SEARCH_POINT) == []
-    _assert_no_worker_process()
-
-    cap_id = "sub_contrib_cap_denied"
-    cap_root = _write_plugin(tmp_path / "cap", cap_id, permissions=(), source=_CAPABILITY_SOURCE)
-    manager.register(cap_root)
-    with pytest.raises(PluginLoadError) as cap_exc:
-        manager.enable(cap_id)
-    assert "capability.register" in str(cap_exc.value)
-    cap_status = manager.get(cap_id)
-    assert cap_status is not None and cap_status.state is PluginState.FAILED
-    assert get_capability(CAPABILITY_NAME) is None
     _assert_no_worker_process()
 
 
@@ -508,7 +444,7 @@ def test_subprocess_event_declarations_merge_between_on_load_and_on_enable(tmp_p
         },
         stage="on_enable",
     )
-    assert counts == {"extensions": 0, "capabilities": 0, "events": 0}
+    assert counts == {"extensions": 0, "events": 0}
     manager.unload(package_id)
     assert list_event_handlers("acme.merge") == ()
     assert list_event_handlers("acme.extra") == ()
@@ -555,15 +491,6 @@ def test_subprocess_event_declaration_on_enable_overrides_on_load_handler(tmp_pa
         ),
         (
             {
-                "capabilities": [
-                    {"name": "notification.channel.acme", "provider": "a"},
-                    {"name": "notification.channel.acme", "provider": "b"},
-                ]
-            },
-            "声明冲突",
-        ),
-        (
-            {
                 "events": [
                     {"event": "acme.demo", "handler": "on_a"},
                     {"event": "acme.demo", "handler": "on_b"},
@@ -603,14 +530,18 @@ def test_parse_event_declarations_rejects_invalid_payload(payload, message):
 
 
 def test_parse_contribution_declarations_includes_events():
-    extensions, capabilities, events = parse_contribution_declarations(
+    extensions, events = parse_contribution_declarations(
         "acme_parse",
         {"events": [{"event": "acme.demo", "handler": "on_demo", "priority": 3}]},
     )
     assert extensions == {}
-    assert capabilities == {}
     assert events == {"acme.demo": {"event": "acme.demo", "handler": "on_demo", "priority": 3}}
-    assert parse_contribution_declarations("acme_parse", None) == ({}, {}, {})
+    assert parse_contribution_declarations("acme_parse", None) == ({}, {})
+
+
+def test_parse_contribution_declarations_rejects_removed_capabilities():
+    with pytest.raises(ValueError, match="capabilities 声明已移除"):
+        parse_contribution_declarations("acme_legacy", {"capabilities": []})
 
 
 def test_subprocess_invalid_event_declaration_fails_enable(tmp_path):

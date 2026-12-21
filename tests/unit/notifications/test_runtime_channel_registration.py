@@ -13,10 +13,12 @@ from typing import Any
 
 import pytest
 
+from common.core.plugin.extension_points import get_extension_registry
+from common.core.plugin.host_contributions import HOST_ORIGIN_RUNTIME, host_contribution_id
+from common.core.plugin.standard_points import NOTIFICATION_CHANNEL_POINT
 from notifications.backends import BACKEND, PluginBackend, all_backend_codes, resolve_backend
 from notifications.backends.specs import (
     CHANNEL_SPECS,
-    RUNTIME_CHANNEL_PROVIDERS,
     ChannelSpec,
     all_channel_specs,
     channel_provider,
@@ -154,7 +156,12 @@ class TestRuntimeCustomChannelRegistration:
 
         spec = ChannelSpec(code=CUSTOM_CODE, module="acme", renderer="get_text_msg")
         assert register_channel(spec, provider=provider) is spec
-        assert RUNTIME_CHANNEL_PROVIDERS[CUSTOM_CODE] is provider
+        cid = host_contribution_id("notifications.channel", HOST_ORIGIN_RUNTIME, CUSTOM_CODE)
+        contribution = get_extension_registry().get(NOTIFICATION_CHANNEL_POINT, cid)
+        assert contribution is not None
+        assert contribution.metadata["origin"] == HOST_ORIGIN_RUNTIME
+        assert contribution.metadata["has_provider"] is True
+        assert contribution.provider is provider
         assert channel_provider(CUSTOM_CODE) is provider
         assert channel_provider("not_registered") is None
 
@@ -166,7 +173,8 @@ class TestRuntimeCustomChannelRegistration:
         assert channel_provider(CUSTOM_CODE) is not None
         reset_channel_specs()
         assert channel_provider(CUSTOM_CODE) is None
-        assert CUSTOM_CODE not in RUNTIME_CHANNEL_PROVIDERS
+        cid = host_contribution_id("notifications.channel", HOST_ORIGIN_RUNTIME, CUSTOM_CODE)
+        assert get_extension_registry().get(NOTIFICATION_CHANNEL_POINT, cid) is None
 
     def test_register_channel_provider_fail_fast_paths(self):
         def provider(notice, context=None):

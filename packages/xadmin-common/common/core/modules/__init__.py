@@ -84,7 +84,7 @@ from .registry import (
     validate_deployment_config,
 )
 from .routes import derive_route_prefixes
-from .scaffold import module_id_conflict, render_modules_source
+from .scaffold import module_id_conflict
 from .seeding import ModuleSeedFilter
 from .signature import module_combination_signature
 from .specs import (
@@ -150,7 +150,6 @@ __all__ = [
     "permission_prefixes_of",
     "preset_module_ids",
     "preview_modules",
-    "render_modules_source",
     "reset_module_state",
     "resolve_modules",
     "save_override",

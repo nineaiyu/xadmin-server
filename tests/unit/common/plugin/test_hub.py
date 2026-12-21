@@ -6,7 +6,6 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
-from common.core.capability import get_capability, unregister_capability
 from common.core.plugin.extension_points import (
     ExtensionPointError,
     ExtensionPointRegistry,
@@ -227,7 +226,7 @@ class TestExecutionPolicy:
         assert auth_policy.max_concurrency == 8
         for point_id in STANDARD_EXTENSION_POINTS:
             execution = STANDARD_EXTENSION_POINTS[point_id].metadata["execution"]
-            assert hub._policy_for_point(point_id).timeout_ms == execution["timeoutMs"]  # noqa: SLF001
+            assert hub._policy_for_point(point_id).timeout_ms == execution["timeout_ms"]  # noqa: SLF001
 
     def test_point_metadata_circuit_breaker_threshold_is_enforced(self):
         from common.core.plugin.sandbox import SandboxManager
@@ -376,22 +375,6 @@ class TestExecutionStateCleanup:
             assert all(bucket != key for bucket, _limit in manager._inprocess._gate._semaphores)  # noqa: SLF001
         finally:
             reset_sandbox_manager()
-
-
-class TestCapabilities:
-    def test_provide_and_get_capability(self, registry):
-        hub = ExtensionHub(registry=registry)
-        name = "unit.hub.capability"
-        provider = lambda: "cap"  # noqa: E731
-        try:
-            assert (
-                hub.provide_capability(name, provider, version="1", package="unit.hub", metadata={"k": "v"}) is provider
-            )
-            assert hub.get_capability(name) is provider
-            assert get_capability(name) is provider
-            assert hub.get_capability("unit.hub.missing", default="fallback") == "fallback"
-        finally:
-            unregister_capability(name)
 
 
 class TestSingletonAndSdk:

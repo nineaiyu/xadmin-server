@@ -32,7 +32,7 @@ class RenderAiMixin:
                 "\n\n# 标签接入（白名单）：把下面的 key 加进 system/models/tag.py::TAGGABLE_MODELS\n"
                 f'TAGGABLE_MODEL_KEYS = ["{ctx["app_label"]}.{ctx["model_name"].lower()}"]\n'
             )
-        # 声明随功能模块裁剪：仅在生成 modules.py 时标注（未声明模块的应用不受裁剪）
+        # 声明随功能模块裁剪：仅在生成 xadmin.json 的 modules 声明时标注（未声明模块的应用不受裁剪）
         module_line = ""
         if options.get("with_module"):
             module_id = str(options.get("module_id") or ctx["app_label"])

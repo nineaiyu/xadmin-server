@@ -2,7 +2,7 @@
 # -*- coding:utf-8 -*-
 """app 侧声明契约：权限同步例外的归属、发现与合并。
 
-与 ``{app}/modules.py``（裁剪声明）、``{app}/ai_declarations.py``（AI 动作声明）
+与 ``{app}/xadmin.json`` 的 ``modules``（裁剪声明）、``{app}/ai_declarations.py``（AI 动作声明）
 对称的二开契约：app 在自己的 ``declarations.py`` 里用 ``AppDeclarations`` 声明
 权限同步所需的例外清单（扫描跳过 / 审计豁免 / 父菜单归属 / 运行期自建权限点等），
 平台同步内核（``system.services.permission_sync``）经 ``discover_app_declarations``
@@ -56,7 +56,7 @@ class AppDeclarations:
 def discover_app_declarations() -> tuple[AppDeclarations, ...]:
     """各已安装 app 经 ``{app}/declarations.py`` 声明的例外（未声明返回空元组）。
 
-    与 ``modules.py`` 扩展点同一故障语义：导入失败只告警跳过（app 侧声明问题
+    与 ``ai_declarations.py`` 声明同一故障语义：导入失败只告警跳过（app 侧声明问题
     不应拖垮平台同步内核），声明的 ``app`` 字段缺省时回填 app label。
     """
 

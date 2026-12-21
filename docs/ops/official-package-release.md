@@ -37,6 +37,11 @@ packages / 内部依赖区间）、`scripts/release_pypi_tags.py`（`TAG_PREFIXE
 `scripts/release_pypi_package.py`（`check` / `meta` / `check-tag` / `check-config` / `build` /
 `publish`，默认 dry-run）。
 
+命名双轨：`package.id` 是稳定包身份 / Django `app_label`，分发名是 PyPI / wheel 发布身份，两者
+可不一致（如分发 `xadmin-chat` 内含 `message`、`xadmin-auth-extras` 内含 `mfa` + `captcha`）。
+映射唯一事实源是 `release_pypi_artifacts.py::PACKAGE_SPECS` 与
+`release_pypi_tags.py::TAG_PREFIXES`，不要按 `xadmin-<id>` 反推。
+
 ### 1. 本地 dry-run 校验与构建
 
 ```bash

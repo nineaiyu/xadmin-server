@@ -6,7 +6,6 @@ import hashlib
 import re
 import sys
 from functools import lru_cache
-from importlib import import_module
 from pathlib import Path
 from typing import Any
 
@@ -19,7 +18,6 @@ from common.core.package.models import ModuleDeclaration, PackageManifest
 from common.settings_contract import kernel_required_setting, kernel_setting
 from common.utils import get_logger
 
-from .legacy import clear_legacy_warnings, warn_ignored_once, warn_legacy_once
 from .override import load_override, load_override_state
 from .routes import _apply_derived_routes
 from .specs import (
@@ -183,7 +181,7 @@ _discovered_cache: tuple[Any, ...] | None = None
 
 
 def _discover_modules() -> tuple[tuple[Any, ...], bool]:
-    """扫描已安装 app 的模块声明；返回 ``(specs, failed)``（failed=True 不写缓存）。"""
+    """扫描已安装 app 的 ``xadmin.json`` 模块声明；返回 ``(specs, failed)``。"""
 
     from django.apps import apps as django_apps
 
@@ -193,50 +191,30 @@ def _discover_modules() -> tuple[tuple[Any, ...], bool]:
         if package.root != Path()
     }
     discovered: list[ModuleSpec] = []
-    failed = False
     for app_config in django_apps.get_app_configs():
         app_path = _config_path(app_config)
         manifest_file = app_path / MANIFEST_FILENAME if app_path is not None else None
-        if manifest_file is not None and manifest_file.is_file():
-            manifest = _load_app_manifest(manifest_file)
-            if manifest is None:
-                continue
-            if app_path is not None and (app_path / "modules.py").is_file():
-                warn_ignored_once(app_config.name)
-            if manifest_file.resolve() in official_paths or _is_official_manifest_for_app(manifest, app_config):
-                continue
-            specs = tuple(_declaration_to_spec(declaration) for declaration in manifest.modules if declaration.id)
-            discovered.extend(_apply_derived_routes(app_config.name, specs))
+        if manifest_file is None or not manifest_file.is_file():
             continue
-        module_path = f"{app_config.name}.modules"
-        try:
-            module = import_module(module_path)
-            declared = tuple(getattr(module, "MODULES", ()) or ())
-        except ModuleNotFoundError:
+        manifest = _load_app_manifest(manifest_file)
+        if manifest is None:
             continue
-        except Exception as exc:  # noqa: BLE001 扩展声明异常（不吞 SystemExit/KeyboardInterrupt）不影响内核启动
-            logger.warning("load module declaration failed: %s (%s)", module_path, exc)
-            failed = True
+        if manifest_file.resolve() in official_paths or _is_official_manifest_for_app(manifest, app_config):
             continue
-        if not declared:
-            continue
-        warn_legacy_once(app_config.name, module_path)
-        logger.info("module declaration found: %s (%s 个)", module_path, len(declared))
-        discovered.extend(_apply_derived_routes(app_config.name, declared))
-    return tuple(discovered), failed
+        specs = tuple(_declaration_to_spec(declaration) for declaration in manifest.modules if declaration.id)
+        discovered.extend(_apply_derived_routes(app_config.name, specs))
+    return tuple(discovered), False
 
 
 def discovered_modules() -> tuple[Any, ...]:
-    """已安装 app 声明的第三方模块（清单优先，``{app}/modules.py`` 仅兼容保留）。
+    """已安装 app 声明的第三方模块（唯一声明源：``{app}/xadmin.json`` 的 ``modules``）。
 
     - 已装 app 目录带 ``xadmin.json`` 且不是官方清单 → 取清单 ``modules``；
       官方 app 的模块已由 :func:`official_module_specs` 从已装官方 app 的
       ``xadmin.json`` 载入，此处去重跳过；
-    - 无 ``xadmin.json`` 的已装 app → 扫描 ``{app}/modules.py`` 的 ``MODULES`` 元组
-      （legacy 兼容路径：首次发现某 app 时输出一次 DEPRECATION 告警，提示改用清单）。
-    - 两条路径统一按 ``config.py::URLPATTERNS`` 推导缺省的 ``routes``（显式声明优先，
+    - 未带 ``xadmin.json`` 的已装 app 不产生模块声明（旧 ``{app}/modules.py`` 已停止读取）；
+    - 统一按 ``config.py::URLPATTERNS`` 推导缺省的 ``routes``（显式声明优先，
       与真实路由不一致时告警）。
-    - 导入异常只影响本次调用，不缓存失败结果（下次解析重试）。
     """
 
     global _discovered_cache
@@ -422,8 +400,6 @@ def reset_module_state() -> None:
     global _trim_cache_invalidated, _RESOLUTION_CACHE
     _RESOLUTION_CACHE = None
     _trim_cache_invalidated = False
-    # legacy modules.py 告警标记同步复位：下一轮发现重新提示一次
-    clear_legacy_warnings()
 
 
 def enabled_module_ids() -> frozenset[Any]:

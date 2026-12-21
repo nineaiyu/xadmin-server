@@ -13,7 +13,7 @@
 - 模块裁剪：声明标注所属功能模块，停用模块的动作不进目录、不可执行。
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -92,6 +92,11 @@ class ActionSpec:
     catalog: Callable[..., dict[str, Any]] | None = None
     #: 所属功能模块（停用即从目录移除并拒绝执行；空 = 不受模块裁剪）
     modules: tuple[str, ...] = ()
+
+    def __call__(self, params: Any = None, context: Any = None) -> Any:
+        """按标准扩展点 ``core.ai.action`` 提供方契约执行（``context["user"]`` 为发起用户）。"""
+        user = context.get("user") if isinstance(context, Mapping) else None
+        return self.execute(user, params)
 
     def has_permission(self, user: Any) -> bool:
         """业务权限 + 可用性 + 模块启用三合一（执行前与草稿生成前共用）。"""

@@ -4,11 +4,8 @@
 
 from __future__ import annotations
 
-import itertools
-import threading
 import types
-from collections.abc import Callable, Mapping
-from datetime import UTC, datetime
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -51,9 +48,12 @@ from common.core.plugin.lifecycle_models import (
     copy_status,
     status_from_descriptor,
 )
+from common.core.plugin.lifecycle_observability import describe_plugin, health_snapshot
 from common.core.plugin.lifecycle_queries import LifecycleQueryMixin
+from common.core.plugin.lifecycle_runtime_support import manifest_root, now_iso
 from common.core.plugin.lifecycle_snapshot import capture_record_sources
 from common.core.plugin.lifecycle_snapshot_store import cleanup_snapshot_dir
+from common.core.plugin.lifecycle_state import LifecycleState, LifecycleStateAccess
 from common.core.plugin.lifecycle_subprocess import (
     ensure_callback_worker,
     exported_callback_names,
@@ -65,17 +65,7 @@ from common.core.plugin.sandbox import SandboxManager, discard_sandbox_state, ge
 from common.core.plugin.standard_points import LIFECYCLE_HOOK_POINT, restore_standard_point
 
 
-def _now() -> str:
-    return datetime.now(UTC).isoformat()
-
-
-def _manifest_root(manifest: PackageManifest, fallback: Path | None = None) -> Path:
-    root = getattr(manifest, "root", None)
-    text = str(root) if isinstance(root, (str, Path)) else ""
-    return Path(text) if text not in ("", ".") else (fallback if fallback is not None else Path())
-
-
-class PluginRuntimeManager(PluginLockMixin, LifecycleQueryMixin):
+class PluginRuntimeManager(LifecycleStateAccess, PluginLockMixin, LifecycleQueryMixin):
     """线程安全的插件运行时管理器（注册 / 加载 / 启用 / 禁用 / 卸载 / 热重载 / 热更新）。"""
 
     def __init__(
@@ -91,12 +81,7 @@ class PluginRuntimeManager(PluginLockMixin, LifecycleQueryMixin):
         self._sandbox_manager = sandbox_manager or get_sandbox_manager()
         self._permission_policy = permission_policy or PermissionPolicy()
         restore_standard_point(self._extension_registry, LIFECYCLE_HOOK_POINT)
-        self._lock = threading.RLock()
-        self._plugin_locks: dict[str, Any] = {}
-        self._records: dict[str, PluginRecord] = {}
-        self._generation = itertools.count(1)
-        self._audit_hooks: list[Callable[[dict[str, Any]], None]] = []
-        self._last_transition: dict[str, Any] | None = None
+        self.state = LifecycleState()
 
     # ------------------------------------------------------------ 只读属性
 
@@ -118,21 +103,32 @@ class PluginRuntimeManager(PluginLockMixin, LifecycleQueryMixin):
 
     @property
     def last_transition(self) -> dict[str, Any] | None:
-        with self._lock:
-            return dict(self._last_transition) if self._last_transition is not None else None
+        with self.state.lock:
+            value = self.state.last_transition
+            return dict(value) if value is not None else None
+
+    def describe(self, package_id: str) -> dict[str, Any]:
+        """单插件描述：状态快照 + 上下文登记计数 + 持久 worker 状态。"""
+
+        return describe_plugin(self, package_id)
+
+    def health(self) -> dict[str, Any]:
+        """运行时健康快照：插件状态、错误、沙箱统计与最近一次转换。"""
+
+        return health_snapshot(self)
 
     # ------------------------------------------------------------ 注册与描述符
 
     @staticmethod
     def _manifest_root_for(manifest: PackageManifest, fallback: Path | None = None) -> Path:
-        return _manifest_root(manifest, fallback)
+        return manifest_root(manifest, fallback)
 
     @staticmethod
     def now() -> str:
-        return _now()
+        return now_iso()
 
     def _next_generation(self) -> int:
-        return next(self._generation)
+        return next(self.state.generation)
 
     @staticmethod
     def _validate_manifest(manifest: PackageManifest) -> None:
@@ -168,7 +164,7 @@ class PluginRuntimeManager(PluginLockMixin, LifecycleQueryMixin):
         return PluginDescriptor(
             package_id=manifest.id,
             version=manifest.version,
-            path=_manifest_root(manifest, fallback),
+            path=manifest_root(manifest, fallback),
             manifest=manifest,
             module=module,
             metadata=dict(metadata or {}),
@@ -184,15 +180,15 @@ class PluginRuntimeManager(PluginLockMixin, LifecycleQueryMixin):
         """加载并校验清单后登记插件（状态 ``discovered``）；重复 package id fail-fast。"""
         descriptor = self._descriptor_from_source(source, module=module, metadata=metadata)
         self._validate_manifest(descriptor.manifest)
-        with self._lock:
-            if descriptor.package_id in self._records:
+        with self.state.lock:
+            if descriptor.package_id in self.state.records:
                 raise PluginRegistrationError(
                     descriptor.package_id,
                     f"插件 {descriptor.package_id} 已注册（重复 package id）",
                     code="XADM-PKG-201",
                 )
             record = PluginRecord(descriptor=descriptor, status=status_from_descriptor(descriptor), manager=self)
-            self._records[descriptor.package_id] = record  # record.manager 供 worker 按需重拉复用本管理器单插件锁
+            self.state.records[descriptor.package_id] = record  # record.manager 供 worker 按需重拉复用本管理器单插件锁
             return copy_status(record.status)
 
     # ------------------------------------------------------------ 回调与通知
@@ -299,7 +295,6 @@ class PluginRuntimeManager(PluginLockMixin, LifecycleQueryMixin):
         record.snapshot_dir = None
         record.source_snapshot = None
         record.declared_extensions = {}
-        record.declared_capabilities = {}
         record.declared_events = {}
         return errors
 
@@ -362,7 +357,7 @@ class PluginRuntimeManager(PluginLockMixin, LifecycleQueryMixin):
             except BaseException as exc:  # noqa: BLE001 插件加载失败（含 SystemExit 等 BaseException）统一清理并置 failed
                 self._fail_with_cleanup(record, exc, actor=actor)
                 raise PluginLoadError(package_id, error_message(exc), stage="load") from exc
-            self._commit_status(record, state=PluginState.LOADED, loaded_at=_now(), last_error="")
+            self._commit_status(record, state=PluginState.LOADED, loaded_at=now_iso(), last_error="")
             self._notify(record, "load", PluginState.LOADED, actor=actor)
             return self._copy_status(record)
 
@@ -460,18 +455,18 @@ class PluginRuntimeManager(PluginLockMixin, LifecycleQueryMixin):
 
     def remove(self, package_id: str, *, actor: Any = None) -> bool:
         """卸载并移除插件记录（幂等；未注册返回 ``False``）。"""
-        with self._lock:
-            record = self._records.get(package_id)
+        with self.state.lock:
+            record = self.state.records.get(package_id)
             if record is None:
                 return False
         with self._plugin_lock_scope(package_id):
-            with self._lock:
-                if self._records.get(package_id) is not record:
+            with self.state.lock:
+                if self.state.records.get(package_id) is not record:
                     return False
             if record.status.state is not PluginState.DISCOVERED:
                 self.unload(package_id, actor=actor)
-            with self._lock:
-                self._records.pop(package_id, None)
+            with self.state.lock:
+                self.state.records.pop(package_id, None)
             discard_sandbox_state(self._sandbox_manager, package_id)
             return True
 

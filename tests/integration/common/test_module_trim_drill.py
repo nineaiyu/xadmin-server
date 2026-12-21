@@ -19,6 +19,7 @@
 不删除业务数据。
 """
 
+import json
 import os
 import re
 import sys
@@ -36,7 +37,6 @@ from common.core.modules import (
     MENU_TYPE_PERMISSION,
     OPTIONAL,
     ModuleSeedFilter,
-    ModuleSpec,
     ModuleTrimWebsocketMiddleware,
     all_module_specs,
     compute_hidden_menu_pks,
@@ -395,26 +395,32 @@ def _fake_config(route: str):
 
 
 @pytest.fixture
-def derived_route_app(monkeypatch):
-    """第三方 app：只声明菜单，**不写 routes**（路由前缀由 URLPATTERNS 推导）。"""
+def derived_route_app(monkeypatch, tmp_path):
+    """第三方 app：只声明模块，**不写 routes**（路由前缀由 URLPATTERNS 推导）。"""
 
     package = types.ModuleType("third_derived_app")
     package.__path__ = []
     urls = types.ModuleType("third_derived_app.urls")
     urls.urlpatterns = []
-    declaration = types.ModuleType("third_derived_app.modules")
-    declaration.MODULES = (ModuleSpec(DERIVED_MODULE_ID, "第三方推导模块", OPTIONAL),)
+    manifest = {
+        "schemaVersion": 2,
+        "id": "third_derived_app",
+        "name": "第三方推导应用",
+        "version": "0.1.0",
+        "kind": "third-party",
+        "modules": [{"id": DERIVED_MODULE_ID, "name": "第三方推导模块", "level": OPTIONAL}],
+    }
+    (tmp_path / "xadmin.json").write_text(json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
     for name, module in (
         ("third_derived_app", package),
         ("third_derived_app.urls", urls),
-        ("third_derived_app.modules", declaration),
     ):
         monkeypatch.setitem(sys.modules, name, module)
     monkeypatch.setitem(sys.modules, "third_derived_app.config", _fake_config("api/third-derived/"))
 
     class _AppConfig:
         name = "third_derived_app"
-        path = os.path.dirname(__file__)
+        path = str(tmp_path)
 
     monkeypatch.setattr(django_apps, "get_app_configs", lambda: [_AppConfig()])
     yield
@@ -425,38 +431,45 @@ def derived_route_app(monkeypatch):
 
 
 class TestThirdPartyDeclarationPath:
-    """第三方 app 声明路径验证：app 侧 modules.py 声明与内置模块六层裁剪同口径。
+    """第三方 app 声明路径验证：app 侧 ``xadmin.json`` 模块声明与内置模块六层裁剪同口径。
 
-    扩展点契约（模块化文档 §九路径 C）：app 包内提供 modules.py，声明模块级
-    ``MODULES`` 元组即随安装自动进入清单，无需改本项目源码。本节以一个含
-    REST / WS / 菜单 / 周期任务声明的 optional 模块走完「发现 → 预设语义 →
-    各层裁剪 → 恢复」全链路，证明第三方声明走的是与内置模块完全相同的通路。
+    扩展点契约（模块化文档 §九路径 C）：app 包内提供 ``xadmin.json`` 的 ``modules`` 字段
+    即随安装自动进入清单，无需改本项目源码。本节以一个含 REST / WS / 菜单声明的
+    optional 模块走完「发现 → 预设语义 → 各层裁剪 → 恢复」全链路，证明第三方声明
+    走的是与内置模块完全相同的通路。
     """
 
-    MODULE_NAME = "third_party_app.modules"
     MODULE_ID = "third_biz"
     SAMPLE_REST = "/api/third-party/items"
     SAMPLE_WS = "/ws/third-party/room/"
-    SPEC = ModuleSpec(
-        MODULE_ID,
-        "第三方业务",
-        OPTIONAL,
-        menus=("ThirdPartyRoot",),
-        routes=(r"^/api/third-party/",),
-        ws_routes=(r"^/ws/third-party/",),
-    )
+    EXPECTED_ROUTES = (r"^/api/third-party/",)
 
     @pytest.fixture
-    def third_party_app(self, monkeypatch):
-        """注册一个已安装 app 的 modules.py 声明（不改动仓库文件）。"""
+    def third_party_app(self, monkeypatch, tmp_path):
+        """注册一个已安装 app 的 ``xadmin.json`` 模块声明（不改动仓库文件）。"""
 
-        fake = types.ModuleType(self.MODULE_NAME)
-        fake.MODULES = (self.SPEC,)
-        monkeypatch.setitem(sys.modules, self.MODULE_NAME, fake)
+        manifest = {
+            "schemaVersion": 2,
+            "id": "third_party_app",
+            "name": "第三方业务应用",
+            "version": "0.1.0",
+            "kind": "third-party",
+            "modules": [
+                {
+                    "id": self.MODULE_ID,
+                    "name": "第三方业务",
+                    "level": OPTIONAL,
+                    "menus": ["ThirdPartyRoot"],
+                    "routes": [r"^/api/third-party/"],
+                    "ws": [r"^/ws/third-party/"],
+                }
+            ],
+        }
+        (tmp_path / "xadmin.json").write_text(json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
 
         class _AppConfig:
             name = "third_party_app"
-            path = os.path.dirname(__file__)  # HTTP 404 模板渲染会遍历 app 目录
+            path = str(tmp_path)
 
         monkeypatch.setattr(django_apps, "get_app_configs", lambda: [_AppConfig()])
         yield
@@ -520,7 +533,7 @@ class TestThirdPartyDeclarationPath:
         """显式声明优先：声明了 routes 的第三方模块不因存在 URLPATTERNS 而被改写。"""
 
         module_config(disable=[self.MODULE_ID])
-        assert module_index()[self.MODULE_ID].routes == self.SPEC.routes
+        assert module_index()[self.MODULE_ID].routes == self.EXPECTED_ROUTES
 
         module_config()
         response = Client().get(self.SAMPLE_REST)

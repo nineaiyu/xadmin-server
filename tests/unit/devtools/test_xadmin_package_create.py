@@ -159,7 +159,7 @@ def test_default_layout_uses_v2_manifest(workspace):
     assert manifest["version"] == "0.1.0"
     assert manifest["kind"] == "third-party"
     assert manifest["host"] == DEFAULT_HOST
-    assert manifest["sdk"] == {"backend": ">=1,<2", "frontend": "^1"}
+    assert manifest["sdk"] == {"backend": ">=2,<3", "frontend": "^1"}
     assert manifest["requires"] == []
     assert manifest["contracts"] == {"provides": [], "requires": []}
     module = manifest["modules"][0]
@@ -594,7 +594,9 @@ def test_template_adapter_generates_adapter_without_router_or_model(workspace):
     assert not (package / "urls.py").exists()
     assert not (client / "src" / "extensions" / "my-plugin").exists()
     adapter = (package / "adapter.py").read_text(encoding="utf-8")
-    assert "register_capability" in adapter
+    assert "get_extension_hub" in adapter
+    assert "EXTENSION_POINT_ID" in adapter
+    assert ("register_" + "capability") not in adapter
     assert "def register_adapter() -> Any" in adapter
     assert "register_adapter()" in (package / "apps.py").read_text(encoding="utf-8")
     manifest = _load_json(package / "xadmin.json")

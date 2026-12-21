@@ -63,13 +63,13 @@
 | 选一个用户/部门/角色 | `api-search-user` 等（表单）或 `RePlusSearch`（独立选择器）或联想（大表搜索） |
 | 大表关联字段搜索 | `PkMultipleFilter` + `SuggestionsAction` + 前端自动 `SuggestSelect` |
 | 定时跑一件事 | `@register_as_period_task(interval=..., module=...)` |
-| 注册一个 SPI / 能力（通知渠道 / 审批渲染器 / AI 动作） | `common.core.capability`：`@capability("domain.cap")` / `register_capability` + `get_capability`（插件经 `common.plugin_sdk` 同源导出） |
+| 注册多贡献 SPI（通知渠道 / 审批渲染器 / AI 动作） | 标准扩展点：`core.notification.channel` / `core.approval.biz_renderer` / `core.ai.action`（`@register_biz_renderer` / `register_action` / `register_channel` / `context.register_extension`）；宿主内置 / 声明 / 运行期登记为宿主托管贡献，与插件贡献统一落到扩展点注册表 |
 | 跨包异步解耦 / 监听扩展事件 | `common.core.events`：`emit_event("<package>.<event>", payload, version=...)` + `register_event_handler`（handler 失败隔离） |
 | 发一条多通道通知 | 消息类实例 `.publish(is_async=True)`（新渠道加 `backends/<name>.py`） |
 | 让业务走审批 | `approval_flow.engine.create_instance(biz_type=..., biz_id=...)` + 终态信号 |
 | 对外投递事件 | `packages/xadmin-open-platform/open_platform/services/webhook/delivery.py::emit_webhook_event`（事件先登记 `EVENT_CATALOG`） |
 | 枚举文案可运营 | `DictChoiceField` + 字典页维护 |
-| 让功能可裁剪 | `{app}/xadmin.json` 的 `modules`（`generate_module`；`modules.py` 仅兼容）+ `config.yml` 的 `MODULE_*` |
+| 让功能可裁剪 | `{app}/xadmin.json` 的 `modules`（`generate_module`）+ `config.yml` 的 `MODULE_*` |
 | 升级后收尾 | `manage.py post_upgrade` / `doctor` |
 
 ### 4.2 扩展点总表
@@ -86,13 +86,13 @@
 | 值级加密 | `packages/xadmin-common/common/base/crypto.py::signer` | 敏感字段入库前 | webhook secret / AI api_key |
 | 新增缓存类 | `packages/xadmin-common/common/cache/storage.py::RedisCacheBase` | 键名过 `check_cache_keys.py` | — |
 | 周期任务 | `@register_as_period_task(module=...)` | module 归属可裁剪 | `system/tasks/` |
-| 通知渠道 | `notifications/backends/<name>.py`（模块级 `backend`） | 渠道枚举补 `BACKEND`；spec 经统一能力注册表可见（`notifications.channel.<code>`） | `notifications/backends/email.py` |
-| 统一能力 / SPI | `packages/xadmin-common/common/core/capability.py`（`@capability` / `register_capability` / `get_capability` / `list_capabilities`） | 名称 `<domain>.<capability>` 小写点分；重复 fail-fast，替换显式 `replace=True`；可选能力用 `get_capability(name, default)` 探测降级；`reset_capabilities` 只清运行期扩展 | `notifications/backends/specs.py`、`ai/services/actions/ai_registry.py`、`approval/services/approval_flow/biz.py` |
+| 通知渠道 | `notifications/backends/<name>.py`（模块级 `backend`） | 渠道枚举补 `BACKEND`；spec 经标准扩展点 `core.notification.channel` 统一承载（宿主内置 / 运行期托管贡献 + 插件贡献） | `notifications/backends/email.py` |
+| 标准三域宿主托管贡献 | `packages/xadmin-common/common/core/plugin/host_contributions.py`（`xadmin.host.<domain>.<origin>.<key>` + `metadata.origin`） | 内置 / 应用声明 / 运行期登记直接写入标准扩展点；插件贡献不带宿主前缀，不得伪装内置；`reset_extension_points()` 经标准点内置安装器重装 | `notifications/backends/specs.py`、`ai/services/actions/ai_registry.py`、`approval/services/approval_flow/biz.py` |
 | 领域事件 | `packages/xadmin-common/common/core/events.py`（`emit_event` / `register_event_handler` / `unregister_event_handler`） | 事件名 `<package>.<event>` 小写点分 + 数字 `version`；`priority` 大者先执行；handler 异常只记日志不阻断其他订阅方 | `tests/unit/common/test_events.py` |
 | 通知消息类型 | `@register_message` + `register_backend_msg` | 渲染映射补齐各渠道 | `notifications/notifications.py` |
 | Webhook 事件 | `EVENT_CATALOG` 登记 + `emit_webhook_event` | 事件契约守护测试 | `packages/xadmin-open-platform/open_platform/services/webhook/` |
 | 审批业务绑定 | `create_instance(biz_type, biz_id)` + 监听 `approval_instance_finished` | 终态信号在 `system/signal.py` | 请假业务 `approval/utils/leave.py` |
-| 可裁剪模块 | `{app}/xadmin.json` 的 `modules`（`ModuleSpec`；legacy `modules.py` 兼容） | `generate_module` 写入 / 合并清单 | `packages/xadmin-common/common/core/modules/registry.py` |
+| 可裁剪模块 | `{app}/xadmin.json` 的 `modules`（`ModuleSpec`；唯一声明源） | `generate_module` 写入 / 合并清单 | `packages/xadmin-common/common/core/modules/registry.py` |
 | 配置键 | 部署期 `config_example.yml`+`defaults.py`；运行期 `system_conf.py`+种子 | 两处同名；种子守护测试 | — |
 | 中间件 | `MIDDLEWARE` 插入 | 开关用 `MiddlewareNotUsed` | `server/middleware.py` |
 | 自定义渲染器（SSE 等） | `packages/xadmin-common/common/drf/renders/` + ViewSet `get_renderers()` | **ViewSet 必须覆写 `get_renderers`**（装饰器只对 `@api_view` 生效） | `message/views.py::ChatAiViewSet` |

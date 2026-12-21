@@ -10,7 +10,7 @@ worker 内插件经协议通道发送::
 结果 / 错误写回 worker 的标准输入::
 
     {"id": 1, "ok": true, "value": ...}
-    {"id": 1, "ok": false, "error": "...", "errorType": "..."}
+    {"id": 1, "ok": false, "error": "...", "error_type": "..."}
 
 本模块只做信封形状校验与响应编码，不依赖插件上下文或 worker 进程管理，供宿主侧
 worker 句柄与宿主 API 处理器共用。
@@ -31,7 +31,7 @@ def _error_envelope(call_id: Any, exc: BaseException) -> dict[str, Any]:
         "id": call_id,
         "ok": False,
         "error": f"{type(exc).__name__}: {exc}",
-        "errorType": type(exc).__name__,
+        "error_type": type(exc).__name__,
     }
 
 

@@ -24,7 +24,7 @@ requires_approval/available），可直接混装进同一注册表，调用方�
 
 import json
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -83,6 +83,11 @@ class ApiActionSpec:
     catalog: Callable[..., dict[str, Any]] | None = None
     #: 所属功能模块（停用即从目录移除并拒绝执行；空 = 不受模块裁剪）
     modules: tuple[str, ...] = ()
+
+    def __call__(self, params: Any = None, context: Any = None) -> Any:
+        """按标准扩展点 ``core.ai.action`` 提供方契约执行（``context["user"]`` 为发起用户）。"""
+        user = context.get("user") if isinstance(context, Mapping) else None
+        return self.execute(user, params)
 
     @property
     def required_visits(self) -> tuple[Any, ...]:

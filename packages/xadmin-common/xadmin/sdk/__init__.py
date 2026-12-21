@@ -7,9 +7,10 @@
    打补丁 / 注入 / 类型判定不会因门面而错位；
 2. **按需解析**：模块级只声明导出清单与 ``__getattr__``，首次访问时才解析提供方——
    避免仅 ``import xadmin.sdk`` 就提前加载 Django 模型与业务域符号；
-3. **稳定面只增不删**：新增能力先进入 ``common.plugin_sdk``，本模块清单同步收录；
-   废弃遵循 ``common.plugin_sdk`` 的稳定性契约（至少两个小版本过渡期）；
-4. **测试夹具迁出**：9 个进程级 ``reset_*`` 钩子的正式位置是 ``xadmin.testing``；
+3. **稳定面随代次版本化**：新增能力先进入 ``common.plugin_sdk``，本模块清单同步收录；
+   破坏性移除递增 ``PLUGIN_SDK_VERSION``（当前 ``2``：6.0.0 移除旧单提供方能力注册 API，
+   统一改用扩展点 / 契约）；
+4. **测试夹具迁出**：8 个进程级 ``reset_*`` 钩子的正式位置是 ``xadmin.testing``；
    本模块保留同名兼容导出，调用时发 ``DeprecationWarning``（请改从 ``xadmin.testing`` 导入）。
 
 典型用法::
@@ -24,7 +25,6 @@
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from common.core.capability import reset_capabilities as reset_capabilities
     from common.core.events import reset_event_handlers as reset_event_handlers
     from common.core.plugin.container import reset_container as reset_container
     from common.core.plugin.extension_points import reset_extension_points as reset_extension_points
@@ -36,7 +36,6 @@ if TYPE_CHECKING:
     from common.plugin_sdk import AI_ACTION_POINT as AI_ACTION_POINT
     from common.plugin_sdk import APPROVAL_BIZ_RENDERER_POINT as APPROVAL_BIZ_RENDERER_POINT
     from common.plugin_sdk import AUTH_POLICY_POINT as AUTH_POLICY_POINT
-    from common.plugin_sdk import CAPABILITY_REGISTER as CAPABILITY_REGISTER
     from common.plugin_sdk import CORE as CORE
     from common.plugin_sdk import DATA_READ as DATA_READ
     from common.plugin_sdk import DATA_WRITE as DATA_WRITE
@@ -79,7 +78,6 @@ if TYPE_CHECKING:
     from common.plugin_sdk import BaseFilterSet as BaseFilterSet
     from common.plugin_sdk import BaseModelSerializer as BaseModelSerializer
     from common.plugin_sdk import BaseModelSet as BaseModelSet
-    from common.plugin_sdk import CapabilityRecord as CapabilityRecord
     from common.plugin_sdk import CircuitBreaker as CircuitBreaker
     from common.plugin_sdk import CircularDependencyError as CircularDependencyError
     from common.plugin_sdk import ContractEntry as ContractEntry
@@ -150,7 +148,6 @@ if TYPE_CHECKING:
     from common.plugin_sdk import StorageContextMixin as StorageContextMixin
     from common.plugin_sdk import SubprocessSandbox as SubprocessSandbox
     from common.plugin_sdk import can_transition as can_transition
-    from common.plugin_sdk import capability as capability
     from common.plugin_sdk import create_plugin_context as create_plugin_context
     from common.plugin_sdk import current_security_context as current_security_context
     from common.plugin_sdk import default_contract_provider as default_contract_provider
@@ -158,8 +155,6 @@ if TYPE_CHECKING:
     from common.plugin_sdk import emit_event as emit_event
     from common.plugin_sdk import ensure_transition as ensure_transition
     from common.plugin_sdk import get_biz_syncer as get_biz_syncer
-    from common.plugin_sdk import get_capability as get_capability
-    from common.plugin_sdk import get_capability_record as get_capability_record
     from common.plugin_sdk import get_container as get_container
     from common.plugin_sdk import get_extension_hub as get_extension_hub
     from common.plugin_sdk import get_extension_registry as get_extension_registry
@@ -169,7 +164,6 @@ if TYPE_CHECKING:
     from common.plugin_sdk import get_sandbox_manager as get_sandbox_manager
     from common.plugin_sdk import get_storage_backend as get_storage_backend
     from common.plugin_sdk import is_valid_permission_name as is_valid_permission_name
-    from common.plugin_sdk import list_capabilities as list_capabilities
     from common.plugin_sdk import list_event_handlers as list_event_handlers
     from common.plugin_sdk import load_order as load_order
     from common.plugin_sdk import load_package_locales as load_package_locales
@@ -178,7 +172,6 @@ if TYPE_CHECKING:
     from common.plugin_sdk import permission_matches as permission_matches
     from common.plugin_sdk import publish_task as publish_task
     from common.plugin_sdk import register_as_period_task as register_as_period_task
-    from common.plugin_sdk import register_capability as register_capability
     from common.plugin_sdk import register_contract as register_contract
     from common.plugin_sdk import register_event_handler as register_event_handler
     from common.plugin_sdk import register_permission_audit_hook as register_permission_audit_hook
@@ -192,7 +185,6 @@ if TYPE_CHECKING:
     from common.plugin_sdk import security_scope as security_scope
     from common.plugin_sdk import shared_permissions as shared_permissions
     from common.plugin_sdk import translate_package_message as translate_package_message
-    from common.plugin_sdk import unregister_capability as unregister_capability
     from common.plugin_sdk import unregister_contract as unregister_contract
     from common.plugin_sdk import unregister_event_handler as unregister_event_handler
     from common.plugin_sdk import unregister_permission_audit_hook as unregister_permission_audit_hook
@@ -209,8 +201,6 @@ __all__ = [
     "BaseModelSerializer",
     "BaseModelSet",
     "CORE",
-    "CAPABILITY_REGISTER",
-    "CapabilityRecord",
     "CircuitBreaker",
     "CircularDependencyError",
     "ContractEntry",
@@ -317,7 +307,6 @@ __all__ = [
     "TRUST_LEVELS",
     "WILDCARD",
     "can_transition",
-    "capability",
     "create_plugin_context",
     "current_security_context",
     "default_contract_provider",
@@ -325,8 +314,6 @@ __all__ = [
     "emit_event",
     "ensure_transition",
     "get_biz_syncer",
-    "get_capability",
-    "get_capability_record",
     "get_container",
     "get_extension_hub",
     "get_extension_registry",
@@ -336,7 +323,6 @@ __all__ = [
     "get_sandbox_manager",
     "get_storage_backend",
     "is_valid_permission_name",
-    "list_capabilities",
     "list_event_handlers",
     "load_order",
     "load_package_locales",
@@ -345,7 +331,6 @@ __all__ = [
     "permission_matches",
     "publish_task",
     "register_as_period_task",
-    "register_capability",
     "register_contract",
     "register_event_handler",
     "register_permission_audit_hook",
@@ -353,7 +338,6 @@ __all__ = [
     "register_storage_backend",
     "require_human",
     "require_permission",
-    "reset_capabilities",
     "reset_container",
     "reset_event_handlers",
     "reset_extension_points",
@@ -368,7 +352,6 @@ __all__ = [
     "security_scope",
     "shared_permissions",
     "translate_package_message",
-    "unregister_capability",
     "unregister_contract",
     "unregister_event_handler",
     "unregister_permission_audit_hook",
@@ -380,7 +363,6 @@ _SOURCE_MODULE = "common.plugin_sdk"
 
 #: 已弃用的进程级重置钩子兼容导出：名字 → 提供方模块（正式夹具在 xadmin.testing）
 _DEPRECATED_RESET_SOURCES: dict[str, str] = {
-    "reset_capabilities": "common.core.capability",
     "reset_container": "common.core.plugin.container",
     "reset_event_handlers": "common.core.events",
     "reset_extension_points": "common.core.plugin.extension_points",

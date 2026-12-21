@@ -7,7 +7,7 @@
 - **本地依赖注入容器**：``provide_service`` / ``resolve_service`` 操作插件本地
   :class:`ServiceContainer`，``resolve_service`` 可回退到宿主容器；清理时
   ``container.clear()`` 统一释放，不污染全局容器；
-- **受控注册面**：扩展点贡献、事件订阅、能力、生命周期钩子、runtime 路由与菜单贡献等注册均进入
+- **受控注册面**：扩展点贡献、事件订阅、生命周期钩子、runtime 路由与菜单贡献等注册均进入
   ``security_scope(self.security_context)`` 后校验对应权限（不足抛 ``PluginPermissionError`` /
   ``XADM-PKG-410``），同时登记逆序撤销回调；
 - **安全执行**：``execute`` / ``execute_remote`` 在权限作用域内按插件
@@ -26,11 +26,6 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Literal, cast
 
-from common.core.capability import (
-    get_capability_record,
-    register_capability,
-    unregister_capability,
-)
 from common.core.events import emit_event as emit_domain_event
 from common.core.package.i18n import PackageTranslator
 from common.core.package.models import PackageManifest
@@ -41,7 +36,6 @@ from common.core.plugin.event_handlers import EventSubscriptionMixin
 from common.core.plugin.extension_points import ExtensionPointRegistry, ExtensionPointSpec, get_extension_registry
 from common.core.plugin.host_services import HostServiceContextMixin
 from common.core.plugin.permissions import (
-    CAPABILITY_REGISTER,
     EVENT_PUBLISH,
     EXTENSION_REGISTER,
     SANDBOX_SPAWN,
@@ -129,7 +123,6 @@ class PluginContext(ContractContextMixin, HostServiceContextMixin, EventSubscrip
             "extensions": 0,
             "extension_points": 0,
             "events": 0,
-            "capabilities": 0,
             "lifecycle_hooks": 0,
             "routes": 0,
         }
@@ -263,42 +256,6 @@ class PluginContext(ContractContextMixin, HostServiceContextMixin, EventSubscrip
     def _drop_defined_point(self, point_id: str) -> None:
         """清理本上下文新建的扩展点（经注册表正式移除 API；点已不存在时幂等）。"""
         self.extensions.remove_point(point_id, remove_contributions=True, allow_standard=True)
-
-    def provide_capability(
-        self,
-        name: str,
-        provider: Any,
-        *,
-        version: str = "1",
-        replace: bool = False,
-        metadata: Mapping[str, Any] | None = None,
-    ) -> Any:
-        """登记能力（权限 ``capability.register``），清理时撤销或恢复被覆盖的旧能力。"""
-        with self._permission(CAPABILITY_REGISTER):
-            previous = get_capability_record(name)
-            result = register_capability(
-                name,
-                provider,
-                version=version,
-                package=self.package_id,
-                replace=replace,
-                metadata=metadata,
-            )
-        if previous is None:
-            self._record_undo(lambda: unregister_capability(name))
-        else:
-            self._record_undo(
-                lambda: register_capability(
-                    name,
-                    previous.provider,
-                    version=previous.version,
-                    package=previous.package,
-                    replace=True,
-                    metadata=previous.metadata,
-                )
-            )
-        self._count("capabilities")
-        return result
 
     def emit_event(self, name: str, payload: Any = None, *, version: str = "1") -> int:
         """广播领域事件（权限 ``event.publish``）；返回本地成功处理的订阅方数.

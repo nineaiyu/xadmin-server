@@ -5,11 +5,11 @@
 协议（父进程 ``common.core.plugin.sandbox.SubprocessSandbox`` 是唯一调用方）::
 
     stdin  JSON: {"target": "module.path:function", "payload": <JSON>,
-                  "memoryMb": 0, "cpuSeconds": 0}
+                  "memory_mb": 0, "cpu_seconds": 0}
              或 {"target": "module.path:function", "args": [<JSON>, ...],
-                  "kwargs": {"name": <JSON>}, "memoryMb": 0, "cpuSeconds": 0}
+                  "kwargs": {"name": <JSON>}, "memory_mb": 0, "cpu_seconds": 0}
     stdout JSON: {"ok": true, "value": <JSON>}
-                 或 {"ok": false, "error": "...", "errorType": "..."}
+                 或 {"ok": false, "error": "...", "error_type": "..."}
 
 调用约定：
 
@@ -18,21 +18,21 @@
 - 请求带 ``args`` / ``kwargs`` 任一字段时按 ``fn(*args, **kwargs)`` 调用（缺省一侧视为空）；
   否则回落旧单参数协议：``payload`` 为 JSON 值，作为唯一位置参数传入，``payload`` 缺省 /
   ``null`` 时不传参（目标须无参可调用）；
-- 可选 ``moduleFile`` / ``moduleSource`` / ``moduleRoot``：按插件入口源码加载目标函数，
+- 可选 ``module_file`` / ``module_source`` / ``module_root``：按插件入口源码加载目标函数，
   此时 ``target`` 为属性路径（``on_load`` / ``Class.method``）；入口目录与插件根目录
   临时加入 ``sys.path``，入口模块以带 ``__path__`` 的独立 package 名称执行，支持
-  ``from .helper import ...`` 与 ``import helper``。``adaptArity=true`` 时按签名适配：
+  ``from .helper import ...`` 与 ``import helper``。``adapt_arity=true`` 时按签名适配：
   实参无法绑定时回退无参调用；
 - 返回值必须是 JSON 可序列化值；不可序列化值按 ``str(value)`` 落盘（``json.dumps``
   的 ``default=str``），父进程据此拿到字符串表示；
 - worker 在调用目标前尽力施加资源限制（POSIX ``resource``：``RLIMIT_AS`` 按
-  ``memoryMb``、``RLIMIT_CPU`` 按 ``cpuSeconds``；0 表示不设；非 POSIX 或设置失败
+  ``memory_mb``、``RLIMIT_CPU`` 按 ``cpu_seconds``；0 表示不设；非 POSIX 或设置失败
   静默跳过）；
 - worker 执行前在 ``sys.meta_path`` 首位安装宿主模块拦截器：``common`` / ``server`` 按名始终
   拦截；宿主业务 app 普通名按来源路径判定（解析到宿主目录才拒绝，site-packages 同名第三方库
   放行），并合父进程经 ``XADMIN_SANDBOX_BLOCKED_MODULES`` / ``XADMIN_SANDBOX_BLOCKED_ROOTS``
   传入的动态宿主应用顶层名与目录；来源路径落在被禁宿主根目录的模块同样拒绝（排除插件
-  ``moduleRoot``、Python 运行时 / venv / site-packages）；两个内部环境变量读取后即从
+  ``module_root``、Python 运行时 / venv / site-packages）；两个内部环境变量读取后即从
   ``os.environ`` 移除；标准库与插件自带 / 测试模块不受影响；
 - 目标抛普通异常 → 输出 ``{"ok": false, ...}`` 且退出码 0；目标以 ``os._exit`` /
   信号等方式打崩进程 → 无合法 JSON 输出且退出码非 0，由父进程转为失败结果。
@@ -167,8 +167,8 @@ def _insert_search_dirs(dirs: list[str]) -> None:
 
 def _resolve_module_paths(request: dict[str, Any]) -> tuple[Path, Path, Path]:
     """解析源码加载入口路径、入口目录与插件根目录（与 ``_load_request_module`` 同口径）。"""
-    module_file = _optional_text(request, "moduleFile") or "plugin.py"
-    module_root = _optional_text(request, "moduleRoot")
+    module_file = _optional_text(request, "module_file") or "plugin.py"
+    module_root = _optional_text(request, "module_root")
     root = Path(module_root) if module_root else None
     path = Path(module_file)
     if not path.is_absolute() and root is not None and not path.exists():
@@ -179,10 +179,10 @@ def _resolve_module_paths(request: dict[str, Any]) -> tuple[Path, Path, Path]:
 
 
 def _load_request_module(request: dict[str, Any]) -> types.ModuleType:
-    """按 ``moduleFile`` / ``moduleSource`` 载入插件入口模块（独立 package，支持相对导入）。"""
+    """按 ``module_file`` / ``module_source`` 载入插件入口模块（独立 package，支持相对导入）。"""
 
     sys.dont_write_bytecode = True
-    module_source = _optional_text(request, "moduleSource")
+    module_source = _optional_text(request, "module_source")
     path, entry_dir, root_dir = _resolve_module_paths(request)
     _insert_search_dirs([str(entry_dir), str(root_dir)])
     try:
@@ -210,7 +210,7 @@ def _load_request_module(request: dict[str, Any]) -> types.ModuleType:
 
 
 def _loads_from_request(request: dict[str, Any]) -> bool:
-    return request.get("moduleFile") is not None or request.get("moduleSource") is not None
+    return request.get("module_file") is not None or request.get("module_source") is not None
 
 
 def _request_excluded_roots(request: dict[str, Any]) -> list[str]:
@@ -225,7 +225,7 @@ def _request_excluded_roots(request: dict[str, Any]) -> list[str]:
 
 
 def resolve_request_target(request: dict[str, Any], target: str) -> Callable[..., Any]:
-    """解析请求目标：携带 ``moduleFile`` / ``moduleSource`` 时按源码加载后取属性。"""
+    """解析请求目标：携带 ``module_file`` / ``module_source`` 时按源码加载后取属性。"""
 
     if not _loads_from_request(request):
         return resolve_target(target)
@@ -293,12 +293,12 @@ def run_request(request: dict[str, Any]) -> dict[str, Any]:
     target = request.get("target")
     if not isinstance(target, str) or not target.strip():
         raise ValueError("请求缺少字符串字段 target")
-    memory_mb = _non_negative_int(request.get("memoryMb"), "memoryMb")
-    cpu_seconds = _non_negative_int(request.get("cpuSeconds"), "cpuSeconds")
+    memory_mb = _non_negative_int(request.get("memory_mb"), "memory_mb")
+    cpu_seconds = _non_negative_int(request.get("cpu_seconds"), "cpu_seconds")
     apply_limits(memory_mb, cpu_seconds)
     function = resolve_request_target(request, target.strip())
     call_args, call_kwargs = _extract_arguments(request)
-    if request.get("adaptArity"):
+    if request.get("adapt_arity"):
         call_args, call_kwargs = _adapt_arguments(function, call_args, call_kwargs)
     value = function(*call_args, **call_kwargs)
     return {"ok": True, "value": value}
@@ -315,7 +315,7 @@ def main() -> int:
         install_host_import_guard(_request_excluded_roots(request))
         response = run_request(request)
     except BaseException as exc:  # noqa: BLE001 worker 边界：目标异常（含 SystemExit）统一转为失败响应，由父进程判定
-        response = {"ok": False, "error": f"{type(exc).__name__}: {exc}", "errorType": type(exc).__name__}
+        response = {"ok": False, "error": f"{type(exc).__name__}: {exc}", "error_type": type(exc).__name__}
     sys.stdout.write(json.dumps(response, ensure_ascii=False, default=str))
     sys.stdout.flush()
     return 0

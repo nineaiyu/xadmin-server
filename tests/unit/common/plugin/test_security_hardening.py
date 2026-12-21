@@ -11,7 +11,6 @@ import pytest
 from django.http import HttpResponse
 from django.test import RequestFactory
 
-from common.core.capability import reset_capabilities
 from common.core.events import reset_event_handlers
 from common.core.package import PackageManifest, SandboxDeclaration, TrustResolver
 from common.core.plugin import lifecycle_worker_env
@@ -75,7 +74,6 @@ def _clean_globals(monkeypatch):
     reset_container()
     reset_extension_points()
     reset_event_handlers()
-    reset_capabilities()
     reset_permission_audit_hooks()
     reset_sandbox_manager()
     reset_plugin_manager()
@@ -88,7 +86,6 @@ def _clean_globals(monkeypatch):
     reset_container()
     reset_extension_points()
     reset_event_handlers()
-    reset_capabilities()
     reset_permission_audit_hooks()
     reset_sandbox_manager()
     reset_plugin_manager()
@@ -114,7 +111,6 @@ class TestPermissionRisksAndGrants:
             {
                 "lifecycle.manage",
                 "extension.register",
-                "capability.register",
                 "route.register",
                 "settings.write",
                 "network.outbound",
@@ -627,8 +623,8 @@ class TestWorkerHardening:
         monkeypatch.setattr(worker, "_exchange", fake_exchange)
         worker._spawn(tmp_path / "plugin.py", tmp_path)  # noqa: SLF001 测试核验 load 请求默认资源上限
         # 0 = 不设限，不再回退 256 MB / 300 秒默认值
-        assert captured["memoryMb"] == 0
-        assert captured["cpuSeconds"] == 0
+        assert captured["memory_mb"] == 0
+        assert captured["cpu_seconds"] == 0
         assert worker.callbacks == ()
 
     def test_worker_load_request_keeps_explicit_limits(self, tmp_path, monkeypatch):
@@ -652,8 +648,8 @@ class TestWorkerHardening:
         monkeypatch.setattr(worker, "_start_readers", lambda proc, out_queue: None)
         monkeypatch.setattr(worker, "_exchange", fake_exchange)
         worker._spawn(tmp_path / "plugin.py", tmp_path)  # noqa: SLF001 显式资源上限透传
-        assert captured["memoryMb"] == 128
-        assert captured["cpuSeconds"] == 5
+        assert captured["memory_mb"] == 128
+        assert captured["cpu_seconds"] == 5
 
     def test_persistent_worker_apply_limits_never_sets_rlimit_cpu(self, monkeypatch):
         from common.core.plugin import lifecycle_worker_server

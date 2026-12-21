@@ -286,7 +286,7 @@ class TestValidatePackageRegistry:
         settings.VERSION = "5.1.1"
         records = [
             _record(_manifest("hosted", host=">=6,<7")),
-            _record(_manifest("sdk-bound", sdk_backend=">=2,<3")),
+            _record(_manifest("sdk-bound", sdk_backend=">=3,<4")),
         ]
 
         problems = validate_package_registry(records)
@@ -297,7 +297,7 @@ class TestValidatePackageRegistry:
     def test_registry_falls_back_to_settings_version_and_sdk_constant(self, settings):
         settings.VERSION = "6.0.0"
         records = [
-            _record(_manifest("hosted", host=">=6,<7", sdk_backend=">=1,<2")),
+            _record(_manifest("hosted", host=">=6,<7", sdk_backend=">=2,<3")),
         ]
 
         problems = validate_package_registry(records)

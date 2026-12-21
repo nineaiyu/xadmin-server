@@ -6,13 +6,9 @@
 供文档 / CLI 枚举），模块导入时自动幂等登记到默认注册表；``register_standard_points``
 可对任意注册表显式登记（已存在同定义则跳过、定义不同则覆盖并保留同点贡献）。
 
-与现有统一能力注册表（``common.core.capability``）的对应关系（存量能力名保持不变，本目录
-提供向前兼容的标准点命名，供后续迁移逐步收口，不做跨 app 改动）：
-
-- ``notifications.backends.specs`` 的 ``notification.channel.<code>`` ↔ ``core.notification.channel``
-- ``ai.services.actions.ai_registry`` 的 ``ai.action.<key>`` ↔ ``core.ai.action``
-- ``approval.services.approval_flow.biz`` 的 ``approval.biz_renderer.<biz_type>``
-  ↔ ``core.approval.biz_renderer``
+标准扩展点注册表是三域（通知渠道 / AI 动作 / 审批业务渲染器）的唯一权威源：内置清单、
+应用声明与运行期登记以宿主托管贡献（``xadmin.host.<domain>.<origin>.<key>``，metadata 带
+``origin``）写入标准点，插件贡献直接登记标准点，消费侧只读扩展点注册表。
 
 成熟度分级（``stability``）：已由宿主真实业务消费点消费并带守护测试的点标记 ``stable``
 （``core.lifecycle.hook`` → 生命周期事件广播；``core.search.provider`` → 全局搜索；
@@ -23,6 +19,8 @@
 ``BACKEND`` 枚举：贡献在消费侧经动态渠道解析（``PluginBackend``）走通渲染、订阅渠道清单与投递。
 """
 
+import threading
+from collections.abc import Callable
 from typing import Any
 
 from common.core.plugin.extension_points import (
@@ -52,10 +50,10 @@ _STANDARD_SPECS: tuple[ExtensionPointSpec, ...] = (
         metadata={
             "execution": {
                 "executor": "hub",
-                "timeoutMs": 5000,
-                "maxConcurrency": 4,
-                "circuitBreaker": 5,
-                "breakerScope": "contribution",
+                "timeout_ms": 5000,
+                "max_concurrency": 4,
+                "circuit_breaker_threshold": 5,
+                "breaker_scope": "contribution",
             },
             "hooks": ["install", "enable", "disable", "uninstall", "upgrade"],
             "contract": "provider(hook, context=None)",
@@ -72,10 +70,10 @@ _STANDARD_SPECS: tuple[ExtensionPointSpec, ...] = (
         metadata={
             "execution": {
                 "executor": "hub",
-                "timeoutMs": 1000,
-                "maxConcurrency": 8,
-                "circuitBreaker": 5,
-                "breakerScope": "contribution",
+                "timeout_ms": 1000,
+                "max_concurrency": 8,
+                "circuit_breaker_threshold": 5,
+                "breaker_scope": "contribution",
             },
             "security": {
                 "host_opt_in": True,
@@ -100,10 +98,10 @@ _STANDARD_SPECS: tuple[ExtensionPointSpec, ...] = (
         metadata={
             "execution": {
                 "executor": "hub",
-                "timeoutMs": 800,
-                "maxConcurrency": 4,
-                "circuitBreaker": 5,
-                "breakerScope": "contribution",
+                "timeout_ms": 800,
+                "max_concurrency": 4,
+                "circuit_breaker_threshold": 5,
+                "breaker_scope": "contribution",
             },
             "contract": "provider(query, context=None) -> iterable[group]",
             "result_schema": {
@@ -125,10 +123,10 @@ _STANDARD_SPECS: tuple[ExtensionPointSpec, ...] = (
         metadata={
             "execution": {
                 "executor": "hub",
-                "timeoutMs": 60000,
-                "maxConcurrency": 2,
-                "circuitBreaker": 5,
-                "breakerScope": "contribution",
+                "timeout_ms": 60000,
+                "max_concurrency": 2,
+                "circuit_breaker_threshold": 5,
+                "breaker_scope": "contribution",
             },
             "contract": "provider(dataset, options=None, context=None) -> bytes | stream",
             "metadata_keys": ["format", "mime", "suffix"],
@@ -156,18 +154,17 @@ _STANDARD_SPECS: tuple[ExtensionPointSpec, ...] = (
         point_id=NOTIFICATION_CHANNEL_POINT,
         version="1",
         category="notification",
-        description="通知渠道扩展（声明插件通知渠道并走渲染与投递；对应能力名前缀 notification.channel.）",
+        description="通知渠道扩展（唯一权威源：宿主托管规格 + 插件渠道贡献）",
         error_policy="isolate",
         stability="stable",
         metadata={
             "execution": {
                 "executor": "hub",
-                "timeoutMs": 10000,
-                "maxConcurrency": 4,
-                "circuitBreaker": 5,
-                "breakerScope": "contribution",
+                "timeout_ms": 10000,
+                "max_concurrency": 4,
+                "circuit_breaker_threshold": 5,
+                "breaker_scope": "contribution",
             },
-            "capability_prefix": "notification.channel.",
             "contract": "provider(notice, context=None)",
             "metadata_keys": [
                 "code",
@@ -186,7 +183,7 @@ _STANDARD_SPECS: tuple[ExtensionPointSpec, ...] = (
             },
             "context_keys": ["code", "message_type", "contribution_id"],
             "result_schema": "忽略返回值（None 或任意对象均不参与投递判断）",
-            "permission_note": "metadata.code 必填（正则 ^[a-z][a-z0-9_]*$，不得与内置渠道或已登记能力冲突，"
+            "permission_note": "metadata.code 必填（正则 ^[a-z][a-z0-9_]*$，不得与内置渠道或已登记渠道冲突，"
             "否则跳过并告警）；renderer 缺省 get_text_msg，方法不存在时告警回退 get_common_msg；"
             "渠道规格合并进 all_channel_specs()（每次调用实时读取，卸载即生效）；"
             "provider 异常由宿主按渠道隔离，不影响其他渠道",
@@ -203,18 +200,17 @@ _STANDARD_SPECS: tuple[ExtensionPointSpec, ...] = (
         point_id=AI_ACTION_POINT,
         version="1",
         category="ai",
-        description="AI 受限动作扩展（声明参数 / 权限 / 审批；对应能力名前缀 ai.action.）",
+        description="AI 受限动作扩展（声明参数 / 权限 / 审批；唯一权威源：宿主声明/运行期登记 + 插件贡献）",
         error_policy="isolate",
         stability="stable",
         metadata={
             "execution": {
                 "executor": "hub",
-                "timeoutMs": 30000,
-                "maxConcurrency": 4,
-                "circuitBreaker": 5,
-                "breakerScope": "contribution",
+                "timeout_ms": 30000,
+                "max_concurrency": 4,
+                "circuit_breaker_threshold": 5,
+                "breaker_scope": "contribution",
             },
-            "capability_prefix": "ai.action.",
             "contract": "provider(params, context=None) -> dict(ok, detail?, data?)",
             "metadata_keys": [
                 "key",
@@ -239,25 +235,25 @@ _STANDARD_SPECS: tuple[ExtensionPointSpec, ...] = (
         point_id=APPROVAL_BIZ_RENDERER_POINT,
         version="1",
         category="approval",
-        description="审批业务渲染器（按 biz_type 渲染业务单；对应能力名前缀 approval.biz_renderer.）",
+        description="审批业务渲染器（按 biz_type 渲染业务单；唯一权威源：宿主内置/运行期登记 + 插件回退）",
         error_policy="isolate",
         stability="stable",
         metadata={
             "execution": {
                 "executor": "hub",
-                "timeoutMs": 3000,
-                "maxConcurrency": 4,
-                "circuitBreaker": 5,
-                "breakerScope": "contribution",
+                "timeout_ms": 3000,
+                "max_concurrency": 4,
+                "circuit_breaker_threshold": 5,
+                "breaker_scope": "contribution",
             },
-            "capability_prefix": "approval.biz_renderer.",
             "contract": "provider(instance, context=None) -> dict",
             "metadata_keys": ["biz_type"],
             "context_keys": ["biz_type"],
             "result_schema": {
                 "summary": "dict(type, label, title, status, fields, missing)",
             },
-            "permission_note": "仅在宿主能力注册表未登记同名渲染器时作为回退消费，异常隔离并按不可达降级",
+            "permission_note": "标准扩展点为唯一权威源：宿主内置 / 运行期登记贡献优先于插件贡献，"
+            "插件仅在宿主未登记同名渲染器时作为回退消费；异常隔离并按不可达降级",
             "consumers": ["approval.services.approval_flow.biz.biz_summary"],
         },
     ),
@@ -271,10 +267,10 @@ _STANDARD_SPECS: tuple[ExtensionPointSpec, ...] = (
         metadata={
             "execution": {
                 "executor": "hub",
-                "timeoutMs": 3000,
-                "maxConcurrency": 4,
-                "circuitBreaker": 5,
-                "breakerScope": "contribution",
+                "timeout_ms": 3000,
+                "max_concurrency": 4,
+                "circuit_breaker_threshold": 5,
+                "breaker_scope": "contribution",
             },
             "security": {
                 "host_opt_in": True,
@@ -300,10 +296,10 @@ _STANDARD_SPECS: tuple[ExtensionPointSpec, ...] = (
         metadata={
             "execution": {
                 "executor": "hub",
-                "timeoutMs": 2000,
-                "maxConcurrency": 4,
-                "circuitBreaker": 5,
-                "breakerScope": "contribution",
+                "timeout_ms": 2000,
+                "max_concurrency": 4,
+                "circuit_breaker_threshold": 5,
+                "breaker_scope": "contribution",
             },
             "security": {
                 "host_opt_in": True,
@@ -327,6 +323,28 @@ STANDARD_EXTENSION_POINTS: dict[str, ExtensionPointSpec] = {spec.point_id: spec 
 STABLE_EXTENSION_POINTS: frozenset[str] = frozenset(
     point_id for point_id, spec in STANDARD_EXTENSION_POINTS.items() if spec.stability == "stable"
 )
+
+
+#: 标准点内置贡献安装器（`reset_to_builtins` 清空贡献后重装；由宿主包导入期登记）
+_BUILTIN_INSTALLERS: list[Callable[[], None]] = []
+_BUILTIN_INSTALLERS_LOCK = threading.RLock()
+
+
+def register_standard_point_builtin_installer(installer: Callable[[], None]) -> None:
+    """登记标准点内置贡献安装器（幂等；仅默认注册表 reset 时调用）。"""
+    if not callable(installer):
+        raise TypeError(f"builtin installer must be callable, got {type(installer).__name__}")
+    with _BUILTIN_INSTALLERS_LOCK:
+        if installer not in _BUILTIN_INSTALLERS:
+            _BUILTIN_INSTALLERS.append(installer)
+
+
+def install_standard_point_builtins() -> None:
+    """重装标准点内置贡献（供默认注册表 ``reset_to_builtins`` 调用）。"""
+    with _BUILTIN_INSTALLERS_LOCK:
+        installers = tuple(_BUILTIN_INSTALLERS)
+    for installer in installers:
+        installer()
 
 
 def restore_standard_point(registry: ExtensionPointRegistry, point_id: str) -> bool:

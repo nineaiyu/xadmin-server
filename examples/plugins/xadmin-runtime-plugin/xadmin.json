@@ -7,7 +7,7 @@
   "description": "xadmin 运行时插件示例：服务注册 / 搜索扩展点贡献 / 生命周期事件订阅 / 热重载演示",
   "host": ">=6.0,<7",
   "sdk": {
-    "backend": ">=1,<2"
+    "backend": ">=2,<3"
   },
   "requires": [],
   "permissions": [

@@ -1,14 +1,15 @@
 #!/usr/bin/env python
 # -*- coding:utf-8 -*-
-"""子进程声明式注册解析：``on_load`` / ``on_enable`` 返回值中的扩展点 / 能力 / 事件订阅.
+"""子进程声明式注册解析：``on_load`` / ``on_enable`` 返回值中的扩展点 / 事件订阅.
 
-声明 payload 为 JSON 对象，可同时携带三类数组（缺省视为空）::
+声明 payload 为 JSON 对象，可同时携带两类数组（缺省视为空）::
 
     {
         "extensions": [{"point_id": "...", "contribution_id": "...", "handler": "..."}],
-        "capabilities": [{"name": "...", "provider": "..."}],
         "events": [{"event": "acme.demo", "handler": "on_demo", "priority": 0}],
     }
+
+旧 ``capabilities`` 声明已随能力注册表移除（出现该键直接 fail-fast，请改用扩展点贡献）。
 
 本模块只做形状与类型校验（非法声明 / 同一声明内重复键均抛 ``ValueError``，错误信息带插件
 与条目下标；跨 ``on_load`` / ``on_enable`` 的同键由生命周期层按覆盖 / 合并语义处理）；
@@ -89,30 +90,6 @@ def _parse_extension_declarations(package_id: str, raw: Any) -> dict[tuple[str, 
     return parsed
 
 
-def _parse_capability_declarations(package_id: str, raw: Any) -> dict[str, dict[str, Any]]:
-    if raw is None:
-        return {}
-    if not isinstance(raw, list):
-        raise ValueError(f"插件 {package_id} 声明字段 capabilities 必须是数组")
-    parsed: dict[str, dict[str, Any]] = {}
-    for index, item in enumerate(raw):
-        label = f"插件 {package_id} capabilities[{index}]"
-        if not isinstance(item, Mapping):
-            raise ValueError(f"{label} 必须是对象")
-        name = _declaration_text(item, "name", label=label)
-        provider = _declaration_text(item, "provider", label=label)
-        if name in parsed:
-            raise ValueError(f"{label} 声明冲突：重复的能力名 name={name!r}（同一声明中不得重复）")
-        parsed[name] = {
-            "name": name,
-            "provider": provider,
-            "version": _declaration_version(item, label),
-            "metadata": _declaration_metadata(item, label),
-            "replace": _declaration_replace(item, label),
-        }
-    return parsed
-
-
 def _parse_event_declarations(package_id: str, raw: Any) -> dict[str, dict[str, Any]]:
     if raw is None:
         return {}
@@ -138,15 +115,14 @@ def _parse_event_declarations(package_id: str, raw: Any) -> dict[str, dict[str, 
 def parse_contribution_declarations(
     package_id: str,
     payload: Any,
-) -> tuple[
-    dict[tuple[str, str], dict[str, Any]],
-    dict[str, dict[str, Any]],
-    dict[str, dict[str, Any]],
-]:
-    """解析 ``on_load`` / ``on_enable`` 返回值中的扩展点 / 能力 / 事件声明（非对象视为无声明）。"""
+) -> tuple[dict[tuple[str, str], dict[str, Any]], dict[str, dict[str, Any]]]:
+    """解析 ``on_load`` / ``on_enable`` 返回值中的扩展点 / 事件声明（非对象视为无声明）。"""
     if not isinstance(payload, Mapping):
-        return {}, {}, {}
+        return {}, {}
+    if "capabilities" in payload:
+        raise ValueError(
+            f"插件 {package_id} 的 capabilities 声明已移除（能力注册表已删除），请改用 extensions 扩展点贡献"
+        )
     extensions = _parse_extension_declarations(package_id, payload.get("extensions"))
-    capabilities = _parse_capability_declarations(package_id, payload.get("capabilities"))
     events = _parse_event_declarations(package_id, payload.get("events"))
-    return extensions, capabilities, events
+    return extensions, events

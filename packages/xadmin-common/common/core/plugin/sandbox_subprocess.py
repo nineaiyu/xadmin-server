@@ -108,20 +108,20 @@ def _encode_request(
     if loaded_by_file:
         if module_source is not None and not isinstance(module_source, str):
             raise SandboxError(f"module_source 必须是源码字符串，得到 {type(module_source).__name__}")
-        body["moduleFile"] = _as_path_text(module_file, "module_file") if module_file is not None else ""
+        body["module_file"] = _as_path_text(module_file, "module_file") if module_file is not None else ""
         if module_source is not None:
-            body["moduleSource"] = module_source
+            body["module_source"] = module_source
         if module_root is not None:
-            body["moduleRoot"] = _as_path_text(module_root, "module_root")
+            body["module_root"] = _as_path_text(module_root, "module_root")
     if adapt_arity:
-        body["adaptArity"] = True
+        body["adapt_arity"] = True
     if args is not None or kwargs is not None:
         body["args"] = _normalize_args(args)
         body["kwargs"] = _normalize_kwargs(kwargs)
     else:
         body["payload"] = payload
-    body["memoryMb"] = policy.memory_mb
-    body["cpuSeconds"] = policy.cpu_seconds
+    body["memory_mb"] = policy.memory_mb
+    body["cpu_seconds"] = policy.cpu_seconds
     try:
         return json.dumps(body, ensure_ascii=False).encode("utf-8")
     except (TypeError, ValueError) as exc:
@@ -420,7 +420,7 @@ class SubprocessSandbox:
                 self._breaker.record_failure(key)
             return _failure_result(
                 error=str(response.get("error") or "子进程目标执行失败"),
-                error_type=str(response.get("errorType") or "SandboxWorkerError"),
+                error_type=str(response.get("error_type") or "SandboxWorkerError"),
                 elapsed_ms=elapsed,
                 runner="subprocess",
                 fallback=fallback,

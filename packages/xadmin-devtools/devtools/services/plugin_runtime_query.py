@@ -4,40 +4,16 @@
 
 from __future__ import annotations
 
-from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
-from common.core.capability import list_capabilities
 from common.core.package import PackageManifest, Problem, manifest_to_dict, runtime_requires_restart
+from devtools.services.plugin_runtime_host_contract import RuntimeHostContract
 from devtools.services.plugin_runtime_integrity import integrity_status_map, local_verify_mode
-from devtools.services.plugin_runtime_store import BACKEND_DB, grant_ledger_health, problem_dict
-
-if TYPE_CHECKING:
-    from common.core.plugin.lifecycle import PluginRuntimeManager
+from devtools.services.plugin_runtime_store import BACKEND_DB, extension_counts, grant_ledger_health, problem_dict
 
 
-class RuntimeQueryMixin:
-    """列表 / 状态 / 健康快照（依赖宿主核心属性与 ``_discover_locked``）。"""
-
-    _lock: Any
-    _root: Path
-    _manager: PluginRuntimeManager
-    _manifests: dict[str, PackageManifest]
-    _order: tuple[str, ...]
-    _manifest_errors: list[Problem]
-
-    if TYPE_CHECKING:
-
-        @property
-        def problems(self) -> list[Problem]: ...
-
-        def _discover_locked(self) -> list[PackageManifest]: ...
-
-        def _enabled_ids_locked(self) -> set[str]: ...
-
-        def is_watching(self) -> bool: ...
-
-        def watch_stats(self) -> dict[str, Any]: ...
+class RuntimeQueryMixin(RuntimeHostContract):
+    """列表 / 状态 / 健康快照（共享宿主显式状态与组合契约）。"""
 
     def _plugin_error(self, package_id: str, status: Any) -> str:
         messages: list[str] = []
@@ -128,8 +104,8 @@ class RuntimeQueryMixin:
         """批量复核本地完整性状态（控制面读取异常按策略可用 unavailable 表示）."""
 
         try:
-            backend = str(getattr(self, "state_backend", "") or "")
-            return integrity_status_map(package_ids, self._root, fail_closed=backend != "file")
+            backend = str(self.state.state_backend or "")
+            return integrity_status_map(package_ids, self.state.root, fail_closed=backend != "file")
         except Exception:  # noqa: BLE001 完整性查询异常不得阻断列表 / 健康输出
             return {}
 
@@ -165,11 +141,11 @@ class RuntimeQueryMixin:
         以 ``None`` 表示未探测；健康检查使用 detailed 输出完整 desired / actual。
         """
 
-        applied_generation = int(getattr(self, "applied_generation", 0) or 0)
+        applied_generation = int(self.state.applied_generation or 0)
         desired_generation: int | None = None
         inprocess_opt_in: tuple[str, ...] = ()
         if detailed:
-            if getattr(self, "state_backend", "") == BACKEND_DB:
+            if self.state.state_backend == BACKEND_DB:
                 try:
                     from devtools.services.plugin_runtime_control import db_generation
 
@@ -253,8 +229,8 @@ class RuntimeQueryMixin:
         *,
         observation: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        manifest = self._manifests.get(package_id)
-        status = self._manager.get(package_id)
+        manifest = self.state.manifests.get(package_id)
+        status = self.state.manager.get(package_id)
         desired = package_id in enabled_ids
         if status is not None:
             state = str(status.state)
@@ -294,7 +270,7 @@ class RuntimeQueryMixin:
         }
 
     def _invalid_entry_locked(self, package_id: str, observation: dict[str, Any] | None = None) -> dict[str, Any]:
-        errors = [item for item in self._manifest_errors if item.package == package_id]
+        errors = [item for item in self.state.manifest_errors if item.package == package_id]
         message = "; ".join(f"[{item.code}] {item.message}" for item in errors)
         details = [{"source": "host", "code": item.code, "message": item.message} for item in errors]
         path = errors[0].path if errors and errors[0].path else ""
@@ -328,13 +304,13 @@ class RuntimeQueryMixin:
     def _list_plugins_locked(self, observation: dict[str, Any] | None = None) -> list[dict[str, Any]]:
         enabled_ids = self._enabled_ids_locked()
         observation = observation or self._runtime_observation_locked()
-        ids = list(self._order)
-        ids.extend(package_id for package_id in sorted(self._manifests) if package_id not in self._order)
+        ids = list(self.state.order)
+        ids.extend(package_id for package_id in sorted(self.state.manifests) if package_id not in self.state.order)
         invalid_ids = sorted(
             {
                 item.package
-                for item in self._manifest_errors
-                if item.package and item.package not in self._manifests and item.package not in ids
+                for item in self.state.manifest_errors
+                if item.package and item.package not in self.state.manifests and item.package not in ids
             }
         )
         integrity_map = self._integrity_status_map_locked(ids)
@@ -348,12 +324,12 @@ class RuntimeQueryMixin:
     def list_plugins(self) -> list[dict[str, Any]]:
         """列出运行时插件（含 ``state`` / ``enabled`` / ``available`` / ``runtime_capabilities`` / ``requires_restart`` 等）。"""
 
-        with self._lock:
+        with self.state.lock:
             self._discover_locked()
             return self._list_plugins_locked()
 
     def _plugin_extensions_locked(self, package_id: str) -> list[dict[str, Any]]:
-        registry = self._manager.extension_registry
+        registry = self.state.manager.extension_registry
         items: list[dict[str, Any]] = []
         for spec in registry.list_points():
             for contribution in registry.list_contributions(spec.point_id):
@@ -373,10 +349,10 @@ class RuntimeQueryMixin:
     def status(self, plugin_id: str) -> dict[str, Any]:
         """单插件状态：清单摘要 + 启用态 + 管理器状态 / 健康 + 贡献与登记计数。"""
 
-        with self._lock:
+        with self.state.lock:
             self._discover_locked()
-            manifest = self._manifests.get(plugin_id)
-            status = self._manager.get(plugin_id)
+            manifest = self.state.manifests.get(plugin_id)
+            status = self.state.manager.get(plugin_id)
             if manifest is None and status is None:
                 problem = Problem(code="XADM-PKG-301", message=f"未找到运行时插件：{plugin_id}", package=plugin_id)
                 return {
@@ -398,9 +374,9 @@ class RuntimeQueryMixin:
                 integrity_map,
                 observation=observation,
             )
-            described = self._manager.describe(plugin_id) if status is not None else {}
+            described = self.state.manager.describe(plugin_id) if status is not None else {}
             registered = dict(described.get("registered", {}))
-            capabilities = sorted(name for name, record in list_capabilities().items() if record.package == plugin_id)
+            extensions = self._plugin_extensions_locked(plugin_id)
             return {
                 "ok": True,
                 "id": plugin_id,
@@ -426,9 +402,9 @@ class RuntimeQueryMixin:
                 "manager_status": status.to_dict() if status is not None else None,
                 "registered": registered,
                 "service_count": int(registered.get("services", 0)),
-                "extensions": self._plugin_extensions_locked(plugin_id),
-                "capabilities": capabilities,
-                "health": self._manager.health(),
+                "extensions": extensions,
+                "extension_counts": extension_counts(extensions),
+                "health": self.state.manager.health(),
                 "watcher": self.watch_stats(),
                 "problems": [],
                 "degraded": self._degraded_snapshot(integrity=integrity_map, observation=observation),
@@ -437,7 +413,7 @@ class RuntimeQueryMixin:
     def health(self) -> dict[str, Any]:
         """宿主健康快照：插件计数 / 顺序 / 错误 / 轮询状态与统计 / 管理器健康。"""
 
-        with self._lock:
+        with self.state.lock:
             self._discover_locked()
             observation = self._runtime_observation_locked(detailed=True)
             plugins = self._list_plugins_locked(observation)
@@ -469,10 +445,10 @@ class RuntimeQueryMixin:
             return {
                 "ok": not problems and counts["errors"] == 0,
                 "degraded": degraded,
-                "root": str(self._root),
+                "root": str(self.state.root),
                 "watching": self.is_watching(),
                 "watcher": self.watch_stats(),
-                "order": list(self._order),
+                "order": list(self.state.order),
                 "counts": counts,
                 "desired": {
                     "enabled": sum(1 for item in plugins if item["desired_enabled"]),
@@ -496,5 +472,5 @@ class RuntimeQueryMixin:
                     {"package": item["id"], **detail} for item in plugins for detail in item.get("error_details", [])
                 ],
                 "problems": [problem_dict(item) for item in problems],
-                "manager": self._manager.health(),
+                "manager": self.state.manager.health(),
             }

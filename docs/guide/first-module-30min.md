@@ -102,7 +102,7 @@ python manage.py generate_crud crm.Customer             # 落盘
 
 补充参数：`--register-app`（自动写入 `XADMIN_APPS` 注册）、`--with-import-export`（加导入导出）、
 `--component CrmCustomer`（自定义组件名）、`--parent <菜单pk>`（挂到指定目录）、
-`--with-module`（顺带写入 / 合并 `crm/xadmin.json` 的 `modules` 可裁剪模块声明；`modules.py` 仅兼容读取）、`--skip-frontend`；重复执行是幂等的。
+`--with-module`（顺带写入 / 合并 `crm/xadmin.json` 的 `modules` 可裁剪模块声明）、`--skip-frontend`；重复执行是幂等的。
 
 生成器输出尾部的「后续步骤」清单即下面步骤 4~5 的可复制命令，照着执行即可；
 另请务必复核两点：关联字段 `input_type` 是否符合数据量；菜单是否要挂到已有目录。

@@ -9,7 +9,7 @@
 > [plugin-api-reference-frontend.md](plugin-api-reference-frontend.md)。
 >
 > 口径：只写**当前真实实现与已登记结论**；已关闭项从待办移除。
-> 结论以本文 §一 为准；远程 Linux 实机与跨主机多节点见 [plugin-verification-remote.md](plugin-verification-remote.md)。本页最近同步：2026-12-19（标准扩展点全部 `stable`、runtime JSON 存储 / 种子、`@xadmin-io/sdk` 自包含 `.d.ts` 与
+> 结论以本文 §一 为准；远程 Linux 实机与跨主机多节点见 [plugin-verification-remote.md](plugin-verification-remote.md)。本页最近同步：2026-12-21（标准扩展点全部 `stable`、runtime JSON 存储 / 种子、`@xadmin-io/sdk` 自包含 `.d.ts` 与
 > 发布包校验、报表 / 运行期自定义通知渠道 provider、runtime 路由中间件 / 动态菜单、前端 runtime 页面动态宿主、runtime 插件回滚、
 > runtime 扩展 CLI / 上传门户 / 前端管理抽屉、配置 Schema 设置页、安装器健康重试、subprocess 声明式事件与 `xadmin_host`、
 > `xadmin dev up`/`--isolated-db`/`--container`/`dev clean`、`runtime.seeds` / `clear-storage`、报表渠道动态标签、watcher 规模 /
@@ -56,7 +56,7 @@
 ### 1.5 本轮未复测项与覆盖空白
 
 - 历史缺陷记录中的「`package remove` 后再 `purge` / `upgrade_check` 出现未知游离记录」项已远程实机复验通过（2026-12-19，见远程页 §三）。
-- watcher 3 进程共享根、15 分钟浸泡与 gunicorn ASGI 3 worker 已远程实机验证（远程页 §五）；24h 天级连续驻留仍建议夜间观察；100 插件 / 1101 文件与真实 HTTP 同进程流量见 §1.7。
+- watcher 3 进程共享根、15 分钟浸泡、24h 天级连续驻留（2026-12-20，86400s PASS：`cycles=1675530`、`failures=0`、`module_growth=0`、`watcher_threads_after_stop=0`）与 gunicorn ASGI 3 worker 已远程实机验证（远程页 §五）；100 插件 / 1101 文件与真实 HTTP 同进程流量见 §1.7。
 - 签名策略 `signed-only` 默认值、`--key` 验签与显式 `allow-unsigned` 兼容路径已在远程 Linux 干净安装实例复验（远程页 §三）；多进程角色门控见 §五。
 - `@xadmin-io/sdk@1.0.1` 已用 npm 包做干净消费者复验（远程页 §六）；`xadmin dev up` 支持本地宿主、演示账号、`--isolated-db` 独立开发库与 `--container` 独立容器宿主，`xadmin dev clean` 显式清理独立库（限制页 §1.8）。
 - runtime 插件 Django 模型 / 迁移仍走 installed 形态（无迁移持久化由 `context.storage` JSON 存储提供，声明式种子 `runtime.seeds` 与显式清理 `xadmin runtime clear-storage` 已实现；清单 `runtime.capabilities` 显式声明能力且拒绝 `models`/`migrations`，`requiresRestart` 可观测）。
@@ -72,10 +72,10 @@
 - **`xadmin dev up` 实机**：容器内 `xadmin dev up --dir /tmp/xadmin-dev-verify --port 18999` 完成 workspace created → migrate ok → load_init_json ok → runserver 启动，3 秒内 `/api/common/api/health` 返回 `status=true`（随后清理进程）。
 - **跨容器 DB 控制面（3 个独立 docker 容器 + 共享 dev PG / 共享卷）**：3 个不同主机名容器并发 `sync()` 收敛到同一 `generation=0`；两容器并发 `enable` 不同插件后 `generation=2`，第三容器 `reload_changed()` 收敛到两插件均 `enabled`；租约持有中短超时 acquire 被拒（等待 0.522s），holder 容器 `os._exit` 强退后新容器到期接管（`lease=8s`，等待 2.565s）。
 - **`dev up --isolated-db` 独立开发库**：容器内 `--isolated-db --db-name xadmin_dev_verify --no-serve` 创建独立库并完成 `migrate`（101 条迁移）/ `load_init_json`（784 菜单）；`XADMIN_CONFIG_OVERRIDES={"DB_DATABASE": ...}` 实测使子进程 `SELECT current_database()` 落到目标库（优先级高于 config.yml）；临时库已 `DROP DATABASE` 清理。
-- **本轮新增能力单测/离线端到端**：`xadmin_host` 运行期 Host API（`emit_event` / `register_extension` / `provide_capability` / `get_config` / 重入保护 / 禁止 `import common.*`）、运行期通知渠道 provider 投递与异常隔离、前端扩展管理抽屉（21 用例）、SDK 发布离线端到端（真实 npm + 本地桩 registry / 桩 npm，29 用例）。
+- **本轮新增能力单测/离线端到端**：`xadmin_host` 运行期 Host API（`emit_event` / `register_extension` / `get_config` / 重入保护 / 禁止 `import common.*`）、运行期通知渠道 provider 投递与异常隔离、前端扩展管理抽屉（21 用例）、SDK 发布离线端到端（真实 npm + 本地桩 registry / 桩 npm，29 用例）。
 - **浏览器回归（Chromium）**：登录后打开系统配置页 →「插件配置」抽屉正常渲染 approval / audit / file 的 Schema 条目，控制台无 error。
 - **双浏览器 E2E（Playwright 1.63 + isummer 家目录 Chromium/WebKit 缓存）**：`PLAYWRIGHT_BROWSERS_PATH=/Users/isummer/Library/Caches/ms-playwright` + 独立前端端口 `8858` 定向运行 10 个 spec（`runtime-extension` / `codegen` / `system-pages` / `config-persist` / `menu-manage` / `permissions` / `page-state-denied` / `site-wide-config` / `metadata-list-crud` / `smoke`）共 **96 passed**（5.2m，Chromium + WebKit 双浏览器全绿）；全量 461 spec×2 未在本次会话跑完（串行约 50 分钟，CI / 夜间按 `pnpm test:e2e:parallel` 执行）。
-- **覆盖边界**：跨容器验证为同机多容器共享真实 PG（非跨主机多节点）；`dev up` 独立库仅支持 PostgreSQL 且不自动清理（用 `dev clean` 显式删除）；`@xadmin-io/sdk` 公网 npm 发布仍受外部凭据与包名归属限制。
+- **覆盖边界**：本节跨容器验证为同机多容器共享真实 PG（跨主机多节点见远程页 §二）；`dev up` 独立库仅支持 PostgreSQL 且不自动清理（用 `dev clean` 显式删除）；`@xadmin-io/sdk` 公网 npm 发布仍受外部凭据与包名归属限制。
 
 ### 1.7 大规模 watcher / 真实流量 / 容器宿主 / 渠道标签 — PASS
 
@@ -90,7 +90,7 @@
 - **双浏览器 E2E 回归（Chromium + WebKit）**：`PLAYWRIGHT_BROWSERS_PATH=/Users/isummer/Library/Caches/ms-playwright E2E_FRONT_PORT=8858 node scripts/e2e-run.mjs run e2e/report-schedule.e2e.ts e2e/report-designer.e2e.ts e2e/message-template.e2e.ts e2e/runtime-extension.e2e.ts e2e/codegen.e2e.ts e2e/system-pages.e2e.ts e2e/config-persist.e2e.ts e2e/site-wide-config.e2e.ts e2e/smoke.e2e.ts --project=chromium --project=webkit` → **74 passed（3.9m）**，覆盖报表渠道 / 投递计划 / 消息模板 / runtime 扩展 / 代码生成 / 系统页 / 配置持久化 / 站点级配置 / smoke。
 - **客观边界登记（本轮收尾）**：
   1. `@xadmin-io/sdk` 公网 npm 发布需外部 registry 凭据与 `@xadmin` 包名归属；离线端到端（本地桩 registry / 桩 npm）已覆盖，实际发布仍属外部凭据阻塞。
-  2. 天级 soak、多 worker（ASGI / gunicorn）生产形态、跨主机多节点、干净 Linux 机器安装升级、下一个 web 镜像发布属于发版 / CI / 环境门禁（见 §二 表 1 / 2 / 4 / 6）。
+  2. 天级 soak、多 worker（ASGI / gunicorn）生产形态、跨主机多节点、干净 Linux 机器安装升级已由远程实机补验（远程页 §二/§三/§五）；下一个 web 镜像发布属发版门禁（当前 HEAD 已本地镜像验过，见 §二 #1）。
   3. 热更新 teardown→assembly 非原子，重载窗口内存在极短 404（实测 6/102066 均落在窗口内，窗口外 0 错误）；路由 handler 为同步 worker 顶层函数，二进制请求 / 响应走 base64。
   4. runtime 插件 Django 模型 / 迁移仍走 Django-app 形态；无迁移持久化已由 `context.storage` JSON 存储 + `runtime.seeds` 声明式种子 + `xadmin runtime clear-storage` 闭环。
 
@@ -98,7 +98,7 @@
 
 本轮加固实现均配套定向单测并已运行通过，覆盖范围：
 
-- `tests/unit/common/plugin/test_security_hardening.py`：权限风险分级、`PermissionPolicy` 授权账本与 `execution_denial`、`on_activate` / `on_deactivate` 旁路与失败隔离、runtime 路由保留前缀与 401 鉴权、`ExtensionHub` 默认沙箱执行器与 `XADMIN_DISABLED_EXTENSION_POINTS` 旁路、worker 环境白名单 / 默认 256 MB / 300 秒 / `_HostImportBlocker`。
+- `tests/unit/common/plugin/test_security_hardening.py`：权限风险分级、`PermissionPolicy` 授权账本与 `execution_denial`、`on_activate` / `on_deactivate` 旁路与失败隔离、runtime 路由保留前缀与 401 鉴权、`ExtensionHub` 默认沙箱执行器与 `XADMIN_DISABLED_EXTENSION_POINTS` 旁路、worker 环境白名单 / `memoryMb`·`cpuSeconds` 0 不设限（持久 worker 不施加 `RLIMIT_CPU`）/ `HostImportBlocker`（`common`/`server` 按名 + 17 宿主 app 按来源路径，无受信导入逃生口）。
 - `tests/unit/devtools/test_plugin_control_plane.py`：`PackageInstallation` / `PackagePermissionGrant` / `PackageLifecycleEvent`、归档安装信任等级与 sha256、`claim_activation` / `reset_activation` 激活单写、`xadmin package grant|revoke|grants` 参数与错误码、`validate --strict`。
 - `tests/unit/devtools/test_runtime_extension_trust.py`：`extensions_trust.is_manifest_trusted` 的 `signed-only` / `allow-unsigned` 语义与索引 / 安装透传。
 - `tests/unit/devtools/test_xadmin_package_deep_check.py`：`check_import_boundaries(..., strict=True)` 延迟导入与后端 `locales/*.json` 对称校验（`XADM-PKG-501` / `503`）。
@@ -127,7 +127,7 @@
 - `tests/unit/devtools/test_plugin_artifact_distribution.py`（**8 passed**）：归档安装写 `PackageArtifact` 并按最新 sha 清理旧制品；节点 B 在 DB 状态后端 `sync()` 自动拉取缺失制品并启用；不重复 `claim_activation`（激活单写）；缺制品 `XADM-PKG-404`、摘要不一致 `XADM-PKG-402`、超上限不入库、`remove_archive` 清理本地 / 安装记录 / 制品、`plugin_artifact_store` 单测。
 - `tests/unit/common/test_events_outbox.py`（出箱 sink、`dispatch_event`、`EventDispatchReport`、`DomainEvent.event_id` / `occurred_at`）与 `tests/unit/devtools/test_event_outbox.py`（入队幂等、领取 / 退避 / 死信、无 handler 回退 `pending`、租约回收、`replay_dead_letter`、`purge_delivered_outbox`、`maybe_dispatch_outbox` 节流、`xadmin_outbox` 命令 `list|dispatch|dead-letters|replay`）：定向回归 `86 passed`（`tests/unit/common/plugin`、`tests/unit/common/test_events*.py`、`tests/unit/devtools`、`tests/unit/server/test_middleware.py`）。
 - 静态与门禁：`ruff format --check` / `ruff check` / `mypy` 通过；`python manage.py makemigrations --check --dry-run` 输出 `No changes detected`；文档门禁 `check_doc_index.py` / `check_doc_paths.py` / `check_doc_size.py` / `check_doc_facts.py` / `check_legacy_mechanisms.py` 通过。
-- **未验证 / 边界**：跨主机多节点制品拉取、watcher 驱动的真实出箱自动分派与生产消息量未做实机联调（当前由定向单测与真 PG 测试栈覆盖）；SQLite 不支持 `skip_locked`；超大归档（>20 MiB 默认，`XADMIN_PLUGIN_ARTIFACT_MAX_BYTES` 可调）可经 `XADMIN_PLUGIN_ARTIFACT_DIR` 共享目录回退（见 §1.13），未配置目录则安装失败 `XADM-PKG-427`。
+- **已验证 / 边界**：跨主机多节点制品拉取、版本强收敛、租约接管、watcher 驱动出箱与并发出箱竞争已在两台 Linux 节点实测 PASS（远程页 §二）；生产消息量由定向单测与远程实机覆盖；SQLite 不支持 `skip_locked`；超大归档（>20 MiB 默认，`XADMIN_PLUGIN_ARTIFACT_MAX_BYTES` 可调）可经 `XADMIN_PLUGIN_ARTIFACT_DIR` 共享目录回退（见 §1.13），未配置目录则安装失败 `XADM-PKG-427`。
 
 ### 1.11 兼容矩阵门禁（静态矩阵，已接入 CI）
 
@@ -163,17 +163,16 @@
 安全加固（授权账本 / 安装记录 / 激活单写 / 路由保留前缀与默认鉴权 / 默认沙箱执行器与旁路 / 扩展信任对齐 / `validate --strict` /
 后端词条对称 / `sbom.json` 依赖清单）、本轮新增的统一 `.xadminpkg` 前后端装配、`package adopt` / `migrate-plugin`、独立 `@xadmin-io/cli`、
 `fullstack-runtime` 模板、敏感扩展点 host opt-in、`XADMIN_PLUGIN_WORKER_WRAPPER` 与隔离数据目录、多节点制品分发、领域事件 outbox / 重试 / DLQ 与 `xadmin_outbox` 命令、
-统一包 / 扩展清单兼容矩阵门禁（`scripts/check_plugin_compat_matrix.py`，CI `lint.yml`）、前端构建期裁剪（`xadmin-client/build/modulePrune.ts` 虚拟加载表 + 清单归属过滤 + 构建断言，34 项单测通过）、干净 Linux 安装/升级与签名包矩阵、跨主机多节点与并发出箱、watcher 多进程 / gunicorn ASGI 多 worker、SDK npm 1.0.1 / CLI 1.0.2 干净消费复验（2026-12-19，见远程页）已从本表移除。
+统一包 / 扩展清单兼容矩阵门禁（`scripts/check_plugin_compat_matrix.py`，CI `lint.yml`）、前端构建期裁剪（`xadmin-client/build/modulePrune.ts` 虚拟加载表 + 清单归属过滤 + 构建断言，34 项单测通过）、干净 Linux 安装/升级与签名包矩阵、跨主机多节点与并发出箱、watcher 多进程 / 24h 天级浸泡（86400s PASS，2026-12-20）/ gunicorn ASGI 多 worker、SDK npm 1.0.1 / CLI 1.0.2 干净消费复验（2026-12-19 起，见远程页）已从本表移除。
 
 | # | 事项 | 类型 | 优先级 | 负责人 | 验收口径 |
 | --- | --- | --- | --- | --- | --- |
 | 1 | 下一个 web 镜像发布包含仓库 HEAD 的 `default.conf` 修复 | 发布项 | P0 | 待定 | 新镜像 `/web/health/` 返回 `content-type: application/json` 且带完整安全头（无重复 Content-Type）；HTTPS 实测复验（当前 HEAD 本地构建 web 镜像已复验，待正式发版） |
-| 2 | watcher 天级（24h）驻留观察（3 进程共享根、15 分钟浸泡与 gunicorn ASGI 3 worker 已见远程页 §五） | 验证项 | P2 | 待定 | 夜间长时浸泡无模块 / 线程 / 内存泄漏并回写观察记录 |
-| 3 | 双轨插件模型统一：选型矩阵见 [extension-primitives.md](../architecture/extension-primitives.md)；`runtime.capabilities` / `seeds` / `requiresRestart` 已显式化并拒绝 `models`/`migrations`；模块声明已统一为 `{app}/xadmin.json` 的 `modules`（模板 / 示例同源；legacy `modules.py` 仅兼容告警）；Django 模型 / 迁移仍走 Django-app 形态 | 架构后续 | P2 | 进行中 | 推进能力层向扩展点收口与 `modules.py` 兼容层移除；明确 runtime 模型 / 迁移边界 |
-| 4 | 全量双浏览器 E2E 跑批：跨容器 DB 控制面 / 租约接管 / 跨主机多节点 / Chromium+WebKit 定向 10 spec（96 passed，§1.6）、9 spec（74 passed，§1.7）与本轮 2 spec（16 passed）；剩余全量 spec×2 双浏览器跑批（CI / 夜间 `pnpm test:e2e:parallel`） | 验证项 | P2 | 待定 | CI/夜间执行 `pnpm test:e2e:parallel` 全量双浏览器跑批并回写结论 |
-| 5 | 文档维护：4 篇核心文档已减负（拆出 `plugin-runtime-lifecycle.md` / `plugin-api-reference-sandbox.md` / 本文 / 远程验证页）；后续新增内容需注意单篇 40 KB 文档预算 | 文档维护 | P2 | 待定 | 新增内容优先落对应拆分页或精简冗余表述，保持单篇明显低于 40 KB 且不丢失有效事实；`check_doc_size.py` 通过 |
-| 6 | 插件安全与分发剩余边界：Ubuntu 24.04 AppArmor 限制非特权 userns（远程页 §四）；真实 npm/私有源发布需凭据；制品级多宿主矩阵待制品环境 | 安全 / 分发后续 | P2 | 待定 | 目标环境按 AppArmor wrapper / 隔离容器配置；配置凭据跑发布 dry-run→正式；制品环境就绪后扩展矩阵 |
-| 7 | 降级：`health` / `status` 输出 `degraded`：`permission_ledger {active,message,since,failures,last_success_at}` / `integrity {active,mode,unavailable,mismatch,message}` / `worker_isolation {active,configured,effective,available,message}` §四 | 可观测性 | P2 | 已完成 | 守护 `test_plugin_runtime_degraded.py` / `test_plugin_runtime_query_observed.py` |
+| 2 | **双轨插件模型统一（已完成 2026-12-21）**：选型矩阵见 [extension-primitives.md](../architecture/extension-primitives.md)；`runtime.capabilities` / `seeds` / `requiresRestart` 显式化并拒绝 `models`/`migrations` 有解析 + 校验 + 测试守护；模块声明唯一来源 `{app}/xadmin.json` 的 `modules`（旧模块兼容层已移除）；通知渠道 / AI 动作 / 审批渲染器以标准扩展点为唯一权威源，宿主内置 / 声明 / 运行期登记统一为宿主托管贡献（旧单提供方能力注册表已移除，SDK 代次 2）；Django 模型 / 迁移走 Django-app 形态 | 架构后续 | P2 | 已完成 | 守护：`test_standard_point_consumers.py` / `test_action_capability.py` / `test_biz_renderer_capability.py` / `test_channel_spec_capability.py` / `test_generate_module.py` / `test_module_routes.py` / `test_package_manifest.py`；`check_legacy_mechanisms.py` 含旧模块声明与旧能力 API 残留扫描 |
+| 3 | 全量双浏览器 E2E 跑批：跨容器 DB 控制面 / 租约接管 / 跨主机多节点 / Chromium+WebKit 定向 10 spec（96 passed，§1.6）、9 spec（74 passed，§1.7）与本轮 2 spec（16 passed）；剩余全量 spec×2 双浏览器跑批（CI / 夜间 `pnpm test:e2e:parallel`） | 验证项 | P2 | 待定 | CI/夜间执行 `pnpm test:e2e:parallel` 全量双浏览器跑批并回写结论 |
+| 4 | 文档维护：4 篇核心文档已减负（拆出 `plugin-runtime-lifecycle.md` / `plugin-api-reference-sandbox.md` / 本文 / 远程验证页）；后续新增内容需注意单篇 40 KB 文档预算 | 文档维护 | P2 | 待定 | 新增内容优先落对应拆分页或精简冗余表述，保持单篇明显低于 40 KB 且不丢失有效事实；`check_doc_size.py` 通过 |
+| 5 | 插件安全与分发剩余边界：真实 npm/私有源发布需凭据；制品级多宿主矩阵待制品环境（Ubuntu 24.04 部署前提与 `PLUGIN_ISOLATION=2` 已登记，见分发页 §七之二） | 安全 / 分发后续 | P2 | 待定 | 配置凭据跑发布 dry-run→正式；制品环境就绪后扩展矩阵 |
+| 6 | 降级：`health` / `status` 输出 `degraded`：`permission_ledger {active,message,since,failures,last_success_at}` / `integrity {active,mode,unavailable,mismatch,message}` / `worker_isolation {active,configured,effective,available,message}` §四 | 可观测性 | P2 | 已完成 | 守护 `test_plugin_runtime_degraded.py` / `test_plugin_runtime_query_observed.py` |
 
 ### 复跑命令（与当前代码一致）
 

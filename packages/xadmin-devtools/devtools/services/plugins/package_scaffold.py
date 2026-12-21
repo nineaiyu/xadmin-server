@@ -243,7 +243,7 @@ def _adapter_artifacts(request: ScaffoldRequest) -> list[tuple[Path, str]]:
             package / "adapter.py",
             render(
                 ADAPTER_TEMPLATE,
-                with_imports(ctx, ["from typing import Any"], ["from common.plugin_sdk import register_capability"]),
+                with_imports(ctx, ["from typing import Any"], ["from common.plugin_sdk import get_extension_hub"]),
             ),
         ),
         (package / "tests" / "test_plugin_smoke.py", render(ADAPTER_TESTS_TEMPLATE, ctx)),

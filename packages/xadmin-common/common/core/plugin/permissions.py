@@ -35,7 +35,6 @@ LIFECYCLE_MANAGE = "lifecycle.manage"
 EXTENSION_REGISTER = "extension.register"
 EVENT_SUBSCRIBE = "event.subscribe"
 EVENT_PUBLISH = "event.publish"
-CAPABILITY_REGISTER = "capability.register"
 SERVICE_REGISTER = "service.register"
 ROUTE_REGISTER = "route.register"
 SETTINGS_READ = "settings.read"
@@ -54,7 +53,6 @@ KNOWN_PERMISSIONS: frozenset[str] = frozenset(
         EXTENSION_REGISTER,
         EVENT_SUBSCRIBE,
         EVENT_PUBLISH,
-        CAPABILITY_REGISTER,
         SERVICE_REGISTER,
         ROUTE_REGISTER,
         SETTINGS_READ,
@@ -72,7 +70,6 @@ KNOWN_PERMISSIONS: frozenset[str] = frozenset(
 PERMISSION_RISKS: dict[str, str] = {
     LIFECYCLE_MANAGE: "high",
     EXTENSION_REGISTER: "high",
-    CAPABILITY_REGISTER: "high",
     ROUTE_REGISTER: "high",
     SETTINGS_WRITE: "high",
     NETWORK_OUTBOUND: "high",

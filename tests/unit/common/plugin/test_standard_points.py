@@ -177,10 +177,17 @@ class TestStandardCatalog:
         for point_id, (timeout_ms, max_concurrency) in expected.items():
             execution = STANDARD_EXTENSION_POINTS[point_id].metadata["execution"]
             assert execution["executor"] == "hub"
-            assert execution["timeoutMs"] == timeout_ms
-            assert execution["maxConcurrency"] == max_concurrency
-            assert execution["circuitBreaker"] == 5
-            assert execution["breakerScope"] == "contribution"
+            assert set(execution) == {
+                "executor",
+                "timeout_ms",
+                "max_concurrency",
+                "circuit_breaker_threshold",
+                "breaker_scope",
+            }
+            assert execution["timeout_ms"] == timeout_ms
+            assert execution["max_concurrency"] == max_concurrency
+            assert execution["circuit_breaker_threshold"] == 5
+            assert execution["breaker_scope"] == "contribution"
 
 
 class TestRegisterStandardPoints:

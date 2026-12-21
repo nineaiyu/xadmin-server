@@ -6,20 +6,20 @@
 > 安全：[plugin-security-and-trust.md](plugin-security-and-trust.md)；分发：[plugin-distribution-and-ops.md](../guide/plugin-distribution-and-ops.md)；
 > 包/契约/模块声明：[plugin-development.md](../guide/plugin-development.md)。
 >
-> **一句话模型**：`xadmin.json` + `PluginRuntimeManager` 把「发现 → 装载 → 启用 → 禁用 → 热更新/回滚 → 卸载」变成可观测状态机；插件在权限上下文与沙箱内通过 `PluginContext` 注册服务、扩展点、事件与能力，禁用/卸载逆序自动撤销。
+> **一句话模型**：`xadmin.json` + `PluginRuntimeManager` 把「发现 → 装载 → 启用 → 禁用 → 热更新/回滚 → 卸载」变成可观测状态机；插件在权限上下文与沙箱内通过 `PluginContext` 注册服务、扩展点与事件，禁用/卸载逆序自动撤销。
 
 ## 一、定位与边界
 
-### 1.1 与既有 Package / Manifest / Contract / Capability / Event 的关系
+### 1.1 与既有 Package / Manifest / Contract / Event / 扩展点的关系
 
 | 既有能力 | 负责什么 | 与运行时框架的关系 |
 | --- | --- | --- |
 | Package / Manifest（`xadmin.json` v2） | 包身份、兼容区间、依赖、模块、种子、契约声明 | 运行时框架的**唯一输入**；新增可选 `permissions` / `sandbox` |
 | Contract（`register_contract`） | 全局「单提供方」替换缝 | 继续独立工作；运行时**不建立第二套契约注册表** |
-| Capability（`common.core.capability`） | 单提供方 SPI（通知渠道 / AI 动作 / 审批渲染器） | 保留不变；`PluginContext.provide_capability` 加权限校验与自动撤销 |
-| Extension Points | **多贡献、可排序、可版本兼容**挂点 | Capability 换实现，扩展点加贡献；标准点为既有 SPI 提供兼容命名 |
+| 宿主托管贡献（标准三域） | 内置 / 应用声明 / 运行期登记 | 不另设注册表：以 `xadmin.host.<domain>.<origin>.<key>` 写入对应标准扩展点，与普通插件贡献按来源区分 |
+| Extension Points | **多贡献、可排序、可版本兼容**挂点 | 标准点（通知渠道 / AI 动作 / 审批渲染器）统一承载宿主托管贡献与插件贡献，无第二注册表 |
 | Domain Events（`common.core.events`） | 进程内领域事件广播 + 出箱 sink | 生命周期转换广播 `core.plugin.lifecycle`；`on_event` 自动撤销、处理器经沙箱代理执行；先本地同步分发再把分发报告交给 outbox sink（§3.6） |
-| 模块裁剪（`ModuleSpec`） | 停用模块时六层裁剪 | 统一由 `xadmin.json` 的 `modules` 声明（`modules.py` 仅兼容读取）；运行时 enable/disable 与模块裁剪正交 |
+| 模块裁剪（`ModuleSpec`） | 停用模块时六层裁剪 | 统一由 `xadmin.json` 的 `modules` 声明（唯一声明源）；运行时 enable/disable 与模块裁剪正交 |
 | 插件 JSON 存储（`context.storage`） | runtime 无迁移持久化 + 声明式种子 | 与 Django 模型 / 迁移并行；按 `package_id` 隔离，默认内存后端、宿主可切 ORM 后端 |
 
 ### 1.2 设计约束
@@ -48,19 +48,20 @@
 | 模块 | 源码 | 职责 |
 | --- | --- | --- |
 | DI 容器 | `container.py` | 服务容器、生命周期、自动注入、循环检测、`override`、scope 释放；按 token 构造锁；无作用域 `SCOPED` 退化 transient |
-| 扩展点 | `extension_points.py` / `hub.py` / `extension_point_models.py` | 定义 / 贡献 / 别名 / 适配器 / `remove_point` / 报告 / 隔离；`stability`；`ExtensionHub` 统一调用 / 注册 / 能力查询 / `describe`，默认懒绑定 `get_sandbox_manager()` 作统一执行器，`XADMIN_DISABLED_EXTENSION_POINTS` 应急旁路 |
+| 扩展点 | `extension_points.py` / `hub.py` / `extension_point_models.py` | 定义 / 贡献 / 别名 / 适配器 / `remove_point` / 报告 / 隔离；`stability`；`ExtensionHub` 统一调用 / 注册 / `describe`，默认懒绑定 `get_sandbox_manager()` 作统一执行器，`XADMIN_DISABLED_EXTENSION_POINTS` 应急旁路 |
 | 标准扩展点 | `standard_points.py` | 9 个标准点声明 / 幂等登记 / 成熟度（**9 个全部 `stable`**）/`STABLE_EXTENSION_POINTS`/摘要 |
 | runtime 路由 | `routes.py` | 保留前缀 `^/api/xadmin-ext/<package_id>/`（强制 `requires_auth=True`）；`RuntimeRouteRegistry` + `RuntimeRouteError` / `RouteRecord` / `RouteMatch` 与单例；菜单节点白名单 / path / component / meta / 深度（≤8）校验与上下文注册实现 |
 | 包级 i18n | `package/i18n.py` | `locales/<lang>.json` 加载 / 展平 / 回退，`PackageTranslator`（延迟加载 + `RLock` + `reload` / `translate` / `has_key` / `catalog`）与语言探测 |
 | 插件 JSON 存储 | `storage.py` | `StorageBackend` ABC、`InMemoryStorageBackend`、`PluginStorage`（`get` / `list` / `set` / `delete` / `clear` / `seed`）、`StorageContextMixin`（`context.storage`）与后端注册 |
 | 沙箱 | `sandbox_core.py` / `sandbox_inprocess.py` / `sandbox_subprocess.py` / `sandbox_worker.py` / `sandbox.py` | 策略 / 结果 / 熔断 / 统计；有界 daemon 线程池；一次性子进程 JSON 协议与源码加载；`SandboxManager`（按 `plugin_id` 隔离熔断 / 统计）+ 单例 |
-| 权限与信任 | `permissions.py` / `package/trust.py` | 15 个权限常量、风险分级、安全上下文、`PermissionPolicy`（`grant_resolver` / `enforce_grants` / `enforce_trust`、`execution_denial`）、通配、审计回调、`XADM-PKG-410`；`TrustLevel` / `TrustResolver`（`official_ids` 命中即 `builtin`，`path_bound_ids` 须位于 `official_paths`；`with_extra` 保留路径绑定）/ `default_trust_resolver`（白名单官方清单 + `XADMIN_OFFICIAL_PACKAGES` 显式追加） |
+| 权限与信任 | `permissions.py` / `package/trust.py` | 14 个权限常量、风险分级、安全上下文、`PermissionPolicy`（`grant_resolver` / `enforce_grants` / `enforce_trust`、`execution_denial`）、通配、审计回调、`XADM-PKG-410`；`TrustLevel` / `TrustResolver`（`official_ids` 命中即 `builtin`，`path_bound_ids` 须位于 `official_paths`；`with_extra` 保留路径绑定）/ `default_trust_resolver`（白名单官方清单 + `XADMIN_OFFICIAL_PACKAGES` 显式追加） |
 | 扩展点安全 | `point_security.py` | 敏感点宿主 opt-in：`XADMIN_ENABLED_SENSITIVE_EXTENSION_POINTS`（环境变量或同名 settings）与 `ensure_point_registration_allowed`（`core.auth.policy` / `core.http.interceptor` / `core.menu.provider` 未开启抛 `XADM-PKG-410` 且无副作用）；`ensure_point_definition_allowed` 禁止插件定义 / 覆盖标准点与含 `execution` / `security` / `host_owned` 元数据的宿主保留点（`XADM-PKG-411` / `XADM-PKG-412`，`reason` `host_point_protected` / `reserved_metadata`），撤销按快照恢复 `stability` |
 | 严格模式策略 | `services/plugin_trust_policy.py` | `DynamicTrustResolver`（官方条目 + `PackageInstallation.trust_level="verified"`）、`runtime_strict_security_enabled()`（`XADMIN_PLUGIN_STRICT_SECURITY` 优先，pytest / 调试关闭）、`build_runtime_permission_policy()`、`default_runtime_manager` 缓存复用 |
 | 生命周期并发锁 | `lifecycle_locks.py` / `lifecycle_port.py` | `PluginLockMixin`：全局短锁 + per-plugin `RLock`，同插件串行、不同插件不阻塞；锁条目带引用计数，最后一个持有 / 等待者退出即回收；`LifecycleHostPort` 为热更新 / 观测提供内部端口 |
 | 依赖求解 | `dependencies.py` | `requires` 拓扑排序（Kahn + 最小堆）、缺失 / 环 / 兼容问题 |
 | 插件上下文 | `context.py` | 本地容器 + 权限作用域 + 受控注册面（含 `register_route`/`register_menu`/`register_menu_provider`/`translate`/`storage`）+ 撤销回调 + 沙箱执行 |
 | 生命周期 | `lifecycle_errors.py` / `lifecycle_models.py` / `lifecycle_loader.py` / `lifecycle_runtime.py` / `lifecycle.py` | 状态 / 迁移 / 异常；`PluginDescriptor`/`PluginStatus`/`PluginRecord`；`plugin.py` 查找与私有模块清理；`PluginRuntimeManager`（注册 / 加载 / 启停 / 卸载 / reload / update / `activate`/`deactivate` 旁路回调 / 查询与健康）；`load` 执行 `policy.execution_denial`；默认单例 |
+| 显式状态与宿主契约 | `lifecycle_state.py` / `lifecycle_runtime_support.py` / `plugin_runtime_host_state.py` / `plugin_runtime_host_contract.py` / `plugin_runtime_watch_state.py` | `LifecycleState` + `LifecycleStateProvider`、`HostState` + `RuntimeHostContract`（`WatchState` / `LegacyWatchState`）：mixin / 职责模块共享状态只经显式数据类与 Protocol，不互读私有成员 |
 | 隔离导入 | `lifecycle_imports.py` | 私有命名空间 `compile + exec`、自定义 `__import__`、不改全局 `sys.path`/`meta_path`、同名隔离、无 `.pyc` |
 | 热更新与快照 | `lifecycle_hotswap.py` / `lifecycle_snapshot.py` / `lifecycle_snapshot_store.py` | `reload`/`update` 先暂存后切换、失败用全文件快照物化回滚（含子进程 worker）；快照采集插件根常规文件并物化到独立临时目录 |
 | 子进程 worker | `lifecycle_subprocess.py` / `lifecycle_worker.py` / `lifecycle_worker_server.py` / `lifecycle_worker_env.py` / `lifecycle_callbacks.py` | AST 预检、声明式代理；JSON lines RPC、同周期复用、超时进程组 SIGKILL、pid/generation/restarts；rlimit、stdout 重定向 stderr；`lifecycle_worker_env.py`：最小环境白名单、隔离数据目录、默认 `auto` bwrap 最小只读绑定（`XADMIN_PLUGIN_WORKER_WRAPPER` 优先） |
@@ -111,11 +112,11 @@
 - **应急旁路**：`XADMIN_DISABLED_EXTENSION_POINTS`（环境变量或 settings）禁用扩展点；`call` 返回空报告、`call_first` 返回 `default`、`chain` 返回 `(initial, 空报告)`、`call_contribution` 返回 `None`。
 - **成熟度（9 个标准点全部 `stable`）**：`stability` 取 `stable` / `experimental` / `internal`（默认 `experimental`）；各点契约见 [plugin-api-reference.md §三](plugin-api-reference.md)。
 - **runtime 路由 / 菜单**：`RuntimeRouteRegistry`（`re.match` 首个匹配）为进程级单例；`register_route` 强制 `^/api/xadmin-ext/<package_id>/`；metadata `permission` 与 `public`（须清单 `runtime.publicRoutes`）。中间件顺序：public→认证（401）→`enforce_auth_policy`（失败 / 超时 / 熔断 / 并发满 / 拒绝 403，含超管）→`permission`（403，超管放行，通配）；`XADMIN_RUNTIME_ROUTE_AUTH=0` 仅 `DEBUG` / `XADMIN_DEV_MODE`；拦截器在认证后路由前；普通 handler 不执行视图级权限 / 节流。菜单经敏感点 `core.menu.provider`（host opt-in；节点字段白名单 / path / meta / 深度 ≤8 校验，动态非法过滤、静态非法拒绝）；只读路由表 `GET /api/xadmin/plugins/routes` / `xadmin runtime routes`（见 [plugin-security-and-trust.md](plugin-security-and-trust.md) §五）。仅 `inprocess` 可用；runtime 模型 / 迁移 / 种子走 installed 形态。
-- **统一门面**：`ExtensionHub` / `get_extension_hub()` 统一调用 / 注册 / 能力查询 / `describe`，经 `xadmin.sdk` 导出。
+- **统一门面**：`ExtensionHub` / `get_extension_hub()` 统一调用 / 注册 / `describe`，经 `xadmin.sdk` 导出。
 
 ### 3.3 沙箱执行与降级语义
 
-`InProcessSandbox`（按调用 key 分桶、超时归还名额，有界 daemon 线程池硬上限 64，不可强杀）与 `SubprocessSandbox`（一次性子进程 JSON 协议，与持久 worker 共用最小环境 / 动态 `_HostImportBlocker`（静态 + Django 宿主 app 顶层名 / 目录 + `PathFinder` 路径）/ wrapper-bwrap，`trusted_host_imports` 显式受信默认关，POSIX 超时进程组 SIGKILL，可选 rlimit）；熔断按 key 分键，执行状态有界（`MAX_TRACKED_KEYS=1024`）且支持 `discard`（`SandboxManager.discard` 一次判定精确 / 前缀；`_ConcurrencyGate` 仅淘汰 `active==0` 空闲桶；清理回调走独立 `cleanup:<key>` 桶、绕过熔断且不写业务统计）；降级语义 `ok` / `degraded` / `timed_out` / `circuit_open` / `busy` / `fallback`；`subprocess` 插件走持久 worker（状态复用、超时进程组 SIGKILL、声明式 Host 代理）；`XADMIN_PLUGIN_WORKER_ISOLATION` 默认 `auto`（有 `bwrap` 启用最小只读隔离，缺则告警回退；`off` 关闭），`XADMIN_PLUGIN_WORKER_WRAPPER` 优先；默认 256 MB / 300 秒；隔离面见 [plugin-security-and-trust.md](plugin-security-and-trust.md) §三，表格见 [plugin-runtime-lifecycle.md §二](plugin-runtime-lifecycle.md#二沙箱执行与降级语义)。
+`InProcessSandbox`（按调用 key 分桶、超时归还名额，有界 daemon 线程池硬上限 64，不可强杀）与 `SubprocessSandbox`（一次性子进程 JSON 协议，与持久 worker 共用最小环境 / `HostImportBlocker`（单一来源 `host_import_boundary.py`：`common` / `server` 按名 + 17 个宿主 app 按来源路径，site-packages 同名库放行）/ wrapper-bwrap，无受信导入逃生口，POSIX 超时进程组 SIGKILL，可选 rlimit）；熔断按 key 分键，执行状态有界（`MAX_TRACKED_KEYS=1024`）且支持 `discard`（`SandboxManager.discard` 一次判定精确 / 前缀；`_ConcurrencyGate` 仅淘汰 `active==0` 空闲桶；清理回调走独立 `cleanup:<key>` 桶、绕过熔断且不写业务统计）；降级语义 `ok` / `degraded` / `timed_out` / `circuit_open` / `busy` / `fallback`；`subprocess` 插件走持久 worker（状态复用、超时进程组 SIGKILL、声明式 Host 代理）；`XADMIN_PLUGIN_WORKER_ISOLATION` 默认 `auto`（有 `bwrap` 启用最小只读隔离，缺则告警回退；`off` 关闭），`XADMIN_PLUGIN_WORKER_WRAPPER` 优先；资源 `0` 不设限（持久 worker 仅 `memoryMb > 0` 施加 `RLIMIT_AS`，不施加累计 `RLIMIT_CPU`）；隔离面见 [plugin-security-and-trust.md](plugin-security-and-trust.md) §三，表格见 [plugin-runtime-lifecycle.md §二](plugin-runtime-lifecycle.md#二沙箱执行与降级语义)。
 
 ### 3.4 权限策略与拒绝路径
 
@@ -145,9 +146,9 @@
 | 边界 / 限制 | 说明 |
 | --- | --- |
 | 进程内超时不能强杀线程 | 有界 daemon 线程池按 `maxConcurrency` 懒扩容（硬上限 64）；超时立即返回并**当场归还并发名额**，但无法终止线程 |
-| 子进程硬超时与平台限制 | 一次性 `SubprocessSandbox` 与持久 worker 均用 POSIX 进程组 `SIGKILL` 回收孙进程（非 POSIX `proc.kill()`），共用最小环境白名单（不继承宿主机密 / `PYTHONPATH`，`extra_env` 可显式注入）、`_HostImportBlocker` 与 wrapper/bwrap 选择；资源限制 best-effort（POSIX `RLIMIT_AS`/`RLIMIT_CPU`，默认 256 MB / 300 秒）。**内置 bwrap 隔离**：`XADMIN_PLUGIN_WORKER_ISOLATION` 默认 `auto`，bwrap 可用时空根 `--tmpfs /` + `--unshare-all`（断网 / 独立 PID）+ 最小只读绑定（系统必要路径、Python 运行时、worker 脚本、`module_root`，数据目录可写），不绑定宿主根 / 项目 / 配置；无 bwrap 告警回退，**严格模式下 doctor fail 且第三方 subprocess 拒绝加载**；`XADMIN_PLUGIN_WORKER_WRAPPER` 优先；镜像含 `bubblewrap`（默认容器不可用；`--privileged` 7/7） |
+| 子进程硬超时与平台限制 | 一次性 `SubprocessSandbox` 与持久 worker 均用 POSIX 进程组 `SIGKILL` 回收孙进程（非 POSIX `proc.kill()`），共用最小环境白名单（不继承宿主机密 / `PYTHONPATH`，`extra_env` 可显式注入）、`HostImportBlocker` 与 wrapper/bwrap 选择；资源限制 best-effort（一次性按 `memoryMb` → `RLIMIT_AS` / `cpuSeconds` → `RLIMIT_CPU`；持久 worker 仅 `memoryMb > 0` 施加 `RLIMIT_AS`、不施加累计 `RLIMIT_CPU`；`0` 不设限）。**内置 bwrap 隔离**：`XADMIN_PLUGIN_WORKER_ISOLATION` 默认 `auto`，bwrap 可用时空根 `--tmpfs /` + `--unshare-all`（断网 / 独立 PID）+ 最小只读绑定（系统必要路径、Python 运行时、worker 脚本、`module_root`，数据目录可写），不绑定宿主根 / 项目 / 配置；无 bwrap 告警回退，**严格模式下 doctor fail 且第三方 subprocess 拒绝加载**；`XADMIN_PLUGIN_WORKER_WRAPPER` 优先；镜像含 `bubblewrap`（默认容器不可用；`--privileged` 7/7） |
 | 快照与临时目录 | 快照含插件根常规文件（`.py` + 资源；上限 2 MB / 1000 个 / 总 16 MB；跳过隐藏 / 缓存 / 符号链接），物化到独立临时目录，成功切换 / 卸载清理 |
-| 子进程模式下的回调 | 仅 `on_load` / `on_enable` / `on_disable` / `on_unload` / `on_activate` / `on_deactivate` / `handle_hook` 与 `xadmin_host` 代理；不调用 `register(ctx)`、无 `PluginContext`；`on_load` / `on_enable` 可返回 `extensions` / `capabilities` / `events` 声明；详见限制页 §1.2 |
+| 子进程模式下的回调 | 仅 `on_load` / `on_enable` / `on_disable` / `on_unload` / `on_activate` / `on_deactivate` / `handle_hook` 与 `xadmin_host` 代理；不调用 `register(ctx)`、无 `PluginContext`；`on_load` / `on_enable` 可返回 `extensions` / `events` 声明（旧 `capabilities` 已移除并 fail-fast）；详见限制页 §1.2 |
 | 信任模型与隐式权限 | 清单 `kind="official"` 不参与授权；`TrustResolver` 判 `builtin` 才授予 `*`；官方身份仅由 allowlist（+ `XADMIN_OFFICIAL_PACKAGES`）判定，默认扫描 id 需清单位于官方目录（`path_bound_ids`），第三方清单不算官方；`verified` / `unverified` 仅清单 `permissions` + 宿主 `trusted_permissions`；托管宿主用 `DynamicTrustResolver` 与授权账本交集；非托管包保持 legacy，严格模式按空授权 fail-closed |
 | 权限拒绝 | fail-closed：`XADM-PKG-410`；宿主上下文放行；`dev_mode` 不自动提权；敏感点（`core.auth.policy` / `core.http.interceptor` / `core.menu.provider`）须宿主显式开启 `XADMIN_ENABLED_SENSITIVE_EXTENSION_POINTS`；标准点与 `execution`/`security`/`host_owned` 元数据宿主保留，插件不可定义 / 覆盖；严格模式 `enforce_trust` 拒绝第三方 inprocess / 无生效隔离 subprocess（inprocess 须逐包 opt-in） |
 | 清单校验 | 登记 / 加载 / 热更新 / 归档安装前均校验清单（含 `permissions` / `sandbox`），未知字段拒收（`XADM-PKG-102`）；`sandbox` 上限 `timeoutMs ≤ 300000`、`maxConcurrency ≤ 64`、`circuitBreakerThreshold ≤ 100`、`resetMs ≤ 3600000`、`memoryMb ≤ 4096`、`cpuSeconds ≤ 3600` |
@@ -166,12 +167,16 @@
 
 ## 五、兼容性与版本策略
 
-1. **SDK 稳定面只增不删**：新增能力先进入 `common.plugin_sdk`，`xadmin.sdk` 同步收录；废弃保留至少两个小版本过渡期。`PLUGIN_SDK_VERSION`（当前 `1`）仅在破坏性变更时递增。
+1. **SDK 稳定面版本化**：新增能力先进入 `common.plugin_sdk`，`xadmin.sdk` 同步收录；破坏性移除会递增 `PLUGIN_SDK_VERSION`（当前 `2`：6.0.0 移除旧单提供方能力注册 API，改由标准扩展点统一承载）。
 2. **扩展点版本兼容**：扩展点与贡献均带版本（默认 `1`，格式 `^\d+(?:\.\d+)*$`），主版本一致即兼容；不一致须登记 `register_adapter` 适配器，否则登记被拒；`define_alias` 支持旧点 id 迁移；`define(..., replace=True)` 重定义点按新版本重新绑定既有贡献，插件上下文仅可重定义自有非标准点（标准点 / 保留元数据被拒，`XADM-PKG-411` / `XADM-PKG-412`，`reason` `host_point_protected` / `reserved_metadata`）。
 3. **清单向后兼容**：schemaVersion 2 不变；`permissions`（非空输出）与 `sandbox`（非默认稀疏输出）为可选扩展，既有清单往返结果不变；未知字段仍拒收。
 4. **生命周期与状态兼容**：`PluginStatus.to_dict()` 输出稳定字段（`package_id/version/state/path/module_name/module_path/loaded_at/last_error/restart_count/mode/permissions/sandbox/metadata/callbacks/worker`），新增字段只增不删；`SubprocessSandbox.execute` / `SandboxManager.execute_subprocess` 仅追加可选关键字参数；`sync` 载荷新增 `permission_reload_failed`，查询条目新增 `error_details`，`integrity` 新增 `unavailable`。
 5. **前端协议**：runtime 扩展错误码 `XADM-EXT-001~009` 与清单 `schemaVersion: 1` 协议不变（`009` 为卸载 / 重置 / 外部 `options.signal` 取消）；动态扩展点主版本兼容规则与后端一致（`apiVersion ?? version`）。
 6. **独立分发包位置**：后端 `xadmin-cli`（`packages/xadmin-cli`，唯一声明 `xadmin` console script）、`xadmin-common`、官方 app 均为 uv 工作区成员；前端 `@xadmin-io/sdk` 在 `xadmin-client/packages/xadmin-sdk/`（`pnpm build:sdk` / `check:sdk` / `build:sdk:bundle` / `verify:sdk:package`）；`@xadmin-io/cli` 在 `xadmin-client/packages/xadmin-cli/`（bin `xadmin-ext`）。
+
+### 命名口径
+
+- 声明式文件 `xadmin.json` / `xadmin.extension.json` / JSON Schema 用 camelCase；Python API / HTTP / CLI JSON / 声明 payload 用 snake_case；TS SDK 内存 API 用 camelCase；`metadata.execution` 策略子树统一 snake_case（`timeout_ms` / `max_concurrency` / `circuit_breaker_threshold` / `breaker_scope`，`ExtensionHub` 兼容 camel 输入）；REST / CLI 既有字段（`package_id` / `requires_restart` / `point_id` 等）与清单 schema 保持不动。
 
 ## 六、参考
 

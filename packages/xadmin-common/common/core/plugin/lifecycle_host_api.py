@@ -7,7 +7,6 @@
 - ``emit_event``（``event.publish``）：``context.emit_event`` 广播领域事件，返回投递数；
 - ``register_extension``（``extension.register``）：把入口模块顶层函数名包装成经持久
   worker ``invoke`` 的代理后登记贡献，随 ``context.cleanup()`` 自动撤销；
-- ``provide_capability``（``capability.register``）：同上登记能力代理并自动撤销；
 - ``get_config``（``settings.read``）：返回插件上下文 / 清单摘要（**不返回配置值**），按
   ``key`` 取顶层字段或 ``metadata`` 项，缺省返回 ``default``；
 - ``get_setting``（``settings.read``）：按本包 ``settingsSchema`` 的键读取生效配置值（库中
@@ -399,24 +398,6 @@ def _handle_register_extension(
     }
 
 
-def _handle_provide_capability(
-    record: PluginRecord, context: PluginContext, params: Mapping[str, Any]
-) -> dict[str, Any]:
-    label = "provide_capability"
-    name = _text_param(params, "name", label=label)
-    provider = _text_param(params, "provider", label=label)
-    version = _version_param(params, label=label)
-    metadata = _metadata_param(params, label=label)
-    context.provide_capability(
-        name,
-        _worker_function_proxy(record, provider, kind="能力"),
-        version=version,
-        replace=_bool_param(params, "replace", False, label=label),
-        metadata=metadata,
-    )
-    return {"name": name, "package": record.descriptor.package_id, "version": version, "metadata": metadata or {}}
-
-
 def build_host_call_handler(record: PluginRecord, context: PluginContext | None = None) -> HostCallHandler:
     """构造绑定记录的宿主调用处理器（每次调用解析当前 ``record.context``）。"""
 
@@ -431,8 +412,6 @@ def build_host_call_handler(record: PluginRecord, context: PluginContext | None 
             return _handle_emit_event(active, params)
         if method == "register_extension":
             return _handle_register_extension(record, active, params)
-        if method == "provide_capability":
-            return _handle_provide_capability(record, active, params)
         if method == "register_menu":
             return _handle_register_menu(active, params)
         if method == "register_route":

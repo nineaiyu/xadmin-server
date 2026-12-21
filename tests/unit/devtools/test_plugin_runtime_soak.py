@@ -125,7 +125,7 @@ class TestWatcherSoak:
         assert set(host.manifests) == {PLUGIN_ID}
         assert set(host.manager.status_map()) == {PLUGIN_ID}
         assert host.errors == [] and host.problems == []
-        assert len(host._manifests) == 1
+        assert len(host.state.manifests) == 1
         assert len(_runtime_modules()) == 1
         assert len(_watcher_threads()) == base_threads
         gc.collect()

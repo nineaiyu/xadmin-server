@@ -7,7 +7,7 @@
   "description": "操作日志、登录日志与数据脱敏",
   "host": ">=6.0,<7",
   "sdk": {
-    "backend": ">=1,<2",
+    "backend": ">=2,<3",
     "frontend": "^1"
   },
   "requires": [],

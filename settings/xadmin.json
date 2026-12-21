@@ -7,7 +7,7 @@
   "description": "系统设置模型与设置项管理",
   "host": ">=6.0,<7",
   "sdk": {
-    "backend": ">=1,<2",
+    "backend": ">=2,<3",
     "frontend": "^1"
   },
   "requires": [],

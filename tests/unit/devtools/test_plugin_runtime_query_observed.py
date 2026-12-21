@@ -127,7 +127,7 @@ class TestObservedEntry:
         host.sync()
 
         entry = host.status("acme_bad")
-        status = host._manager.get("acme_bad")
+        status = host.manager.get("acme_bad")
         assert entry["active"] is False
         assert entry["observed"]["active"] is False
         assert status is not None and status.last_error

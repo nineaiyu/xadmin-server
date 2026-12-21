@@ -87,7 +87,6 @@ class PluginRecord:
     snapshot_dir: Path | None = None
     worker: Any | None = None
     declared_extensions: dict[tuple[str, str], dict[str, Any]] = field(default_factory=dict)
-    declared_capabilities: dict[str, dict[str, Any]] = field(default_factory=dict)
     declared_events: dict[str, dict[str, Any]] = field(default_factory=dict)
     manager: Any | None = None
 

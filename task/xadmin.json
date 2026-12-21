@@ -7,7 +7,7 @@
   "description": "异步任务记录、导入导出下载中心、定时任务与出站 Webhook",
   "host": ">=6.0,<7",
   "sdk": {
-    "backend": ">=1,<2",
+    "backend": ">=2,<3",
     "frontend": "^1"
   },
   "requires": [],

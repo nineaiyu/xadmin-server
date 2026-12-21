@@ -2,6 +2,10 @@
 
 > 从 [plugin-api-reference.md](plugin-api-reference.md) 拆出：插件入口、上下文、持久 worker、生命周期、快照、存储 / 种子与宿主制品；以源码为准。SDK 总览 [plugin-api-reference.md](plugin-api-reference.md)；CLI / HTTP [plugin-api-reference-cli.md](plugin-api-reference-cli.md)；前端 [plugin-api-reference-frontend.md](plugin-api-reference-frontend.md)；架构 [plugin-framework.md](../architecture/plugin-framework.md)。
 
+### 命名口径
+
+声明式 `xadmin.json` / `xadmin.extension.json` / JSON Schema 用 camelCase；Python API / HTTP / CLI JSON / 声明 payload 用 snake_case；TS SDK 内存 API 用 camelCase；`metadata.execution` 策略子树统一 snake_case（`timeout_ms` / `max_concurrency` / `circuit_breaker_threshold` / `breaker_scope`；`ExtensionHub` 仍兼容 camel 输入）；REST / CLI 既有字段（`package_id` / `requires_restart` / `point_id` 等）保持不动。
+
 **SDK 导出面（WS）**：`common.plugin_sdk.AsyncJsonWebsocket` / `xadmin.sdk.AsyncJsonWebsocket`（实现内核 `common.core.ws.base.AsyncJsonWebsocket`；`is_authenticated()` 判登录态，`reject(code, reason="")` 先 `accept()` 再 `close(code)`，业务包 `message.ws.base.AsyncJsonWebsocket` 继承内核基类）。
 
 ## 一、插件入口与隔离导入
@@ -31,7 +35,6 @@
 | `register_extension(point_id, contribution_id, provider, *, priority=0, version="1", metadata=None, replace=False)` | 权限 `extension.register`；经 `ensure_point_registration_allowed`：`core.auth.policy` / `core.http.interceptor` / `core.menu.provider` 仅 `builtin`、`dev_mode=True` 或 `XADMIN_ENABLED_SENSITIVE_EXTENSION_POINTS` 放行，否则 `PluginPermissionError`（`XADM-PKG-410`）无副作用；清理撤销贡献 |
 | `define_extension_point(point_id, *, version="1", category="", description="", error_policy="isolate", metadata=None, replace=False)` | 权限 `extension.register`；标准点 / 宿主保留元数据（`execution` / `security` / `host_owned`）拒绝（`XADM-PKG-411` `host_point_protected` / `XADM-PKG-412` `reserved_metadata`；未知点 `XADM-PKG-413`、别名环 `XADM-PKG-414`）；新建点经 `remove_point(..., allow_standard=True)` 移除；覆盖既有恢复 `stability` / `metadata` |
 | `on_event(event_name, handler, *, priority=0)` | 权限 `event.subscribe`；撤销订阅；经 `execute` 在插件沙箱与权限作用域同步执行（超时 / 并发 / 熔断 / 异常计订阅方失败），身份 `<包 id>:<qualname>[@<代码首行号>]`；subprocess 代理原样登记补身份 |
-| `provide_capability(name, provider, *, version="1", replace=False, metadata=None)` | 权限 `capability.register`；撤销能力 / 恢复被覆盖旧能力 |
 | `emit_event(name, payload=None, *, version="1") -> int` | 权限 `event.publish` |
 | `register_lifecycle_hook(handler, *, contribution_id=None, priority=0) -> str` | 权限 `extension.register`（挂 `core.lifecycle.hook`）；撤销钩子 |
 | `register_route(pattern, handler, *, methods=None, name="", metadata=None, replace=False) -> RouteRecord` | 权限 `route.register`；pattern 须 `^/api/xadmin-ext/<package_id>/` 开头否则 `RuntimeRouteError`（`XADM-PKG-415`）；自动 `metadata["requires_auth"]=True`；入参错 `RuntimeRouteTypeError`（`XADM-PKG-416`）；按对象身份 `discard(record)`；`registered["routes"]` 计数 |
@@ -59,7 +62,7 @@
 
 插件源码**永不导入宿主进程**；`load` 仅 AST 预检（读取 / 语法错误抛 `PluginLoadError(stage="resolve")`）；仅支持 `on_load` / `on_enable` / `on_disable` / `on_unload` / `on_activate` / `on_deactivate` / `handle_hook`（缺入口或回调视为成功、不派生进程）；**不调用 `register(ctx)`**、不提供 `PluginContext`（需服务注册面用 `inprocess`；外部函数 `PluginContext.execute_remote`，需 `sandbox.spawn`）。
 
-**声明式 Host 代理（`on_load` / `on_enable` 返回值）**：`{"extensions":[{"point_id","contribution_id","handler","priority","version","metadata","replace"}],"capabilities":[{"name","provider","version","metadata","replace"}],"events":[{"event","handler","priority"}]}`；宿主按清单权限校验并经 `PluginContext` 注册代理（`extension.register` / `capability.register` / `event.subscribe`；权限不足按生命周期失败处理）。`on_load` 声明覆盖，`on_enable` 合并；`on_disable` / `unload` 由 `context.cleanup()` 逆序撤销。代理经持久 worker `invoke` 执行入口顶层函数，受 `sandbox.timeoutMs`；参数 / 返回值须 JSON 可序列化（否则 `default=str`），`context` kw 丢弃；**可从 subprocess 贡献的标准点**仅 JSON 入参点（`core.lifecycle.hook` / `core.search.provider` / `core.ai.action`）；宿主对象入参点（`core.http.interceptor` / `core.auth.policy` / `core.menu.provider` / `core.approval.biz_renderer` / `core.notification.channel` / `core.data.export_formatter`）不可用，需 inprocess / Django app；事件 handler 收 `{name, payload, version, source}`。声明存 `PluginRecord.declared_extensions` / `declared_capabilities` / `declared_events`（不进 `PluginStatus`），解析在 `lifecycle_declarations.py::parse_contribution_declarations`。
+**声明式 Host 代理（`on_load` / `on_enable` 返回值）**：`{"extensions":[{"point_id","contribution_id","handler","priority","version","metadata","replace"}],"events":[{"event","handler","priority"}]}`；宿主按清单权限校验并经 `PluginContext` 注册代理（`extension.register` / `event.subscribe`；权限不足按生命周期失败处理）。`on_load` 声明覆盖，`on_enable` 合并；`on_disable` / `unload` 由 `context.cleanup()` 逆序撤销。代理经持久 worker `invoke` 执行入口顶层函数，受 `sandbox.timeoutMs`；参数 / 返回值须 JSON 可序列化（否则 `default=str`），`context` kw 丢弃；**可从 subprocess 贡献的标准点**仅 JSON 入参点（`core.lifecycle.hook` / `core.search.provider` / `core.ai.action`）；宿主对象入参点（`core.http.interceptor` / `core.auth.policy` / `core.menu.provider` / `core.approval.biz_renderer` / `core.notification.channel` / `core.data.export_formatter`）不可用，需 inprocess / Django app；事件 handler 收 `{name, payload, version, source}`。声明存 `PluginRecord.declared_extensions` / `declared_events`（不进 `PluginStatus`），解析在 `lifecycle_declarations.py::parse_contribution_declarations`。
 
 **运行期 Host API（`xadmin_host`，worker 内 `import xadmin_host`；禁止 `import common.*`）**：
 
@@ -68,7 +71,6 @@
 | `host_call(method, params=None)` | 由 method 决定 | worker 写 `{"type":"host_call","id","method","params"}`，宿主回 `{"id","ok","value"/"error"}`（沿用超时预算）；异常转 `RuntimeError` 保留 `XADM-PKG-410`；未知 method / 非法参数不杀 worker |
 | `emit_event(name, payload=None, version="1") -> int` | `event.publish` | 调 `context.emit_event`（`source=package_id`），返回投递数 |
 | `register_extension(point_id, contribution_id, handler, *, priority=0, version="1", metadata=None, replace=False)` | `extension.register` | `handler` 为入口顶层函数名；宿主以 worker 代理注册（敏感点 opt-in 校验，未获批 `XADM-PKG-410`）；`cleanup()` 撤销 |
-| `provide_capability(name, provider, *, version="1", metadata=None, replace=False)` | `capability.register` | `provider` 顶层函数名；宿主代理登记；`cleanup()` 撤销 |
 | `register_menu(menus, contribution_id=None, priority=0, replace=False)` | `extension.register` | 静态菜单贡献 `core.menu.provider`（对象或数组），返回 `{"contribution_id": ...}`；`cleanup()` 撤销 |
 | `register_route(pattern, handler, methods=None, name="", metadata=None, replace=False)` | `handler` 为 worker 顶层函数名；代理视图：请求转 payload（`method`/`path`/`query`/`headers`/`body`+`body_encoding`/`content_type`/`path_params`/`user`/`granted_permission`），worker 返回 `{status?, body?, headers?, content_type?, body_encoding?}`（dict/list JSON，str text/plain；二进制 base64）；失败 502 JSON，不存活时单飞重拉；`cleanup()` 撤销 |
 | `get_config(key=None, default=None)` | `settings.read` | 无 key 返回上下文摘要（package_id/version/path/metadata/permissions/mode/sandbox/manifest）；key 命中顶层 / metadata 否则 `default`；**不返回配置值**（用 `get_setting`） |
@@ -119,10 +121,10 @@
 | 名称 | 说明 |
 | --- | --- |
 | `PluginState` | `StrEnum`：`discovered` / `loaded` / `enabled` / `disabled` / `failed` |
-| `PLUGIN_STATE_TRANSITIONS` / `can_transition` / `ensure_transition` | 迁移表只读视图；非法迁移抛 `InvalidPluginTransitionError(package_id, current, target)` |
+| `PLUGIN_STATE_TRANSITIONS` / `can_transition` / `ensure_transition` | 迁移表只读视图；非法迁移抛 `InvalidPluginTransitionError(package_id, current, target)`（属性 `current_state` / `target_state`） |
 | `PluginDescriptor` | frozen：`package_id`、`version`、`path: Path`、`manifest`、`module=""`、`metadata={}` |
 | `PluginStatus` | `package_id`、`version`、`state=DISCOVERED`、`path`、`module_name`、`module_path`、`loaded_at`、`last_error`、`restart_count=0`、`mode="inprocess"`、`permissions: tuple`、`sandbox: dict`、`metadata: dict`、`callbacks: tuple`、`worker: dict={}`；`to_dict()` 状态转字符串、权限 / 回调转列表、拷 sandbox / metadata / worker |
-| `PluginLifecycleError(RuntimeError)` / `InvalidPluginTransitionError` | 基类；属性 `package_id`、`current`、`target`（兼容 `current_state` / `target_state`） |
+| `PluginLifecycleError(RuntimeError)` / `InvalidPluginTransitionError` | 基类；属性 `package_id`、`current_state`、`target_state`（6.0.0 起无 `current` / `target` 别名） |
 | `PluginLoadError` / `PluginRegistrationError` / `PluginNotFoundError` / `PluginValidationError` | `PluginLoadError(package_id, message, *, stage="")`；`PluginRegistrationError(package_id, message, *, code="")`；`PluginNotFoundError(package_id)`；`PluginValidationError(package_id, problems)`（`problems` / `codes` / `code`） |
 | `PLUGIN_MODULE_FILENAME="plugin.py"`、`LIFECYCLE_EVENT_NAME="core.plugin.lifecycle"` | 常量 |
 

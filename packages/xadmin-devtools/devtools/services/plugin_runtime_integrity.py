@@ -21,10 +21,11 @@ import os
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from common.core.package import Problem
 from common.utils import get_logger
+from devtools.services.plugin_runtime_host_contract import RuntimeHostContract
 from devtools.services.plugin_runtime_store import BACKEND_DB, BACKEND_FILE, problem_dict
 
 from .plugin_runtime_integrity_cache import (
@@ -287,23 +288,8 @@ def integrity_status_map(
     return result
 
 
-class RuntimeIntegrityMixin:
-    """宿主本地完整性复核 mixin（同步前复核 / 停用决策 / 只读校验接口）。"""
-
-    _root: Path
-    _lock: Any
-    _order: tuple[str, ...]
-    _manifests: dict[str, Any]
-    _manager: Any
-    _sync_problems: list[Problem]
-
-    if TYPE_CHECKING:
-
-        def _discover_locked(self) -> list[Any]: ...
-
-        def _deactivate_locked(self, package_id: str) -> None: ...
-
-        def _record_watch_failure(self, message: str) -> None: ...
+class RuntimeIntegrityMixin(RuntimeHostContract):
+    """宿主本地完整性复核（共享宿主显式状态与组合契约）。"""
 
     def _integrity_fail_closed(self) -> bool:
         """控制面安装记录读取失败是否按阻断处理（仅文件状态后端豁免）.
@@ -313,7 +299,7 @@ class RuntimeIntegrityMixin:
         （数据库后端）或改走显式复核入口，读取异常一律返回 ``unavailable`` 并阻断。
         """
 
-        backend = str(getattr(self, "state_backend", BACKEND_DB) or BACKEND_DB)
+        backend = str(self.state.state_backend or BACKEND_DB)
         return backend != BACKEND_FILE
 
     def _integrity_reports_locked(self) -> dict[str, InstallationIntegrity]:
@@ -322,10 +308,10 @@ class RuntimeIntegrityMixin:
         if local_verify_mode() == MODE_OFF:
             return {}
         try:
-            return verify_installations(self._order, self._root, fail_closed=self._integrity_fail_closed())
+            return verify_installations(self.state.order, self.state.root, fail_closed=self._integrity_fail_closed())
         except Exception as exc:  # noqa: BLE001 复核基础设施异常不得放行加载
             logger.warning("运行时插件本地完整性复核异常（fail-closed）：%s", str(exc))
-            return {package_id: _failed_report(package_id, exc) for package_id in self._order}
+            return {package_id: _failed_report(package_id, exc) for package_id in self.state.order}
 
     def _strict_installation_record(self, package_id: str) -> tuple[Any, InstallationIntegrity | None]:
         """严格读取单个包的安装记录；返回 ``(记录, 阻断报告)``，记录缺失或读取失败不静默放过."""
@@ -350,8 +336,8 @@ class RuntimeIntegrityMixin:
             from common.core.plugin.lifecycle import PluginState
 
             if not force:
-                status = self._manager.get(package_id)
-                manifest = self._manifests.get(package_id)
+                status = self.state.manager.get(package_id)
+                manifest = self.state.manifests.get(package_id)
                 if status is not None and status.state is PluginState.ENABLED and manifest is not None:
                     same_path = Path(str(status.path)).resolve() == manifest.root.resolve()
                     if same_path and status.version == manifest.version:
@@ -359,7 +345,7 @@ class RuntimeIntegrityMixin:
             record, blocking_report = self._strict_installation_record(package_id)
             if blocking_report is not None:
                 return blocking_report
-            return verify_installation_integrity(package_id, self._root, record, promote=True)
+            return verify_installation_integrity(package_id, self.state.root, record, promote=True)
         except Exception as exc:  # noqa: BLE001 快照复核失败按不通过处理
             logger.warning("运行时插件私有快照复核失败：package=%s error=%s", package_id, str(exc))
             return _failed_report(package_id, exc)
@@ -390,7 +376,7 @@ class RuntimeIntegrityMixin:
                 "; ".join(item.message for item in report.problems),
             )
             return True
-        self._sync_problems.extend(report.problems)
+        self.state.sync_problems.extend(report.problems)
         logger.warning(
             "运行时插件本地完整性校验未通过：package=%s mode=%s status=%s problems=%s",
             package_id,
@@ -404,9 +390,7 @@ class RuntimeIntegrityMixin:
             except Exception as exc:  # noqa: BLE001 完整性不通过时停用失败隔离，继续其余插件
                 logger.warning("完整性不通过后停用运行时插件失败：package=%s error=%s", package_id, str(exc))
                 self._record_watch_failure(f"deactivate {package_id}: {exc}")
-                revoke = getattr(self, "_revoke_security_context_best_effort", None)
-                if callable(revoke):
-                    revoke(package_id)
+                self._revoke_security_context_best_effort(package_id)
             return False
         return True
 
@@ -418,10 +402,10 @@ class RuntimeIntegrityMixin:
         report = self._integrity_reports_locked().get(package_id)
         if report is None:
             return []
-        before = len(self._sync_problems)
+        before = len(self.state.sync_problems)
         if self._apply_integrity_locked(package_id, report, enabled=True, force_promote=True):
             return []
-        return [item for item in self._sync_problems[before:] if item.package == package_id] or [
+        return [item for item in self.state.sync_problems[before:] if item.package == package_id] or [
             Problem(code="XADM-PKG-402", message="本地完整性校验未通过，拒绝重载", package=package_id)
         ]
 
@@ -429,11 +413,11 @@ class RuntimeIntegrityMixin:
         """复核指定插件本地落位目录完整性，返回结构化结果（未知插件返回 ``XADM-PKG-301``）。"""
 
         plugin_id = str(package_id or "").strip()
-        with self._lock:
+        with self.state.lock:
             self._discover_locked()
-            manifest = self._manifests.get(plugin_id)
-            status = self._manager.get(plugin_id)
-            target = self._root / plugin_id if plugin_id else self._root
+            manifest = self.state.manifests.get(plugin_id)
+            status = self.state.manager.get(plugin_id)
+            target = self.state.root / plugin_id if plugin_id else self.state.root
             if manifest is None and status is None and not (plugin_id and target.exists()):
                 problem = Problem(code="XADM-PKG-301", message=f"未找到运行时插件：{plugin_id}", package=plugin_id)
                 return {
@@ -453,7 +437,7 @@ class RuntimeIntegrityMixin:
                     report = _unavailable_report(plugin_id, error)
                 else:
                     report = verify_installation_integrity(
-                        plugin_id, self._root, records.get(plugin_id), use_cache=False
+                        plugin_id, self.state.root, records.get(plugin_id), use_cache=False
                     )
             payload = report.to_dict()
             payload["mode"] = local_verify_mode()

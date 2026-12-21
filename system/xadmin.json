@@ -7,7 +7,7 @@
   "description": "平台域：系统配置、菜单权限、字典、监控与全局搜索",
   "host": ">=6.0,<7",
   "sdk": {
-    "backend": ">=1,<2",
+    "backend": ">=2,<3",
     "frontend": "^1"
   },
   "requires": [],

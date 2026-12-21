@@ -70,7 +70,7 @@ class TestOfficialPackageSettingsSchemas:
         for package_id in sorted(with_keys):
             package = packages[package_id]
             assert package.backend.settings_schema == "settings.schema.json", package_id
-            assert validate_package_manifest(package, host_version="6.0.0", sdk_backend_version="1") == []
+            assert validate_package_manifest(package, host_version="6.0.0", sdk_backend_version="2") == []
             schema = load_package_settings_schema(package)
             assert {entry.key for entry in schema.entries} == set(_seed_config_keys(package)), package_id
 

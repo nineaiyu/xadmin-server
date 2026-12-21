@@ -144,7 +144,7 @@ PACKAGE_SPECS = {
             "dataset/__init__.py",
             "dataset/apps.py",
             "dataset/xadmin.json",
-            "dataset/models.py",
+            "dataset/models/__init__.py",
         ),
     ),
     "xadmin-ai": _official_app(

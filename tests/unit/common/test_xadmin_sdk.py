@@ -31,7 +31,6 @@ COMMON_PACKAGE_DIR = REPO_ROOT / "packages" / "xadmin-common"
 
 #: xadmin.sdk 保留的弃用重置钩子兼容导出（正式夹具在 xadmin.testing）
 DEPRECATED_RESET_EXPORTS = {
-    "reset_capabilities",
     "reset_container",
     "reset_event_handlers",
     "reset_extension_points",
@@ -62,7 +61,6 @@ class TestSdkNamespace:
         from importlib import import_module
 
         sources = {
-            "reset_capabilities": "common.core.capability",
             "reset_container": "common.core.plugin.container",
             "reset_event_handlers": "common.core.events",
             "reset_extension_points": "common.core.plugin.extension_points",
@@ -121,7 +119,7 @@ VALID_MANIFEST = {
     "version": "0.1.0",
     "kind": "third-party",
     "host": ">=5,<6",
-    "sdk": {"backend": ">=1,<2"},
+    "sdk": {"backend": ">=2,<3"},
     "backend": {"apps": ["acme_demo"]},
 }
 
@@ -136,8 +134,8 @@ class TestTestingHelpers:
     def test_assert_package_manifest_accepts_path_and_instance(self, tmp_path):
         directory = _write_manifest(tmp_path / "acme_demo", VALID_MANIFEST)
 
-        from_path = assert_package_manifest(directory, host_version="5.1.0", sdk_backend_version="1")
-        from_instance = assert_package_manifest(from_path, host_version="5.1.0", sdk_backend_version="1")
+        from_path = assert_package_manifest(directory, host_version="5.1.0", sdk_backend_version="2")
+        from_instance = assert_package_manifest(from_path, host_version="5.1.0", sdk_backend_version="2")
 
         assert from_instance is from_path
         assert from_path.id == "acme-demo"
@@ -147,7 +145,7 @@ class TestTestingHelpers:
         directory = _write_manifest(tmp_path / "acme_demo", {**VALID_MANIFEST, "host": ">=9,<10"})
 
         with pytest.raises(AssertionError) as excinfo:
-            assert_package_manifest(directory, host_version="5.1.0", sdk_backend_version="1")
+            assert_package_manifest(directory, host_version="5.1.0", sdk_backend_version="2")
 
         message = str(excinfo.value)
         assert "XADM-PKG-206" in message
@@ -181,7 +179,7 @@ class TestTestingHelpers:
             {**VALID_MANIFEST, "id": "other-demo", "name": "Other", "backend": {"apps": ["other_demo"]}},
         )
 
-        records = assert_package_registry([first, second], host_version="5.1.0", sdk_backend_version="1")
+        records = assert_package_registry([first, second], host_version="5.1.0", sdk_backend_version="2")
 
         assert len(records) == 2
 

@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import logging
-import threading
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -14,6 +13,7 @@ from common.core.plugin.lifecycle import PluginState
 from devtools.models import PackageInstallation
 from devtools.services.plugin_control_plane import get_installation, upsert_installation
 from devtools.services.plugin_runtime_host import RuntimePluginHost
+from devtools.services.plugin_runtime_host_state import HostState
 from devtools.services.plugin_runtime_integrity import (
     INSTALLED_CHECKSUMS_FILENAME,
     LOCAL_VERIFY_ENV,
@@ -48,13 +48,12 @@ class _BrokenInstallationManager:
 
 class _FakeIntegrityHost(RuntimeIntegrityMixin):
     def __init__(self, root: Path, *, order: tuple[str, ...] = (), state_backend: str = "db") -> None:
-        self._root = root
-        self._lock = threading.RLock()
-        self._order = order
-        self._manifests: dict[str, object] = {}
-        self._manager = SimpleNamespace(get=lambda _package_id: None)
-        self._sync_problems = []
-        self.state_backend = state_backend
+        self.state = HostState(
+            root=root,
+            state_backend=state_backend,
+            manager=SimpleNamespace(get=lambda _package_id: None),
+            order=order,
+        )
         self.deactivated: list[str] = []
 
     def _discover_locked(self):
@@ -217,7 +216,7 @@ class TestIntegrityUnavailable:
         assert "控制面" in report.problems[0].message
         assert host._apply_integrity_locked("acme_int", report) is False
         assert host.deactivated == ["acme_int"]
-        assert host._sync_problems
+        assert host.state.sync_problems
 
     def test_warn_mode_allows_unavailable_with_warning(self, tmp_path, monkeypatch, caplog):
         monkeypatch.setenv(LOCAL_VERIFY_ENV, "warn")

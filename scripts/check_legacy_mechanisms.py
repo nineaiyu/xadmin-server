@@ -32,6 +32,8 @@ DELETED_FILES = (
     "packages/xadmin-common/common/core/package/legacy.py",
     "packages/xadmin-common/common/core/package/builtin.py",
     "packages/xadmin-common/common/core/modules/catalog.py",
+    "packages/xadmin-common/common/core/modules/legacy.py",
+    "packages/xadmin-common/common/core/capability.py",
     "packages/xadmin-devtools/devtools/management/commands/plugin_create.py",
     "packages/xadmin-devtools/devtools/management/commands/plugin_install.py",
     "packages/xadmin-devtools/devtools/management/commands/plugin_list.py",
@@ -43,12 +45,30 @@ DELETED_MODULES = (
     "common.core.package.legacy",
     "common.core.package.builtin",
     "common.core.modules.catalog",
+    "common.core.modules.legacy",
+    "common.core.capability",
     "devtools.management.commands.plugin_create",
     "devtools.management.commands.plugin_install",
     "devtools.management.commands.plugin_list",
 )
 #: 已删除的 v1 适配符号（源码文本扫描）
-DELETED_SYMBOLS = ("v2_to_plugin_manifest", "locate_plugin_manifest", "validate_installed_plugins")
+DELETED_SYMBOLS = (
+    "v2_to_plugin_manifest",
+    "locate_plugin_manifest",
+    "validate_installed_plugins",
+    "render_modules_source",
+    "CapabilityRecord",
+    "register_capability",
+    "register_builtin_capability",
+    "unregister_capability",
+    "get_capability",
+    "get_capability_record",
+    "list_capabilities",
+    "reset_capabilities",
+    "capability_record_of_contribution",
+    "provide_capability",
+    "CAPABILITY_REGISTER",
+)
 #: 旧命令引用（所有活跃文本扫描）
 OLD_COMMAND_PATTERNS = (
     re.compile(r"\bplugin_create\b"),
@@ -61,6 +81,12 @@ OLD_COMMAND_PATTERNS = (
 OLD_DOC_PATTERNS = (
     re.compile(r"\bplugin\.json\b"),
     re.compile(r"xadmin\.plugins"),
+    re.compile(r"\bmodules\.py\b"),
+    re.compile(r"\b(?:register|register_builtin|unregister|get|list|reset)_capabilit(?:y|ies)\b"),
+    re.compile(r"\bprovide_capability\b"),
+    re.compile(r"@capability\b"),
+    re.compile(r"common\.core\.capability"),
+    re.compile(r"\bcapability\.register\b"),
 )
 #: 需排除的目录（虚拟环境 / 缓存 / 回收站 / 构建产物）
 SKIP_DIRS = {

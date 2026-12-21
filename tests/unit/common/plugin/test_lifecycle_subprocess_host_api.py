@@ -9,7 +9,6 @@ from pathlib import Path
 
 import pytest
 
-from common.core.capability import get_capability, get_capability_record, reset_capabilities
 from common.core.events import (
     emit_event,
     register_event_handler,
@@ -30,7 +29,6 @@ from common.core.plugin.sandbox import reset_sandbox_manager
 from tests.unit.common.plugin._runtime_plugin_fixtures import write_manifest, write_plugin_source
 
 SEARCH_POINT = "core.search.provider"
-CAPABILITY_NAME = "notification.channel.acme"
 _MANAGERS: list[PluginRuntimeManager] = []
 
 
@@ -52,7 +50,6 @@ def _clean_globals():
     reset_container()
     reset_extension_points()
     reset_event_handlers()
-    reset_capabilities()
     reset_permission_audit_hooks()
     reset_sandbox_manager()
     reset_plugin_manager()
@@ -61,7 +58,6 @@ def _clean_globals():
     reset_container()
     reset_extension_points()
     reset_event_handlers()
-    reset_capabilities()
     reset_permission_audit_hooks()
     reset_sandbox_manager()
     reset_plugin_manager()
@@ -290,66 +286,12 @@ def test_host_api_register_extension_dynamic_proxy_revokes_and_survives_reload(t
     _assert_no_worker_process()
 
 
-_DYN_CAP_SOURCE = """
-import xadmin_host
+def test_host_module_no_longer_exposes_legacy_capability_api():
+    from common.core.plugin.lifecycle_worker_host import build_host_module
 
-RESULT = []
-
-
-def on_enable(ctx):
-    RESULT.append(
-        xadmin_host.provide_capability(
-            "notification.channel.acme",
-            "notify",
-            version="1",
-            metadata={"code": "acme"},
-        )
-    )
-
-
-def result():
-    return RESULT
-
-
-def notify(notice, target="default"):
-    return {"notice": notice, "target": target}
-"""
-
-
-def test_host_api_provide_capability_dynamic_proxy_and_revokes_on_disable(tmp_path):
-    package_id = "sub_host_cap"
-    root = _write_plugin(
-        tmp_path / "pkg",
-        package_id,
-        permissions=("capability.register",),
-        source=_DYN_CAP_SOURCE,
-    )
-    manager = _manager()
-    manager.register(root)
-    assert manager.enable(package_id).state is PluginState.ENABLED
-
-    record = get_capability_record(CAPABILITY_NAME)
-    assert record is not None
-    assert record.package == package_id
-    assert record.version == "1"
-    assert record.metadata == {"code": "acme"}
-    provider = get_capability(CAPABILITY_NAME)
-    assert callable(provider)
-    assert provider({"id": 1}) == {"notice": {"id": 1}, "target": "default"}
-    worker = manager._records[package_id].worker  # noqa: SLF001 测试核验动态注册返回值
-    assert worker is not None
-    assert worker.invoke("result")[0] == {
-        "name": CAPABILITY_NAME,
-        "package": package_id,
-        "version": "1",
-        "metadata": {"code": "acme"},
-    }
-
-    assert manager.disable(package_id).state is PluginState.DISABLED
-    assert get_capability(CAPABILITY_NAME) is None
-    assert get_capability_record(CAPABILITY_NAME) is None
-    manager.unload(package_id)
-    _assert_no_worker_process()
+    module = build_host_module(lambda *args, **kwargs: None)
+    assert not hasattr(module, "provide" + "_capability")
+    assert hasattr(module, "register_extension")
 
 
 _CONFIG_SOURCE = """

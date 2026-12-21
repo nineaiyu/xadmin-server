@@ -7,7 +7,7 @@
   "description": "Plugin Template Fullstack：xadmin 插件",
   "host": ">=6.0,<7",
   "sdk": {
-    "backend": ">=1,<2",
+    "backend": ">=2,<3",
     "frontend": "^1"
   },
   "requires": [],

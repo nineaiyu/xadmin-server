@@ -10,7 +10,6 @@ from pathlib import Path
 
 import pytest
 
-from common.core.capability import get_capability, reset_capabilities
 from common.core.events import reset_event_handlers
 from common.core.plugin.container import reset_container
 from common.core.plugin.extension_points import reset_extension_points
@@ -33,6 +32,7 @@ from common.core.plugin.sandbox import reset_sandbox_manager
 from tests.unit.common.plugin._runtime_plugin_fixtures import (
     DEFAULT_CAPABILITY,
     DEFAULT_PERMISSIONS,
+    probe_provider,
     write_manifest,
     write_plugin_source,
 )
@@ -64,7 +64,6 @@ def _clean_globals():
     reset_container()
     reset_extension_points()
     reset_event_handlers()
-    reset_capabilities()
     reset_permission_audit_hooks()
     reset_sandbox_manager()
     reset_plugin_manager()
@@ -74,7 +73,6 @@ def _clean_globals():
     reset_container()
     reset_extension_points()
     reset_event_handlers()
-    reset_capabilities()
     reset_permission_audit_hooks()
     reset_sandbox_manager()
     reset_plugin_manager()
@@ -90,7 +88,7 @@ def _resource_plugin_source() -> str:
         "    data = json.loads((BASE / 'data.json').read_text(encoding='utf-8'))['value']\n"
         "    page = (BASE / 'templates' / 'page.html').read_text(encoding='utf-8')\n"
         "    value = data + ':' + page\n"
-        "    ctx.provide_capability(CAPABILITY, lambda: value, replace=True)\n"
+        "    ctx.register_extension('core.data.export_formatter', CAPABILITY, lambda *args, **kwargs: value, replace=True)\n"
     )
 
 
@@ -223,7 +221,7 @@ def test_reload_rollback_restores_resource_files_and_recovers(tmp_path, monkeypa
     manager = _manager()
     manager.register(root)
     manager.enable(package_id)
-    assert get_capability(DEFAULT_CAPABILITY)() == "v1:<p>v1</p>"
+    assert probe_provider()() == "v1:<p>v1</p>"
 
     data_file = root / "data.json"
     page_file = root / "templates" / "page.html"
@@ -242,7 +240,7 @@ def test_reload_rollback_restores_resource_files_and_recovers(tmp_path, monkeypa
     assert status is not None
     assert status.state is PluginState.ENABLED
     assert status.last_error
-    assert get_capability(DEFAULT_CAPABILITY)() == "v1:<p>v1</p>"
+    assert probe_provider()() == "v1:<p>v1</p>"
     snapshot_dirs = [item for item in snapshot_root.iterdir() if item.is_dir()]
     assert len(snapshot_dirs) == 1
     assert json.loads((snapshot_dirs[0] / "data.json").read_text(encoding="utf-8"))["value"] == "v1"
@@ -252,7 +250,7 @@ def test_reload_rollback_restores_resource_files_and_recovers(tmp_path, monkeypa
     reloaded = manager.reload(package_id)
     assert reloaded.state is PluginState.ENABLED
     assert reloaded.last_error == ""
-    assert get_capability(DEFAULT_CAPABILITY)() == "v2:<p>v2</p>"
+    assert probe_provider()() == "v2:<p>v2</p>"
     assert list(snapshot_root.iterdir()) == []
     manager.unload(package_id)
     assert list(snapshot_root.iterdir()) == []

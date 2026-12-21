@@ -14,15 +14,79 @@ from __future__ import annotations
 import types
 from contextlib import AbstractContextManager
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, Protocol, cast
 
 from common.core.package import PackageManifest
+from common.core.plugin.permissions import PermissionPolicy
 
 if TYPE_CHECKING:
     from common.core.plugin.context import PluginContext
     from common.core.plugin.lifecycle_errors import PluginState
     from common.core.plugin.lifecycle_models import PluginDescriptor, PluginRecord
-    from common.core.plugin.lifecycle_runtime import PluginRuntimeManager
+
+
+class LifecycleHostManager(Protocol):
+    """端口依赖的管理器内部能力显式契约（由 ``PluginRuntimeManager`` 实现）。"""
+
+    @property
+    def permission_policy(self) -> PermissionPolicy: ...
+
+    @property
+    def _lock(self) -> Any: ...
+
+    @property
+    def _records(self) -> dict[str, PluginRecord]: ...
+
+    @property
+    def _last_transition(self) -> dict[str, Any] | None: ...
+
+    @_last_transition.setter
+    def _last_transition(self, value: dict[str, Any] | None) -> None: ...
+
+    @property
+    def _audit_hooks(self) -> list[Any]: ...
+
+    def _plugin_scope(self, package_id: str) -> AbstractContextManager[PluginRecord]: ...
+
+    def _validate_manifest(self, manifest: PackageManifest) -> None: ...
+
+    def _manifest_root_for(self, manifest: PackageManifest, fallback: Path | None = None) -> Path: ...
+
+    def _load_manifest(self, source: PackageManifest | str | Path) -> tuple[PackageManifest, Path | None]: ...
+
+    def _next_generation(self) -> int: ...
+
+    def _notify(
+        self, record: PluginRecord, action: str, state: PluginState, *, error: str = "", actor: Any = None
+    ) -> dict[str, Any]: ...
+
+    def _run_callback(
+        self,
+        descriptor: PluginDescriptor,
+        context: PluginContext,
+        module: Any,
+        name: str,
+        *args: Any,
+        module_file: Path | None = None,
+        module_root: Path | None = None,
+        record: PluginRecord | None = None,
+    ) -> Any: ...
+
+    def _stage_module(self, descriptor: PluginDescriptor, *, require_module: bool) -> tuple[Any, Path | None]: ...
+
+    def _teardown(self, record: PluginRecord, *, call_disable: bool, run_callbacks: bool) -> list[str]: ...
+
+    def _create_context(self, descriptor: PluginDescriptor) -> PluginContext: ...
+
+    def _commit_status(self, record: PluginRecord, **changes: Any) -> None: ...
+
+    def _mark_failed(self, record: PluginRecord, message: str, *, actor: Any = None) -> None: ...
+
+    def _fail_with_cleanup(self, record: PluginRecord, exc: BaseException, *, actor: Any = None) -> str: ...
+
+    def now(self) -> str: ...
+
+    def _require(self, package_id: str) -> PluginRecord: ...
 
 
 class LifecycleHostPort:
@@ -30,7 +94,7 @@ class LifecycleHostPort:
 
     __slots__ = ("_manager",)
 
-    def __init__(self, manager: PluginRuntimeManager) -> None:
+    def __init__(self, manager: LifecycleHostManager) -> None:
         self._manager = manager
 
     # --------------------------------------------------------------- 锁与清单

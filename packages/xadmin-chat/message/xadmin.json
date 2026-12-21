@@ -7,7 +7,7 @@
   "description": "聊天室（公共/私聊/群聊会话与消息）",
   "host": ">=6.0,<7",
   "sdk": {
-    "backend": ">=1,<2",
+    "backend": ">=2,<3",
     "frontend": "^1"
   },
   "requires": [],

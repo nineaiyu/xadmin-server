@@ -135,10 +135,18 @@
 ## 七、分发项现状与剩余边界（如实边界）
 
 - **公网发布**：npm `@xadmin-io/sdk@1.0.1` / `@xadmin-io/cli@1.0.2` 与 PyPI `xadmin-io` / `xadmin-cli` /
-  `xadmin-devtools` / `xadmin-common` 均已发布并干净安装验证；`xadmin-client` 的 `NPM_TOKEN` secret 已配置，
-  `xadmin-server` 待配置 PyPI 发布 secrets：`XADMIN_DEVTOOLS_PUBLISH_URL` / `XADMIN_DEVTOOLS_PUBLISH_TOKEN`、
-  `XADMIN_CLI_PUBLISH_URL` / `XADMIN_CLI_PUBLISH_TOKEN`、`XADMIN_IO_PUBLISH_URL` / `XADMIN_IO_PUBLISH_TOKEN`、
-  `KERNEL_PUBLISH_URL` / `KERNEL_PUBLISH_TOKEN`（当前 PyPI 四包为本机 `uv auth` 凭据发布；首次经 CI 发布即该路径首次验证，见 §七之二）。
+  `xadmin-devtools` / `xadmin-common` 均已发布并干净安装验证；`xadmin-client` 的 `NPM_TOKEN` secret 已配置。
+  `xadmin-server` 的 PyPI 发布 secrets 共 5 组待配置：
+  - 内核：`KERNEL_PUBLISH_URL` / `KERNEL_PUBLISH_TOKEN`
+  - Devtools：`XADMIN_DEVTOOLS_PUBLISH_URL` / `XADMIN_DEVTOOLS_PUBLISH_TOKEN`
+  - CLI：`XADMIN_CLI_PUBLISH_URL` / `XADMIN_CLI_PUBLISH_TOKEN`
+  - IO：`XADMIN_IO_PUBLISH_URL` / `XADMIN_IO_PUBLISH_TOKEN`
+  - 官方 app 9 包：`XADMIN_OFFICIAL_PUBLISH_URL` / `XADMIN_OFFICIAL_PUBLISH_TOKEN`
+
+  官方 app 9 包（`xadmin-demo` / `xadmin-chat` / `xadmin-dataset` / `xadmin-ai` / `xadmin-approval` /
+  `xadmin-auth-extras` / `xadmin-open-platform` / `xadmin-integrations` / `xadmin-demo-seed`）与 3 个
+  工具包的本地 `check` / `build` dry-run 已就绪；真实上传仍需配置上述 GitHub secrets 并以各包专属
+  tag 触发授权，当前 PyPI 四包为本机 `uv auth` 凭据发布（首次经 CI 发布即该路径首次验证，见 §七之二）。
 - **已发布镜像的插件框架能力**：本机实测阿里云 `xadmin-server:5.1.0` / `5.1.1` 镜像构建于 2026-12-12，早于插件
   运行时框架合入，镜像内无 `xadmin` 命令与插件内核；`run_plugin_host_matrix.py` 对两镜像给出 `host_unsupported`。
   安装级多宿主矩阵需待包含插件框架的新版本镜像发布后复跑（脚本已就绪）。
@@ -218,10 +226,11 @@
     仍不使用 `--privileged` / `cap_add`）。
   - **不预置隔离 wrapper**：`XADMIN_PLUGIN_WORKER_WRAPPER` 仍由外部提供（nsjail / 容器等宿主特定隔离技术，
     且需外部权限配置）；内置 bwrap 探测失败时按既有口径回退/严格模式拒绝，不以特权 wrapper 或关闭严格模式作为默认。
-- **分发包本地 dry-run 构建（2026-12-20）**：`python scripts/release_kernel.py check/build`（`xadmin-common` 0.3.0）与
-  `python scripts/release_pypi_package.py check/build --package xadmin-cli|xadmin-devtools|xadmin-io`（1.0.0）在临时目录实跑，
-  四包 wheel / sdist 产物校验全部通过（未触发 SBOM / attestation 与真实上传）；CI 真发布路径仍由首次
-  `dry_run=false` 专属 tag 发布验证。
+- **分发包本地 dry-run 构建（2026-12-21）**：`python scripts/release_kernel.py check/build`（`xadmin-common`）与
+  `python scripts/release_pypi_package.py check/build --package <p>` 逐包实跑 12 个独立分发（`xadmin-devtools` /
+  `xadmin-cli` / `xadmin-io` 与官方 9 包，均为 1.0.0），版本事实源、tag 映射与 wheel / sdist 产物校验全部通过；
+  产物落在 `/tmp/xadmin-pypi-dryrun-*`（未触发 SBOM / attestation 与真实上传）。真实上传仍待 5 组 GitHub
+  secrets 配置与专属 tag 授权；CI 真发布路径由首次 `dry_run=false` 专属 tag 发布验证。
 - **`dev up` 最小运行时**：用阿里云 `xadmin-server:5.1.1` 镜像在无宿主 `manage.py` 目录实跑 `dev init → dev up --isolated-db`，
   `database/migrate/load_init_json/runserver` 全 ok，`GET /api/common/api/health` 返回 HTTP 200
   （`status=true, db_status=true, redis_status=true`）；SIGINT/SIGTERM 均退出码 0 并清理容器与端口；`--no-serve` 正常退出。

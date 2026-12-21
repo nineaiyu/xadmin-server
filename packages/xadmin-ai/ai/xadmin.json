@@ -7,7 +7,7 @@
   "description": "AI 助手、知识库、用量账本与 MCP 接入",
   "host": ">=6.0,<7",
   "sdk": {
-    "backend": ">=1,<2",
+    "backend": ">=2,<3",
     "frontend": "^1"
   },
   "requires": [],

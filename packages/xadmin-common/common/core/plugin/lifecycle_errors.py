@@ -57,17 +57,13 @@ class PluginLifecycleError(RuntimeError):
 class InvalidPluginTransitionError(PluginLifecycleError):
     """非法状态迁移（携带包 id、当前状态与目标状态）.
 
-    ``current_state`` / ``target_state`` 为规范字段名；``current`` / ``target`` 为历史
-    兼容别名，与规范字段指向同一状态值（保留双字段兼容，不改变既有调用方）。
+    规范字段 ``current_state`` / ``target_state``（6.0.0 起不再提供旧兼容别名）。
     """
 
     def __init__(self, package_id: str, current: PluginState, target: PluginState) -> None:
         self.package_id = package_id
-        # 规范名 current_state / target_state；current / target 为兼容别名（同一值）
         self.current_state = current
         self.target_state = target
-        self.current = current
-        self.target = target
         super().__init__(f"插件 {package_id} 状态迁移非法：{current} -> {target}")
 
 

@@ -48,7 +48,7 @@ def sandbox_policy(monkeypatch):
         manager = SandboxManager(policy)
         managers.append(manager)
         monkeypatch.setattr(hub, "_sandbox_manager", manager)
-        monkeypatch.setattr(hub, "_policy_for_point", lambda point_id: policy)
+        monkeypatch.setattr(type(hub), "_policy_for_point", lambda self, point_id: policy)
         return hub
 
     yield install

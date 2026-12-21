@@ -12,7 +12,7 @@
         manifest = assert_package_manifest(
             Path(__file__).parents[1] / "xadmin.json",
             host_version="6.0.0",
-            sdk_backend_version="1",
+            sdk_backend_version="2",
         )
         assert manifest.id == "my-notes"
 
@@ -20,7 +20,7 @@
         assert_package_registry(
             [Path(__file__).parents[1] / "xadmin.json", other_manifest],
             host_version="6.0.0",
-            sdk_backend_version="1",
+            sdk_backend_version="2",
         )
 
 版本参数留空时与内核校验同口径（跳过版本区间比对），不会隐式读取宿主 settings。
@@ -41,7 +41,6 @@ __all__ = [
     "assert_package_manifest",
     "assert_package_registry",
     "build_test_registry",
-    "reset_capabilities",
     "reset_container",
     "reset_event_handlers",
     "reset_extension_points",
@@ -54,7 +53,6 @@ __all__ = [
 
 #: 进程级重置夹具：名字 → 提供方模块（仅按需解析，import 期不加载内核重型依赖）
 _RESET_FIXTURES: dict[str, str] = {
-    "reset_capabilities": "common.core.capability",
     "reset_container": "common.core.plugin.container",
     "reset_event_handlers": "common.core.events",
     "reset_extension_points": "common.core.plugin.extension_points",

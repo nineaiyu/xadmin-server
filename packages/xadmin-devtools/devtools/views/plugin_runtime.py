@@ -173,7 +173,7 @@ class PluginRuntimeViewSet(viewsets.ViewSet):
     def retrieve(self, request: Any, *args: Any, **kwargs: Any) -> Any:
         """运行时插件详情
 
-        返回单插件清单摘要、启用态、管理器状态、扩展贡献、能力与健康快照；
+        返回单插件清单摘要、启用态、管理器状态、扩展贡献统计与健康快照；
         未知插件返回 404（问题码 ``XADM-PKG-301``）。
         """
         payload = get_runtime_host().status(str(kwargs.get("pk") or ""))

@@ -216,5 +216,5 @@ python manage.py xadmin module list --preset standard --config   # 预演并输�
 物理移除：`python manage.py module remove <id>`（计划）→ `--apply`（种子清理 + 归档回滚）。
 
 新增业务模块：`generate_crud` 起骨架 → `XADMIN_APPS` 注册 →
-`python manage.py generate_module` 写入 / 合并 `{app}/xadmin.json` 的 `modules` 声明（legacy `{app}/modules.py` 仅兼容读取；内置走同名清单）
+`python manage.py generate_module` 写入 / 合并 `{app}/xadmin.json` 的 `modules` 声明（唯一声明源；内置走同名清单）
 → `python manage.py xadmin module list` 验证（详见架构文档 §七/§九）。

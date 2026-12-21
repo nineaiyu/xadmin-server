@@ -7,7 +7,7 @@
   "description": "数据分析与动态表单（数据集/仪表盘/大屏/报表/表单采集）",
   "host": ">=6.0,<7",
   "sdk": {
-    "backend": ">=1,<2",
+    "backend": ">=2,<3",
     "frontend": "^1"
   },
   "requires": ["approval"],

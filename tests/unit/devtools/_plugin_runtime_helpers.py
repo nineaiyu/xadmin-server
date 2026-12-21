@@ -10,7 +10,6 @@ from typing import Any
 
 import pytest
 
-from common.core.capability import reset_capabilities
 from common.core.events import reset_event_handlers
 from common.core.package import load_package_manifest
 from common.core.plugin.container import reset_container
@@ -22,6 +21,9 @@ from devtools.services.plugin_runtime_host import reset_runtime_host
 from devtools.services.xadmin_cli.package_archive import build_archive
 
 RECORDED: list[dict[str, Any]] = []
+
+#: 探针扩展点（宿主标准扩展点，消费点不参与测试回调）
+PROBE_POINT = "core.data.export_formatter"
 
 
 def record_event(package_id: str, event: str, **payload: Any) -> None:
@@ -48,7 +50,7 @@ def drop_runtime_modules() -> None:
 
 @pytest.fixture(autouse=True)
 def clean_runtime_globals():
-    """每个用例前后清理插件进程级单例（容器 / 注册表 / 事件 / 能力 / 管理器 / 运行时宿主）。"""
+    """每个用例前后清理插件进程级单例（容器 / 注册表 / 事件 / 管理器 / 运行时宿主）。"""
 
     def _clean() -> None:
         drop_runtime_modules()
@@ -56,7 +58,6 @@ def clean_runtime_globals():
         reset_container()
         reset_extension_points()
         reset_event_handlers()
-        reset_capabilities()
         reset_permission_audit_hooks()
         reset_sandbox_manager()
         reset_plugin_manager()
@@ -75,7 +76,7 @@ def plugin_source(
     subscribe: bool = False,
     raise_in: str = "",
 ) -> str:
-    """生成生命周期示例插件源码：回调写入 ``record_event``，可选能力 / 搜索贡献 / 事件订阅。"""
+    """生成生命周期示例插件源码：回调写入 ``record_event``，可选探针贡献 / 搜索贡献 / 事件订阅。"""
 
     lines = [
         "from tests.unit.devtools._plugin_runtime_helpers import record_event",
@@ -88,7 +89,10 @@ def plugin_source(
         "    ctx.provide_service(f'{ctx.package_id}.greeter', lambda: VALUE, replace=True)",
     ]
     if capability:
-        lines.append("    ctx.provide_capability(CAPABILITY, lambda: VALUE, replace=True)")
+        lines.append(
+            "    ctx.register_extension('core.data.export_formatter', CAPABILITY, "
+            "lambda *args, **kwargs: VALUE, replace=True)"
+        )
     if search:
         lines.extend(
             [
@@ -141,7 +145,6 @@ def write_plugin(
         "service.register",
         "extension.register",
         "event.subscribe",
-        "capability.register",
     ),
     requires: tuple[str, ...] = (),
     host: str = "",

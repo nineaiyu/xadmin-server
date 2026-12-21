@@ -59,12 +59,11 @@ class PluginTestCase(TestCase):
         return list(records)
 
     def reset_kernel_state(self) -> None:
-        """清理内核进程级注册状态（能力 / 容器 / 事件 / 扩展点 / 管理器等）。"""
+        """清理内核进程级注册状态（容器 / 事件 / 扩展点 / 管理器等）。"""
 
         from importlib import import_module
 
         for module_path, names in (
-            ("common.core.capability", ("reset_capabilities",)),
             ("common.core.plugin.container", ("reset_container",)),
             ("common.core.events", ("reset_event_handlers",)),
             ("common.core.plugin.extension_points", ("reset_extension_points",)),

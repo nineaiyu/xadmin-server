@@ -54,7 +54,7 @@ def register_as_period_task(
     :param kwargs: {}
     :param description: "
     :param name: ""
-    :param module: 归属功能模块 id（见 common/core/modules.py）：模块被停用时该任务
+    :param module: 归属功能模块 id（见 common/core/modules）：模块被停用时该任务
         不注册（历史注册条目在启动时清理），重新启用自动恢复；None = 内核任务
     :return:
     """

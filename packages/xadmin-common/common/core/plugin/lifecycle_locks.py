@@ -22,6 +22,7 @@ from typing import Any
 
 from common.core.plugin.lifecycle_errors import PluginNotFoundError
 from common.core.plugin.lifecycle_models import PluginRecord, PluginStatus, copy_status
+from common.core.plugin.lifecycle_state import LifecycleStateProvider
 
 
 class _PluginLockEntry:
@@ -34,15 +35,11 @@ class _PluginLockEntry:
         self.refs = 0
 
 
-class PluginLockMixin:
+class PluginLockMixin(LifecycleStateProvider):
     """全局短锁与单插件串行锁的公共访问方法。"""
 
-    _lock: Any
-    _records: dict[str, PluginRecord]
-    _plugin_locks: dict[str, _PluginLockEntry]
-
     def _require(self, package_id: str) -> PluginRecord:
-        record = self._records.get(package_id)
+        record = self.state.records.get(package_id)
         if record is None:
             raise PluginNotFoundError(package_id)
         return record
@@ -50,40 +47,40 @@ class PluginLockMixin:
     @contextmanager
     def _plugin_lock_scope(self, package_id: str) -> Iterator[Any]:
         """按 package_id 持有单插件锁；引用计数归零（无人持有 / 等待）时移除锁条目。"""
-        with self._lock:
-            entry = self._plugin_locks.get(package_id)
+        with self.state.lock:
+            entry = self.state.plugin_locks.get(package_id)
             if entry is None:
                 entry = _PluginLockEntry()
-                self._plugin_locks[package_id] = entry
+                self.state.plugin_locks[package_id] = entry
             entry.refs += 1
             lock = entry.lock
         try:
             with lock:
                 yield lock
         finally:
-            with self._lock:
+            with self.state.lock:
                 entry.refs -= 1
-                if entry.refs <= 0 and self._plugin_locks.get(package_id) is entry:
-                    self._plugin_locks.pop(package_id, None)
+                if entry.refs <= 0 and self.state.plugin_locks.get(package_id) is entry:
+                    self.state.plugin_locks.pop(package_id, None)
 
     @contextmanager
     def _plugin_scope(self, package_id: str) -> Iterator[PluginRecord]:
         """短持全局锁取记录与单插件锁，释放全局锁后在单插件锁内执行操作。"""
-        with self._lock:
+        with self.state.lock:
             record = self._require(package_id)
         with self._plugin_lock_scope(package_id):
-            with self._lock:
-                if self._records.get(package_id) is not record:
+            with self.state.lock:
+                if self.state.records.get(package_id) is not record:
                     raise PluginNotFoundError(package_id)
             yield record
 
     def _copy_status(self, record: PluginRecord) -> PluginStatus:
         """在全局锁下拷贝状态快照（与状态提交互斥）。"""
-        with self._lock:
+        with self.state.lock:
             return copy_status(record.status)
 
     def _commit_status(self, record: PluginRecord, **changes: Any) -> None:
         """短持全局锁提交状态字段，保证查询侧读到一致快照。"""
-        with self._lock:
+        with self.state.lock:
             for name, value in changes.items():
                 setattr(record.status, name, value)

@@ -12,7 +12,6 @@ from pathlib import Path
 
 import pytest
 
-from common.core.capability import get_capability, reset_capabilities
 from common.core.events import reset_event_handlers
 from common.core.package import PackageManifest
 from common.core.plugin.container import ServiceContainer, reset_container
@@ -46,6 +45,7 @@ from tests.unit.common.plugin._runtime_plugin_fixtures import (
     HOOK_PERMISSIONS,
     events_for,
     lifecycle_source,
+    probe_provider,
     records_for,
     reset_recorded,
     write_manifest,
@@ -68,7 +68,6 @@ def _clean_globals():
     reset_container()
     reset_extension_points()
     reset_event_handlers()
-    reset_capabilities()
     reset_permission_audit_hooks()
     reset_sandbox_manager()
     reset_plugin_manager()
@@ -78,7 +77,6 @@ def _clean_globals():
     reset_container()
     reset_extension_points()
     reset_event_handlers()
-    reset_capabilities()
     reset_permission_audit_hooks()
     reset_sandbox_manager()
     reset_plugin_manager()
@@ -119,7 +117,7 @@ def register(ctx):
     record_event(ctx.package_id, 'register', value=VALUE)
     {raise_register}
     STATE.append(VALUE)
-    ctx.provide_capability({DEFAULT_CAPABILITY!r}, lambda: VALUE, replace=True)
+    ctx.register_extension('core.data.export_formatter', {DEFAULT_CAPABILITY!r}, lambda *args, **kwargs: VALUE, replace=True)
 
 
 def on_load(ctx):
@@ -184,8 +182,10 @@ class TestStateMachine:
             ensure_transition("acme", PluginState.DISCOVERED, PluginState.DISABLED)
         exc = exc_info.value
         assert exc.package_id == "acme"
-        assert exc.current is PluginState.DISCOVERED
-        assert exc.target is PluginState.DISABLED
+        assert exc.current_state is PluginState.DISCOVERED
+        assert exc.target_state is PluginState.DISABLED
+        assert not hasattr(exc, "current")
+        assert not hasattr(exc, "target")
         assert "discovered -> disabled" in str(exc)
 
     def test_plugin_state_string_enum(self):
@@ -286,16 +286,16 @@ class TestLifecycleFlow:
         assert _callbacks() == ["on_load"]
         assert manager.enable(PACKAGE_ID).state is PluginState.ENABLED
         assert _callbacks() == ["on_load", "register", "on_enable"]
-        assert get_capability(DEFAULT_CAPABILITY)() == "v1"
+        assert probe_provider()() == "v1"
         assert manager.disable(PACKAGE_ID).state is PluginState.DISABLED
         assert _callbacks()[-1] == "on_disable"
-        assert get_capability(DEFAULT_CAPABILITY) is None
+        assert probe_provider() is None
         assert manager.enable(PACKAGE_ID).state is PluginState.ENABLED
         assert _callbacks()[-2:] == ["register", "on_enable"]
-        assert get_capability(DEFAULT_CAPABILITY)() == "v1"
+        assert probe_provider()() == "v1"
         assert manager.unload(PACKAGE_ID).state is PluginState.DISCOVERED
         assert _callbacks()[-1] == "on_unload"
-        assert get_capability(DEFAULT_CAPABILITY) is None
+        assert probe_provider() is None
         assert _sys_module_names() == []
         assert manager.remove(PACKAGE_ID) is True
         assert manager.get(PACKAGE_ID) is None
@@ -330,7 +330,7 @@ class TestLifecycleFlow:
         manager.enable(PACKAGE_ID)
         first_context = manager._records[PACKAGE_ID].context  # noqa: SLF001 测试核验上下文重建
         assert first_context is not None
-        assert manager.describe(PACKAGE_ID)["registered"]["capabilities"] == 1
+        assert manager.describe(PACKAGE_ID)["registered"]["extensions"] == 1
 
         manager.disable(PACKAGE_ID)
         assert manager._records[PACKAGE_ID].context is None  # noqa: SLF001 禁用后置空上下文
@@ -342,17 +342,15 @@ class TestLifecycleFlow:
         assert second_context is not None
         assert second_context is not first_context
         # 计数按单个启用周期归零重新累计，不跨启用周期叠加
-        assert manager.describe(PACKAGE_ID)["registered"]["capabilities"] == 1
+        assert manager.describe(PACKAGE_ID)["registered"]["extensions"] == 1
         manager.unload(PACKAGE_ID)
 
-    def test_transition_error_exposes_canonical_and_alias_fields(self):
+    def test_transition_error_exposes_canonical_fields(self):
         with pytest.raises(InvalidPluginTransitionError) as exc_info:
             ensure_transition("acme", PluginState.DISCOVERED, PluginState.DISABLED)
         exc = exc_info.value
         assert exc.current_state is PluginState.DISCOVERED
         assert exc.target_state is PluginState.DISABLED
-        assert exc.current is exc.current_state
-        assert exc.target is exc.target_state
         assert "插件 acme 状态迁移非法" in str(exc)
 
     def test_enable_from_discovered_auto_loads(self, tmp_path):
@@ -422,7 +420,7 @@ class TestLifecycleFlow:
         write_plugin_source(custom_root, lifecycle_source("custom"), rel="custom_entry.py")
         manager.register(custom_root, module="custom_entry.py")
         manager.enable("acme_custom")
-        assert get_capability(DEFAULT_CAPABILITY)() == "custom"
+        assert probe_provider()() == "custom"
 
     def test_explicit_missing_module_fails_load(self, tmp_path):
         root = tmp_path / "missing_entry"
@@ -455,7 +453,7 @@ class TestFailureIsolation:
 
         manager.enable("acme_healthy")
         assert manager.get("acme_healthy").state is PluginState.ENABLED
-        assert get_capability(DEFAULT_CAPABILITY)() == "healthy"
+        assert probe_provider()() == "healthy"
 
         # failed 可经 load 重试 / unload 回 discovered
         assert manager.unload("acme_broken").state is PluginState.DISCOVERED
@@ -498,11 +496,11 @@ class TestFailureIsolation:
         status = manager.get("acme_enable_fail")
         assert status.state is PluginState.FAILED
         assert "register boom" in status.last_error
-        assert get_capability(DEFAULT_CAPABILITY) is None
+        assert probe_provider() is None
         assert _sys_module_names("acme_enable_fail") == []
 
         assert manager.enable("acme_ok").state is PluginState.ENABLED
-        assert get_capability(DEFAULT_CAPABILITY)() == "ok"
+        assert probe_provider()() == "ok"
 
     def test_on_enable_failure_rolls_back(self, tmp_path):
         manager = PluginRuntimeManager()
@@ -511,20 +509,20 @@ class TestFailureIsolation:
             manager.enable(PACKAGE_ID)
         status = manager.get(PACKAGE_ID)
         assert status.state is PluginState.FAILED
-        assert get_capability(DEFAULT_CAPABILITY) is None
+        assert probe_provider() is None
         assert _sys_module_names() == []
 
     def test_on_disable_failure_is_isolated_and_cleanup_still_runs(self, tmp_path):
         manager = PluginRuntimeManager()
         manager.register(_plugin_dir(tmp_path, raise_in="on_disable"))
         manager.enable(PACKAGE_ID)
-        assert get_capability(DEFAULT_CAPABILITY)() == "v1"
+        assert probe_provider()() == "v1"
         status = manager.disable(PACKAGE_ID)
         assert status.state is PluginState.DISABLED
         assert "on_disable boom" in status.last_error
-        assert get_capability(DEFAULT_CAPABILITY) is None
+        assert probe_provider() is None
         assert manager.enable(PACKAGE_ID).state is PluginState.ENABLED
-        assert get_capability(DEFAULT_CAPABILITY)() == "v1"
+        assert probe_provider()() == "v1"
 
     def test_on_unload_failure_is_isolated_and_cleanup_still_runs(self, tmp_path):
         manager = PluginRuntimeManager()
@@ -533,7 +531,7 @@ class TestFailureIsolation:
         status = manager.unload(PACKAGE_ID)
         assert status.state is PluginState.DISCOVERED
         assert "on_unload boom" in status.last_error
-        assert get_capability(DEFAULT_CAPABILITY) is None
+        assert probe_provider() is None
         assert _sys_module_names() == []
 
     def test_plugin_handle_hook_failure_is_isolated(self, tmp_path):
@@ -541,7 +539,7 @@ class TestFailureIsolation:
         manager.register(_plugin_dir(tmp_path, handle_hook_raises=True))
         assert manager.load(PACKAGE_ID).state is PluginState.LOADED
         assert manager.enable(PACKAGE_ID).state is PluginState.ENABLED
-        assert get_capability(DEFAULT_CAPABILITY)() == "v1"
+        assert probe_provider()() == "v1"
 
 
 class TestLifecycleObservations:
@@ -733,7 +731,7 @@ class TestCleanupCallbacks:
         status = manager.unload(PACKAGE_ID)
         assert status.state is PluginState.DISCOVERED
         assert _callbacks()[-2:] == ["on_disable", "on_unload"]
-        assert get_capability(DEFAULT_CAPABILITY) is None
+        assert probe_provider() is None
         assert _sys_module_names() == []
 
     def test_cleanup_callbacks_run_when_breaker_open(self, tmp_path):
@@ -747,7 +745,7 @@ class TestCleanupCallbacks:
         status = manager.disable(PACKAGE_ID)
         assert status.state is PluginState.DISABLED
         assert _callbacks()[-1] == "on_disable"
-        assert get_capability(DEFAULT_CAPABILITY) is None
+        assert probe_provider() is None
         assert manager.sandbox_manager.breaker.state(PACKAGE_ID) == "open"
 
         manager.sandbox_manager.breaker.reset(PACKAGE_ID)
@@ -759,7 +757,7 @@ class TestCleanupCallbacks:
         status = manager.unload(PACKAGE_ID)
         assert status.state is PluginState.DISCOVERED
         assert _callbacks()[-2:] == ["on_disable", "on_unload"]
-        assert get_capability(DEFAULT_CAPABILITY) is None
+        assert probe_provider() is None
         assert _sys_module_names() == []
 
 
@@ -772,7 +770,7 @@ class TestHotReload:
         old_status = manager.get(PACKAGE_ID)
         old_module_name = old_status.module_name
         assert old_module_name in sys.modules
-        assert get_capability(DEFAULT_CAPABILITY)() == "v1"
+        assert probe_provider()() == "v1"
 
         write_plugin_source(root, lifecycle_source("v2"))
         status = manager.reload(PACKAGE_ID)
@@ -782,7 +780,7 @@ class TestHotReload:
         assert status.module_name != old_module_name
         assert old_module_name not in sys.modules
         assert status.module_name in sys.modules
-        assert get_capability(DEFAULT_CAPABILITY)() == "v2"
+        assert probe_provider()() == "v2"
         assert _callbacks() == [
             "on_load",
             "register",
@@ -804,9 +802,9 @@ class TestHotReload:
         write_plugin_source(root, lifecycle_source("v3"))
         disabled_status = manager.reload(PACKAGE_ID)
         assert disabled_status.state is PluginState.DISABLED
-        assert get_capability(DEFAULT_CAPABILITY) is None
+        assert probe_provider() is None
         assert manager.enable(PACKAGE_ID).state is PluginState.ENABLED
-        assert get_capability(DEFAULT_CAPABILITY)() == "v3"
+        assert probe_provider()() == "v3"
         manager.disable(PACKAGE_ID)
 
         # 已处于 loaded：reload 后仍为 loaded 且未装配
@@ -816,9 +814,9 @@ class TestHotReload:
         write_plugin_source(root, lifecycle_source("v5"))
         loaded_status = manager.reload(PACKAGE_ID)
         assert loaded_status.state is PluginState.LOADED
-        assert get_capability(DEFAULT_CAPABILITY) is None
+        assert probe_provider() is None
         assert manager.enable(PACKAGE_ID).state is PluginState.ENABLED
-        assert get_capability(DEFAULT_CAPABILITY)() == "v5"
+        assert probe_provider()() == "v5"
 
     def test_reload_syntax_error_keeps_old_version_running(self, tmp_path):
         manager = PluginRuntimeManager()
@@ -835,7 +833,7 @@ class TestHotReload:
         assert status.state is PluginState.ENABLED
         assert status.last_error
         assert status.module_name == old_module_name
-        assert get_capability(DEFAULT_CAPABILITY)() == "v1"
+        assert probe_provider()() == "v1"
         assert old_module_name in sys.modules
 
     def test_reload_import_error_keeps_old_version_running(self, tmp_path):
@@ -849,7 +847,7 @@ class TestHotReload:
         status = manager.get(PACKAGE_ID)
         assert status.state is PluginState.ENABLED
         assert "module import boom" in status.last_error
-        assert get_capability(DEFAULT_CAPABILITY)() == "v1"
+        assert probe_provider()() == "v1"
         assert status.restart_count == 0
 
     def test_reload_callback_failure_rolls_back_old_version(self, tmp_path):
@@ -868,13 +866,13 @@ class TestHotReload:
         assert status.version == old_status.version
         assert status.module_path == old_status.module_path
         assert status.last_error
-        assert get_capability(DEFAULT_CAPABILITY)() == "v1"
+        assert probe_provider()() == "v1"
         assert _callbacks()[-3:] == ["on_load", "register", "on_enable"]
 
         write_plugin_source(root, lifecycle_source("v2"))
         reloaded = manager.reload(PACKAGE_ID)
         assert reloaded.state is PluginState.ENABLED
-        assert get_capability(DEFAULT_CAPABILITY)() == "v2"
+        assert probe_provider()() == "v2"
 
     def test_reload_missing_plugin_file_keeps_old_version(self, tmp_path):
         manager = PluginRuntimeManager()
@@ -886,12 +884,12 @@ class TestHotReload:
             manager.reload(PACKAGE_ID)
         status = manager.get(PACKAGE_ID)
         assert status.state is PluginState.ENABLED
-        assert get_capability(DEFAULT_CAPABILITY)() == "v1"
+        assert probe_provider()() == "v1"
         assert status.last_error
 
         write_plugin_source(root, lifecycle_source("v2"))
         assert manager.reload(PACKAGE_ID).state is PluginState.ENABLED
-        assert get_capability(DEFAULT_CAPABILITY)() == "v2"
+        assert probe_provider()() == "v2"
 
     def test_reload_invalid_manifest_keeps_old_version(self, tmp_path):
         manager = PluginRuntimeManager()
@@ -902,7 +900,7 @@ class TestHotReload:
         with pytest.raises(PluginLoadError):
             manager.reload(PACKAGE_ID)
         assert manager.get(PACKAGE_ID).state is PluginState.ENABLED
-        assert get_capability(DEFAULT_CAPABILITY)() == "v1"
+        assert probe_provider()() == "v1"
 
     def test_reload_other_plugin_unaffected_by_failed_reload(self, tmp_path):
         manager = PluginRuntimeManager()
@@ -916,7 +914,7 @@ class TestHotReload:
             manager.reload(PACKAGE_ID)
         assert manager.get(PACKAGE_ID).state is PluginState.ENABLED
         assert manager.get("acme_other").state is PluginState.ENABLED
-        assert get_capability(DEFAULT_CAPABILITY)() in {"one", "two"}
+        assert probe_provider()() in {"one", "two"}
 
 
 class TestHotSwapSnapshotRollback:
@@ -929,7 +927,7 @@ class TestHotSwapSnapshotRollback:
         old_name = manager.get(PACKAGE_ID).module_name
         old_module = sys.modules[old_name]
         old_module.STATE.append("dirty")
-        assert get_capability(DEFAULT_CAPABILITY)() == "v1"
+        assert probe_provider()() == "v1"
 
         write_plugin_source(root, _stateful_source("v2", raise_in=stage))
         with pytest.raises(PluginLoadError) as exc_info:
@@ -945,7 +943,7 @@ class TestHotSwapSnapshotRollback:
         assert rebuilt is not old_module
         assert rebuilt.VALUE == "v1"
         assert rebuilt.STATE == ["v1"]
-        assert get_capability(DEFAULT_CAPABILITY)() == "v1"
+        assert probe_provider()() == "v1"
         assert _sys_module_names() == [status.module_name]
         assert _callbacks()[-3:] == ["on_load", "register", "on_enable"]
 
@@ -962,7 +960,7 @@ class TestHotSwapSnapshotRollback:
         status = manager.get(PACKAGE_ID)
         assert status.state is PluginState.ENABLED
         assert status.module_name == old_name
-        assert get_capability(DEFAULT_CAPABILITY)() == "v1"
+        assert probe_provider()() == "v1"
         assert _sys_module_names() == [old_name]
 
         write_plugin_source(root, lifecycle_source("v2"))
@@ -970,7 +968,7 @@ class TestHotSwapSnapshotRollback:
         assert reloaded.state is PluginState.ENABLED
         assert reloaded.module_name != old_name
         assert reloaded.last_error == ""
-        assert get_capability(DEFAULT_CAPABILITY)() == "v2"
+        assert probe_provider()() == "v2"
         assert _sys_module_names() == [reloaded.module_name]
 
     def test_reload_missing_file_keeps_old_and_recovers_after_restore(self, tmp_path):
@@ -986,13 +984,13 @@ class TestHotSwapSnapshotRollback:
         status = manager.get(PACKAGE_ID)
         assert status.state is PluginState.ENABLED
         assert status.module_name == old_name
-        assert get_capability(DEFAULT_CAPABILITY)() == "v1"
+        assert probe_provider()() == "v1"
         assert _sys_module_names() == [old_name]
 
         write_plugin_source(root, lifecycle_source("v2"))
         reloaded = manager.reload(PACKAGE_ID)
         assert reloaded.state is PluginState.ENABLED
-        assert get_capability(DEFAULT_CAPABILITY)() == "v2"
+        assert probe_provider()() == "v2"
         assert _sys_module_names() == [reloaded.module_name]
 
     def test_alternating_reload_success_failure_has_no_module_leak(self, tmp_path):
@@ -1006,7 +1004,7 @@ class TestHotSwapSnapshotRollback:
             write_plugin_source(root, lifecycle_source(good_value))
             status = manager.reload(PACKAGE_ID)
             assert status.state is PluginState.ENABLED
-            assert get_capability(DEFAULT_CAPABILITY)() == good_value
+            assert probe_provider()() == good_value
             assert _sys_module_names() == [status.module_name]
 
             write_plugin_source(root, lifecycle_source(f"bad{index}", raise_in="register"))
@@ -1014,7 +1012,7 @@ class TestHotSwapSnapshotRollback:
                 manager.reload(PACKAGE_ID)
             failed_status = manager.get(PACKAGE_ID)
             assert failed_status.state is PluginState.ENABLED
-            assert get_capability(DEFAULT_CAPABILITY)() == good_value
+            assert probe_provider()() == good_value
             assert _sys_module_names() == [failed_status.module_name]
             assert failed_status.last_error
 
@@ -1047,7 +1045,7 @@ class TestHotSwapSnapshotRollback:
         assert rebuilt.VALUE == "v1"
         assert rebuilt.STATE == ["v1"]
         assert _sys_module_names() == [status.module_name]
-        assert get_capability(DEFAULT_CAPABILITY)() == "v1"
+        assert probe_provider()() == "v1"
 
     def test_rollback_rebuild_failure_marks_failed_with_clear_error(self, tmp_path, monkeypatch):
         manager = PluginRuntimeManager()
@@ -1104,7 +1102,7 @@ class TestHotUpdate:
         assert status.restart_count == 1
         assert status.module_name != old_module
         assert old_module not in sys.modules
-        assert get_capability(DEFAULT_CAPABILITY)() == "v2"
+        assert probe_provider()() == "v2"
         assert manager.describe(PACKAGE_ID)["version"] == "2.0.0"
 
     def test_update_preserves_disabled_state(self, tmp_path):
@@ -1120,9 +1118,9 @@ class TestHotUpdate:
         assert status.state is PluginState.DISABLED
         assert status.version == "2.0.0"
         assert status.metadata == {"channel": "stable"}
-        assert get_capability(DEFAULT_CAPABILITY) is None
+        assert probe_provider() is None
         assert manager.enable(PACKAGE_ID).state is PluginState.ENABLED
-        assert get_capability(DEFAULT_CAPABILITY)() == "v2"
+        assert probe_provider()() == "v2"
 
     def test_update_id_mismatch_keeps_old_version(self, tmp_path):
         manager = PluginRuntimeManager()
@@ -1136,7 +1134,7 @@ class TestHotUpdate:
         status = manager.get(PACKAGE_ID)
         assert status.version == "1.0.0"
         assert status.state is PluginState.ENABLED
-        assert get_capability(DEFAULT_CAPABILITY)() == "v1"
+        assert probe_provider()() == "v1"
 
     def test_update_invalid_new_manifest_keeps_old_version(self, tmp_path):
         manager = PluginRuntimeManager()
@@ -1151,7 +1149,7 @@ class TestHotUpdate:
         status = manager.get(PACKAGE_ID)
         assert status.version == "1.0.0"
         assert status.state is PluginState.ENABLED
-        assert get_capability(DEFAULT_CAPABILITY)() == "v1"
+        assert probe_provider()() == "v1"
 
     def test_update_import_failure_keeps_old_version(self, tmp_path):
         manager = PluginRuntimeManager()
@@ -1167,7 +1165,7 @@ class TestHotUpdate:
         assert status.version == "1.0.0"
         assert status.path == str(old_root)
         assert status.state is PluginState.ENABLED
-        assert get_capability(DEFAULT_CAPABILITY)() == "v1"
+        assert probe_provider()() == "v1"
 
     def test_update_callback_failure_rolls_back_old_directory(self, tmp_path):
         manager = PluginRuntimeManager()
@@ -1184,7 +1182,7 @@ class TestHotUpdate:
         assert status.version == "1.0.0"
         assert status.path == str(old_root)
         assert status.module_path == str(old_root / PLUGIN_MODULE_FILENAME)
-        assert get_capability(DEFAULT_CAPABILITY)() == "v1"
+        assert probe_provider()() == "v1"
         assert status.restart_count == 0
         assert status.last_error
 
@@ -1205,7 +1203,7 @@ class TestHotUpdate:
         assert status.state is PluginState.LOADED
         assert status.version == "2.0.0"
         assert manager.enable(PACKAGE_ID).state is PluginState.ENABLED
-        assert get_capability(DEFAULT_CAPABILITY)() == "good"
+        assert probe_provider()() == "good"
 
 
 class TestSubprocessMode:
@@ -1253,7 +1251,7 @@ class TestObservationAndQueries:
         assert list(manager.status_map().keys()) == ["alpha", "zeta"]
         described = manager.describe("alpha")
         assert described["state"] == "enabled"
-        assert described["registered"]["capabilities"] == 1
+        assert described["registered"]["extensions"] == 1
         health = manager.health()
         assert health["counts"]["total"] == 2
         assert health["counts"]["by_state"]["enabled"] == 1
@@ -1374,7 +1372,7 @@ class TestConcurrency:
             results = list(pool.map(lambda _: manager.enable(PACKAGE_ID), range(4)))
         assert all(status.state is PluginState.ENABLED for status in results)
         assert records_for(PACKAGE_ID, "register") and len(records_for(PACKAGE_ID, "register")) == 1
-        assert get_capability(DEFAULT_CAPABILITY)() == "v1"
+        assert probe_provider()() == "v1"
         assert manager.get(PACKAGE_ID).state is PluginState.ENABLED
 
     def test_plugin_locks_removed_after_operations(self, tmp_path):

@@ -142,6 +142,45 @@ class TestLegacyMechanisms:
 
         assert any("apps/acme/tests.py:1" in item for item in violations)
 
+    def test_removed_modules_legacy_layer_is_flagged(self, legacy):
+        module, root = legacy
+        write(root, "packages/xadmin-common/common/core/modules/legacy.py", "")
+        write(root, "packages/xadmin-common/common/core/modules/scaffold.py", "render_modules_source()\n")
+        write(root, "docs/guide/module.md", "旧 `{app}/modules.py` 兼容读取。\n")
+
+        violations = module.scan(root)
+
+        assert any("modules/legacy.py" in item and "仍存在" in item for item in violations)
+        assert any("modules/scaffold.py:1" in item for item in violations)
+        assert any("docs/guide/module.md:1" in item for item in violations)
+
+    def test_removed_capability_module_and_symbols_are_flagged(self, legacy):
+        module, root = legacy
+        write(root, "packages/xadmin-common/common/core/capability.py", "")
+        write(root, "apps/acme/views.py", "from common.core.capability import register_capability\n")
+        write(root, "apps/acme/legacy.py", "hub.provide_capability('a.b', fn)\n")
+        write(root, "docs/guide/plugin.md", "旧 API：`register_capability` / `@capability` / `capability.register`\n")
+
+        violations = module.scan(root)
+
+        assert any("common/core/capability.py" in item and "仍存在" in item for item in violations)
+        assert any("apps/acme/views.py:1" in item for item in violations)
+        assert any("apps/acme/legacy.py:1" in item for item in violations)
+        doc_hits = [item for item in violations if "docs/guide/plugin.md:1" in item]
+        assert len(doc_hits) == 1
+
+    def test_runtime_capabilities_declaration_is_not_flagged(self, legacy):
+        module, root = legacy
+        write(
+            root,
+            "apps/acme/xadmin.json",
+            '{"schemaVersion": 2, "id": "acme", "runtime": {"capabilities": ["routes", "menus"]}}\n',
+        )
+        write(root, "apps/acme/apps.py", 'RUNTIME_CAPABILITIES = ("routes", "menus")\n')
+        write(root, "docs/guide/plugin.md", "清单的 `runtime.capabilities` 是运行时通道能力声明。\n")
+
+        assert module.scan(root) == []
+
 
 # ---------------------------------------------------------------------------
 # check_ledger_ids.py

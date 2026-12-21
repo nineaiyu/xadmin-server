@@ -72,6 +72,16 @@ def default_runtime_root() -> Path:
     return base / "plugins_runtime"
 
 
+def extension_counts(extensions: list[dict[str, Any]]) -> dict[str, int]:
+    """扩展点贡献计数（point_id → 贡献数，升序键便于稳定输出）。"""
+    counts: dict[str, int] = {}
+    for item in extensions:
+        point_id = str(item.get("point_id") or "")
+        if point_id:
+            counts[point_id] = counts.get(point_id, 0) + 1
+    return dict(sorted(counts.items()))
+
+
 def state_file(root: Path) -> Path:
     """状态文件路径。"""
 

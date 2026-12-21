@@ -85,7 +85,6 @@ class TestPermissionNaming:
             "extension.register",
             "event.subscribe",
             "event.publish",
-            "capability.register",
             "service.register",
             "route.register",
             "settings.read",

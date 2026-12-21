@@ -28,35 +28,35 @@
 **子进程协议（`sandbox_worker.py`）**：
 
 ```text
-stdin  JSON: {"target": "module:function", "payload": <JSON>, "memoryMb": 0, "cpuSeconds": 0}
-         或 {"target": "module:function", "args": [...], "kwargs": {...}, "memoryMb": 0, "cpuSeconds": 0}
-源码加载：    {"target": "on_load", "moduleFile": "/abs/plugin.py", "moduleSource": "<源码可选>",
-               "moduleRoot": "/abs/plugin_root", "args": [...], "adaptArity": true, "memoryMb": 0, "cpuSeconds": 0}
-stdout JSON: {"ok": true, "value": <JSON>} 或 {"ok": false, "error": "...", "errorType": "..."}
+stdin  JSON: {"target": "module:function", "payload": <JSON>, "memory_mb": 0, "cpu_seconds": 0}
+         或 {"target": "module:function", "args": [...], "kwargs": {...}, "memory_mb": 0, "cpu_seconds": 0}
+源码加载：    {"target": "on_load", "module_file": "/abs/plugin.py", "module_source": "<源码可选>",
+               "module_root": "/abs/plugin_root", "args": [...], "adapt_arity": true, "memory_mb": 0, "cpu_seconds": 0}
+stdout JSON: {"ok": true, "value": <JSON>} 或 {"ok": false, "error": "...", "error_type": "..."}
 ```
 
 - `target` 非源码模式为 `module.path:function`（支持 `module:Class.method`，遇类先无参构造再取绑定方法）；源码加载时为属性路径（`on_load` / `Class.method`，匹配 `^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*$`）。
 - 参数两种互斥形态：单参数 `payload`（`None` 表示无参）或多参数 `args` / `kwargs`（`args` 不能是 str/bytes/映射，`kwargs` 字符串键映射）；`payload is not None` 与 `args` / `kwargs` 同时传入或参数不可 JSON 序列化抛 `SandboxError`；请求带 `args` / `kwargs` 任一字段按 `fn(*args, **kwargs)` 调用，否则回落 `payload`。
-- `adapt_arity=True`（`adaptArity`）：用 `inspect.signature` 绑定实参，无法绑定且目标可无参调用时回退无参调用，否则保持原实参让 `TypeError` 暴露。
-- 请求**不再支持** `trustedHostImports` 逃生口（`SubprocessSandbox.execute` 无 `trusted_host_imports` 参数，插件上下文不暴露）；宿主导入拦截始终生效。
+- `adapt_arity=True`：用 `inspect.signature` 绑定实参，无法绑定且目标可无参调用时回退无参调用，否则保持原实参让 `TypeError` 暴露。
+- 受信导入逃生口已删除（`SubprocessSandbox.execute` 无 `trusted_host_imports` 参数、请求无 `trustedHostImports` 字段，插件上下文不暴露）；宿主导入拦截始终生效。
 - `extra_env` 覆盖 / 追加子进程环境变量；默认**不再继承宿主完整环境**：只透传最小环境白名单（`PATH/LANG/LC_ALL/LC_CTYPE/TZ/TMPDIR` + 固定 `PYTHONIOENCODING` / `PYTHONDONTWRITEBYTECODE` / `PYTHONUNBUFFERED`），`PYTHONPATH` 仅由宿主 `sys.path` 组成（不继承宿主 `PYTHONPATH`），不继承密钥等敏感变量。父进程动态收集宿主导入边界（已装宿主 app 顶层模块名与目录，跳过 venv / site-packages 应用、`tests` 配置；补 `common` 包目录与当前 Django 配置目录；不读不传配置值 / 密钥），写入在 `extra_env` 之后防覆盖的内部环境变量 `XADMIN_SANDBOX_BLOCKED_MODULES` / `XADMIN_SANDBOX_BLOCKED_ROOTS`（`os.pathsep` 分隔），worker 执行目标前将其从 `os.environ` 移除。worker 与持久 worker 共用 `host_import_boundary.py`：`common` / `server` 按名始终拦截；宿主业务 app 通用名（`dataset` / `ai` 等）按 `importlib.machinery.PathFinder.find_spec` 来源路径判定，落在被禁宿主根（排除插件 `module_root`、Python 运行时 / venv / site-packages）才抛 `ImportError`，site-packages 同名第三方库放行；`tests.*` 测试目标、stdlib、venv 第三方库、插件自带模块保持可用（无 Django / 未就绪的独立脚本仅内核名 + `common` 根；本质仍是 Python 导入拦截，恶意目标可改 `sys.meta_path` 绕过，且不阻止进程读文件系统，OS 边界依赖 bwrap / 容器）。启动命令复用持久 worker 的 `worker_command`（`XADMIN_PLUGIN_WORKER_WRAPPER` 优先且需实测可执行；其次 `XADMIN_PLUGIN_WORKER_ISOLATION` 默认 `auto` bwrap，bwrap 只读绑定目标 worker 脚本所在目录（含同目录支撑模块）与 `module_root`，不绑定项目 / 配置目录）。超时 / 回收以 `start_new_session=True` 按 POSIX 进程组 `SIGKILL` 并清理管道，非 POSIX 回退 `proc.kill()`。**一次性子进程沙箱每次调用新起解释器**（单次开销百毫秒量级，需要热状态用持久 worker）。
 - 源码加载（`module_file` 路径或 `module_source` 源码；`module_root` 插件根）：一次性 `sandbox_worker.py` 在自身进程内把入口目录 / 插件根加入导入搜索路径，把入口以带 `__path__` 的独立 package 执行（支持 `from .helper import` 与 `import helper`，禁用 `.pyc`）；`module_file` / `module_root` 接受 `str` / `PathLike`，`module_source` 须为字符串。
 - 生命周期子进程模式另用**持久 worker**（`lifecycle_worker.py` / `lifecycle_worker_server.py`，按启用周期复用同进程 / 模块状态、超时按进程组 SIGKILL），与一次性 `sandbox_worker.py` 的分工及 `PluginStatus.worker` 字段见 [生命周期与上下文 API](plugin-api-reference-lifecycle.md) §三；`SandboxManager.record_subprocess_result` 将其回调结果计入 `subprocess` 统计与熔断。持久 worker 与一次性脚本在环境上不同：`_worker_env(module_root=None, package_id="")`（`lifecycle_worker_env.py`）只透传 `PATH/LANG/LC_ALL/LC_CTYPE/TZ/TMPDIR` 并固定 `PYTHONIOENCODING=utf-8` / `PYTHONDONTWRITEBYTECODE=1` / `PYTHONUNBUFFERED=1`（不继承宿主 `os.environ` 与 `PYTHONPATH`；提供 `module_root` 时创建 / 使用 `XADMIN_PLUGIN_DATA_DIR_ROOT` 或 `<module_root.parent>/.plugin-data/<package_id>` 作为隔离数据目录，注入 `XADMIN_PLUGIN_DATA_DIR` / `HOME` / `TMPDIR`，创建失败仅告警，快照临时目录内数据目录落在快照目录内）；清单 `memoryMb` / `cpuSeconds` **为 0 表示不设限**（持久 worker 仅在 `memoryMb > 0` 时施加 `RLIMIT_AS`，**不施加累计 `RLIMIT_CPU`**，单次调用由 `timeoutMs` 墙钟超时约束；被内核信号终止如 `returncode=-24` 时错误附 CPU/内存配额可能原因提示）；持久 worker 与一次性 worker 共用 `host_import_boundary.py`（`common` / `server` 按名拦截，业务 app 通用名按来源路径判定；插件根插入标准库之后，不遮蔽标准库）；`worker_isolation_status` 对 `XADMIN_PLUGIN_WORKER_WRAPPER` 同样实测（拼 argv 跑 `/bin/true`），失败回退并记录 `probed=false` / `probe_error`，严格模式不视作有效隔离。
 - **隔离选择**：`_worker_command()` 优先 `XADMIN_PLUGIN_WORKER_WRAPPER`（`shlex.split`，空值 / 非法 / **实测失败**回退内置隔离选择并告警；探测为拼出 argv 跑一次 `/bin/true` 短超时，状态记 `probed=false` / `probe_error`，严格模式不将其当有效隔离）；其次 `XADMIN_PLUGIN_WORKER_ISOLATION`（默认 `auto`：`bwrap` 探测可用才启用最小只读绑定隔离，缺失或探测失败告警回退无隔离；`bwrap` 要求内置 bwrap；`off`/`0`/`false`/`no` 显式关闭；非法值告警回落 `off`）。内置 bwrap：`--die-with-parent --new-session --unshare-all`（断网 / 独立 PID）+ `--tmpfs /` + `--proc /proc` + `--dev /dev` + `--tmpfs /tmp`，仅只读绑定存在的系统必要路径（`/usr` `/bin` `/sbin` `/lib` `/lib64` `/etc/ld.so.cache` `/etc/alternatives` `/etc/localtime` `/etc/passwd` `/etc/group` `/etc/nsswitch.conf` `/etc/ssl` `/etc/ca-certificates`）、Python 运行时、worker 脚本所在目录（含同目录支撑模块）与 `module_root`，数据目录 `--bind` 可写；不绑定宿主根 / 项目目录 / 配置目录。**bwrap 不可用 / 关闭时无 OS 隔离**：同用户可读宿主文件、可联网；无 seccomp；bwrap 依赖 user namespace 与挂载权限（Docker 默认 seccomp/systempaths 下非特权容器探测失败；2026-12-20 实测容器 `seccomp=unconfined + systempaths=unconfined` 可选档可在非特权 `uid=1001` 生效，满足前提见 [分发与运维](plugin-distribution-and-ops.md)）。
-- **扩展点执行策略**：`ExtensionHub` 按扩展点 `metadata["execution"]` 构造 `SandboxPolicy`（`executor` / `timeoutMs` / `maxConcurrency` / `circuitBreaker` / `breakerScope="contribution"`；`executor: "inline"` 直连），执行键 `extension.<point_id>.<contribution_id>`（贡献级熔断），单次执行 `elapsed_ms >= 1000` 告警慢调用；`ExtensionPointRegistry` 调用执行器时按签名透传 `contribution_id` 关键字。
+- **扩展点执行策略**：`ExtensionHub` 按扩展点 `metadata["execution"]` 构造 `SandboxPolicy`（snake_case：`executor` / `timeout_ms` / `max_concurrency` / `circuit_breaker_threshold` / `breaker_scope="contribution"`；兼容 camel 输入别名；`executor: "inline"` 直连），执行键 `extension.<point_id>.<contribution_id>`（贡献级熔断），单次执行 `elapsed_ms >= 1000` 告警慢调用；`ExtensionPointRegistry` 调用执行器时按签名透传 `contribution_id` 关键字。
 - 返回值须 JSON 可序列化（否则 `str(value)`）；目标普通异常 → `ok=false` 退出码 0；崩溃 / 非合法 JSON → `error_type="SubprocessProtocolError"`（退出码非 0 且 stderr 尾 500 字符进入 `error`）；超时 → POSIX 进程组 `SIGKILL` 回收孙进程并清理管道（非 POSIX `proc.kill()`），`error_type="TimeoutError", timed_out=True`；并发满 / 工作线程池满 → `ConcurrencyLimit`（池满立即拒绝且不排队）；熔断 → `CircuitOpen, circuit_open=True`。一次性 worker 的资源限制尽力施加 POSIX `RLIMIT_AS` / `RLIMIT_CPU`（与 hard limit 取小；不可用或设置失败静默跳过）；持久 worker 只施加 `RLIMIT_AS`（不施加累计 `RLIMIT_CPU`）。
 - 清单 `sandbox` 六项数值上限：`timeoutMs ≤ 300000`、`maxConcurrency ≤ 64`、`circuitBreakerThreshold ≤ 100`、`resetMs ≤ 3600000`、`memoryMb ≤ 4096`、`cpuSeconds ≤ 3600`（超界 `XADM-PKG-102`）。
 
 ## 二、权限管控（`common.core.plugin.permissions`）
 
 **权限常量**（均为小写点分两段）：`LIFECYCLE_MANAGE="lifecycle.manage"`、`EXTENSION_REGISTER="extension.register"`、
-`EVENT_SUBSCRIBE="event.subscribe"`、`EVENT_PUBLISH="event.publish"`、`CAPABILITY_REGISTER="capability.register"`、
+`EVENT_SUBSCRIBE="event.subscribe"`、`EVENT_PUBLISH="event.publish"`、
 `SERVICE_REGISTER="service.register"`、`ROUTE_REGISTER="route.register"`、`SETTINGS_READ="settings.read"`、
 `SETTINGS_WRITE="settings.write"`、`DATA_READ="data.read"`、`DATA_WRITE="data.write"`、`NETWORK_OUTBOUND="network.outbound"`、
 `FILESYSTEM_READ="filesystem.read"`、`FILESYSTEM_WRITE="filesystem.write"`、`SANDBOX_SPAWN="sandbox.spawn"`。
-另有 `WILDCARD="*"`、`KNOWN_PERMISSIONS`（以上 15 项集合）、`TRUST_LEVELS={"builtin","verified","unverified"}`（宿主判定，不含清单 `kind`）。
+另有 `WILDCARD="*"`、`KNOWN_PERMISSIONS`（以上 14 项集合）、`TRUST_LEVELS={"builtin","verified","unverified"}`（宿主判定，不含清单 `kind`）。
 **风险分级**：`PERMISSION_RISKS`（`dict[str, str]`，未登记权限默认 `medium`）、`HIGH_RISK_PERMISSIONS`（frozenset）、`is_high_risk_permission(name) -> bool`；
-high = `lifecycle.manage` / `extension.register` / `capability.register` / `route.register` / `settings.write` / `network.outbound` / `filesystem.write` / `sandbox.spawn`；
+high = `lifecycle.manage` / `extension.register` / `route.register` / `settings.write` / `network.outbound` / `filesystem.write` / `sandbox.spawn`；
 medium = `event.subscribe` / `event.publish` / `data.write` / `filesystem.read`；low = `settings.read` / `data.read` / `service.register`。
 
 | 名称 | 签名 / 行为 |

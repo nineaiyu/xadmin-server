@@ -61,7 +61,7 @@ python manage.py xadmin runtime enable plugin_template_fullstack --dir plugins_r
 - 清单 `permissions` 声明最小权限（subprocess：`extension.register` / `event.subscribe`；
   `--trusted-inprocess` 另外声明 `service.register`），`sandbox` 默认 `mode="subprocess"`
   （5000ms / 4 并发）：`plugin.py` 在子进程 worker 内运行，`on_enable` 经 `import xadmin_host`
-  调用受控宿主 API（`register_extension` / `provide_capability` / `register_menu` / `register_route` /
+  调用受控宿主 API（`register_extension` / `register_menu` / `register_route` /
   `emit_event` / `get_config`），权限申请仍须管理员授权。
 - `permissions` / `sandbox` 只约束 runtime `plugin.py` 通道；路线 A 的宿主源码 Django app 以宿主 app
   全权限运行，不受沙箱与权限清单限制。

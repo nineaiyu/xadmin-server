@@ -1,4 +1,4 @@
-# 插件框架远程 Linux 实机与跨主机多节点验证（2026-12-19）
+# 插件框架远程 Linux 实机与跨主机多节点验证（2026-12-19 ~ 2026-12-20）
 
 > 本页是 [plugin-verification-and-roadmap.md](plugin-verification-and-roadmap.md) 的远程实机验证分页，
 > 记录 Tailscale 内网两台 Linux 节点上的跨主机多节点、干净 Linux 安装/升级、签名包、bwrap 与
@@ -94,7 +94,18 @@
   → `ok=true`、`cycles=12931`、`reloads=12931`、`state_toggles=2586`、`manual_reloads=1847`、`failures=0`、
   `failure_samples=[]`、`module_growth=0`、`watcher_threads_after_stop=0`、`memory_peak_mb=158.51`、
   `tracemalloc_current_mb=5.591` / `tracemalloc_peak_mb=5.921`、`driver=watchdog`、`polls=20212`、
-  `changes=18103`、`elapsed=906.676s`、`cleanup=true`（15 分钟连续驻留，非 24 小时天级全周期）。
+  `changes=18103`、`elapsed=906.676s`、`cleanup=true`（15 分钟连续驻留）。
+- **24 小时天级浸泡（86400 秒，ubuntu）**：容器 `xadmin-soak-24h`（`--network host`、`DEBUG=false`、
+  SQLite 本地库 + Redis sidecar `redis:8.10.4` 映射 `127.0.0.1:56379`）内运行
+  `plugin_runtime_watch_soak.py --duration 86400 --interval 1 --tracemalloc --json`；
+  2026-12-19 03:19 UTC 起至 2026-12-20 03:19 UTC 止，`EXIT=0`、`ok=true`、`elapsed=86402.893s`、
+  `loop_elapsed=86400.044s`、`cycles=1675530`、`reloads=1675530`、`state_toggles=335106`、
+  `manual_reloads=239361`、`failures=0`、`failure_samples=[]`、`last_error=""`。
+  `module_count_initial=1` / `module_count=1` / `module_growth=0` / `module_peak=1`，
+  `watcher_alive=true`、`watcher_threads_peak=1`、`watcher_threads_after_stop=0`、`thread_count=11` →
+  `thread_count_after_stop=6`、`cleanup=true`；`memory_peak_mb=171.58`、
+  `tracemalloc_current_mb=16.356` / `tracemalloc_peak_mb=23.554`；`polls=2502994`、`changes=2345742`、
+  `syncs=2345742`、`watch_events=2502995`、`driver=watchdog`。
 - **gunicorn ASGI 3 worker 生产形态**：独立数据库 `xadmin_mw_verify` 与共享运行根，容器以
   `start web`（`gunicorn server.asgi:application -k uvicorn_worker.UvicornWorker -w 3`，无 `--reload`、
   `DEBUG=false`）启动；插件注册 runtime 路由 `GET /api/xadmin-ext/mw_plugin/value`。
@@ -132,4 +143,6 @@ INPLACE_ALIGN=1 ./xadmin.sh upgrade vX.Y.Z < /dev/null
 # watcher 多进程 / 长时浸泡（容器内）
 python scripts/plugin_runtime_watch_soak.py --workers 3 --duration 60 --interval 0.05 --json
 python scripts/plugin_runtime_watch_soak.py --duration 900 --interval 1 --tracemalloc --json
+# 24 小时天级浸泡（独立容器 DEBUG=false + 本地 Redis sidecar；结束后清理容器与 /opt/xadmin-verify）
+python scripts/plugin_runtime_watch_soak.py --duration 86400 --interval 1 --tracemalloc --json
 ```

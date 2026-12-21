@@ -7,7 +7,6 @@ import sys
 
 import pytest
 
-from common.core.capability import reset_capabilities
 from common.core.events import reset_event_handlers
 from common.core.package import TrustResolver
 from common.core.plugin.container import reset_container
@@ -39,7 +38,6 @@ def _clean_globals():
     reset_container()
     reset_extension_points()
     reset_event_handlers()
-    reset_capabilities()
     reset_permission_audit_hooks()
     reset_sandbox_manager()
     reset_plugin_manager()
@@ -49,7 +47,6 @@ def _clean_globals():
     reset_container()
     reset_extension_points()
     reset_event_handlers()
-    reset_capabilities()
     reset_permission_audit_hooks()
     reset_sandbox_manager()
     reset_plugin_manager()
@@ -71,7 +68,7 @@ def _inprocess_plugin(parent, value: str = "v1", *, version: str = "1.0.0"):
         PACKAGE_ID,
         lifecycle_source(value),
         version=version,
-        permissions=("capability.register",),
+        permissions=("extension.register",),
         sandbox={"mode": "inprocess"},
     )
 
@@ -159,7 +156,7 @@ def test_strict_rollback_is_rejected_after_opt_in_revoked(tmp_path):
         PACKAGE_ID,
         lifecycle_source("v2", raise_in="on_load"),
         version="2.0.0",
-        permissions=("capability.register",),
+        permissions=("extension.register",),
         sandbox={"mode": "inprocess"},
     )
     original_denial = manager._permission_policy.execution_denial

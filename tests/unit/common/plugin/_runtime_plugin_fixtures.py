@@ -9,12 +9,22 @@ from typing import Any
 
 RECORDED: list[dict[str, Any]] = []
 
-#: 生命周期示例插件默认声明的权限（register 回调登记能力）
-DEFAULT_PERMISSIONS: tuple[str, ...] = ("capability.register",)
-#: 注册生命周期钩子时额外需要的权限
-HOOK_PERMISSIONS: tuple[str, ...] = ("capability.register", "extension.register")
-#: 示例能力名
+#: 生命周期示例插件默认声明的权限（register 回调登记扩展点贡献）
+DEFAULT_PERMISSIONS: tuple[str, ...] = ("extension.register",)
+#: 注册生命周期钩子时需要的权限
+HOOK_PERMISSIONS: tuple[str, ...] = ("extension.register",)
+#: 示例贡献 id（测试探针扩展点贡献）
 DEFAULT_CAPABILITY = "acme.runtime.value"
+#: 测试探针扩展点（标准扩展点，消费点不参与生命周期回调）
+PROBE_POINT = "core.data.export_formatter"
+
+
+def probe_provider(contribution_id: str = DEFAULT_CAPABILITY, point_id: str = PROBE_POINT):
+    """读取测试探针贡献的 provider（未注册返回 None）。"""
+    from common.core.plugin.extension_points import get_extension_registry
+
+    contribution = get_extension_registry().get(point_id, contribution_id)
+    return None if contribution is None else contribution.provider
 
 
 def record_event(package_id: str, event: str, **payload: Any) -> None:
@@ -118,7 +128,7 @@ def lifecycle_source(
     handle_hook_raises: bool = False,
     register_hook: bool = False,
 ) -> str:
-    """生成生命周期示例插件源码（回调记录到 ``RECORDED``，register 登记能力）。"""
+    """生成生命周期示例插件源码（回调记录到 ``RECORDED``，register 登记测试探针扩展点贡献）。"""
     lines = [
         "from tests.unit.common.plugin._runtime_plugin_fixtures import record_event",
         f"VALUE = {value!r}",
@@ -138,9 +148,13 @@ def lifecycle_source(
                 "    )",
             ]
         )
+    if capability:
+        lines.append(
+            "    ctx.register_extension('core.data.export_formatter', CAPABILITY, "
+            "lambda *args, **kwargs: VALUE, replace=True)"
+        )
     lines.extend(
         [
-            "    ctx.provide_capability(CAPABILITY, lambda: VALUE, replace=True)",
             "",
             "def on_load(ctx):",
             "    record_event(ctx.package_id, 'on_load', value=VALUE)",

@@ -58,24 +58,6 @@ def _host_register_extension(
     )
 
 
-def _host_provide_capability(
-    host_call: HostCall,
-    name: str,
-    provider: str,
-    *,
-    version: str = "1",
-    metadata: dict[str, Any] | None = None,
-    replace: bool = False,
-) -> Any:
-    """登记能力（宿主权限 ``capability.register``；``provider`` 为入口模块顶层函数名）。"""
-    _require_text(name, "provide_capability 的 name")
-    _require_text(provider, "provide_capability 的 provider（入口模块顶层函数名）")
-    return host_call(
-        "provide_capability",
-        {"name": name, "provider": provider, "version": version, "metadata": metadata, "replace": replace},
-    )
-
-
 def _host_get_config(host_call: HostCall, key: str | None = None, default: Any = None) -> Any:
     """读取插件上下文 / 清单摘要（宿主权限 ``settings.read``；不返回配置值，读配置值用 get_setting）."""
     if key is not None and (not isinstance(key, str) or not key):
@@ -174,7 +156,7 @@ def build_host_module(host_call: HostCall) -> types.ModuleType:
     module = types.ModuleType("xadmin_host")
     module.__doc__ = (
         "xadmin 子进程插件的宿主 API 代理（由 worker 注入，所有调用经宿主权限校验）："
-        "emit_event / register_extension / provide_capability / register_menu / register_route / "
+        "emit_event / register_extension / register_menu / register_route / "
         "get_config（上下文摘要）/ get_setting（按 settingsSchema 读配置值）/ "
         "storage_get / storage_set / storage_delete / storage_list / translate / host_call。"
     )
@@ -184,9 +166,6 @@ def build_host_module(host_call: HostCall) -> types.ModuleType:
             "emit_event": lambda name, payload=None, version="1": _host_emit_event(host_call, name, payload, version),
             "register_extension": lambda point_id, contribution_id, handler, **kw: _host_register_extension(
                 host_call, point_id, contribution_id, handler, **kw
-            ),
-            "provide_capability": lambda name, provider, **kw: _host_provide_capability(
-                host_call, name, provider, **kw
             ),
             "get_config": lambda key=None, default=None: _host_get_config(host_call, key, default),
             "get_setting": lambda key: _host_get_setting(host_call, key),

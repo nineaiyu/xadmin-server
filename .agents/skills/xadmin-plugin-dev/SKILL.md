@@ -1,6 +1,6 @@
 ---
 name: xadmin-plugin-dev
-description: xadmin 插件与扩展开发工作流（xadmin-server / xadmin-client）：不改宿主源码的二开插件、runtime 扩展与扩展点贡献，从扩展原语选型、脚手架、模型/CRUD/种子/权限、前端扩展、沙箱授权到打包安装、热更新和验收都从这里开始。Use when 新增或修改 xadmin 插件、运行时扩展、extension point/capability/contract 贡献，或用 xadmin package/runtime 命令排查插件发现、校验、安装、启用、热重载与升级问题时。边界：宿主内建功能的后端/前端改动交 xadmin-backend-dev / xadmin-frontend-dev；平台发版交 xadmin-release；PyPI/npm 发布交对应 release skill；真实部署升级交 xadmin-deploy；纯故障分诊交 xadmin-troubleshoot。
+description: xadmin 插件与扩展开发工作流（xadmin-server / xadmin-client）：不改宿主源码的二开插件、runtime 扩展与扩展点贡献，从扩展原语选型、脚手架、模型/CRUD/种子/权限、前端扩展、沙箱授权到打包安装、热更新和验收都从这里开始。Use when 新增或修改 xadmin 插件、运行时扩展、extension point/contract 贡献，或用 xadmin package/runtime 命令排查插件发现、校验、安装、启用、热重载与升级问题时。边界：宿主内建功能的后端/前端改动交 xadmin-backend-dev / xadmin-frontend-dev；平台发版交 xadmin-release；PyPI/npm 发布交对应 release skill；真实部署升级交 xadmin-deploy；纯故障分诊交 xadmin-troubleshoot。
 ---
 
 # xadmin 插件与扩展开发
@@ -12,7 +12,7 @@ description: xadmin 插件与扩展开发工作流（xadmin-server / xadmin-clie
 ## 一、适用与不适用
 
 **加载本 skill 的信号**：`plugin`、`插件`、`扩展`、`xadmin package`、`xadmin runtime`、`xadmin dev`、
-`xadmin.extension.json`、`xadmin.json`、`.xadminpkg`、`extension point`、`capability`、`contract`、
+`xadmin.extension.json`、`xadmin.json`、`.xadminpkg`、`extension point`、`contract`、
 `fullstack-runtime`，或要“不改宿主加能力”。
 
 **不适用**：改内建 app 的 ViewSet/模型/种子（`xadmin-backend-dev`）、改宿主 Vue 页面（`xadmin-frontend-dev`）、
@@ -44,7 +44,7 @@ description: xadmin 插件与扩展开发工作流（xadmin-server / xadmin-clie
 | 你的需求 | 首选原语 | 关键点 |
 |---|---|---|
 | 替换全局单实现 | 契约（contract） | 单提供方，重复注册 fail-fast；只改白名单内的契约 |
-| 单提供方 SPI / 能力适配 | capability | 新代码优先扩展点，capability 兼容保留 |
+| 按名消费一个提供方 / 内置与运行期登记 | 扩展点（extension point） | 标准三域（通知渠道 / AI 动作 / 审批渲染器）由标准扩展点统一承载；宿主内置 / 声明 / 运行期登记是宿主托管贡献 |
 | 多贡献、可排序、可隔离 | 扩展点（extension point） | 贡献用 `register_extension` 等公开面，不要覆写标准点 |
 | 单向通知 / 解耦 | 领域事件（event） | 订阅与发布按需申请最小权限 |
 | 可裁剪的功能块 | 模块（module） | `xadmin.json` 的 `modules` / `{app}/xadmin.json` |
@@ -67,7 +67,7 @@ python manage.py xadmin package create my-notes --template fullstack --with-demo
 # 其他模板
 python manage.py xadmin package create my-notes --template fullstack-runtime  # 独立前端，免前端仓
 python manage.py xadmin package create my-notes --template backend   # 仅后端
-python manage.py xadmin package create my-notes --template adapter   # 能力适配器
+python manage.py xadmin package create my-notes --template adapter   # 扩展点适配器
 python manage.py xadmin package create my-notes --template widget    # 仅前端扩展
 python manage.py xadmin package create my-notes --dry-run           # 先看将生成的文件
 ```

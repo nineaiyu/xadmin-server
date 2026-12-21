@@ -9,12 +9,12 @@ from pathlib import Path
 import pytest
 from django.db import connections
 
-from common.core.capability import get_capability
 from common.core.plugin.container import ServiceContainer
 from common.core.plugin.extension_points import ExtensionPointRegistry
 from common.core.plugin.lifecycle import PluginRuntimeManager, PluginState
 from common.core.plugin.permissions import PermissionPolicy
 from common.core.plugin.sandbox import SandboxManager
+from common.core.plugin.standard_points import register_standard_points
 from devtools.models import PackageLifecycleEvent, RuntimePluginControl, RuntimePluginState
 from devtools.services import plugin_runtime_ops as runtime_ops
 from devtools.services.plugin_control_plane import (
@@ -26,6 +26,7 @@ from devtools.services.plugin_runtime_control import CONTROL_ROW_PK
 from devtools.services.plugin_runtime_host import RuntimePluginHost
 from devtools.services.plugin_runtime_store import write_state
 from tests.unit.devtools._plugin_runtime_helpers import (
+    PROBE_POINT,
     build_plugin_archive,
     clean_runtime_globals,  # noqa: F401  autouse 清理进程级单例
     drop_runtime_modules,
@@ -34,6 +35,11 @@ from tests.unit.devtools._plugin_runtime_helpers import (
     records_for,
     write_plugin,
 )
+
+
+def _probe_provider(manager: PluginRuntimeManager, contribution_id: str):
+    contribution = manager.extension_registry.get(PROBE_POINT, contribution_id)
+    return None if contribution is None else contribution.provider
 
 
 def _activation_source(value: str) -> str:
@@ -51,9 +57,11 @@ def _activation_source(value: str) -> str:
 def _isolated_manager() -> PluginRuntimeManager:
     """构造注册表 / 容器 / 沙箱彼此隔离的管理器，模拟两个运行进程共享同一 DB."""
 
+    registry = ExtensionPointRegistry()
+    register_standard_points(registry)
     return PluginRuntimeManager(
         container=ServiceContainer(),
-        extension_registry=ExtensionPointRegistry(),
+        extension_registry=registry,
         sandbox_manager=SandboxManager(),
         permission_policy=PermissionPolicy(),
     )
@@ -367,12 +375,12 @@ def test_revoke_reload_failure_fails_closed_and_retries_after_fix(tmp_path):
     plugin_dir = write_plugin(tmp_path, "alpha", source=plugin_source("v1", capability=capability))
     host = RuntimePluginHost(tmp_path, manager=_isolated_manager(), state_backend="db")
     upsert_installation("alpha", version="1.0.0")
-    required_permissions = ["service.register", "capability.register", "data.read"]
+    required_permissions = ["service.register", "extension.register", "data.read"]
     grant_permissions("alpha", required_permissions)
     assert host.enable("alpha")["ok"] is True
-    assert get_capability(capability)() == "v1"
+    assert _probe_provider(host.manager, capability)() == "v1"
     control = RuntimePluginControl.objects.get(pk=CONTROL_ROW_PK)
-    applied_before = host._applied_permission_generations["alpha"]
+    applied_before = host.state.applied_permission_generations["alpha"]
     assert applied_before == int(control.permission_generation)
 
     # 撤销一个额外权限推进权限代次并触发 reload；插件自身所需权限仍保留以便修复后恢复
@@ -387,9 +395,9 @@ def test_revoke_reload_failure_fails_closed_and_retries_after_fix(tmp_path):
     assert failed["permission_reload_failed"] == ["alpha"]
     assert any(item["code"] == "XADM-PKG-409" for item in failed["problems"])
     assert host.manager.get("alpha").state is not PluginState.ENABLED
-    assert get_capability(capability) is None
-    assert host._applied_permission_generations["alpha"] == applied_before
-    assert host._applied_permission_generations["alpha"] != revoked_generation
+    assert _probe_provider(host.manager, capability) is None
+    assert host.state.applied_permission_generations["alpha"] == applied_before
+    assert host.state.applied_permission_generations["alpha"] != revoked_generation
 
     (plugin_dir / "plugin.py").write_text(plugin_source("v2", capability=capability), encoding="utf-8")
     recovered = host.sync()
@@ -398,8 +406,8 @@ def test_revoke_reload_failure_fails_closed_and_retries_after_fix(tmp_path):
     assert recovered["permission_reload_failed"] == []
     assert recovered["reloaded"] == ["alpha"]
     assert host.manager.get("alpha").state is PluginState.ENABLED
-    assert get_capability(capability)() == "v2"
-    assert host._applied_permission_generations["alpha"] == revoked_generation
+    assert _probe_provider(host.manager, capability)() == "v2"
+    assert host.state.applied_permission_generations["alpha"] == revoked_generation
 
 
 @pytest.mark.django_db
@@ -408,9 +416,9 @@ def test_permission_sync_failure_fails_closed_without_advancing(tmp_path, monkey
     write_plugin(tmp_path, "alpha", source=plugin_source("v1", capability=capability))
     host = RuntimePluginHost(tmp_path, manager=_isolated_manager(), state_backend="db")
     upsert_installation("alpha", version="1.0.0")
-    grant_permissions("alpha", ["service.register", "capability.register"])
+    grant_permissions("alpha", ["service.register", "extension.register"])
     assert host.enable("alpha")["ok"] is True
-    applied_before = host._applied_permission_generations["alpha"]
+    applied_before = host.state.applied_permission_generations["alpha"]
 
     grant_permissions("alpha", ["data.read"])
 
@@ -423,8 +431,8 @@ def test_permission_sync_failure_fails_closed_without_advancing(tmp_path, monkey
     assert synced["ok"] is False
     assert synced["permission_reload_failed"] == ["alpha"]
     assert host.manager.get("alpha").state is not PluginState.ENABLED
-    assert get_capability(capability) is None
-    assert host._applied_permission_generations["alpha"] == applied_before
+    assert _probe_provider(host.manager, capability) is None
+    assert host.state.applied_permission_generations["alpha"] == applied_before
 
 
 @pytest.mark.django_db
@@ -439,8 +447,8 @@ def test_db_activation_failure_rolls_back_claim_and_retries_once(tmp_path):
     enabled = host.enable("alpha")
     assert enabled["ok"] is True, enabled
     assert host.manager.get("alpha").state is PluginState.ENABLED
-    assert "alpha" not in host._activated_ids
-    assert "alpha" not in host._activation_checked
+    assert "alpha" not in host.state.activated_ids
+    assert "alpha" not in host.state.activation_checked
     state = RuntimePluginState.objects.get(package_id="alpha")
     assert state.activated_generation == -1
     assert state.activation_claim_generation == -1
@@ -459,8 +467,8 @@ def test_db_activation_failure_rolls_back_claim_and_retries_once(tmp_path):
     assert retried["activated"] == ["alpha"]
     assert success.read_text(encoding="utf-8") == "1"
     assert attempt.read_text(encoding="utf-8") == "2"
-    assert "alpha" in host._activated_ids
-    assert "alpha" in host._activation_checked
+    assert "alpha" in host.state.activated_ids
+    assert "alpha" in host.state.activation_checked
     state.refresh_from_db()
     assert state.activated_generation == 1
     assert state.activation_claim_generation == -1
@@ -553,8 +561,8 @@ def test_non_leader_does_not_record_activation_or_call_deactivate(tmp_path):
     synced = host_b.sync()
 
     assert synced["activated"] == []
-    assert "alpha" not in host_b._activated_ids
-    assert "alpha" not in host_b._activation_checked
+    assert "alpha" not in host_b.state.activated_ids
+    assert "alpha" not in host_b.state.activation_checked
     assert host_b.manager.get("alpha").state is PluginState.ENABLED
     assert host_b.disable("alpha")["ok"] is True
     assert not deactivated.exists()
@@ -571,7 +579,7 @@ def test_file_backend_activation_failure_retries_and_disable_is_symmetric(tmp_pa
     first = host.sync()
     assert first["activated"] == []
     assert host.manager.get("alpha").state is PluginState.ENABLED
-    assert "alpha" not in host._activated_ids
+    assert "alpha" not in host.state.activated_ids
     assert attempt.read_text(encoding="utf-8") == "1"
     assert not success.exists()
 
@@ -579,7 +587,7 @@ def test_file_backend_activation_failure_retries_and_disable_is_symmetric(tmp_pa
     assert second["activated"] == ["alpha"]
     assert success.read_text(encoding="utf-8") == "1"
     assert attempt.read_text(encoding="utf-8") == "2"
-    assert "alpha" in host._activated_ids
+    assert "alpha" in host.state.activated_ids
 
     settled = host.sync()
     assert settled["activated"] == []

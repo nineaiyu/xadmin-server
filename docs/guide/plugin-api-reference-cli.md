@@ -14,13 +14,13 @@
 
 ### `xadmin dev [--policy dev|strict] <plugin_dir> [--once] [--json] [--interval <秒>]`
 
-- 校验清单 → 独立 `PluginRuntimeManager` 注册 / 加载 / 启用 → 输出状态、扩展点贡献、服务计数、能力与健康快照；退出移除插件（不写 `.runtime-state.json`、不访问数据库、不改宿主配置）。
+- 校验清单 → 独立 `PluginRuntimeManager` 注册 / 加载 / 启用 → 输出状态、扩展点贡献统计、服务计数与健康快照；退出移除插件（不写 `.runtime-state.json`、不访问数据库）。
 - 子命令独立解析器：默认调试 `xadmin dev <plugin_dir> [--policy] [--once] [--interval] [--json]`；`init|up|clean` 各自 parser 支持 `--help`，选项互不串用（如 `dev init --once` 报错码 2），`xadmin dev --help` 列子命令；仅**非真实目录**的 `init`/`up`/`clean` 位置参数按子命令（同名目录用 `./init` 调试）。
 - `--policy dev|strict`（默认 `dev`）：`dev` 用 `PermissionPolicy(dev_mode=True)`（敏感扩展点免开关、不强制授权 / 执行信任；越权 `XADM-PKG-410`）；`strict` 与生产托管一致（`enforce_trust`/`enforce_grants`、敏感点需 host opt-in，无 DB 账本时未托管包按空授权 fail-closed）。两种策略均按严格策略复核并输出 `strict_warnings`（敏感扩展点、inprocess 未授权、subprocess 无隔离、授权缺口）。
 - `--once`：只跑一次并退出（成功 `0` / 失败 `1`；清单非法 `state="invalid"`，加载 / 启用失败 `state="failed"`）。
 - 非 `--once`：单线程轮询（`--interval` 默认 `0.5` 秒，最小 `0.01`），变化 `reload()` 并输出事件；`KeyboardInterrupt` 优雅退出（`0`）。
-- `--json`：单次一个 JSON；监听模式按行 JSONL（每事件一行合法 JSON），问题写 stderr。
-- JSON 字段：`ok`、`plugin_dir`、`package_id`、`name`、`version`、`state`、`enabled`、`status`（`PluginStatus.to_dict()` 或 `null`）、`policy`、`policy_note`、`strict_warnings`、`registered`（含 `routes` 计数）、`services: {"count": n}`、`extensions`（`point_id`/`contribution_id`/`version`/`priority`/`metadata`）、`capabilities`、`health`、`problems`；监听事件另含 `"event": "initial" | "reload"`。
+- `--json`：单次一个 JSON；监听模式按行 JSONL（每事件一行），问题写 stderr。
+- JSON 字段：`ok`、`plugin_dir`、`package_id`、`name`、`version`、`state`、`enabled`、`status`（`PluginStatus.to_dict()` 或 `null`）、`policy`、`policy_note`、`strict_warnings`、`registered`（含 `routes` 计数）、`services: {"count": n}`、`extensions`（`point_id`/`contribution_id`/`version`/`priority`/`metadata`）、`extension_counts`、`health`、`problems`；监听事件另含 `"event": "initial" | "reload"`。
 
 ### `xadmin dev init [--dir <path>] [--force] [--preset core|standard|full] [--json]`
 
@@ -93,7 +93,7 @@
 | `fullstack` | v2 骨架（`xadmin.json`（含 `modules`）/ `apps.py`/`config.py` / 迁移 / 种子 / 测试）+ `plugin.py`；`--with-demo-model` 追加示例 | 有前端仓根时生成 `src/extensions/<dir>/`；缺根仅后端并告警；`backend.apps=(id,)`、`modules` 1 个、`seeds=("seeds",)`、`permissions=["extension.register","event.subscribe"]`（`--trusted-inprocess` 另含 `service.register`）、`sandbox` `{"mode":"subprocess","timeoutMs":5000,"maxConcurrency":4}` |
 | `fullstack-runtime` | 独立前端源码（包根 `frontend/`）+ 运行时 `plugin.py`（默认 `subprocess`；`--trusted-inprocess` 仅声明）+ 冒烟；无需宿主前端仓；`--with-demo-model` 追加模型 / CRUD / 迁移 / 权限点 | 包根 `frontend/`：`xadmin.extension.json`/`entry.ts`/`style.css`/`locales/`/`README.md`；`sandbox.mode="subprocess"`、`backend.apps=()`、`frontend.mode="runtime"`、`frontend.extensions=<dir>`、`permissions=["extension.register"]`、`runtime.capabilities=["menus","extensions","frontend"]`；`--with-demo-model` 时 `backend.apps=(id,)`；与 `--no-frontend` 同用 `XADM-PKG-001` |
 | `backend` | 同 `fullstack` 后端 + `plugin.py` | 强制不生成前端（`frontend.extensions=""`）；同 `fullstack`（不含 `service.register`） |
-| `adapter` | `pyproject.toml`/`README.md`/`__init__.py`/`xadmin.json`/`apps.py`/`adapter.py`（`register_adapter()` + `register_capability`）/ 冒烟 | `backend.apps=(id,)`、无 `modules`/`seeds`；不声明 `permissions`/`sandbox`（宿主源码 Django app 通道，`apps.py::ready()` 登记） |
+| `adapter` | `pyproject.toml`/`README.md`/`__init__.py`/`xadmin.json`/`apps.py`/`adapter.py`（`register_adapter()` 定义示例扩展点并登记贡献）/ 冒烟 | `backend.apps=(id,)`、无 `modules`/`seeds`；不声明 `permissions`/`sandbox`（宿主源码 Django app 通道，`apps.py::ready()` 定义扩展点并登记贡献） |
 | `widget` | `pyproject.toml`/`README.md`/`__init__.py`/`xadmin.json`（无 `apps`）/ 冒烟 | 必须前端仓根：`src/extensions/<dir>/`（`index.ts` 用 `defineExtension` + `registerExtension` 贡献 `shellSlots: navbar-actions`、`Widget.vue`、`style.css`、`README.md`、`locales`）；`frontend.extensions=<dir>`、`sdk.frontend="^1"`、`permissions=["extension.register"]`、`sandbox` 同默认；缺根 / `--no-frontend` `XADM-PKG-001` |
 | 省略 | 既有 v2 骨架（无 `plugin.py`） | 无 `permissions`；`sandbox` 省略；有前端仓根时生成扩展页与 locales |
 
@@ -164,7 +164,7 @@
 | `GET /api/xadmin/plugins` | `list:SystemPlugin` | 只读扫描 | `{ok, dir, order, plugins[], problems[]}`；条目含 `error_details`/`integrity`/`observed`/`drift` |
 | `GET /api/xadmin/plugins/health` | `health:SystemPlugin` | 健康快照；有插件问题仍 200（`ok=false`） | `{ok, degraded, root, watching, watcher, order, counts, desired, actual, drift, observed, plugins, error_details, problems, manager}` |
 | `GET /api/xadmin/plugins/routes` | `routes:SystemPlugin` | runtime 路由表只读快照 | `{routes: [{pattern, methods, package_id, name, requires_auth, public, permission, metadata}]}` |
-| `GET /api/xadmin/plugins/<id>` | `retrieve:SystemPlugin` | 单插件详情；未知 404 | `{ok, id, name, version, kind, path, state, enabled, desired_enabled, available, integrity, error, error_details, degraded, manifest, plugin, manager_status, registered, service_count, extensions, capabilities, health, watcher, problems}` |
+| `GET /api/xadmin/plugins/<id>` | `retrieve:SystemPlugin` | 单插件详情；404 | `{ok, id, name, version, kind, path, state, enabled, desired_enabled, available, integrity, error, error_details, degraded, manifest, plugin, manager_status, registered, service_count, extensions, runtime_capabilities, health, watcher, problems}` |
 | `POST /api/xadmin/plugins/<id>/enable` | `enable:SystemPlugin` | 校验存在与依赖 → 持久化启用意图并加载；失败回滚 | `{ok, action:"enable", id, plugin, error, problems, order, plugins}`；阻塞依赖 400 |
 | `POST /api/xadmin/plugins/<id>/disable` | `disable:SystemPlugin` | 移除启用意图并停用 / 卸载；未知 404 | 同上，`action:"disable"` |
 | `POST /api/xadmin/plugins/<id>/reload` | `reload:SystemPlugin` | 热重载（保留启用状态）；失败回滚 | 同上，`action:"reload"`，另含 `state`、`version` |
@@ -197,7 +197,7 @@
 
 `scripts/plugin_runtime_watch_soak.py`：临时目录创建 `soak_plugin`，循环「原子替换 `plugin.py` → 每 5 轮切换状态文件 → 每 7 轮手动 `reload`」；导入 Django 前固定 `XADMIN_PLUGIN_RUNTIME_WATCH=0` 与 `XADMIN_PLUGIN_RUNTIME_DIR=<root>`，不触碰工作区数据并自动清理；`--workers N`（`1~16`）派生子进程共享根。
 
-参数：`--dir`、`--duration`（默认 `30.0`）、`--interval`（默认 `0.05`）、`--cycles`（默认 `0`）、`--workers`（默认 `1`）、`--json`、`--tracemalloc`。结果字段：`ok/root/duration/interval/cycles/reloads/failures/polls/changes/syncs/last_error/watch_stats/module_count/module_growth/module_peak/watcher_alive/watcher_threads/watcher_threads_after_stop/memory_peak_mb/elapsed/worker_results`（多进程另含 `worker_summary`）。`ok` 判据：`failures == 0`、`cycles > 0`、`watcher_alive=true`、`module_count == 1` 且 `module_growth == 0`、`watcher_threads_after_stop == 0`、`cleanup=true`；多进程另要求全部子进程收敛、无失败、无泄漏。**实测**：120s / 1s → `cycles=85`、`failures=0`；3 workers 60s → `cycles=1032` 全收敛；60s / 0.05s → `cycles=255`、`module_growth=0`；分钟级短时，不覆盖天级驻留与子进程插件。
+参数：`--dir`、`--duration`（默认 `30.0`）、`--interval`（默认 `0.05`）、`--cycles`（默认 `0`）、`--workers`（默认 `1`）、`--json`、`--tracemalloc`。结果字段：`ok/root/duration/interval/cycles/reloads/failures/polls/changes/syncs/last_error/watch_stats/module_count/module_growth/module_peak/watcher_alive/watcher_threads/watcher_threads_after_stop/memory_peak_mb/elapsed/worker_results`（多进程另含 `worker_summary`）。`ok` 判据：`failures == 0`、`cycles > 0`、`watcher_alive=true`、`module_count == 1` 且 `module_growth == 0`、`watcher_threads_after_stop == 0`、`cleanup=true`；多进程另要求全部子进程收敛、无失败、无泄漏。**实测**：3 workers 60s → `cycles=1032` 全收敛；24h → `cycles=1675530`、`failures=0`、`module_growth=0`、`watcher_threads_after_stop=0`（远程页 §五）。
 
 ## 四、环境变量
 

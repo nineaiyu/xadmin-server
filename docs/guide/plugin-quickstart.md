@@ -59,14 +59,14 @@ uv run python manage.py xadmin package validate plugins/my-notes --json
 uv run python manage.py xadmin package validate plugins/my-notes --deep --json
 # --strict 单独使用也隐含 --deep
 uv run python manage.py xadmin package validate plugins/my-notes --strict --json
-# 校验 → 独立运行时管理器加载并启用 → 输出状态 / 扩展点 / 服务 / 能力 / health，再退出清理
+# 校验 → 独立运行时管理器加载并启用 → 输出状态 / 扩展点贡献统计 / 服务 / health，再退出清理
 uv run python manage.py xadmin dev plugins/my-notes --once --json
 # 持续监听（默认 0.5 秒轮询；--json 按行输出 JSONL）
 uv run python manage.py xadmin dev plugins/my-notes --json
 uv run python manage.py xadmin dev plugins/my-notes --interval 1
 ```
 
-`xadmin dev` 用**独立的** `PluginRuntimeManager`（默认 `--policy dev`：`PermissionPolicy(dev_mode=True)`，敏感扩展点免开关，**dev 通过不代表生产可启用**；交付前 `xadmin dev <插件> --once --policy strict` 自检，差异见 `strict_warnings`），不写 `.runtime-state.json`、不访问数据库、不改宿主配置；退出清理。`--once` 成功 `0` / 失败 `1`；`Ctrl-C` 退出 `0`。`--once --json` 输出 `ok` / `package_id` / `state` / `enabled` / `registered` / `services` / `extensions` / `capabilities` / `health` / `problems`。
+`xadmin dev` 用**独立的** `PluginRuntimeManager`（默认 `--policy dev`：`PermissionPolicy(dev_mode=True)`，敏感扩展点免开关，**dev 通过不代表生产可启用**；交付前 `xadmin dev <插件> --once --policy strict` 自检，差异见 `strict_warnings`），不写 `.runtime-state.json`、不访问数据库、不改宿主配置；退出清理。`--once` 成功 `0` / 失败 `1`；`Ctrl-C` 退出 `0`。`--once --json` 输出 `ok` / `package_id` / `state` / `enabled` / `registered` / `services` / `extensions` / `extension_counts` / `health` / `problems`。
 
 ### 第 3 步：安装或托管启用 + 验收
 
@@ -131,7 +131,7 @@ uv run pytest plugins/my-notes/my_notes/tests -q
 | `fullstack` | 宿主源码 Django app + runtime 插件（二选一）：v2 骨架 + `plugin.py` + 种子 + 冒烟；有前端仓根生成 `src/extensions/<dir>/`；`--with-demo-model` 追加模型 / CRUD / 迁移 / 权限点 | `sandbox.mode="subprocess"`、`permissions=["extension.register","event.subscribe"]`（`--trusted-inprocess` 另含 `service.register`）、`modules` 1 个、`seeds=("seeds",)` | 可选（缺则仅后端并告警） | 完整插件 |
 | `fullstack-runtime` | runtime 插件（`--with-demo-model` 另含 Django app）：包根独立 `frontend/`（`xadmin.extension.json` / `entry.ts` / `style.css` / `locales/` / `README.md`，`entry.ts` 用 `vue` + `@xadmin-io/sdk`，贡献 `pages["extensions/<dir>/index"]`）+ `plugin.py`（默认 `subprocess`：`import xadmin_host` + `on_load/on_enable/on_disable/on_unload`）+ 冒烟；`--with-demo-model` 追加模型 / CRUD / 迁移 / 权限点 | `sandbox.mode="subprocess"`、`backend.apps=()`（纯 runtime 热加载，`requiresRestart=false`）、`frontend.mode="runtime"`、`permissions=["extension.register"]`、`runtime.capabilities=["menus","extensions","frontend"]`；`--with-demo-model` 时 `backend.apps=(id,)`；`--trusted-inprocess`（等价 `XADMIN_PACKAGE_TRUSTED_INPROCESS=1`）生成 `inprocess` | **不需要**（`--no-frontend` 同用报 `XADM-PKG-001`） | 独立前端 + 运行时后端一体包 |
 | `backend` | 宿主源码 Django app（另含 `plugin.py`）：同 `fullstack` 后端 + `plugin.py` | 同 `fullstack`（`frontend.extensions=""`） | 强制不生成 | 纯后端 API / 运行时扩展 |
-| `adapter` | 宿主源码 Django app（`apps.py::ready()` 登记，不走运行时）：`pyproject.toml` / `README.md` / `xadmin.json` / `apps.py` / `adapter.py` / 冒烟 | `backend.apps=(id,)`、无 `modules` / `seeds`；不声明 `permissions` / `sandbox` | 不需要 | 轻量能力适配（无路由 / 模型） |
+| `adapter` | 宿主源码 Django app（`apps.py::ready()` 定义示例扩展点并登记贡献，不走运行时）：`pyproject.toml` / `README.md` / `xadmin.json` / `apps.py` / `adapter.py` / 冒烟 | `backend.apps=(id,)`、无 `modules` / `seeds`；不声明 `permissions` / `sandbox` | 不需要 | 轻量扩展点适配（无路由 / 模型） |
 | `widget` | 前端扩展（bundled，随宿主前端构建；附最小清单包）：无 Django app + `src/extensions/<dir>/`：`index.ts`（`defineExtension` + `registerExtension` 贡献 `shellSlots: navbar-actions`）、`Widget.vue`、`style.css`、`locales`、`README.md` | `frontend.extensions=<dir>`、`sdk.frontend="^1"`、`permissions=["extension.register"]`、`sandbox` 默认声明 | **必须**（缺根或 `--no-frontend` 报 `XADM-PKG-001`） | 只加前端贡献 |
 | 省略 `--template` | 宿主源码 Django app：既有 v2 骨架（无 `plugin.py`） | 无 `permissions`；`sandbox` 省略 | 可选 | 兼容既有 15 分钟主路径 |
 
@@ -155,7 +155,6 @@ uv run pytest plugins/my-notes/my_notes/tests -q
 | `extension.register` | `register_extension` / `define_extension_point` / `register_lifecycle_hook` | 扩展点 / 生命周期钩子 |
 | `event.subscribe` | `on_event` | 订阅领域事件（如 `core.plugin.lifecycle`） |
 | `event.publish` | `emit_event` | 广播领域事件 |
-| `capability.register` | `provide_capability` | 登记单提供方能力（宿主源码 adapter 模板 `apps.py::ready()` 登记，不声明清单权限） |
 | `sandbox.spawn` | `execute_remote` | 子进程沙箱执行外部目标 |
 | `settings.read` / `settings.write` | 读写宿主设置（按能力约定校验） | 使用宿主配置键 |
 | `data.read` / `data.write` | `context.storage` 读写与种子（及数据能力） | 使用 runtime 插件 JSON 存储 |
@@ -167,8 +166,8 @@ uv run pytest plugins/my-notes/my_notes/tests -q
 
 **沙箱字段**：`mode`（schema 默认 `inprocess`；脚手架默认 `subprocess`，`--trusted-inprocess` 生成 `inprocess`）、`timeoutMs`（`5000`）、`maxConcurrency`（`4`）、`circuitBreakerThreshold`（`5`）、`resetMs`（`30000`）、`memoryMb`（`0` 不设）、`cpuSeconds`（`0` 不设）；前三项正整数、后两项非负整数；未知字段 / 类型错误报 `XADM-PKG-102`。
 - `inprocess`：**有界 daemon 工作线程池**（按 `maxConcurrency` 懒扩容），超时立即返回但**不能强杀线程**；池满以 `ConcurrencyLimit` 拒绝并取消未开始任务；适合可信插件。
-- `subprocess`：真子进程 + JSON 协议，超时 `kill` 回收，可选 POSIX 资源限制；不导入 `plugin.py`、不调 `register(ctx)`。`on_load` / `on_enable` 可返回 `{"extensions":[{"point_id","contribution_id","handler","priority","version","metadata","replace"}],"capabilities":[{"name","provider","version","metadata","replace"}],"events":[{"event","handler","priority"}]}` 声明代理（同一声明重复报冲突），宿主校验权限后注册，调用经持久 worker `invoke` 执行入口顶层函数（`timeoutMs` 约束，失效单飞重拉）。
-- **subprocess 作者须知**：运行期 API 为 `import xadmin_host` 的 `emit_event` / `register_extension` / `provide_capability` / `register_menu` / `register_route` / `get_config` / `get_setting` / `storage_get` / `storage_set` / `storage_delete` / `storage_list` / `translate` / `host_call`；参数 / 返回值须 JSON 可序列化，`context` 丢弃；宿主对象入参的标准点（`core.auth.policy` / `core.menu.provider` / `core.approval.biz_renderer` / `core.notification.channel` / `core.http.interceptor`）跨进程只拿 `str()` / JSON 值，仅 JSON 入参的点（`core.lifecycle.hook` / `core.search.provider` / `core.ai.action`）可靠；路由 payload 含 `user` / `granted_permission` 与白名单请求头（不转发 Cookie / Authorization / CSRF）；事件 handler 收 `{name,payload,version,source}`，需 `event.subscribe`；`memoryMb` / `cpuSeconds` 为 0 不设限（worker 仅 `memoryMb > 0` 施加 `RLIMIT_AS`，不施累计 `RLIMIT_CPU`）；`on_disable` / `unload` 逆序撤销；服务注册面 / 本地 DI / `define_extension_point` / `register_menu_provider` / `register_lifecycle_hook` 仍需 `inprocess`。
+- `subprocess`：真子进程 + JSON 协议，超时 `kill` 回收，可选 POSIX 资源限制；不导入 `plugin.py`、不调 `register(ctx)`。`on_load` / `on_enable` 可返回 `{"extensions":[{"point_id","contribution_id","handler","priority","version","metadata","replace"}],"events":[{"event","handler","priority"}]}` 声明代理（同一声明重复报冲突），宿主校验权限后注册，调用经持久 worker `invoke` 执行入口顶层函数（`timeoutMs` 约束，失效单飞重拉）。
+- **subprocess 作者须知**：运行期 API 为 `import xadmin_host` 的 `emit_event` / `register_extension` / `register_menu` / `register_route` / `get_config` / `get_setting` / `storage_get` / `storage_set` / `storage_delete` / `storage_list` / `translate` / `host_call`；参数 / 返回值须 JSON 可序列化，`context` 丢弃；宿主对象入参的标准点（`core.auth.policy` / `core.menu.provider` / `core.approval.biz_renderer` / `core.notification.channel` / `core.http.interceptor`）跨进程只拿 `str()` / JSON 值，仅 JSON 入参的点（`core.lifecycle.hook` / `core.search.provider` / `core.ai.action`）可靠；路由 payload 含 `user` / `granted_permission` 与白名单请求头（不转发 Cookie / Authorization / CSRF）；事件 handler 收 `{name,payload,version,source}`，需 `event.subscribe`；`memoryMb` / `cpuSeconds` 为 0 不设限（worker 仅 `memoryMb > 0` 施加 `RLIMIT_AS`，不施累计 `RLIMIT_CPU`）；`on_disable` / `unload` 逆序撤销；服务注册面 / 本地 DI / `define_extension_point` / `register_menu_provider` / `register_lifecycle_hook` 仍需 `inprocess`。
 - 熔断 / 超时 / 并发满 / 异常返回 `SandboxResult` 不抛异常；`fallback` 时 `ok=true, degraded=true, value=fallback`。
 
 **运行期契约与宿主服务（inprocess）**：清单 `contracts.provides` / `contracts.requires` 声明后，在 `register(ctx)` 用 `ctx.provide_contract(name, provider)` / `ctx.require_contract(name)`（未声明提供 `XADM-PKG-214`、重复提供 `XADM-PKG-215`、缺失或主版本不满足 `XADM-PKG-205`；提供方禁用即失效、重新启用恢复）。宿主服务经 `ctx.resolve_service` 解析（`from xadmin.sdk import HOST_SETTINGS_READER_TOKEN`）；首批 token：`HOST_EVENT_PUBLISHER_TOKEN`（`event.publish`）、`HOST_SETTINGS_READER_TOKEN`（`settings.read`）、`HOST_REQUEST_SERVICE_TOKEN`（`data.read`）；未开放服务不可解析且报错列出可用 token。带 `from __future__ import annotations` 的模块用字符串 token 常量或同名参数名。骨架见 `--template backend --trusted-inprocess`（`register(ctx)` + `on_load` / `on_enable` / `on_disable` / `on_unload` / `on_activate(ctx)` / `on_deactivate(ctx)`）。详见 [DI / 沙箱 / 权限 / 依赖求解 API §四](plugin-api-reference-sandbox.md)。
@@ -184,7 +183,7 @@ uv run pytest plugins/my-notes/my_notes/tests -q
 | 托管启停 | `xadmin runtime enable <id>` / `disable <id>` | 持久化启用意图并同步（`auto`：DB 控制面可用走 DB 状态 / 代次，否则文件；`XADMIN_PLUGIN_RUNTIME_STATE_BACKEND` 可指定）；失败按后端回滚本次意图 |
 | 托管自动监听 | 默认开启（`XADMIN_PLUGIN_RUNTIME_WATCH=0` 关；仅 `web` 角色，`XADMIN_PROCESS_ROLE` 可指定） | 启动 `sync()` + 后台轮询（默认 1 秒）；文件或 DB 代次变化重载 / 对账；文件状态经 `.runtime-state.lock` 串行 |
 | 离线包升级 | 改代码 / 提升 `version` → `package build --output ... --force` → `xadmin runtime upgrade <包> --json` | 覆盖落盘并保留启用状态；版本变化热更新、同版本热重载；安装 / 升级经控制面单写者租约锁（忙 `XADM-PKG-409`） |
-| 热卸载 | `xadmin runtime disable <id>`；或删插件目录后 `sync` | 清理注册（扩展点 / 事件 / 能力 / 服务）并卸载模块，无残留 |
+| 热卸载 | `xadmin runtime disable <id>`；或删插件目录后 `sync` | 清理注册（扩展点 / 事件 / 服务）并卸载模块，无残留 |
 | 前端 runtime 扩展 | `await reloadRuntimeExtension(id, options?)` / `unloadRuntimeExtension(id)` | 新版本完整成功才替换旧版；失败保留旧版；同 id 串行 |
 
 ## 五、打包上传与版本升级
@@ -231,7 +230,7 @@ uv run python manage.py xadmin package why my_notes --json
 
 | 字段 | 语法 / 语义 | 官方包口径 |
 | --- | --- | --- |
-| `host` / `sdk.backend` | PEP 440（逗号 AND；`>=` `<=` `>` `<` `==` `!=` `~=`；**不支持 `^` / `||` / x-range**，写 `^6` 报 `XADM-PKG-103`） | `">=6.0,<7"` / `">=1,<2"` |
+| `host` / `sdk.backend` | PEP 440（逗号 AND；`>=` `<=` `>` `<` `==` `!=` `~=`；**不支持 `^` / `||` / x-range**，写 `^6` 报 `XADM-PKG-103`） | `">=6.0,<7"` / `">=2,<3"` |
 | `sdk.frontend` | npm semver（`^` `~` `>=` `<` `||`、x-range；矩阵脚本与前端 `runtimeVersion.ts` 落地，Python 侧只做字符白名单） | `"^1"` |
 
 `check_plugin_compat_matrix.py` 只做**静态清单区间校验**（拦不住「区间没变但宿主 API 变了」）；自译器不支持 hyphen range 与裸 `x`；`plugin-compat-matrix.yml` 的 `host_versions` 是预发布宿主占位，不改变校验行为。

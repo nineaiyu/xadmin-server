@@ -1,7 +1,7 @@
 # Plugin Template Adapter
 
 由 `python manage.py xadmin package create plugin-template-adapter --template adapter` 生成的宿主源码适配器骨架：
-v2 统一包清单（`xadmin.json`）+ 能力注册示例 `adapter.py`（`register_capability`）+
+v2 统一包清单（`xadmin.json`）+ 扩展点定义与贡献示例 `adapter.py`（自定义扩展点）+
 `apps.py::ready()` 装配登记；不含路由与模型产物，不生成 `plugin.py`。
 
 | 模板 | 信任模型 | 启用命令 | 是否需要重启 |
@@ -31,9 +31,9 @@ python manage.py xadmin package install <插件目录>
 
 ## 二、约定
 
-- 本模板只走宿主源码 Django app 通道（`apps.py::ready()` 登记能力，宿主全权限），
+- 本模板只走宿主源码 Django app 通道（`apps.py::ready()` 定义扩展点并登记贡献，宿主全权限），
   清单不声明 `permissions` / `sandbox`（这两项只对 runtime `plugin.py` 通道生效）；
   若后续增加 `plugin.py` 走运行时，再按需补清单 `permissions` 与 `sandbox`。
-- `adapter.py` 的 `register_adapter()` 幂等登记能力 `<包名>.adapter`；需要更多扩展点时改用
-  `ctx.provide_capability` / `ctx.register_extension`（权限作用域内，仅 runtime 通道可用）。
+- `adapter.py` 的 `register_adapter()` 幂等定义示例扩展点 `<包名>.adapter` 并登记贡献 `<包名>.adapter`；
+  需要更多扩展点时直接用 `ctx.register_extension` / `hub.register` 向标准或自定义扩展点贡献，权限作用域内 runtime 通道可用。
 - 彻底移除统一走 `python manage.py xadmin package remove <package_id> --confirm <package_id>`（保留数据，按提示重启）。

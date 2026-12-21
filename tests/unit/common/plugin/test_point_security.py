@@ -8,7 +8,6 @@ from types import SimpleNamespace
 
 import pytest
 
-from common.core.capability import reset_capabilities
 from common.core.events import reset_event_handlers
 from common.core.package import SandboxDeclaration, TrustResolver
 from common.core.plugin import permissions as perms
@@ -63,7 +62,6 @@ def _reset_all() -> None:
     reset_container()
     reset_extension_points()
     reset_event_handlers()
-    reset_capabilities()
     reset_permission_audit_hooks()
     reset_sandbox_manager()
     reset_plugin_manager()

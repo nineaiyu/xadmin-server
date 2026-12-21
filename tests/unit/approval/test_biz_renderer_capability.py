@@ -1,26 +1,35 @@
 # -*- coding: utf-8 -*-
-"""审批业务摘要渲染器 SPI 与统一能力注册表的一致性守护。"""
+"""审批业务摘要渲染器标准扩展点（宿主内置 / 运行期 / 插件回退）守护。"""
 
 import pytest
 
-from common.core.capability import get_capability, get_capability_record
+from common.core.plugin.extension_points import get_extension_registry
+from common.core.plugin.host_contributions import (
+    HOST_ORIGIN_BUILTIN,
+    HOST_ORIGIN_RUNTIME,
+    host_contribution_id,
+    host_contribution_origin,
+)
+from common.core.plugin.standard_points import APPROVAL_BIZ_RENDERER_POINT
 
 
-class TestBizRendererCapabilityRegistry:
-    def test_builtin_renderers_visible_in_capability_registry(self):
+class TestBizRendererHostContributions:
+    def test_builtin_renderers_are_host_contributions_on_standard_point(self):
         from approval.services.approval_flow.biz import RENDERERS
 
         for biz_type in ("leave", "dform_submission", "demo_book"):
-            name = f"approval.biz_renderer.{biz_type}"
-            assert callable(get_capability(name))
-            record = get_capability_record(name)
-            assert record is not None
-            assert record.version == "1"
-            assert record.package == "approval"
-            assert record.metadata == {"kind": "approval.biz_renderer", "biz_type": biz_type}
-            assert RENDERERS.get(biz_type) is get_capability(name)
+            cid = host_contribution_id("approval.biz_renderer", HOST_ORIGIN_BUILTIN, biz_type)
+            contribution = get_extension_registry().get(APPROVAL_BIZ_RENDERER_POINT, cid)
+            assert contribution is not None
+            assert host_contribution_origin(contribution) == HOST_ORIGIN_BUILTIN
+            assert contribution.version == "1"
+            assert contribution.package == "approval"
+            assert contribution.metadata["kind"] == "approval.biz_renderer"
+            assert contribution.metadata["biz_type"] == biz_type
+            assert contribution.metadata["origin"] == HOST_ORIGIN_BUILTIN
+            assert RENDERERS.get(biz_type) is contribution.provider
 
-    def test_registered_renderer_visible_and_resettable(self):
+    def test_registered_renderer_is_host_contribution_and_resettable(self):
         from approval.services.approval_flow.biz import RENDERERS, biz_summary, register_biz_renderer
 
         class _Inst:
@@ -38,17 +47,21 @@ class TestBizRendererCapabilityRegistry:
                 "missing": False,
             }
 
+        cid = host_contribution_id("approval.biz_renderer", HOST_ORIGIN_RUNTIME, "unit_cap_biz")
         try:
-            assert get_capability("approval.biz_renderer.unit_cap_biz") is _render
+            contribution = get_extension_registry().get(APPROVAL_BIZ_RENDERER_POINT, cid)
+            assert contribution is not None
+            assert host_contribution_origin(contribution) == HOST_ORIGIN_RUNTIME
+            assert contribution.provider is _render
             assert biz_summary(_Inst())["title"] == "cap"
             with pytest.raises(ValueError, match="already declared"):
                 register_biz_renderer("unit_cap_biz")(_render)
         finally:
             RENDERERS.reset()
-        assert get_capability("approval.biz_renderer.unit_cap_biz") is None
+        assert get_extension_registry().get(APPROVAL_BIZ_RENDERER_POINT, cid) is None
         assert biz_summary(_Inst())["missing"] is True
-        # reset 保留内置能力
-        assert callable(get_capability("approval.biz_renderer.leave"))
+        builtin_cid = host_contribution_id("approval.biz_renderer", HOST_ORIGIN_BUILTIN, "leave")
+        assert get_extension_registry().get(APPROVAL_BIZ_RENDERER_POINT, builtin_cid) is not None
 
 
 class TestBizRendererExtensionPointFallback:
@@ -60,7 +73,7 @@ class TestBizRendererExtensionPointFallback:
         yield
         reset_extension_points()
 
-    def test_capability_renderer_takes_precedence_over_extension(self):
+    def test_runtime_renderer_takes_precedence_over_extension(self):
         from approval.services.approval_flow.biz import RENDERERS, biz_summary, register_biz_renderer
         from common.core.plugin.hub import get_extension_hub
         from common.core.plugin.standard_points import APPROVAL_BIZ_RENDERER_POINT
@@ -102,7 +115,7 @@ class TestBizRendererExtensionPointFallback:
             assert biz_summary(_Inst())["title"] == "cap"
         finally:
             RENDERERS.reset()
-        # 能力渲染器移除后回退到扩展点贡献
+        # 运行期宿主渲染器移除后回退到扩展点贡献
         assert biz_summary(_Inst())["title"] == "ext"
 
 

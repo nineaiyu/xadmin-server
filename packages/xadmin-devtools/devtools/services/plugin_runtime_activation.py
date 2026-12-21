@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import math
 import time
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from common.core.plugin.lifecycle import PluginState
 from common.core.plugin.lifecycle_port import LifecycleHostPort
@@ -48,39 +48,25 @@ from devtools.services.plugin_control_plane import (
     claim_activation_state,
     record_lifecycle_event,
 )
+from devtools.services.plugin_runtime_host_contract import RuntimeHostContract
 from devtools.services.plugin_runtime_store import BACKEND_DB, safe_problem
 
 logger = get_logger(__name__)
 
 
-class RuntimeActivationMixin:
-    """宿主激活回调 mixin（依赖宿主已初始化 ``_manager`` / ``state_backend`` 等属性）。"""
-
-    _manager: Any
-    state_backend: str
-    _activated_ids: set[str]
-    _activation_checked: dict[str, int]
-    _sync_problems: list[Any]
-    _activation_failures: dict[tuple[str, int], tuple[int, float]]
-    _pending_activation_rollbacks: dict[tuple[str, int], int]
-    _applied_permission_generations: dict[str, int]
-
-    if TYPE_CHECKING:
-
-        def _deactivate_locked(self, package_id: str) -> None: ...
-
-        def _record_watch_failure(self, message: str) -> None: ...
+class RuntimeActivationMixin(RuntimeHostContract):
+    """宿主激活回调 mixin（共享宿主显式状态与组合契约）。"""
 
     def _clear_activation_retry_state(self, package_id: str) -> None:
-        for key in [item for item in self._activation_failures if item[0] == package_id]:
-            self._activation_failures.pop(key, None)
-        for key in [item for item in self._pending_activation_rollbacks if item[0] == package_id]:
-            self._pending_activation_rollbacks.pop(key, None)
+        for key in [item for item in self.state.activation_failures if item[0] == package_id]:
+            self.state.activation_failures.pop(key, None)
+        for key in [item for item in self.state.pending_activation_rollbacks if item[0] == package_id]:
+            self.state.pending_activation_rollbacks.pop(key, None)
 
     def _reset_activation_best_effort(self, package_id: str) -> None:
         """清除 DB 激活标记（文件后端不涉及；异常仅告警）。"""
 
-        if self.state_backend != BACKEND_DB:
+        if self.state.state_backend != BACKEND_DB:
             return
         try:
             reset_activation(package_id)
@@ -90,12 +76,12 @@ class RuntimeActivationMixin:
     def _release_activation_locked(self, package_id: str) -> None:
         """执行插件 ``on_deactivate`` 并移除进程内激活标记（异常隔离）。"""
 
-        self._activation_checked.pop(package_id, None)
+        self.state.activation_checked.pop(package_id, None)
         self._clear_activation_retry_state(package_id)
-        if package_id in self._activated_ids:
-            self._activated_ids.discard(package_id)
+        if package_id in self.state.activated_ids:
+            self.state.activated_ids.discard(package_id)
             try:
-                self._manager.deactivate(package_id)
+                self.state.manager.deactivate(package_id)
             except Exception as exc:  # noqa: BLE001 停用回调异常隔离，不影响后续停用流程
                 logger.warning("执行插件 on_deactivate 失败（已忽略）：package=%s error=%s", package_id, str(exc))
         self._reset_activation_best_effort(package_id)
@@ -112,7 +98,7 @@ class RuntimeActivationMixin:
         """停用失败时兜底清空运行中安全上下文权限，避免旧授权继续生效。"""
 
         try:
-            record = LifecycleHostPort(self._manager).get_record(package_id)
+            record = LifecycleHostPort(self.state.manager).get_record(package_id)
             context = getattr(record, "context", None)
             security = getattr(context, "security_context", None)
             permissions = getattr(security, "permissions", None)
@@ -146,15 +132,15 @@ class RuntimeActivationMixin:
         """单插件同步异常隔离：权限变更期间失败则 fail-closed 并不推进已应用代次。"""
 
         logger.warning("运行时插件同步失败（已隔离）：package=%s error=%s", package_id, str(exc))
-        self._sync_problems.append(safe_problem(package_id, exc))
+        self.state.sync_problems.append(safe_problem(package_id, exc))
         self._record_watch_failure(f"sync {package_id}: {exc}")
-        status = self._manager.get(package_id)
+        status = self.state.manager.get(package_id)
         still_enabled = status is not None and status.state is PluginState.ENABLED
         if permission_dirty and (was_enabled or still_enabled):
             self._fail_close_permission_locked(package_id)
             failed.append(package_id)
         elif not (permission_dirty and was_enabled):
-            self._applied_permission_generations[package_id] = permission_generation
+            self.state.applied_permission_generations[package_id] = permission_generation
 
     def _fail_close_permission_locked(self, package_id: str) -> None:
         """权限变更后重载 / 同步失败时立即停用并卸载，避免旧安全上下文继续生效。"""
@@ -172,11 +158,11 @@ class RuntimeActivationMixin:
 
         try:
             self._deactivate_locked(package_id)
-            status = self._manager.get(package_id)
+            status = self.state.manager.get(package_id)
             if status is not None and status.state is PluginState.DISCOVERED:
                 try:
                     # 走一次受门禁保护的加载（必被拒绝），让管理器把状态从 discovered 置为 failed。
-                    self._manager.load(package_id)
+                    self.state.manager.load(package_id)
                 except Exception:  # noqa: BLE001 预期拒绝；错误由调用方记录
                     pass
         except Exception as exc:  # noqa: BLE001 停用失败隔离，继续其余插件
@@ -191,11 +177,11 @@ class RuntimeActivationMixin:
         """权限代次变化重载失败：记录结构化问题并立即 fail-closed（门禁拒绝或停用卸载）。"""
 
         logger.warning("权限代次变化后重载插件失败（已隔离）：package=%s error=%s", package_id, str(exc))
-        self._sync_problems.append(safe_problem(package_id, exc))
+        self.state.sync_problems.append(safe_problem(package_id, exc))
         self._record_watch_failure(f"reload {package_id}: {exc}")
         failed.append(package_id)
         try:
-            denied = self._manager.permission_policy.execution_denial(manifest) is not None
+            denied = self.state.manager.permission_policy.execution_denial(manifest) is not None
         except Exception:  # noqa: BLE001 门禁复核失败按普通重载失败处理
             denied = False
         if denied:
@@ -213,7 +199,7 @@ class RuntimeActivationMixin:
                     activated.append(package_id)
             except Exception as exc:  # noqa: BLE001 单个激活失败隔离，不影响已启用状态
                 logger.warning("运行时插件激活失败（已隔离）：package=%s error=%s", package_id, str(exc))
-                self._sync_problems.append(safe_problem(package_id, exc))
+                self.state.sync_problems.append(safe_problem(package_id, exc))
         return activated
 
     def _schedule_activation_retry(self, key: tuple[str, int], attempts: int) -> None:
@@ -224,23 +210,23 @@ class RuntimeActivationMixin:
                 MAX_ACTIVATION_ATTEMPTS,
                 key[0],
             )
-            self._activation_failures[key] = (new_attempts, math.inf)
+            self.state.activation_failures[key] = (new_attempts, math.inf)
             return
         delay = min(2.0 ** (new_attempts - 2), 30.0) if new_attempts >= 3 else 0.0
-        self._activation_failures[key] = (new_attempts, time.monotonic() + delay)
+        self.state.activation_failures[key] = (new_attempts, time.monotonic() + delay)
 
     def _commit_db_activation(
         self, package_id: str, generation: int, owner: str, key: tuple[str, int], attempts: int
     ) -> bool:
-        if self.state_backend != BACKEND_DB:
+        if self.state.state_backend != BACKEND_DB:
             return True
         if commit_activation(package_id, generation, owner=owner):
             return True
         self._record_watch_failure(f"commit activation claim {package_id}")
         logger.warning("提交插件激活申领失败（租约已失效）：package=%s", package_id)
         self._schedule_activation_retry(key, attempts)
-        self._activated_ids.discard(package_id)
-        self._activation_checked.pop(package_id, None)
+        self.state.activated_ids.discard(package_id)
+        self.state.activation_checked.pop(package_id, None)
         return False
 
     def _activate_plugin_locked(self, package_id: str, generation: int) -> bool:
@@ -249,64 +235,65 @@ class RuntimeActivationMixin:
         ``activated_generation`` 仅在回调成功且 ``commit_activation`` 成功后推进。
         """
         key = (package_id, generation)
-        if self.state_backend == BACKEND_DB:
-            if self._activation_checked.get(package_id) == generation:
+        state = self.state
+        if state.state_backend == BACKEND_DB:
+            if state.activation_checked.get(package_id) == generation:
                 return False
-        elif package_id in self._activated_ids:
+        elif package_id in state.activated_ids:
             return False
-        pending_previous = self._pending_activation_rollbacks.get(key)
+        pending_previous = state.pending_activation_rollbacks.get(key)
         if pending_previous is not None:
             if not _release_activation_claim(package_id, generation, pending_previous, owner=_PROCESS_OWNER):
                 self._record_watch_failure(f"release activation claim {package_id}")
                 return False
-            self._pending_activation_rollbacks.pop(key, None)
-        attempts, retry_at = self._activation_failures.get(key, (0, 0.0))
+            state.pending_activation_rollbacks.pop(key, None)
+        attempts, retry_at = state.activation_failures.get(key, (0, 0.0))
         if attempts >= 3 and time.monotonic() < retry_at:
             return False
         previous_claim: int | None = None
-        if self.state_backend == BACKEND_DB:
+        if state.state_backend == BACKEND_DB:
             claimed, previous = claim_activation_state(package_id, generation, owner=_PROCESS_OWNER)
             if not claimed:
-                self._activated_ids.discard(package_id)
+                state.activated_ids.discard(package_id)
                 return False
             previous_claim = previous
-        status_before = self._manager.get(package_id)
+        status_before = state.manager.get(package_id)
         previous_error = str(getattr(status_before, "last_error", "") or "")
         has_callback = "on_activate" in tuple(getattr(status_before, "callbacks", ()) or ())
         try:
-            ok = bool(self._manager.activate(package_id))
+            ok = bool(state.manager.activate(package_id))
         except BaseException as exc:  # noqa: BLE001 激活回调异常隔离，不影响插件 enabled 状态
             ok = False
             error = str(exc) or type(exc).__name__
         else:
-            current = str(getattr(self._manager.get(package_id), "last_error", "") or "")
+            current = str(getattr(state.manager.get(package_id), "last_error", "") or "")
             error = current if current != previous_error else ""
         if ok and not error:
             if not self._commit_db_activation(package_id, generation, _PROCESS_OWNER, key, attempts):
                 return False
-            self._activation_failures.pop(key, None)
-            self._activated_ids.add(package_id)
-            if self.state_backend == BACKEND_DB:
-                self._activation_checked[package_id] = generation
+            state.activation_failures.pop(key, None)
+            state.activated_ids.add(package_id)
+            if state.state_backend == BACKEND_DB:
+                state.activation_checked[package_id] = generation
             self._record_activation_event(package_id, generation, ok=True, error="")
             return True
         if not ok and not error and not has_callback:
             if not self._commit_db_activation(package_id, generation, _PROCESS_OWNER, key, attempts):
                 return False
-            self._activation_failures.pop(key, None)
-            if self.state_backend == BACKEND_DB:
-                self._activation_checked[package_id] = generation
-            self._activated_ids.discard(package_id)
+            state.activation_failures.pop(key, None)
+            if state.state_backend == BACKEND_DB:
+                state.activation_checked[package_id] = generation
+            state.activated_ids.discard(package_id)
             return False
         if not error:
             error = previous_error or "回调 on_activate 执行失败"
         logger.warning("运行时插件激活回调失败（已隔离）：package=%s error=%s", package_id, error)
-        self._activated_ids.discard(package_id)
-        self._activation_checked.pop(package_id, None)
+        state.activated_ids.discard(package_id)
+        state.activation_checked.pop(package_id, None)
         self._schedule_activation_retry(key, attempts)
-        if self.state_backend == BACKEND_DB and previous_claim is not None:
+        if state.state_backend == BACKEND_DB and previous_claim is not None:
             if not _release_activation_claim(package_id, generation, previous_claim, owner=_PROCESS_OWNER):
-                self._pending_activation_rollbacks[key] = previous_claim
+                state.pending_activation_rollbacks[key] = previous_claim
                 self._record_watch_failure(f"release activation claim {package_id}")
         self._record_activation_event(package_id, generation, ok=False, error=error)
         return False

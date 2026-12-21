@@ -2,7 +2,6 @@
 """`manage.py generate_module` 与「app 侧模块声明」扩展点测试。"""
 
 import json
-import sys
 import types
 from io import StringIO
 
@@ -13,7 +12,7 @@ from django.core.management import call_command
 from django.core.management.base import CommandError
 
 from common.core import modules
-from common.core.modules import ModuleSpec, all_module_specs, module_index
+from common.core.modules import all_module_specs, module_index
 from common.core.package import Problem, load_package_manifest, validate_package_manifest
 
 
@@ -252,21 +251,33 @@ class TestSeedSkeleton:
 
 
 class TestAppModuleDiscovery:
-    """第三方模块声明随 app 安装自动纳入清单（清单 ``modules`` 优先，legacy ``modules.py`` 兼容）。"""
+    """第三方模块声明随 app 安装自动纳入清单（唯一声明源：``xadmin.json`` 的 ``modules``）。"""
 
-    def _register_declaration(self, monkeypatch, specs, module_name="demo.modules"):
-        fake = types.ModuleType(module_name)
-        fake.MODULES = specs
-        monkeypatch.setitem(sys.modules, module_name, fake)
+    def _register_manifest(self, monkeypatch, tmp_path, module_entries=None, *, raw=None):
+        payload = {
+            "schemaVersion": 2,
+            "id": "demo",
+            "name": "演示应用",
+            "version": "0.1.0",
+            "kind": "third-party",
+            "modules": list(module_entries or ()),
+        }
+        (tmp_path / "xadmin.json").write_text(
+            raw if raw is not None else json.dumps(payload, ensure_ascii=False), encoding="utf-8"
+        )
 
         class _AppConfig:
             name = "demo"
+            path = str(tmp_path)
 
         monkeypatch.setattr(django_apps, "get_app_configs", lambda: [_AppConfig()])
 
-    def test_declared_module_is_discovered(self, monkeypatch, module_config):
-        spec = ModuleSpec("my_biz", "自有业务", "optional", routes=(r"^/api/demo/",))
-        self._register_declaration(monkeypatch, (spec,))
+    def test_declared_module_is_discovered(self, monkeypatch, tmp_path, module_config):
+        self._register_manifest(
+            monkeypatch,
+            tmp_path,
+            [{"id": "my_biz", "name": "自有业务", "level": "optional", "routes": ["^/api/demo/"]}],
+        )
         module_config()  # 清缓存并保证测试后复位
 
         assert "my_biz" in {item.id for item in all_module_specs()}
@@ -274,36 +285,34 @@ class TestAppModuleDiscovery:
         # 声明为 optional：默认 full 预设下自动启用
         assert modules.is_module_enabled("my_biz") is True
 
-    def test_legacy_modules_py_warns_deprecation_once(self, monkeypatch, module_config, caplog):
-        spec = ModuleSpec("my_legacy", "旧式声明", "optional", routes=(r"^/api/demo/",))
-        self._register_declaration(monkeypatch, (spec,))
-        module_config()
-        with caplog.at_level("WARNING"):
-            modules.discovered_modules()
-        warnings = [record for record in caplog.records if "DEPRECATION" in record.message]
-        assert len(warnings) == 1
-        assert "xadmin.json" in warnings[0].message
-        # 清发现缓存后再次发现不重复刷屏（同一进程同一 app 只告警一次）
-        modules.discovered_modules.cache_clear()
-        with caplog.at_level("WARNING"):
-            modules.discovered_modules()
-        warnings = [record for record in caplog.records if "DEPRECATION" in record.message]
-        assert len(warnings) == 1
+    def test_modules_py_is_no_longer_read(self, monkeypatch, tmp_path, module_config):
+        """旧 ``{app}/modules.py`` 不再读取：仅有该文件的 app 不产生模块声明。"""
+        (tmp_path / "modules.py").write_text(
+            "raise AssertionError('legacy modules.py must not be imported')\n", encoding="utf-8"
+        )
 
-    def test_duplicate_id_rejected(self, monkeypatch, module_config):
-        self._register_declaration(monkeypatch, (ModuleSpec("chat", "冲突模块"),))
+        class _AppConfig:
+            name = "demo"
+            path = str(tmp_path)
+
+        monkeypatch.setattr(django_apps, "get_app_configs", lambda: [_AppConfig()])
+        module_config()
+        assert modules.discovered_modules() == ()
+
+    def test_duplicate_id_rejected(self, monkeypatch, tmp_path, module_config):
+        self._register_manifest(monkeypatch, tmp_path, [{"id": "chat", "name": "冲突模块", "level": "optional"}])
         module_config()
         with pytest.raises(ImproperlyConfigured, match="模块 id 重复"):
             module_index()
 
-    def test_broken_declaration_is_skipped(self, monkeypatch, module_config):
-        self._register_declaration(monkeypatch, 42)  # 非可迭代 → 告警跳过，不影响内核
+    def test_broken_declaration_is_skipped(self, monkeypatch, tmp_path, module_config):
+        self._register_manifest(monkeypatch, tmp_path, raw="{broken")
         module_config()
         assert "core_rbac" in module_index()
         assert "my_biz" not in module_index()
 
     def test_missing_declaration_is_ignored(self, module_config, monkeypatch):
-        # 无 modules.py 的 app 不产生模块声明（真实 demo app 已声明示例模块，
+        # 无 xadmin.json 的 app 不产生模块声明（真实 demo app 已声明示例模块，
         # 故把发现范围限定为一个无声明内置 app，断言其被忽略）
         class _AppConfig:
             name = "system"

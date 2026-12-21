@@ -91,7 +91,7 @@ def test_permission_generation_read_failure_keeps_applied_and_skips_reload(tmp_p
     grant_permissions("alpha", ["service.register"])
     grant_permissions("alpha", ["data.read"])
     assert host.enable("alpha")["ok"] is True
-    applied_before = host._applied_permission_generations["alpha"]
+    applied_before = host.state.applied_permission_generations["alpha"]
     assert applied_before == 2
     reloads: list[str] = []
     original = host.manager.reload
@@ -111,7 +111,7 @@ def test_permission_generation_read_failure_keeps_applied_and_skips_reload(tmp_p
     assert reloads == []
     assert summary["reloaded"] == []
     assert summary["permission_reload_failed"] == []
-    assert host._applied_permission_generations["alpha"] == applied_before
+    assert host.state.applied_permission_generations["alpha"] == applied_before
     assert summary["permission_generations"]["alpha"] == applied_before
     assert host.manager.get("alpha").state is PluginState.ENABLED
 
@@ -177,8 +177,8 @@ def test_activation_identical_failure_retries_and_recovers(tmp_path):
     second = host.sync()
     assert second["activated"] == []
     assert attempt.read_text(encoding="utf-8") == "2"
-    assert "alpha" not in host._activation_checked
-    assert "alpha" not in host._activated_ids
+    assert "alpha" not in host.state.activation_checked
+    assert "alpha" not in host.state.activated_ids
     state.refresh_from_db()
     assert state.activated_generation == -1
 
@@ -188,7 +188,7 @@ def test_activation_identical_failure_retries_and_recovers(tmp_path):
     assert success.read_text(encoding="utf-8") == "1"
     state.refresh_from_db()
     assert state.activated_generation == 1
-    assert "alpha" in host._activated_ids
+    assert "alpha" in host.state.activated_ids
     payloads = list(
         PackageLifecycleEvent.objects.filter(package_id="alpha", action="activate")
         .order_by("created_at", "id")
@@ -211,14 +211,14 @@ def test_activation_failure_backoff_skips_rapid_retries_and_recovers(tmp_path):
         host.sync()
     assert attempt.read_text(encoding="utf-8") == "3"
     key = ("alpha", 0)
-    failures, retry_at = host._activation_failures[key]
+    failures, retry_at = host.state.activation_failures[key]
     assert failures == 3 and retry_at > time.monotonic()
 
     settled = host.sync()
     assert settled["activated"] == []
     assert attempt.read_text(encoding="utf-8") == "3"
 
-    host._activation_failures[key] = (3, time.monotonic() - 1.0)
+    host.state.activation_failures[key] = (3, time.monotonic() - 1.0)
     host.sync()
     assert attempt.read_text(encoding="utf-8") == "4"
 
@@ -229,14 +229,14 @@ def test_plugin_without_activate_callback_is_cached_without_event(tmp_path):
     host = RuntimePluginHost(tmp_path, manager=_isolated_manager(), state_backend="db")
 
     assert host.enable("alpha")["ok"] is True
-    generation = host._activation_checked.get("alpha")
+    generation = host.state.activation_checked.get("alpha")
     assert generation is not None
     state = RuntimePluginState.objects.get(package_id="alpha")
     assert state.activated_generation == generation
     assert state.activation_claim_generation == -1
     assert state.activation_claim_owner == ""
     assert state.activation_claim_at is None
-    assert "alpha" not in host._activated_ids
+    assert "alpha" not in host.state.activated_ids
     assert not PackageLifecycleEvent.objects.filter(package_id="alpha", action="activate").exists()
     settled = host.sync()
     assert settled["activated"] == []
@@ -263,7 +263,7 @@ def test_activation_claim_release_failure_is_retried_on_next_sync(tmp_path, monk
     monkeypatch.setattr(activation_mod, "_release_activation_claim", _flaky_release)
     assert host.enable("alpha")["ok"] is True
     key = ("alpha", 1)
-    assert key in host._pending_activation_rollbacks
+    assert key in host.state.pending_activation_rollbacks
     assert not success.exists()
 
     fail_flag.unlink()
@@ -271,7 +271,7 @@ def test_activation_claim_release_failure_is_retried_on_next_sync(tmp_path, monk
     assert releases == ["alpha", "alpha"]
     assert recovered["activated"] == ["alpha"]
     assert success.exists()
-    assert key not in host._pending_activation_rollbacks
+    assert key not in host.state.pending_activation_rollbacks
 
 
 @pytest.mark.django_db
@@ -441,7 +441,8 @@ def test_poll_once_skips_tree_scan_on_idle_watchdog_tick(tmp_path, monkeypatch):
         def is_alive(self) -> bool:
             return True
 
-    host._watcher = _StubWatcher()  # type: ignore[assignment]
+    stub_watcher = _StubWatcher()
+    host.state.watcher = stub_watcher
     monkeypatch.setattr(host, "reload_changed", lambda: calls.append("scan"))
     monkeypatch.setattr(host, "_dispatch_outbox_once", lambda: calls.append("outbox"))
 
@@ -449,7 +450,7 @@ def test_poll_once_skips_tree_scan_on_idle_watchdog_tick(tmp_path, monkeypatch):
     assert calls == ["outbox"]
     assert host.watch_stats()["polls"] == 1
 
-    host._watcher.last_tick_event = True
+    stub_watcher.last_tick_event = True
     host._poll_once()
     assert calls == ["outbox", "scan", "outbox"]
 
@@ -468,10 +469,10 @@ def test_activation_retry_capped_at_max_attempts(tmp_path):
     write_state(tmp_path, ["alpha"])
     host = RuntimePluginHost(tmp_path, manager=_isolated_manager())
 
-    host._activation_failures[("alpha", 0)] = (MAX_ACTIVATION_ATTEMPTS - 1, time.monotonic() - 1.0)
+    host.state.activation_failures[("alpha", 0)] = (MAX_ACTIVATION_ATTEMPTS - 1, time.monotonic() - 1.0)
     host.sync()
     key = ("alpha", 0)
-    failures, retry_at = host._activation_failures[key]
+    failures, retry_at = host.state.activation_failures[key]
     assert failures == MAX_ACTIVATION_ATTEMPTS
     assert math.isinf(retry_at)
     seen = attempt.read_text(encoding="utf-8")

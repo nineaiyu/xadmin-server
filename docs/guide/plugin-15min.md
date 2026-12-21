@@ -356,7 +356,7 @@ bash ops/dev_up.sh --hot --plugin plugins/my-notes
 | --- | --- | --- |
 | 插件前端页（`src/extensions/<插件>/`） | `pnpm dev` HMR，秒级 | 否 |
 | 插件 `views.py` / `serializers.py` / `urls.py` | `--hot` 下 web 自动重载 | 否（接口不跑 worker） |
-| `config.py`（`URLPATTERNS` / `APPROVAL_BIZ_SYNCERS`）、`xadmin.json` 的 `modules`（`modules.py` 仅兼容）、`apps.py` | 装配期解析，**全部进程重启** | **是**（worker ×2；周期任务加 beat） |
+| `config.py`（`URLPATTERNS` / `APPROVAL_BIZ_SYNCERS`）、`xadmin.json` 的 `modules`、`apps.py` | 装配期解析，**全部进程重启** | **是**（worker ×2；周期任务加 beat） |
 | `ai_declarations.py` | 声明注册表有进程级缓存，重启生效 | **是** |
 | `tasks.py`（周期 / 异步任务） | — | **是**（beat + worker） |
 | `models.py` / `migrations/` | `python manage.py migrate <id>` | 建议重启 worker（进程内模型 / 迁移状态） |
@@ -394,7 +394,7 @@ docker restart xadmin-server xadmin-celery-worker xadmin-celery-heavy xadmin-cel
 | `未找到模型 my_notes.MyNote（模型需已注册在 INSTALLED_APPS）` | `generate_crud` 时插件未进 `XADMIN_APPS` / 进程未读到新配置 | 先 `xadmin package install` + 重启；`--plugin-path` 不解析未注册模型 |
 | 页面白屏 / 菜单无反应（前端断链） | `defineOptions({ name })`、菜单种子 `component`、权限点后缀不一致 | `pnpm check:menu-components` 定位；统一到 `extensions/my-notes/index` 这一套 |
 | 菜单出现但列表空、单元格空白 | ViewSet 未混入 `SearchFieldsAction` / `SearchColumnsAction` 或序列化器缺 `table_fields` | 按 [plugin-development.md](plugin-development.md) 与元数据协议补声明 |
-| 停用模块后接口 / WS 仍可用 | `xadmin.json` 的 `modules`（或 `modules.py`）未声明 `routes` / `ws_routes`（WS 声明即拦截） | 补声明后重启进程（见 [模块化与功能裁剪](../architecture/模块化与功能裁剪.md)） |
+| 停用模块后接口 / WS 仍可用 | `xadmin.json` 的 `modules` 未声明 `routes` / `ws_routes`（WS 声明即拦截） | 补声明后重启进程（见 [模块化与功能裁剪](../architecture/模块化与功能裁剪.md)） |
 | 启动即 `ValueError: contract ... already has an injected provider` | 同一契约被 entry point 与 `AppConfig.ready()` 双路径注入 | 按契约二选一 |
 
 ## 六、发布清单
