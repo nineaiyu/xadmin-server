@@ -342,6 +342,15 @@ def ensure_official_source() -> Any:
     if source.url != url:
         source.url = url
         changed.append("url")
+        # URL 漂移后旧地址的失败信息与条件请求缓存已失效：清零避免页面展示过时的源错误
+        # 或拿旧 ETag 对新索引误判 304；条目快照保留到下次刷新成功替换。
+        if source.last_error:
+            source.last_error = ""
+            changed.append("last_error")
+        if source.etag or source.last_modified:
+            source.etag = ""
+            source.last_modified = ""
+            changed.extend(["etag", "last_modified"])
     if changed:
         source.save(update_fields=[*changed, "updated_at"])
     return source

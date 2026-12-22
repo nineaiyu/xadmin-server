@@ -49,11 +49,18 @@ class TestOfficialSource:
         assert PluginMarketSource.objects.filter(name=OFFICIAL_SOURCE_NAME).count() == 1
 
     def test_official_url_follows_env(self, official, monkeypatch):
+        official.last_error = "old error"
+        official.etag = '"old-etag"'
+        official.last_modified = "old-modified"
+        official.save(update_fields=["last_error", "etag", "last_modified"])
         monkeypatch.setenv("XADMIN_PLUGIN_MARKET_OFFICIAL_INDEX_URL", "https://new.example.com/index.json")
         assert official_index_url() == "https://new.example.com/index.json"
         updated = ensure_official_source()
         updated.refresh_from_db()
         assert updated.url == "https://new.example.com/index.json"
+        assert updated.last_error == ""
+        assert updated.etag == ""
+        assert updated.last_modified == ""
 
     def test_official_index_url_defaults_to_docs_site_index(self, monkeypatch):
         monkeypatch.delenv(OFFICIAL_INDEX_URL_ENV, raising=False)
