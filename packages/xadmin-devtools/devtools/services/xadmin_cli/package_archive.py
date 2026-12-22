@@ -276,6 +276,43 @@ def _verify_manifest(
         return None, problems
 
 
+def read_archive_manifest(
+    archive_path: Path,
+) -> tuple[PackageManifest | None, dict[str, str] | None, list[Problem]]:
+    """读取归档内清单与 Ed25519 签名信封（供市场索引生成复用，不校验签名信任）。"""
+
+    def fail(message: str) -> tuple[None, None, list[Problem]]:
+        return None, None, [Problem(code="XADM-PKG-401", message=message, path=str(archive_path))]
+
+    entries, read_problems = _read_entries(archive_path)
+    if entries is None:
+        return None, None, read_problems
+    if MANIFEST_ENTRY not in entries:
+        return fail("归档缺少必需条目：manifest.json")
+    try:
+        with tempfile.TemporaryDirectory(prefix="xadminpkg-") as tmp:
+            target = Path(tmp) / "xadmin.json"
+            target.write_bytes(entries[MANIFEST_ENTRY])
+            os.chmod(target, 0o444)
+            manifest = load_package_manifest(target)
+    except PackageManifestError as exc:
+        return fail(f"manifest.json 清单非法：{exc}")
+    except OSError as exc:
+        return fail(f"写入临时目录失败：{exc}")
+    signature: dict[str, str] | None = None
+    raw_signature = entries.get(SIGNATURE_ENTRY)
+    if raw_signature is not None:
+        try:
+            parsed = json.loads(raw_signature.decode("utf-8"))
+        except (UnicodeDecodeError, ValueError):
+            parsed = None
+        values = [parsed.get(key) for key in ("algorithm", "keyId", "signature")] if isinstance(parsed, dict) else []
+        if len(values) == 3 and all(isinstance(part, str) and part.strip() for part in values):
+            keys = ("algorithm", "keyId", "value")
+            signature = {key: str(part).strip() for key, part in zip(keys, values, strict=True)}
+    return manifest, signature, []
+
+
 def _verify_checksums(entries: dict[str, bytes], archive_path: Path) -> tuple[bool, list[Problem]]:
     problems: list[Problem] = []
     problem_path = str(archive_path)

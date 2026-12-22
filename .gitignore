@@ -39,3 +39,6 @@ test-reports/
 
 # 内核分发包构建产物（scripts/release_kernel.py build / uv build --package xadmin-common）
 dist/
+
+# 运行时插件托管目录（xadmin runtime install / 插件市场安装产物，本地运行态不入库）
+plugins_runtime/

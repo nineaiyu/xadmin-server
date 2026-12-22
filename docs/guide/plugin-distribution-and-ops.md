@@ -299,6 +299,7 @@
 - **评价与审核**：本地表存储，`pending`（先审后发开启时）/ `published` / `hidden` 三态；默认发布即展示、管理员可隐藏，`XADMIN_PLUGIN_MARKET_REVIEW_PREMODERATE=1` 先审后发（默认关闭，写入 `pending`，审核通过转 `published`）；纯文本渲染（不 v-html、不支持 HTML / Markdown）、长度与评分校验、评价提交按用户限流（30/min）。
 - **问题码**（`XADM-PKG-440~446`）：`440` 源不可达 / 超时 / HTTP 错误 / 限流；`441` 索引格式非法 / 字段越界 / 超上限；`442` 条目或版本不存在 / 宿主或 SDK 不兼容；`443` 下载 sha256 或包内清单 `id`/`version` 与索引不一致；`444` 下载被拒（超限 / 主机不在白名单 / 非法重定向 / 私网拦截）；`445` 源配置非法 / 重名 / 官方源不可改删；`446` 评价非法（评分越界 / 内容超长 / 无权限）；既有 `401` / `402` / `403` / `406` / `409` / `410` / `427` / `428` 原样透传。
 - **自建 PyPI / npm 仓库不在 xadmin 内**：不做成 xadmin 模块或插件、不做管理面，保持独立基础设施（托管优先，`ops/registry/` 自建栈仅内网 / air-gapped 备选），见 [self-hosted-registry.md](../ops/self-hosted-registry.md) §十二。
+- **第三方上架与安装闭环**：`xadmin market index build --dir <dist> --output xadmin-plugin-index.json [--source-id/--source-name/--base-url/--generated-at] [--force]` 从目录内 `.xadminpkg` 生成索引（同 id 多版本聚合、PEP 440 取 latest、写入 sha256/size 与签名信封），`xadmin market index verify <index.json>` 做协议自检；管理员在插件市场配置索引 / GitHub Releases 源或本机上传后安装授权，详见 [plugin-market-publishing.md](plugin-market-publishing.md)。
 
 ## 九、参考
 

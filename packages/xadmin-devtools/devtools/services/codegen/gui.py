@@ -137,6 +137,7 @@ def model_plan(label: str) -> dict[str, Any]:
     engine = _engine()
     model = _model_or_raise(label)
     ctx = engine._build_context(model, _base_options({}))
+    plugin = ctx.get("plugin")
     return {
         "label": model._meta.label,
         "verbose_name": str(model._meta.verbose_name),
@@ -147,6 +148,11 @@ def model_plan(label: str) -> dict[str, Any]:
         },
         "fields": plan_fields(ctx, model),
         "dict_types": list_dict_types(),
+        "plugin": {
+            "id": str(plugin.manifest.get("id") or model._meta.app_label) if plugin is not None else "",
+            "name": str(plugin.manifest.get("name") or "") if plugin is not None else "",
+            "frontend": plugin.frontend if plugin is not None else "",
+        },
     }
 
 
@@ -168,7 +174,15 @@ def _prepare(engine: Command, payload: dict[str, Any]) -> tuple[dict[str, Any], 
 
 def _next_steps_markdown(sections: list[tuple[str, list[str]]]) -> str:
     """后续步骤 → NEXT_STEPS.md（与 CLI 尾部打印同口径，多模型分节）。"""
-    lines = ["# 代码生成后续步骤", "", "以下命令在项目根执行：", ""]
+    lines = [
+        "# 代码生成后续步骤",
+        "",
+        "> 先将 zip 解压到工作区根（含 `xadmin-server/` 与 `xadmin-client/` 两个目录，"
+        "按 zip 内相对路径放置；已有文件请按生成块合并），再执行以下命令。",
+        "",
+        "以下命令在 `xadmin-server/` 目录执行：",
+        "",
+    ]
     for title, steps in sections:
         lines.extend([f"## {title}", ""])
         lines.extend(f"{index}. {step}" for index, step in enumerate(steps, start=1))

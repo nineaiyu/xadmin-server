@@ -190,7 +190,8 @@ python manage.py sync_menu_permissions --update-seed   # 按应用归属回写�
   不覆盖子路径）。不需要批删入口的模块，可在菜单管理停用该权限点或自行收窄授权。
 - **GUI 与 CLI 同源**：管理页代码生成器端点 `system/views/admin/codegen.py` 经适配层
   `devtools/services/codegen/gui.py` 复用同一引擎（`_build_context → _collect_artifacts`，
-  预览/打包不落盘），字段计划与产物口径一致。
+  预览/打包不落盘），字段计划与产物口径一致；操作路径、插件模式与落地步骤见
+  [codegen-workbench.md](codegen-workbench.md)。
 
 ## 常见问题
 

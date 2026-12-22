@@ -79,7 +79,7 @@ class TestPreview:
         # 前端按结构化 kind 识别 MD 产物（不按中文 label 匹配），契约字段缺失会回退到字符串暗耦合
         assert "next-steps" in [row.get("kind") for row in artifacts]
         paths = [row["path"] for row in artifacts]
-        assert any(path.startswith("xadmin-server/demo/") for path in paths)
+        assert any(path.startswith("xadmin-server/packages/xadmin-demo/demo/") for path in paths)
         assert any(path.startswith("xadmin-client/src/views/demo/") for path in paths)
         assert any(path == "NEXT_STEPS.md" for path in paths)
         assert watched.read_text(encoding="utf-8") == "untouched"
@@ -87,6 +87,40 @@ class TestPreview:
 
 def _serializer(artifacts):
     return next(row for row in artifacts if row["label"] == "序列化器")["content"]
+
+
+class TestPluginMode:
+    """插件包内模型：自动按插件布局生成（包内后端 + src/extensions/<frontend>）。"""
+
+    def test_plugin_model_plan_defaults_and_marker(self, superuser):
+        pytest.importorskip("plugin_market")
+        response = _get(superuser, "model_fields", {"label": "plugin_market.PluginMarketSource"})
+        assert response.status_code == 200
+        data = response.data["data"]
+        # 下划线 app_label 推导的组件名仍须满足 [A-Za-z][A-Za-z0-9]* 约定
+        assert data["defaults"]["component"] == "PluginMarketPluginMarketSource"
+        assert data["defaults"]["frontend_dir"] == "plugin_market/plugin_market_source"
+        assert data["plugin"]["id"] == "plugin_market"
+        assert data["plugin"]["frontend"] == "plugin_market"
+
+    def test_plugin_model_preview_targets_plugin_package_and_extensions(self, superuser):
+        pytest.importorskip("plugin_market")
+        response = _post(superuser, "preview", {"model": "plugin_market.PluginMarketSource"})
+        assert response.status_code == 200
+        artifacts = response.data["data"]
+        paths = [row["path"] for row in artifacts]
+        assert any(path.startswith("xadmin-server/packages/xadmin-market/plugin_market/") for path in paths)
+        assert any(path.startswith("xadmin-client/src/extensions/plugin_market/") for path in paths)
+        assert not any(path.startswith("xadmin-server/plugin_market/") for path in paths)
+        assert not any(path.startswith("xadmin-client/src/views/plugin_market/") for path in paths)
+        menu = next(row for row in artifacts if row["path"].endswith("plugin_market/seeds/menu.json"))
+        assert "extensions/plugin_market/plugin_market_source/index" in menu["content"]
+        next_steps = next(row for row in artifacts if row["path"] == "NEXT_STEPS.md")
+        assert "插件装配" in next_steps["content"]
+
+    def test_host_model_without_plugin_marker(self, superuser):
+        data = _get(superuser, "model_fields", {"label": "demo.Book"}).data["data"]
+        assert data["plugin"] == {"id": "", "name": "", "frontend": ""}
 
 
 class TestModelPlan:
@@ -376,7 +410,7 @@ class TestDownload:
         assert "attachment" in response["Content-Disposition"]
         with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
             names = archive.namelist()
-        assert any(name.startswith("xadmin-server/demo/") for name in names)
+        assert any(name.startswith("xadmin-server/packages/xadmin-demo/demo/") for name in names)
         assert any(name.startswith("xadmin-client/src/views/demo/") for name in names)
         assert any(name.endswith("demo/seeds/menu.json") for name in names)
 
@@ -400,6 +434,9 @@ class TestDownload:
         assert "python manage.py loaddata" in content
         assert "demo/seeds/menu.json" in content
         assert "python manage.py doctor" in content
+        # 下载包解压与落地指引（GUI 不落盘，zip 按工作区根的 xadmin-server / xadmin-client 相对路径放置）
+        assert "解压到工作区根" in content
+        assert "xadmin-server/" in content and "xadmin-client/" in content
 
 
 class TestAiDraft:

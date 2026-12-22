@@ -17,6 +17,14 @@
       "update:PluginMarketSource",
       "upgrade:PluginMarket",
       "updates:PluginMarket"
+    ],
+    "demo": [
+      "PluginMarket",
+      "catalog:PluginMarket",
+      "list:PluginMarketReview",
+      "list:PluginMarketSource",
+      "retrieve:PluginMarket",
+      "updates:PluginMarket"
     ]
   }
 }

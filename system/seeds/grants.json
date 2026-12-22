@@ -155,15 +155,30 @@
       "retrieve:SpectacularSwaggerView"
     ],
     "demo": [
+      "SystemCodeGen",
       "SystemDataDict",
+      "SystemModule",
+      "SystemPlugin",
       "SystemTag",
+      "download:SystemCodeGen",
+      "health:SystemPlugin",
       "items:SystemDataDict",
+      "list:CodegenPlan",
+      "list:ExtensionAdmin",
       "list:SystemDataDict",
+      "list:SystemModule",
+      "list:SystemPlugin",
       "list:Tag",
+      "listGrants:SystemPlugin",
+      "modelFields:SystemCodeGen",
+      "models:SystemCodeGen",
       "objects:Tag",
+      "preview:SystemCodeGen",
       "resources:Tag",
       "retrieve:SystemDataDict",
-      "retrieve:Tag"
+      "retrieve:SystemPlugin",
+      "retrieve:Tag",
+      "routes:SystemPlugin"
     ],
     "test": [
       "SystemDataPermission",

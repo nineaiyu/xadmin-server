@@ -69,8 +69,9 @@
   `--register-app` / `--with-import-export` / `--with-module` / `--bootstrap --grant-to <角色code>`；
   产物输出根可用 `--output` 与 `--frontend-root` 重定向，默认当前仓与同级客户端仓）；
   参数全集见 `--help`；
-- GUI：管理页「代码生成器」（端点 `system/views/admin/codegen.py`），与 CLI 同一引擎、
-  同一字段计划口径（模型清单 / 字段编辑 / 预览打包下载，不落盘不写库）；
+- GUI：管理页「系统管理 → 开发工具 → 代码生成」（端点 `system/views/admin/codegen.py`），与 CLI
+  同一引擎、同一字段计划口径（模型清单 / 字段编辑 / 预览打包下载 / 生成方案 / AI 草案，不落盘不写库）；
+  插件模型自动按插件包与 `src/extensions` 路径生成，详见 [codegen-workbench.md](codegen-workbench.md)；
 - 全流程（建 app → 生成 → 菜单授权 → `doctor` 自检）：
   [first-module-30min.md](first-module-30min.md)；产物默认值与门禁结论见同文
   「生成物自带的门禁与默认值」一节。

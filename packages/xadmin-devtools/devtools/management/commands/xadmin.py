@@ -74,6 +74,7 @@ from devtools.services.xadmin_cli.dev import register_dev_parser, run_dev_comman
 from devtools.services.xadmin_cli.distro import run_distro_command
 from devtools.services.xadmin_cli.distro_cli import register_distro_parsers
 from devtools.services.xadmin_cli.extension import register_extension_parsers, run_extension_command
+from devtools.services.xadmin_cli.market import register_market_parsers, run_market_command
 from devtools.services.xadmin_cli.module import run_module_command
 from devtools.services.xadmin_cli.output import CliResult, emit_cli_result
 from devtools.services.xadmin_cli.package import run_package_command
@@ -153,6 +154,7 @@ class Command(BaseCommand):
         register_distro_parsers(groups, _add_json_flag)
         register_runtime_parsers(groups, _add_json_flag)
         register_extension_parsers(groups, _add_json_flag)
+        register_market_parsers(groups, _add_json_flag)
         register_plugin_parsers(groups, _add_json_flag)
         register_dev_parser(groups, _add_json_flag)
 
@@ -480,6 +482,8 @@ class Command(BaseCommand):
             return run_runtime_command(action, options)
         if group == "extension":
             return run_extension_command(action, options)
+        if group == "market":
+            return run_market_command(action, options)
         if group == "plugin":
             return run_plugin_command(action, options)
         return run_package_command(action, options)

@@ -23,7 +23,8 @@ from typing import Any
 #: 演示角色可见的页面（menu_type=MENU，按 path 匹配）。
 #: 刻意不含系统治理面（菜单/权限/字段/日志/文件/下载中心/监控/任务调度/Webhook/
 #: 开放平台/在线用户/账号风险）：演示实例可能与真实数据同库，读权限 + 全量数据规则
-#: 会让游客看到真实用户与审计数据。写操作另由权限点白名单限制。
+#: 会让游客看到真实用户与审计数据。模块管理 / 插件市场 / 插件管理仅开放只读浏览，
+#: 安装、上传、授权、启停与源写入等写操作由权限点白名单限制。
 DEMO_PAGE_PATHS: tuple[str, ...] = (
     # 系统管理：用户 / 角色 / 部门 / 岗位 / 字典 / 标签（只读）
     "/system/user/index",
@@ -32,6 +33,12 @@ DEMO_PAGE_PATHS: tuple[str, ...] = (
     "/system/post/index",
     "/system/dict/index",
     "/system/tag/index",
+    # 模块与插件：模块管理 / 插件市场 / 插件管理（只读浏览；安装、授权、启停不开放）
+    "/system/module/index",
+    "/system/plugin-market/index",
+    "/system/plugin/index",
+    # 代码生成器：模型/字段计划/预览/下载 zip（不落盘不写库；方案保存与 AI 起草不开放）
+    "/system/codegen/index",
     # 我的管辖
     "/system/my-scope/index",
     # 关于
@@ -72,6 +79,10 @@ DEMO_PAGE_NAMES: frozenset[str] = frozenset(
         "SystemPost",
         "SystemDataDict",
         "SystemTag",
+        "SystemModule",
+        "PluginMarket",
+        "SystemPlugin",
+        "SystemCodeGen",
         "SystemMyScope",
         "About",
         "SystemApprovalRequest",
@@ -247,6 +258,25 @@ DEMO_ALLOWED_PERMISSION_NAMES: frozenset[str] = frozenset(
         "create:ChatRoom",
         "recall:ChatMessage",
         "upload:ChatMessage",
+        # ---- 模块管理 / 插件市场 / 插件管理：只读浏览（不含安装、授权、启停、源写入与评价）----
+        "list:SystemModule",
+        "catalog:PluginMarket",
+        "retrieve:PluginMarket",
+        "updates:PluginMarket",
+        "list:PluginMarketSource",
+        "list:PluginMarketReview",
+        "list:SystemPlugin",
+        "retrieve:SystemPlugin",
+        "health:SystemPlugin",
+        "routes:SystemPlugin",
+        "listGrants:SystemPlugin",
+        "list:ExtensionAdmin",
+        # ---- 代码生成器：只读渲染（模型/字段计划/预览/下载）；方案写入与 AI 起草不开放 ----
+        "models:SystemCodeGen",
+        "modelFields:SystemCodeGen",
+        "preview:SystemCodeGen",
+        "download:SystemCodeGen",
+        "list:CodegenPlan",
         # ---- 示例图书 ----
         "list:DemoBook",
         "retrieve:DemoBook",

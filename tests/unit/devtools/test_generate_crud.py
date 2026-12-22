@@ -1349,3 +1349,64 @@ class TestAnalysisMixinSurface:
         assert issubclass(Command, FrontendArtifactsMixin)
         for name in self.MOVED:
             assert callable(getattr(Command, name))
+
+
+class TestDefaultLayout:
+    """未显式 --output 时的默认落点：6.0 包内应用按实际 app 目录 / 插件布局生成。"""
+
+    def test_package_app_default_backend_path(self, tmp_path, capsys):
+        client = tmp_path / "client"
+        client.mkdir()
+        call_command("generate_crud", "demo.Book", "--dry-run", frontend_root=str(client))
+        output = capsys.readouterr().out
+        server_root = Path(settings.PROJECT_DIR)
+        assert str(server_root / "packages/xadmin-demo/demo/serializers/book.py") in output
+        assert str(client / "src/views/demo/book/index.vue") in output
+
+    def test_underscore_app_label_and_auto_plugin_layout(self, tmp_path, capsys):
+        pytest.importorskip("plugin_market")
+        client = tmp_path / "client"
+        client.mkdir()
+        call_command("generate_crud", "plugin_market.PluginMarketSource", "--dry-run", frontend_root=str(client))
+        output = capsys.readouterr().out
+        server_root = Path(settings.PROJECT_DIR)
+        # 下划线 app_label 默认组件名归一为 CamelCase（不再是 Plugin_Market...）
+        assert "PluginMarketPluginMarketSource" in output
+        assert "Plugin_Market" not in output
+        # 自动识别插件布局：后端进插件包、前端进 src/extensions、菜单 component 带 extensions 前缀
+        assert str(server_root / "packages/xadmin-market/plugin_market/serializers.py") in output
+        assert str(client / "src/extensions/plugin_market/plugin_market_source/index.vue") in output
+        assert "extensions/plugin_market/plugin_market_source/index" in output
+
+    def test_explicit_output_keeps_legacy_host_layout(self, tmp_path, capsys):
+        client = tmp_path / "client"
+        client.mkdir()
+        backend = tmp_path / "server"
+        backend.mkdir()
+        pytest.importorskip("plugin_market")
+        call_command(
+            "generate_crud",
+            "plugin_market.PluginMarketSource",
+            "--dry-run",
+            output=str(backend),
+            frontend_root=str(client),
+        )
+        output = capsys.readouterr().out
+        assert str(backend / "plugin_market" / "serializers.py") in output
+        assert str(client / "src/views/plugin_market/plugin_market_source/index.vue") in output
+        assert not (backend / "plugin_market").exists()
+        assert not (client / "src").exists()
+
+    def test_auto_plugin_rejects_register_app(self, tmp_path):
+        pytest.importorskip("plugin_market")
+        client = tmp_path / "client"
+        client.mkdir()
+        with pytest.raises(Exception) as exc:
+            call_command(
+                "generate_crud",
+                "plugin_market.PluginMarketSource",
+                "--dry-run",
+                register_app=True,
+                frontend_root=str(client),
+            )
+        assert "--register-app" in str(exc.value) and "插件" in str(exc.value)

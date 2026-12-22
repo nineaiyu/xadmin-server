@@ -79406,6 +79406,20 @@
                         "label": {
                           "type": "string"
                         },
+                        "plugin": {
+                          "properties": {
+                            "frontend": {
+                              "type": "string"
+                            },
+                            "id": {
+                              "type": "string"
+                            },
+                            "name": {
+                              "type": "string"
+                            }
+                          },
+                          "type": "object"
+                        },
                         "verbose_name": {
                           "type": "string"
                         }

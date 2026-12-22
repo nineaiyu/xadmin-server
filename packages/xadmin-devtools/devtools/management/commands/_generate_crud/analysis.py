@@ -12,7 +12,7 @@ from django.core.management.base import CommandError
 
 from .field_plan import FieldPlanMixin
 from .frontend_artifacts import FrontendArtifactsMixin
-from .plugin import resolve_plugin
+from .plugin import plugin_target_for_app, resolve_plugin
 from .seed_ingest import SeedIngestMixin
 
 #: 非关联字段可选的专用字段类（渲染能力随字段类下发，见 common/core/fields.py）。
@@ -65,24 +65,49 @@ class AnalysisMixin(FrontendArtifactsMixin, FieldPlanMixin, SeedIngestMixin):
         self._validate_path_options(options)
         model_snake = self._snake(model.__name__)
         app_label = model._meta.app_label
-        component = options["component"] or f"{app_label.title()}{model.__name__}"
+        component_prefix = "".join(part[:1].upper() + part[1:] for part in app_label.split("_") if part)
+        component = options["component"] or f"{component_prefix}{model.__name__}"
         if not re.fullmatch(r"[A-Za-z][A-Za-z0-9]{0,63}", component):
             raise CommandError(f"--component 需以字母开头且仅含字母数字（如 DemoBook），收到：{component!r}")
         router_path = model_snake.replace("_", "-")
         ordering = self._parse_ordering(options)
         client_root = Path(options["frontend_root"]) if options["frontend_root"] else self._default_client_root()
+        explicit_output = str(options.get("output") or "").strip()
         plugin = resolve_plugin(options, app_label)
+        if plugin is None and not explicit_output:
+            # 模型所属应用为插件布局（第三方清单 / 声明 frontend.extensions）时自动走插件模式；
+            # 显式 --output 视为隔离输出，保持宿主布局以兼容批量生成与测试夹具。
+            auto_plugin_path = plugin_target_for_app(app_label)
+            if auto_plugin_path is not None:
+                if options.get("register_app"):
+                    raise CommandError(
+                        "--register-app 与插件模式互斥：插件应用由插件清单（xadmin.json）与安装流程"
+                        "装配进 XADMIN_APPS，不写入宿主 config.yml"
+                    )
+                plugin = resolve_plugin({"plugin_path": str(auto_plugin_path)}, app_label)
         # 插件模式：后端产物进插件包，前端页面进 src/extensions/<frontend>/<model>（菜单 component 带 extensions 前缀）
         frontend_folder = "views" if plugin is None else "extensions"
         frontend_dir = options["frontend_dir"] or (
             f"{app_label}/{model_snake}" if plugin is None else f"{plugin.frontend}/{model_snake}"
         )
-        backend_root = Path(plugin.root) if plugin is not None else Path(options["output"] or settings.PROJECT_DIR)
+        if plugin is not None:
+            backend_root = Path(plugin.root)
+            app_dir = Path(plugin.app_dir)
+        elif explicit_output:
+            backend_root = Path(explicit_output)
+            app_dir = backend_root / app_label
+        else:
+            # 6.0 官方应用迁入 packages/xadmin-*：默认落点取 Django 实际应用目录（新 app 在仓库根也成立）
+            backend_root = Path(settings.PROJECT_DIR)
+            try:
+                app_dir = Path(apps.get_app_config(app_label).path).resolve()
+            except LookupError:
+                app_dir = backend_root / app_label
         page_component = f"{frontend_dir}/index" if frontend_folder == "views" else f"extensions/{frontend_dir}/index"
         ctx = {
             "model": model,
             "app_label": app_label,
-            "app_dir": Path(plugin.app_dir) if plugin is not None else backend_root / app_label,
+            "app_dir": app_dir,
             "backend_root": backend_root,
             "model_name": model.__name__,
             "model_snake": model_snake,

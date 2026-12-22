@@ -63,6 +63,33 @@ def resolve_plugin(options: dict[str, Any], app_label: str) -> PluginTarget | No
     return PluginTarget(root=root, app_dir=app_dir, frontend=frontend, manifest=manifest)
 
 
+def plugin_target_for_app(app_label: str) -> Path | None:
+    """检测模型所属应用是否为插件布局：清单 ``kind=third-party`` 或声明 ``frontend.extensions``.
+
+    返回应用目录（可直接作为 ``plugin_path`` 传给 :func:`resolve_plugin`）；普通宿主应用、
+    应用不存在或清单不可解析时返回 ``None``（按宿主布局处理，不阻断生成）。
+    """
+
+    try:
+        app_path = Path(apps.get_app_config(app_label).path).resolve()
+    except LookupError:
+        return None
+    manifest_path = app_path / MANIFEST_FILENAME
+    if not manifest_path.is_file():
+        return None
+    try:
+        manifest = load_manifest(manifest_path)
+    except CommandError:
+        return None
+    if not manifest:
+        return None
+    frontend = manifest.get("frontend")
+    extensions = frontend.get("extensions") if isinstance(frontend, dict) else None
+    if str(manifest.get("kind") or "") == "third-party" or bool(extensions):
+        return app_path
+    return None
+
+
 def load_manifest(path: Path) -> dict[str, Any]:
     """包清单（缺失按空清单处理：``--plugin-path`` 允许先建目录后补清单）。"""
 

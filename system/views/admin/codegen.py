@@ -120,6 +120,14 @@ class SystemCodeGenViewSet(viewsets.ViewSet):
                                 }
                             )
                         ),
+                        # 插件模式标记：模型属于插件包时 id/frontend 非空，产物按插件包与 src/extensions 路径生成
+                        "plugin": build_object_type(
+                            properties={
+                                "id": build_basic_type(OpenApiTypes.STR),
+                                "name": build_basic_type(OpenApiTypes.STR),
+                                "frontend": build_basic_type(OpenApiTypes.STR),
+                            }
+                        ),
                     }
                 )
             }
