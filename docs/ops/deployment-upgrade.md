@@ -2,13 +2,15 @@
 
 > 本文为《部署与运维手册》子页（§6 升级与回滚）。
 > 概览（本地开发与排查）见 [deployment.md](deployment.md)；容器部署见 [deployment-docker.md](deployment-docker.md)。
-> 存量库能否原地升级的判定与两条流程见 [upgrade-stock.md](upgrade-stock.md)。
+> 存量库升级判定与流程见 [upgrade-stock.md](upgrade-stock.md)：6.0.0 起 4.x / 5.x 存量库不兼容旧表名 /
+> 旧数据（[ADR-113](../adr/ADR-113-source-plugin-model-ownership.md)），统一走 §五 + §七 清库重建 + 回灌；
+> `legacy_align` 原地升级为 6.0.0 之前版本历史口径。
 
 ## 6. 升级与回滚
 
-> **跨版本升级先体检**：执行 `python manage.py upgrade_check` 判定库能否原地升级
-> （旧版链路的库需清库重建，不适用本节流程）——判定口径、两条流程与常见问题见
-> [upgrade-stock.md](upgrade-stock.md)。
+> **跨版本升级先体检**：执行 `python manage.py upgrade_check` 判定库链 / 结构状态。6.0.0 升级仅全新
+> 空库或已处于当前迁移链的库直接走本节流程；4.x / 5.x 存量库按 [upgrade-stock.md](upgrade-stock.md)
+> §五 + §七「备份 → 清库重建 + 回灌」（`legacy_align` 仅 6.0.0 之前版本历史口径）。
 
 ### 6.1 升级流程
 

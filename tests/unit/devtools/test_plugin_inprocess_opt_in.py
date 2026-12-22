@@ -292,30 +292,6 @@ def test_grant_and_revoke_materialize_current_row():
 
 
 @pytest.mark.django_db
-def test_backfill_materializes_latest_event_state():
-    import importlib
-
-    from django.apps import apps as django_apps
-
-    from devtools.services.plugin_control_plane import record_lifecycle_event
-    from devtools.services.plugin_inprocess_opt_in import reset_inprocess_opt_in_cache
-
-    record_lifecycle_event("alpha", INPROCESS_OPT_IN_ACTION, actor="admin1", payload={"reason": "first"})
-    record_lifecycle_event("alpha", INPROCESS_OPT_IN_REVOKE_ACTION, actor="admin2", payload={"reason": "rollback"})
-    record_lifecycle_event("beta", INPROCESS_OPT_IN_ACTION, actor="admin3", payload={"reason": "reviewed"})
-    RuntimeInprocessOptIn.objects.all().delete()
-    reset_inprocess_opt_in_cache()
-
-    migration = importlib.import_module("devtools.migrations.0001_initial")
-    migration.backfill_runtime_inprocess_opt_in(django_apps, None)
-
-    rows = {row.package_id: row for row in RuntimeInprocessOptIn.objects.all()}
-    assert rows["alpha"].enabled is False and rows["alpha"].actor == "admin2" and rows["alpha"].reason == "rollback"
-    assert rows["beta"].enabled is True and rows["beta"].actor == "admin3" and rows["beta"].reason == "reviewed"
-    assert inprocess_opt_in_ids() == frozenset({"beta"})
-
-
-@pytest.mark.django_db
 def test_prune_lifecycle_events_keeps_materialized_opt_in_state():
     from datetime import timedelta
 

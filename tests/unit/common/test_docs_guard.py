@@ -267,6 +267,12 @@ class TestDocsSiteLinksLogic:
         assert len(violations) == 1
         assert "链接目标不存在" in violations[0] and "no-such.md" in violations[0]
 
+    def test_non_site_root_docs_are_ignored(self, tmp_path):
+        # README.md / AGENTS.md 是仓库级说明，不进站点，跨仓相对链接不参与站点链接校验
+        self._seed(tmp_path, "AGENTS.md", "[playbook](../xadmin-server/docs/ai-dev-playbook.md)\n")
+        self._seed(tmp_path, "README.md", "[missing](./no-such.md)\n")
+        assert self._run(tmp_path) == []
+
     def test_anchor_hit_passes(self, tmp_path):
         self._seed(tmp_path, "guide/a.md", "[b](./b.md#目标章节)\n")
         self._seed(tmp_path, "guide/b.md", "## 目标章节\n")

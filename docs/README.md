@@ -72,8 +72,8 @@
 | 文档 | 内容 |
 |------|------|
 | [ops/deployment.md](ops/deployment.md) | **部署与运维手册（概览）**：本地开发 + 常见问题排查；子页 [deployment-docker.md](ops/deployment-docker.md)（容器 / Celery 队列 / 备份恢复与容量 / 可观测 / 国产化）、[deployment-upgrade.md](ops/deployment-upgrade.md)（升级回滚）、[deployment-csp.md](ops/deployment-csp.md)（安全响应头 CSP）、[config-reference.md](ops/config-reference.md)（配置速查表） |
-| [ops/upgrade-stock.md](ops/upgrade-stock.md) | 存量库升级通道：升级前体检（`upgrade_check` 七种结论与退出码）/ 5.0.x 清库重建 / 切分前旧库原地升级 / 两条流程与数据损失面 |
-| [ops/upgrade-4x-to-5x.md](ops/upgrade-4x-to-5x.md) | **4.x → 5.x 存量升级操作手册**：切分前旧库原地升级（`legacy-inplace-capable`）+ 清库重建与 `legacy_export` / `legacy_import` 回灌兜底（判定 / 逐步命令 / 验收清单 / 回滚 / 实测记录 / 搬运范围） |
+| [ops/upgrade-stock.md](ops/upgrade-stock.md) | 存量库升级通道：升级前体检（`upgrade_check` 七种结论与退出码）/ 6.0.0 起 4.x / 5.x 存量库统一清库重建 + 回灌（`legacy_align` 仅历史口径）/ 数据损失面 |
+| [ops/upgrade-4x-to-5x.md](ops/upgrade-4x-to-5x.md) | **4.x → 5.x 存量升级操作手册（历史页）**：切分前旧库原地升级（`legacy-inplace-capable`）+ 清库重建与 `legacy_export` / `legacy_import` 回灌兜底（判定 / 逐步命令 / 验收清单 / 回滚 / 实测记录 / 搬运范围） |
 | [ops/upgrade-5.0.md](ops/upgrade-5.0.md) | **4.x → 5.0 升级指南（历史页）**：迁移链合并说明 / 账本认领（已退居兼容 no-op）/ 三步升级（安装器 · compose · 源码）/ 验证与回滚 / FAQ；当前口径以 [upgrade-stock.md](ops/upgrade-stock.md) 为准 |
 | [ops/runbook.md](ops/runbook.md) | 故障处置（常见故障 → 处置步骤） |
 | [ops/captcha-risk-runbook.md](ops/captcha-risk-runbook.md) | **验证码风险分级运行手册**：`off/shadow/enforce` 切换顺序与硬前置、观测指标与告警、误拦/票据失效/音频/PoW/Redis/Celery 故障处置、回退与升级注意 |

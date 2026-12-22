@@ -69,11 +69,14 @@ def _installer_root() -> Path:
 
 
 def _page_files(docs_root: Path) -> list:
-    """站点内容页面：根级 *.md + 内容目录 *.md（排除构建产物与依赖目录）。"""
+    """站点内容页面：根级 *.md + 内容目录 *.md（排除构建产物 / 依赖 / 非站点根文档）。"""
     pages = []
     for path in sorted(docs_root.rglob("*.md")):
         rel = path.relative_to(docs_root)
         if set(rel.parts) & SKIP_DIRS:
+            continue
+        # README.md / AGENTS.md 是仓库级说明，不参与站点导航与构建，跨仓相对链接不按站内链接校验
+        if len(rel.parts) == 1 and rel.name in ("README.md", "AGENTS.md"):
             continue
         if len(rel.parts) > 1 and rel.parts[0] not in SITE_DIRS:
             continue

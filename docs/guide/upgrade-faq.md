@@ -10,20 +10,25 @@
 > - 升级过程中遇到的**报错**（启动退出 / DB / Redis / 502 / 权限不生效等）见 [troubleshooting.md](troubleshooting.md)；
 > - 升级后文案不翻译、按钮消失、媒体 404 等「升级特有」条目收录在本文。
 >
-> **一句话前提**：升级前先跑 `python manage.py upgrade_check`（只读，退出码 0 = 可继续 / 1 = 需人工介入）。
-> 库不满足原地升级条件时，无论本文哪一条都不适用——按 [ops/upgrade-stock.md §五](../ops/upgrade-stock.md) 清库重建。
+> **一句话前提**：6.0.0 是大版本且不兼容旧表名 / 旧数据（[ADR-113](../adr/ADR-113-source-plugin-model-ownership.md)），
+> 4.x / 5.x 存量库升级到 6.0.0 统一按 [ops/upgrade-stock.md §五 + §七](../ops/upgrade-stock.md) 备份 →
+> 清库重建 + 回灌；`upgrade_check` 仍用于只读判定库链 / 结构状态，`legacy_align` 原地升级为 6.0.0
+> 之前版本历史口径。升级前先跑 `python manage.py upgrade_check`（只读，退出码 0 = 可继续 / 1 = 需人工介入）。
 
 ## 一、升级前
 
 ### 1. 我的库能直接 `migrate` 吗？
 
 - **口径**：以 `upgrade_check` 的结论为准（七种，见 [ops/upgrade-stock.md](../ops/upgrade-stock.md) §2.3 与
-  [ADR-103](../adr/ADR-103-migration-baseline-rebuild-and-upgrade-paths.md)）——
+  [ADR-103](../adr/ADR-103-migration-baseline-rebuild-and-upgrade-paths.md)、
+  [ADR-113](../adr/ADR-113-source-plugin-model-ownership.md)）——
   `up-to-date` / `needs-migrate` 可继续（标准升级：`migrate` → `post_upgrade`）；
-  `legacy-inplace-capable`（切分前 4.x 旧库，或 5.0.x 同名基线重写前的库）原地升级（§2 / §3）；
+  `legacy-inplace-capable`（切分前 4.x 旧库，或 5.0.x 同名基线重写前的库）在 6.0.0 起不作为存量库
+  升级通道，统一走清库重建 + 回灌（`legacy_align` 仅 6.0.0 之前版本历史口径，见 §2 / §3）；
   `legacy-chain-reconcilable` 仅作兼容保留（链名不对应任何已发布版本），按标准流程升级；
   `schema-drift`（缺表 / 缺列 / 列定义漂移）/ `legacy-chain`（旧版链路且无法自动对齐：未知 app /
-  阻断项）/ `legacy-chain-pre-split`（切分前旧库有阻断项）退出码 1，需人工介入（通常清库重建）。
+  阻断项）/ `legacy-chain-pre-split`（切分前旧库有阻断项）退出码 1，需人工介入（清库重建 + 回灌）。
+  仅全新空库或已处于当前迁移链的库可直接 `migrate` → `post_upgrade`。
 - **不要凭「库里有数据 / 之前升过」自行判断**：2026-10 经历过五轮清库重建式迁移整理（最近一轮把同名
   基线迁移**原地重写**），旧链库的迁移记录与当前代码链不再对应，直接 `migrate` 会造成状态错乱。
 - **账本认领不是升级步骤**：`upgrade_ledger` 自 2026-10-29 基线重建起对任何存量库都是 no-op，
@@ -34,7 +39,12 @@
 
 ### 2. 我的库是 5.0.0 ~ 5.0.2 建的，怎么升到下一版本？
 
-- **可原地升级（自 2026-12-05 起）**：最近一轮迁移整理把各业务 app 的 `0001_initial` / `0002_initial`
+- **6.0.0 升级口径**：6.0.0 不兼容旧表名 / 旧数据（`ldap` / `ops_monitor` / `datamask` 模型与表迁入
+  官方源码插件包，表名切换为 `ldap_ldapuserbinding` / `ops_monitor_monitor*` / `datamask_datamaskrule`，
+  ADR-113）。5.0.0 ~ 5.0.2（以及所有 4.x / 5.x）存量库升级到 6.0.0 请按
+  [ops/upgrade-stock.md §五 + §七](../ops/upgrade-stock.md) 备份 → 清库重建 + 回灌（回灌**不是无损迁移**，
+  搬运面见 §五）。
+- **6.0.0 之前版本的历史口径**：最近一轮迁移整理把各业务 app 的 `0001_initial` / `0002_initial`
   **按原文件名原地重写**（列定义与新增表 / 列都变了）。Django 按迁移名判定「已应用」，旧库里重写后的
   迁移永远不会执行——`migrate` 不报错，库却停在旧结构上。对齐器把可枚举的差异补齐：补列 / 补表、
   删旧列（`ai_aiknowledgechunk.embedding`）、删旧唯一约束、安全扩宽（`otp_secret_key` 64→256、
@@ -51,6 +61,9 @@
 
 ### 3. `upgrade_check` 说 `legacy-inplace-capable`，怎么做？
 
+- **6.0.0 升级口径**：即使 `upgrade_check` 判 `legacy-inplace-capable`，6.0.0 存量库升级也统一按
+  [ops/upgrade-stock.md §五 + §七](../ops/upgrade-stock.md) 备份 → 清库重建 + 回灌；以下 `legacy_align`
+  处置为 6.0.0 之前版本历史口径与工具说明。
 - **含义**：库是旧链结构——**四域切分之前**（表名仍是 `system_userinfo` 等）或 **5.0.x 同名基线
   重写之前**（表名已新、列定义停旧）——差异可以自动对齐，数据、主键、附件与二开表都保留。
 - **处置**：先备份 → 预演 `python manage.py legacy_align --tag <旧版本 tag>`（默认 dry-run）→ 确认后
@@ -97,7 +110,7 @@
 bash ops/db_backup.sh
 
 # 2) 先体检（拉新版本后）
-python manage.py upgrade_check          # 当前基线的库预期 needs-migrate（5.0.x 的库会被判 legacy-inplace-capable，见 §2）
+python manage.py upgrade_check          # 当前链路/全新空库预期 needs-migrate；4.x/5.x 旧库转清库重建 + 回灌（6.0.0 起 legacy-inplace-capable 也不再原地升级）
 
 # 3) 单实例迁移（生产 overlay 形态：一次性 migrate 服务）
 docker compose -f docker-compose.yml -f docker-compose.prod.yml build server
@@ -228,7 +241,7 @@ python manage.py upgrade_check          # 预期 up-to-date
 - **报「已存在」**：库不是当前链（或上次迁移中途失败）。按
   [ops/upgrade-stock.md](../ops/upgrade-stock.md) §五 / §七 的处置（`upgrade_check` 判定
   `legacy-chain-pre-split` / `legacy-chain` / `schema-drift` → 清库重建；`legacy-inplace-capable`
-  → 按 §2 / §3 原地对齐；`needs-migrate` → 查并发迁移实例）。
+  → 6.0.0 起按 §五 / §七 清库重建 + 回灌（§2 / §3 仅历史口径）；`needs-migrate` → 查并发迁移实例）。
 - **卡住**：多为 PG 锁等待（`select * from pg_stat_activity where wait_event is not null`）；杀掉挂起的 DDL 会话后重试。
 - **相关**：[ops/runbook.md §13](../ops/runbook.md)。
 

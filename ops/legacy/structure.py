@@ -125,32 +125,16 @@ def _atomic(connection: Any) -> Any:
 PREREQUISITE_CALLABLES = (
     "create_vector_extension",
     "_ensure_trgm_extension",
-    # 登录标识唯一索引的存量重复前置检查：只读校验，必须在 AddConstraint 前执行
-    "check_duplicate_logins",
 )
 
 #: 建表后、约束/索引补齐前执行的幂等数据迁移白名单。
-#: 默认空：多数数据迁移通过 ORM 查询默认连接，在「旧库别名」对齐场景下会命中
-#: 错误库；结构与账本对齐后由 post_upgrade 统一补齐（含下线权限点清理与风险
-#: 规则缺行合并）。登记到这里的迁移必须显式使用 ``schema_editor`` 的连接别名。
-DATA_CLEANUP_CALLABLES: tuple[str, ...] = (
-    # 全局风险重复行合并：唯一约束补齐前必须先去重（显式按 editor 连接查询）
-    "dedupe_global_risks",
-)
+#: 默认空：6.0 新基线不兼容旧数据，不再保留历史数据清理迁移；登记到这里的迁移
+#: 必须显式使用 ``schema_editor`` 的连接别名。
+DATA_CLEANUP_CALLABLES: tuple[str, ...] = ()
 
 #: 明确「跳过」的数据迁移登记（仅用于白名单守护：新增数据迁移必须在这里表态，
 #: 避免结构对齐路径静默漏执行或误执行）。
-DEFERRED_CALLABLES: tuple[str, ...] = (
-    "remove_dead_permission",
-    "seed_rules",
-    "seed_more_rules",
-    # 设置键迁移走 ORM/默认连接，旧库别名对齐时不执行；账本对齐后由 migrate/升级流程处理
-    "migrate_captcha_settings",
-    # AI 会话存量消息归集（同 ORM/默认连接口径）：对齐路径跳过，由 post_upgrade 归组补偿
-    "migrate_legacy_messages",
-    # inprocess 授权状态从生命周期事件回填（同 ORM/默认连接口径）：对齐路径跳过，常规 migrate 执行
-    "backfill_runtime_inprocess_opt_in",
-)
+DEFERRED_CALLABLES: tuple[str, ...] = ("seed_rules",)
 
 
 def _db_index_names(connection: Any) -> set[str]:
