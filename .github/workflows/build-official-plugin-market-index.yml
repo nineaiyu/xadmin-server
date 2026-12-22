@@ -1,0 +1,91 @@
+name: Build official plugin market index
+
+# 构建官方插件市场索引（签名 .xadminpkg + xadmin-plugin-index.json，默认输入官方示例 runtime 插件）。
+# 本 workflow 只上传 Actions artifact，不创建 Release、不打 tag、不发布到文档站；
+# 产物由人工同步到 xadmin-docs/public/plugins/ 并随文档站发布（见 docs/guide/plugin-market-publishing.md）。
+# 本地等价命令：
+#   python scripts/build_official_plugin_market_index.py --output-dir <dir> --sign-key <key> --force --json
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build official plugin market index
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout server
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+
+      - name: Install dependencies
+        run: uv sync --locked --no-install-package mysqlclient
+
+      - name: Write official market signing key
+        env:
+          XADMIN_OFFICIAL_MARKET_SIGNING_KEY: ${{ secrets.XADMIN_OFFICIAL_MARKET_SIGNING_KEY }}
+        run: |
+          if [ -z "$XADMIN_OFFICIAL_MARKET_SIGNING_KEY" ]; then
+            echo "::error::缺少 secret XADMIN_OFFICIAL_MARKET_SIGNING_KEY（官方市场签名私钥 PEM）" >&2
+            exit 1
+          fi
+          umask 077
+          printf '%s\n' "$XADMIN_OFFICIAL_MARKET_SIGNING_KEY" > "$RUNNER_TEMP/official-market.key"
+
+      - name: Build official plugin market index
+        run: |
+          set -o pipefail
+          uv run --no-sync python scripts/build_official_plugin_market_index.py \
+            --output-dir dist/official-plugin-market \
+            --sign-key "$RUNNER_TEMP/official-market.key" \
+            --force --json | tee dist/official-plugin-market.json
+
+      - name: Verify index and signed archives
+        # 复验索引与归档 sha256 / size / Ed25519 签名 keyId 一致，防构建脚本回归
+        run: |
+          uv run --no-sync python - <<'PY'
+          import hashlib
+          import json
+          from pathlib import Path
+
+          root = Path("dist/official-plugin-market")
+          index = json.loads((root / "xadmin-plugin-index.json").read_text(encoding="utf-8"))
+          assert index["schemaVersion"] == 1, index["schemaVersion"]
+          plugins = index["plugins"]
+          assert plugins, "index has no plugins"
+          versions = 0
+          for plugin in plugins:
+              for entry in plugin["versions"]:
+                  versions += 1
+                  name = str(entry["downloadUrl"]).rsplit("/", 1)[-1]
+                  archive = root / name
+                  assert archive.is_file(), archive
+                  data = archive.read_bytes()
+                  assert hashlib.sha256(data).hexdigest() == entry["sha256"], name
+                  assert len(data) == entry["size"], name
+                  signature = entry.get("signature") or {}
+                  assert signature.get("algorithm") == "ed25519", name
+                  assert signature.get("keyId") == "official-market", name
+          print(f"verified {len(plugins)} plugins / {versions} versions, signed by official-market")
+          PY
+
+      - name: Upload official plugin market index
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: official-plugin-market
+          path: |
+            dist/official-plugin-market/
+            dist/official-plugin-market.json
+          if-no-files-found: error
+          retention-days: 14

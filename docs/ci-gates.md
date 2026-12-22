@@ -84,6 +84,7 @@
 | `publish-kernel.yml` | 内核分发包发布：SBOM + 构建溯源 + 私有源上传 + 发布后干净 venv 核验（`verify-publish`）+ Release（`prerelease`；dry-run 默认） | workflow_dispatch |
 | `publish-pypi.yml` | PyPI 独立分发包统一发布：版本 / 专属 tag 门禁 + 构建验包 + SBOM / 构建溯源 + 上传到 PyPI 兼容索引（公网或自建）+ 发布后干净 venv 核验 + Release（`prerelease`；dry-run 默认） | workflow_dispatch / workflow_call |
 | `build-official-plugin-sources.yml` | 全部 10 个可选官方源码插件归档批量构建（`scripts/build_official_plugin_sources.py`，输出 `index.json` + 每包 `.sha256`，zip / tar.gz）；自检索引 / sha256 后只上传 Actions artifact，不创建 Release / tag、不上传包 | workflow_dispatch |
+| `build-official-plugin-market-index.yml` | 官方插件市场索引构建（`scripts/build_official_plugin_market_index.py`，签名 `.xadminpkg` + `xadmin-plugin-index.json`）；从 secret `XADMIN_OFFICIAL_MARKET_SIGNING_KEY` 取私钥并用可信公钥验签，复验摘要后只上传 Actions artifact，不创建 Release / tag、不发布文档站 | workflow_dispatch |
 | `plugin-compat-matrix.yml` | 多宿主版本静态兼容矩阵（`check_plugin_compat_matrix.py --host-versions`）：按多个宿主版本分别校验官方包 / 示例 / 模板清单与前端扩展清单的 `host` / `sdk` 区间；真实制品级矩阵待制品环境（`host_versions` 输入预留占位） | schedule（每日 UTC 18:00）+ workflow_dispatch |
 | `publish-sdk.yml` / `publish-cli.yml`（xadmin-client） | 前端分发包发布：`@xadmin-io/sdk` 与 `@xadmin-io/cli`（npm；默认 `dry_run=true`，真实发布需 `NPM_TOKEN` / `NODE_AUTH_TOKEN` 与包名归属） | workflow_dispatch |
 | `publish-xadmin-cli.yml` | 独立 CLI 分发入口包 `xadmin-cli` 发布：经 `publish-pypi.yml` 执行版本一致性校验 + `uv build` + wheel 内容校验 + CycloneDX SBOM + 发布后干净 venv 核验（默认 `dry_run=true`；真实上传需 `XADMIN_CLI_PUBLISH_URL` / `XADMIN_CLI_PUBLISH_TOKEN`） | workflow_dispatch |
