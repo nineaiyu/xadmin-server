@@ -3,9 +3,9 @@
 > 状态行：**2026-12-22 收口完成（dev，含源码插件与最小核心批次）**——6.0.0 代码与验证已在
 > `feature/plugin_architecture_20261216`（server / client / docs）与 `dev`（installer / web）
 > 完成并合并推送至 **dev**（server `4d85bc75` 起、后续 `99d6ef2c` / `17c286b4` / `69ce6cf9`；
-> client `d5849913a` 起、后续 `5060a219b` / `7aab508d5`；installer `410f054` → 收口 `0abdcd4`、
-> web `54f426f`、docs feature `c493008` → 收口 `bc3a808`；含基座镜像 workflow 的 Dockerfile
-> 回写提交，server / client dev 远端最新为 `81dca32d` / `91a205591`）；按用户指令
+> client `d5849913a` 起、后续 `5060a219b` / `7aab508d5`；installer `410f054` → 收口 `0abdcd4`
+> （随后 `bcf803a` 精简 AGENTS 行数）、web `54f426f`、docs feature `c493008` → 收口 `bc3a808`；
+> 含基座镜像 workflow 的 Dockerfile 回写提交 `81dca32d` / `91a205591`）；按用户指令
 > **未动 main、未打 `v6.0.0` tag、未执行任何发布动作**，正式发版待用户授权后按 §五 执行。
 > 本版为**大版本**：插件体系与模块化架构全量落地（统一清单、运行时框架、扩展点、权限与信任、
 > 官方包级摘除与独立版本化分发、统一归档与独立 CLI/SDK、自建 PyPI/npm 仓库发布链路），
@@ -26,7 +26,7 @@
 |------|------|------|
 | `xadmin-server` | `feature/plugin_architecture_20261216` → `dev` | 6.0.0 全套：统一包清单 `xadmin.json`（schemaVersion 2）与包/模块注册表、插件运行时框架（DI / 扩展点 / 沙箱 / 生命周期 / 热重载与持久 worker）、权限与信任（授权账本、严格模式、`.xadminpkg` 校验/签名/本地完整性）、统一归档与 `xadmin runtime` / `distro` CLI；官方 app 迁入 `packages/xadmin-*`；官方包级摘除（ADR-110，`PACKAGE_DISABLE` / `PACKAGE_PROFILE` 与 6 个可摘包）；官方包独立版本化与发布链路（ADR-111、`strip_disabled_packages.py` 镜像/Distro 硬剥离）；扩展点唯一化与 SDK 2 契约收口（移除 capability 兼容层、`HostState`/`RuntimeHostContract`/`LifecycleState`）；权限内核收敛与声明式权限码双轨、角色数据权限与字段只读分级；T54 open-platform 阶段 3 余项（3 个内核契约提供方切 `open_platform.contracts`）；自建 PyPI 仓库发布适配与 `verify-publish` 核验、`ops/registry/` 参考部署。**2026-12-22 追加**：最小核心源码导出 `scripts/export_minimal_source.py`（10 个可选官方包仅留 `xadmin.json` 存根、默认开发 DEBUG 配置）、`xadmin plugin install/list/remove`（目录 / zip / tar.gz / `file://` git、依赖闭包、冲突 `--force`、台账与回滚、`verify_minimal_source_install.py`）、`build_official_plugin_sources.py` 官方源码包批量归档 + 手动 Actions workflow（仅 artifact）、`ldap`/`ops_monitor`/`datamask` 模型/迁移/种子/admin 全量迁包（`LdapUserBinding`→`ldap_ldapuserbinding`、`Monitor`/`MonitorAlert`→`ops_monitor_monitor`/`ops_monitor_monitoralert`、`DataMaskRule`→`datamask_datamaskrule`，新增 `ops_monitor.contracts`/`datamask.contracts` 与摘包空实现），官方包清单 22 包 / 26 模块 |
 | `xadmin-client` | `feature/plugin_architecture_20261216` → `dev` | 插件管理页与运行时扩展加载器、SDK 自包含 bundle（SDK 2）、角色数据权限/字段只读/权限预览页面、`VITE_PACKAGE_DISABLE` 包级构建裁剪与模块清单、摘包态 E2E 与 `package-trim` CI、npm 自建 registry 支持（`XADMIN_NPM_REGISTRY_URL` / `XADMIN_NPM_PUBLISH_TOKEN`、provenance 策略、发布后核验 `verify-published-package.mjs`）、视觉/E2E 稳定性修复。**2026-12-22 追加**：官方前端统一迁至 `src/extensions/**` 并新增 `ldap`/`ops_monitor`/`datamask` 扩展（`src/modules/manifest.json` 22 包 / 26 模块）；扩展语言包按需懒加载（首屏 i18n 账本 55.6 KB、closure 533.6 KB）；新增 `check-core-extension-boundary.mjs` 核心禁止静态依赖扩展门禁；共享 API/类型下沉（`chat/sharedTypes`、`system/monitorShared`） |
-| `xadmin-installer` | `dev` | 包级 profile（`config package-profile`）、插件隔离档（`PLUGIN_ISOLATION=1/2` 与 Ubuntu userns 提示）、bwrap worker 隔离 compose 档、离线包生命周期（verify/install/upgrade/remove）与升级健康检查加固、compose `PYTHONPATH` 同步；收口 `0abdcd4` 移除 6.0 旧升级链并补大版本门禁 |
+| `xadmin-installer` | `dev` | 包级 profile（`config package-profile`）、插件隔离档（`PLUGIN_ISOLATION=1/2` 与 Ubuntu userns 提示）、bwrap worker 隔离 compose 档、离线包生命周期（verify/install/upgrade/remove）与升级健康检查加固、compose `PYTHONPATH` 同步；收口 `0abdcd4` 移除 6.0 旧升级链并补大版本门禁（随后 `bcf803a` 精简 AGENTS 行数） |
 | `xadmin-web` | `dev` | CSP 同步放行 `blob:` 与内联 importmap 哈希、health/robots 安全头修复、nginx 基础镜像升级 |
 | `xadmin-docs` | `feature/plugin_architecture_20261216` | 6.0.0 插件开发文档与 API 参考（后端/前端/CLI/沙箱/分发运维）、权限与模块裁剪文档同步、版本事实 `v6.0.0`；收口 `bc3a808` 将 6.0 升级文档改为清库重建口径并移除旧升级工具说明 |
 
@@ -126,7 +126,7 @@
   `seccomp/systempaths/apparmor=unconfined`，`PLUGIN_ISOLATION=2`）。
 - **全量 E2E 唯一失败已修复（测试侧）**：`captcha-risk` light 用例在 450ms 延迟入场淡入期间被 axe 采样到半透明文字（瞬态 color-contrast），动画终态对比度达标；测试改用公共 `scanBlockingViolations` 动画终态复扫，双浏览器隔离复跑 6 passed。CI 夜间全量矩阵在合并 `dev` 后继续复核。
 - **2026-12-22 源码插件 / 最小核心批次遗留边界**：最小核心真实安装闭环已在隔离临时库与临时树验证（`verify_minimal_source_install.py`），尚未在目标机容器环境运行；官方源码插件归档仅由 `build_official_plugin_sources.py` 与手动 Actions workflow 产出 artifact，未接自动发布；`ldap`/`ops_monitor`/`datamask` 表改名不兼容旧表名/旧数据，5.x 存量库目标机升级按 §三 重建 + 回灌验证（见上）。
-- **12-22 提交已推送，CI 结果待复核**：server dev 已含 `17c286b4` / `69ce6cf9`（远端最新 `81dca32d`，基座镜像 tag 回写），client dev 已含 `7aab508d5`（远端最新 `91a205591`，基座镜像 tag 回写），installer dev 已推送 `0abdcd4`（移除 6.0 旧升级链 + 大版本门禁），docs 分支 `feature/plugin_architecture_20261216` 已推送 `bc3a808`（6.0 升级文档改为清库重建口径）；本机 `gh` 未登录，CI 结果未核实、不表示已绿，待推送后复核。
+- **12-22 提交已推送，CI 结果待复核**：server dev 已含 `17c286b4` / `69ce6cf9`（含基座镜像 workflow 的 Dockerfile 回写提交 `81dca32d`），client dev 已含 `7aab508d5`（含基座镜像 workflow 的 Dockerfile 回写提交 `91a205591`），installer dev 已推送 `0abdcd4`（移除 6.0 旧升级链 + 大版本门禁；随后 `bcf803a` 精简 AGENTS 行数），docs 分支 `feature/plugin_architecture_20261216` 已推送 `bc3a808`（6.0 升级文档改为清库重建口径）；本机 `gh` 未登录，CI 结果未核实、不表示已绿，待推送后复核。
 
 ## 七、收口验收中发现并修复的问题（2026-12-21）
 
