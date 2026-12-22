@@ -293,6 +293,19 @@ def test_users_clean_only_keeps_command_scoped_accounts(db):
     assert UserInfo.all_objects.filter(username="demo_flow_lily").exists()
 
 
+def test_clean_removes_batch_users_before_demo_depts(db):
+    """批量演示用户挂在示例部门下时（UserInfo.dept PROTECT），卸载不得被外键拦截。"""
+    call_command("seed_demo_org")
+    call_command("seed_demo_users", count=4)
+    batch_users = UserInfo.objects.filter(username__regex=r"^demo_[0-9]+$")
+    assert batch_users.filter(dept__code__in=["demo_rd", "demo_fin"]).exists()
+
+    call_command("seed_demo_clean")
+
+    assert not UserInfo.all_objects.filter(username__regex=r"^demo_[0-9]+$").exists()
+    assert not DeptInfo.objects.filter(code__in=["demo_rd", "demo_fin"]).exists()
+
+
 def test_users_seed_revives_soft_deleted_batch_user(db):
     """回收站里的批量演示用户仍占 username 唯一约束：重跑要复活复用而不是重建。"""
     call_command("seed_demo_users", count=2)

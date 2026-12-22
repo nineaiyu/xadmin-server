@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 """一键卸载演示数据：清理 seed_demo_* 生成的全部数据，并回滚对内置种子的改写。
 
-执行顺序（先业务数据、后组织与用户，避免外键拦截）：
+执行顺序（先业务数据、再批量用户、后组织，避免外键拦截）：
 
 1. ``seed_demo_extras --clean-only``   岗位/标签打标/AI 会话/导出记录
    （须最先执行：打标清理依赖演示文件等对象仍存在）；
@@ -11,8 +11,9 @@
 4. ``seed_demo_content --clean-only``  通知/聊天/知识库/文件/委托/Webhook/应用；
 5. ``seed_demo_leave --clean-only``    演示请假单与关联流程实例；
 6. ``seed_demo_flows --clean-only``    演示流程实例/轻量审批单/表单提交；
-7. ``seed_demo_org --clean-only``      示例组织/角色/四层权限/场景模板；
-8. ``seed_demo_users --clean-only``    批量演示用户（demo_数字 前缀，硬删）；
+7. ``seed_demo_users --clean-only``    批量演示用户（demo_数字 前缀，硬删；须先于组织清理：
+   批量用户的 dept 落在 demo_rd/demo_fin，UserInfo.dept 为 PROTECT）；
+8. ``seed_demo_org --clean-only``      示例组织/角色/四层权限/场景模板；
 9. 回滚流程节点审批人改写（恢复 approval/seeds/approvalflownode.json 种子值）与
    演示版本快照（remark="演示审批人配置"，version 回落到现存快照）；
 10. 回滚「演示部门」负责人（恢复 deptinfo 种子值）；
@@ -62,15 +63,16 @@ class Command(BaseCommand):
         parser.add_argument("--keep-users", action="store_true", help="保留演示用户（默认一并清理）")
 
     def handle(self, *args: Any, **options: Any) -> None:
-        # 1) 各命令自清理（顺序 = 业务数据 → 组织 → 用户，避免外键拦截）
+        # 1) 各命令自清理（顺序 = 业务数据 → 批量用户 → 组织，避免外键拦截）
         call_command("seed_demo_extras", clean_only=True)
         call_command("seed_demo_admin", clean_only=True)
         call_command("seed_demo_book", clean_only=True)
         call_command("seed_demo_content", clean_only=True)
         call_command("seed_demo_leave", clean_only=True)
         call_command("seed_demo_flows", clean_only=True)
-        call_command("seed_demo_org", clean_only=True)
+        # 批量用户须先于 seed_demo_org 清理：demo_rd/demo_fin 部门被 UserInfo.dept PROTECT
         call_command("seed_demo_users", clean_only=True)
+        call_command("seed_demo_org", clean_only=True)
 
         # 2) 回滚对内置种子的改写
         self._restore_builtin_flow_nodes()
