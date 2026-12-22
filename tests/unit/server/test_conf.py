@@ -73,13 +73,6 @@ class TestConfigGet:
         # dict 语义变更：未配置键返回 None 而非 KeyError
         assert Config()["NOT_EXIST_KEY"] is None
 
-    def test_old_config_map_fallback(self, monkeypatch):
-        monkeypatch.delenv("OLD_KEY", raising=False)
-        config = Config()
-        config.old_config_map = {"NEW_KEY": "OLD_KEY"}
-        config["OLD_KEY"] = "legacy"
-        assert config.get("NEW_KEY") == "legacy"
-
 
 class TestConvertType:
     @pytest.fixture

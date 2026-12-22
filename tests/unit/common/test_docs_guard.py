@@ -323,8 +323,8 @@ class TestDocsSiteLinksLogic:
     def test_server_path_reference_is_checked(self, tmp_path):
         server = tmp_path / "server_root"
         (server / "ops").mkdir(parents=True)
-        (server / "ops" / "legacy_export.py").write_text("", encoding="utf-8")
-        self._seed(tmp_path, "guide/a.md", "见 `ops/legacy_export.py` 与 `ops/gone.py`。\n")
+        (server / "ops" / "init_data.py").write_text("", encoding="utf-8")
+        self._seed(tmp_path, "guide/a.md", "见 `ops/init_data.py` 与 `ops/gone.py`。\n")
         violations = check_docs_site_links.collect_violations(
             docs_root=tmp_path,
             dist_root=tmp_path / "dist",

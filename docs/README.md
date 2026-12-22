@@ -51,7 +51,7 @@
 | **插件前端 SDK API 参考** | [guide/plugin-api-reference-frontend.md](guide/plugin-api-reference-frontend.md)：`@xadmin-io/sdk` 全量导出清单与独立包构建（`xadmin-client/packages/xadmin-sdk`、`pnpm build:sdk` / `check:sdk` / 自包含 `build:sdk:bundle`）；`build-sdk-types.mjs` 生成自包含 `dist-bundle/index.d.ts`（仅 import `vue` 类型）与 `pnpm verify:sdk:package` 发布包校验；runtime 扩展清单协议、加载 / 热重载 / 卸载 / 只读查询、错误码 `XADM-EXT-001~009`、代次取消与外部 `options.signal` 取消（AbortController / `raceWithCancellation` / 不堵塞队列）；runtime 词条默认 5000ms 超时与 `replaceRuntimeExtensionLocales` / `unregisterRuntimeExtensionLocales`；动态扩展点与扩展贡献；宿主接入与导入边界 |
 | **插件框架已知限制与能力边界** | [guide/plugin-limitations-and-roadmap.md](guide/plugin-limitations-and-roadmap.md)：能力边界与客观限制（进程内沙箱不可强杀线程 / `subprocess` 持久 worker 无宿主注册面 / 快照范围与上限 / 隔离导入动态导入残余 / watcher 轮询与多进程状态文件 / 前端取消与词条边界 / 配置 Schema 仅后端 / `xadmin-cli` 与 `@xadmin-io/sdk` 分发边界 / 信任模型与 9 个 `stable` 标准点 / runtime JSON 存储与种子边界） |
 | **插件专项验证、待办与复跑命令** | [guide/plugin-verification-and-roadmap.md](guide/plugin-verification-and-roadmap.md)：专项实机验证结论（签名 `.xadminpkg` 与生产默认 `signed-only` 策略矩阵 / `restore_db` / HTTPS / 5.1.0→5.1.1 升级与已发布 web 镜像差距）、未复测项与覆盖空白、待决策项优先级与复跑命令、40 KB 文档预算维护约定 |
-| **插件远程实机与跨主机多节点验证** | [guide/plugin-verification-remote.md](guide/plugin-verification-remote.md)：2026-12-19~20 Tailscale 双 Linux 节点跨主机多节点（制品/版本收敛/租约/出箱）、干净 Linux 离线安装/升级与签名包/`purge`/`upgrade_check`、bwrap 与 Ubuntu AppArmor userns 前提、watcher 多进程/24h 天级浸泡/长时与 gunicorn ASGI 多 worker、SDK/CLI 干净消费 |
+| **插件远程实机与跨主机多节点验证** | [guide/plugin-verification-remote.md](guide/plugin-verification-remote.md)：2026-12-19~20 Tailscale 双 Linux 节点跨主机多节点（制品/版本收敛/租约/出箱）、干净 Linux 离线安装/升级与签名包/`purge`、bwrap 与 Ubuntu AppArmor userns 前提、watcher 多进程/24h 天级浸泡/长时与 gunicorn ASGI 多 worker、SDK/CLI 干净消费 |
 | 认证扩展 | [architecture/auth-flows.md](architecture/auth-flows.md)（登录 / 注册 / 找回密码全链路、签发与处置两大收口、防枚举口径）、[architecture/mfa.md](architecture/mfa.md)（MFA / 412 协议）、[architecture/oauth-login.md](architecture/oauth-login.md)（第三方登录 / IM 扫码） |
 | 目录同步 | [architecture/ldap-readiness.md](architecture/ldap-readiness.md)、[architecture/scim.md](architecture/scim.md)、[architecture/scim-idp-readiness.md](architecture/scim-idp-readiness.md) |
 | 通知渠道 | [architecture/notification-channels.md](architecture/notification-channels.md)（新增渠道 = 新增一个文件） |
@@ -72,8 +72,8 @@
 | 文档 | 内容 |
 |------|------|
 | [ops/deployment.md](ops/deployment.md) | **部署与运维手册（概览）**：本地开发 + 常见问题排查；子页 [deployment-docker.md](ops/deployment-docker.md)（容器 / Celery 队列 / 备份恢复与容量 / 可观测 / 国产化）、[deployment-upgrade.md](ops/deployment-upgrade.md)（升级回滚）、[deployment-csp.md](ops/deployment-csp.md)（安全响应头 CSP）、[config-reference.md](ops/config-reference.md)（配置速查表） |
-| [ops/upgrade-stock.md](ops/upgrade-stock.md) | 存量库升级通道：升级前体检（`upgrade_check` 七种结论与退出码）/ 6.0.0 起 4.x / 5.x 存量库统一清库重建 + 回灌（`legacy_align` 仅历史口径）/ 数据损失面 |
-| [ops/upgrade-4x-to-5x.md](ops/upgrade-4x-to-5x.md) | **4.x → 5.x 存量升级操作手册（历史页）**：切分前旧库原地升级（`legacy-inplace-capable`）+ 清库重建与 `legacy_export` / `legacy_import` 回灌兜底（判定 / 逐步命令 / 验收清单 / 回滚 / 实测记录 / 搬运范围） |
+| [ops/upgrade-stock.md](ops/upgrade-stock.md) | 存量库升级策略：6.0.0 起 4.x / 5.x 存量库统一备份 → 清库重建 + 数据回灌；旧原地升级工具已移除 |
+| [ops/upgrade-4x-to-5x.md](ops/upgrade-4x-to-5x.md) | **升级历史说明（历史页）**：5.0 / 4.x 旧版升级口径已归档；6.0.0 不兼容旧表名 / 旧数据，统一见 `ops/upgrade-stock.md` |
 | [ops/upgrade-5.0.md](ops/upgrade-5.0.md) | **4.x → 5.0 升级指南（历史页）**：迁移链合并说明 / 账本认领（已退居兼容 no-op）/ 三步升级（安装器 · compose · 源码）/ 验证与回滚 / FAQ；当前口径以 [upgrade-stock.md](ops/upgrade-stock.md) 为准 |
 | [ops/runbook.md](ops/runbook.md) | 故障处置（常见故障 → 处置步骤） |
 | [ops/captcha-risk-runbook.md](ops/captcha-risk-runbook.md) | **验证码风险分级运行手册**：`off/shadow/enforce` 切换顺序与硬前置、观测指标与告警、误拦/票据失效/音频/PoW/Redis/Celery 故障处置、回退与升级注意 |

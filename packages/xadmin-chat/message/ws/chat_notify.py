@@ -15,11 +15,12 @@ from typing import Any
 from channels.db import database_sync_to_async
 from django.utils.translation import gettext_lazy as _
 
+from common.core.ws.presence import async_push_message
 from common.utils import get_logger
 from message import chat as chat_service
 from message.models import ChatRoom
 
-from .utils import async_push_message, get_chat_user_group_name
+from .utils import get_chat_user_group_name
 
 logger = get_logger(__name__)
 

@@ -121,7 +121,6 @@ def _diagnose_schema(
 ) -> dict[str, Any]:
     package_id = manifest.id
     known = known_package_config_keys(manifest)
-    aliased_storage = {entry.storage_key for entry in schema.entries if entry.is_dotted_key and entry.config_key}
     package: dict[str, Any] = {
         "package_id": package_id,
         "name": manifest.name,
@@ -129,7 +128,6 @@ def _diagnose_schema(
         "entries": [],
         "mappings": [],
         "new_keys": [],
-        "legacy_without_alias": [],
     }
     for entry in schema.entries:
         package["entries"].append(_entry_view(entry))
@@ -189,8 +187,6 @@ def _diagnose_schema(
                 {"key": entry.dotted_key, "configKey": entry.key, "storageKey": entry.storage_key}
             )
             continue
-        if entry.storage_key not in aliased_storage:
-            package["legacy_without_alias"].append(entry.key)
     return package
 
 
@@ -200,8 +196,7 @@ def diagnose_setting_key_mappings(
     """只读诊断配置键命名映射（新键 ``<package>.<module>.<key>`` ↔ 存量扁平键）。
 
     ``configKey`` 指向的存量别名必须已在包 ``config_keys`` / 内核 settings 契约登记；
-    同一存储键不得跨条目或跨包复用。未登记 ``configKey`` 的点分键视为新增键；
-    存量扁平键若暂无点分别名会列入 ``legacy_without_alias``（仅供迁移规划，不阻断）。
+    同一存储键不得跨条目或跨包复用。未登记 ``configKey`` 的点分键视为新增键。
     """
     packages: list[dict[str, Any]] = []
     conflicts: list[dict[str, Any]] = []
@@ -225,7 +220,6 @@ def diagnose_setting_key_mappings(
                     "entries": [],
                     "mappings": [],
                     "new_keys": [],
-                    "legacy_without_alias": [],
                 }
             )
             continue
@@ -234,16 +228,10 @@ def diagnose_setting_key_mappings(
         {"package": package["package_id"], **mapping} for package in packages for mapping in package["mappings"]
     ]
     new_keys = [{"package": package["package_id"], **item} for package in packages for item in package["new_keys"]]
-    legacy_without_alias = [
-        {"package": package["package_id"], "key": key}
-        for package in packages
-        for key in package["legacy_without_alias"]
-    ]
     return {
         "ok": not conflicts,
         "packages": packages,
         "mappings": mappings,
         "new_keys": new_keys,
-        "legacy_without_alias": legacy_without_alias,
         "conflicts": conflicts,
     }

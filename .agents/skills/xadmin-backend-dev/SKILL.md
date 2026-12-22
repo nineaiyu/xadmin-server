@@ -40,7 +40,7 @@ description: xadmin 后端开发工作流（xadmin-server）：新增列表页/�
 | 缺陷修复/静默失效 | `ai-dev-playbook.md` §六；`dev-pitfalls.md`；`guide/troubleshooting.md` | 先复现再分诊：缩到单测/单接口/单请求，判断代码/数据/环境/负载；一次只改一个变量，保留失败现场 |
 | 重构/拆分/性能优化 | `ai-dev-playbook.md` §七；`architecture/framework-cookbook.md`；`architecture/cache.md`；`metrics.md` | 行为不变先立证（特征测试/响应形状/基准数据）；N+1 先测量后修；行数超限按域拆分，不登记基线 |
 | 依赖/运行时升级 | `ai-dev-playbook.md` §八；`ci-gates.md`；`ops/release-checklist.md`；`plans/触发制任务清单-长期.md` §四 | 时间窗纪律，条件未到不立项；`uv` / `pnpm` 锁文件是唯一入口，不手改锁文件、不混无关升级 |
-| 存量库升级/迁移兼容 | `ops/upgrade-stock.md`；`guide/upgrade-faq.md` | 先 `manage.py upgrade_check`，按结论与退出码分流；不按版本号自行判断，不跳过预检、不手工 `migrate` |
+| 存量库升级/迁移兼容 | `ops/upgrade-stock.md`；`guide/upgrade-faq.md` | 按版本区间判定库状态：全新空库 / 6.0 当前迁移链走标准 `migrate` + `post_upgrade`；4.x / 5.x 旧库 6.0 不兼容旧表名/旧数据，走 `upgrade-stock.md` §三「备份 → 清库重建 → 按需回灌」；旧 `upgrade_check` 已移除 |
 | 上线前自检 | `xadmin-server/AGENTS.md` §二；`guide/troubleshooting.md` | `python manage.py doctor`；种子/权限/模块种子缺口以命令输出为准 |
 
 ## 四、施工顺序（契约 → 后端 → 前端 → 权限/种子 → 测试，不跳层）

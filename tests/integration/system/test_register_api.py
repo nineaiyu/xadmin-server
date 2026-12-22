@@ -37,6 +37,7 @@ def _manual_verify(target, code="654321"):
             "form_type": "username",
             "query_key": "username",
             "extra": {},
+            "scene": "register",
         },
     )
     return token, code

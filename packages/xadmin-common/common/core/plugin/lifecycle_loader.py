@@ -224,13 +224,6 @@ def unload_plugin_module(module_name: str) -> int:
     return removed
 
 
-def restore_plugin_module(module: types.ModuleType) -> None:
-    """把保留在内存中的旧版本模块重新放回 ``sys.modules``（兼容保留；回滚已改用源码快照重建）。"""
-    name = getattr(module, "__name__", "")
-    if isinstance(name, str) and name:
-        sys.modules[name] = module
-
-
 def get_callback(module: types.ModuleType | None, name: str) -> Callable[..., Any] | None:
     """取模块导出的回调函数（不存在或不可调用返回 ``None``）。"""
     if module is None:

@@ -197,7 +197,7 @@ class TestConnect:
     def test_ping_keeps_chat_groups_without_online_index(self, ws_layer, superuser):
         """聊天连接心跳只续期聊天组：不写入在线索引（在线列表不重复计数）。"""
 
-        from message.ws.utils import get_online_info
+        from common.core.ws.presence import get_online_info
 
         async def scenario():
             consumer, captured, __ = _make_consumer(ws_layer, superuser)

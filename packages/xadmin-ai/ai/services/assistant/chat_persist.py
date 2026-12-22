@@ -1,6 +1,6 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
-"""AI 助手对话落库层：消息写入、会话活跃刷新与存量消息归组。
+"""AI 助手对话落库层：消息写入与会话活跃刷新。
 
 落库收口在本模块：各视图只调 ``persist_message``；截断 / JSON 安全化 / 入口归一
 复用 ``chat_payload``（本模块只向下依赖它，不反向被其依赖）。
@@ -69,36 +69,3 @@ def _touch_conversation(conversation: Any, role: str, content: str) -> None:
         conversation.save(update_fields=updates)
     except Exception:  # noqa: BLE001 会话元数据属附加能力
         logger.warning("touch AI conversation failed. pk:%s", getattr(conversation, "pk", None), exc_info=True)
-
-
-def backfill_legacy_conversations() -> int:
-    """把无会话归属的存量消息按 ``(creator, feature)`` 归入自动创建的「历史对话」。
-
-    多会话上线前的消息没有 ``conversation``：常规 ``migrate`` 由迁移里的数据操作归组，
-    而存量库结构对齐（``legacy_align``）只对齐结构与账本、不执行迁移数据操作，因此
-    升级收尾（``post_upgrade``）需要这一步补偿。幂等：无孤儿消息时不建会话。
-    返回本次归组的消息条数。
-    """
-    from django.db.models import Count
-
-    from ai.models.ai import AiChatMessage, AiConversation
-
-    groups = (
-        AiChatMessage.objects.filter(conversation__isnull=True, creator__isnull=False)
-        .values("creator_id", "feature")
-        .annotate(total=Count("id"))
-    )
-    grouped = 0
-    for group in groups:
-        conversation = AiConversation.objects.create(
-            creator_id=group["creator_id"],
-            modifier_id=group["creator_id"],
-            feature=group["feature"],
-            title="历史对话",
-        )
-        grouped += AiChatMessage.objects.filter(
-            creator_id=group["creator_id"],
-            feature=group["feature"],
-            conversation__isnull=True,
-        ).update(conversation=conversation)
-    return grouped

@@ -163,35 +163,24 @@ def seed_monitor_scene():
 def _generator_seed_files(root):
     """从生成器产物里挑出菜单/菜单元数据种子文件（按清单顺序，meta 先于 menu）。
 
-    清单（``<app>/seeds/manifest.json``）是权威：应用级种子分层后规范文件名为
-    ``menumeta.json`` / ``menu.json``，早期生成器写过 ``menumeta_<model>.json`` /
-    ``menu_<model>.json``——两种命名都要能发现，否则场景种子会静默不装载
-    （表现为二开样板页整页空白）。
+    清单（``<app>/seeds/manifest.json``）是权威：规范文件名为
+    ``menumeta.json`` / ``menu.json``。清单缺失或未命中返回空列表。
     """
 
     import json
 
     manifests = sorted(root.glob("*/seeds/manifest.json"))
-    if manifests:
-        manifest = manifests[0]
-        data = json.loads(manifest.read_text(encoding="utf-8"))
-        entries = [
-            entry
-            for entry in data.get("files", [])
-            if isinstance(entry, dict) and entry.get("model") in ("system.menumeta", "system.menu")
-        ]
-        entries.sort(key=lambda entry: (entry.get("order", 900), entry.get("name", "")))
-        found = [path for path in (manifest.parent / str(entry["name"]) for entry in entries) if path.is_file()]
-        if found:
-            return found
-
-    # 兼容旧布局：按模型拆分的 menu_<model>.json / menumeta_<model>.json
-    # （「menumeta」也以 menu 开头，必须显式分档排序，否则菜单先装会因 meta 外键失败）
-    legacy = [path for path in root.glob("*/seeds/*.json") if path.name != "manifest.json"]
-    return sorted(
-        (path for path in legacy if path.name.startswith(("menumeta", "menu"))),
-        key=lambda path: (0 if path.name.startswith("menumeta") else 1, path.name),
-    )
+    if not manifests:
+        return []
+    manifest = manifests[0]
+    data = json.loads(manifest.read_text(encoding="utf-8"))
+    entries = [
+        entry
+        for entry in data.get("files", [])
+        if isinstance(entry, dict) and entry.get("model") in ("system.menumeta", "system.menu")
+    ]
+    entries.sort(key=lambda entry: (entry.get("order", 900), entry.get("name", "")))
+    return [path for path in (manifest.parent / str(entry["name"]) for entry in entries) if path.is_file()]
 
 
 def seed_demo_book_scene():
@@ -203,7 +192,7 @@ def seed_demo_book_scene():
     - demo 已在测试 settings 的 ``XADMIN_APPS`` 内，API 与路由真实可用；
     - 失败只打印跳过（种子脚本的健壮性优先，用例侧断言会暴露缺失）。
 
-    产物发现见 :func:`_generator_seed_files`（读清单，兼容旧命名）。
+    产物发现见 :func:`_generator_seed_files`（读清单）。
     """
 
     import io

@@ -17,9 +17,7 @@ action 上，DRF dispatch 在权限校验之后执行 handler，装饰器因此�
 前端分流审批必须同时看 HTTP 412 与 ``type=approval_required``，不能只凭 code。
 
 本包按职责拆分（constants / approved_actions / payload / approvers / notify /
-lifecycle / queries / periodic），对外 API 由本文件统一再导出。路径沿革：
-``system.utils.approval`` → ``approval.utils.approval`` → 本包
-（旧路径 ``approval.utils.approval`` 保留包级兼容 shim）。
+lifecycle / queries / periodic），对外 API 由本文件统一再导出。新代码一律引用本包。
 """
 
 from .approved_actions import ON_APPROVED_HANDLERS, register_on_approved, run_on_approved, snapshot_payload

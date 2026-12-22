@@ -26,7 +26,6 @@ __all__ = [
     "Menu",  # noqa: F822
     "ModeTypeAbstract",  # noqa: F822
     "ModelLabelField",  # noqa: F822
-    "PRE_SPLIT_TABLES",  # noqa: F822
     "PermissionPreviewAction",  # noqa: F822
     "PostPreviewAction",  # noqa: F822
     "RolePreviewAction",  # noqa: F822
@@ -75,7 +74,6 @@ _LAZY_EXPORTS = {
     "model_field_known": "system.services.modelfield",
     "module_impact": "system.services.module_impact",
     "read_model_rows": "system.services.seeding",
-    "PRE_SPLIT_TABLES": "system.services.migration_ledger",
 }
 
 
@@ -90,7 +88,6 @@ if TYPE_CHECKING:
     from system.services import get_dict_items as get_dict_items  # noqa: F401
     from system.services import list_dict_types as list_dict_types  # noqa: F401
     from system.services.credential_rotate import issue_system_config_secret as issue_system_config_secret  # noqa: F401
-    from system.services.migration_ledger import PRE_SPLIT_TABLES as PRE_SPLIT_TABLES  # noqa: F401
     from system.services.modelfield import model_field_known as model_field_known  # noqa: F401
     from system.services.modelset import AnnotateUserCountMixin as AnnotateUserCountMixin  # noqa: F401
     from system.services.modelset import ChangeRolePermissionAction as ChangeRolePermissionAction  # noqa: F401

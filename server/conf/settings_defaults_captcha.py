@@ -55,7 +55,6 @@ CAPTCHA_CONFIG = {
     "CAPTCHA_IMAGE_SIZE": (120, 40),  # 设置 captcha 图片大小
     "CAPTCHA_CHALLENGE_FUNCT": "captcha.helpers.math_challenge",
     "CAPTCHA_LENGTH": 4,  # 字符个数,仅针对随机字符串生效
-    "CAPTCHA_TIMEOUT": 5,  # 遗留键（仅 config.yml 兼容保留）：挑战有效期统一由 CAPTCHA_CHALLENGE_TTL 控制
     "CAPTCHA_FONT_SIZE": 26,
     "CAPTCHA_BACKGROUND_COLOR": "#ffffff",
     "CAPTCHA_FOREGROUND_COLOR": "#001100",

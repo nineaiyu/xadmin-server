@@ -70,9 +70,6 @@ class AESCipherV3:
     - 数据密钥 = HKDF-SHA256(master=SECRET_KEY, salt=每次随机, info="xadmin-field-encryption")，
       与 JWT 签名/前端传输加密（``AESCipherV2`` 的 PBKDF2 域）密钥隔离，互不派生；
     - AES-256-GCM 同时提供机密性与完整性：密文篡改/错误密钥在解密时抛异常。
-
-    向后兼容：``decrypt`` 对无 ``v3:`` 前缀的旧 CBC 密文回退旧实现解析，
-    存量数据无需迁移（下次写入自动升级为 v3 格式）。
     """
 
     PREFIX = "v3:"
@@ -88,13 +85,6 @@ class AESCipherV3:
         不记录生成密钥，解密时按「当前 → 历史」逐个尝试）。"""
         self.key = key.encode("utf-8") if isinstance(key, str) else key
         self.legacy_masters = tuple(m.encode("utf-8") if isinstance(m, str) else m for m in legacy_masters)
-        # v1（CBC）密文不记录生成密钥：按「当前 → 历史」逐个尝试，与 v3 同口径。
-        # 历史实现固定用当前主密钥构造，FIELD_ENCRYPTION_KEY 分离后 4.x 遗留密文
-        # 会被错钥解成空串（padding 碰巧合法）或直接抛异常
-        self._legacy_ciphers = [
-            AESCipher(master.decode("utf-8") if isinstance(master, bytes) else master)
-            for master in (self.key, *self.legacy_masters)
-        ]
 
     def _derive_key(self, salt: bytes, master: bytes | None = None) -> bytes:
         derived = HKDF(
@@ -120,20 +110,7 @@ class AESCipherV3:
     def decrypt(self, enc: str | bytes) -> str:
         text = enc.decode("utf-8", "ignore") if isinstance(enc, bytes) else enc
         if not text.startswith(self.PREFIX):
-            # 旧格式（v1 CBC）回落：存量密文继续可读；错钥可能「成功」解出空串，
-            # 因此空结果继续尝试下一个历史主密钥，全部失败才按旧行为返回空值
-            legacy_error: Exception | None = None
-            for legacy in self._legacy_ciphers:
-                try:
-                    plain = legacy.decrypt(enc)
-                except Exception as exc:  # noqa: BLE001 错钥/畸形密文：尝试下一个主密钥
-                    legacy_error = exc
-                    continue
-                if plain:
-                    return plain
-            if legacy_error is not None:
-                raise legacy_error
-            return ""
+            raise ValueError("invalid field ciphertext: missing v3 prefix")
         data = base64.b64decode(text[len(self.PREFIX) :])
         salt = data[: self.SALT_LENGTH]
         nonce = data[self.SALT_LENGTH : self.SALT_LENGTH + self.NONCE_LENGTH]
@@ -158,15 +135,13 @@ def _cached_signer(primary: str, legacy: tuple[str, ...]) -> AESCipherV3:
 
 
 def get_signer() -> AESCipherV3:
-    """字段级加解密器：写路径统一 v3（HKDF + AES-GCM），读路径兼容旧 v1 密文。
+    """字段级加解密器：HKDF + AES-256-GCM，支持主密钥轮换读旧。
 
     主密钥分离（3.4）：``FIELD_ENCRYPTION_KEY`` 显式配置后作为字段加密主密钥
     （与 JWT 签名 / Django 会话的 SECRET_KEY 解耦，可独立轮换）；
     轮换时把旧 SECRET_KEY（或旧 FIELD_ENCRYPTION_KEY）保留在
     ``FIELD_ENCRYPTION_LEGACY_KEYS`` 中即可读出存量密文（写新读旧，逐项试钥）。
-    未配置时维持旧行为（主密钥 = SECRET_KEY）。改动密钥需重启进程。
-
-    结果按密钥材料缓存：字段读写是高频热路径，不能每行重建 HKDF/CBC 派生器。
+    未配置时主密钥 = SECRET_KEY。改动密钥需重启进程。
     """
     encryption_key = kernel_setting("FIELD_ENCRYPTION_KEY")
     secret_key = kernel_required_setting("SECRET_KEY")

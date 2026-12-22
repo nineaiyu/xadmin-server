@@ -3,7 +3,6 @@
 
 import importlib.metadata
 import json
-import logging
 from types import SimpleNamespace
 
 import pytest
@@ -524,45 +523,6 @@ class TestDiscoverPackageRecords:
         assert len(records) == 1
         assert records[0].entry == "acme_app"
 
-    def test_v1_manifest_is_not_discovered_and_warns(self, tmp_path, monkeypatch, settings, caplog):
-        settings.XADMIN_APPS = []
-        app_dir = tmp_path / "v1_app"
-        app_dir.mkdir()
-        plugin_payload = {
-            "id": "v1_plugin",
-            "name": "V1 Plugin",
-            "version": "0.1.0",
-            "apps": ["v1_app"],
-            "modules": ["v1_module"],
-        }
-        (app_dir / "plugin.json").write_text(json.dumps(plugin_payload), encoding="utf-8")
-        _patch_app_configs(monkeypatch, _app_config("v1_app", app_dir))
-        _patch_entry_points(monkeypatch)
-
-        with caplog.at_level(logging.WARNING, logger="xadmin.common.core.package.registry"):
-            assert discover_package_records() == []
-
-        notices = [record for record in caplog.records if "XADM-PKG-LEGACY-V1" in record.getMessage()]
-        assert len(notices) == 1
-        assert "migrate-plugin" in notices[0].getMessage()
-        assert "plugin.json" in notices[0].getMessage()
-        assert getattr(notices[0], "code", "") == "XADM-PKG-LEGACY-V1"
-        assert "migrate-plugin" in getattr(notices[0], "migrate_command", "")
-
-    def test_v1_entry_point_warns_with_migrate_command(self, tmp_path, monkeypatch, settings, caplog):
-        settings.XADMIN_APPS = []
-        app_dir = tmp_path / "v1_entry"
-        app_dir.mkdir()
-        plugin = app_dir / "plugin.json"
-        plugin.write_text(json.dumps({"id": "v1_entry", "name": "V1", "version": "0.1.0"}), encoding="utf-8")
-        _patch_app_configs(monkeypatch)
-        _patch_entry_points(monkeypatch, package_points=[("v1_provider", lambda: str(plugin))])
-
-        with caplog.at_level(logging.WARNING, logger="xadmin.common.core.package.registry"):
-            assert discover_package_records() == []
-
-        assert any("XADM-PKG-LEGACY-V1" in record.getMessage() for record in caplog.records)
-
     def test_apps_without_v2_manifest_are_skipped(self, tmp_path, monkeypatch, settings):
         settings.XADMIN_APPS = []
         identity_dir = tmp_path / "identity"
@@ -575,23 +535,6 @@ class TestDiscoverPackageRecords:
         _patch_entry_points(monkeypatch)
 
         assert discover_package_records() == []
-
-    def test_v2_manifest_wins_over_same_dir_v1_plugin(self, tmp_path, monkeypatch, settings):
-        settings.XADMIN_APPS = []
-        app_dir = tmp_path / "identity"
-        _write_manifest(app_dir, {**BASE_MANIFEST, "id": "identity", "backend": {"apps": ["identity"]}})
-        (app_dir / "plugin.json").write_text(
-            json.dumps({"id": "Identity", "name": "Identity", "version": "0.1.0", "apps": ["identity"]}),
-            encoding="utf-8",
-        )
-        _patch_app_configs(monkeypatch, _app_config("identity", app_dir))
-        _patch_entry_points(monkeypatch)
-
-        records = discover_package_records()
-
-        assert len(records) == 1
-        assert records[0].source == "xadmin.json"
-        assert records[0].manifest.id == "identity"
 
     def test_xadmin_apps_without_v2_manifest_produces_no_records(self, monkeypatch, settings):
         settings.XADMIN_APPS = ["ghost_app"]

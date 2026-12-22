@@ -64,7 +64,7 @@ python manage.py xadmin package create my-notes --with-demo-model
 
 模板的信任模型（宿主源码 Django app / runtime 插件 / 两者）、启用命令与是否需重启见 `xadmin package create --help` 与生成的 `README.md` 首段对照表；清单 `permissions` / `sandbox` 只约束 runtime `plugin.py` 通道。
 
-**存量 app / v1 清单接入**：已有 Django app 可 `xadmin package adopt <app_label|目录> [--output <xadmin.json>] [--force] [--id/--name/--version]` 生成 v2 清单草案（默认只预览，不访问 DB）；旧 v1 清单用 `xadmin package migrate-plugin <清单|目录> [--output ...] [--force]` 映射 v2（缺失 `host`/`sdk`/`apps` 补默认并告警、未知字段记 `diff: dropped`、原文件只读），再用 `xadmin package validate <输出> --deep` 校验。
+**存量 Django app 接入**：已有 Django app 可 `xadmin package adopt <app_label|目录> [--output <xadmin.json>] [--force] [--id/--name/--version]` 生成 v2 清单草案（默认只预览，不访问 DB），再用 `xadmin package validate <输出> --deep` 校验。6.0 只发现 v2 `xadmin.json`（`schemaVersion: 2`），v1 旧清单 不再读取也不提供迁移命令。
 
 **`fullstack-runtime` 独立前端产物链**：
 

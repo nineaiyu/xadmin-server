@@ -279,7 +279,7 @@ class TestHighRiskApproval:
 
 
 class TestMultiDrafts:
-    """多动作草稿串联：parse_draft 新契约（actions 数组）+ 旧契约兼容。"""
+    """多动作草稿串联：actions 数组契约。"""
 
     def _make_stream(self, monkeypatch, text):
         def fake_stream(self, messages, **kwargs):
@@ -301,7 +301,7 @@ class TestMultiDrafts:
         done = frames[-1][1]
         assert done["kind"] == "draft"
         assert len(done["drafts"]) == 1
-        assert done["draft"]["action"] == "monitor.overview"
+        assert done["drafts"][0]["action"] == "monitor.overview"
 
     def test_multiple_drafts_chained(self, actor_client, ai_action_settings, actor, monkeypatch, menu_factory):
         """两步串联：查监控 + 查告警事件，一次产出两张确认卡片。"""
@@ -325,7 +325,6 @@ class TestMultiDrafts:
         done = frames[-1][1]
         assert done["kind"] == "draft"
         assert [item["action"] for item in done["drafts"]] == [action_monitor_overview, action_monitor_events]
-        assert done["draft"]["action"] == action_monitor_overview  # draft 恒为首个（旧渲染兜底）
 
     def test_over_limit_rejected(self, actor_client, ai_action_settings, actor, monkeypatch, menu_factory):
         grant_perms(actor.roles.first(), menu_factory, MONITOR_PERMS)
@@ -355,8 +354,8 @@ class TestMultiDrafts:
         frames = _parse_sse_frames(response)
         assert frames[-1][0] == "error"
 
-    def test_legacy_single_object_contract(self, actor_client, ai_action_settings, actor, monkeypatch, menu_factory):
-        """旧契约（单动作对象）继续可用（兼容既有桩/E2E/二开脚本）。"""
+    def test_single_object_contract_rejected(self, actor_client, ai_action_settings, actor, monkeypatch, menu_factory):
+        """单动作对象不是契约形态：须输出 actions 数组或澄清 message。"""
         grant_perms(actor.roles.first(), menu_factory, MONITOR_PERMS)
         self._make_stream(
             monkeypatch,
@@ -364,10 +363,7 @@ class TestMultiDrafts:
         )
         response = actor_client.post(self.INTERPRET_URL, {"message": "看监控"}, format="json")
         frames = _parse_sse_frames(response)
-        done = frames[-1][1]
-        assert done["kind"] == "draft"
-        assert done["draft"]["action"] == "monitor.overview"
-        assert done["drafts"][0]["action"] == "monitor.overview"
+        assert frames[-1][0] == "error"
 
 
 def _parse_sse_frames(response):

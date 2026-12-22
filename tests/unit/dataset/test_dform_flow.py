@@ -18,6 +18,7 @@ from approval.models.approval import (
     ApprovalRequest,
 )
 from approval.services.approval import approve_request
+from approval.services.approval.approved_actions import seal_payload
 from approval.services.approval_flow.definition import rollback_flow
 from dataset.models.dform import DynamicForm, DynamicFormSubmission
 from dataset.utils.dform_flow import (
@@ -196,7 +197,7 @@ def test_approve_request_auto_completes_submission(applicant, approver):
         method="POST",
         path="/api/dataset/dynamic-form-submissions",
         params={},
-        payload={"form": str(plain.pk), "data": {"amount": 120, "reason": "出差"}},
+        payload=seal_payload({"form": str(plain.pk), "data": {"amount": 120, "reason": "出差"}}),
         creator=applicant,
     )
     ok, detail = approve_request(approval, approver)
@@ -244,7 +245,7 @@ def test_auto_complete_failure_does_not_break_approval(applicant, approver):
         method="POST",
         path="/api/dataset/dynamic-form-submissions",
         params={},
-        payload={"form": str(plain.pk), "data": {}},
+        payload=seal_payload({"form": str(plain.pk), "data": {}}),
         creator=applicant,
     )
     ok, _ = approve_request(approval, approver)

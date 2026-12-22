@@ -1,8 +1,8 @@
 # -*- coding:utf-8 -*-
 """代码生成器 GUI 端点守护测试（适配层 devtools/services/codegen/gui.py）。
 
-覆盖：模型清单过滤（仓库内 / 非抽象）、字段计划回显、字段选择收敛
-（include/exclude 与未知字段拒绝）、产物预览（不落盘）、zip 下载。
+覆盖：模型清单过滤（仓库内 / 非抽象）、字段计划回显、字段覆盖收敛、
+产物预览（不落盘）、zip 下载。
 """
 
 import ast
@@ -83,33 +83,6 @@ class TestPreview:
         assert any(path.startswith("xadmin-client/src/views/demo/") for path in paths)
         assert any(path == "NEXT_STEPS.md" for path in paths)
         assert watched.read_text(encoding="utf-8") == "untouched"
-
-    def test_exclude_fields_shrinks_serializer_and_table(self, superuser):
-        base = _post(superuser, "preview", {"model": "demo.Book"}).data["data"]
-        base_serializer = next(row for row in base if row["label"] == "序列化器")
-        assert '"name"' in base_serializer["content"]
-
-        trimmed = _post(superuser, "preview", {"model": "demo.Book", "exclude_fields": ["name"]}).data["data"]
-        trimmed_serializer = next(row for row in trimmed if row["label"] == "序列化器")
-        assert '"name"' not in trimmed_serializer["content"]
-        assert '"price"' in trimmed_serializer["content"]
-
-    def test_include_fields_whitelists(self, superuser):
-        response = _post(superuser, "preview", {"model": "demo.Book", "include_fields": ["name"]}).data["data"]
-        serializer = next(row for row in response if row["label"] == "序列化器")
-        assert '"name"' in serializer["content"]
-        # 未选中的字段不出现在序列化器 fields 面
-        assert '"isbn"' not in serializer["content"]
-
-    def test_unknown_field_rejected(self, superuser):
-        response = _post(superuser, "preview", {"model": "demo.Book", "exclude_fields": ["not_a_field"]})
-        assert response.data["code"] == 1001
-        assert "not_a_field" in response.data["detail"]
-
-    def test_pk_cannot_be_excluded(self, superuser):
-        response = _post(superuser, "preview", {"model": "demo.Book", "exclude_fields": ["pk"]}).data["data"]
-        serializer = next(row for row in response if row["label"] == "序列化器")
-        assert '"pk"' in serializer["content"]
 
 
 def _serializer(artifacts):

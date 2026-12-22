@@ -33,7 +33,7 @@
 | `Meta.tabs` | `TabsColumn("分组名", ["字段", ...])` 表单分栏 |
 | action 级序列化器 | ViewSet 类属性 `{action}_serializer_class`（如 `list_serializer_class`） |
 
-常用字段形态（均在 `packages/xadmin-common/common/core/fields.py`；`system/serializers/fields.py` 仅为兼容别名）：
+常用字段形态（均在 `packages/xadmin-common/common/core/fields.py`）：
 
 | 字段 | 元数据 `input_type` | 用途 |
 |---|---|---|
@@ -162,7 +162,7 @@ RequestMiddleware（request_id + 当前请求上下文）
 → ApiLoggingMiddleware（操作日志，异步落库）
 ```
 
-- 常用上下文：`server/utils.py`（`get_current_request` / `set_current_request`，当前请求与当前用户）；异步任务构造请求用 `packages/xadmin-common/common/core/task_request.py::build_task_request`。
+- 常用上下文：`packages/xadmin-common/common/local.py`（`get_current_request` / `set_current_request`，当前请求与当前用户；DB 表前缀信号见 `packages/xadmin-common/common/core/db/prefix.py`）；异步任务构造请求用 `packages/xadmin-common/common/core/task_request.py::build_task_request`。
   `bind_view_task_context` 负责六个契约（视图请求/action/kwargs/format_kwarg/thread-local/字段权限），
   其中字段权限经 `IsAuthenticated.has_permission` 同源装载——新增任务链必须复用它，
   不要手工拼 `request.fields`。

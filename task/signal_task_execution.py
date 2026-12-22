@@ -28,9 +28,9 @@ from django.core.cache import cache
 from django.utils import timezone
 from django_celery_beat.models import PeriodicTask, PeriodicTasks
 
+from common.local import get_current_request
 from common.utils import get_logger
 from server.celery import app
-from server.utils import get_current_request
 from task.models.task import PeriodicTaskOwner, TaskExecution
 
 logger = get_logger(__name__)

@@ -94,7 +94,7 @@ def with_statement_timeout[**P, R](func: Callable[P, R]) -> Callable[P, R]:
 
 def _request_context() -> Any:
     """当前线程请求（HTTP / WS 有值，celery 定时报表为 None）：仅用于原文通道豁免判定。"""
-    from server.utils import get_current_request
+    from common.local import get_current_request
 
     return get_current_request()
 

@@ -17,9 +17,9 @@ from common.core import permission_version
 from common.core.permission import get_user_permission, get_user_permission_menus
 from common.core.permission_field import bundle_cache_key, get_user_field_queryset_for_menus
 from common.core.request_memo import clear_request_memo, request_memo
+from common.local import set_current_request
 from identity.models import UserInfo
 from identity.signal_handler import batch_invalid_cache
-from server.utils import set_current_request
 from system.models import FieldPermission, ModelLabelField
 
 pytestmark = pytest.mark.django_db

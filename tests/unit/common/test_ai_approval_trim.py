@@ -107,15 +107,6 @@ class TestAiDetached:
         assert "AI 包已摘除" in command.stdout.getvalue()
         assert command._passed == 1 and command._failures == 0
 
-    def test_post_upgrade_skips_legacy_backfill(self):
-        from system.management.commands.post_upgrade import Command
-
-        command = Command()
-        command.stdout = io.StringIO()
-        with override_settings(PACKAGE_DISABLE=["ai"]):
-            command._backfill_legacy_conversations()
-        assert "AI 包已摘除" in command.stdout.getvalue()
-
 
 class TestApprovalDetached:
     def test_approval_required_runs_view_directly(self):
@@ -207,14 +198,6 @@ class TestApprovalDetached:
         assert "approval_flow" in resolution.package_disabled
         assert "ai" in resolution.cascaded
         assert "dform" in resolution.cascaded
-
-    def test_migrate_api_prefixes_skips_approval_rules(self):
-        from django.core.management import call_command
-
-        output = io.StringIO()
-        with override_settings(PACKAGE_DISABLE=["approval"]):
-            call_command("migrate_api_prefixes", "--apply", stdout=output)
-        assert "API 前缀平移完成" in output.getvalue()
 
 
 class TestDefaultAssembly:

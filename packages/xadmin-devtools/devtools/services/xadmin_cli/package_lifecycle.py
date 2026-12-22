@@ -11,7 +11,7 @@
 - ``remove``：按 package id 或 app label 定位已安装包，读取配置计算 ``XADMIN_APPS`` 中待移除项；
   ``--dry-run`` 只输出计划；非 dry-run 要求 ``--confirm <package_id>`` 精确匹配（否则
   ``XADM-PKG-407``），写回配置时仅移除匹配项并保留其它配置；不删除任何数据/模型/文件，
-  并在持久化插件目录写入墓碑登记供 ``purge`` / ``upgrade_check`` 定位已卸载包。
+  并在持久化插件目录写入墓碑登记供 ``purge`` 定位已卸载包。
 """
 
 from __future__ import annotations

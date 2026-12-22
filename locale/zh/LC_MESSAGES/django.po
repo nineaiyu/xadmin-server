@@ -732,14 +732,14 @@ msgid ""
 "{...}, \"summary\": \"<one line>\"}]}. Never invent values the user did not "
 "provide; resolve relative dates with the current date {today}. If the "
 "request is not executable or is missing required parameters, output "
-"{\"action\": null, \"message\": \"<a short clarifying question>\"}."
+"{\"actions\": null, \"message\": \"<a short clarifying question>\"}."
 msgstr ""
 "把用户的请求转换为本系统的动作草稿，按执行顺序最多 {max} 个动作（单动作也可"
 "以）。动作 key 必须与目录完全一致（原样复制，不可拆分或改写），参数只使用目录"
 "中描述的字段。只输出一个 JSON 对象：{\"actions\": [{\"action\": \"key\", "
 "\"params\": {...}, \"summary\": \"...\"}]}。不得编造用户未提供的取值；相对日"
-"期以当前日期 {today} 换算。若请求不可执行或缺少必填参数，输出 {\"message\": "
-"\"...\"}。"
+"期以当前日期 {today} 换算。若请求不可执行或缺少必填参数，输出 {\"actions\": null, "
+"\"message\": \"...\"}。"
 
 # AI 统一工具层（动作注册表扩容 / MCP 端点 / 多步串联）
 #: ai/services/actions/ai_actions.py:200
@@ -10765,13 +10765,6 @@ msgstr "水印生效页面无效：%(value)s；每项必须是以 / 开头的路
 msgid "Invalid watermark color: %(value)s; use hex like #909399 or rgba(...)"
 msgstr "水印文字颜色无效：%(value)s；请使用十六进制（如 #909399）或 rgba(...)"
 
-#: settings/serializers/contract.py:89 settings/serializers/contract.py:103
-msgid ""
-"Settings serializer _change_fields has been renamed to change_fields "
-"(explicit contract); the alias will be removed in the next major version"
-msgstr ""
-"settings 序列化器 _change_fields 已更名为 change_fields（显式契约），别名将在"
-"下个大版本移除"
 
 #: settings/serializers/email.py:17
 msgid "Enable Email Service (Email)"

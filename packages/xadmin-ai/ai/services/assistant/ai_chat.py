@@ -33,7 +33,7 @@ from ai.services.assistant.chat_conversation import (
 )
 
 # 不在 ``__all__`` 里的成员同样按旧路径再导出：既有调用面（含测试对
-# ``coerce_int_pk`` / ``backfill_legacy_conversations`` 的导入）保持不变；
+# ``coerce_int_pk`` 等名字的导入）保持不变；
 # 冗余别名是 PEP 484 的显式再导出写法，isort 会逐条排列。
 from ai.services.assistant.chat_payload import (
     MAX_CONTENT_STORED as MAX_CONTENT_STORED,
@@ -62,9 +62,6 @@ from ai.services.assistant.chat_payload import (
 )
 from ai.services.assistant.chat_persist import (
     _touch_conversation as _touch_conversation,
-)
-from ai.services.assistant.chat_persist import (
-    backfill_legacy_conversations as backfill_legacy_conversations,
 )
 from ai.services.assistant.chat_persist import (
     persist_message,

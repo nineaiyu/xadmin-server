@@ -92,7 +92,7 @@ def stub_llm(monkeypatch):
 
 
 def draft_answer(action, params, summary="一句话摘要"):
-    return json.dumps({"action": action, "params": params, "summary": summary}, ensure_ascii=False)
+    return json.dumps({"actions": [{"action": action, "params": params, "summary": summary}]}, ensure_ascii=False)
 
 
 def grant_perms(role, menu_factory, perms):
@@ -281,7 +281,7 @@ class TestLeaveAction:
         assert response.data["code"] == 1000
         payload = response.data["data"]["message"]
         assert payload["extra"]["mode"] == "action"
-        draft = payload["extra"]["action_draft"]
+        draft = payload["extra"]["action_drafts"][0]
         assert draft["action"] == "leave.submit"
         assert draft["params"]["start_date"] == "2031-05-11"
         assert draft["requires_approval"] is False
@@ -289,12 +289,12 @@ class TestLeaveAction:
         assert ChatMessage.objects.filter(extra__mode="action").count() == 1
 
     def test_draft_clarifies_when_not_executable(self, action_client, ai_action_settings, stub_llm):
-        stub_llm["install"](json.dumps({"action": None, "message": "请问请哪种假期类型？"}, ensure_ascii=False))
+        stub_llm["install"](json.dumps({"actions": None, "message": "请问请哪种假期类型？"}, ensure_ascii=False))
         response = action_client.post(CHAT_URL, {"content": "/do 我想请假"}, format="json")
         assert response.data["code"] == 1000
         payload = response.data["data"]["message"]
         assert payload["extra"].get("mode") == "chat"
-        assert "action_draft" not in payload["extra"]
+        assert "action_drafts" not in payload["extra"]
 
     def test_draft_rejects_unknown_action(self, action_client, ai_action_settings, stub_llm):
         stub_llm["install"](draft_answer("user.destroy_all", {}))
@@ -568,7 +568,7 @@ class TestNoticeAction:
         stub_llm["install"](draft_answer("notice.publish", NOTICE_PARAMS))
         response = auth_client.post(CHAT_URL, {"content": "/do 发个全体公告，内容是大家好"}, format="json")
         assert response.data["code"] == 1000, response.data
-        draft = response.data["data"]["message"]["extra"]["action_draft"]
+        draft = response.data["data"]["message"]["extra"]["action_drafts"][0]
         assert draft["action"] == "notice.publish"
         assert draft["params"]["title"] == NOTICE_PARAMS["title"]
 
@@ -762,7 +762,7 @@ class TestActionInterpretStream:
         """浏览器 fetch（Accept: text/event-stream）不得 406（流式动作须登记 SSE 渲染器）。"""
 
         def fake_stream(self, messages, **kwargs):
-            yield {"type": "content", "text": '{"action": null, "message": "ok"}'}
+            yield {"type": "content", "text": '{"actions": null, "message": "ok"}'}
 
         monkeypatch.setattr("integrations.sdk.ai.chat.ChatCompletionsClient.chat_stream", fake_stream)
         response = action_client.post(
@@ -784,18 +784,18 @@ class TestActionInterpretStream:
         assert [event for event, __ in frames] == ["meta", "reasoning", "delta", "done"]
         done = frames[-1][1]
         assert done["kind"] == "draft"
-        assert done["draft"]["action"] == "user.search"
+        assert done["drafts"][0]["action"] == "user.search"
         assert done["message"]["role"] == "assistant"
         assert done["message"]["reasoning"] == "分析请求"
         rows = list(AiChatMessage.objects.all().order_by("id"))
         assert [row.role for row in rows] == ["user", "assistant"]
-        assert rows[1].extra["action_draft"]["action"] == "user.search"
+        assert rows[1].extra["action_drafts"][0]["action"] == "user.search"
 
     def test_clarification_message(self, ai_action_settings, action_client, monkeypatch):
         def fake_stream(self, messages, **kwargs):
             yield {
                 "type": "content",
-                "text": json.dumps({"action": None, "message": "请说明要查谁"}, ensure_ascii=False),
+                "text": json.dumps({"actions": None, "message": "请说明要查谁"}, ensure_ascii=False),
             }
 
         monkeypatch.setattr("integrations.sdk.ai.chat.ChatCompletionsClient.chat_stream", fake_stream)

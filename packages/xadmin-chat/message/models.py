@@ -153,7 +153,7 @@ class ChatMessage(DbBaseModel):
     client_msg_id = models.CharField(_("Client message id"), max_length=64, blank=True, default="")
     is_recalled = models.BooleanField(_("Recalled"), default=False)
     recalled_time = models.DateTimeField(_("Recalled time"), null=True, blank=True)
-    # 结构化附加信息：AI 回复的引用来源（extra.sources）/ 动作草稿（extra.action_draft）/
+    # 结构化附加信息：AI 回复的引用来源（extra.sources）/ 动作草稿（extra.action_drafts）/
     # 表情回应表（extra.reactions = {emoji: [user_pk, ...]}，见 message.chat.toggle_reaction）
     extra = models.JSONField(_("Extra"), default=dict, blank=True)
     # 附件（图片 / 音视频 / 文件消息）：外键引用上传件，兼作「附件是否仍被业务使用」的引用依据

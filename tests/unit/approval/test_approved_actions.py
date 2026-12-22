@@ -8,6 +8,7 @@ from approval.services.approval.approved_actions import (
     ON_APPROVED_HANDLERS,
     register_on_approved,
     run_on_approved,
+    seal_payload,
 )
 from identity.models import UserInfo
 
@@ -25,7 +26,7 @@ def approval(superuser):
         path=PATH,
         creator=superuser,
         params={},
-        payload={"value": 1},
+        payload=seal_payload({"value": 1}),
     )
 
 

@@ -246,20 +246,19 @@ def key_id_from_path(path: Path) -> str:
     return name
 
 
-def encode_signature_envelope(signature: bytes, key_id: str | None) -> bytes:
-    """把 Ed25519 裸签名封装为带 ``keyId`` 的 JSON（``signature.ed25519`` 新格式）."""
+def encode_signature_envelope(signature: bytes, key_id: str) -> bytes:
+    """把 Ed25519 裸签名封装为带 ``keyId`` 的 JSON（``signature.ed25519`` 格式）."""
 
     payload: dict[str, str] = {
         "algorithm": "ed25519",
+        "keyId": key_id,
         "signature": base64.b64encode(signature).decode("ascii"),
     }
-    if key_id:
-        payload["keyId"] = key_id
     return (json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")) + "\n").encode("utf-8")
 
 
-def decode_signature_payload(raw: bytes) -> tuple[bytes, str | None]:
-    """解码 ``signature.ed25519``：新格式 JSON 封装返回 ``(签名, keyId)``；旧裸 base64 兼容返回 ``(签名, None)``."""
+def decode_signature_payload(raw: bytes) -> tuple[bytes, str]:
+    """解码 ``signature.ed25519``：只接受带 ``keyId`` 的 JSON 封装."""
 
     try:
         text = raw.decode("utf-8").strip()
@@ -267,36 +266,32 @@ def decode_signature_payload(raw: bytes) -> tuple[bytes, str | None]:
         raise ArchiveKeyError(f"签名内容不是合法 UTF-8：{exc}") from exc
     if not text:
         raise ArchiveKeyError("签名内容为空")
-    if text.startswith("{"):
-        try:
-            data = json.loads(text)
-        except ValueError as exc:
-            raise ArchiveKeyError(f"签名封装 JSON 解析失败：{exc}") from exc
-        if not isinstance(data, dict) or data.get("algorithm") != "ed25519":
-            raise ArchiveKeyError("签名封装非法：algorithm 必须为 ed25519")
-        key_id_raw = data.get("keyId")
-        key_id = key_id_raw.strip() if isinstance(key_id_raw, str) and key_id_raw.strip() else None
-        value = data.get("signature")
-        if not isinstance(value, str) or not value:
-            raise ArchiveKeyError("签名封装缺少 signature 字段")
-        try:
-            signature = base64.b64decode(value, validate=True)
-        except (ValueError, binascii.Error) as exc:
-            raise ArchiveKeyError(f"签名封装 base64 解析失败：{exc}") from exc
-        if not signature:
-            raise ArchiveKeyError("签名内容为空")
-        return signature, key_id
+    if not text.startswith("{"):
+        raise ArchiveKeyError("签名必须为 JSON 封装（algorithm/signature/keyId）")
     try:
-        signature = base64.b64decode(text, validate=True)
+        data = json.loads(text)
+    except ValueError as exc:
+        raise ArchiveKeyError(f"签名封装 JSON 解析失败：{exc}") from exc
+    if not isinstance(data, dict) or data.get("algorithm") != "ed25519":
+        raise ArchiveKeyError("签名封装非法：algorithm 必须为 ed25519")
+    key_id_raw = data.get("keyId")
+    key_id = key_id_raw.strip() if isinstance(key_id_raw, str) else ""
+    if not key_id:
+        raise ArchiveKeyError("签名封装缺少 keyId 字段")
+    value = data.get("signature")
+    if not isinstance(value, str) or not value:
+        raise ArchiveKeyError("签名封装缺少 signature 字段")
+    try:
+        signature = base64.b64decode(value, validate=True)
     except (ValueError, binascii.Error) as exc:
-        raise ArchiveKeyError(f"签名 base64 解析失败：{exc}") from exc
+        raise ArchiveKeyError(f"签名封装 base64 解析失败：{exc}") from exc
     if not signature:
         raise ArchiveKeyError("签名内容为空")
-    return signature, None
+    return signature, key_id
 
 
 def decode_signature(raw: bytes) -> bytes:
-    """解码 ``signature.ed25519`` 为原始签名字节（兼容旧裸 base64 与新 JSON 封装）."""
+    """解码 ``signature.ed25519`` 为原始签名字节."""
 
     signature, _key_id = decode_signature_payload(raw)
     return signature
@@ -334,10 +329,9 @@ def verify_signature(
     archive: str = "",
     package: str = "",
 ) -> tuple[bool, Problem | None, str | None]:
-    """校验归档签名：``key_path`` 优先，否则按封装 ``keyId`` 命中可信公钥（旧裸签名兼容遍历）.
+    """校验归档签名：``key_path`` 优先，否则按封装 ``keyId`` 命中可信公钥.
 
-    返回 ``(ok, problem, signer_key_id)``；``signer_key_id`` 为签名封装里的 ``keyId``，
-    旧裸签名（无 ``keyId``）返回 ``None``。
+    返回 ``(ok, problem, signer_key_id)``；``signer_key_id`` 为签名封装里的 ``keyId``。
     """
 
     try:
@@ -360,34 +354,18 @@ def verify_signature(
             package=package,
             path=archive,
         ) + (None,)
-    if signer_key_id:
-        matched_key = keys.get(signer_key_id)
-        if matched_key is None:
-            return _problem_403(
-                f"Ed25519 签名校验失败：可信公钥目录中没有 keyId={signer_key_id} 对应的公钥"
-                f"（可用：{', '.join(sorted(keys))}）",
-                package=package,
-                path=archive,
-            ) + (None,)
-        ok, problem = _verify_with_key(
-            matched_key, raw_signature, checksums, package=package, path=archive, key_id=signer_key_id
-        )
-        return ok, problem, signer_key_id if ok else None
-    matched_key_id: str | None = None
-    for key_id in sorted(keys):
-        ok, _problem = _verify_with_key(
-            keys[key_id], raw_signature, checksums, package=package, path=archive, key_id=key_id
-        )
-        if ok:
-            matched_key_id = key_id
-            break
-    if matched_key_id is not None:
-        return True, None, None
-    return _problem_403(
-        "Ed25519 签名校验失败：可信公钥目录中没有匹配的公钥（keyId=" + ", ".join(sorted(keys)) + "）",
-        package=package,
-        path=archive,
-    ) + (None,)
+    matched_key = keys.get(signer_key_id)
+    if matched_key is None:
+        return _problem_403(
+            f"Ed25519 签名校验失败：可信公钥目录中没有 keyId={signer_key_id} 对应的公钥"
+            f"（可用：{', '.join(sorted(keys))}）",
+            package=package,
+            path=archive,
+        ) + (None,)
+    ok, problem = _verify_with_key(
+        matched_key, raw_signature, checksums, package=package, path=archive, key_id=signer_key_id
+    )
+    return ok, problem, signer_key_id if ok else None
 
 
 def verify_archive_with_trust(

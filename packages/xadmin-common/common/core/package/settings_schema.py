@@ -482,17 +482,3 @@ def validate_manifest_settings_schema(manifest: PackageManifest) -> list[Problem
                 )
             )
     return problems
-
-
-_RUNTIME_EXPORTS = frozenset(
-    {"coerce_setting_value", "get_package_setting", "mask_setting_value", "validate_setting_value"}
-)
-
-
-def __getattr__(name: str) -> Any:
-    """兼容从本模块直接导入运行期辅助函数（实现已按行数门禁拆至 settings_runtime）。"""
-    if name in _RUNTIME_EXPORTS:
-        from . import settings_runtime
-
-        return getattr(settings_runtime, name)
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

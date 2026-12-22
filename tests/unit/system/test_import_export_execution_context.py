@@ -23,7 +23,7 @@ import pytest
 from django.http import QueryDict
 
 from common.core.task_request import bind_view_task_context, build_task_request
-from server.utils import get_current_request
+from common.local import get_current_request
 from system.models.dict import DataDict
 from system.views.admin.dict import DataDictViewSet
 from task.models.export import ExportRecord

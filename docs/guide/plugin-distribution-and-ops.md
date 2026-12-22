@@ -124,7 +124,7 @@
 | 能力 | 现状 | 本地命令 / 位置 |
 | --- | --- | --- |
 | 统一 CLI | `xadmin`（`xadmin-cli` 分发名，`packages/xadmin-cli/`）；文件类命令零宿主可用 | `uv run python manage.py xadmin ...` / `xadmin ...` |
-| 脚手架 | `package create --template fullstack\|fullstack-runtime\|backend\|adapter\|widget`、`adopt`、`migrate-plugin`、`generate_crud --plugin` | 模板默认 `sandbox.mode="subprocess"`；`XADMIN_PACKAGE_TRUSTED_INPROCESS=1` 生成 inprocess |
+| 脚手架 | `package create --template fullstack\|fullstack-runtime\|backend\|adapter\|widget`、`adopt`、`generate_crud --plugin` | 模板默认 `sandbox.mode="subprocess"`；`XADMIN_PACKAGE_TRUSTED_INPROCESS=1` 生成 inprocess |
 | 前端工具 | `@xadmin-io/cli`（`xadmin-ext`）已独立；宿主 `pnpm build:runtime-extension` 兼容转发 | `xadmin-client/packages/xadmin-cli/` |
 | 前端 SDK | `@xadmin-io/sdk` 默认入口与 `./bundle` 别名均为自包含 `dist-bundle` + 自包含类型（`dist/` 为宿主内旧产物）；发布脚本 `pnpm publish:sdk`（默认 dry-run） | `xadmin-client/packages/xadmin-sdk/` |
 | 兼容矩阵 | `scripts/check_plugin_compat_matrix.py`（官方包 / 示例 / 模板清单与前端扩展清单；`--json`；`--host-versions 6.0.0` 多宿主静态矩阵）；`scripts/run_plugin_host_matrix.py`（容器安装级矩阵：安装 / 授权 / 启用 / health / verify / 不兼容拒绝） | 单宿主线接入 `lint.yml`；多宿主静态矩阵 `plugin-compat-matrix.yml`（夜间 + 手动，见 [ci-gates.md](../ci-gates.md)） |
@@ -261,9 +261,9 @@
   `scripts/images/*.zst`（545 MB）；`./xadmin.sh install < /dev/null` 离线加载成功，全容器 healthy、
   `/api/common/api/health` 全 true；`/web/health/` 返回单 `Content-Type: application/json` 与完整安全头；
   Ed25519 签名包 `verify`（正确公钥通过 / 错误公钥与未签名 `XADM-PKG-403`）、`package install --key`
-  → `package remove` → `purge`（备份 + 审计）→ `upgrade_check` 无阻断游离记录；生产默认 `signed-only`
-  拒绝未签名、显式 `allow-unsigned` 与 `--key` 均通过；`upgrade v6.0.0` 与
-  `INPLACE_ALIGN=1 ./xadmin.sh upgrade v6.0.0 < /dev/null` 均 `EXIT=0`、数据保留、回滚指引含本次备份路径
+  → `package remove` → `purge`（备份 + 审计）→ `post_upgrade` + 健康检查；生产默认 `signed-only`
+   拒绝未签名、显式 `allow-unsigned` 与 `--key` 均通过；`upgrade v6.0.0` 与
+   `UPGRADE_UNATTENDED=1 ./xadmin.sh upgrade v6.0.0 < /dev/null` 均 `EXIT=0`、数据保留、回滚指引含本次备份路径
   （主确认在显式无人值守开关下跳过，默认仍为 `n`）。
 - **bwrap / userns 前提**：`--privileged --user 0` 容器内 `verify_worker_bwrap_linux.py` **7/7 PASS**；
   Ubuntu 24.04 宿主机 `kernel.apparmor_restrict_unprivileged_userns=1` 使非特权 `uid=1001` 的 bwrap /

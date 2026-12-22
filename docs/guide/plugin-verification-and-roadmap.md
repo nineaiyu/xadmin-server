@@ -14,7 +14,7 @@
 > runtime 扩展 CLI / 上传门户 / 前端管理抽屉、配置 Schema 设置页、安装器健康重试、subprocess 声明式事件与 `xadmin_host`、
 > `xadmin dev up`/`--isolated-db`/`--container`/`dev clean`、`runtime.seeds` / `clear-storage`、报表渠道动态标签、watcher 规模 /
 > 真实流量实测、SDK 发布预演与离线端到端、本轮安全加固；新增：统一 `.xadminpkg` 前后端装配（`--frontend-dir` / `frontend/`）、
-> `package adopt` / `migrate-plugin`、独立 `@xadmin-io/cli`（`xadmin-ext`）、`fullstack-runtime` 模板、敏感扩展点 host opt-in、
+> `package adopt`、独立 `@xadmin-io/cli`（`xadmin-ext`）、`fullstack-runtime` 模板、敏感扩展点 host opt-in、
 > `XADMIN_PLUGIN_WORKER_WRAPPER` 与隔离数据目录；本轮新增：多节点制品分发、领域事件 outbox / 重试 / DLQ 与 `xadmin_outbox` 命令；
 > 2026-12-18 扩展点执行策略与贡献级熔断、bwrap 绑定、完整性复核、授权代次收敛、路由权限、官方 allowlist 与扩展点治理、一次性沙箱加固、模块声明统一、前端重试、
 > 深度校验默认严格与四向、SBOM 审计、发布流水线与 watch 预算）
@@ -49,13 +49,13 @@
 
 ### 1.4 跨版本升级（5.1.0 → 5.1.1）— 本机隔离 PASS；远端 LIVE BLOCKED
 
-- **本机隔离容器 PASS**：真实 5.1.0 / 5.1.1 server 与 web 镜像 + 真实 PG / Redis 跑通 `install (5.1.0)` → 写探针数据 → `upgrade 5.1.1`：preflight（磁盘 ≥5 GiB / 容器健康 / 备份目录可写）、DB 与配置备份、`upgrade_check`（`inplace-none`）、`upgrade_ledger --apply`、`migrate`、`post_upgrade`、健康检查、探针数据与密码保留、回滚指引有效；旧镜像默认保留，备份可 `pg_restore` 复核。
+- **本机隔离容器 PASS**：真实 5.1.0 / 5.1.1 server 与 web 镜像 + 真实 PG / Redis 跑通 `install (5.1.0)` → 写探针数据 → `upgrade 5.1.1`：preflight（磁盘 ≥5 GiB / 容器健康 / 备份目录可写）、DB 与配置备份、`migrate`、`post_upgrade`、健康检查、探针数据与密码保留、回滚指引有效；旧镜像默认保留，备份可 `pg_restore` 复核。
 - **远端 LIVE BLOCKED**：远端测试机根分区仅约 3.53 GiB 可用，不足以容纳两套镜像 + 数据库 / 备份，且需保证宿主既有容器零影响；本轮仅只读盘点。下一步见 §二。
 - **观察项（已收口）**：`verify_app_health` 在 5.1.0 启动后容器已 healthy 但 `/api/common/api/health` 的 `celery_status` 需数秒转 `true`（短暂波动，非阻断）；已新增 `wait_app_health_api` 有限重试（默认 12 次 × 5s，核心 `status` / `db_status` / `redis_status` 必须为 true，`CELERY_ENABLED != 0` 时同时要求 `celery_status`；超时失败并走既有回滚指引），`set-u-guard.sh` 守护其重试通过与耗尽失败路径。
 
 ### 1.5 本轮未复测项与覆盖空白
 
-- 历史缺陷记录中的「`package remove` 后再 `purge` / `upgrade_check` 出现未知游离记录」项已远程实机复验通过（2026-12-19，见远程页 §三）。
+- 历史缺陷记录中的「`package remove` 后再 `purge` 出现未知游离记录」项已远程实机复验通过（2026-12-19，见远程页 §三）。
 - watcher 3 进程共享根、15 分钟浸泡、24h 天级连续驻留（2026-12-20，86400s PASS：`cycles=1675530`、`failures=0`、`module_growth=0`、`watcher_threads_after_stop=0`）与 gunicorn ASGI 3 worker 已远程实机验证（远程页 §五）；100 插件 / 1101 文件与真实 HTTP 同进程流量见 §1.7。
 - 签名策略 `signed-only` 默认值、`--key` 验签与显式 `allow-unsigned` 兼容路径已在远程 Linux 干净安装实例复验（远程页 §三）；多进程角色门控见 §五。
 - `@xadmin-io/sdk@1.0.1` 已用 npm 包做干净消费者复验（远程页 §六）；`xadmin dev up` 支持本地宿主、演示账号、`--isolated-db` 独立开发库与 `--container` 独立容器宿主，`xadmin dev clean` 显式清理独立库（限制页 §1.8）。
@@ -112,7 +112,7 @@
 本轮新增实现均配套定向单测，并完成一次真实链路冒烟：
 
 - `tests/unit/devtools/test_unified_archive_frontend.py`：`package build --frontend-dir` 写入 `frontend/` 条目并入 `checksums.txt` / `sbom.json`；旧归档兼容；`verify` 输出 `frontend_files` 并校验哈希 / 未声明文件（篡改 `402`）；`runtime install/upgrade` 联动安装前端扩展（先校验、后端替换后安装、同版本 `force` 覆盖、前端失败回滚）；载荷带 `frontend` 等字段；缺清单 / 非法目录 `XADM-PKG-401`。
-- `tests/unit/devtools/test_xadmin_package_adopt.py`：`package adopt`（静态解析、缺文件告警、预览不写盘、`--output`/`--force`、`301`/`409`）与 `package migrate-plugin`（v1 映射、未知字段 `diff: dropped`、原文件只读、问题码 `101/102/103/301/409`）。
+- `tests/unit/devtools/test_xadmin_package_adopt.py`：`package adopt`（静态解析、缺文件告警、预览不写盘、`--output`/`--force`、`301`/`409`）。
 - `tests/unit/devtools/test_xadmin_package_fullstack_runtime.py`：`package create --template fullstack-runtime` 生成独立 `frontend/` 与运行时 `plugin.py`（默认 `subprocess`）、清单默认 `backend.apps=()` / `frontend.mode="runtime"`、`--with-demo-model`、`--no-frontend` 报 `XADM-PKG-001`、`validate --deep` 0 问题。
 - `tests/unit/common/plugin/test_point_security.py`（及 `test_security_hardening.py`）：三敏感点（`core.auth.policy` / `core.http.interceptor` / `core.menu.provider`）`host_opt_in` 判定；开启 / 免开关；第三方未开启抛 `XADM-PKG-410`；`define_extension_point` 拒绝标准点与 `execution`/`security`/`host_owned` 保留元数据（`host_point_protected` / `reserved_metadata`）、撤销恢复 `stability`。
 - 2026-12-18 整改补充回归：`test_package_official.py` / `test_package_trust.py`（官方 allowlist 与 `manual` 三方保留）、`test_sandbox_subprocess_hardening.py` / `test_sandbox.py`（一次性沙箱加固 / 参数上限 / 状态清理）、`test_plugin_runtime_integrity_cache.py` / `test_plugin_runtime_generations.py`（完整性缓存 / 撤销 fail-closed / 激活重试）、`test_module_routes.py` / `test_generate_module.py`（`xadmin.json.modules`）、`runtimeExtensionsRetry.spec.ts` / `runtimeExtensionsInitEdgeCases.spec.ts`（前端重试、重置中止与边界输入）。
@@ -161,7 +161,7 @@
 `xadmin_host` Host API（含 `register_menu` / `register_route`）、`xadmin dev up --isolated-db` / `--container` / `dev clean`、
 `runtime.seeds` / `clear-storage`、报表渠道动态标签、watcher 规模与真实 HTTP 同进程流量实测、watcher 事件驱动（`watchdog>=4` 现为默认依赖；fake 模块 + 真实 watchdog 实测）、SDK 发布离线端到端、
 安全加固（授权账本 / 安装记录 / 激活单写 / 路由保留前缀与默认鉴权 / 默认沙箱执行器与旁路 / 扩展信任对齐 / `validate --strict` /
-后端词条对称 / `sbom.json` 依赖清单）、本轮新增的统一 `.xadminpkg` 前后端装配、`package adopt` / `migrate-plugin`、独立 `@xadmin-io/cli`、
+后端词条对称 / `sbom.json` 依赖清单）、本轮新增的统一 `.xadminpkg` 前后端装配、`package adopt`、独立 `@xadmin-io/cli`、
 `fullstack-runtime` 模板、敏感扩展点 host opt-in、`XADMIN_PLUGIN_WORKER_WRAPPER` 与隔离数据目录、多节点制品分发、领域事件 outbox / 重试 / DLQ 与 `xadmin_outbox` 命令、
 统一包 / 扩展清单兼容矩阵门禁（`scripts/check_plugin_compat_matrix.py`，CI `lint.yml`）、前端构建期裁剪（`xadmin-client/build/modulePrune.ts` 虚拟加载表 + 清单归属过滤 + 构建断言，34 项单测通过）、干净 Linux 安装/升级与签名包矩阵、跨主机多节点与并发出箱、watcher 多进程 / 24h 天级浸泡（86400s PASS，2026-12-20）/ gunicorn ASGI 多 worker、SDK npm 1.0.1 / CLI 1.0.2 干净消费复验（2026-12-19 起，见远程页）、插件市场独立官方包落地（[ADR-112](../adr/ADR-112-self-hosted-plugin-market-and-source-protocol.md)，`xadmin-market` / 模块 `plugin_market`；自建 PyPI/npm 仓保持独立基础设施、不做 xadmin 组件）已从本表移除。
 
@@ -196,9 +196,8 @@ python manage.py xadmin package verify /tmp/demo.xadminpkg --key <公钥文件> 
 xadmin-ext <source-dir> --out /tmp/out --version 1.0.0 --json
 python manage.py xadmin package build <插件包目录> --frontend-dir /tmp/out/<id>/1.0.0 \
   --output /tmp/demo.xadminpkg --force --json
-# 存量 app / v1 清单准入（默认仅预览；--output 才写盘）
+# 存量 Django app 接入（默认仅预览；--output 才写盘）
 python manage.py xadmin package adopt <app_label|目录> --json
-python manage.py xadmin package migrate-plugin <v1清单文件|目录> --output /tmp/xadmin.json --json
 python manage.py xadmin package create <name> --template fullstack-runtime --with-demo-model --dry-run --json
 # 可信公钥目录与策略开关（生产默认 signed-only；测试/DEBUG 默认 allow-unsigned）
 XADMIN_PACKAGE_SIGNATURE_POLICY=signed-only python manage.py xadmin package verify /tmp/demo.xadminpkg \

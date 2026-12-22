@@ -12,7 +12,8 @@ import re
 import pytest
 
 from ai.models.mcp import McpServer
-from ai.services.actions.ai_actions import ACTION_SPECS, get_action
+from ai.services.actions.ai_actions import get_action
+from ai.services.actions.ai_registry import action_specs
 from ai.services.actions.ai_tool_catalog import openai_tools, tool_catalog
 from ai.services.mcp import ai_mcp_actions as mcp_actions
 from ai.services.mcp.ai_mcp_actions import McpActionSpec, mcp_action_specs
@@ -77,7 +78,7 @@ class TestDynamicKeyGuard:
         _make_server("s", ["echo"])
         specs = mcp_action_specs(superuser)
         assert specs
-        assert not [key for key in ACTION_SPECS if str(key).startswith("mcp.")]
+        assert not [key for key in action_specs() if str(key).startswith("mcp.")]
 
     def test_dynamic_key_never_matches_static_key_format_shadowing(self, superuser):
         """动态解析未命中回落静态查找：静态 mcp.* 域不被动态前缀遮蔽。"""

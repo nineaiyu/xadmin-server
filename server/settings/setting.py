@@ -193,8 +193,6 @@ FORWARD_KEYS = [
     "WEBHOOK_ENABLED",
     "WEBHOOK_URL",
     "WEBHOOK_SECRET",
-    # 聊天：历史 ws/message 通道的直广播兼容开关（默认关闭，见 identity/ws/notify.py）
-    "CHAT_LEGACY_WS_BROADCAST_ENABLED",
     # AI 助手
     "AI_ASSISTANT_ENABLED",
     "AI_BASE_URL",
@@ -258,7 +256,6 @@ FORWARD_KEYS = [
     "CAPTCHA_IMAGE_SIZE",  # 设置 captcha 图片大小
     "CAPTCHA_CHALLENGE_FUNCT",
     "CAPTCHA_LENGTH",  # 字符个数,仅针对随机字符串生效
-    "CAPTCHA_TIMEOUT",  # 超时(minutes)
     "CAPTCHA_FONT_SIZE",
     "CAPTCHA_BACKGROUND_COLOR",
     "CAPTCHA_FOREGROUND_COLOR",

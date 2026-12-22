@@ -13,17 +13,14 @@ import asyncio
 from typing import Any
 
 from channels.db import database_sync_to_async
-from django.conf import settings
 
 from audit.contracts import UserLoginLog
-from common.core.config import UserConfig
 from common.core.ws.base import JsonActionWebsocket
-from common.core.ws.presence import async_push_message, get_user_layer_group_name
+from common.core.ws.presence import get_user_layer_group_name
 from common.decorators import cached_method
 from common.local import get_current_request
 from common.utils import get_logger
 from identity.contracts import (
-    get_active_user_pk_by_username,
     login_success,
     register_user_session,
     serialize_user_info,
@@ -37,37 +34,6 @@ logger = get_logger(__name__)
 @cached_method()
 def get_userinfo(user: Any) -> Any:
     return serialize_user_info(user)
-
-
-@database_sync_to_async  # type: ignore[untyped-decorator]  # 第三方装饰器（celery / django / DRF）无类型存根：函数自身标注完整，此处不因装饰器降级
-def get_user_pk(username: Any) -> Any:
-    return get_active_user_pk_by_username(username)
-
-
-@database_sync_to_async  # type: ignore[untyped-decorator]  # 第三方装饰器（celery / django / DRF）无类型存根：函数自身标注完整，此处不因装饰器降级
-def get_can_push_message(pk: Any) -> Any:
-    return UserConfig(pk).PUSH_CHAT_MESSAGE
-
-
-async def notify_at_user_msg(data: dict[str, Any], username: str) -> None:
-    text = data.get("text") or ""
-    if text.startswith("@"):
-        target = text.split(" ")[0].split("@")
-        if len(target) > 1:
-            target = target[1]
-            try:
-                pk = await get_user_pk(target)
-                if pk and await get_can_push_message(pk):
-                    push_message = {
-                        "title": f"用户 {username} 发来一条消息",
-                        "message": text,
-                        "level": "info",
-                        "notice_type": {"label": "聊天室", "value": 0},
-                        "message_type": "chat_message",
-                    }
-                    await async_push_message(pk, push_message)
-            except Exception as e:  # noqa: BLE001 通知推送尽力而为，失败不得中断消费循环
-                logger.error(e)
 
 
 @database_sync_to_async  # type: ignore[untyped-decorator]  # 第三方装饰器（celery / django / DRF）无类型存根：函数自身标注完整，此处不因装饰器降级
@@ -145,22 +111,11 @@ class MessageNotify(JsonActionWebsocket):
     async def receive_json(self, action: Any, data: Any, content: Any, **kwargs: Any) -> None:
         match action:
             case "chat_message":
-                # 历史通道（ws/message）的聊天广播：**无落库、无内容校验、无权限校验**，
-                # 且可向共享组注入任意帧（连接握手允许落到 message_system_default_0）。
-                # 前端已切换到 ws/chat（落库 + 校验 + 权限 + 限流），本路径默认关闭
-                # （fail-closed）：仅在确需兼容老客户端时显式开启
-                # CHAT_LEGACY_WS_BROADCAST_ENABLED: true。
-                if not settings.CHAT_LEGACY_WS_BROADCAST_ENABLED:
-                    logger.warning(
-                        "legacy ws/message chat_message rejected (disabled; use ws/chat). user=%s", self.user.pk
-                    )
-                    await self.close()
-                    return
-                data["pk"] = self.user.pk
-                data["username"] = self.user.username
-                # Send message to room group
-                await self.channel_layer.group_send(self.group_name, {"type": "chat_message", "data": data})
-                await notify_at_user_msg(data, self.user.username)
+                # 历史通道（ws/message）的聊天广播：无落库、无内容校验、无权限校验，
+                # 且可向共享组注入任意帧。聊天室统一走 ws/chat，直接拒绝并断开。
+                logger.warning("ws/message chat_message rejected (use ws/chat). user=%s", self.user.pk)
+                await self.close()
+                return
 
             case _:
                 logger.error(f"action unknown. so close. {content}")

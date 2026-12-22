@@ -158,28 +158,37 @@ def test_both_formats_share_decrypt_entry(key, plain):
 
 
 class TestV3LegacyMasterFallback:
-    """v1(CBC) 密文的主密钥回落：FIELD_ENCRYPTION_KEY 分离后旧密文必须仍可读。"""
+    """v3 密文的主密钥回落：FIELD_ENCRYPTION_KEY 分离后旧密文必须仍可读。"""
 
-    def test_v1_ciphertext_decrypts_with_legacy_master(self):
-        from common.base.crypto import AESCipher, AESCipherV3
+    def test_v3_ciphertext_decrypts_with_legacy_master(self):
+        from common.base.crypto import AESCipherV3
 
-        old = AESCipher("old-secret")
+        old = AESCipherV3("old-secret")
         ciphertext = old.encrypt("sk-legacy-value")
 
         signer = AESCipherV3("new-master", legacy_masters=("old-secret",))
 
         assert signer.decrypt(ciphertext) == "sk-legacy-value"
 
-    def test_v1_skips_candidate_that_yields_empty(self):
-        """错钥偶尔会「解出」空串：必须继续尝试历史主密钥而不是提前返回空值。"""
-        from common.base.crypto import AESCipher, AESCipherV3
+    def test_v3_tries_all_legacy_masters(self):
+        """当前主密钥认证失败时逐个尝试历史主密钥直到成功。"""
+        from common.base.crypto import AESCipherV3
 
-        old = AESCipher("old-secret")
+        old = AESCipherV3("old-secret")
         ciphertext = old.encrypt("sk-legacy-value")
 
-        signer = AESCipherV3("new-master", legacy_masters=("old-secret", "third-old"))
+        signer = AESCipherV3("new-master", legacy_masters=("other-old", "old-secret"))
 
         assert signer.decrypt(ciphertext) == "sk-legacy-value"
+
+    def test_v1_cbc_ciphertext_is_rejected(self):
+        """旧 CBC（Salted__）字段密文不再接受，只识别 v3 前缀。"""
+        from common.base.crypto import AESCipher, AESCipherV3
+
+        ciphertext = AESCipher("old-secret").encrypt("sk-legacy-value")
+
+        with pytest.raises(ValueError, match="missing v3 prefix"):
+            AESCipherV3("old-secret").decrypt(ciphertext)
 
 
 class TestV4ChallengeFormat:

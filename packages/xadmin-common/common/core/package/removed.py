@@ -1,12 +1,11 @@
 #!/usr/bin/env python
 # -*- coding:utf-8 -*-
-"""已卸载插件墓碑（tombstone）登记：卸载保留数据后的定位与迁移记录归类。
+"""已卸载插件墓碑（tombstone）登记：卸载保留数据后的定位与包数据清理。
 
 ``xadmin package remove`` 只解除宿主注册、默认保留表与数据（包数据保留语义）：
 - 宿主持久化插件目录 ``<PROJECT_DIR>/plugins/.removed/<package_id>/`` 保留包源码或
   清单副本 + ``tombstone.json``，供 ``xadmin package purge`` 回退定位该包并加载其
-  模型（dry-run 统计 / 备份 / 删除），以及 ``upgrade_check`` 识别已卸载插件遗留的
-  迁移记录（不误判为旧链游离记录阻断升级）；
+  模型（dry-run 统计 / 备份 / 删除）；
 - 清单与元数据均为只读轻量登记，不触碰数据库，也不代表包仍处于安装/注册态。
 """
 

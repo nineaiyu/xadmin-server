@@ -20,20 +20,15 @@
    与响应载荷（``response_data``）均已就绪、运行时 settings 经 pub/sub 异步
    热更中。
 
-二开兼容：旧名 ``_change_fields`` / ``_data`` 保留读写别名并告
-DeprecationWarning，一个版本周期后移除。
-
 响应扩展：本混入同时承担「视图侧只读派生字段」的输出注入——序列化时调用
 视图的 ``get_readonly_values(data)``（如设置 tab 的「实际生效状态」诊断）,
 把计算值合并进响应载荷。不声明为 serializer 字段,列元数据与保存契约均不受
 影响;视图未实现该钩子时为零开销跳过。
 """
 
-import warnings
 from typing import Any
 
 from django.conf import settings as django_settings
-from django.utils.translation import gettext_lazy as _
 from rest_framework.serializers import Serializer
 
 
@@ -80,34 +75,6 @@ class SettingSaveContractMixin(SettingReadonlyValuesMixin):
     def response_data(self) -> dict[str, Any]:
         """当前响应载荷：post_save 阶段可读；就地改写即完成响应整形。"""
         return self._data
-
-    @property
-    def _change_fields(self) -> list[str]:
-        warnings.warn(
-            str(
-                _(
-                    "Settings serializer _change_fields has been renamed to change_fields "
-                    "(explicit contract); the alias will be removed in the next major version"
-                )
-            ),
-            DeprecationWarning,
-            stacklevel=2,
-        )
-        return self.change_fields
-
-    @_change_fields.setter
-    def _change_fields(self, value: list[str]) -> None:
-        warnings.warn(
-            str(
-                _(
-                    "Settings serializer _change_fields has been renamed to change_fields "
-                    "(explicit contract); the alias will be removed in the next major version"
-                )
-            ),
-            DeprecationWarning,
-            stacklevel=2,
-        )
-        self.change_fields = value
 
     def post_save(self) -> None:
         """保存后联动钩子：change_fields / response_data 已就绪。默认无操作。"""

@@ -26,7 +26,7 @@ UNSET = object()
 def online_user_pks() -> set[Any]:
     """在线用户快照（失败降级为空集：在线态属增强展示，不应阻断会话列表）。"""
     try:
-        from message.ws.utils import get_online_users
+        from common.core.ws.presence import get_online_users
 
         return set(get_online_users())
     except Exception:  # noqa: BLE001

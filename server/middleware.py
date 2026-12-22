@@ -23,10 +23,10 @@ from django.utils.translation import gettext_lazy as _
 from rest_framework.exceptions import PermissionDenied
 
 from common.core.plugin.routes import RouteMatch, get_runtime_route_registry
+from common.local import set_current_request
 from common.utils import get_logger
 
 from . import runtime_route_auth as route_auth
-from .utils import set_current_request
 
 logger = get_logger(__name__)
 

@@ -23,6 +23,7 @@ from common.core.permission_field import (
     get_user_readonly_field_queryset,
     get_user_readonly_fields_for_menus,
 )
+from common.local import set_current_request
 from demo.models import Book
 from demo.serializers.book import BookSerializer
 from identity.serializers.role import RoleSerializer
@@ -31,7 +32,6 @@ from identity.services.field_permissions import (
     current_readonly_field_grants,
     sync_role_field_permissions,
 )
-from server.utils import set_current_request
 from system.models import FieldPermission, Menu, ModelLabelField
 
 pytestmark = pytest.mark.django_db

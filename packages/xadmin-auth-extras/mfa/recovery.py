@@ -9,8 +9,7 @@
 
 - 明文只在生成响应中出现一次，库内仅存摘要，拖库不可还原；
 - 摘要格式 ``pbkdf2$<iter>$<salt_hex>$<hash_hex>``（每码随机盐 + PBKDF2，
-  拖库后无法对全库建统一彩虹表）；存量无盐 sha256 行兼容验证，验成功即
-  原地升级（lazy rehash），无需停机迁移；
+  拖库后无法对全库建统一彩虹表）；
 - 验证按用户维度取未用行（≤ 每批 10 行）逐行慢哈希比对：加盐后摘要不可
   预测，无法按摘要精确检索；最坏 10 × PBKDF2（100k 迭代）≈ 数百毫秒，
   恢复码是设备全丢时的低频自救通道，可接受；
@@ -62,15 +61,15 @@ def hash_code(raw: str) -> str:
 
 
 def _verify_digest(normalized: str, code_hash: str) -> bool:
-    """按摘要格式选算法：``pbkdf2$`` 新格式走慢哈希，无前缀旧格式走 sha256（兼容期）"""
-    if code_hash.startswith(_DIGEST_PREFIX):
-        try:
-            _scheme, iterations, salt_hex, hash_hex = code_hash.split("$", 3)
-            digest = hashlib.pbkdf2_hmac("sha256", normalized.encode(), bytes.fromhex(salt_hex), int(iterations))
-        except (ValueError, TypeError):
-            return False
-        return hmac.compare_digest(digest.hex(), hash_hex)
-    return hmac.compare_digest(hashlib.sha256(normalized.encode()).hexdigest(), code_hash)
+    """按摘要格式校验 ``pbkdf2$`` 摘要。"""
+    if not code_hash.startswith(_DIGEST_PREFIX):
+        return False
+    try:
+        _scheme, iterations, salt_hex, hash_hex = code_hash.split("$", 3)
+        digest = hashlib.pbkdf2_hmac("sha256", normalized.encode(), bytes.fromhex(salt_hex), int(iterations))
+    except (ValueError, TypeError):
+        return False
+    return hmac.compare_digest(digest.hex(), hash_hex)
 
 
 def generate_codes(user: Any) -> list[str]:
@@ -102,8 +101,6 @@ def verify_and_consume(user: Any, code: str) -> tuple[bool, Any]:
     """校验并原子认领一个恢复码，返回 (是否通过, 失败原因)
 
     无效与已使用同文案，不暴露「该码存在但已用」的判定面。
-    旧格式（无盐 sha256）验成功后原地升级为新摘要：存量码自然过渡，
-    无需停机迁移。
     """
     raw = normalize_code(code)
     generic_failure = _("Recovery code is invalid or has been used")
@@ -116,6 +113,4 @@ def verify_and_consume(user: Any, code: str) -> tuple[bool, Any]:
     claimed = MfaRecoveryCode.objects.filter(pk=matched.pk, used_time__isnull=True).update(used_time=timezone.now())
     if not claimed:
         return False, generic_failure
-    if not matched.code_hash.startswith(_DIGEST_PREFIX):
-        MfaRecoveryCode.objects.filter(pk=matched.pk).update(code_hash=hash_code(code))
     return True, ""

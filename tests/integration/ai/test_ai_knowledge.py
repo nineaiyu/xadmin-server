@@ -74,26 +74,8 @@ class TestUpload:
         assert theirs.content == "管理员版本", "后上传者不得改写他人文档内容"
         assert mine.path != theirs.path, "同名文档按 creator 命名空间隔离存储路径"
 
-    def test_same_name_reupload_adopts_legacy_row(self, auth_client, superuser):
-        """存量兼容：本人 legacy 全局路径同名行被收编（不产生第二份文档）。"""
-        from ai.services.knowledge import ai_knowledge
-
-        legacy = AiKnowledgeDocument.objects.create(
-            path="upload/存量文档.md",
-            title="存量文档",
-            content="旧内容",
-            source_type=AiKnowledgeDocument.SourceType.UPLOAD,
-            creator=superuser,
-        )
-        doc, created = ai_knowledge.upsert_upload_document("存量文档", "新内容", superuser)
-        assert created is False
-        assert doc.pk == legacy.pk, "本人 legacy 文档应原行收编（path 不变）"
-        assert doc.path == "upload/存量文档.md"
-        assert doc.content == "新内容"
-        assert AiKnowledgeDocument.objects.filter(title="存量文档").count() == 1
-
     def test_same_name_legacy_row_of_other_creator_not_touched(self, superuser, normal_user):
-        """他人 legacy 全局路径同名行不收编、不改写：上传者得到自己的命名空间文档。"""
+        """旧全局路径同名行不属于当前上传者命名空间，不被收编或改写。"""
         from ai.services.knowledge import ai_knowledge
 
         AiKnowledgeDocument.objects.create(

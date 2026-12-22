@@ -219,13 +219,13 @@ class TestPayloadSeal:
         # 密文形态：明文不落库（params 是单向哈希，payload 必须可逆故用字段级加密）
         assert "张三" not in json.dumps(sealed, ensure_ascii=False)
 
-    def test_unseal_roundtrip_and_legacy_plaintext(self):
+    def test_unseal_roundtrip_and_rejects_plaintext(self):
         from approval.services.approval.approved_actions import seal_payload, unseal_payload
 
         data = {"data": {"name": "张三", "count": 3}}
         assert unseal_payload(seal_payload(data)) == data
-        # 升级前的明文行没有密封标记：原样返回，历史在途单的自动执行不受影响
-        assert unseal_payload({"data": {"legacy": True}}) == {"data": {"legacy": True}}
+        # 无密封标记的载荷不再按明文兼容：视为空
+        assert unseal_payload({"data": {"legacy": True}}) == {}
         assert unseal_payload({}) == {}
 
     def test_tampered_sealed_payload_degrades_to_empty(self):

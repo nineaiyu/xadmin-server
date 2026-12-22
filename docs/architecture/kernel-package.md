@@ -313,7 +313,7 @@ save_package_setting(schema, "FILE_STORAGE_BACKEND", "s3")  # 按 Schema 校验�
 直接以原键映射；新增配置键按 `<package>.<module>.<key>` 点分命名，落地到既有存储键时用
 `configKey` 声明别名（无 `configKey` 的点分键视为新存储键）。`xadmin package settings
 [<id>] [--json]` 只读输出各包 Schema 条目与键映射诊断：`mappings`（点分键 → `configKey`，官方 68 键已全量声明 `dottedKey`）、
-`new_keys`、`legacy_without_alias`（尚未建立点分别名的存量键，现为空）、`conflicts`
+`new_keys`、`conflicts`
 （同一存储键被重复映射 / 别名未登记 / Schema 加载失败）。诊断不修改任何配置或数据库行。
 守护测试见 `tests/unit/common/test_package_settings_schema.py` 与
 `tests/unit/common/test_package_settings_schema_official.py`。

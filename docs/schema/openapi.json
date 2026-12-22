@@ -5310,77 +5310,6 @@
         },
         "type": "object"
       },
-      "ImNotifySetting": {
-        "description": "全量合并入口（不带 ?channel=）：字段非必填，保持旧接口形态不变",
-        "properties": {
-          "DINGTALK_AGENT_ID": {
-            "description": "用于发送工作通知的企业内部应用 AgentId",
-            "maxLength": 64,
-            "title": "钉钉 AgentId",
-            "type": "string"
-          },
-          "DINGTALK_APP_KEY": {
-            "maxLength": 128,
-            "title": "钉钉 AppKey",
-            "type": "string"
-          },
-          "DINGTALK_APP_SECRET": {
-            "description": "落库加密；API 永不回传",
-            "maxLength": 256,
-            "title": "钉钉 AppSecret",
-            "type": "string",
-            "writeOnly": true
-          },
-          "DINGTALK_ENABLED": {
-            "default": false,
-            "description": "通过钉钉工作通知发送消息",
-            "title": "钉钉通知",
-            "type": "boolean"
-          },
-          "FEISHU_APP_ID": {
-            "maxLength": 128,
-            "title": "飞书 App ID",
-            "type": "string"
-          },
-          "FEISHU_APP_SECRET": {
-            "description": "落库加密；API 永不回传",
-            "maxLength": 256,
-            "title": "飞书 App Secret",
-            "type": "string",
-            "writeOnly": true
-          },
-          "FEISHU_ENABLED": {
-            "default": false,
-            "description": "通过飞书 IM 消息发送消息",
-            "title": "飞书通知",
-            "type": "boolean"
-          },
-          "WECOM_AGENT_ID": {
-            "maxLength": 64,
-            "title": "企业微信 AgentId",
-            "type": "string"
-          },
-          "WECOM_CORP_ID": {
-            "maxLength": 128,
-            "title": "企业微信 CorpId",
-            "type": "string"
-          },
-          "WECOM_CORP_SECRET": {
-            "description": "落库加密；API 永不回传",
-            "maxLength": 256,
-            "title": "企业微信 CorpSecret",
-            "type": "string",
-            "writeOnly": true
-          },
-          "WECOM_ENABLED": {
-            "default": false,
-            "description": "通过企业微信应用消息发送消息",
-            "title": "企业微信通知",
-            "type": "boolean"
-          }
-        },
-        "type": "object"
-      },
       "ImportRecord": {
         "properties": {
           "action": {
@@ -11479,77 +11408,6 @@
           "EMAIL_USE_TLS": {
             "description": "与 SMTP 服务器通信时是否使用显式 TLS（安全连接），即通常 587 端口的 STARTTLS 方式与 SMTP 服务器通信时是否使用 TLS（安全）连接。这用于显式 TLS 连接，通常在端口 587 上",
             "title": "使用 TLS",
-            "type": "boolean"
-          }
-        },
-        "type": "object"
-      },
-      "PatchedImNotifySetting": {
-        "description": "全量合并入口（不带 ?channel=）：字段非必填，保持旧接口形态不变",
-        "properties": {
-          "DINGTALK_AGENT_ID": {
-            "description": "用于发送工作通知的企业内部应用 AgentId",
-            "maxLength": 64,
-            "title": "钉钉 AgentId",
-            "type": "string"
-          },
-          "DINGTALK_APP_KEY": {
-            "maxLength": 128,
-            "title": "钉钉 AppKey",
-            "type": "string"
-          },
-          "DINGTALK_APP_SECRET": {
-            "description": "落库加密；API 永不回传",
-            "maxLength": 256,
-            "title": "钉钉 AppSecret",
-            "type": "string",
-            "writeOnly": true
-          },
-          "DINGTALK_ENABLED": {
-            "default": false,
-            "description": "通过钉钉工作通知发送消息",
-            "title": "钉钉通知",
-            "type": "boolean"
-          },
-          "FEISHU_APP_ID": {
-            "maxLength": 128,
-            "title": "飞书 App ID",
-            "type": "string"
-          },
-          "FEISHU_APP_SECRET": {
-            "description": "落库加密；API 永不回传",
-            "maxLength": 256,
-            "title": "飞书 App Secret",
-            "type": "string",
-            "writeOnly": true
-          },
-          "FEISHU_ENABLED": {
-            "default": false,
-            "description": "通过飞书 IM 消息发送消息",
-            "title": "飞书通知",
-            "type": "boolean"
-          },
-          "WECOM_AGENT_ID": {
-            "maxLength": 64,
-            "title": "企业微信 AgentId",
-            "type": "string"
-          },
-          "WECOM_CORP_ID": {
-            "maxLength": 128,
-            "title": "企业微信 CorpId",
-            "type": "string"
-          },
-          "WECOM_CORP_SECRET": {
-            "description": "落库加密；API 永不回传",
-            "maxLength": 256,
-            "title": "企业微信 CorpSecret",
-            "type": "string",
-            "writeOnly": true
-          },
-          "WECOM_ENABLED": {
-            "default": false,
-            "description": "通过企业微信应用消息发送消息",
-            "title": "企业微信通知",
             "type": "boolean"
           }
         },
@@ -19539,7 +19397,7 @@
     },
     "/api/ai/assistant/action/interpret/stream": {
       "post": {
-        "description": "指令执行草稿\n\nSSE：事件序 meta → reasoning* → delta* → done | error\n\nLLM 只产出草稿（白名单动作 + 服务端校验后的规范化参数），**不执行**；\ndone 载荷 ``{kind: \"draft\"|\"message\", draft?, message}``——draft 渲染确认卡片，\n用户确认后走 `action/execute`。门禁（灰度关闭/未配置/空请求）在响应头前\n返回 JSON 1001，与助手页其他流式端点同口径。",
+        "description": "指令执行草稿\n\nSSE：事件序 meta → reasoning* → delta* → done | error\n\nLLM 只产出草稿（白名单动作 + 服务端校验后的规范化参数），**不执行**；\ndone 载荷 ``{kind: \"draft\"|\"message\", drafts?, message}``——drafts 渲染确认卡片，\n用户确认后走 `action/execute`。门禁（灰度关闭/未配置/空请求）在响应头前\n返回 JSON 1001，与助手页其他流式端点同口径。",
         "operationId": "api_ai_assistant_action_interpret_stream_create",
         "parameters": [
           {
@@ -55423,7 +55281,7 @@
     },
     "/api/identity/online/batch-force-logout": {
       "post": {
-        "description": "批量强制下线（按选中行的用户去重后踢全部会话）\n\n入参两种形态，禁止按主键类型猜测语义（历史实现把整数同时当用户主键与\n登录日志主键取并集，会误踢无关用户）：\n\n- ``{\"session_pks\": [...], \"user_pks\": [...]}``：显式区分会话行与用户；\n- ``[...]``：旧版数组形态，只接受**会话行主键（UUID）**。",
+        "description": "批量强制下线（按选中行的用户去重后踢全部会话）\n\n请求体为 ``{\"session_pks\": [...], \"user_pks\": [...]}``：显式区分会话行与用户。",
         "operationId": "api_identity_online_batch_force_logout_create",
         "requestBody": {
           "content": {
@@ -64804,95 +64662,6 @@
             }
           }
         ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "description": "列表",
-                "properties": {
-                  "channel_names": {
-                    "items": {
-                      "type": "string"
-                    },
-                    "type": "array"
-                  }
-                },
-                "required": [
-                  "channel_names"
-                ],
-                "type": "object"
-              }
-            },
-            "application/x-www-form-urlencoded": {
-              "schema": {
-                "description": "列表",
-                "properties": {
-                  "channel_names": {
-                    "items": {
-                      "type": "string"
-                    },
-                    "type": "array"
-                  }
-                },
-                "required": [
-                  "channel_names"
-                ],
-                "type": "object"
-              }
-            },
-            "multipart/form-data": {
-              "schema": {
-                "description": "列表",
-                "properties": {
-                  "channel_names": {
-                    "items": {
-                      "type": "string"
-                    },
-                    "type": "array"
-                  }
-                },
-                "required": [
-                  "channel_names"
-                ],
-                "type": "object"
-              }
-            },
-            "text/csv": {
-              "schema": {
-                "description": "列表",
-                "properties": {
-                  "channel_names": {
-                    "items": {
-                      "type": "string"
-                    },
-                    "type": "array"
-                  }
-                },
-                "required": [
-                  "channel_names"
-                ],
-                "type": "object"
-              }
-            },
-            "text/xlsx": {
-              "schema": {
-                "description": "列表",
-                "properties": {
-                  "channel_names": {
-                    "items": {
-                      "type": "string"
-                    },
-                    "type": "array"
-                  }
-                },
-                "required": [
-                  "channel_names"
-                ],
-                "type": "object"
-              }
-            }
-          }
-        },
         "responses": {
           "200": {
             "content": {
@@ -75882,14 +75651,7 @@
         "operationId": "api_settings_notify_im_retrieve",
         "responses": {
           "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ImNotifySetting"
-                }
-              }
-            },
-            "description": ""
+            "description": "No response body"
           }
         },
         "security": [
@@ -75904,45 +75666,9 @@
       "patch": {
         "description": "部分更新{cls}信息",
         "operationId": "api_settings_notify_im_partial_update",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/PatchedImNotifySetting"
-              }
-            },
-            "application/x-www-form-urlencoded": {
-              "schema": {
-                "$ref": "#/components/schemas/PatchedImNotifySetting"
-              }
-            },
-            "multipart/form-data": {
-              "schema": {
-                "$ref": "#/components/schemas/PatchedImNotifySetting"
-              }
-            },
-            "text/csv": {
-              "schema": {
-                "$ref": "#/components/schemas/PatchedImNotifySetting"
-              }
-            },
-            "text/xlsx": {
-              "schema": {
-                "$ref": "#/components/schemas/PatchedImNotifySetting"
-              }
-            }
-          }
-        },
         "responses": {
           "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ImNotifySetting"
-                }
-              }
-            },
-            "description": ""
+            "description": "No response body"
           }
         },
         "security": [
@@ -75957,45 +75683,9 @@
       "post": {
         "description": "测试{cls}",
         "operationId": "api_settings_notify_im_create",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ImNotifySetting"
-              }
-            },
-            "application/x-www-form-urlencoded": {
-              "schema": {
-                "$ref": "#/components/schemas/ImNotifySetting"
-              }
-            },
-            "multipart/form-data": {
-              "schema": {
-                "$ref": "#/components/schemas/ImNotifySetting"
-              }
-            },
-            "text/csv": {
-              "schema": {
-                "$ref": "#/components/schemas/ImNotifySetting"
-              }
-            },
-            "text/xlsx": {
-              "schema": {
-                "$ref": "#/components/schemas/ImNotifySetting"
-              }
-            }
-          }
-        },
         "responses": {
           "201": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ImNotifySetting"
-                }
-              }
-            },
-            "description": ""
+            "description": "No response body"
           }
         },
         "security": [
@@ -76010,45 +75700,9 @@
       "put": {
         "description": "IM 组件被摘除时拒绝写入渠道配置。",
         "operationId": "api_settings_notify_im_update",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ImNotifySetting"
-              }
-            },
-            "application/x-www-form-urlencoded": {
-              "schema": {
-                "$ref": "#/components/schemas/ImNotifySetting"
-              }
-            },
-            "multipart/form-data": {
-              "schema": {
-                "$ref": "#/components/schemas/ImNotifySetting"
-              }
-            },
-            "text/csv": {
-              "schema": {
-                "$ref": "#/components/schemas/ImNotifySetting"
-              }
-            },
-            "text/xlsx": {
-              "schema": {
-                "$ref": "#/components/schemas/ImNotifySetting"
-              }
-            }
-          }
-        },
         "responses": {
           "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ImNotifySetting"
-                }
-              }
-            },
-            "description": ""
+            "description": "No response body"
           }
         },
         "security": [
@@ -79579,12 +79233,6 @@
                 "component": {
                   "type": "string"
                 },
-                "exclude_fields": {
-                  "items": {
-                    "type": "string"
-                  },
-                  "type": "array"
-                },
                 "fields": {
                   "items": {
                     "type": "object"
@@ -79593,12 +79241,6 @@
                 },
                 "frontend_dir": {
                   "type": "string"
-                },
-                "include_fields": {
-                  "items": {
-                    "type": "string"
-                  },
-                  "type": "array"
                 },
                 "menu_icon": {
                   "type": "string"
@@ -79871,12 +79513,6 @@
                 "component": {
                   "type": "string"
                 },
-                "exclude_fields": {
-                  "items": {
-                    "type": "string"
-                  },
-                  "type": "array"
-                },
                 "fields": {
                   "items": {
                     "type": "object"
@@ -79885,12 +79521,6 @@
                 },
                 "frontend_dir": {
                   "type": "string"
-                },
-                "include_fields": {
-                  "items": {
-                    "type": "string"
-                  },
-                  "type": "array"
                 },
                 "menu_icon": {
                   "type": "string"
@@ -88421,7 +88051,7 @@
     },
     "/api/system/monitor/overview": {
       "get": {
-        "description": "主机资源概览\n\n实时快照 + 心跳最新值 + 最近趋势 + 健康总览。\n\n- live：直读 psutil（与心跳同源工具函数），卡片秒级新鲜；\n- latest/trend：common.Monitor 心跳表 30s 落盘，供趋势回看与兜底；\n- health：健康分/分项状态/未恢复告警数（顶部总览横幅）。",
+        "description": "主机资源概览\n\n实时快照 + 心跳最新值 + 最近趋势 + 健康总览。\n\n- live：直读 psutil（与心跳同源工具函数），卡片秒级新鲜；\n- latest/trend：ops_monitor.Monitor 心跳表 30s 落盘，供趋势回看与兜底；\n- health：健康分/分项状态/未恢复告警数（顶部总览横幅）。",
         "operationId": "api_system_monitor_overview_retrieve",
         "responses": {
           "200": {
@@ -98539,7 +98169,7 @@
     },
     "/api/xadmin/extensions-admin": {
       "get": {
-        "description": "运行时扩展列表\n\n只读扫描扩展目录（版本化 + 一级兼容布局），返回条目、数量与目录。",
+        "description": "运行时扩展列表\n\n只读扫描扩展目录（版本化布局），返回条目、数量与目录。",
         "operationId": "api_xadmin_extensions_admin_list",
         "responses": {
           "200": {

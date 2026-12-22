@@ -398,7 +398,7 @@ def test_cli_runtime_install_and_package_verify_trusted_keys(tmp_path: Path, mon
     assert payload["signer_key_id"] == "release-2026"
 
 
-def test_verify_envelope_returns_key_id_and_legacy_bare_signature_passes(tmp_path: Path, settings):
+def test_verify_envelope_returns_key_id_and_bare_signature_rejected(tmp_path: Path, settings):
     import base64
 
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -421,6 +421,6 @@ def test_verify_envelope_returns_key_id_and_legacy_bare_signature_passes(tmp_pat
         lambda entries: entries.__setitem__("signature.ed25519", base64.b64encode(raw_signature) + b"\n"),
     )
     legacy_result = verify_archive_with_trust(legacy, policy=POLICY_SIGNED_ONLY)
-    assert legacy_result.problems == ()
-    assert legacy_result.signature_ok is True
+    assert legacy_result.signature_ok is False
     assert legacy_result.signer_key_id is None
+    assert any("JSON 封装" in problem.message for problem in legacy_result.problems)

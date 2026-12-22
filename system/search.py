@@ -30,11 +30,11 @@ from common.core.filter import get_filter_queryset
 from common.core.mask import apply_output_mask
 from common.core.package.availability import is_package_enabled
 from common.core.permission import get_menu_pk, get_user_field_queryset_for_menus, get_user_permission
+from common.local import get_current_request
 from common.settings_contract import kernel_required_setting
 from common.utils import get_logger
 from file.contracts import UploadFile
 from identity.contracts import DeptInfo, Post, UserInfo
-from server.utils import get_current_request
 from system.models import Menu, Tag
 
 logger = get_logger(__name__)

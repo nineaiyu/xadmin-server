@@ -115,7 +115,7 @@ def beat_layer(layer, user_pk, channel="chan"):
     """模拟一次前端心跳：update_active_layers 为双栈同名的公开 API。"""
     from asgiref.sync import async_to_sync
 
-    from message.ws.utils import get_user_layer_group_name
+    from common.core.ws.presence import get_user_layer_group_name
 
     async_to_sync(layer.update_active_layers)(get_user_layer_group_name(user_pk), channel)
 

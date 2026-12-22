@@ -65,10 +65,9 @@ def verify_sms_email_code(request: Any, block_utils: Any, scenes: tuple[str, ...
     if not data:
         ip_block.set_block_if_need()
         raise ValidateError(_("Token is invalid or expired"))
-    # 场景绑定：登录/重置/注册/绑定令牌不可跨场景复用。历史令牌（本次升级前签发）
-    # 没有 scene 字段，按 TTL 自然过期兼容放行；新签发令牌一律带 scene。
+    # 场景绑定：登录/重置/注册/绑定令牌不可跨场景复用，且必须携带 scene。
     stored_scene = data.get("scene")
-    if scenes is not None and stored_scene and stored_scene not in scenes:
+    if scenes is not None and stored_scene not in scenes:
         ip_block.set_block_if_need()
         raise ValidateError(_("Token is invalid or expired"))
 

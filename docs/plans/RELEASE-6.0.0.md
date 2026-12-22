@@ -16,7 +16,7 @@
 
 **待发布（准备态）**。`server/const.py` 的 `VERSION`、client `package.json` 的 `version`、
 `platform-config.json`、docs `guide/demo.md` 等版本同步面均为 `6.0.0`；`v6.0.0` tag 与 main
-分支尚未操作。目标机（6.0.0 干净安装 / 5.1.1 旧库按 upgrade-stock §五+§七 清库重建与回灌 /
+分支尚未操作。目标机（6.0.0 干净安装 / 5.1.1 旧库按 upgrade-stock §三 清库重建与回灌 /
 生产镜像构建）验证尚未执行，属正式发布前目标机门禁。
 
 ## 二、改动清单
@@ -37,11 +37,13 @@
   核心 `identity` / `system` / `audit` 初始迁移不再创建这些表，源码插件包自带 `0001_initial`；
   移除 `identity/ldap` 代理目录与旧任务名（LDAP 任务统一为 `ldap.tasks.sync_ldap_directory_job`）。
   **6.0 不兼容旧表名 / 旧数据**：5.x / 4.x 存量库升级到 6.0.0 统一按
-  [upgrade-stock.md](../ops/upgrade-stock.md) §五 + §七「备份 + 清库重建 + 数据回灌」处理；
+  [upgrade-stock.md](../ops/upgrade-stock.md) §三「备份 + 清库重建 + 数据回灌」处理；
   安装器 `verify_upgrade_version` 对目标 ≥ 6.0.0 且当前 < 6.0.0 直接阻断并输出重建指引；
-  `legacy_align` 原地升级仅保留为 6.0.0 之前版本的历史口径与工具说明，不作为 6.0.0 存量库升级步骤。
+  `upgrade_check` / `legacy_align` / `upgrade_ledger` / `legacy_export` / `legacy_import` 等旧升级链
+  工具已从 6.0 移除，历史口径不作为 6.0.0 存量库升级步骤。
 - **BREAKING：v1 `plugin.json` 不再被发现**，只发现 v2 `xadmin.json`（`schemaVersion: 2`）；
-  存量插件按 `xadmin package migrate-plugin` → `validate` → 重启 / 重新 `runtime install` 迁移
+  存量第三方插件须按 v2 格式准备 `xadmin.json` → `xadmin package validate` → 重启 / 重新安装；
+  6.0 不再提供 v1 清单自动迁移命令
   （详见 CHANGELOG 6.0.0 升级注意）。
 - **BREAKING：capability 兼容层已移除**，通知渠道 / AI 动作 / 审批渲染器统一由标准扩展点承载；
   插件 SDK 代次升至 2（`sdk.backend: ">=2,<3"`，24 份清单同步）；官方包 / 示例 / 模板
@@ -51,8 +53,8 @@
   app 由 Django 拆为 `0001_initial` + `0002_initial`）；`ldap` / `ops_monitor` / `datamask` 的模型与表
   归各自源码插件包并由包内 `0001_initial` 创建；6.0 新增结构（`devtools` 控制面表、权限/字段只读、
   文件哈希、用户角色规则等）全部并入新基线。**6.0.0 升级口径**：6.0 不兼容旧表名 / 旧数据，
-  5.x / 4.x 存量库不要直接 `migrate`，先 `python manage.py upgrade_check` 了解判定，再按
-  [upgrade-stock.md](../ops/upgrade-stock.md) §五 + §七 备份、清库重建、回灌；全新空库直接
+  5.x / 4.x 存量库不要直接 `migrate`，按
+  [upgrade-stock.md](../ops/upgrade-stock.md) §三 备份、清库重建、回灌；全新空库直接
   `migrate` 后执行 `python manage.py post_upgrade`（种子变更）。
 - **最小核心与源码插件**：`scripts/export_minimal_source.py` 可导出最小核心源码树（仅保留核心
   7 个 root app 与内核包，可选官方包只留 `xadmin.json` 存根）；第三方源码插件通过
@@ -85,8 +87,8 @@
 | 安装器门禁 | `bash -n` / `shellcheck -S warning` / `set-u-guard.sh` / `https-cert-guard.sh` / `check_images.sh --check-mapping` | ✅ 全部通过；新增 6.0.0 大版本门禁回归（当前 5.1.1 → 目标 6.0.0 阻断、当前 6.0.0 → 目标 6.0.0 放行） |
 | 工作区一致性 | `python3 xadmin-server/scripts/workspace_health.py --tier fast` | ✅ 通过（fast 档降级跳过重门禁） |
 | 自建仓库实机验证 | test 机 `ops/registry/`（devpi + Verdaccio + Caddy） | ✅ 上传 `xadmin-common 0.3.0` / `@xadmin-io/sdk 1.0.1` 并干净环境安装；匿名写 401、非白名单来源 403、非 `@xadmin-io` scope 403；备份/恢复演练通过并已清理 |
-| 迁移基线重建验证 | 临时库全链/新基线两次 `migrate` 的 `pg_dump --schema-only` 归一化比对（忽略表内列序）；`makemigrations --check --dry-run`；v5.1.1 结构样本库 `upgrade_check` → `legacy_align --apply` → 复检（12-21，表归属迁包前） | ✅ 归一化差异 0 行；`No changes detected`；5.1.1 样本库判 `legacy-inplace-capable`（补列 3 / 新建 11 / 阻断 0）→ `legacy_align --apply` 后复检 `up-to-date`（已应用 88 / 待应用 0 / 缺失 0 / 漂移 0）。**12-22 口径变更**：`ldap`/`ops_monitor`/`datamask` 表改名且不兼容旧表名/旧数据，6.0 存量库统一走 `upgrade-stock.md` §五 + §七 重建 + 回灌，原 5.1.1 原地升级结果不再作为 6.0 发布门禁 |
-| 目标机安装/升级/镜像 | 6.0.0 干净安装、5.1.1 旧库按 `upgrade-stock.md` §五 + §七 清库重建 + 回灌演练、生产镜像构建 | 未执行（正式发布前目标机门禁；需用户授权后在目标机执行） |
+| 迁移基线重建验证 | 临时库全链/新基线两次 `migrate` 的 `pg_dump --schema-only` 归一化比对（忽略表内列序）；`makemigrations --check --dry-run`；v5.1.1 结构样本库 `upgrade_check` → `legacy_align --apply` → 复检（12-21，表归属迁包前） | ✅ 归一化差异 0 行；`No changes detected`；5.1.1 样本库判 `legacy-inplace-capable`（补列 3 / 新建 11 / 阻断 0）→ `legacy_align --apply` 后复检 `up-to-date`（已应用 88 / 待应用 0 / 缺失 0 / 漂移 0）。**12-22 口径变更**：`ldap`/`ops_monitor`/`datamask` 表改名且不兼容旧表名/旧数据，6.0 存量库统一走 `upgrade-stock.md` §三 重建 + 回灌，原 5.1.1 原地升级结果不再作为 6.0 发布门禁 |
+| 目标机安装/升级/镜像 | 6.0.0 干净安装、5.1.1 旧库按 `upgrade-stock.md` §三 清库重建 + 回灌演练、生产镜像构建 | 未执行（正式发布前目标机门禁；需用户授权后在目标机执行） |
 | CI（推送后） | server `Unit Tests`（run `50742757269`）/ `Lint Code`（run `50742757279`）on dev `d523c7e8`；client `Lint Code`（run `50741388952`）/ `E2E Tests`（run `50741388987`）on dev `d5849913a` | ✅ 12-21 全部 success；**12-22 本地提交 `99d6ef2c` / `5060a219b` 尚未推送，CI 待推送后复核** |
 
 ## 五、发布步骤（待授权，未执行）
@@ -100,7 +102,7 @@
 4. `v6.0.0`（`xadmin-docs`，main）：多架构构建推送。
 5. `v6.0.0`（`xadmin-installer`，main）：生成 `xadmin-installer-v6.0.0.tar.gz` + `.md5`，
    `sync-image-mirror` 同步阿里云（server / web 必需、docs 可选）。
-6. 目标机验证：6.0.0 干净安装；5.1.1 旧库按 `upgrade-stock.md` §五 + §七 清库重建 + 回灌演练（6.0 不兼容旧表名 / 旧数据，见 ADR-113）；生产镜像构建与健康检查。
+6. 目标机验证：6.0.0 干净安装；5.1.1 旧库按 `upgrade-stock.md` §三 清库重建 + 回灌演练（6.0 不兼容旧表名 / 旧数据，见 ADR-113）；生产镜像构建与健康检查。
 
 > 只有用户明确指示时才打 tag / 动 main。tag 顺序即正确性：web 依赖 client 镜像，
 > installer 镜像同步依赖 server / web 已产出；同步失败用
@@ -122,7 +124,7 @@
   `plugin-distribution-and-ops.md` §七之二口径（Ubuntu 24.04 需宿主放开 userns + 容器
   `seccomp/systempaths/apparmor=unconfined`，`PLUGIN_ISOLATION=2`）。
 - **全量 E2E 唯一失败已修复（测试侧）**：`captcha-risk` light 用例在 450ms 延迟入场淡入期间被 axe 采样到半透明文字（瞬态 color-contrast），动画终态对比度达标；测试改用公共 `scanBlockingViolations` 动画终态复扫，双浏览器隔离复跑 6 passed。CI 夜间全量矩阵在合并 `dev` 后继续复核。
-- **2026-12-22 源码插件 / 最小核心批次遗留边界**：最小核心真实安装闭环已在隔离临时库与临时树验证（`verify_minimal_source_install.py`），尚未在目标机容器环境运行；官方源码插件归档仅由 `build_official_plugin_sources.py` 与手动 Actions workflow 产出 artifact，未接自动发布；`ldap`/`ops_monitor`/`datamask` 表改名不兼容旧表名/旧数据，5.x 存量库目标机升级按 §五 + §七 重建 + 回灌验证（见上）。
+- **2026-12-22 源码插件 / 最小核心批次遗留边界**：最小核心真实安装闭环已在隔离临时库与临时树验证（`verify_minimal_source_install.py`），尚未在目标机容器环境运行；官方源码插件归档仅由 `build_official_plugin_sources.py` 与手动 Actions workflow 产出 artifact，未接自动发布；`ldap`/`ops_monitor`/`datamask` 表改名不兼容旧表名/旧数据，5.x 存量库目标机升级按 §三 重建 + 回灌验证（见上）。
 - **12-22 提交未推送**：server `99d6ef2c` / client `5060a219b` 本地提交，`dev` 远端尚未包含，CI 结果待推送后复核。
 
 ## 七、收口验收中发现并修复的问题（2026-12-21）

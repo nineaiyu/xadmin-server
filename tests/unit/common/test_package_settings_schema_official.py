@@ -127,7 +127,6 @@ class TestOfficialPackageSettingsSchemas:
         assert all(item["key"].count(".") == 2 for item in diagnostics["mappings"])
         assert all(item["configKey"] == item["storageKey"] for item in diagnostics["mappings"])
         assert diagnostics["new_keys"] == []
-        assert diagnostics["legacy_without_alias"] == []
 
     def test_official_entries_declare_dotted_key_alias(self):
         for package in _official_packages().values():

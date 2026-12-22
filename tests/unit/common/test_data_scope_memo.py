@@ -18,9 +18,9 @@ from common.core.data_scope import scope_cache
 from common.core.data_scope.menu_scope import _load_list_menu_pk, invalidate_menu_scope_cache, resolve_scope_for_user
 from common.core.filter import get_filter_queryset
 from common.core.permission_field import user_permission_bundle
+from common.local import set_current_request
 from demo.models import Book
 from identity.models import DeptManagerAssignment, UserInfo
-from server.utils import set_current_request
 from system.models import DataPermission
 
 pytestmark = pytest.mark.django_db

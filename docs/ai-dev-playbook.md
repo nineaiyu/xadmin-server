@@ -245,7 +245,7 @@ python scripts/check_cache_keys.py --strict            # 动了缓存才需要
 **E2E**：后端模型 / 行为变化必须 `node scripts/e2e-run.mjs smoke:fresh`
 （或相关 spec 的 `*:fresh` 变体）。
 
-**完成判据**：空库单链 `migrate` 直达、存量库 `upgrade_check` 无漂移、
+**完成判据**：空库单链 `migrate` 直达、存量库按清库重建口径处置、
 字段权限白名单符合预期、种子复灌后真实环境生效。
 
 ---
@@ -271,7 +271,7 @@ python scripts/check_cache_keys.py --strict            # 动了缓存才需要
    `config_keys` / `dict_codes`；menu / menumeta / grants / fieldpermission 按归属落位。
 4. **模块声明**：在 `ModuleSpec` 中声明（含 `ws_routes` 归属），否则裁剪预设漏项。
 5. URL 前缀与 app 边界对齐：新域用独立前缀（namespace = app 名），
-   存量路径平移用 `migrate_api_prefixes` 口径。
+   存量数据不兼容时统一走清库重建，不做原地路径平移。
 6. 补测试与守护（app 装配 / 模块裁剪六层拦截）。
 
 **门禁**：

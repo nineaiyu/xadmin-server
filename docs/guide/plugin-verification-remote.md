@@ -50,12 +50,12 @@
 - **签名包验签矩阵**：Ed25519 PEM 密钥对；`xadmin_demo_plugin 0.1.0` 签名 / 未签名归档经
   `./xadmin.sh package verify`：正确公钥通过；错误公钥 `XADM-PKG-403`；未签名且默认
   `signed-only` 返回 `XADM-PKG-403`。
-- **签名包安装 / 卸载 / purge / upgrade_check 闭环**：`./xadmin.sh package install <signed> --key <pub>`
+- **签名包安装 / 卸载 / purge 闭环**：`./xadmin.sh package install <signed> --key <pub>`
   → `EXIT=0`，迁移、种子与插件自检通过（doctor：通过 6 / 警告 2 / 失败 0）；`package remove`
   → `EXIT=0`（写入 `.removed` 墓碑、移出 `XADMIN_APPS`、保留数据）；`package purge --dry-run`
   识别墓碑模型 `xadmin_demo_plugin.PluginNote`（表 `xadmin_demo_plugin_pluginnote`）；
   `package purge --backup ... --confirm xadmin_demo_plugin` → `ok=true`、备份 fixture 落盘、
-  `audit_log_id=1`；`upgrade_check` 在 remove 后与 purge 后均 `EXIT=0`、`up-to-date`，
+  `audit_log_id=1`；`post_upgrade` 与健康检查在 remove 后与 purge 后均通过，
   卸载记录仅以「已卸载插件保留记录（不阻断升级）：xadmin_demo_plugin.0001_initial」列出，
   无游离阻断项（表数 112）。
 - **生产签名策略与兼容路径**：`xadmin runtime install <unsigned> --dir ...` 在默认 `signed-only`
@@ -64,7 +64,7 @@
 - **平台升级**：`./xadmin.sh upgrade v6.0.0` 完整走通预检（磁盘 ≥5 GiB）/ 备份 DB（1.2 MB dump）
   与配置 / 迁移 + `post_upgrade` / 启动健康校验（容器 healthy + API health 全 true）/ 回滚指引
   打印，探针数据（`Tag` 行）升级后保留；同时验证了无人值守路径
-  `INPLACE_ALIGN=1 ./xadmin.sh upgrade v6.0.0 < /dev/null`（安装器主确认在显式开关下跳过，
+   `UPGRADE_UNATTENDED=1 ./xadmin.sh upgrade v6.0.0 < /dev/null`（安装器主确认在显式开关下跳过，
   否则 `/dev/null` 会按默认 n 退出 3；已补 `set-u-guard` 守卫用例）→ `EXIT=0`、全容器 healthy、
   探针数据保留、回滚指引含本次 DB / 配置备份路径。
 
@@ -137,9 +137,9 @@ bash ./xadmin.sh package verify <signed.xadminpkg> --key <public.pem>
 bash ./xadmin.sh package install <signed.xadminpkg> --key <public.pem>
 bash ./xadmin.sh package remove <id>
 docker exec -i xadmin-server python manage.py xadmin package purge <id> --dry-run --json
-docker exec -i xadmin-server python manage.py upgrade_check
+docker exec -i xadmin-server python manage.py post_upgrade
 # 无人值守升级（显式跳过主确认；等价于交互确认 y）
-INPLACE_ALIGN=1 ./xadmin.sh upgrade vX.Y.Z < /dev/null
+UPGRADE_UNATTENDED=1 ./xadmin.sh upgrade vX.Y.Z < /dev/null
 # watcher 多进程 / 长时浸泡（容器内）
 python scripts/plugin_runtime_watch_soak.py --workers 3 --duration 60 --interval 0.05 --json
 python scripts/plugin_runtime_watch_soak.py --duration 900 --interval 1 --tracemalloc --json

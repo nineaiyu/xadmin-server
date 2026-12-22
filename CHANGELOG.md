@@ -16,13 +16,9 @@
 
 ### 升级注意
 
-- **BREAKING：v1 `plugin.json` 不再被发现**：6.0 只发现 v2 `xadmin.json`（`schemaVersion: 2`），
-  仅含 `plugin.json` 的存量第三方插件升级后不会加载（启动自检与注册表发现会输出
-  `XADM-PKG-LEGACY-V1` 告警，带迁移命令，不再静默忽略）。迁移步骤：
-  1. `python manage.py xadmin package migrate-plugin /path/to/plugin.json --output /path/to/xadmin.json`
-     （不传 `--output` 仅预览；默认不改写源 `plugin.json`）；
-  2. `python manage.py xadmin package validate /path/to/xadmin.json` 校验产物（`--deep` 可加做导入边界与种子检查）；
-  3. 用新清单重启 / 重新 `runtime install` 使插件重新进入注册表。
+- **BREAKING：只支持 v2 `xadmin.json` 清单**：6.0 只发现 v2 `xadmin.json`（`schemaVersion: 2`）；
+  v1 `plugin.json`、旧一级扩展布局与旧裸 base64 签名均不再读取，也不再提供 v1 清单迁移命令。
+  存量第三方插件须按 v2 格式准备 `xadmin.json` 后重启 / 重新 `runtime install`；
   存量无清单内置 app 与 `{app}/modules.py` 的 legacy 适配同样已移除，内置包统一以 `xadmin.json` 装配；
   详见 [docs/guide/plugin-development.md](docs/guide/plugin-development.md) 与 ADR-104 / ADR-105 的状态变更说明。
 - **大版本兼容基线**：官方包 / 示例 / 模板的 `host` 约束升级为 `>=6.0,<7`；第三方插件需按
@@ -31,10 +27,9 @@
   46 个历史迁移文件归档重建为 22 个文件——8 个 app 单一 `0001_initial`，7 个存在跨 app 循环依赖的
   app 由 Django 拆为 `0001_initial` + `0002_initial`（`audit` / `file` / `identity` / `ai` / `approval` /
   `dataset` / `demo`）；表结构与收口前全链 `pg_dump --schema-only` 归一化比对一致（仅表内列顺序按模型字段序），
-  6.0 新增的 `devtools` 控制面表、权限/字段只读与文件哈希等结构全部并入新基线。**5.x（含 5.0.x /
-  5.1.x）存量库不要直接 `migrate`**：先跑 `python manage.py upgrade_check`，判 `legacy-inplace-capable`
-  时按 `legacy_align` 原地对齐（预演 → `--apply` → 复检 `upgrade_check` → `migrate` → `post_upgrade`），
-  无法对齐的库按 [docs/ops/upgrade-stock.md](docs/ops/upgrade-stock.md) 清库重建 + 回灌；
+  6.0 新增的 `devtools` 控制面表、权限/字段只读与文件哈希等结构全部并入新基线。**6.0 不兼容旧表名 /
+  旧数据，4.x / 5.x（含 5.0.x / 5.1.x）存量库不要直接 `migrate`**：统一按
+  [docs/ops/upgrade-stock.md](docs/ops/upgrade-stock.md) 备份 → 清库重建 → 按需回灌；
   全新空库直接 `migrate` 后执行 `python manage.py post_upgrade`（种子有变更）。
 - **信任与授权默认收紧**：`XADMIN_PLUGIN_STRICT_SECURITY` 下未托管包空授权 fail-closed（`XADM-PKG-410`），
   标准顺序为 `runtime install` → `package grant` → `runtime enable`；生产默认 `signed-only`。
@@ -95,7 +90,7 @@
 
 - **统一包清单 `xadmin.json`（schemaVersion 2）**：官方包 / 第三方包 / 前端 runtime 扩展统一清单与
   注册表校验（`XADM-PKG-1xx/2xx`），`xadmin package validate --deep` 覆盖导入边界、种子权限点、
-  词条与前端贡献；新增 `package adopt` / `migrate-plugin` 迁移工具。
+  词条与前端贡献；新增 `package adopt` 清单草案工具（不提供 v1 清单自动迁移命令）。
 - **插件运行时框架**：生命周期状态机、DI / 沙箱 / 快照 / 权限上下文、持久 worker、资源限制与
   `bwrap` 最小只读绑定隔离（`auto` / `off` / `XADMIN_PLUGIN_WORKER_WRAPPER`）、`PluginContext`
   与 `Host API` 统一 `require_permission`、敏感扩展点 host opt-in。

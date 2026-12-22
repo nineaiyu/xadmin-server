@@ -118,7 +118,7 @@ class Command(AnalysisMixin, ModuleManifestMixin, RegistrationMixin, MergeMixin,
         parser.add_argument(
             "--plugin",
             default="",
-            help="插件模式：按已安装 app 的 plugin.json 解析插件根（如 xadmin_demo_plugin），"
+            help="插件模式：按已安装 app 的 xadmin.json 解析插件根（如 xadmin_demo_plugin），"
             "产物写进插件包与前端 src/extensions（不写宿主 src/views）",
         )
         parser.add_argument(
@@ -180,7 +180,7 @@ class Command(AnalysisMixin, ModuleManifestMixin, RegistrationMixin, MergeMixin,
             return
         if options.get("register_app"):
             raise CommandError(
-                "--register-app 与 --plugin/--plugin-path 互斥：插件应用由插件清单（plugin.json）"
+                "--register-app 与 --plugin/--plugin-path 互斥：插件应用由插件清单（xadmin.json）"
                 "与安装流程装配进 XADMIN_APPS，不写入宿主 config.yml"
             )
 

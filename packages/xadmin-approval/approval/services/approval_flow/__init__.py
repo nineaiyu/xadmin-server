@@ -25,8 +25,7 @@ ApprovalInstance（一次申请）→ ApprovalNodeTask（一行一个候选审�
 终态 CAS」语义。
 
 本包按职责拆分（constants / conditions / engine / extra_actions / queries / periodic），
-对外 API 由本文件统一再导出。历史路径 ``approval.utils.approval_flow`` 保留包级
-兼容 shim；新代码一律引用本包。
+对外 API 由本文件统一再导出；新代码一律引用本包。
 """
 
 from .conditions import (

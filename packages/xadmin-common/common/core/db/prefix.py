@@ -6,7 +6,7 @@
 叠加表名前缀（字符串全局前缀 / dict 按 label·app_label 精确或 app 兜底）。
 
 连接时机即本模块首次被 import 的时机——生产 web 入口（server.asgi）在
-django.setup() 前经 server.utils 兼容层 import 到本模块，与迁移前行为一致；
+django.setup() 前 import 到本模块，确保 DB_PREFIX 信号在模型加载前连接；
 前缀部署下新增入口时须保证本模块先于模型装载被 import。
 """
 

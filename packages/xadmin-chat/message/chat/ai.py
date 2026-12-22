@@ -58,7 +58,7 @@ def strip_action_command(content: str) -> str:
 def action_reply(user: Any, request_text: str) -> tuple[Any, ...]:
     """受限动作草稿：返回 (content, extra, mode)。
 
-    - 可执行 → content 为确认摘要，``extra.action_draft`` 携带白名单动作与规范化参数
+    - 可执行 → content 为确认摘要，``extra.action_drafts`` 携带白名单动作与规范化参数
       （前端渲染确认卡片，用户二次确认后经 execute 端点以本人身份执行）；
     - 请求不可执行/缺参数 → 返回澄清文本（mode=chat，按普通 AI 气泡渲染，不落草稿）；
     - 灰度关闭/LLM 失败 → 抛可读校验错误（调用方落 system 消息降级，不静默）。
@@ -111,11 +111,8 @@ def action_reply(user: Any, request_text: str) -> tuple[Any, ...]:
     if result["kind"] == "message":
         content, __hits = mask_text(result["message"], user)
         return content, {"mode": "chat"}, "chat"
-    drafts = result.get("drafts") or [result["draft"]]
-    extra = {"mode": "action", "action_draft": drafts[0]}
-    if len(drafts) > 1:
-        # 多草稿串联：action_drafts 供前端逐项渲染确认卡片（action_draft 保留首个，兼容旧渲染）
-        extra["action_drafts"] = drafts
+    drafts = result["drafts"]
+    extra = {"mode": "action", "action_drafts": drafts}
     summary, mask_hits = mask_text(draft_summary(drafts), user)
     if mask_hits:
         extra["guard"] = {"mask_hits": mask_hits}

@@ -106,8 +106,8 @@ def _run_entrypoint(tmp_path, *args):
 class TestEntrypointArgForwarding:
     """entrypoint 的参数转发：`service` 缺省 all 只对 start 成立。
 
-    此前所有动作都拼 `${service}`，`docker compose run --rm server upgrade_check`
-    实际执行 `manage.py upgrade_check all`，argparse 报 unrecognized arguments，
+    此前所有动作都拼 `${service}`，`docker compose run --rm server post_upgrade`
+    实际执行 `manage.py post_upgrade all`，argparse 报 unrecognized arguments，
     手工运维命令只能靠 `--entrypoint bash -c` 绕行。
     """
 
@@ -116,10 +116,10 @@ class TestEntrypointArgForwarding:
         assert result.stdout.split() == ["manage.py", "start", "web"]
 
     def test_management_command_not_padded_with_service(self, tmp_path):
-        result = _run_entrypoint(tmp_path, "upgrade_check")
+        result = _run_entrypoint(tmp_path, "post_upgrade")
         assert result.returncode == 0
-        assert result.stdout.split() == ["manage.py", "upgrade_check"]
+        assert result.stdout.split() == ["manage.py", "post_upgrade"]
 
     def test_management_command_options_pass_through(self, tmp_path):
-        result = _run_entrypoint(tmp_path, "legacy_align", "--apply")
-        assert result.stdout.split() == ["manage.py", "legacy_align", "--apply"]
+        result = _run_entrypoint(tmp_path, "doctor", "--json")
+        assert result.stdout.split() == ["manage.py", "doctor", "--json"]

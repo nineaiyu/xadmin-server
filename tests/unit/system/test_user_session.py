@@ -19,6 +19,7 @@ from rest_framework_simplejwt.tokens import RefreshToken
 from audit.models.log import UserLoginLog
 from common.cache.storage import SessionTokenRevokedCache
 from common.core.auth import ServerAccessToken
+from common.core.ws import presence as msg_utils
 from identity.models import UserSession
 from identity.utils.session import (
     bind_session_claim,
@@ -28,7 +29,6 @@ from identity.utils.session import (
     register_user_session,
 )
 from identity.views.admin.online import UserOnlineViewSet
-from message.ws import utils as msg_utils
 
 pytestmark = pytest.mark.django_db
 

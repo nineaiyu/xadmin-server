@@ -138,11 +138,11 @@ def unblock_user(instance: Any) -> None:
     LoginBlockUtil.unblock_account(instance)
 
 
-def logout_user(instance: Any, channel_names: Any = None, operator: Any = None) -> Any:
+def logout_user(instance: Any, operator: Any = None) -> Any:
     """强制用户全部会话下线（令牌失效 + refresh 黑名单 + WS + 会话离线）。
 
-    用户页与在线会话页共用同一实现；``channel_names`` 仅为兼容旧调用入参，
-    下线语义固定为「该用户全部会话」，避免只推 WS 而 HTTP 令牌仍可用的半失效状态。
+    用户页与在线会话页共用同一实现：下线语义固定为「该用户全部会话」，
+    避免只推 WS 而 HTTP 令牌仍可用的半失效状态。
     """
     from identity.utils.session import force_logout_user
 

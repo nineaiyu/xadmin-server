@@ -15,7 +15,6 @@
     python manage.py xadmin package why identity --json
     python manage.py xadmin package create my-plugin --with-demo-model --json
     python manage.py xadmin package adopt my_app --output /tmp/my_app/xadmin.json --json
-    python manage.py xadmin package migrate-plugin path/to/plugin.json --output /tmp/xadmin.json --json
     python manage.py xadmin package install path/to/my-plugin --dry-run --json
     python manage.py xadmin package contracts --json
     python manage.py xadmin package seeds --json
@@ -99,7 +98,7 @@ def _add_json_flag(parser: Any) -> None:
 class Command(BaseCommand):
     help = (
         "Unified plugin CLI: xadmin package "
-        "list|show|validate|check|why|settings|create|adopt|migrate-plugin|install|contracts|seeds|build|verify|"
+        "list|show|validate|check|why|settings|create|adopt|install|contracts|seeds|build|verify|"
         "upgrade|remove|purge|restore|grant|revoke|grants|profile, "
         "xadmin module list|show|enable|disable|clear-override, xadmin distro plan|build|verify|export|inspect, "
         "xadmin runtime list|status|health|verify|routes|metrics|enable|disable|reload|rollback|install|upgrade|clear-storage, "
@@ -114,7 +113,7 @@ class Command(BaseCommand):
         package_parser = groups.add_parser(
             "package",
             help=(
-                "统一包注册表：list / show / validate / check / why / settings / create / adopt / migrate-plugin / "
+                "统一包注册表：list / show / validate / check / why / settings / create / adopt / "
                 "install / contracts / seeds / build / verify / upgrade / remove / purge / restore / grant / revoke / "
                 "grants / profile"
             ),
@@ -128,7 +127,6 @@ class Command(BaseCommand):
         self._add_settings_parser(actions)
         self._add_create_parser(actions)
         self._add_adopt_parser(actions)
-        self._add_migrate_plugin_parser(actions)
         self._add_install_parser(actions)
         self._add_contracts_parser(actions)
         self._add_seeds_parser(actions)
@@ -264,13 +262,6 @@ class Command(BaseCommand):
         parser.add_argument("--id", dest="package_id", default="", help="包 id（默认由 app label/目录名归一）")
         parser.add_argument("--name", default="", help="包名称（默认取 AppConfig.verbose_name 或 id）")
         parser.add_argument("--version", default="", help="包版本（默认 1.0.0）")
-        _add_json_flag(parser)
-
-    def _add_migrate_plugin_parser(self, actions: Any) -> None:
-        parser = actions.add_parser("migrate-plugin", help="把 v1 plugin.json 迁移为 v2 xadmin.json 草案")
-        parser.add_argument("path", metavar="path", help="v1 清单文件路径 / 含 plugin.json 的目录")
-        parser.add_argument("--output", default="", help="输出 xadmin.json 路径（省略仅预览不写盘）")
-        parser.add_argument("--force", action="store_true", help="允许覆盖已存在的输出文件")
         _add_json_flag(parser)
 
     def _add_install_parser(self, actions: Any) -> None:
@@ -458,11 +449,10 @@ class Command(BaseCommand):
         emit_cli_result(result, self.stdout, self.stderr, json_output=bool(options.get("json_output")))
 
     def _dispatch(self, group: str, action: str, options: dict[str, Any]) -> CliResult:
-        if group == "package" and action in {"adopt", "migrate-plugin"}:
+        if group == "package" and action == "adopt":
             from devtools.services.xadmin_cli.package_adopt import run_adopt
-            from devtools.services.xadmin_cli.package_migrate_cli import run_migrate_plugin
 
-            return run_adopt(options) if action == "adopt" else run_migrate_plugin(options)
+            return run_adopt(options)
         if group == "package" and action in {
             "grant",
             "revoke",

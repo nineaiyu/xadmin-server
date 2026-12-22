@@ -69,7 +69,7 @@ def batch_user_config_values(owner_key_pairs: Any, default_data: Any = None, ign
     个人行（解密 + 渲染上下文只建一次），仍无个人行的 key 一次系统级批量
     读取兜底。缺席语义与逐对读取一致：无个人行 → 系统生效值，两级皆缺席
     → {}。个人槽只读不回填——值/缺席标记的写路径仍由单读负责，批量读取
-    不改变缓存状态的演进（旧版 inherit 槽的清理同理交给单读）。
+    不改变缓存状态的演进。
     """
     from django.core.cache import cache as django_cache
 
@@ -87,12 +87,11 @@ def batch_user_config_values(owner_key_pairs: Any, default_data: Any = None, ign
     for pair, slot_key in slot_keys.items():
         owner_id, key = pair
         data = cached.get(slot_key)
-        # 缺席标记 / 旧版继承槽（inherit）/ 键不匹配：视同无个人行，回源或系统级兜底
+        # 缺席标记 / 键不匹配：视同无个人行，回源或系统级兜底
         if (
             isinstance(data, dict)
             and data.get("key", "") == key
             and not data.get("no_row")
-            and "inherit" not in data
             and (ignore_access or data.get("access"))
         ):
             result[pair] = data.get("value")
@@ -178,13 +177,6 @@ class UserPersonalConfigCache(ConfigCache):
         cache_data = cache.get_storage_cache()
         if cache_data is not None and cache_data.get("key", "") == key:
             if cache_data.get("no_row"):
-                return self._absence_value(key, default_data)
-            if "inherit" in cache_data:
-                # 旧版缓存把继承的系统行数据（含 inherit 字段，个人行模型没有
-                # 该字段）存进了个人槽，且系统行更新信号不清理用户槽——继续
-                # 命中会把用户的配置值冻结在旧值上（最长一个缓存 TTL）。视同
-                # 缺席并清理，升级后自动收敛
-                cache.del_storage_cache()
                 return self._absence_value(key, default_data)
             if ignore_access or cache_data.get("access"):
                 return cache_data

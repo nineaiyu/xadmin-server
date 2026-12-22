@@ -276,10 +276,3 @@ class TestLazyInitialization:
         )
         assert proc.returncode == 0, f"stdout={proc.stdout}\nstderr={proc.stderr}"
         assert "lazy-ok" in proc.stdout
-
-    def test_executor_created_on_demand(self):
-        """历史模块级 `executor` 引用兼容：访问即惰性创建，且与 get_executor() 同实例。"""
-        from common import decorators
-        from common.decorators import debounce
-
-        assert decorators.executor is debounce.get_executor()

@@ -36,8 +36,6 @@ _PAYLOAD_PROPERTIES = {
     "menu_title": build_basic_type(OpenApiTypes.STR),
     "menu_icon": build_basic_type(OpenApiTypes.STR),
     "ordering": build_basic_type(OpenApiTypes.STR),
-    "include_fields": build_array_type(build_basic_type(OpenApiTypes.STR) or {}),
-    "exclude_fields": build_array_type(build_basic_type(OpenApiTypes.STR) or {}),
     # 字段级覆盖：name / include / label / required / read_only / in_table /
     # in_search / input_type（仅关联字段）/ dict_code（仅非关联字段），顺序即字段序
     "fields": build_array_type(build_object_type() or {}),

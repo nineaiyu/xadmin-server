@@ -35,7 +35,7 @@ def _send_login_code(api_client, target, query_key="username"):
     SendAndVerifyCodeUtil(target, code=code, backend="email", dryrun=True).gen_and_send()
     verify_token = TokenTempCache.generate_cache_token(
         300,
-        {"target": target, "form_type": query_key, "query_key": query_key, "extra": {}},
+        {"target": target, "form_type": query_key, "query_key": query_key, "extra": {}, "scene": "login"},
     )
     return verify_token, code
 

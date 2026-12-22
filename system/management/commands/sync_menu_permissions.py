@@ -253,9 +253,8 @@ class Command(BaseCommand):
     def _prune_permissions(self, orphans: Any) -> None:
         """物理删除库内未匹配路由的孤儿权限点（种子侧由覆盖守护测试拦截，不由本命令改种子）。
 
-        ``Menu.objects.delete()`` 只做软删除（回收站可恢复），与「已删除」输出及
-        ``dead_permissions`` 的清理语义不符：孤儿权限点不会回到路由表，残留行还会
-        持续出现在 ``all_objects``。这里走 ``all_objects`` 物理删除，并成组清理
+        ``Menu.objects.delete()`` 只做软删除（回收站可恢复），孤儿权限点不会回到路由表，
+        残留行还会持续出现在 ``all_objects``。这里走 ``all_objects`` 物理删除，并成组清理
         ``MenuMeta``（菜单已删、元数据不再被引用）。
         """
         if not orphans:

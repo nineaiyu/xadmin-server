@@ -55,22 +55,3 @@ class TestTokenCacheKeyDigest:
 
         assert cache.get(cache_key) is not None
         assert cache.get(token) is None  # 原文不再落键
-
-    def test_plaintext_key_migrated_on_verify(self):
-        """升级前签发的令牌（原文作键）命中后迁移到摘要键并清理旧键。"""
-        import time
-
-        from django.core.cache import cache
-
-        from common.utils.token import RedisCacheBase, temp_token_cache_key
-
-        legacy_token = "tmp_token_legacy_payload"
-        RedisCacheBase(legacy_token).set_storage_cache(
-            {"atime": time.time() + 300, "data": "legacy-key", "ext_data": None}, 300
-        )
-        values = verify_token_cache(legacy_token, "legacy-key")
-        assert values and values["data"] == "legacy-key"
-        assert cache.get(temp_token_cache_key(legacy_token)) is not None
-        assert cache.get(legacy_token) is None
-        # 再次校验走摘要键，仍可用
-        assert verify_token_cache(legacy_token, "legacy-key")

@@ -2,8 +2,8 @@
 """`system/utils/platform` 与 `system/services` 的分区边界守护。
 
 分区口径见 `system/utils/platform/README.md`：本目录只留「通用读取适配 + 纯工具」，
-按业务规则演进的读服务（权限三级预览与数据权限试算、功能裁剪影响面复算）与升级体检域
-（迁移账本认领 + 列漂移）下沉 `system/services/`。本用例守护四件事：
+按业务规则演进的读服务（权限三级预览与数据权限试算、功能裁剪影响面复算）下沉
+`system/services/`。本用例守护四件事：
 
 1. 迁移后的模块只在 `services` 存在实现，旧路径不再可导入（禁止双实现）；
 2. 迁移不改变对外 API 形状（各模块的再导出名 / 自身定义的公开符号逐项比对）；
@@ -14,7 +14,6 @@
 from __future__ import annotations
 
 import importlib.util
-import inspect
 import re
 from pathlib import Path
 
@@ -26,8 +25,6 @@ SERVICES_DIR = REPO_ROOT / "system" / "services"
 MOVED = {
     "permission_preview": "permission_preview",
     "module_impact": "module_impact.py",
-    "migration_ledger": "migration_ledger.py",
-    "schema_drift": "schema_drift.py",
 }
 
 #: 扫描陈旧引用时跳过的目录（依赖 / 产物 / 运行时数据）
@@ -55,27 +52,6 @@ PREVIEW_PUBLIC_API = {
     "run_field_trial",
 }
 
-#: 迁移账本服务的公开面（函数 / 类 + 常量分开比对）
-MIGRATION_LEDGER_CALLABLES = {
-    "LedgerError",
-    "collect_ledger",
-    "collect_migration_ledger",
-    "collect_schema_ledger",
-    "evaluate_ledger",
-    "legacy_chain_records",
-    "owned_apps",
-    "reconcile",
-}
-MIGRATION_LEDGER_CONSTANTS = {"LEGACY_4X_CHAIN", "PRE_SPLIT_TABLES", "VERDICTS"}
-
-#: 列漂移体检的公开面
-SCHEMA_DRIFT_CALLABLES = {
-    "bounded_varchar_fields",
-    "collect_column_drift",
-    "column_lengths_in_database",
-    "columns_changed_by_pending",
-}
-
 
 def test_moved_modules_live_only_in_services():
     """迁移后的模块只在 services 有实现，工具目录不留同名副本。"""
@@ -100,27 +76,6 @@ def test_module_impact_readable_from_services():
     from system.services.module_impact import module_impact
 
     assert callable(module_impact)
-
-
-def _defined_public_symbols(module):
-    """模块自身定义的公开函数 / 类（排除 import 进来的符号）。"""
-    return {
-        name
-        for name, value in inspect.getmembers(module)
-        if not name.startswith("_")
-        and getattr(value, "__module__", None) == module.__name__
-        and (inspect.isfunction(value) or inspect.isclass(value))
-    }
-
-
-def test_upgrade_services_public_api_unchanged():
-    """升级体检域两个服务迁移后对外符号集合不变（不多不少）。"""
-    from system.services import migration_ledger, schema_drift
-
-    assert _defined_public_symbols(migration_ledger) == MIGRATION_LEDGER_CALLABLES
-    for constant in MIGRATION_LEDGER_CONSTANTS:
-        assert hasattr(migration_ledger, constant), f"migration_ledger 缺少常量 {constant}"
-    assert _defined_public_symbols(schema_drift) == SCHEMA_DRIFT_CALLABLES
 
 
 def _stale_references(tokens: list[str]) -> list[str]:

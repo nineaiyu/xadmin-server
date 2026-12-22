@@ -17,9 +17,7 @@ class TestRegisterActionConflict:
 
     def test_register_conflicting_with_declaration_fails_fast(self):
         """与声明文件 key 冲突在 register 时即拒绝，不等首个工具目录构建才爆。"""
-        from ai.services.actions.ai_actions import ACTION_SPECS
-
-        existing_key = next(iter(ACTION_SPECS))
+        existing_key = next(iter(action_specs()))
         with pytest.raises(ImproperlyConfigured, match="声明文件"):
             register_action(type("Spec", (), {"key": existing_key})())
 

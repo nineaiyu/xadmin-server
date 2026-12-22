@@ -197,8 +197,10 @@ class TestSettingsEndpointsWhenIntegrationsAbsent:
 
     def test_im_settings_retrieve_and_update_return_business_error(self, auth_client):
         with override_settings(**INTEGRATIONS_OFF):
-            retrieved = auth_client.get("/api/settings/notify/im")
-            updated = auth_client.patch("/api/settings/notify/im", {"FEISHU_ENABLED": True}, format="json")
+            retrieved = auth_client.get("/api/settings/notify/im?channel=feishu")
+            updated = auth_client.patch(
+                "/api/settings/notify/im?channel=feishu", {"FEISHU_ENABLED": True}, format="json"
+            )
 
         assert retrieved.data["code"] == 1001
         assert retrieved.data["detail"] == str(_("IM notification service component is not installed"))
@@ -237,7 +239,7 @@ class TestSettingsEndpointsWhenIntegrationsAbsent:
     def test_default_settings_endpoints_still_work(self, auth_client, settings):
         with override_settings(PACKAGE_DISABLE=[]):
             backends = auth_client.get("/api/settings/sms/backends")
-            im = auth_client.get("/api/settings/notify/im")
+            im = auth_client.get("/api/settings/notify/im?channel=feishu")
 
         assert backends.data["code"] == 1000
         assert {item["value"] for item in backends.data["data"]} >= {"alibaba"}

@@ -140,19 +140,7 @@ class TestSecretNotEchoed:
         assert resp.data["data"]["LDAP_CONNECT_TIMEOUT"] == 42
 
 
-class TestContractMixinCompat:
-    def test_deprecated_change_fields_alias_reads_and_warns(self):
-
-        from settings.serializers.basic import BasicSettingSerializer
-
-        serializer = BasicSettingSerializer()
-        serializer.change_fields = ["PERMISSION_FIELD_ENABLED"]
-        with pytest.warns(DeprecationWarning):
-            assert serializer._change_fields == ["PERMISSION_FIELD_ENABLED"]
-        with pytest.warns(DeprecationWarning):
-            serializer._change_fields = ["EMAIL_ENABLED"]
-        assert serializer.change_fields == ["EMAIL_ENABLED"]
-
+class TestContractMixin:
     def test_post_save_default_noop(self):
         from settings.serializers.email import EmailSettingSerializer
 

@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 """AI 外接 MCP 工具 → 受限动作动态目录（ActionSpec 动态目录）。
 
-为什么是「动态」、为什么不并入 ``ai_actions.ACTION_SPECS``（重要）：
+为什么是「动态」、为什么不并入 ``ai_registry.action_specs()``（重要）：
 
 - 外接工具随同步快照漂移（服务器增删 / 白名单调整 / 重新 sync），import 期静态
   字典无法表达；且注册表守护测试（``test_ai_api_registry_guard``）在 import 期

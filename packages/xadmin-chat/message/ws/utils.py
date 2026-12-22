@@ -6,13 +6,11 @@
 # date : 3/6/2024
 """聊天室频道组与房间广播工具。
 
-在线态 / 会话登出 / 站内信推送等通用频道层原语已下沉
-``common.core.ws.presence``（内核能力，与聊天室无关）；本模块保留聊天室专属的分组常量
-与房间广播，并把通用原语透明再导出（读写属性仍落在内核模块，既有引用与补丁路径不变）。
+在线态 / 会话登出 / 站内信推送等通用频道层原语在
+``common.core.ws.presence``（内核能力，与聊天室无关）；本模块只保留聊天室专属的分组
+常量、房间事件组与房间广播。
 """
 
-import sys
-import types
 from typing import Any
 
 from asgiref.sync import async_to_sync
@@ -90,30 +88,3 @@ def broadcast_message_recall(message: Any, operator_pk: Any) -> dict[str, Any]:
     if room is not None:
         push_room_event(room, payload, message_type="chat_recall")
     return payload
-
-
-_SHARED_ATTRS = frozenset(_presence.__all__)
-
-
-def __getattr__(name: str) -> Any:
-    """通用在线态 / 推送原语经内核模块解析（对象同源，不复制实现）。"""
-    if name in _SHARED_ATTRS:
-        return getattr(_presence, name)
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-
-
-def __dir__() -> list[str]:
-    return sorted(set(globals()) | set(_SHARED_ATTRS))
-
-
-class _PresenceProxyModule(types.ModuleType):
-    """兼容旧补丁路径：对共享原语的属性写入透传到内核 ``presence`` 模块。"""
-
-    def __setattr__(self, name: str, value: Any) -> None:
-        if name in _SHARED_ATTRS:
-            setattr(_presence, name, value)
-        else:
-            super().__setattr__(name, value)
-
-
-sys.modules[__name__].__class__ = _PresenceProxyModule

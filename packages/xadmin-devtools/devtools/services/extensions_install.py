@@ -4,8 +4,8 @@
 
 安装前先复用 :func:`extensions_package.verify_built_extension` 完成清单 / 哈希 / 签名校验，
 再以临时目录 + ``os.replace`` 原子复制到 ``<extensions_dir>/<id>/<version>/``；同版本已存在
-需显式 ``force``。移除支持指定版本或整个 id（兼容一级平铺布局）；清单列出两种布局的
-id / 版本 / 路径 / 信任状态。
+需显式 ``force``。移除支持指定版本或整个 id；清单列出已安装扩展的 id / 版本 / 路径 /
+信任状态。
 
 问题码沿用统一包协议：非法 id / 版本 ``XADM-PKG-401``、目标冲突 / 写入失败 ``409``、
 未找到 ``301``。
@@ -27,7 +27,6 @@ from common.utils import get_logger
 from devtools.services import trust_store
 from devtools.services.extensions_layout import (
     EXTENSION_MANIFEST_FILENAME,
-    flat_dir,
     iter_manifest_candidates,
     version_dir,
 )
@@ -326,7 +325,7 @@ def remove_extension(
             str(extension_id or ""), str(version or ""), Path(str(extensions_dir)), "XADM-PKG-401", "扩展 id 不合法"
         )
     root = Path(extensions_dir).expanduser()
-    id_dir = flat_dir(root, extension_id)
+    id_dir = root / extension_id
     if id_dir.is_symlink():
         return _remove_failure(extension_id, str(version or ""), id_dir, "XADM-PKG-401", f"拒绝移除符号链接：{id_dir}")
     owners = managed_frontend_owners(extension_id, version, extensions_dir=root)
@@ -356,14 +355,6 @@ def remove_extension(
             except OSError:
                 pass
         return result
-    flat_manifest = id_dir / EXTENSION_MANIFEST_FILENAME
-    if id_dir.is_dir() and flat_manifest.is_file():
-        try:
-            data = json.loads(flat_manifest.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            data = None
-        if isinstance(data, dict) and data.get("version") == version:
-            return _remove_tree(id_dir, extension_id, version)
     return _remove_failure(
         extension_id, version, version_path, "XADM-PKG-301", f"未找到 runtime 扩展：{extension_id}@{version}"
     )
@@ -375,7 +366,7 @@ def list_installed_extensions(
     policy: str | None = None,
     trusted_keys_dir: str | Path | None = None,
 ) -> list[dict[str, Any]]:
-    """扫描扩展目录（版本化 + 一级兼容布局），返回 id / 版本 / 路径 / 信任状态清单.
+    """扫描扩展目录（版本化布局），返回 id / 版本 / 路径 / 信任状态清单.
 
     可信公钥目录与托管 / 校验复用同一解析函数（默认 ``<BASE_DIR>/extensions/trusted_keys``）。
     """

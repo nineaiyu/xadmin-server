@@ -85,7 +85,7 @@ addDrawer({ title, size: "55%", props: { pk: row.pk }, contentRenderer: () => h(
 | 关键配置 | `title/width/modal/fullscreen/draggable/destroyOnClose/closeOnClickModal`、`props`（内容组件 props）、`hideFooter`、`footerButtons`、`beforeSure` / `beforeCancel`、`open/close` 回调 |
 | 内容组件约定 | 通过 `props` 收参；关闭用框架 close 事件（勿声明 `onClose` prop）；提交成功后**先 `done()` 关弹窗再 `await` 刷新列表**（先刷新会滞留） |
 | 何时用哪个 | 表单/确认弹窗 → ReDialog；复杂详情/长表单/侧栏编辑 → ReDrawer；一句确认 → `ElMessageBox`（危险操作用 `el-button--danger` + `.catch` 兜底） |
-| 权威源 | `src/components/ReDialog/{index.ts,type.ts,size.ts}`、`src/components/ReDrawer/` |
+| 权威源 | `src/components/ReDialog/{index.ts,type.ts}`、`src/components/overlay/size.ts`、`src/components/ReDrawer/` |
 
 - 项目内已收敛模式（新弹窗照抄）：`addDialog({...}) + components/XxxForm.vue（reactive 表单 + getPayload() 校验）`，范例 `src/extensions/ai/integration/knowledge/`、`src/extensions/open_platform/integration/api-app/`。
 

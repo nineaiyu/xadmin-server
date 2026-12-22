@@ -85,7 +85,7 @@ class TestOnlineForceLogoutProtection:
         api_client.force_authenticate(user=normal_user)
         resp = api_client.post(
             "/api/identity/online/batch-force-logout",
-            [str(admin_session.pk), str(normal_session.pk)],
+            {"session_pks": [str(admin_session.pk), str(normal_session.pk)]},
             format="json",
         )
         assert resp.data["code"] == 1000
@@ -95,6 +95,16 @@ class TestOnlineForceLogoutProtection:
         normal_session.refresh_from_db()
         assert admin_session.status == UserSession.Status.ONLINE
         assert normal_session.status == UserSession.Status.OFFLINE
+
+    def test_batch_force_logout_rejects_legacy_array_payload(self, api_client, normal_user, role, menu_factory):
+        grant(role, menu_factory, "protect-online-batch-force-legacy", ONLINE_BATCH_FORCE_PATH, "POST")
+        api_client.force_authenticate(user=normal_user)
+        resp = api_client.post(
+            "/api/identity/online/batch-force-logout",
+            ["1", "2"],
+            format="json",
+        )
+        assert resp.data["code"] == 400
 
     def test_batch_destroy_reports_superuser_failure(
         self, api_client, normal_user, role, menu_factory, admin_target, normal_target

@@ -35,24 +35,8 @@ def reset_inprocess_opt_in_cache() -> None:
     _OPT_IN_CACHE = None
 
 
-def _event_derived_opt_in_ids() -> frozenset[str]:
-    """兼容路径：物化表不可用时从授权 / 撤销事件推导当前状态（历史回填口径一致）."""
-
-    from devtools.models import PackageLifecycleEvent
-
-    rows = (
-        PackageLifecycleEvent.objects.filter(action__in=_OPT_IN_ACTIONS)
-        .order_by("created_at", "id")
-        .values_list("package_id", "action")
-    )
-    state: dict[str, bool] = {}
-    for package_id, action in rows:
-        state[str(package_id)] = action == INPROCESS_OPT_IN_ACTION
-    return frozenset(package_id for package_id, enabled in state.items() if enabled)
-
-
 def inprocess_opt_in_ids() -> frozenset[str]:
-    """当前处于 inprocess 管理员授权状态的包 id 集合（从物化表读取，兼容历史回填）.
+    """当前处于 inprocess 管理员授权状态的包 id 集合（从物化表读取）.
 
     按控制面权限代次缓存：同一代次内重复调用复用结果（避免逐包判断时反复读表），
     代次变化（授权 / 撤销）后自动刷新。
@@ -68,16 +52,10 @@ def inprocess_opt_in_ids() -> frozenset[str]:
         generation = int(generation_row or 0)
         if _OPT_IN_CACHE is not None and _OPT_IN_CACHE[0] == generation:
             return _OPT_IN_CACHE[1]
-        try:
-            ids = frozenset(
-                str(package_id)
-                for package_id in RuntimeInprocessOptIn.objects.filter(enabled=True).values_list(
-                    "package_id", flat=True
-                )
-            )
-        except Exception as exc:  # noqa: BLE001 物化表不可用时回退事件推导
-            logger.debug("读取 inprocess 授权物化表失败，回退事件推导：%s", exc)
-            ids = _event_derived_opt_in_ids()
+        ids = frozenset(
+            str(package_id)
+            for package_id in RuntimeInprocessOptIn.objects.filter(enabled=True).values_list("package_id", flat=True)
+        )
         _OPT_IN_CACHE = (generation, ids)
         return ids
     except Exception as exc:  # noqa: BLE001 读取失败按未授权处理（保守拒绝）

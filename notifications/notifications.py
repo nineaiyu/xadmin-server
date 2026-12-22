@@ -325,12 +325,8 @@ class Message:
         return messages_cls
 
     @classmethod
-    def test_all_messages(cls, ding: bool = True, wecom: bool = False) -> None:
-        """逐个消息类型发测试消息（对接方自检用）。
-
-        `ding`/`wecom` 为历史钉钉/企微渠道参数：渠道已下线（现仅站内信/邮件/短信），
-        `gen_test_msg` 均无参数签名，保留形参仅为兼容旧调用，不再向下传递。
-        """
+    def test_all_messages(cls) -> None:
+        """逐个消息类型发测试消息（对接方自检用）。"""
         for _cls in cls.get_all_sub_messages():
             try:
                 _cls.send_test_msg()

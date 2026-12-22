@@ -10,7 +10,7 @@ description: 部署、起停服务栈、生产升级、回滚、备份恢复、P
 
 ## 一、适用与边界
 
-- 适用：本地起栈/停栈、生产 compose 部署、Linux 一键安装器 `install`/`upgrade`/`backup_db`/`restore_db`、配置与凭据变更、数据目录权限、HTTPS 验证、升级前体检、回滚与恢复。
+- 适用：本地起栈/停栈、生产 compose 部署、Linux 一键安装器 `install`/`upgrade`/`backup_db`/`restore_db`、配置与凭据变更、数据目录权限、HTTPS 验证、升级前库状态判定、回滚与恢复。
 - **不做**：构建/推送镜像、版本同步、打 tag、镜像仓同步 → 加载并切换到 `xadmin-release`；线上故障定位、E2E/测试栈排障 → 加载并切换到 `xadmin-troubleshoot`。
 - 本 skill 不自行发版；执行前必须已获得用户对目标环境、目标版本与窗口的明确授权。
 
@@ -18,10 +18,10 @@ description: 部署、起停服务栈、生产升级、回滚、备份恢复、P
 
 1. `AGENTS.md`（工作区根：§三常用命令、§五红线、§六/§十版本与发布、§七安全禁区）。
 2. `xadmin-server/AGENTS.md`（§二命令、§四迁移纪律）、`xadmin-server/docs/ai-dev-playbook.md`。
-3. `xadmin-server/docs/ops/deployment-docker.md`（含备份/恢复与演练口径）、`deployment-upgrade.md`、`upgrade-stock.md`、`upgrade-5.0.md`、`upgrade-4x-to-5x.md`、`pitr.md`、`monitoring-stack.md`、`runbook.md`。
+3. `xadmin-server/docs/ops/deployment-docker.md`（含备份/恢复与演练口径）、`deployment-upgrade.md`、`upgrade-stock.md`、`pitr.md`、`monitoring-stack.md`、`runbook.md`。
 4. `xadmin-installer/README.md`、`xadmin-installer/AGENTS.md`（§二改动约定、§三验证）、`xadmin-installer/config-example.txt`。
 5. `xadmin-server/docs/guide/upgrade-faq.md`、`xadmin-server/docs/ops/release-checklist.md` 与当前版本 Release Notes（升级注意与破坏性变更）。
-6. 先只读核对事实：`git -C <repo> status --short`、当前版本（`server/const.py` 的 `VERSION`、目标机 `./xadmin.sh version`）、`python manage.py upgrade_check`。
+6. 先只读核对事实：`git -C <repo> status --short`、当前版本（`server/const.py` 的 `VERSION`、目标机 `./xadmin.sh version`）与库状态（全新空库 / 6.0 当前迁移链 / 4.x–5.x 旧库，按 `upgrade-stock.md` §一 判定）。
 
 ## 三、先判定环境形态
 
@@ -40,7 +40,7 @@ description: 部署、起停服务栈、生产升级、回滚、备份恢复、P
 |---|---|---|
 | 本机起栈联调 | compose 开发栈 | `ops/dev_up.sh` / `ops/dev_down.sh` |
 | 生产首次部署 | 生产 overlay 或安装器 | 配置/凭据 → 数据目录权限 → 启动 → 健康检查 |
-| 生产升级 | 安装器或 overlay | §七 升级链路（先备份、先体检） |
+| 生产升级 | 安装器或 overlay | §七 升级链路（先备份、先按版本判定库状态） |
 | 回滚 / 数据恢复 | 生产 | 先确认影响面与备份点 → 停服 → 恢复 → 健康验证 → 记录 |
 | 定期备份与演练 | 生产 | `db-backup` 容器 + `backup_drill.sh` + 异地副本（§八） |
 | 证书/HTTPS 变更 | 安装器或反向代理 | `./xadmin.sh config ssl` 导入并验证 HTTPS 形态（§九） |
@@ -77,15 +77,15 @@ description: 部署、起停服务栈、生产升级、回滚、备份恢复、P
 ## 七、生产升级链路与顺序
 
 1. **升级前**：确认目标版本与 Release Notes 升级注意；备份 DB、配置与媒体目录（§八）；确认备份可读、异地副本存在。
-2. **体检**：`python manage.py upgrade_check`（只读；`--json` 可选），按结论分流：
-   - `up-to-date`：无需迁移；`needs-migrate`：走标准迁移；
-   - `legacy-inplace-capable`（5.0.0～5.0.2 旧基线原地对齐，数据与主键保留）：`legacy_align --tag vX.Y.Z` 先 dry-run 再 `--apply`，复查 `up-to-date`，再 `migrate` + `post_upgrade`；安装器在升级中通过 `inplace_align_if_needed` 自动探询执行（`INPLACE_ALIGN=1` 无人值守，`SKIP_INPLACE_ALIGN=1` 跳过）；**不能只看某一步退出码**；
-   - `schema-drift` / `legacy-chain` / `legacy-chain-pre-split`（exit 1）：安装器会中止并给指引，**不要** `SKIP_UPGRADE_CHECK=1` 或擅自手工 `migrate`；仅无法自动对齐库存量走清库重建 + `legacy_export` / `legacy_import` 回灌（有业务数据损失面，见 `upgrade-stock.md`），且需用户明确同意；
-   - 5.0.1 及更早镜像无 `legacy_align`，需目标版本镜像 ≥5.0.2 才能做原地对齐；4.2.x PG16 数据目录不能直接给 PG17 用，按升级文档导出→归档旧目录→新实例恢复。
+2. **库状态分流**（`upgrade_check` / `legacy_align` / `upgrade_ledger` / `legacy_export` / `legacy_import` 等旧工具已从 6.0 移除）：
+   - 全新空库或已处于 6.0 当前迁移链的 6.x 库：按下面第 3 步走标准升级；
+   - 4.x / 5.x 旧库（含 5.0.0～5.1.1）：6.0 不兼容旧表名 / 旧数据，安装器对 `current<6.0.0 && target>=6.0.0` 直接阻断；统一按 `xadmin-server/docs/ops/upgrade-stock.md` §三「备份 → 清库重建 → 按需回灌」（回灌无专用工具，数据边界见 §3.2），不得原地 `migrate`，且需用户明确确认；
+   - 结构异常 / 迁移中途失败的库：备份后清库重建（不要手改 `django_migrations` 凑迁移）。
+   - PG16 → PG17 数据目录不兼容：用旧镜像导出→归档旧目录→新实例恢复，安装器已内置该步骤（`SKIP_PG_DATA_MIGRATION=1` 可跳过）。
 3. **升级执行**：
-   - 安装器：`./xadmin.sh upgrade vX.Y.Z`（或 `./xadmin.sh upgrade` 默认版本）。其内置顺序为版本门槛 → preflight → 配置迁移 → 加载镜像 → 备份 DB 与配置 → 停服 → 迁移账本认领（兼容 no-op，不再是升级路径）→ `migrate` → `post_upgrade` → Docker 工具升级 → 启动与健康校验 → 询问清理旧镜像（默认 `n`，保留以便离线回滚）→ 版本落账；健康校验失败会保留旧镜像并打印带本次 DB/配置备份路径的回滚指引；
-   - compose overlay：备份 → 拉取/构建新镜像 → 用 `AUTO_MIGRATE=false` 的单次 migrate（如 `docker compose -f docker-compose.yml -f docker-compose.prod.yml run --rm -e AUTO_MIGRATE=false migrate`）→ 滚动 `up -d` → 等健康检查 → 运行 `post_upgrade` 如升级涉及菜单/权限/i18n/API 前缀 → 复核 `upgrade_check` 为 `up-to-date` → 登录冒烟。
-4. **升级后**（幂等补充，需要时执行）：`python manage.py post_upgrade`（`load_init_json` + 编译文案 + 清缓存 + 权限缺口扫描 + 字段/菜单模型回填）；权限点/种子改动后 `load_init_json --check` 确认 0 error；`sync_menu_permissions --dry-run` 缺口 0；新增字段 `sync_field_permissions --dry-run` 预览，再 `--update-seed`。
+   - 安装器：`./xadmin.sh upgrade vX.Y.Z`（或 `./xadmin.sh upgrade` 默认版本）。其内置顺序为版本门槛 → preflight → 配置迁移 → 加载镜像 → 备份 DB 与配置 → 停服 → `migrate` → `post_upgrade` → Docker 工具升级 → 启动与健康校验 → 询问清理旧镜像（默认 `n`，保留以便离线回滚）→ 版本落账；健康校验失败会保留旧镜像并打印带本次 DB/配置备份路径的回滚指引；无人值守演练可用 `UPGRADE_UNATTENDED=1 ./xadmin.sh upgrade vX.Y.Z < /dev/null`；
+   - compose overlay：备份 → 拉取/构建新镜像 → 用 `AUTO_MIGRATE=false` 的单次 migrate（如 `docker compose -f docker-compose.yml -f docker-compose.prod.yml run --rm -e AUTO_MIGRATE=false migrate`）→ 滚动 `up -d` → 等健康检查 → 运行 `post_upgrade`（涉及菜单/权限/i18n 时必须执行）→ 登录冒烟。
+4. **升级后**（幂等补充，需要时执行）：`python manage.py post_upgrade`（`load_init_json` + 编译文案 + 清缓存 + 权限缺口扫描 + 字段白名单补齐）；权限点/种子改动后 `load_init_json --check` 确认 0 error；`sync_menu_permissions --dry-run` 缺口 0；新增字段 `sync_field_permissions --dry-run` 预览，再 `--update-seed`。
 5. **PG 大版本切换**：`ensure_pg_data_version` / 文档流程先 dump 再归档旧数据目录，新实例初始化后恢复；不要删除旧数据目录，归档以保留回退可能。
 6. **单实例迁移纪律**：多副本/滚动升级时 web 必须设 `AUTO_MIGRATE=false`，只跑一次迁移。
 
@@ -109,14 +109,14 @@ description: 部署、起停服务栈、生产升级、回滚、备份恢复、P
 
 - 不执行破坏性操作（`restore_db`、清库、重建、`down -v`、停生产、删除备份/数据目录）前未确认、未给出回滚；删除文件走工作区 `_delete/`，不 `rm -rf`。
 - 不跳过备份就升级/恢复；不在多副本下放任各自 `migrate`；不手工修改已执行迁移，不删迁移记录（orphan 记录交升级文档路径处理）。
-- 不绕过 `upgrade_check`（不设 `SKIP_UPGRADE_CHECK=1` 硬闯）或用 `legacy_align` 处理不在其支持范围的库。
+- 不绕过安装器版本门禁与 6.0 旧库重建口径（`upgrade-stock.md` §三）；旧库不原地 `migrate`，也不执行已删除的旧升级工具。
 - 不手改 `.env`、`compose/.env` 派生缓存；生产不靠容器内临时改 `config.yml` 当配置方案；不把真实凭据写进脚本、文档、日志或仓库；用完临时 secret 文件及时清理。
 - 不直接 `migrate`/`upgrade` 绕过版本门槛与兼容规则；镜像格式/版本不够时改用合规镜像或用安装器升级。
 - 不声称"已验证"除非在目标环境执行了对应命令并取得输出；不把单测或 compose 语法校验当成真实安装/升级证据。
 
 ## 十一、验证与证据口径
 
-- **部署/升级证据**：目标环境的 `./xadmin.sh status` 或 `docker compose ps` 全部健康、`/api/common/api/health` 四项正常、版本与目标一致、`upgrade_check` 结论、升级日志与关键门禁输出、登录与核心页面冒烟。未执行就明确写"未验证"。
+- **部署/升级证据**：目标环境的 `./xadmin.sh status` 或 `docker compose ps` 全部健康、`/api/common/api/health` 四项正常、版本与目标一致、库状态判定（`./xadmin.sh version` / 旧库重建或标准升级依据）、升级日志与关键门禁输出、登录与核心页面冒烟。未执行就明确写"未验证"。
 - **备份证据**：备份文件与 `.sha256` 存在、`gzip -t` 通过、`backup_drill.sh` 对比结果、异地副本位置与最近一次成功时间；PITR 查归档链完整性。
 - **配置证据**：`doctor` 通过、`load_init_json --check` 0 error、`sync_menu_permissions --dry-run` 缺口 0、`makemigrations --check --dry-run` 为 `No changes detected`。
 - **安装器改动**（若被授权改脚本）：`bash -n`、`shellcheck -S warning`、`set-u-guard.sh`、`https-cert-guard.sh`、`check_images.sh --check-mapping`、合并 compose `config -q`，并在干净目标机复跑真实 `install`/`upgrade`；无目标环境必须写明边界。
@@ -124,7 +124,7 @@ description: 部署、起停服务栈、生产升级、回滚、备份恢复、P
 
 ## 十二、停止与升级条件
 
-- 目标环境、目标版本、备份点或维护窗口任一未确认，或凭据/证书缺失、fail-fast 校验失败、健康检查失败、`upgrade_check` 返回阻断项 → 停止，不继续升级或恢复。
+- 目标环境、目标版本、备份点或维护窗口任一未确认，或凭据/证书缺失、fail-fast 校验失败、健康检查失败、版本门禁阻断（当前 <6.0.0 且目标 ≥6.0.0）或旧库未按 `upgrade-stock.md` §三 重建 → 停止，不继续升级或恢复。
 - `restore_db`、清库、破坏性迁移、回灌等会丢数据的动作须用户明确确认；无法回滚时先不执行。
 - 同一环境问题最多按文档重试一次；仍失败则保留现场、汇报已排除假设与所需权限/环境协助，不反复重装掩盖问题。
 - 出现跨仓版本/镜像/发布产物缺失 → 停止本地修补，交接 `xadmin-release`。

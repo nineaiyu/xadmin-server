@@ -101,24 +101,6 @@ class TestValidPackageManifest:
         assert "数据库" not in output
         assert "插件自检" in output
 
-    def test_xadmin_json_preferred_over_plugin_json(self, make_package_plugin, monkeypatch):
-        directory = make_package_plugin(package="doctor_probe_v2_priority")
-        legacy = {
-            "id": "doctor_probe_v2_priority",
-            "name": "Old Plugin",
-            "version": "0.1.0",
-            "apps": ["doctor_probe_v2_priority"],
-        }
-        (directory / "plugin.json").write_text(json.dumps(legacy), encoding="utf-8")
-        monkeypatch.setattr(settings, "XADMIN_APPS", ["doctor_probe_v2_priority"])
-
-        out = StringIO()
-        call_command("doctor", "--plugin", "doctor_probe_v2_priority", stdout=out)
-        output = out.getvalue()
-
-        assert "Probe Package 0.1.0" in output
-        assert "Old Plugin" not in output
-
 
 class TestUnregisteredPackageManifest:
     def test_fails_with_registration_fix(self, make_package_plugin, monkeypatch):

@@ -52,7 +52,6 @@ _SKIP_COMMANDS = frozenset(
         "doctor",
         "dumpdata",
         "loaddata",
-        "upgrade_check",
         "post_upgrade",
         "sync_menu_permissions",
         "sync_field_permissions",

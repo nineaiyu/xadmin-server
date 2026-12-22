@@ -5,8 +5,7 @@
 种子已按应用分层，生成器因此做两件事：
 
 1. **产物落到本应用** ``<app>/seeds/``：文件名与分层工具一致（``menumeta.json`` /
-   ``menu.json``），按主键合并后登记进同目录 ``manifest.json``——不再往平台层
-   ``loadjson/`` 塞文件，也不产生与 ``seed_split`` 重名冲突的 ``menu_<model>.json``；
+   ``menu.json``），按主键合并后登记进同目录 ``manifest.json``；
 2. **``--bootstrap`` 一条龙**：字段权限树 → 回填 model 关联 → loaddata →（显式
    ``--grant-to``）角色授权，全链路幂等。
 """
@@ -67,7 +66,7 @@ class SeedIngestMixin:
             rows = by_model.get(model)
             if not rows:
                 continue
-            filename = _seed_target_name(seed_dir, model, f"{stem}.json")
+            filename = f"{stem}.json"
             artifacts.append(
                 {
                     "label": f"菜单种子（{stem}）",
@@ -143,14 +142,10 @@ class SeedIngestMixin:
 
     @classmethod
     def _seed_paths(cls, ctx: dict[str, Any], options: dict[str, Any]) -> list[Path]:
-        """本应用种子文件（menumeta 先于 menu：meta 被菜单 OneToOne 引用）。
-
-        文件名以 ``manifest.json`` 的登记为准（兼容早期按模型拆分的 ``menu_<model>.json``），
-        未登记时用规范名。
-        """
+        """本应用种子文件（menumeta 先于 menu：meta 被菜单 OneToOne 引用）。"""
 
         seed_dir = cls._seed_dir(ctx, options)
-        paths = [seed_dir / _seed_target_name(seed_dir, model, f"{stem}.json") for model, stem, _order in _SEED_FILES]
+        paths = [seed_dir / f"{stem}.json" for _model, stem, _order in _SEED_FILES]
         found = [path for path in paths if path.is_file()]
         if not found:
             raise CommandError(f"未找到应用种子文件：{seed_dir}（先去掉 --skip-menu-seed 生成）")
@@ -166,11 +161,11 @@ class SeedIngestMixin:
         """
 
         seed_dir = cls._seed_dir(ctx)
-        existing: list[str] = []
-        for model, stem, _order in _SEED_FILES:
-            name = _seed_target_name(seed_dir, model, f"{stem}.json")
-            if (seed_dir / name).is_file():
-                existing.append(_display_path(seed_dir / name))
+        existing = [
+            _display_path(seed_dir / f"{stem}.json")
+            for _model, stem, _order in _SEED_FILES
+            if (seed_dir / f"{stem}.json").is_file()
+        ]
         if existing:
             return " ".join(existing)
         return " ".join(_display_path(seed_dir / f"{stem}.json") for _model, stem, _order in _SEED_FILES)
@@ -219,24 +214,3 @@ def _display_path(path: Path) -> str:
         return str(path.relative_to(Path(settings.PROJECT_DIR)))
     except ValueError:
         return str(path)
-
-
-def _seed_target_name(seed_dir: Path, model: str, default: str) -> str:
-    """本模型在种子清单里登记的文件名；未登记（或清单损坏）时用规范名。"""
-
-    manifest_path = seed_dir / "manifest.json"
-    if not manifest_path.is_file():
-        return default
-    try:
-        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return default
-    entries = manifest.get("files")
-    if not isinstance(entries, list):
-        return default
-    for entry in entries:
-        if isinstance(entry, dict) and entry.get("model") == model:
-            name = entry.get("name")
-            if isinstance(name, str) and name:
-                return name
-    return default

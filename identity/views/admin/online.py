@@ -212,21 +212,13 @@ class UserOnlineViewSet(ListDeleteModelSet, OnlyExportDataAction):
     def batch_force_logout(self, request: Any, *args: Any, **kwargs: Any) -> Any:
         """批量强制下线（按选中行的用户去重后踢全部会话）
 
-        入参两种形态，禁止按主键类型猜测语义（历史实现把整数同时当用户主键与
-        登录日志主键取并集，会误踢无关用户）：
-
-        - ``{"session_pks": [...], "user_pks": [...]}``：显式区分会话行与用户；
-        - ``[...]``：旧版数组形态，只接受**会话行主键（UUID）**。
+        请求体为 ``{"session_pks": [...], "user_pks": [...]}``：显式区分会话行与用户。
         """
         data = request.data
-        if isinstance(data, dict):
-            raw_sessions = data.get("session_pks") or []
-            raw_users = data.get("user_pks") or []
-        elif isinstance(data, list):
-            raw_sessions = data
-            raw_users = []
-        else:
+        if not isinstance(data, dict):
             return ApiResponse(code=400, detail=_("Invalid parameter format"))
+        raw_sessions = data.get("session_pks") or []
+        raw_users = data.get("user_pks") or []
         if not isinstance(raw_sessions, (list, tuple)) or not isinstance(raw_users, (list, tuple)):
             return ApiResponse(code=400, detail=_("Invalid parameter format"))
         session_pks = [str(pk) for pk in raw_sessions if str(pk).strip()]

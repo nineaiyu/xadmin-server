@@ -4,15 +4,15 @@
 ``ai.services.assistant.ai_chat``（原 443 行、23 个模块级函数）按职责拆成：
 
 - ``chat_payload``：入参归一 + 消息 / 会话的前端契约序列化（纯函数）；
-- ``chat_persist``：落库、会话活跃刷新、存量消息归组；
+- ``chat_persist``：落库、会话活跃刷新；
 - ``chat_conversation``：历史 / 会话 / 消息级操作；
 - ``ai_chat``：门面，只做再导出。
 
 拆分是纯搬运（函数体逐字节等价，AST 一致），因此本用例锁定对外可观察面不漂移：
 
 - 旧路径 ``from ai.services.assistant.ai_chat import ...`` 的 ``__all__`` 原样可导入；
-- 非 ``__all__`` 的既有导入面（``coerce_int_pk`` / ``coerce_uuid_pk`` /
-  ``backfill_legacy_conversations`` 等，测试与视图按旧路径取）仍取到同一对象；
+- 非 ``__all__`` 的既有导入面（``coerce_int_pk`` / ``coerce_uuid_pk``
+  等，测试与视图按旧路径取）仍取到同一对象；
 - 每个函数只在归属模块定义一处（``__module__`` 指向新模块，防双实现漂移）；
 - 门面不定义任何函数 / 类（实现回流门面即失败）；
 - 依赖单向：``chat_persist`` → ``chat_payload``，``chat_conversation`` →
@@ -58,7 +58,6 @@ LEGACY_ONLY_IMPORTS = [
     "MAX_REASONING_STORED",
     "_normalize_sources",
     "_touch_conversation",
-    "backfill_legacy_conversations",
     "clip_reasoning",
     "coerce_int_pk",
     "coerce_uuid_pk",
@@ -81,7 +80,6 @@ PAYLOAD_FUNCTIONS = {
 PERSIST_FUNCTIONS = {
     "persist_message": "ai.services.assistant.chat_persist",
     "_touch_conversation": "ai.services.assistant.chat_persist",
-    "backfill_legacy_conversations": "ai.services.assistant.chat_persist",
 }
 
 #: 会话与历史层

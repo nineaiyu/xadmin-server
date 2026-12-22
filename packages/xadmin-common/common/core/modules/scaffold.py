@@ -28,7 +28,7 @@ from .registry import all_module_specs
 #: 新生成第三方清单的默认版本号（PEP 440）
 DEFAULT_MANIFEST_VERSION = "0.1.0"
 
-#: 模块声明允许写入清单的键（与 ``package/manifest.py`` 的 ``_MODULE_KEYS`` 白名单对齐）
+#: 模块声明允许写入清单的键（与 ``package/manifest_fields.py`` 的 ``MODULE_KEYS`` 白名单对齐）
 _MODULE_ENTRY_KEYS = ("id", "name", "level", "routes", "menus", "permissions", "depends")
 
 

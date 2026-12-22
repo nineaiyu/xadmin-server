@@ -15,13 +15,13 @@ from rest_framework import serializers
 
 from common.core.permission import get_user_permission
 from common.core.permission_field import get_user_field_queryset_for_menus
+from common.local import set_current_request
 from identity.serializers.role import RoleSerializer
 from identity.services.field_permissions import (
     current_field_grants,
     normalize_field_grants,
     sync_role_field_permissions,
 )
-from server.utils import set_current_request
 from system.models import FieldPermission, Menu, ModelLabelField
 
 pytestmark = pytest.mark.django_db

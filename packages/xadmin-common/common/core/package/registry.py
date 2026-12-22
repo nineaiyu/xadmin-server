@@ -96,15 +96,6 @@ def _try_load(path: Path, problems: list[Problem] | None = None) -> PackageManif
         return None
 
 
-def _warn_legacy_v1_manifest(directory: Path) -> None:
-    from .startup import legacy_v1_manifest_notice
-
-    notice = legacy_v1_manifest_notice(directory)
-    if notice is not None:
-        extra = {key: value for key, value in notice.items() if key != "message"}
-        logger.warning(notice["message"], extra=extra)
-
-
 def _entry_point_path(entry_point: Any) -> Path | None:
     provider = entry_point.load()
     value = provider() if callable(provider) else provider
@@ -167,7 +158,6 @@ def _discover_installed_v2(
             continue
         manifest_file = directory / MANIFEST_FILENAME
         if not manifest_file.is_file():
-            _warn_legacy_v1_manifest(directory)
             continue
         resolved = manifest_file.resolve()
         if resolved in seen_paths:
@@ -192,9 +182,6 @@ def _discover_entry_point_v2(
     for name, path in _iter_entry_point_paths(problems):
         resolved = path.resolve()
         if resolved in seen_paths:
-            continue
-        if path.name == "plugin.json":
-            _warn_legacy_v1_manifest(path.parent)
             continue
         seen_paths.add(resolved)
         seen_dirs.add(resolved.parent)

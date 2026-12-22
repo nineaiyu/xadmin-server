@@ -379,7 +379,7 @@ def run_settings(options: dict[str, Any]) -> CliResult:
             result.lines.append(format_table(("ID", "名称", "Schema", "条目数"), rows))
         result.lines.append(
             f"键映射：别名 {len(diagnostics['mappings'])} 项，新增键 {len(diagnostics['new_keys'])} 项，"
-            f"未建别名存量键 {len(diagnostics['legacy_without_alias'])} 项，冲突 {len(diagnostics['conflicts'])} 项"
+            f"冲突 {len(diagnostics['conflicts'])} 项"
         )
     return result
 

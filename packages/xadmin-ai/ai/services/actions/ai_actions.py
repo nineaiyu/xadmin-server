@@ -26,7 +26,6 @@ from django.conf import settings
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.utils.translation import gettext_lazy as _
 
-# 注册表是唯一白名单入口（ACTION_SPECS 经模块 __getattr__ 惰性取数）
 from ai.services.actions.ai_action_audit import (
     audit_ai_action as audit_ai_action,  # noqa: F401 显式再导出（PEP 484 语义）
 )
@@ -103,13 +102,6 @@ def _registry() -> dict[str, Any]:
     return action_specs()
 
 
-def __getattr__(name: str) -> Any:
-    """兼容 ``from ai.services.actions.ai_actions import ACTION_SPECS`` 的历史调用面。"""
-    if name == "ACTION_SPECS":
-        return _registry()
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-
-
 def get_action(key: str, user: Any = None) -> Any:
     """按 key 取动作 spec（``user`` 供 ``mcp.`` 前缀动态动作按当前用户现查）。
 
@@ -179,7 +171,7 @@ def build_draft_prompt(user: Any, message: str) -> list[Any]:
             'Output ONLY a JSON object: {"actions": [{"action": "<action key>", "params": {...}, '
             '"summary": "<one line>"}]}. Never invent values the user did not provide; resolve relative dates '
             "with the current date {today}. If the request is not executable or is missing required "
-            'parameters, output {"action": null, "message": "<a short clarifying question>"}.'
+            'parameters, output {"actions": null, "message": "<a short clarifying question>"}.'
         )
     )
     system = system.replace("{max}", str(MAX_DRAFTS_PER_REQUEST)).replace("{today}", datetime.date.today().isoformat())
@@ -228,23 +220,19 @@ def _build_one_draft(user: Any, item: dict[str, Any], index: int) -> dict[str, A
 def parse_draft(raw: str, user: Any) -> dict[str, Any]:
     """解析 LLM 草稿输出并逐项服务端校验（LLM 输出按不可信输入处理）。
 
-    兼容两种形态：多草稿 ``{"actions": [...]}``（新契约，最多 MAX_DRAFTS_PER_REQUEST
-    个）与单草稿 ``{"action": ..., "params": ...}``（旧契约/兜底）。
-    返回 ``{"kind": "draft", "draft": 首个草稿, "drafts": [全部草稿]}`` 或
+    契约形态只有两种：草稿 ``{"actions": [...]}``（最多 MAX_DRAFTS_PER_REQUEST 个）
+    与澄清消息 ``{"actions": null, "message": "..."}``。
+    返回 ``{"kind": "draft", "drafts": [全部草稿]}`` 或
     ``{"kind": "message", "message": "..."}``；校验不通过抛 DjangoValidationError
-    （可读文案，前端按普通业务失败提示）。``draft`` 恒为首个草稿，兼容旧渲染。
+    （可读文案，前端按普通业务失败提示）。
     """
     payload = _extract_json_object(raw)
     actions = payload.get("actions")
     if actions is None:
-        # 旧契约：单动作对象（或澄清 message）
-        action_key = payload.get("action")
-        if not action_key:
-            message = str(payload.get("message") or "").strip()[:MAX_REASON_LENGTH]
-            if not message:
-                raise DjangoValidationError(_("The model did not return an actionable request"))
-            return {"kind": "message", "message": message}
-        actions = [payload]
+        message = str(payload.get("message") or "").strip()[:MAX_REASON_LENGTH]
+        if not message:
+            raise DjangoValidationError(_("The model did not return an actionable request"))
+        return {"kind": "message", "message": message}
     if not isinstance(actions, list) or not actions:
         raise DjangoValidationError(_("The model returned malformed JSON"))
     if len(actions) > MAX_DRAFTS_PER_REQUEST:
@@ -254,7 +242,7 @@ def parse_draft(raw: str, user: Any) -> dict[str, Any]:
         if not isinstance(item, dict):
             raise DjangoValidationError(_("The model returned malformed JSON"))
         drafts.append(_build_one_draft(user, item, index))
-    return {"kind": "draft", "draft": drafts[0], "drafts": drafts}
+    return {"kind": "draft", "drafts": drafts}
 
 
 def draft_summary(drafts: list[Any]) -> str:

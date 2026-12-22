@@ -16,8 +16,6 @@
 时才惰性创建。
 """
 
-from typing import Any
-
 from common.decorators.cache import MagicCacheData as MagicCacheData
 from common.decorators.cache import MagicCacheResponse as MagicCacheResponse
 from common.decorators.cache import cache_response as cache_response
@@ -63,10 +61,3 @@ __all__ = [
     "on_transaction_commit",
     "run_debouncer_func",
 ]
-
-
-def __getattr__(name: str) -> Any:
-    """兼容历史模块级 `executor` 引用（原 import 即创建，现首次访问惰性创建）。"""
-    if name == "executor":
-        return get_executor()
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

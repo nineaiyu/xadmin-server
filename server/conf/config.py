@@ -74,7 +74,6 @@ class Config(dict[str, Any]):
     defaults.update(base)
     defaults.update(libs)
     defaults.update(settings)
-    old_config_map: dict[str, str] = {}
 
     def __init__(self, *args: Any) -> None:
         super().__init__(*args)
@@ -180,8 +179,6 @@ class Config(dict[str, Any]):
         # 因为要递归，所以优先从上次返回的递归中获取
         if default is None:
             default = self.defaults.get(item)
-        if value is None and item in self.old_config_map:
-            return self.get(self.old_config_map[item], default)
         if value is None:
             value = default
         return value

@@ -57,6 +57,8 @@ template: |
   ## 升级提示  Upgrade Notes
 
   - **前后端必须同版本发布**（版本号由 CI 三方校验：`server/const.py` ↔ `package.json` ↔ tag）。
-  - 升级前先备份数据库，并执行 `python manage.py upgrade_check` 按结论处置
-    （存量库通道：`docs/ops/upgrade-stock.md`；4.x → 5.0 分步指南：`docs/ops/upgrade-5.0.md`）。
+  - 升级前先备份数据库；仅全新空库或已处于 6.0 当前迁移链的库可直接执行
+    `python manage.py migrate`。4.x / 5.x 旧库不兼容旧表名 / 旧数据，须按
+    `docs/ops/upgrade-stock.md`「备份 → 清库重建 → 按需回灌」处理（不再提供
+    `upgrade_check` / `legacy_align` 等旧升级工具）。
   - 新增权限点 / 文案 / 缓存变更在 `python manage.py post_upgrade` 中补齐（幂等）。

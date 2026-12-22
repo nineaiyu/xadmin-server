@@ -1,10 +1,8 @@
 # -*- coding: utf-8 -*-
 """E2E 场景种子的产物发现逻辑（`_generator_seed_files`）守护。
 
-背景：代码生成器的菜单种子从「按模型拆分」改为规范文件名（`menu.json` /
-`menumeta.json`）后，场景种子仍按 `*_book.json` 通配 → 匹配为空后静默跳过，
-二开样板页整页空白（E2E demo-book 与表单标签宽度用例双挂）。这里锁定两种布局
-都能被发现，且顺序恒为「menumeta 先于 menu」（菜单 OneToOne 引用 meta）。
+背景：代码生成器的菜单种子使用规范文件名（`menu.json` / `menumeta.json`），
+场景种子读取清单并保证顺序恒为「menumeta 先于 menu」（菜单 OneToOne 引用 meta）。
 """
 
 import importlib.util
@@ -49,18 +47,6 @@ def test_manifest_layout_is_authoritative(tmp_path):
     files = _load_scenes()._generator_seed_files(tmp_path)
 
     assert [path.name for path in files] == ["menumeta.json", "menu.json"]
-
-
-def test_legacy_split_layout_is_still_discovered(tmp_path):
-    """旧布局（无清单、按模型拆分）继续可用：菜单种子不因命名变更而静默丢失。"""
-
-    seed_dir = tmp_path / "demo" / "seeds"
-    _write(seed_dir / "menu_book.json", [])
-    _write(seed_dir / "menumeta_book.json", [])
-
-    files = _load_scenes()._generator_seed_files(tmp_path)
-
-    assert [path.name for path in files] == ["menumeta_book.json", "menu_book.json"]
 
 
 def test_empty_output_returns_no_files(tmp_path):

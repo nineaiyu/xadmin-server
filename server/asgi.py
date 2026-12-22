@@ -21,10 +21,11 @@ from django.core.handlers.asgi import ASGIHandler, ASGIRequest
 from django.utils.module_loading import import_string
 
 from common.core.atomic_read import SafeMethodAtomicSkipMixin
+from common.core.db.prefix import add_db_prefix  # noqa: F401
 from common.core.modules import ModuleTrimWebsocketMiddleware
 from common.core.url_inventory import collect_app_ws_urls
+from common.local import set_current_request
 from common.utils import get_logger
-from server.utils import set_current_request
 
 logger = get_logger(__name__)
 

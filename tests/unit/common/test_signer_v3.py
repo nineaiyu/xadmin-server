@@ -4,7 +4,7 @@
 
 验证点：
 - 写路径统一产出 ``v3:`` 前缀密文（GCM 带认证标签、随机 salt/nonce）；
-- 旧 v1（AES-CBC，无前缀）密文仍可解密（存量 api_key/webhook secret 无需迁移）；
+- 无 ``v3:`` 前缀的旧格式密文被拒绝（不再兼容旧 CBC 数据）；
 - 篡改密文 / 错误密钥在解密时报错，不再静默产出错误明文；
 - 数据密钥经 HKDF 与 SECRET_KEY 域隔离（旧 CBC 解析路径读不出 v3 密文）。
 """
@@ -29,11 +29,12 @@ def test_encrypt_uses_v3_prefix_and_roundtrip():
     assert cipher.encrypt("same") != cipher.encrypt("same")
 
 
-def test_decrypt_accepts_legacy_cbc_ciphertext():
-    """旧 v1 密文（无前缀 CBC）继续可读：存量数据无需迁移。"""
+def test_rejects_legacy_unprefixed_ciphertext():
+    """无 v3: 前缀的旧格式密文直接拒绝，不做旧 CBC 回退解密。"""
     legacy_token = AESCipher(KEY).encrypt(b"legacy-secret")
     assert not legacy_token.startswith(b"v3:")
-    assert AESCipherV3(KEY).decrypt(legacy_token) == "legacy-secret"
+    with pytest.raises(ValueError):
+        AESCipherV3(KEY).decrypt(legacy_token)
 
 
 def test_tampered_ciphertext_raises():
@@ -63,14 +64,14 @@ def test_v3_ciphertext_not_readable_by_legacy_cipher():
     assert out != "payload"
 
 
-def test_module_signer_writes_v3_and_reads_legacy():
-    """模块级 signer（api_key/webhook secret 的写读入口）行为守护。"""
+def test_module_signer_writes_v3_and_rejects_legacy():
+    """模块级 signer（api_key/webhook secret 的写读入口）只处理 v3 密文。"""
     token = signer.encrypt(b"module-level-secret")
     assert token.startswith(b"v3:")
     assert signer.decrypt(token) == "module-level-secret"
-    # 同一 SECRET_KEY 产出的旧格式密文仍可读（存量数据兼容）
     legacy = AESCipher(settings.SECRET_KEY).encrypt(b"legacy")
-    assert signer.decrypt(legacy) == "legacy"
+    with pytest.raises(ValueError):
+        signer.decrypt(legacy)
 
 
 def test_master_key_rotation_reads_old_ciphertext():

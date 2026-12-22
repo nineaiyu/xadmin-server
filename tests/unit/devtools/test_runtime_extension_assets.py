@@ -257,19 +257,14 @@ def test_non_get_head_methods_return_405_with_allow_header(extension_base: Path,
     assert "HEAD" in allow
 
 
-def test_flat_layout_fallback_serves_matching_version(tmp_path: Path, settings: Any):
+def test_flat_layout_is_not_served(tmp_path: Path, settings: Any):
     settings.BASE_DIR = str(tmp_path)
     ext_dir = tmp_path / "extensions" / "acme-demo"
     _write_manifest(ext_dir, _manifest(version="1.0.0"))
     _write_asset_files(ext_dir)
 
-    response = _request_asset("entry.js")
-
-    assert response.status_code == 200
-    assert _body(response) == ASSET_CONTENTS["entry.js"]
-    assert _request_asset(MANIFEST_FILENAME).status_code == 200
-    # 一级目录清单版本与 URL 不一致时不回退
-    assert _request_asset("entry.js", version="2.0.0").status_code == 404
+    assert _request_asset("entry.js").status_code == 404
+    assert _request_asset(MANIFEST_FILENAME).status_code == 404
 
 
 def test_asset_url_pattern_resolves_to_view():

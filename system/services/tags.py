@@ -182,15 +182,11 @@ def tag_brief(tag: Any) -> dict[str, Any]:
 def tags_for_instance(obj: Any) -> list[Any]:
     """单对象标签列表（优先走预取结果，列表页零 N+1）。
 
-    预取结果优先读 ``TAGS_PREFETCH_ATTR``；同时兼容把打标关联预取进
-    ``_prefetched_objects_cache`` 的写法（旧调用面），两者都缺失时直查一次。
+    预取结果读 ``TAGS_PREFETCH_ATTR``；未预取时直查一次。
     """
     fetched = getattr(obj, TAGS_PREFETCH_ATTR, None)
     if fetched is not None:
         return [tag_brief(item.tag) for item in fetched if item.tag_id]
-    prefetched = getattr(obj, "_prefetched_objects_cache", None)
-    if prefetched is not None and "tagged_items" in prefetched:
-        return [tag_brief(item.tag) for item in prefetched["tagged_items"] if item.tag_id]
     return [tag_brief(item.tag) for item in obj.tagged_items.select_related("tag").all() if item.tag_id]
 
 

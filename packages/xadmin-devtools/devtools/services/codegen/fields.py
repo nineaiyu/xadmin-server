@@ -7,8 +7,7 @@
 1. **计划回显**（:func:`plan_fields`）：把引擎 ctx 翻译成 GUI 字段表格的逐字段
    初始值（类型 / 是否入列 / 是否入搜索 / 默认 input_type / 文本可 icontains 等）；
 2. **覆盖收敛**（:func:`apply_field_overrides`）：GUI 字段配置写回 ctx 的
-   serializer_fields / table_fields / extra_kwargs / 过滤字段面——与
-   ``_apply_field_selection`` 同口径，只收敛不改变推导语义。
+   serializer_fields / table_fields / extra_kwargs / 过滤字段面，只收敛不改变推导语义。
 
 三条框架约束（越界即报错）：
 

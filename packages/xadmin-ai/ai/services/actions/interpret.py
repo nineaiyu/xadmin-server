@@ -97,7 +97,7 @@ async def _track_frames(
     if result.get("kind") == "draft" and not chunks:
         yield {
             "event": "delta",
-            "data": {"delta": draft_summary(result.get("drafts") or [result.get("draft")])},
+            "data": {"delta": draft_summary(result["drafts"])},
         }
 
 
@@ -117,7 +117,7 @@ def _error_frame(
 
 
 def _done_frame(user: Any, result: dict[str, Any], reasoning: str, conversation: Any = None) -> dict[str, Any]:
-    """成功收口：message 澄清按普通 AI 气泡，draft 渲染确认卡片（多动作兼容旧字段）。"""
+    """成功收口：message 澄清按普通 AI 气泡，draft 渲染确认卡片。"""
     from ai.services.assistant.ai_chat import message_payload, persist_message
 
     if result["kind"] == "message":
@@ -126,23 +126,21 @@ def _done_frame(user: Any, result: dict[str, Any], reasoning: str, conversation:
             user, "action", "assistant", content=result["message"], reasoning=reasoning, conversation=conversation
         )
         return {"event": "done", "data": {"kind": "message", "message": message_payload(row)}}
-    drafts = result.get("drafts") or [result["draft"]]
-    # 多动作串联：action_drafts/drafts 供前端逐项渲染确认卡片；
-    # action_draft/draft 恒为首个草稿（兼容旧渲染/旧前端）
+    drafts = result["drafts"]
+    # action_drafts / drafts 供前端逐项渲染确认卡片
     row = persist_message(
         user,
         "action",
         "assistant",
         content=drafts[0]["summary"] if len(drafts) == 1 else " → ".join(d["summary"] for d in drafts),
         reasoning=reasoning,
-        extra={"action_drafts": drafts, "action_draft": drafts[0]},
+        extra={"action_drafts": drafts},
         conversation=conversation,
     )
     return {
         "event": "done",
         "data": {
             "kind": "draft",
-            "draft": drafts[0],
             "drafts": drafts,
             "message": message_payload(row),
         },

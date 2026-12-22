@@ -66,23 +66,9 @@ def verify_token_cache(token: Any, key: str, success_once: bool = False) -> Any:
     try:
         if success_once:
             values = atomic_get_delete(cache_key)
-            if values is None:
-                # 兼容窗口：升级前签发的令牌以原文为键（同为原子消费，
-                # 不再做「读到再迁移」的中间态）
-                values = atomic_get_delete(str(token))
         else:
             token_cache = RedisCacheBase(cache_key)
             _, values = token_cache.get_storage_key_and_cache()
-            if values is None:
-                # 兼容窗口：升级前签发的令牌以原文为键，命中后迁移到摘要键
-                # （旧键随自身 TTL 自然消失；迁移幂等，仅存量令牌各发生一次）
-                legacy = RedisCacheBase(token)
-                _, values = legacy.get_storage_key_and_cache()
-                if values is not None:
-                    remaining = int(float(values.get("atime") or 0) - time.time())
-                    if remaining > 0:
-                        token_cache.set_storage_cache(values, remaining)
-                    legacy.del_storage_cache()
         if values and key == values.get("data", None):
             logger.debug(f"verify_token cache_key:{cache_key} success")
             return values

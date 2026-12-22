@@ -65,6 +65,9 @@ def _fetch_data_payload(viewset_cls, action_map, url, superuser):
 #: 无法脱离请求上下文构造的视图集（逐项写理由；保持最小，禁止用它掩盖未登记类型）
 SKIPPED_METADATA_VIEWSETS: dict[str, str] = {}
 
+#: 元数据端点必需的查询参数（按视图集类名）：如企业 IM 渠道设置按 ?channel= 收敛字段面
+METADATA_REQUIRED_QUERY: dict[str, str] = {"ImNotifySettingViewSet": "channel=feishu"}
+
 _METADATA_ENDPOINTS = {"search_columns": "search-columns", "search_fields": "search-fields"}
 
 
@@ -104,11 +107,15 @@ def _collect_metadata_targets() -> list[dict]:
 
 def _metadata_payloads(target: dict, superuser) -> dict[str, list]:
     cls, url = target["cls"], target["url"]
+    query = METADATA_REQUIRED_QUERY.get(cls.__name__, "")
+    suffix = f"?{query}" if query else ""
     payloads: dict[str, list] = {}
     for action, endpoint in _METADATA_ENDPOINTS.items():
         if endpoint not in target["endpoints"]:
             continue
-        payloads[endpoint] = _fetch_data_payload(cls, {"get": action}, f"{url.rstrip('/')}/{endpoint}", superuser)
+        payloads[endpoint] = _fetch_data_payload(
+            cls, {"get": action}, f"{url.rstrip('/')}/{endpoint}{suffix}", superuser
+        )
     return payloads
 
 

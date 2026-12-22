@@ -29,7 +29,7 @@ from server.conf.settings_defaults_security import SECURITY_CONFIG
 from system.services.seeding import read_model_rows
 
 #: SETTINGS_CONFIG 键集合快照摘要（域拆分前口径；有意增删键时同步更新）
-SETTINGS_CONFIG_KEY_DIGEST = "e4427c19682a059a10e7dc737d8e487403af710ceb56279f6db113064e853a88"
+SETTINGS_CONFIG_KEY_DIGEST = "7960de83cb44ea0b2f2feae747c93722053c640b72ce42499bf5815d819dc365"
 
 #: 域拆分后的合并顺序（与拆分前字典的物理顺序一致）
 SETTINGS_CONFIG_DOMAINS = (SECURITY_CONFIG, PRODUCT_CONFIG, CAPTCHA_CONFIG, RUNTIME_CONFIG)

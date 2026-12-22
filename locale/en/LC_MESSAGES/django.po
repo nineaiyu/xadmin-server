@@ -734,7 +734,7 @@ msgid ""
 "{...}, \"summary\": \"<one line>\"}]}. Never invent values the user did not "
 "provide; resolve relative dates with the current date {today}. If the "
 "request is not executable or is missing required parameters, output "
-"{\"action\": null, \"message\": \"<a short clarifying question>\"}."
+"{\"actions\": null, \"message\": \"<a short clarifying question>\"}."
 msgstr ""
 
 #: ai/services/actions/ai_actions.py:200
@@ -10679,11 +10679,6 @@ msgstr ""
 msgid "Invalid watermark color: %(value)s; use hex like #909399 or rgba(...)"
 msgstr ""
 
-#: settings/serializers/contract.py:89 settings/serializers/contract.py:103
-msgid ""
-"Settings serializer _change_fields has been renamed to change_fields "
-"(explicit contract); the alias will be removed in the next major version"
-msgstr ""
 
 #: settings/serializers/email.py:17
 msgid "Enable Email Service (Email)"

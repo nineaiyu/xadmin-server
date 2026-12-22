@@ -15,7 +15,7 @@ logger = get_logger(__name__)
 
 # 请求体快照的密封键：审批通过后的自动执行需要**可逆**还原（原值要落库），
 # 因此不能像 params 那样单向哈希；落库形态用字段级加密（AES-256-GCM）收敛，
-# 明文只在进程内存中出现（旧明文行无密封标记，按兼容路径原样返回）
+# 明文只在进程内存中出现
 PAYLOAD_SEAL_KEY = "__sealed__"
 
 
@@ -27,12 +27,12 @@ def seal_payload(data: dict[str, Any]) -> dict[str, Any]:
 
 
 def unseal_payload(stored: Any) -> dict[str, Any]:
-    """还原请求体快照；兼容升级前的明文行（无密封标记时原样返回）。"""
+    """还原加密请求体快照（无密封标记的载荷视为空）。"""
     if not isinstance(stored, dict):
         return {}
     sealed = stored.get(PAYLOAD_SEAL_KEY)
     if not sealed:
-        return stored
+        return {}
     try:
         restored = json.loads(signer.decrypt(str(sealed)))
     except Exception:  # noqa: BLE001 主密钥轮换/密文损坏：自动执行降级为申请人手动重放

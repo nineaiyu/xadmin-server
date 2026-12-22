@@ -173,17 +173,13 @@ class ApprovalFlowViewSet(RelationCountMixin, BaseModelSet, ImpactPreviewAction)
         快照写入活定义并落新版本；在途实例按建单时钉住的版本继续，回滚只影响新单
         """
         ensure_approval_action_confirmed(request, "rollback")
-        # 载荷以 body 为准；query 兜底兼容曾把 version 放 query 的旧客户端
-        # （读写两侧契约测试已同步钉住 body 形态）
-        version = request.data.get("version") or request.query_params.get("version")
+        version = request.data.get("version")
         try:
             version = int(version)
         except (TypeError, ValueError):
             return ApiResponse(code=1004, detail=_("Operation failed. Abnormal data"))
         flow = self.get_object()
-        ok, detail = rollback_flow(
-            flow, version, remark=request.data.get("remark") or request.query_params.get("remark") or ""
-        )
+        ok, detail = rollback_flow(flow, version, remark=request.data.get("remark") or "")
         if not ok:
             return ApiResponse(code=1004, detail=detail)
         return ApiResponse(detail=detail)

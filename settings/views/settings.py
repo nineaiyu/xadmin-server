@@ -146,8 +146,6 @@ class BaseSettingViewSet(NoDetailModelSet):
         - serializer.change_fields = 实际落库且值变化的键名；
         - 序列化器可实现 post_save() 做联动失效/响应整形（change_fields 与响应
           载荷已就绪；运行时 settings 由 pub/sub 订阅者异步热更）。
-        未经契约混入的序列化器（二开存量）维持旧 _data/_change_fields 写入一个
-        版本周期。
         """
         self.enforce_field_permission_groups()
         post_data_names = set(self.request.data.keys())
@@ -168,13 +166,8 @@ class BaseSettingViewSet(NoDetailModelSet):
                 serializer_data[setting.name] = MASK
             else:
                 serializer_data[setting.name] = setting.cleaned_value
-        if hasattr(serializer, "set_response_data"):
-            serializer.set_response_data(serializer_data)
-            serializer.change_fields = change_fields
-        else:
-            # 未接入契约混入的存量序列化器：维持旧私有属性写入（下个版本周期移除）
-            serializer._data = serializer_data
-            serializer._change_fields = change_fields
+        serializer.set_response_data(serializer_data)
+        serializer.change_fields = change_fields
         post_save = getattr(serializer, "post_save", None)
         if callable(post_save):
             post_save()

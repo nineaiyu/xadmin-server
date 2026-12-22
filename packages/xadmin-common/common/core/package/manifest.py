@@ -54,17 +54,6 @@ from .models import PackageManifestError as PackageManifestError
 from .runtime import parse_runtime
 from .security import parse_permissions, parse_sandbox
 
-#: 兼容按私有名访问顶层键集合（守护测试对账 JSON Schema）
-_TOP_LEVEL_KEYS = TOP_LEVEL_KEYS
-_SDK_KEYS = SDK_KEYS
-_CONTRACTS_KEYS = CONTRACTS_KEYS
-_CONTRACT_REF_KEYS = CONTRACT_REF_KEYS
-_MODULE_KEYS = MODULE_KEYS
-_BACKEND_KEYS = BACKEND_KEYS
-_FRONTEND_KEYS = FRONTEND_KEYS
-_DATA_KEYS = DATA_KEYS
-
-
 # ---------------------------------------------------------------- 加载辅助
 
 

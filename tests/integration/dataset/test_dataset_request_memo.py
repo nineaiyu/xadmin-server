@@ -5,9 +5,9 @@ import pytest
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 
+from common.local import set_current_request
 from dataset.models import Dataset
 from dataset.utils.dataset import available_fields, available_models, execute_dataset, viewer_visible_fields
-from server.utils import set_current_request
 from system.models import ModelLabelField
 
 pytestmark = pytest.mark.django_db

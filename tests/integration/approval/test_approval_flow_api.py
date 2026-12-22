@@ -658,9 +658,11 @@ class TestApprovalInstanceApi:
         versions = api_client.get(f"{FLOWS_URL}/{flow_pk}/versions").data["data"]
         assert versions[0]["version"] == 3
 
-        # query 兜底（老客户端兼容层）：载荷以 body 为准，version/remark 也可走 query
-        rolled_by_query = api_client.post(f"{FLOWS_URL}/{flow_pk}/rollback?version=2&remark=按query回滚")
-        assert rolled_by_query.data["code"] == 1000, rolled_by_query.data
+        # 回滚版本与说明经 body 提交
+        rolled_again = api_client.post(
+            f"{FLOWS_URL}/{flow_pk}/rollback", {"version": 2, "remark": "按body回滚"}, format="json"
+        )
+        assert rolled_again.data["code"] == 1000, rolled_again.data
         detail = api_client.get(f"{FLOWS_URL}/{flow_pk}").data["data"]
         assert len(detail["nodes"]) == 2
 

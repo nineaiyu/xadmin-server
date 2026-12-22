@@ -2,9 +2,7 @@
 # -*- coding:utf-8 -*-
 """runtime 扩展清单扫描与资产解析（纯文件系统，不访问数据库）。
 
-支持两种目录布局（统一由 ``extensions_layout`` 解析）：
-- 规范版本化布局：``<BASE_DIR>/extensions/<id>/<version>/xadmin.extension.json``；
-- 兼容一级布局：``<BASE_DIR>/extensions/<id>/xadmin.extension.json``（已弃用，仅读取兼容）。
+目录布局统一由 ``extensions_layout`` 解析：``<BASE_DIR>/extensions/<id>/<version>/xadmin.extension.json``。
 
 清单结构与信任判定：缺 ``files`` / ``entry`` 或字段非法的不进索引、不提供资产；
 签名信任按全局策略与可信公钥目录判定，清单解析、信任结果与资产摘要均按
@@ -188,7 +186,7 @@ def _trusted_cached(
 
 
 def load_runtime_extension_manifests(base_dir: str | Path | None = None) -> list[dict[str, Any]]:
-    """扫描扩展目录下全部清单（双布局、坏条目 / 非法结构跳过、按 ``(id, version, path)`` 稳定排序）。"""
+    """扫描扩展目录下全部清单（版本化布局、坏条目 / 非法结构跳过、按 ``(id, version, path)`` 稳定排序）。"""
 
     root = _extensions_root(base_dir)
     if not root.is_dir():

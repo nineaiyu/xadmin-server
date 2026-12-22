@@ -199,10 +199,6 @@ BASE_CONFIG = {
     "AI_API_KEY": "",
     "AI_MODEL": "gpt-4o-mini",
     "AI_TIMEOUT": 60,
-    # 历史 ws/message 通道的 chat_message 兼容开关（默认关）：
-    # 该路径无落库/无校验直广播，前端已切换 ws/chat（落库 + 校验 + 权限 + 限流），
-    # 仅确需兼容老客户端时显式开启（见 identity/ws/notify.py）
-    "CHAT_LEGACY_WS_BROADCAST_ENABLED": False,
     # AI 二期 NL 查数：2026-10-03 灰度转正；视图侧仍有 is_enabled 双闸
     # 与数据权限（visible_datasets）口径
     "AI_NL_QUERY_ENABLED": True,

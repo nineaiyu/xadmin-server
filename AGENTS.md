@@ -42,11 +42,10 @@
    `pnpm sync:contract`；新错误码先登记 `docs/exception-handling.md`，业务失败用 `ApiResponse`
    的 `code != 1000` + `detail`；新增 `_()` 文案补 `locale/zh/LC_MESSAGES/django.po`。
 4. **模型与迁移**：用 `DbAuditModel` / `DbUuidModel`，回收站用软删，`Meta.ordering` 影响默认序；
-   初始 `0001_initial` 是基线，不改已发布迁移，结构变化就 `makemigrations`。存量库按
-   `upgrade_check` 分支（原地对齐或逃生舱），路径与约束见
-   [upgrade-stock.md](docs/ops/upgrade-stock.md) 与
-   [ADR-103](docs/adr/ADR-103-migration-baseline-rebuild-and-upgrade-paths.md)；
-   `upgrade_ledger` 不再是升级路径。改种子后先 `load_init_json --check`，再复灌并重启。
+   初始 `0001_initial` 是基线，不改已发布迁移，结构变化就 `makemigrations`。6.0.0 不兼容旧表名 /
+   旧数据（[ADR-113](docs/adr/ADR-113-source-plugin-model-ownership.md)）：4.x / 5.x 存量库统一按
+   [upgrade-stock.md](docs/ops/upgrade-stock.md)「备份 → 清库重建 → 按需回灌」，全新空库直接
+   `migrate` → `post_upgrade`。改种子后先 `load_init_json --check`，再复灌并重启。
 5. **docstring / 缓存 / 裁剪 / 行数**：视图类与 `@action` 的 docstring 首行 = 菜单显示名
    （精炼名词短语、≤24 字、不带句号）；缓存键用单文件前缀并登记
    （`scripts/check_cache_keys.py --strict`）；新模块入口在 `ModuleSpec` 声明（含 `ws_routes`）；

@@ -121,7 +121,7 @@ class FrontendArtifactsMixin:
         plugin = ctx.get("plugin")
         if plugin is not None:
             steps.append(
-                f"插件装配：插件包 {plugin.app_dir.name} 由插件清单（{plugin.root.name}/plugin.json）"
+                f"插件装配：插件包 {plugin.app_dir.name} 由插件清单（{plugin.root.name}/xadmin.json）"
                 "与安装流程装配进 XADMIN_APPS，无需 --register-app（改后需重启进程）"
             )
         elif ctx["app_label"] in (getattr(settings, "XADMIN_APPS", None) or []):

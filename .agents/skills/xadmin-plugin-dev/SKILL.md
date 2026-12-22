@@ -83,8 +83,10 @@ python manage.py xadmin package create my-notes --dry-run           # 先看将�
 | 清单 | `xadmin.json`（schemaVersion 2） | 与 `apps.py` 同级，不是 `pyproject.toml` 所谓的分发包根 |
 
 `xadmin.json` 放在插件包目录（与 `apps.py` 同级）；`pyproject.toml` 在分发包根（可含唯一一层
-`*/xadmin.json`）。包身份与目录名不一致会造成发现 / 权限 / 路由错位。v1 旧清单不再被发现：
-用 `xadmin package migrate-plugin <旧清单|目录>` 迁移；存量 Django app 用 `xadmin package adopt <app|目录>`。
+`*/xadmin.json`）。包身份与目录名不一致会造成发现 / 权限 / 路由错位。v1 旧清单不再被发现，
+6.0 不提供自动迁移命令：按 `plugin-quickstart.md` 直接准备 v2 `xadmin.json`
+（`schemaVersion: 2`）并执行 `xadmin package validate`；存量 Django app 用
+`xadmin package adopt <app|目录>`。
 **不要手写 v1 清单**，不要改 `xadmin.json` 的 package id 来做升级（`runtime upgrade` 拒绝）。
 
 ## 四、路线 A：Django app 插件（模型 / CRUD / 菜单 / 权限点）

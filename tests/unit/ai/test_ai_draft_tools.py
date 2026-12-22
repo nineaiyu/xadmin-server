@@ -46,21 +46,21 @@ class TestOpenAITools:
 
     def test_blank_arguments_treated_as_empty_params(self, superuser):
         result = drafts_from_tool_calls(superuser, [{"id": "a", "name": ACTION_DASHBOARD_OVERVIEW, "arguments": ""}])
-        assert result["draft"]["params"] == {}
+        assert result["drafts"][0]["params"] == {}
 
 
 class TestDraftsFromToolCalls:
     def test_single_call_maps_to_draft(self, superuser):
         result = drafts_from_tool_calls(superuser, [_call(ACTION_DASHBOARD_OVERVIEW, {}, "看看总览")])
         assert result["kind"] == "draft"
-        assert result["draft"]["action"] == ACTION_DASHBOARD_OVERVIEW
-        assert result["draft"]["summary"] == "看看总览"
-        assert result["drafts"] == [result["draft"]]
-        assert result["draft"]["requires_approval"] is False
+        assert result["drafts"][0]["action"] == ACTION_DASHBOARD_OVERVIEW
+        assert result["drafts"][0]["summary"] == "看看总览"
+        assert result["drafts"] == [result["drafts"][0]]
+        assert result["drafts"][0]["requires_approval"] is False
 
     def test_summary_defaults_to_label(self, superuser):
         result = drafts_from_tool_calls(superuser, [_call(ACTION_DASHBOARD_OVERVIEW, {}, summary=None)])
-        assert result["draft"]["summary"]  # 模型未给摘要 → 回落动作标签
+        assert result["drafts"][0]["summary"]  # 模型未给摘要 → 回落动作标签
 
     def test_multi_call_order_preserved(self, superuser):
         result = drafts_from_tool_calls(
@@ -77,7 +77,7 @@ class TestDraftsFromToolCalls:
         result = drafts_from_tool_calls(
             superuser, [{"id": "a", "name": ACTION_DASHBOARD_OVERVIEW, "arguments": {SUMMARY_PARAM: "对象形态"}}]
         )
-        assert result["draft"]["summary"] == "对象形态"
+        assert result["drafts"][0]["summary"] == "对象形态"
 
     def test_malformed_arguments_rejected(self, superuser):
         with pytest.raises(DjangoValidationError):
@@ -108,7 +108,7 @@ class TestDraftResultFromChat:
             superuser,
         )
         assert result["kind"] == "draft"
-        assert result["draft"]["action"] == ACTION_DASHBOARD_OVERVIEW
+        assert result["drafts"][0]["action"] == ACTION_DASHBOARD_OVERVIEW
 
     def test_content_only_returns_clarification_message(self, superuser):
         result = draft_result_from_chat(
@@ -121,12 +121,12 @@ class TestDraftResultFromChat:
     def test_prompt_json_content_parsed_as_draft(self, superuser):
         """混合模型：未发起工具调用，但按 prompt-JSON 契约输出动作 → 仍解析为草稿。"""
         content = json.dumps(
-            {"action": ACTION_DASHBOARD_OVERVIEW, "params": {}, "summary": "看看总览"},
+            {"actions": [{"action": ACTION_DASHBOARD_OVERVIEW, "params": {}, "summary": "看看总览"}]},
             ensure_ascii=False,
         )
         result = draft_result_from_chat({"content": content, "tool_calls": []}, superuser)
         assert result["kind"] == "draft"
-        assert result["draft"]["action"] == ACTION_DASHBOARD_OVERVIEW
+        assert result["drafts"][0]["action"] == ACTION_DASHBOARD_OVERVIEW
 
     def test_prompt_json_message_content_parsed_as_message(self, superuser):
         content = json.dumps({"message": "请补充请假原因"}, ensure_ascii=False)
@@ -141,7 +141,7 @@ class TestDraftResultFromChat:
 
     def test_contract_json_with_unknown_action_raises(self, superuser):
         """契约内 JSON 的非法动作按可读校验错误上抛（不伪装成普通气泡）。"""
-        content = json.dumps({"action": "no.such.action", "params": {}})
+        content = json.dumps({"actions": [{"action": "no.such.action", "params": {}}]})
         with pytest.raises(DjangoValidationError):
             draft_result_from_chat({"content": content, "tool_calls": []}, superuser)
 

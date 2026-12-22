@@ -223,7 +223,7 @@ def scan_framework_direction():
 # 反向依赖门禁：common（框架层）→ server（工程层）禁止 import。
 # 例外从无：server 装配产物（CONFIG / VERSION）经 packages/xadmin-common/common/injection.py 依赖注入
 # 下发（server/const.py 末尾登记），thread-local 请求持有器与表前缀信号已归位
-# （packages/xadmin-common/common/local.py、packages/xadmin-common/common/core/db/prefix.py，server/utils.py 留兼容 re-export）。
+# （packages/xadmin-common/common/local.py、packages/xadmin-common/common/core/db/prefix.py）。
 # 函数级惰性 import 同样违例——工程层不是业务 app，不存在「运行期才可判定」的
 # 循环依赖，逃生门只会让反向依赖回潮。
 # ---------------------------------------------------------------------------

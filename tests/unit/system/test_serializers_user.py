@@ -4,11 +4,11 @@
 import pytest
 from django.test import RequestFactory
 
+from common.local import set_current_request
 from identity.models import UserInfo
 from identity.serializers.department import DeptSerializer
 from identity.serializers.role import RoleSerializer
 from identity.serializers.user import UserSerializer
-from server.utils import set_current_request
 from tests.unit.common.test_aes_cipher_v2 import _encrypt_v2
 
 pytestmark = pytest.mark.django_db

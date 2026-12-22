@@ -156,7 +156,7 @@ class TestVerifyCodeLogin:
         SendAndVerifyCodeUtil(target, code=code, backend="email", dryrun=True).gen_and_send()
         verify_token = TokenTempCache.generate_cache_token(
             300,
-            {"target": target, "form_type": "username", "query_key": "username", "extra": {}},
+            {"target": target, "form_type": "username", "query_key": "username", "extra": {}, "scene": "login"},
         )
         return verify_token, code
 
@@ -233,7 +233,7 @@ class TestVerifyCodeLogin:
         SendAndVerifyCodeUtil(normal_user.email, code=code, backend="email", dryrun=True).gen_and_send()
         verify_token = TokenTempCache.generate_cache_token(
             300,
-            {"target": normal_user.email, "form_type": "email", "query_key": "email", "extra": {}},
+            {"target": normal_user.email, "form_type": "email", "query_key": "email", "extra": {}, "scene": "login"},
         )
         resp = api_client.post(
             LOGIN_CODE_URL,
@@ -253,7 +253,7 @@ class TestVerifyCodeLogin:
         SendAndVerifyCodeUtil(normal_user.email, code="654321", backend="email", dryrun=True).gen_and_send()
         verify_token = TokenTempCache.generate_cache_token(
             300,
-            {"target": normal_user.email, "form_type": "email", "query_key": "email", "extra": {}},
+            {"target": normal_user.email, "form_type": "email", "query_key": "email", "extra": {}, "scene": "login"},
         )
         resp = api_client.post(
             LOGIN_CODE_URL,
@@ -272,7 +272,7 @@ class TestVerifyCodeLogin:
         SendAndVerifyCodeUtil(normal_user.email, code=code, backend="email", dryrun=True).gen_and_send()
         verify_token = TokenTempCache.generate_cache_token(
             300,
-            {"target": normal_user.email, "form_type": "email", "query_key": "email", "extra": {}},
+            {"target": normal_user.email, "form_type": "email", "query_key": "email", "extra": {}, "scene": "login"},
         )
         # 模拟「发码成功之后、提交之前」账号被管理员禁用
         normal_user.is_active = False
@@ -293,7 +293,7 @@ class TestVerifyCodeLogin:
         SendAndVerifyCodeUtil(normal_user.email, code=code, backend="email", dryrun=True).gen_and_send()
         verify_token = TokenTempCache.generate_cache_token(
             300,
-            {"target": normal_user.email, "form_type": "email", "query_key": "email", "extra": {}},
+            {"target": normal_user.email, "form_type": "email", "query_key": "email", "extra": {}, "scene": "login"},
         )
         normal_user.delete()
         resp = api_client.post(

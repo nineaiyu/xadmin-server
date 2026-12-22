@@ -14,9 +14,9 @@ from django.utils.module_loading import import_string
 from django.utils.translation import gettext_lazy as _
 
 from common.core.task_request import bind_view_task_context, build_task_request
+from common.local import set_current_request
 from common.utils import get_logger
 from common.utils.timezone import local_now_display
-from server.utils import set_current_request
 from task.utils.task_center import TaskCancelled, ensure_not_cancelled, mark_execution_revoked
 
 from ._export import EXPORT_MIME_TYPES

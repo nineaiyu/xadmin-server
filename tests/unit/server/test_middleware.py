@@ -21,6 +21,7 @@ from django.core.exceptions import MiddlewareNotUsed
 from django.http import HttpResponse, JsonResponse
 from django.test import RequestFactory, override_settings
 
+from common.local import get_current_request
 from server.middleware import (
     EndMiddleware,
     ModuleGateMiddleware,
@@ -31,7 +32,6 @@ from server.middleware import (
     SQLCountMiddleware,
     StartMiddleware,
 )
-from server.utils import get_current_request
 
 pytestmark = pytest.mark.django_db
 

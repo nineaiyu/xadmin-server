@@ -26,7 +26,7 @@ def request_memo(key: Any, loader: Any) -> Any:
 
     帧级容器按线程 / 异步任务隔离、随作用域退出销毁：跨帧、跨用户零残留。
     """
-    from server.utils import get_current_request
+    from common.local import get_current_request
 
     request = get_current_request()
     if request is not None:

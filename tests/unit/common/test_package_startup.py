@@ -1,12 +1,10 @@
 # -*- coding: utf-8 -*-
 """启动期 v2 包清单自检守护（``common.core.package.startup.validate_installed_packages``）。
 
-覆盖口径：坏清单必须在「启动期告警 + 严格模式拒绝启动」暴露，而不是静默放行；
-v1 ``plugin.json`` 不参与发现，但必须给出带迁移命令的可操作告警。
+覆盖口径：坏清单必须在「启动期告警 + 严格模式拒绝启动」暴露，而不是静默放行。
 """
 
 import json
-import logging
 from types import SimpleNamespace
 
 import pytest
@@ -58,32 +56,6 @@ class TestValidateInstalledPackages:
     def test_valid_package_reports_nothing(self, tmp_path, monkeypatch):
         directory = _write_package(tmp_path, package="startup_probe_ok")
         _patch_app_configs(monkeypatch, ("startup_probe_ok", directory))
-        _patch_entry_points(monkeypatch)
-
-        assert validate_installed_packages() == []
-
-    def test_v1_only_manifest_warns_with_migrate_command(self, tmp_path, monkeypatch, caplog):
-        directory = tmp_path / "v1_only"
-        directory.mkdir()
-        (directory / "plugin.json").write_text(json.dumps({"id": "v1", "name": "V1", "version": "0.1.0"}))
-        _patch_app_configs(monkeypatch, ("v1_only", directory))
-        _patch_entry_points(monkeypatch)
-
-        with caplog.at_level(logging.WARNING, logger="xadmin.common.core.package.startup"):
-            warnings = validate_installed_packages()
-
-        assert len(warnings) == 1
-        assert "XADM-PKG-LEGACY-V1" in warnings[0]
-        assert "migrate-plugin" in warnings[0]
-        assert str(directory / "plugin.json") in warnings[0]
-        assert str(directory / MANIFEST_FILENAME) in warnings[0]
-        assert "package validate" in warnings[0]
-        assert any("XADM-PKG-LEGACY-V1" in record.getMessage() for record in caplog.records)
-
-    def test_v2_manifest_present_suppresses_v1_warning(self, tmp_path, monkeypatch):
-        directory = _write_package(tmp_path, package="both_manifests")
-        (directory / "plugin.json").write_text(json.dumps({"id": "both_manifests", "name": "Both", "version": "0.1.0"}))
-        _patch_app_configs(monkeypatch, ("both_manifests", directory))
         _patch_entry_points(monkeypatch)
 
         assert validate_installed_packages() == []

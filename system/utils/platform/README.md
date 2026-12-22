@@ -2,7 +2,7 @@
 
 平台通用工具（字典 / 菜单 / 标签 / 规则文案等）。本目录按
 「服务型 / 只读查询型 / 纯工具型」三类分区，**服务型**模块已全部下沉到
-`system/services/`；代码生成、监控与旧版本迁移三个域已按归属迁出本目录
+`system/services/`；代码生成与监控两个域已按归属迁出本目录
 （见下方「按域迁出」）。归类口径与术语与 [`docs/plans/system四域切分映射-2026.10.md`](../../../docs/plans/system四域切分映射-2026.10.md)
 （四域切分）保持一致；原 utils / services 阶段映射文档已清理。
 
@@ -18,9 +18,6 @@
 `monitor`/`codegen` 等不改变类别；`cache.set`（缓存写）不计入服务型写副作用。
 读服务（`permission_preview/` / `module_impact.py`）与通用读取适配（`dict.py`）的区分口径：
 随业务规则演进的预览 / 试算 / 复算落 `services`，被多处基础设施复用、口径稳定的读取留本目录。
-同一业务域成对提供的能力整体归一个目录，不按单个文件的读写拆散：升级体检域的
-`migration_ledger.py`（写迁移记录）与 `schema_drift.py`（只读列漂移）一并在 `services`，
-`ops/legacy/` 只保留 DDL / 数据搬运引擎（对齐、导入、引用改写）。
 
 ## 逐文件归属清单
 
@@ -37,8 +34,6 @@
 | `credential_rotate.py` | 凭据轮换动作（落库 + 审计 + 缓存失效） | **已迁** `system/services/credential_rotate.py` |
 | `permission_preview/` | 权限三级只读预览 + 数据权限实时试算（按业务规则演进的读服务） | **已迁** `system/services/permission_preview/` |
 | `module_impact.py` | 功能裁剪影响面预演（按裁剪口径复算，CLI 与页面共用） | **已迁** `system/services/module_impact.py` |
-| `migration_ledger.py` | 迁移账本对账与认领（写 `django_migrations` 记录，不执行 DDL） | **已迁** `system/services/migration_ledger.py` |
-| `schema_drift.py` | 列定义漂移采集（与账本成对的只读体检） | **已迁** `system/services/schema_drift.py` |
 
 ### 只读查询型（留在本目录）
 
@@ -74,13 +69,6 @@
 | `monitor_export.py` | `ops_monitor/services/monitor/export.py` | 监控报表编码（运维监控 ops_monitor 包服务层） |
 | `monitor_history.py` | `ops_monitor/services/monitor/history.py` | 监控趋势聚合（运维监控 ops_monitor 包服务层） |
 | `monitor_metrics.py` | `ops_monitor/services/monitor/metrics.py` | 监控指标采集（运维监控 ops_monitor 包服务层） |
-| `legacy_align.py` | `ops/legacy/align.py` | 旧版本结构对齐（运维升级域） |
-| `legacy_app_refs.py` | `ops/legacy/app_refs.py` | 旧版本 app 引用改写（运维升级域） |
-| `legacy_importer.py` | `ops/legacy/importer.py` | 旧版本数据导入（运维升级域） |
-| `legacy_refs.py` | `ops/legacy/refs.py` | 旧版本存储引用改写（运维升级域） |
-| `legacy_schema.py` | `ops/legacy/schema.py` | 旧版本结构内省（运维升级域） |
-| `legacy_structure.py` | `ops/legacy/structure.py` | 旧版本结构对比（运维升级域） |
-| `legacy_transfer.py` | `ops/legacy/transfer.py` | 旧版本数据搬运（运维升级域） |
 
 ## 迁移滚动方向
 
@@ -90,9 +78,7 @@
   `system/services/__init__.py` 契约门面按需增补惰性导出；
 - 迁移完成即在「迁移状态」列标注 `已迁`，本目录不再保留同名实现（禁止双实现）；
 - 当前状态：服务型条目已全部迁出。第一批把两个按业务规则演进的读服务
-  （`permission_preview/`、`module_impact.py`）下沉 `services`；第二批把升级体检域的
-  `migration_ledger.py`、`schema_drift.py` 一并下沉（`ops/legacy/` 仅留 DDL / 数据搬运引擎），
-  并补全本清单此前漏登的 doctor 自检条目与输出标记常量。本目录现只剩
-  `dict.py`（通用读取适配）与纯工具型模块（doctor 自检口径 / 菜单与权限点推导 /
-  规则文案常量 / 输出标记）。新增模块先按上方判据归类，判为服务型者直接落
-  `system/services/`，不再回流本目录。
+  （`permission_preview/`、`module_impact.py`）下沉 `services`，并补全本清单此前漏登的
+  doctor 自检条目与输出标记常量。本目录现只剩 `dict.py`（通用读取适配）与纯工具型模块
+  （doctor 自检口径 / 菜单与权限点推导 / 规则文案常量 / 输出标记）。新增模块先按上方判据
+  归类，判为服务型者直接落 `system/services/`，不再回流本目录。

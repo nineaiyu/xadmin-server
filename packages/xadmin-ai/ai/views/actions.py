@@ -51,7 +51,7 @@ class AiActionExecuteMixin:
         SSE：事件序 meta → reasoning* → delta* → done | error
 
         LLM 只产出草稿（白名单动作 + 服务端校验后的规范化参数），**不执行**；
-        done 载荷 ``{kind: "draft"|"message", draft?, message}``——draft 渲染确认卡片，
+        done 载荷 ``{kind: "draft"|"message", drafts?, message}``——drafts 渲染确认卡片，
         用户确认后走 `action/execute`。门禁（灰度关闭/未配置/空请求）在响应头前
         返回 JSON 1001，与助手页其他流式端点同口径。
         """

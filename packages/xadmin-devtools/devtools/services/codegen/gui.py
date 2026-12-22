@@ -58,7 +58,7 @@ def _engine() -> Command:
 
 
 def _base_options(payload: dict[str, Any]) -> dict[str, Any]:
-    """CLI options dict 的 GUI 形态：布尔开关 + 命名参数，字段选择单独处理。"""
+    """CLI options dict 的 GUI 形态：布尔开关 + 命名参数（字段选择见 fields 覆盖）。"""
     module_level = payload.get("module_level")
     return {
         "component": str(payload.get("component") or ""),
@@ -150,34 +150,6 @@ def model_plan(label: str) -> dict[str, Any]:
     }
 
 
-def _apply_field_selection(ctx: dict[str, Any], include: list[str], exclude: list[str]) -> None:
-    """字段选择（旧口径）：include 白名单 / exclude 黑名单收敛引擎推导的字段面。
-
-    pk 恒保留（主键不可排除）；include 优先于 exclude；表格列 / extra_kwargs /
-    过滤字段随序列化器字段面同步收敛（生成物内部一致性由同一 ctx 保证）。
-    """
-    unknown = []
-    known = {item.name for item in ctx["model"]._meta.fields} | {item.name for item in ctx["model"]._meta.many_to_many}
-    known.add("pk")
-    for name in [*include, *exclude]:
-        if name not in known:
-            unknown.append(name)
-    if unknown:
-        raise CodegenError(f"未知字段：{', '.join(sorted(set(unknown)))}")
-
-    if include:
-        allowed = {"pk", *include}
-        ctx["serializer_fields"] = [name for name in ctx["serializer_fields"] if name in allowed]
-    elif exclude:
-        banned = set(exclude) - {"pk"}
-        ctx["serializer_fields"] = [name for name in ctx["serializer_fields"] if name not in banned]
-    kept = set(ctx["serializer_fields"])
-    ctx["table_fields"] = [name for name in ctx["table_fields"] if name in kept]
-    ctx["extra_kwargs"] = {name: kwargs for name, kwargs in ctx["extra_kwargs"].items() if name in kept}
-    ctx["filter_custom_fields"] = [name for name in ctx["filter_custom_fields"] if name in kept]
-    ctx["filter_meta_fields"] = [name for name in ctx["filter_meta_fields"] if name in kept]
-
-
 def _prepare(engine: Command, payload: dict[str, Any]) -> tuple[dict[str, Any], list[dict[str, Any]], list[str]]:
     """单模型准备：解析参数 → ctx → 字段收敛 → 产物与后续步骤（不落盘）。"""
     label = str(payload.get("model") or "")
@@ -189,7 +161,6 @@ def _prepare(engine: Command, payload: dict[str, Any]) -> tuple[dict[str, Any], 
         ctx = engine._build_context(model, options)
     except CommandError as exc:  # noqa: BLE001 参数校验失败（如非法 --ordering）透出为 1001
         raise CodegenError(str(exc)) from exc
-    _apply_field_selection(ctx, list(payload.get("include_fields") or []), list(payload.get("exclude_fields") or []))
     apply_field_overrides(ctx, list(payload.get("fields") or []))
     artifacts = engine._collect_artifacts(ctx, options)
     return ctx, artifacts, engine._next_steps(ctx, options)
@@ -317,8 +288,7 @@ def build_zip(payload: dict[str, Any]) -> bytes:
         single.pop("models", None)
         # 批量模式文档口径：字段级覆盖只属于单模型请求；串用会把首个模型的
         # 字段名/字典绑定套到其余模型（未知字段直接报错，同名则被错误改写）。
-        for key in ("fields", "include_fields", "exclude_fields"):
-            single.pop(key, None)
+        single.pop("fields", None)
         ctx, artifacts, steps = _prepare(engine, single)
         all_artifacts.extend(artifacts)
         sections.append((f"{ctx['app_label']}.{ctx['model_name']}（{ctx['verbose_name']}）", steps))

@@ -8,9 +8,9 @@ from rest_framework.request import Request
 from rest_framework.test import APIRequestFactory, force_authenticate
 
 from common.core.serializers import BaseModelSerializer, TabsColumn
+from common.local import set_current_request
 from demo.models import Book
 from demo.serializers.book import BookSerializer
-from server.utils import set_current_request
 from system.models import FieldPermission, ModelLabelField
 
 pytestmark = pytest.mark.django_db

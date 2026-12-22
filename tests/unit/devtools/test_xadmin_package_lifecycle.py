@@ -509,7 +509,7 @@ def test_remove_human_output(monkeypatch, tmp_path):
 
 
 def test_remove_writes_tombstone_for_purge_locator(monkeypatch, tmp_path):
-    """非 dry-run remove 把可定位墓碑写入持久化插件目录（purge/upgrade_check 据此识别）。"""
+    """非 dry-run remove 把可定位墓碑写入持久化插件目录（purge 据此定位）。"""
 
     from django.conf import settings
 

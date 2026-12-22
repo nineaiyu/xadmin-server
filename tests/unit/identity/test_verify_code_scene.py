@@ -41,15 +41,9 @@ def test_matching_scene_passes():
         util.return_value.verify.assert_called_once_with("123456")
 
 
-def test_legacy_token_without_scene_still_accepted():
-    """升级前签发的令牌没有 scene 字段：按 TTL 自然过期，不因缺失字段误伤。"""
+def test_token_without_scene_rejected():
+    """缺少 scene 字段的令牌视为无效（场景绑定强制）。"""
     data = {"target": "a@example.com", "query_key": "email"}
-    with (
-        patch("identity.utils.auth.login_log.TokenTempCache.validate_cache_token", return_value=data),
-        patch("identity.utils.auth.login_log.SendAndVerifyCodeUtil"),
-    ):
-        assert verify_sms_email_code(_request(), ResetBlockUtil, scenes=("reset",)) == (
-            "email",
-            "a@example.com",
-            "verify-token",
-        )
+    with patch("identity.utils.auth.login_log.TokenTempCache.validate_cache_token", return_value=data):
+        with pytest.raises(ValidateError):
+            verify_sms_email_code(_request(), ResetBlockUtil, scenes=("reset",))

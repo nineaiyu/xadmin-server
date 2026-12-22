@@ -30,17 +30,13 @@ class TestCodeFormat:
 
 
 class TestVersionedDigest:
-    """版本化摘要：新格式加盐慢哈希，旧无盐 sha256 兼容验证 + 消费即升级。"""
+    """版本化摘要：只接受加盐慢哈希 pbkdf2 格式。"""
 
-    def test_legacy_sha256_row_verifies_and_upgrades(self, normal_user):
+    def test_legacy_sha256_row_rejected(self, normal_user):
         legacy_hash = hashlib.sha256(b"abcdef1234").hexdigest()
         MfaRecoveryCode.objects.create(user=normal_user, code_hash=legacy_hash)
-        ok, msg = recovery.verify_and_consume(normal_user, "ABCDE-F1234")
-        assert ok, msg
-        row = MfaRecoveryCode.objects.get(user=normal_user)
-        # lazy rehash：验成功后原地升级为加盐慢哈希
-        assert row.code_hash.startswith("pbkdf2$")
-        assert row.used_time is not None
+        ok, _ = recovery.verify_and_consume(normal_user, "ABCDE-F1234")
+        assert ok is False
 
     def test_corrupted_digest_row_rejected_without_error(self, normal_user):
         MfaRecoveryCode.objects.create(user=normal_user, code_hash="pbkdf2$not-a-number$zz$qq")

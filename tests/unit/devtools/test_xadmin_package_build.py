@@ -1021,7 +1021,7 @@ def test_archive_ignore_defaults_and_xadminignore(tmp_path):
         assert json.loads(archive.read("manifest.json"))["id"] == "acme-demo"
 
 
-def test_sign_key_id_derivation_override_and_legacy_bare_signature(tmp_path):
+def test_sign_key_id_derivation_override_and_bare_signature_rejected(tmp_path):
     import base64
 
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -1068,7 +1068,7 @@ def test_sign_key_id_derivation_override_and_legacy_bare_signature(tmp_path):
         lambda entries: entries.__setitem__("signature.ed25519", base64.b64encode(raw_signature) + b"\n"),
     )
     code, stdout, stderr = _run("package", "verify", str(legacy), "--key", str(keys["public_raw"]), "--json")
-    assert code == 0, stderr
+    assert code != 0
     payload = json.loads(stdout)
-    assert payload["signature_ok"] is True
-    assert payload["signer_key_id"] is None
+    assert payload["signature_ok"] is False
+    assert any("JSON 封装" in problem["message"] for problem in payload["problems"])

@@ -337,22 +337,13 @@ class UserViewSet(
         user_admin.reset_user_mfa(instance)
         return ApiResponse(detail=_("The user's MFA has been reset"))
 
-    @extend_schema(
-        request=OpenApiRequest(
-            build_object_type(
-                properties={"channel_names": build_array_type(build_basic_type(OpenApiTypes.STR) or {})},
-                required=["channel_names"],
-                description="列表",
-            )
-        ),
-        responses=get_default_response_schema(),
-    )
+    @extend_schema(responses=get_default_response_schema(), request=None)
     @action(methods=["post"], detail=True)  # type: ignore[untyped-decorator]  # 第三方装饰器（celery / django / DRF）无类型存根：函数自身标注完整，此处不因装饰器降级
     def logout(self, request: Any, *args: Any, **kwargs: Any) -> Any:
         """强退用户"""
         instance = self.get_object()
         self._assert_target_mutable(instance)
-        user_admin.logout_user(instance, request.data.get("channel_names", []), operator=request.user)
+        user_admin.logout_user(instance, operator=request.user)
         return ApiResponse()
 
     @extend_schema(responses=get_default_response_schema(), request=None)

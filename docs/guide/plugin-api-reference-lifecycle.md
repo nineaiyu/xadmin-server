@@ -183,7 +183,7 @@
 
 ## 七、运行时宿主制品拉取与卸载（`plugin_runtime_artifacts.py` / `plugin_artifact_store.py`）
 
-- `install_archive_files(..., record_installation=True)`：落位后 `store_package_artifact` 写 `PackageArtifact`、`prune_package_artifacts` 按最新 sha 清理旧制品，并 `record_archive_install` 写 `PackageInstallation`（含 `signer_key_id`：带 keyId 签名封装命中值，旧裸签名 / 未签名为空）；`record_installation=False` 供远端拉取（只落位代码与前端扩展，不重写安装记录 / 制品库）；文件状态后端下另取 `<root>/.control-plane/install-<id>.lock` 的 `flock` 跨进程互斥。
+- `install_archive_files(..., record_installation=True)`：落位后 `store_package_artifact` 写 `PackageArtifact`、`prune_package_artifacts` 按最新 sha 清理旧制品，并 `record_archive_install` 写 `PackageInstallation`（含 `signer_key_id`：带 keyId 签名封装命中值，未签名为空）；`record_installation=False` 供远端拉取（只落位代码与前端扩展，不重写安装记录 / 制品库）；文件状态后端下另取 `<root>/.control-plane/install-<id>.lock` 的 `flock` 跨进程互斥。
 - `RuntimePluginHost.sync()`：DB 后端在 `discover()` 前执行 `_ensure_remote_artifacts_locked()`：对已启用 `runtime_archive` 且本节点缺失有效目录的包，取制品字节、校验 sha256、写 `<root>/.artifact-*.xadminpkg` 临时文件并以 `overwrite=False`、`policy=\"allow-unsigned\"`、`record_installation=False` 落位（`finally` 删临时文件），不改 `path`、不调 `claim_activation`；本节点已有同 id 有效目录跳过。问题码 `XADM-PKG-404` / `402` / `409` 记入 `sync()[\"problems\"]`，不阻断其他插件。
 - `RuntimePluginHost.remove_archive(package_id) -> dict`：持锁 + `control_plane_lock` 删本地目录 / `.history` / 启用意图 / 安装记录 / 制品并 `sync()`；`_remove_missing_locked` 仅在安装记录 `path` 属本节点前缀时清制品。
 - 制品库（`plugin_artifact_store.py`）：`artifact_max_bytes()`（`XADMIN_PLUGIN_ARTIFACT_MAX_BYTES` > 同名 settings > 默认 20 MiB，与上传一致；超限 `XADM-PKG-427`）、`store_package_artifact`、`fetch_package_artifact`、`get_package_artifact_record`、`delete_package_artifacts`、`prune_package_artifacts`、`list_package_artifacts`。

@@ -476,18 +476,24 @@ class TestNotifyImSettingsApi:
     URL = "/api/settings/notify/im"
 
     def test_anonymous_rejected(self, api_client):
-        assert api_client.get(self.URL).status_code == 401
+        assert api_client.get(f"{self.URL}?channel=feishu").status_code == 401
 
     def test_normal_user_rejected(self, api_client, normal_user):
         api_client.force_authenticate(user=normal_user)
-        assert api_client.get(self.URL).status_code == 403
+        assert api_client.get(f"{self.URL}?channel=feishu").status_code == 403
+
+    def test_channel_required_and_validated(self, auth_client):
+        """渠道作用域必填：缺失 / 未知渠道均 400。"""
+        for query in ("", "?channel=slack"):
+            assert auth_client.get(f"{self.URL}{query}").status_code == 400
+            assert auth_client.patch(f"{self.URL}{query}", {"FEISHU_ENABLED": True}, format="json").status_code == 400
+            assert auth_client.post(f"{self.URL}{query}", {}, format="json").status_code == 400
 
     def test_retrieve_masks_secrets(self, auth_client):
-        body = auth_client.get(self.URL).json()
+        body = auth_client.get(f"{self.URL}?channel=feishu").json()
         data = body["data"]
-        assert "DINGTALK_APP_SECRET" not in data
-        assert "FEISHU_APP_SECRET" not in data
-        assert data["DINGTALK_ENABLED"] is False
+        assert set(data) == {"FEISHU_ENABLED", "FEISHU_APP_ID"}
+        assert data["FEISHU_ENABLED"] is False
 
     def test_partial_update_encrypts_secret(self, auth_client):
         payload = {
@@ -495,47 +501,29 @@ class TestNotifyImSettingsApi:
             "FEISHU_APP_ID": "cli",
             "FEISHU_APP_SECRET": "super-secret",
         }
-        response = auth_client.patch(self.URL, payload, format="json")
+        response = auth_client.patch(f"{self.URL}?channel=feishu", payload, format="json")
         assert response.status_code == 200, response.data
         row = __import__("settings.models", fromlist=["Setting"]).Setting.objects.get(name="FEISHU_APP_SECRET")
         assert row.encrypted is True
         assert "super-secret" not in (row.value or "")
         assert Setting.objects.get(name="FEISHU_APP_ID").cleaned_value == "cli"
 
-    def test_connection_test_reports_per_channel(self, auth_client, monkeypatch):
-        """已启用 + 凭据齐 → OK；未启用 → Disabled；缺失 → 缺配置提示。"""
-        from unittest import mock
-
-        payload = {
-            "FEISHU_ENABLED": True,
-            "FEISHU_APP_ID": "cli",
-            "FEISHU_APP_SECRET": "sec",
-            "WECOM_ENABLED": False,
-            # 钉钉启用但缺 AppKey：命中「缺配置」分支
-            "DINGTALK_ENABLED": True,
-            "DINGTALK_APP_SECRET": "sec",
-            "DINGTALK_AGENT_ID": "agent-1",
-        }
-        with (
-            mock.patch.object(FeishuClient, "_cached_token", return_value="tok"),
-            mock.patch.object(DingTalkClient, "_cached_token", return_value="tok"),
-            mock.patch.object(WeComClient, "_cached_token", return_value="tok"),
-        ):
-            body = auth_client.post(self.URL, payload, format="json").json()
-        data = body["data"]
-        disabled, ok = str(gettext("Disabled")), str(gettext("OK"))
-        assert data["FeiShu"] == ok
-        assert data["WeCom"] == disabled
-        assert str(gettext("Missing configuration: {}")).format("DINGTALK_APP_KEY") == data["DingTalk"]
+    def test_connection_test_reports_missing_config(self, auth_client):
+        """渠道凭据不全：可读的缺配置提示。"""
+        payload = {"FEISHU_ENABLED": True, "FEISHU_APP_ID": "cli"}
+        body = auth_client.post(f"{self.URL}?channel=feishu", payload, format="json").json()
+        assert body["code"] == 1002
+        assert body["detail"] == str(gettext("Missing configuration: {}")).format("FEISHU_APP_SECRET")
 
     def test_connection_test_failure_isolated(self, auth_client):
-        """某渠道 token 失败给出可读错误，其余渠道照常判定。"""
+        """渠道 token 失败给出可读错误，不污染其它渠道。"""
         from unittest import mock
 
         payload = {"FEISHU_ENABLED": True, "FEISHU_APP_ID": "cli", "FEISHU_APP_SECRET": "bad"}
         with mock.patch.object(FeishuClient, "_cached_token", side_effect=ImSdkError("feishu rejected: code=10014")):
-            body = auth_client.post(self.URL, payload, format="json").json()
+            body = auth_client.post(f"{self.URL}?channel=feishu", payload, format="json").json()
         assert body["code"] == 1002
+        assert "feishu rejected" in body["detail"]
         assert "feishu rejected" in body["data"]["FeiShu"]
 
     def test_connection_test_single_channel(self, auth_client):
@@ -601,12 +589,10 @@ class TestNotifyImSettingsApi:
         assert body["code"] == 1002
         assert body["detail"] == str(gettext("Channel not enabled"))
 
-    def test_connection_test_all_disabled_reports_failure(self, auth_client, settings):
-        """全量模式且三家都未启用：同样按失败反馈（曾把「什么都没配」报成测试完成）。"""
-        settings.DINGTALK_ENABLED = False
-        settings.WECOM_ENABLED = False
+    def test_connection_test_disabled_reports_failure(self, auth_client, settings):
+        """渠道未启用：按失败反馈（曾把「什么都没配」报成测试完成）。"""
         settings.FEISHU_ENABLED = False
-        body = auth_client.post(self.URL, {}, format="json").json()
+        body = auth_client.post(f"{self.URL}?channel=feishu", {"FEISHU_APP_ID": "cli"}, format="json").json()
         assert body["code"] == 1002
         assert body["detail"] == str(gettext("Channel not enabled"))
-        assert set(body["data"].values()) == {str(gettext("Disabled"))}
+        assert body["data"] == {"FeiShu": str(gettext("Disabled"))}

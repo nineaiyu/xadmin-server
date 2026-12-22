@@ -394,7 +394,7 @@ def verify_archive(
     ``verify_archive_with_trust`` 会按环境变量 → 同名 settings → pytest / ``DEBUG``
     为 ``allow-unsigned`` → 生产与独立脚本 ``signed-only`` 解析后再传入）；
     ``allow-unsigned`` 放行未签名归档。带 ``signature.ed25519`` 的归档始终必须验签通过：
-    优先用 ``key_path``，否则按封装 ``keyId`` 命中可信公钥（旧裸签名兼容遍历）。
+    优先用 ``key_path``，否则按封装 ``keyId`` 命中可信公钥。
     清单兼容性按 ``host_version``（缺省当前宿主版本）与 SDK 版本校验，不兼容报 ``XADM-PKG-206``。
     """
 

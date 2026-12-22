@@ -15,7 +15,7 @@ from logging.handlers import TimedRotatingFileHandler
 from typing import Any
 
 from common.core.auth.sensitive import SENSITIVE_FIELDS
-from server.utils import get_current_request
+from common.local import get_current_request
 
 # 按天目录滚动（rotator 把旧日志移入 日期/ 子目录）后，
 # TimedRotatingFileHandler 标准的 backupCount 清理逻辑扫不到子目录，需自行按目录清理

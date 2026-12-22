@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """xadmin.json / settings.schema.json JSON Schema 产物守护。
 
-- 顶层属性与清单 ``_TOP_LEVEL_KEYS`` 双向一致（含可选 ``$schema`` 与发布者元数据）；
+- 顶层属性与清单 ``TOP_LEVEL_KEYS`` 双向一致（含可选 ``$schema`` 与发布者元数据）；
 - 用 jsonschema 校验 22 份官方清单、四套插件模板、示例清单与全部 settings.schema.json；
 - 清单加载 / 校验接受可选 ``$schema`` 字符串 URI，不因 ``$schema`` 报未知字段。
 """
@@ -12,7 +12,7 @@ from pathlib import Path
 import jsonschema
 import pytest
 
-from common.core.package.manifest import _TOP_LEVEL_KEYS
+from common.core.package.manifest import TOP_LEVEL_KEYS
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 SCHEMA_DIR = REPO_ROOT / "docs" / "schema"
@@ -50,7 +50,7 @@ def _settings_schema_paths() -> list[Path]:
 def test_package_schema_top_level_properties_match_manifest_top_level_keys():
     schema = _load_json(PACKAGE_SCHEMA_PATH)
     properties = set(schema["properties"])
-    expected = set(_TOP_LEVEL_KEYS)
+    expected = set(TOP_LEVEL_KEYS)
 
     assert properties == expected
     assert "$schema" in properties

@@ -97,7 +97,7 @@
 | `widget` | `pyproject.toml`/`README.md`/`__init__.py`/`xadmin.json`（无 `apps`）/ 冒烟 | 必须前端仓根：`src/extensions/<dir>/`（`index.ts` 用 `defineExtension` + `registerExtension` 贡献 `shellSlots: navbar-actions`、`Widget.vue`、`style.css`、`README.md`、`locales`）；`frontend.extensions=<dir>`、`sdk.frontend="^1"`、`permissions=["extension.register"]`、`sandbox` 同默认；缺根 / `--no-frontend` `XADM-PKG-001` |
 | 省略 | 既有 v2 骨架（无 `plugin.py`） | 无 `permissions`；`sandbox` 省略；有前端仓根时生成扩展页与 locales |
 
-标准模板完整样例见 [`examples/plugin-templates/`](../../examples/plugin-templates/README.md)（单测与生成器逐文件比对）；其余 `xadmin package` 动作：`list`/`show`/`validate`/`settings`/`adopt`/`migrate-plugin`/`check`/`why`/`install`/`contracts`/`seeds`/`build`/`verify`/`upgrade`/`remove`/`purge`/`restore`/`grant`/`revoke`/`grants`（`package install` 支持 `--dry-run`、`--no-install`、`--skip-migrate`、`--skip-seeds`、`--no-enable`）。
+标准模板完整样例见 [`examples/plugin-templates/`](../../examples/plugin-templates/README.md)（单测与生成器逐文件比对）；其余 `xadmin package` 动作：`list`/`show`/`validate`/`settings`/`adopt`/`check`/`why`/`install`/`contracts`/`seeds`/`build`/`verify`/`upgrade`/`remove`/`purge`/`restore`/`grant`/`revoke`/`grants`（`package install` 支持 `--dry-run`、`--no-install`、`--skip-migrate`、`--skip-seeds`、`--no-enable`）。
 
 ### `xadmin package install <target> ...` / `remove <id> --confirm <id>`
 
@@ -110,19 +110,18 @@
 - `build <package_dir> --output <file> [--frontend-dir <built_ext_dir>] [--force] [--sign-key <pem>] [--key-id <id>] [--json]`：生成确定性归档；`--frontend-dir` 为含 `xadmin.extension.json` 的前端目录（缺 / 非法 `XADM-PKG-401`）；`frontend/` 与 `files/` 同入 `checksums.txt`/`sbom.json`；构建前校验宿主 / SDK（不兼容 `206`）；输出已存在未 `--force` `421`；忽略 `.venv/venv/dist/build/*.egg-info/.pytest_cache/__pycache__/.git/node_modules/*.pyc/*.pyo/.DS_Store/.env/.env.*（模板除外）/*.pem/*.key` 与包根 `.xadminignore`。`--sign-key` 写带 `keyId` 的 `signature.ed25519`（缺省取文件名去 `.priv/.pem/.key/.raw` 后缀，`--key-id` 覆盖）。载荷 `{ok, package_id, version, output, files, frontend, frontend_files, checksum, signature, warnings, problems}`；`--frontend-dir` 按策略校验内层清单（`signed-only` 未签 / 未受信 `XADM-PKG-403`；`allow-unsigned` 放行并警告）；漏洞扫描严格模式 `XADM-PKG-405`。
 - `verify <file> [--key <pubkey>] [--trusted-keys <dir>] [--host-version <ver>] [--json]`：按签名策略校验；按当前宿主 / `--host-version` 校验 `host`/`sdk.backend`（不兼容 `206`）；覆盖 `frontend/` 哈希与未声明文件（篡改 `402`）；载荷含 `frontend_files`/`signer_key_id`。
 
-### `xadmin package adopt` / `migrate-plugin`
+### `xadmin package adopt`
 
 - `adopt <target> [--output PATH] [--force] [--id ID] [--name NAME] [--version VER] [--json]`：app label 或目录只读生成 v2 草案（默认预览；覆盖需 `--force`；目标不存在 `301`、输出 / 已有 `xadmin.json` 未 `--force` `421`；不访问 DB）；载荷 `{ok, action:"adopt", target, package_id, output, written, files, manifest, warnings, problems}`。
-- `migrate-plugin <path> [--output PATH] [--force] [--json]`：v1 → v2（缺 `host`/`sdk`/`apps` 补默认告警；缺 `sandbox` 默认 `inprocess` 告警；未知字段 `diff: dropped`；原文件只读）；坏 JSON `101`、字段非法 `102`/`103`、缺失 `301`、输出已存在 `421`、同源 `423`；载荷同 `adopt`（含 `source`/`diff`）。
 
 ### `xadmin package grant <package_id> <permissions...> [--actor] [--reason] [--json]` / `revoke` / `grants <id> [--json]`
 
 - 管理**托管包**显式权限授权账本（托管包 = `PackageInstallation` 有记录，经 `xadmin runtime install/upgrade` 归档安装写入）；未托管包返回 `XADM-PKG-301`，权限名校验失败 `XADM-PKG-103`。
 - `grant` 拒绝通配 `*`（允许 `prefix.*`），写 `PackagePermissionGrant` 与 `grant` 事件；`revoke` 删指定授权并写 `revoke` 事件；`grants` 只读列出（`granted_by`/`reason`/`created_at`）；`--json` 载荷 `{ok, action, package_id, permissions, granted[], granted_permissions[], problems, server_apply="next-poll"}`。授权只写 DB 控制面并推进包权限代次：watcher 下轮询只热重载受影响包（不重复 `on_activate`；撤权后被拒则 fail-closed 停用）。严格模式未托管运行时插件按空授权 fail-closed，需先归档安装并 `grant`。
 
-**归档签名策略与可信公钥**：`--trusted-keys <dir>` 省略读 `<BASE_DIR>/extensions/trusted_keys/*.pub`（`keyId` = 文件名去 `.pub`）；`--signature-policy` 省略由 `package_signature_policy()` 解析（env → settings → pytest / `DEBUG` `allow-unsigned` → 生产与独立脚本 `signed-only`）。`signed-only` 拒未签（`XADM-PKG-403`）；带 `signature.ed25519` 须验签（`--key` 优先，否则按 `keyId` 命中可信公钥；旧裸签名兼容），签发者写 `signer_key_id`（旧裸 / 未签为 `null`）。`upgrade` 默认拒降级（`426`，`--allow-downgrade` 放行）；`grant`/`revoke`/`inprocess-opt-in` 写失败 `424`；`restore` 按 sidecar `sha256` 校验（不一致 `408`）；`purge` 删除 / `restore` 装载失败 `425`。
+**归档签名策略与可信公钥**：`--trusted-keys <dir>` 省略读 `<BASE_DIR>/extensions/trusted_keys/*.pub`（`keyId` = 文件名去 `.pub`）；`--signature-policy` 省略由 `package_signature_policy()` 解析（env → settings → pytest / `DEBUG` `allow-unsigned` → 生产与独立脚本 `signed-only`）。`signed-only` 拒未签（`XADM-PKG-403`）；带 `signature.ed25519` 须验签（`--key` 优先，否则按封装 `keyId` 命中可信公钥；签名必须为带 `keyId` 的 JSON 封装，裸 base64 拒绝），签发者写 `signer_key_id`（未签为 `null`）。`upgrade` 默认拒降级（`426`，`--allow-downgrade` 放行）；`grant`/`revoke`/`inprocess-opt-in` 写失败 `424`；`restore` 按 sidecar `sha256` 校验（不一致 `408`）；`purge` 删除 / `restore` 装载失败 `425`。
 
-**公开扩展索引 / 资产**：`/api/xadmin/extensions/index.json` 跳过缺 `entry`/`files` 或非法清单（告警）；清单解析与信任判定按（mtime/size + 策略 + 可信公钥目录指纹）缓存，资产返回前校验 `files` SHA-256（不一致 404）；一级 `<id>/` 布局仅读取兼容并弃用告警；解包与统一归档共用 4096 条目 / 32 MiB / 128 MiB / 压缩比 200 限额。
+**公开扩展索引 / 资产**：`/api/xadmin/extensions/index.json` 跳过缺 `entry`/`files` 或非法清单（告警）；清单解析与信任判定按（mtime/size + 策略 + 可信公钥目录指纹）缓存，资产返回前校验 `files` SHA-256（不一致 404）；扩展目录只接受版本化布局 `<id>/<version>/`；解包与统一归档共用 4096 条目 / 32 MiB / 128 MiB / 压缩比 200 限额。
 
 ### `xadmin package inprocess-opt-in <id>` / `inprocess-opt-out` / `inprocess-opt-ins [<id>]`
 
@@ -130,7 +129,7 @@
 
 ### `xadmin package settings [<id>] [--json]`
 
-只读展示包配置 Schema 与键映射诊断（不访问 DB）。省略 `<id>` 列全部 `backend.settingsSchema` 摘要；指定输出条目表（`KEY` / 类型 / 默认值 / 密钥 / 需重启 / 模块 / 存储键）与 `diagnostics`（`mappings`/`new_keys`/`legacy_without_alias`/`conflicts`）。`--json` 载荷 `{ok, package_id, package, settings_schema, diagnostics, problems}`（省略为 `{ok, count, packages, diagnostics, problems}`）；未知包 `XADM-PKG-301`、冲突退出码 `1`。
+只读展示包配置 Schema 与键映射诊断（不访问 DB）。省略 `<id>` 列全部 `backend.settingsSchema` 摘要；指定输出条目表（`KEY` / 类型 / 默认值 / 密钥 / 需重启 / 模块 / 存储键）与 `diagnostics`（`mappings`/`new_keys`/`conflicts`）。`--json` 载荷 `{ok, package_id, package, settings_schema, diagnostics, problems}`（省略为 `{ok, count, packages, diagnostics, problems}`）；未知包 `XADM-PKG-301`、冲突退出码 `1`。
 
 ### `xadmin package validate <path> [--host <ver>] [--deep] [--strict] [--json]`
 

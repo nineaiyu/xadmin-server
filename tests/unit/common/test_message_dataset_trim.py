@@ -2,7 +2,7 @@
 """message / dataset 可摘除装配守护：内核侧解耦、摘除态降级与默认装配零回归。
 
 覆盖四类耦合点：
-1. 在线态 / 会话登出 / WS 通用帧能力下沉 common（message 与内核再导出同一对象），
+1. 在线态 / 会话登出 / WS 通用帧能力归属 common（message 服务与契约直接复用），
    摘 message 时内核在线能力与监控 / 任务日志 WS 通道不触达 message 包；
 2. 摘 dataset 时周期报表任务不注册、审计影响面与任务中心重跑降级、AI NL 查数入口可读拒绝；
 3. 摘 approval 时动态表单 ready 钩子不注册审批回写（按既有无处理器路径降级）；
@@ -63,7 +63,7 @@ def _clear_online_snapshots() -> None:
 
 class TestKernelReexports:
     def test_online_capabilities_are_same_objects_across_kernel_and_message(self):
-        """在线态能力实现归属内核：message 契约 / 服务 / 工具均为同源再导出。"""
+        """在线态能力实现归属内核：message 契约 / 服务直接复用同一对象。"""
         import audit.serializers.log as audit_log
         import identity.serializers.user as identity_user
         import identity.views.admin.online as identity_online
@@ -71,7 +71,6 @@ class TestKernelReexports:
         from common.core.ws import presence
         from message import contracts as message_contracts
         from message import services as message_services
-        from message.ws import utils as message_utils
 
         for name in (
             "batch_send_logout_msg",
@@ -82,7 +81,6 @@ class TestKernelReexports:
             "send_logout_msg",
         ):
             target = getattr(presence, name)
-            assert getattr(message_utils, name) is target, name
             assert getattr(message_services, name) is target, name
         for name in ("batch_send_logout_msg", "get_online_info", "get_online_users_layers", "send_logout_msg"):
             assert getattr(message_contracts, name) is getattr(presence, name), name
@@ -175,7 +173,6 @@ class TestMessageDisabled:
         import identity.routing
         import message.routing
         from identity.ws.notify import MessageNotify as IdentityNotify
-        from message.ws.notify import MessageNotify as CompatNotify
 
         def _patterns(module):
             out = []
@@ -190,7 +187,7 @@ class TestMessageDisabled:
         assert not any("ws/message/" in pattern for pattern in message_patterns)
         assert not any("ws/chat/" in pattern for pattern in identity_patterns)
         assert any("ws/chat/" in pattern for pattern in message_patterns)
-        assert CompatNotify is IdentityNotify
+        assert IdentityNotify.__module__ == "identity.ws.notify"
 
     def test_ws_message_route_survives_when_message_package_disabled(self):
         """独立进程验证：摘 message 包时 ws/message 路由仍由 identity 收集，ws/chat 消失。"""

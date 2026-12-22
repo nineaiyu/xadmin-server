@@ -3,8 +3,8 @@
 """AI 平台对外契约门面（``ai.contracts``）。
 
 框架层（common）经此消费 AI 能力：跨 app 门禁规定 common 只允许
-``from <app>.contracts import ...`` 模块级引用业务 app。``ai.services`` 仅保留
-兼容转发，业务服务模块后续落在 ``ai/services/`` 下。
+``from <app>.contracts import ...`` 模块级引用业务 app。业务服务模块落在
+``ai/services/`` 下。
 
 动作注册表由各应用 ``ai_declarations.py`` 声明、``ai.services.actions.ai_registry`` 自动
 发现合并；本门面只负责把合并结果交给框架层（OpenAPI 元数据派生等消费面），
@@ -30,7 +30,6 @@ __all__ = [
     "api_action",  # noqa: F822
     "api_action_specs",
     "ask",  # noqa: F822
-    "backfill_legacy_conversations",  # noqa: F822
     "build_action_url",  # noqa: F822
     "build_draft_prompt",  # noqa: F822
     "clip_reasoning",  # noqa: F822
@@ -83,7 +82,6 @@ _LAZY_EXPORTS = {
     "native_tools_enabled": "ai.services.assistant.ai",
     "remove_chunks": "ai.services.assistant.ai",
     "upsert_upload_document": "ai.services.assistant.ai",
-    "backfill_legacy_conversations": "ai.services.assistant.ai_chat",
     "clip_reasoning": "ai.services.assistant.ai_chat",
     "persist_message": "ai.services.assistant.ai_chat",
     "is_configured": "ai.services.assistant.ai_config",
@@ -130,9 +128,6 @@ if TYPE_CHECKING:
     from ai.services.assistant.ai import native_tools_enabled as native_tools_enabled  # noqa: F401
     from ai.services.assistant.ai import remove_chunks as remove_chunks  # noqa: F401
     from ai.services.assistant.ai import upsert_upload_document as upsert_upload_document  # noqa: F401
-    from ai.services.assistant.ai_chat import (
-        backfill_legacy_conversations as backfill_legacy_conversations,  # noqa: F401
-    )
     from ai.services.assistant.ai_chat import clip_reasoning as clip_reasoning  # noqa: F401
     from ai.services.assistant.ai_chat import persist_message as persist_message  # noqa: F401
     from ai.services.assistant.ai_config import is_configured as is_configured  # noqa: F401

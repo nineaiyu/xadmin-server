@@ -7,7 +7,7 @@ message app 对外服务契约层。
 禁止直接 import message.ws.utils 等内部实现，避免 app 间横向依赖扩散。
 """
 
-from message.ws.utils import (
+from common.core.ws.presence import (
     batch_send_logout_msg,
     get_online_info,
     get_online_users,

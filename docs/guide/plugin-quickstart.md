@@ -49,7 +49,7 @@ uv run python manage.py xadmin package grant my_notes extension.register --json
 uv run python manage.py xadmin runtime enable my_notes --json
 ```
 
-**存量 app / v1 清单迁移**：`xadmin package adopt <app_label|目录> [--output <xadmin.json>]` 生成 v2 草案（默认预览，不访问 DB）；`xadmin package migrate-plugin <旧清单文件|目录> [--output ...]` 将 v1 映射 v2（缺省补默认并告警、未知字段记 `diff: dropped`、原文件只读），再 `xadmin package validate <输出> --deep`（问题码 `101/102/103/301/409`）。**v1 旧清单不再被发现**（仅告警 `XADM-PKG-LEGACY-V1`），须先迁移 v2 `xadmin.json`。模板样例见 [`examples/plugin-templates/`](../../examples/plugin-templates/README.md)。
+**存量 Django app 接入**：`xadmin package adopt <app_label|目录> [--output <xadmin.json>]` 可生成 v2 草案（默认预览，不访问 DB），再 `xadmin package validate <输出> --deep` 校验（问题码 `101/102/103/301/409`）。6.0 只发现 v2 `xadmin.json`（`schemaVersion: 2`）：v1 旧清单 与旧一级扩展布局不再读取，也不提供旧清单迁移命令，第三方插件须直接按 v2 格式提供 `xadmin.json`。模板样例见 [`examples/plugin-templates/`](../../examples/plugin-templates/README.md)。
 
 ### 第 2 步：本地验证（不装库、不重启）
 
@@ -258,7 +258,7 @@ uv run python manage.py xadmin package why my_notes --json
 | `runtime enable` 报 `XADM-PKG-301` | id 不在运行时根目录，或目录下无直接 `xadmin.json` / 清单非法 | 核对 `<root>/<package_id>/xadmin.json` 与 `xadmin runtime list --json` |
 | `runtime` 报 `XADM-PKG-203/206/207/213` | `requires` 缺失 / host 或 SDK 区间不匹配 / 模块环（`207`）/ 包环（`213`） | 补依赖、修 `host` / `sdk.backend`、破环 |
 | `runtime install` / `package install` / `upgrade` / `remove` / `purge` 报 `XADM-PKG-409` | 控制面单写者写锁被占（租约默认 300s）或操作失败 / 冲突 | 等前序操作结束重试（dry-run 不取锁） |
-| `package build` / `adopt` / `migrate-plugin` / `distro build|export` 报 `XADM-PKG-421` | 输出已存在且未 `--force`（`404` 不再表示已存在） | 加 `--force` 或换输出路径 |
+| `package build` / `adopt` / `distro build|export` 报 `XADM-PKG-421` | 输出已存在且未 `--force`（`404` 不再表示已存在） | 加 `--force` 或换输出路径 |
 | `validate` / `list` / `doctor` 报 `XADM-PKG-210/211/212` | `210`（告警）同契约同主版本多提供方；`211` 第三方与核心契约同名；`212` 模块 `routes` / `ws` 正则不可编译 | 多提供方按最高版本→包名序；第三方去掉核心契约；修正则 |
 | `runtime install` / `package build --frontend-dir` 报 `XADM-PKG-403` | `signed-only` 下内层 `xadmin.extension.json` 未签 / 未受信或外层未签 | `xadmin-ext --sign-key` 签内层、公钥放 `<extensions_dir>/trusted_keys/`、外层 `package build --sign-key`；仅开发 `allow-unsigned` |
 | `runtime install` 报 `XADM-PKG-427` | 超制品库上限（默认 20 MiB，与上传一致），完整性锚点无法建立 | 调大 `XADMIN_PLUGIN_ARTIFACT_MAX_BYTES` 或配 `XADMIN_PLUGIN_ARTIFACT_DIR` |

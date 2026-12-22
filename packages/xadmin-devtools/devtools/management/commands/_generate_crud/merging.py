@@ -139,7 +139,7 @@ class MergeMixin:
             path.write_text(text[: old_span[0]] + new_block + text[old_span[1] :], encoding="utf-8")
             return "更新 AI 动作"
         # 追加位置：最后一个 AI 生成块之后（文末还有写动作注释块，不能用 rfind("}")）；
-        # 兼容旧文件（无生成块）时插到 AI_ACTIONS / AI_READ_ACTIONS 的起始行之后
+        # 尚无生成块时插到 AI_ACTIONS / AI_READ_ACTIONS 的起始行之后
         last_end = None
         for match in re.finditer(r"^[ \t]*# --- xadmin:generated:ai-actions-[^:]+:end ---[ \t]*$", text, re.M):
             last_end = match
@@ -148,10 +148,6 @@ class MergeMixin:
             tail = text[last_end.end() :].lstrip("\n")
             new_text = head + "\n" + new_block.rstrip("\n") + "\n" + tail
         else:
-            # 旧版生成物（无生成块）：已含本模型声明时不再追加，避免 dict 重复 key
-            model_snake = key.removeprefix("ai-actions-")
-            if f'"{model_snake}.list"' in text:
-                return "跳过（检测到旧格式 AI 声明，未重复追加）"
             anchor = re.search(r"^AI_(?:READ_)?ACTIONS\s*=\s*\{[ \t]*$", text, re.M)
             if anchor is None:
                 raise CommandError(f"AI 声明文件缺少 AI_ACTIONS 字典：{path}")
@@ -199,12 +195,7 @@ class MergeMixin:
         return "更新词条" if text else "写入"
 
     def _merge_seed_manifest(self, path: Path, item: dict[str, Any]) -> str:
-        """应用种子清单：登记本次生成的种子文件（按 name 去重，幂等）。
-
-        同一模型只保留一个文件：早期生成器写过 ``menu_<model>.json``，现在统一为
-        ``menu.json``。登记新文件时把同模型的旧条目移除，并将其行迁移进新文件
-        （否则旧条目继续生效会造成同层同主键两份）。
-        """
+        """应用种子清单：登记本次生成的种子文件（按 name 去重，幂等）。"""
 
         if path.exists():
             try:
@@ -223,47 +214,12 @@ class MergeMixin:
                 "files": [],
             }
         names = {entry["name"] for entry in item["files"]}
-        models = {entry["model"] for entry in item["files"]}
-        kept: list[dict[str, Any]] = []
-        for entry in data.get("files", []):
-            if entry.get("name") in names:
-                continue
-            if entry.get("model") in models:
-                self._absorb_seed_file(path.parent, entry, item["files"])
-                continue
-            kept.append(entry)
+        kept = [entry for entry in data.get("files", []) if entry.get("name") not in names]
         kept.extend(item["files"])
         data["files"] = sorted(kept, key=lambda entry: (entry.get("order", 900), entry.get("name", "")))
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         return "写入清单"
-
-    @staticmethod
-    def _absorb_seed_file(seed_dir: Path, entry: dict[str, Any], targets: list[dict[str, Any]]) -> None:
-        """把旧条目文件里未出现在新规范文件中的行迁移过去，并清空旧文件。"""
-
-        model = entry.get("model")
-        name = entry.get("name")
-        if not isinstance(name, str) or not name:
-            return
-        target_name = next((item["name"] for item in targets if item.get("model") == model), None)
-        if not target_name or target_name == name:
-            return
-        source = seed_dir / name
-        target = seed_dir / target_name
-        if not source.is_file() or not target.is_file():
-            return
-        try:
-            source_rows = json.loads(source.read_text(encoding="utf-8"))
-            target_rows = json.loads(target.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            return
-        if not isinstance(source_rows, list) or not isinstance(target_rows, list):
-            return
-        seen = {str(row.get("pk")) for row in target_rows}
-        merged = target_rows + [row for row in source_rows if str(row.get("pk")) not in seen]
-        target.write_text(json.dumps(merged, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
-        source.write_text("[]\n", encoding="utf-8")
 
     def _merge_urls(self, path: Path, item: dict[str, Any]) -> str:
         """urls.py：顶部补 import、urlpatterns 前插入 router.register 注册行（幂等）。"""

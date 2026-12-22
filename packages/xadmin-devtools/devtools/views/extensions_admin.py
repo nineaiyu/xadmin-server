@@ -214,7 +214,7 @@ class ExtensionAdminViewSet(viewsets.ViewSet):
     def list(self, request: Any, *args: Any, **kwargs: Any) -> Any:
         """运行时扩展列表
 
-        只读扫描扩展目录（版本化 + 一级兼容布局），返回条目、数量与目录。
+        只读扫描扩展目录（版本化布局），返回条目、数量与目录。
         """
         extensions_dir = _extensions_dir()
         entries = list_installed_extensions(extensions_dir)
