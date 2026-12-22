@@ -6,10 +6,13 @@ from __future__ import annotations
 import json
 
 import pytest
+from django.test import override_settings
 from plugin_market.models import PluginMarketSource
 from plugin_market.services.errors import PluginMarketError
 from plugin_market.services.source_serialize import serialize_source
 from plugin_market.services.sources import (
+    DEFAULT_OFFICIAL_INDEX_URL,
+    OFFICIAL_INDEX_URL_ENV,
     OFFICIAL_SOURCE_NAME,
     SOURCE_TYPE_GITHUB,
     SOURCE_TYPE_INDEX,
@@ -51,6 +54,23 @@ class TestOfficialSource:
         updated = ensure_official_source()
         updated.refresh_from_db()
         assert updated.url == "https://new.example.com/index.json"
+
+    def test_official_index_url_defaults_to_docs_site_index(self, monkeypatch):
+        monkeypatch.delenv(OFFICIAL_INDEX_URL_ENV, raising=False)
+        with override_settings(XADMIN_PLUGIN_MARKET_OFFICIAL_INDEX_URL=""):
+            assert official_index_url() == DEFAULT_OFFICIAL_INDEX_URL
+            source = ensure_official_source()
+            assert source.is_system is True
+            assert source.source_type == SOURCE_TYPE_INDEX
+            assert source.url == DEFAULT_OFFICIAL_INDEX_URL
+            assert source.url == "https://docs.dvcloud.xin/plugins/xadmin-plugin-index.json"
+
+    def test_official_index_url_priority_env_settings_default(self, monkeypatch):
+        monkeypatch.delenv(OFFICIAL_INDEX_URL_ENV, raising=False)
+        with override_settings(XADMIN_PLUGIN_MARKET_OFFICIAL_INDEX_URL="https://settings.example.com/i.json"):
+            assert official_index_url() == "https://settings.example.com/i.json"
+            monkeypatch.setenv(OFFICIAL_INDEX_URL_ENV, "https://env.example.com/i.json")
+            assert official_index_url() == "https://env.example.com/i.json"
 
     def test_official_source_cannot_be_deleted(self, official):
         with pytest.raises(PluginMarketError) as exc:

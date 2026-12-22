@@ -54,6 +54,30 @@ xadmin market index verify dist/xadmin-plugin-index.json --json
 2. **GitHub Releases 源**：在 Release 上传 `.xadminpkg` 资产（附 `digest`、同名 `.sha256` 或源配置 `pinned_sha256` 三者之一，
    否则条目不可安装）；仅解析 Release 资产，不支持源码分支直装。
 
+### 官方索引维护
+
+- **默认官方源地址**：`https://docs.dvcloud.xin/plugins/xadmin-plugin-index.json`（`DEFAULT_OFFICIAL_INDEX_URL`），
+  优先级为环境变量 `XADMIN_PLUGIN_MARKET_OFFICIAL_INDEX_URL` → 同名 Django settings → 默认地址；初始条目为官方示例
+  runtime 插件 `xadmin_runtime_plugin`（`examples/plugins/xadmin-runtime-plugin`）。索引与 `.xadminpkg` 放在文档站静态目录
+  `xadmin-docs/public/plugins/`，随文档站发布。
+- **签名与信任**：官方签名私钥不入仓（keyId `official-market`），公钥为 `extensions/trusted_keys/official-market.pub`；
+  CI 从 secret `XADMIN_OFFICIAL_MARKET_SIGNING_KEY` 读取私钥。
+- **构建命令**：
+
+```bash
+python scripts/build_official_plugin_market_index.py \
+  --output-dir dist/official-plugin-market \
+  --sign-key ~/.config/xadmin/official-market.key \
+  --docs-dir ../xadmin-docs --force --json
+```
+
+  默认输入 `examples/plugins/xadmin-runtime-plugin`、`--base-url https://docs.dvcloud.xin/plugins`、
+  `--source-id official`、`--source-name "xadmin 官方插件源"`；脚本生成确定性签名 `.xadminpkg`，用 `--trusted-keys`
+  可信公钥目录强制验签，再复用 `xadmin market index build/verify` 生成并校验 `xadmin-plugin-index.json`。
+- **更新流程**：本地执行上条命令并提交/同步到 `xadmin-docs/public/plugins/`（或手动触发
+  `.github/workflows/build-official-plugin-market-index.yml` 下载 `official-plugin-market` artifact）→ 将
+  `xadmin-plugin-index.json` 与 `.xadminpkg` 同步到 `xadmin-docs/public/plugins/` → 随文档站发布。
+
 ## 三、管理员：配置源、安装、授权与启用
 
 1. **插件源**：系统管理 → 插件市场 → 插件源 → 新增：选「静态索引」填索引 URL，或选「GitHub Releases」填 `owner/repo`；
@@ -76,7 +100,7 @@ xadmin runtime enable acme_notes --json
 
 | 现象 | 处理 |
 | --- | --- |
-| 市场看不到可安装插件 | 默认官方源为空目录；先在「插件源」添加索引源 / GitHub Releases 源，或在「插件管理」本机上传 |
+| 市场看不到可安装插件 | 官方源默认指向 `https://docs.dvcloud.xin/plugins/xadmin-plugin-index.json`（含官方示例 runtime 插件），索引暂不可达时只写 `last_error`；可用 `XADMIN_PLUGIN_MARKET_OFFICIAL_INDEX_URL` 覆盖默认地址，离线/内网走自定义源（勾选 `allow_private_network`）或 GitHub Releases 源，也可在「插件管理」本机上传；官方内置包仍是只读表（不走在线安装） |
 | 刷新源报 `XADM-PKG-441` | 索引 JSON 不合协议或字段越界；用 `xadmin market index verify <index.json>` 定位后重新生成 |
 | 安装报 `XADM-PKG-443` | 归档 sha256 或包内清单 `id`/`version` 与索引不一致；重新生成索引并确认下载的是同一文件 |
 | 安装报 `XADM-PKG-403` | 签名策略为 `signed-only` 但归档未签名或验签失败；用可信私钥重签并配置可信公钥 |

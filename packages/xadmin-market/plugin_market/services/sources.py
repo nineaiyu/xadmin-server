@@ -2,9 +2,10 @@
 # -*- coding:utf-8 -*-
 """插件源配置校验、CRUD 辅助、官方源保护与 Token 引用解析.
 
-- 官方源（``is_system=True``）由 :func:`ensure_official_source` 保证存在，索引 URL 来自
-  环境变量 / 同名 Django settings ``XADMIN_PLUGIN_MARKET_OFFICIAL_INDEX_URL``（默认空串，
-  空 URL 刷新时只写 ``last_error`` 不抛 500）；官方源不可删除、不可改 URL / 类型 / 配置；
+- 官方源（``is_system=True``）由 :func:`ensure_official_source` 保证存在，索引 URL 优先级为
+  环境变量 → 同名 Django settings ``XADMIN_PLUGIN_MARKET_OFFICIAL_INDEX_URL`` →
+  :data:`DEFAULT_OFFICIAL_INDEX_URL`（托管于文档站静态文件的官方索引，含官方示例 runtime
+  插件）；官方源不可删除、不可改 URL / 类型 / 配置；
 - Token 不入库明文：源配置只存引用键 ``token_setting_key``（读取同名 env / settings），
   GitHub 源另支持服务端 ``XADMIN_PLUGIN_MARKET_GITHUB_TOKEN`` 兜底；API 输出只给掩码态；
 - 校验失败 / 重名 / 官方源保护冲突统一抛 ``XADM-PKG-445``，源不存在抛 ``XADM-PKG-442``。
@@ -33,6 +34,7 @@ SOURCE_TYPES = frozenset({SOURCE_TYPE_INDEX, SOURCE_TYPE_GITHUB})
 
 OFFICIAL_SOURCE_NAME = "官方插件源"
 OFFICIAL_INDEX_URL_ENV = "XADMIN_PLUGIN_MARKET_OFFICIAL_INDEX_URL"
+DEFAULT_OFFICIAL_INDEX_URL = "https://docs.dvcloud.xin/plugins/xadmin-plugin-index.json"
 GITHUB_TOKEN_ENV = "XADMIN_PLUGIN_MARKET_GITHUB_TOKEN"
 DEFAULT_ASSET_PATTERN = "*.xadminpkg"
 DEFAULT_MAX_RELEASES = 20
@@ -55,6 +57,7 @@ GITHUB_CONFIG_KEYS = frozenset(
 )
 
 __all__ = [
+    "DEFAULT_OFFICIAL_INDEX_URL",
     "OFFICIAL_SOURCE_NAME",
     "SOURCE_TYPE_GITHUB",
     "SOURCE_TYPE_INDEX",
@@ -90,9 +93,13 @@ def _settings_value(name: str) -> str:
 
 
 def official_index_url() -> str:
-    """官方源索引 URL：环境变量优先，其次同名 Django settings，默认空串。"""
+    """官方源索引 URL：环境变量优先，其次同名 Django settings，默认文档站官方索引。"""
 
-    return os.environ.get(OFFICIAL_INDEX_URL_ENV, "").strip() or _settings_value(OFFICIAL_INDEX_URL_ENV)
+    return (
+        os.environ.get(OFFICIAL_INDEX_URL_ENV, "").strip()
+        or _settings_value(OFFICIAL_INDEX_URL_ENV)
+        or DEFAULT_OFFICIAL_INDEX_URL
+    )
 
 
 def stale_seconds() -> int:
