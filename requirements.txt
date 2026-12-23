@@ -120,7 +120,7 @@ rpds-py==2026.6.3
 sentry-sdk==2.68.1
 service-identity==26.1.0
 six==1.17.0
-sqlparse==0.6.0
+sqlparse==0.6.1
 texttable==1.7.0
 tinycss2==1.5.1
 tornado==6.6.2
